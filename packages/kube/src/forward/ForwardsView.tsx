@@ -73,7 +73,7 @@ export function ForwardsView({
     };
   };
   const onRange = useCallback(() => undefined, []);
-  const lookup = selected && withForward(keys.lookup(null), selected);
+  const lookup = selected && withForward(keys, selected);
 
   return (
     <DataGrid<Forward, never>

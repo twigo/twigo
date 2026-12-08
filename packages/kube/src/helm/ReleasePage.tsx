@@ -384,8 +384,9 @@ export function ReleasePage({
       onOpenRevision={onOpenRevision}
       markedBar={(marked) => [
         ...(marked.length === 2 ? compared(marked) : []),
-        ...workbench.actions("helm/marked", (key) =>
-          key === "helm.marked" ? true : lookup(key),
+        ...workbench.actions(
+          "helm/marked",
+          workbench.keys.overlay(lookup, { "helm.marked": true }),
         ),
       ]}
       revisionMenu={(at, marked) => {

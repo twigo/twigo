@@ -22,15 +22,13 @@ export function TextBar({
   useChanges(workbench.menus.changes);
   useChanges(workbench.commands.changes);
   useChanges(workbench.keybindings.changes);
-  const base = workbench.keys.lookup(null);
-  const groups = workbench.actions("helm/text", (key) =>
-    key === "helm.canRevealAll"
-      ? canReveal
-      : key === "helm.canHideAll"
-        ? canHide
-        : key === "helm.page"
-          ? uri
-          : base(key),
+  const groups = workbench.actions(
+    "helm/text",
+    workbench.keys.overlay(workbench.keys.lookup(null), {
+      "helm.canRevealAll": canReveal,
+      "helm.canHideAll": canHide,
+      "helm.page": uri,
+    }),
   );
   return (
     <div className="flex min-h-8 flex-none items-center gap-2 border-b border-border-subtle pr-2 pl-3 text-xs">

@@ -1,10 +1,5 @@
 import { InlineActions, StatusLabel } from "@twigo/ui";
-import {
-  useChanges,
-  useWorkbench,
-  type EditorProps,
-  type Lookup,
-} from "@twigo/workbench";
+import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { parseExecUri } from "../uri";
 import { stateOf } from "../xterm/words";
 import type { ExecTabs } from "./tabs";
@@ -23,8 +18,9 @@ export function ExecActions({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
   const status = input && tabs.tab(uri, input).getStatus();
   if (!status) return null;
   const ended = status.state === "ended" || status.state === "restored";
-  const base = workbench.keys.lookup(null);
-  const lookup: Lookup = (key) => (key === "exec.ended" ? ended : base(key));
+  const lookup = workbench.keys.overlay(workbench.keys.lookup(null), {
+    "exec.ended": ended,
+  });
   const { label, tone, pulse } = stateOf(status);
   return (
     <div className="flex items-center gap-2">

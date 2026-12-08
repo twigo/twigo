@@ -2,8 +2,8 @@ import type { Blocked, Forward } from "@twigo/protocol";
 import {
   canUnlock,
   flagKey,
-  overlay,
   type ContextKeyDescriptor,
+  type ContextKeys,
   type Lookup,
 } from "@twigo/workbench";
 import { listensOn, webOf } from "./words";
@@ -60,6 +60,6 @@ export function forwardKeys(
 }
 
 /** `lookup`, answering the forward's keys as well. */
-export function withForward(lookup: Lookup, forward: Forward): Lookup {
-  return overlay(lookup, forwardKeys(forward));
+export function withForward(keys: ContextKeys, forward: Forward): Lookup {
+  return keys.overlay(keys.lookup(null), forwardKeys(forward));
 }

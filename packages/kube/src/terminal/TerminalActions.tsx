@@ -1,10 +1,5 @@
 import { InlineActions, StatusLabel } from "@twigo/ui";
-import {
-  useChanges,
-  useWorkbench,
-  type EditorProps,
-  type Lookup,
-} from "@twigo/workbench";
+import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { parseTerminalUri } from "../uri";
 import { stateOf } from "../xterm/words";
 import { KindChip } from "./KindChip";
@@ -33,9 +28,9 @@ export function TerminalActions({
   if (!status) return null;
   const ended = status.state === "ended" || status.state === "restored";
   const restartable = ended || words?.restartable === true;
-  const base = workbench.keys.lookup(null);
-  const lookup: Lookup = (key) =>
-    key === "terminal.restartable" ? restartable : base(key);
+  const lookup = workbench.keys.overlay(workbench.keys.lookup(null), {
+    "terminal.restartable": restartable,
+  });
   const { label, tone, pulse } = stateOf(status);
   return (
     <div className="flex items-center gap-2">

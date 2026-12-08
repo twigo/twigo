@@ -4,8 +4,8 @@ import {
   parseAddress,
   unchangeable,
   type ContextKeyDescriptor,
+  type ContextKeys,
   type ContextValue,
-  overlay,
   type Lookup,
   type Workbench,
 } from "@twigo/workbench";
@@ -155,7 +155,10 @@ export const EDIT_KEYS: readonly ContextKeyDescriptor[] = [
   flagKey("edit.recreate", "The edit can apply by recreating the object."),
 ];
 
-export function editLookup(edits: EditKeys, uri: string, base: Lookup): Lookup {
-  const keys = editKeys(edits, uri);
-  return overlay(base, keys);
+export function editLookup(
+  keys: ContextKeys,
+  edits: EditKeys,
+  uri: string,
+): Lookup {
+  return keys.overlay(keys.lookup(null), editKeys(edits, uri));
 }

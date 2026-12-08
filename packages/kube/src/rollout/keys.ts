@@ -1,7 +1,7 @@
 import {
   flagKey,
-  overlay,
   type ContextKeyDescriptor,
+  type ContextKeys,
   type ContextValue,
   type Lookup,
 } from "@twigo/workbench";
@@ -49,12 +49,11 @@ export function rolloutKeys(
 }
 
 export function rolloutLookup(
+  keys: ContextKeys,
   edits: RolloutServices,
   uri: string,
-  base: Lookup,
 ): Lookup {
-  const keys = rolloutKeys(edits, uri);
-  return overlay(base, keys);
+  return keys.overlay(keys.lookup(null), rolloutKeys(edits, uri));
 }
 
 /** The context keys of a History view's marks, which its commands read. */

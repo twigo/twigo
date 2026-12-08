@@ -2441,6 +2441,7 @@ interface Command extends CommandDescriptor {
   An extension registers its keys under its own prefix, and a key outside it is refused.
   A key registered twice is refused too.
   **Setting, scoping or answering a key nobody registered is a programming error**: it throws in tests and in the development build, while the release build sets and reads it anyway, since nothing in front of a person may throw.
+  Every answer goes through `ContextKeys`: `lookup` checks the key a `when` asks for, and `overlay(base, values)`, which a menu built for a row or an editor answers its own keys with, checks each key of `values` where it is built, so a misspelt one throws although no `when` would ever ask for it.
   **A public key is the person's**: completion and the schema of `keybindings.json` offer it and this section lists it.
   An internal key is plumbing, an address, a JSON string or a family answered from a request, and is named here only where a design rests on it; a rule may still read it.
   **A rule's `when` that reads a key nobody registered** is left out of the keybindings and reported (5.2), so a typo in a key is a finding and not a rule that never holds.

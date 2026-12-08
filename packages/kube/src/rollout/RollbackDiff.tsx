@@ -187,7 +187,7 @@ function RollbackActions({ edits, uri }: { edits: EditServices; uri: string }) {
   useChanges(workbench.commands.changes);
   useChanges(workbench.keybindings.changes);
   useChanges(edits.rollbacks.changes);
-  const lookup = rolloutLookup(edits, uri, workbench.keys.lookup(null));
+  const lookup = rolloutLookup(workbench.keys, edits, uri);
   return (
     <ActionBar
       inline

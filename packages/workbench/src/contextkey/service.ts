@@ -59,6 +59,23 @@ export class ContextKeys {
     };
   }
 
+  /**
+   * `base` with `values` answering their own keys first, as a menu is built
+   * for a row or an editor. Like any other answer each of these keys must be
+   * registered, and a misspelt one throws here, where a `when` that reads the
+   * right name would never ask for it. `constructor` and `toString` are no keys.
+   */
+  overlay(
+    base: Lookup,
+    values: Readonly<Record<string, ContextValue | undefined>>,
+  ): Lookup {
+    for (const key of Object.keys(values)) this.registry.require(key);
+    return (key) =>
+      Object.prototype.hasOwnProperty.call(values, key)
+        ? values[key]
+        : base(key);
+  }
+
   #write(
     values: Map<string, ContextValue>,
     key: string,

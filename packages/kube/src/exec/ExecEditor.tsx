@@ -3,12 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Hourglass, SquareTerminal } from "lucide-react";
 import { CLUSTER_SESSIONS } from "@twigo/protocol";
 import { Banner, EmptyState } from "@twigo/ui";
-import {
-  useChanges,
-  useWorkbench,
-  type EditorProps,
-  type Lookup,
-} from "@twigo/workbench";
+import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { parseExecUri } from "../uri";
 import { InternalStop } from "../InternalStop";
 import { useTerminalHost } from "../xterm/useTerminalHost";
@@ -56,8 +51,7 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
   }
 
   const restart = () => {
-    const lookup: Lookup = (key) =>
-      key === "exec.ended" ? true : keys.lookup(root)(key);
+    const lookup = keys.overlay(keys.lookup(root), { "exec.ended": true });
     void commands.execute(RESTART_SHELL, lookup, { uri });
   };
 

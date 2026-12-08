@@ -31,7 +31,6 @@ import {
   type GridItem,
 } from "@twigo/ui";
 import {
-  overlay,
   useChanges,
   useListRegistration,
   useWorkbench,
@@ -442,8 +441,8 @@ function Grid({
   // answers for it once the pointer rests on it.
   const rowLookup = (row: Row): Lookup => {
     if (row.id === current?.row.id)
-      return overlay(lookup, { "resource.selected": true });
-    return overlay(lookup, {
+      return keys.overlay(lookup, { "resource.selected": true });
+    return keys.overlay(lookup, {
       ...rowState(
         resource,
         cellsOf({

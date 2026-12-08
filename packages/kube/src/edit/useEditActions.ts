@@ -13,6 +13,6 @@ export function useEditActions(
   useChanges(workbench.keybindings.changes);
   useChanges(edits.copies.changes);
   useChanges(edits.previews.changes);
-  const lookup = editLookup(edits, uri, workbench.keys.lookup(null));
+  const lookup = editLookup(workbench.keys, edits, uri);
   return menus.flatMap((menu) => workbench.actions(menu, lookup, { uri }));
 }

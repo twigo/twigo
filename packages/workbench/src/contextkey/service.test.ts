@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { ContextKeyRegistry } from "./registry";
+import { ContextKeyRegistry, flagKey } from "./registry";
 import { ContextKeys } from "./service";
 
 afterEach(() => {
@@ -116,4 +116,45 @@ test("a strict registry refuses to set, scope or read a key nobody registered", 
     keys.scope(document.body).set("typo", true);
   }).toThrow("not registered");
   expect(() => keys.lookup(list)("typo")).toThrow("not registered");
+});
+
+test("an overlay answers its own keys, even with undefined, and passes the others on", () => {
+  const registry = new ContextKeyRegistry(true);
+  registry.register(
+    ["own", "nothing", "base", "other"].map((key) => flagKey(key, "A key.")),
+  );
+  const keys = new ContextKeys(registry);
+  keys.set("base", true);
+  const lookup = keys.overlay(keys.lookup(null), {
+    own: true,
+    nothing: undefined,
+    base: false,
+  });
+  expect(lookup("own")).toBe(true);
+  expect(lookup("nothing")).toBeUndefined();
+  expect(lookup("base")).toBe(false);
+  expect(lookup("other")).toBeUndefined();
+});
+
+test.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+  "%s is no key of an overlay",
+  (key) => {
+    const keys = new ContextKeys(new ContextKeyRegistry(false));
+    keys.set(key, "base");
+    const lookup = keys.overlay(keys.lookup(null), { own: true });
+    expect(lookup(key)).toBe("base");
+  },
+);
+
+test("a strict registry refuses an overlay that answers a key nobody registered, where the overlay is built", () => {
+  const registry = new ContextKeyRegistry(true);
+  registry.register([flagKey("helm.revision", "A revision.")]);
+  const keys = new ContextKeys(registry);
+  const base = keys.lookup(null);
+  expect(() => keys.overlay(base, { "helm.revison": true })).toThrow(
+    "context key helm.revison is not registered",
+  );
+  expect(keys.overlay(base, { "helm.revision": true })("helm.revision")).toBe(
+    true,
+  );
 });

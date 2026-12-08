@@ -22,7 +22,7 @@ export function ForwardActions({
   const forward = input && forwards.find(input);
   if (!forward) return null;
   const { label, tone, pulse, hollow } = stateOf(forward);
-  const lookup = withForward(workbench.keys.lookup(null), forward);
+  const lookup = withForward(workbench.keys, forward);
   return (
     <div className="flex items-center gap-2">
       <StatusLabel

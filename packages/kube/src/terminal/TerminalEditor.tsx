@@ -2,12 +2,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useState } from "react";
 import { Terminal } from "lucide-react";
 import { EmptyState } from "@twigo/ui";
-import {
-  useChanges,
-  useWorkbench,
-  type EditorProps,
-  type Lookup,
-} from "@twigo/workbench";
+import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { parseTerminalUri } from "../uri";
 import { InternalStop } from "../InternalStop";
 import { useTerminalHost } from "../xterm/useTerminalHost";
@@ -74,8 +69,9 @@ export function TerminalEditor({
   }
 
   const restart = () => {
-    const lookup: Lookup = (key) =>
-      key === "terminal.restartable" ? true : keys.lookup(root)(key);
+    const lookup = keys.overlay(keys.lookup(root), {
+      "terminal.restartable": true,
+    });
     void commands.execute(RESTART_TERMINAL, lookup, { uri });
   };
 

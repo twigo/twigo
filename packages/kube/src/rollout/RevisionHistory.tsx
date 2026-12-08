@@ -10,7 +10,6 @@ import {
   type GridItem,
 } from "@twigo/ui";
 import {
-  overlay,
   useChanges,
   useListRegistration,
   useWorkbench,
@@ -138,7 +137,7 @@ export function RevisionHistory({
             ? []
             : workbench.actions(
                 "rollout/revision",
-                overlay(lookup, {
+                workbench.keys.overlay(lookup, {
                   [ROLLOUT_CURRENT]: row.current,
                   [ROLLOUT_OLDER]: older !== undefined,
                 }),
@@ -187,7 +186,7 @@ export function RevisionHistory({
           <ActionBar
             actions={workbench.actions(
               "rollout/marked",
-              overlay(lookup, {
+              workbench.keys.overlay(lookup, {
                 [ROLLOUT_MARKED]: true,
                 [ROLLOUT_PAIR]: pair,
               }),
