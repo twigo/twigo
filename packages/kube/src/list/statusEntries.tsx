@@ -205,7 +205,7 @@ export function clusterEntries(
     const known = useClusterVersion(
       discovery,
       more.length === 0 ? only : undefined,
-    );
+    )?.gitVersion;
 
     const active = editors.active;
     const list = active === undefined ? undefined : statuses.get(active);

@@ -23,6 +23,7 @@ use twigo_panic::contain;
 
 use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
 use crate::flow::FRAME_MAX;
+use crate::refused;
 use connect::{Connect, Connected, Kube};
 use ending::ending;
 
@@ -222,13 +223,11 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
         end = &mut ends => end!(end),
         () = &mut abandoned => end!(ShellEnd::ConnectionLost),
         _ = network.changed() => end!(ShellEnd::ConnectionLost),
-        connected = connect.connect(&spec) => connected,
+        connected = open(connect.as_ref(), &clients, &spec) => connected,
     };
     let connected = match connected {
         Ok(connected) => connected,
-        Err(error) => end!(ShellEnd::Failed {
-            error: twigo_kube::errors::request(&error),
-        }),
+        Err(error) => end!(ShellEnd::Failed { error }),
     };
     if !send(ShellMessage::Event(ShellEvent::Running)) {
         return;
@@ -242,6 +241,23 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
         }
     };
     pump(source, commands, cut, send).await;
+}
+
+async fn open(
+    connect: &dyn Connect,
+    clients: &Clients,
+    spec: &Spec,
+) -> Result<Connected, IpcError> {
+    match connect.connect(spec).await {
+        Ok(connected) => Ok(connected),
+        Err(error) => {
+            let subresource = match spec.join {
+                Join::Exec(_) => "exec",
+                Join::Attach => "attach",
+            };
+            Err(refused::diagnose(clients, &spec.namespace, &spec.pod, subresource, &error).await)
+        }
+    }
 }
 
 /// The stdout and stderr of a process as one stream of chunks.

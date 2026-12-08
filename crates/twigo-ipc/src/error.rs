@@ -372,6 +372,13 @@ error_codes! {
     SessionBusy = "session.busy", Timeout;
     ShellNoContainer = "shell.no-container", NotFound;
     ShellPodNotRunning = "shell.pod-not-running", Conflict;
+    /// The API server refused the WebSocket upgrade of an exec, an attach or
+    /// a port-forward, and an access review says the person may not `get` the
+    /// subresource, which every release asks of it.
+    StreamGetRefused = "stream.get-refused", Forbidden;
+    /// The same refusal, with `get` allowed and `create` not, which the API
+    /// server asks as well from 1.35.
+    StreamCreateRefused = "stream.create-refused", Forbidden;
     TerminalStartFailed = "terminal.start-failed", Unavailable;
     TerminalWaitFailed = "terminal.wait-failed", Internal;
     TerminalKubeconfigPath = "terminal.kubeconfig-path", InvalidInput;

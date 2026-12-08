@@ -17,6 +17,7 @@ import {
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
 import { canShell } from "../exec/kinds";
+import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
 import { canForward } from "../forward/kinds";
 import {
   CAPABILITY_PREFIXES,
@@ -122,6 +123,10 @@ function Loaded({
   );
   const capabilityKeys = JSON.stringify(referenced);
   const contexts = catalog.list;
+  const streamNeedsCreate = useStreamNeedsCreate(
+    services.discovery,
+    input.space,
+  );
   useEffect(() => {
     capabilities.ask(
       uri,
@@ -191,6 +196,7 @@ function Loaded({
     "resource.logs": logsKind(input.gvr) !== undefined,
     "resource.shell": canShell(input.gvr),
     "resource.forward": canForward(input.gvr),
+    [STREAM_NEEDS_CREATE]: streamNeedsCreate,
     "resource.group": resource.gvr.group,
     "resource.kind": resource.kind,
     "resource.namespaced": resource.namespaced,

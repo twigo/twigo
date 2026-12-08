@@ -8,5 +8,6 @@ pub mod errors;
 pub mod files;
 pub mod kubeconfig;
 pub mod openapi;
+pub mod release;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;

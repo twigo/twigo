@@ -77,6 +77,12 @@ async function withEveryEnablement() {
     "resource.capability.patch/scale",
     "capability.create.pods/eviction",
     "capability.create.jobs.batch",
+    "resource.capability.get/exec",
+    "resource.capability.create/exec",
+    "resource.capability.get/attach",
+    "resource.capability.create/attach",
+    "capability.get.pods/portforward",
+    "capability.create.pods/portforward",
   ])
     workbench.keys.set(capability, true);
   return workbench;

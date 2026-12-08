@@ -1,6 +1,7 @@
 import {
   isHelmList,
   toIpcError,
+  type ClusterVersion,
   type Discovered,
   type Gvr,
   type IpcError,
@@ -32,7 +33,7 @@ export class Discovery {
   readonly #spaces = new Map<string, Loaded<readonly Resource[]>>();
   /** The cluster each space's resources came from. */
   readonly #clusters = new Map<string, string>();
-  readonly #versions = new Map<string, Promise<string>>();
+  readonly #versions = new Map<string, Promise<ClusterVersion>>();
   #space: string | undefined;
   #ready: number;
   /**
@@ -90,12 +91,10 @@ export class Discovery {
   }
 
   /** A context's Kubernetes version, asked once. */
-  version(context: string): Promise<string> {
+  version(context: string): Promise<ClusterVersion> {
     let pending = this.#versions.get(context);
     if (!pending) {
-      pending = this.workbench.backend
-        .invoke("cluster_version", context)
-        .then((version) => version.gitVersion);
+      pending = this.workbench.backend.invoke("cluster_version", context);
       pending.catch(() => this.#versions.delete(context));
       this.#versions.set(context, pending);
     }
@@ -203,11 +202,14 @@ export function servedAs(
 export function useClusterVersion(
   discovery: Discovery,
   context: string | undefined,
-): string | undefined {
+): ClusterVersion | undefined {
   const { credentials } = useWorkbench();
   useChanges(credentials.changes);
   const { ready } = credentials;
-  const [version, setVersion] = useState<{ context: string; value: string }>();
+  const [version, setVersion] = useState<{
+    context: string;
+    value: ClusterVersion;
+  }>();
   useEffect(() => {
     if (!context) return;
     let live = true;

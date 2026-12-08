@@ -17,8 +17,8 @@ export const PANICKED: ShellEnd = {
 export const FORBIDDEN: ShellEnd = {
   reason: "failed",
   error: new IpcError(
-    "server.forbidden",
-    'pods "web-7d9f" is forbidden: User "dev-user" cannot create resource "pods/exec" in API group "" in the namespace "default"',
+    "stream.get-refused",
+    "You may not get pods/exec of web-7d9f. Twigo opens the stream over WebSocket, which needs get; kubectl falls back to SPDY, which needs only create.",
     undefined,
     { reason: "Forbidden", causes: [] },
   ),

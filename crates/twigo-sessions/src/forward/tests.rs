@@ -1392,6 +1392,8 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
     forward.pods.allow("web-1");
     wakes_and_serves(&mut forward, b"again").await;
 
+    fake.allow("get", "portforward", "web-1");
+    fake.allow("create", "portforward", "web-1");
     forward.pods.refuse("web-1", 403);
     let mut client = forward.client();
     let status = forward.state("the forward waits", is_reconnecting).await;
@@ -1402,6 +1404,67 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
         .unwrap();
     forward.pods.allow("web-1");
     wakes_and_serves(&mut forward, b"after").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_on_the_upgrade_makes_a_forward_reconnect_saying_which_verb_the_person_lacks() {
+    let get = ("get", "portforward", "web-1");
+    let create = ("create", "portforward", "web-1");
+    for (release, emulating, allowed, code) in [
+        ("v1.37.0", None, &[][..], ErrorCode::StreamGetRefused),
+        ("v1.37.0", None, &[create], ErrorCode::StreamGetRefused),
+        ("v1.37.0", None, &[get], ErrorCode::StreamCreateRefused),
+        ("v1.34.11", None, &[get], ErrorCode::ServerForbidden),
+        ("v1.35.0", Some((1, 34)), &[get], ErrorCode::ServerForbidden),
+        (
+            "v1.37.0",
+            Some((1, 35)),
+            &[get],
+            ErrorCode::StreamCreateRefused,
+        ),
+        (
+            "v1.35.0",
+            Some((1, 34)),
+            &[create],
+            ErrorCode::StreamGetRefused,
+        ),
+        ("v1.37.0", None, &[get, create], ErrorCode::ServerForbidden),
+        (
+            "v1.37.0",
+            None,
+            &[("get", "exec", "web-1"), ("create", "exec", "web-1")],
+            ErrorCode::StreamGetRefused,
+        ),
+        (
+            "v1.37.0",
+            None,
+            &[
+                ("get", "portforward", "web-2"),
+                ("create", "portforward", "web-2"),
+            ],
+            ErrorCode::StreamGetRefused,
+        ),
+    ] {
+        let fake = Fake::default();
+        fake.release(release);
+        if let Some((major, minor)) = emulating {
+            fake.emulate(major, minor);
+        }
+        fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+        for (verb, subresource, pod) in allowed {
+            fake.allow(verb, subresource, pod);
+        }
+        let mut forward = start(&fake, pod_target("web-1"), false, Budgets::default());
+        forward.ready().await;
+        forward.pods.refuse("web-1", 403);
+        let _client = forward.client();
+        let status = forward.state("the forward waits", is_reconnecting).await;
+        assert_eq!(
+            reason(&status.state),
+            code,
+            "{release} {emulating:?} {allowed:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
