@@ -1,10 +1,15 @@
 import type { UserFile } from "@twigo/protocol";
 import type { ContextKeyDescriptor } from "../contextkey/registry";
 import type { ContextValue } from "../contextkey/when";
-import { parseAddress } from "../editors/address";
 import { USER_FILES, type UserFiles } from "./service";
 
 export const USER_FILE_KEYS: readonly ContextKeyDescriptor[] = [
+  {
+    key: "userFile.name",
+    type: "string",
+    description: "The settings file a tab shows: `settings` or `keybindings`.",
+    internal: true,
+  },
   {
     key: "userFile.dirty",
     type: "boolean",
@@ -19,17 +24,19 @@ export const USER_FILE_KEYS: readonly ContextKeyDescriptor[] = [
   },
 ];
 
-export function fileOf(uri: string): UserFile | undefined {
-  const kind = parseAddress(uri)?.kind;
-  return USER_FILES.find((file) => file === kind);
-}
-
+/** What a settings file's tab holds on its scope, and its menus answer: which file it is, and how its text stands. */
 export function userFileKeys(
   files: Pick<UserFiles, "dirty" | "changed">,
-  file: UserFile | undefined,
-): Readonly<Record<string, ContextValue | undefined>> {
+  file: UserFile,
+): Readonly<Record<string, ContextValue>> {
   return {
-    "userFile.dirty": file === undefined ? undefined : files.dirty(file),
-    "userFile.changed": file === undefined ? undefined : files.changed(file),
+    "userFile.name": file,
+    "userFile.dirty": files.dirty(file),
+    "userFile.changed": files.changed(file),
   };
+}
+
+/** The file of the tab a command was run from, which its scope names. */
+export function fileOf(name: ContextValue | undefined): UserFile | undefined {
+  return USER_FILES.find((file) => file === name);
 }

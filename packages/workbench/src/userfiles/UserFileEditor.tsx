@@ -1,10 +1,9 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import type { UserFile } from "@twigo/protocol";
 import { ActionBar, Banner, Skeleton } from "@twigo/ui";
 import type { MenuId } from "../commands/menus";
 import { useChanges, useWorkbench } from "../react";
-import { pageAddress } from "../editors/address";
 import { userFileKeys } from "./keys";
 
 const JsonEditor = lazy(() => import("./JsonEditor"));
@@ -18,6 +17,7 @@ const NOTES: Readonly<Record<UserFile, string>> = {
  * A settings file as text, with what surrounds it (ARCHITECTURE 4.8): its
  * toolbar and the bar that says the file changed on disk under the text the
  * person made of it. The text itself is Monaco's, loaded on its first use.
+ * Its keys hold on its own scope, so the file's commands act only from it.
  */
 export function UserFileEditor({ file }: { file: UserFile }) {
   const workbench = useWorkbench();
@@ -34,12 +34,25 @@ export function UserFileEditor({ file }: { file: UserFile }) {
     });
   }, [userFiles, workbench, file]);
 
-  const uri = pageAddress(file);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const dirty = userFiles.dirty(file);
+  const changed = userFiles.changed(file);
+  useEffect(() => {
+    if (!root) return;
+    const scope = workbench.keys.scope(root);
+    for (const [key, value] of Object.entries(
+      userFileKeys({ dirty: () => dirty, changed: () => changed }, file),
+    ))
+      scope.set(key, value);
+    return () => {
+      scope.dispose();
+    };
+  }, [root, workbench, file, dirty, changed]);
   const lookup = workbench.keys.overlay(
     workbench.keys.lookup(null),
     userFileKeys(userFiles, file),
   );
-  const actions = (menu: MenuId) => workbench.actions(menu, lookup, { uri });
+  const actions = (menu: MenuId) => workbench.actions(menu, lookup);
   const version = userFiles.versionOfText(file);
   const problems =
     file === "keybindings" && version !== undefined
@@ -49,9 +62,8 @@ export function UserFileEditor({ file }: { file: UserFile }) {
     return <Skeleton className="m-3 h-4 w-1/2" />;
   }
   const toolbar = actions("userFile/toolbar");
-  const changed = userFiles.changed(file);
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={setRoot} className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-8 flex-none items-center gap-2 border-b border-border-subtle pr-2 pl-3 text-xs">
         <span className="min-w-0 flex-1 truncate text-support">
           {NOTES[file]}

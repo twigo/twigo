@@ -5,15 +5,12 @@ import { notify } from "@twigo/ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { testWorkbench } from "../fake";
 import type { MenuId } from "../commands/menus";
-import { pageAddress } from "../editors/address";
 import type { Workbench } from "../services";
 import { userFileKeys } from "./keys";
 import {
   DISCARD_USER_FILE,
-  KEEP_MINE_USER_FILE,
   OPEN_KEYBINDINGS_JSON,
   OPEN_SETTINGS_JSON,
-  RELOAD_USER_FILE,
   SAVE_USER_FILE,
 } from "./ids";
 
@@ -24,12 +21,15 @@ afterEach(() => {
 const SETTINGS = "twigo:///settings";
 const KEYBINDINGS = "twigo:///keybindings";
 
-function actionsOf(workbench: Workbench, menu: MenuId, file: UserFile) {
-  const lookup = workbench.keys.overlay(
+function inTab(workbench: Workbench, file: UserFile) {
+  return workbench.keys.overlay(
     workbench.keys.lookup(null),
     userFileKeys(workbench.userFiles, file),
   );
-  return workbench.actions(menu, lookup, { uri: pageAddress(file) }).flat();
+}
+
+function actionsOf(workbench: Workbench, menu: MenuId, file: UserFile) {
+  return workbench.actions(menu, inTab(workbench, file)).flat();
 }
 
 async function setup() {
@@ -42,9 +42,14 @@ async function setup() {
   const open = vi
     .spyOn(workbench.editors, "open")
     .mockImplementation(() => undefined);
-  const run = (command: string, args?: unknown) =>
+  const run = (command: string, file?: UserFile) =>
     act(() =>
-      workbench.commands.execute(command, workbench.keys.lookup(null), args),
+      workbench.commands.execute(
+        command,
+        file === undefined
+          ? workbench.keys.lookup(null)
+          : inTab(workbench, file),
+      ),
     );
   return { fake, workbench, open, run };
 }
@@ -154,84 +159,35 @@ test("each command that works on a file gives its editor the focus again, also w
   fake.reply("user_file_save", () => {
     throw new IpcError("user-file.changed", "changed on disk");
   });
-  vi.spyOn(workbench.editors, "active", "get").mockReturnValue(SETTINGS);
   act(() => {
     userFiles.edit("settings", "mine");
   });
   const report = vi.spyOn(workbench, "report");
-  await run(SAVE_USER_FILE, { uri: SETTINGS });
+  await run(SAVE_USER_FILE, "settings");
   expect(report.mock.calls[0]?.[0]).toMatchObject({
     code: "user-file.changed",
   });
-  await run(DISCARD_USER_FILE, { uri: SETTINGS });
+  await run(DISCARD_USER_FILE, "settings");
   expect(focus.mock.calls).toEqual([["settings"], ["settings"]]);
 });
 
-test("the keys follow the active editor and its file, and Save is bound to mod+s only in the editor, where the text is unsaved", async () => {
-  const { workbench, fake } = await setup();
-  const { userFiles, keys, editors, keybindings } = workbench;
+test("a command run where no settings file's tab is acts on no file", async () => {
+  const { fake, workbench, run } = await setup();
+  const { userFiles, editors } = workbench;
   await act(() => userFiles.follow("settings"));
-  const lookup = () => keys.lookup(null);
-  const mod = () =>
-    keybindings.softDispatch(
-      new KeyboardEvent("keydown", {
-        code: "KeyS",
-        metaKey: true,
-        cancelable: true,
-      }),
-    )?.resolution;
-  const saves = () => {
-    const resolution = mod();
-    return (
-      resolution?.kind === "command" &&
-      resolution.binding.command === SAVE_USER_FILE
-    );
-  };
-  keys.set("editorFocus", true);
-  expect(lookup()("userFile.dirty")).toBeUndefined();
-
   vi.spyOn(editors, "active", "get").mockReturnValue(SETTINGS);
-  act(() => {
-    editors.changes.emit();
-  });
-  expect(lookup()("userFile.dirty")).toBe(false);
-  expect(saves()).toBe(false);
   act(() => {
     userFiles.edit("settings", "mine");
   });
-  expect(lookup()("userFile.dirty")).toBe(true);
-  expect(lookup()("userFile.changed")).toBe(false);
-  expect(saves()).toBe(true);
-  keys.set("editorFocus", false);
-  expect(saves()).toBe(false);
-  keys.set("editorFocus", true);
-
-  act(() => {
-    fake
-      .stream("user_file_watch")
-      .push({ file: "settings", text: "other", version: "v-new" });
-  });
-  expect(lookup()("userFile.changed")).toBe(true);
-});
-
-test("Save and Discard Changes are in the palette only for unsaved text, and Reload and Keep mine only for a changed file", async () => {
-  const { workbench } = await setup();
-  const { userFiles, menus, keys, editors } = workbench;
-  await act(() => userFiles.follow("settings"));
-  vi.spyOn(editors, "active", "get").mockReturnValue(SETTINGS);
-  act(() => {
-    editors.changes.emit();
-  });
-  const shown = () =>
-    [
-      SAVE_USER_FILE,
+  const lookup = workbench.keys.lookup(null);
+  expect(lookup("userFile.dirty")).toBeUndefined();
+  await run(SAVE_USER_FILE);
+  await act(() =>
+    workbench.commands.execute(
       DISCARD_USER_FILE,
-      RELOAD_USER_FILE,
-      KEEP_MINE_USER_FILE,
-    ].filter((id) => menus.shows("commandPalette", id, keys.lookup(null)));
-  expect(shown()).toEqual([]);
-  act(() => {
-    userFiles.edit("settings", "mine");
-  });
-  expect(shown()).toEqual([SAVE_USER_FILE, DISCARD_USER_FILE]);
+      workbench.keys.overlay(lookup, { "userFile.dirty": true }),
+    ),
+  );
+  expect(fake.requests("user_file_save")).toEqual([]);
+  expect(userFiles.dirty("settings")).toBe(true);
 });

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -13,6 +14,12 @@ import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { testWorkbench } from "../fake";
 import type { KeybindingsFile } from "@twigo/protocol";
 import { inWorkbench } from "../testing";
+import {
+  DISCARD_USER_FILE,
+  KEEP_MINE_USER_FILE,
+  RELOAD_USER_FILE,
+  SAVE_USER_FILE,
+} from "./ids";
 import { KEYBINDINGS_SCHEMA } from "./schemas";
 import { UserFileEditor } from "./UserFileEditor";
 
@@ -265,6 +272,85 @@ test("Keep mine keeps the text and takes the file's version as the base of the n
   expect(backend.requests("user_file_save")).toEqual([
     { file: "settings", text: '{"a": 5}', base: "v3" },
   ]);
+});
+
+test("the file's keys hold in its tab alone: a person's rule on its commands acts there and nowhere else, and so does Save on mod+s", async () => {
+  const backend = scripted("settings", '{"a": 1}');
+  backend.reply("user_file_save", { version: "v2" });
+  const { workbench, model } = await shown("settings", backend);
+  const { keybindings, keys, menus, userFiles, editors } = workbench;
+  vi.spyOn(editors, "active", "get").mockReturnValue("twigo:///settings");
+  act(() => {
+    editors.changes.emit();
+  });
+  keybindings.register("user", [
+    { key: "mod+alt+d", command: DISCARD_USER_FILE },
+    { key: "mod+alt+r", command: RELOAD_USER_FILE },
+    { key: "mod+alt+k", command: KEEP_MINE_USER_FILE },
+  ]);
+  keys.set("editorFocus", true);
+  const dispatch = (event: KeyboardEvent) => {
+    keybindings.dispatch(event);
+  };
+  window.addEventListener("keydown", dispatch);
+  const sidebar = document.body.appendChild(document.createElement("div"));
+  const editor = document.querySelector("textarea");
+  if (!editor) throw new Error("no editor");
+  const press = async (target: Element, letter: string, alt = true) => {
+    await act(async () => {
+      fireEvent.keyDown(target, {
+        code: `Key${letter.toUpperCase()}`,
+        key: letter,
+        metaKey: true,
+        altKey: alt,
+      });
+      await Promise.resolve();
+    });
+  };
+  const palette = (target: Element) =>
+    [
+      SAVE_USER_FILE,
+      DISCARD_USER_FILE,
+      RELOAD_USER_FILE,
+      KEEP_MINE_USER_FILE,
+    ].filter((id) => menus.shows("commandPalette", id, keys.lookup(target)));
+
+  type(model, '{"a": 2}');
+  expect(palette(editor)).toEqual([SAVE_USER_FILE, DISCARD_USER_FILE]);
+  expect(palette(sidebar)).toEqual([]);
+  await press(sidebar, "d");
+  expect(userFiles.dirty("settings")).toBe(true);
+  await press(editor, "d");
+  expect(userFiles.dirty("settings")).toBe(false);
+  expect(model.value).toBe('{"a": 1}');
+
+  type(model, '{"a": 5}');
+  act(() => {
+    backend
+      .stream("user_file_watch")
+      .push({ file: "settings", text: '{"a": 3}', version: "v3" });
+  });
+  expect(palette(editor)).toEqual([
+    SAVE_USER_FILE,
+    DISCARD_USER_FILE,
+    RELOAD_USER_FILE,
+    KEEP_MINE_USER_FILE,
+  ]);
+  expect(palette(sidebar)).toEqual([]);
+  await press(sidebar, "k");
+  await press(sidebar, "r");
+  expect(userFiles.changed("settings")).toBe(true);
+  await press(editor, "k");
+  expect(userFiles.changed("settings")).toBe(false);
+
+  await press(sidebar, "s", false);
+  expect(backend.requests("user_file_save")).toEqual([]);
+  await press(editor, "s", false);
+  expect(backend.requests("user_file_save")).toEqual([
+    { file: "settings", text: '{"a": 5}', base: "v3" },
+  ]);
+  window.removeEventListener("keydown", dispatch);
+  sidebar.remove();
 });
 
 const RULE_FILE = '[\n  { "key": "mod+k", "command": "no.such" }\n]';

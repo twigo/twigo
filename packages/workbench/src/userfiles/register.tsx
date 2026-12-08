@@ -20,7 +20,7 @@ import {
   REVEAL_USER_FILE,
   SAVE_USER_FILE,
 } from "./ids";
-import { fileOf, USER_FILE_KEYS, userFileKeys } from "./keys";
+import { fileOf, USER_FILE_KEYS } from "./keys";
 import { USER_FILES } from "./service";
 import { UserFileEditor } from "./UserFileEditor";
 
@@ -51,18 +51,6 @@ const FILES: Readonly<
     icon: Keyboard,
   },
 };
-
-/** The file a command is about: the one its caller names, else the one the active editor shows. */
-function target(
-  args: unknown,
-  active: string | undefined,
-): UserFile | undefined {
-  if (typeof args === "object" && args !== null && "uri" in args) {
-    const { uri } = args;
-    if (typeof uri === "string") return fileOf(uri);
-  }
-  return active === undefined ? undefined : fileOf(active);
-}
 
 /** The two settings files as editors (ARCHITECTURE 4.8): where they open, what a tab does with them, and the commands that open and save them. */
 export function registerUserFiles(workbench: Workbench): void {
@@ -181,8 +169,8 @@ export function registerUserFiles(workbench: Workbench): void {
       icon,
       ...(enablement && { enablement }),
       ...(internal && { internal }),
-      run: async (args) => {
-        const file = target(args, editors.active);
+      run: async (_args, lookup) => {
+        const file = fileOf(lookup("userFile.name"));
         if (file === undefined) return;
         try {
           await run(file);
@@ -205,16 +193,4 @@ export function registerUserFiles(workbench: Workbench): void {
       when: "editorFocus",
     },
   ]);
-
-  const follow = () => {
-    const active = editors.active;
-    const now = userFileKeys(
-      userFiles,
-      active === undefined ? undefined : fileOf(active),
-    );
-    for (const [key, value] of Object.entries(now)) keys.set(key, value);
-  };
-  editors.changes.subscribe(follow);
-  userFiles.changes.subscribe(follow);
-  follow();
 }
