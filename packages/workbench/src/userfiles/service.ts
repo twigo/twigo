@@ -149,7 +149,12 @@ export class UserFiles {
     this.#changed(file);
   }
 
-  /** Sends the text with the version it was made of; what was typed meanwhile is made of the file as it was written. */
+  /**
+   * Sends the text with the version it was made of. What was written is the
+   * file unless the watch has brought a version since; what was typed
+   * meanwhile is made of the version written, so a newer one is a change
+   * under it.
+   */
   async save(file: UserFile): Promise<void> {
     const held = this.#of(file);
     const { copy } = held;
@@ -162,12 +167,14 @@ export class UserFiles {
         text: copy.text,
         base: copy.base,
       });
-      held.disk = { text: copy.text, version };
-      const { copy: typed } = held;
+      const shown = this.text(file);
+      if (held.disk?.version === copy.base) {
+        held.disk = { text: copy.text, version };
+      }
       held.copy =
-        typed === undefined || typed.text === copy.text
+        shown === copy.text || shown === (held.disk?.text ?? "")
           ? undefined
-          : { text: typed.text, base: version };
+          : { text: shown, base: version };
     } finally {
       this.#saving.delete(file);
       this.#changed(file);
