@@ -203,6 +203,33 @@ test.each([
 );
 
 test.each([
+  ["answered", true],
+  ["refused", false],
+])(
+  "a save asked for with the text already on its way joins that save and sends nothing, whether it is %s",
+  async (_, answered) => {
+    const { files, fake } = await followed();
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const first = files.save("settings");
+    const joined = files.save("settings");
+    expect(fake.requests("user_file_save")).toHaveLength(1);
+
+    if (answered) held.release({ version: B });
+    else held.refuse("user-file.changed", "changed on disk");
+    const ends: PromiseSettledResult<void>[] = [];
+    await act(async () => {
+      ends.push(...(await Promise.allSettled([first, joined])));
+    });
+    expect(fake.requests("user_file_save")).toHaveLength(1);
+    expect(ends.map(({ status }) => status)).toEqual(
+      answered ? ["fulfilled", "fulfilled"] : ["rejected", "rejected"],
+    );
+    expect(files.saving("settings")).toBe(false);
+  },
+);
+
+test.each([
   ["the watch's newer version comes before the save's answer", true],
   ["the save's answer comes before the watch's newer version", false],
 ])(
