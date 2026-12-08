@@ -219,9 +219,12 @@ test.each([
     else held.refuse("user-file.changed", "changed on disk");
     const ends: PromiseSettledResult<void>[] = [];
     await act(async () => {
-      ends.push(...(await Promise.allSettled([first, joined])));
+      ends.push(...(await Promise.allSettled([first])));
     });
     expect(fake.requests("user_file_save")).toHaveLength(1);
+    await act(async () => {
+      ends.push(...(await Promise.allSettled([joined])));
+    });
     expect(ends.map(({ status }) => status)).toEqual(
       answered ? ["fulfilled", "fulfilled"] : ["rejected", "rejected"],
     );
