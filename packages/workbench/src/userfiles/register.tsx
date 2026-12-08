@@ -76,7 +76,6 @@ export function registerUserFiles(workbench: Workbench): void {
   for (const file of USER_FILES) {
     const { title, open, opens, reveal: revealTitle, icon: Icon } = FILES[file];
     editors.register({
-      id: file,
       kind: file,
       title: () => title,
       icon: ({ className }) => <Icon className={className} />,

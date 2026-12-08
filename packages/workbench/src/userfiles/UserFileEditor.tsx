@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect } from "react";
 import { TriangleAlert } from "lucide-react";
 import type { UserFile } from "@twigo/protocol";
 import { ActionBar, Banner, Skeleton } from "@twigo/ui";
-import { overlay } from "../contextkey/overlay";
 import type { MenuId } from "../commands/menus";
 import { useChanges, useWorkbench } from "../react";
 import { pageAddress } from "../editors/address";
@@ -36,7 +35,7 @@ export function UserFileEditor({ file }: { file: UserFile }) {
   }, [userFiles, workbench, file]);
 
   const uri = pageAddress(file);
-  const lookup = overlay(
+  const lookup = workbench.keys.overlay(
     workbench.keys.lookup(null),
     userFileKeys(userFiles, file),
   );

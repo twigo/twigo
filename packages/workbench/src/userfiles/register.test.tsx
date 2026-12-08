@@ -4,7 +4,6 @@ import { createFake } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { testWorkbench } from "../fake";
-import { overlay } from "../contextkey/overlay";
 import type { MenuId } from "../commands/menus";
 import { pageAddress } from "../editors/address";
 import type { Workbench } from "../services";
@@ -26,7 +25,7 @@ const SETTINGS = "twigo:///settings";
 const KEYBINDINGS = "twigo:///keybindings";
 
 function actionsOf(workbench: Workbench, menu: MenuId, file: UserFile) {
-  const lookup = overlay(
+  const lookup = workbench.keys.overlay(
     workbench.keys.lookup(null),
     userFileKeys(workbench.userFiles, file),
   );
