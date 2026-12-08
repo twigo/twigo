@@ -184,7 +184,12 @@ export function registerUserFiles(workbench: Workbench): void {
       ...(internal && { internal }),
       run: async (args) => {
         const file = target(args, editors.active);
-        if (file !== undefined) await run(file);
+        if (file === undefined) return;
+        try {
+          await run(file);
+        } finally {
+          userFiles.focus(file);
+        }
       },
     });
     if (enablement) {

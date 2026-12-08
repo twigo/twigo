@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import {
   act,
   cleanup,
@@ -26,6 +27,7 @@ const fake = vi.hoisted(() => ({
   models: [] as FakeModel[],
   markers: [] as { model: FakeModel; owner: string; markers: object[] }[],
   schemas: [] as { uri: string; source: string; schema: object | undefined }[],
+  restored: [] as object[],
   providers: [] as {
     provideCompletionItems(
       model: FakeModel,
@@ -95,10 +97,10 @@ vi.mock("../monaco", () => ({
       const input = document.createElement("textarea");
       host.append(input);
       return {
-        saveViewState: () => ({}),
-        restoreViewState: () => undefined,
+        saveViewState: () => ({ cursor: "kept" }),
+        restoreViewState: (state: object) => fake.restored.push(state),
         focus: () => input.focus(),
-        dispose: () => undefined,
+        dispose: () => input.remove(),
       };
     },
   },
@@ -110,6 +112,7 @@ afterEach(() => {
   fake.markers.length = 0;
   fake.schemas.length = 0;
   fake.providers.length = 0;
+  fake.restored.length = 0;
 });
 
 const last = <T,>(items: readonly T[]): T | undefined =>
@@ -226,6 +229,19 @@ test("a change on disk while the text is clean replaces the text, and one under 
   });
   expect(model.value).toBe('{"a": 3}');
   expect(screen.queryByText("Changed on disk")).toBeNull();
+});
+
+test("a text that changes on disk goes into the model with the cursor and scroll where they were", async () => {
+  const backend = scripted("settings", '{"a": 1}');
+  const { model } = await shown("settings", backend);
+  expect(fake.restored).toEqual([]);
+  act(() => {
+    backend
+      .stream("user_file_watch")
+      .push({ file: "settings", text: '{"a": 2}', version: "v2" });
+  });
+  expect(model.value).toBe('{"a": 2}');
+  expect(fake.restored).toEqual([{ cursor: "kept" }]);
 });
 
 test("Keep mine keeps the text and takes the file's version as the base of the next save", async () => {
@@ -391,6 +407,24 @@ test("a focus asked for before the editor is on screen goes to it once it is, an
     workbench.userFiles.focus("settings");
   });
   expect(document.activeElement?.tagName).toBe("TEXTAREA");
+});
+
+test("a view that is made again while it holds the focus hands the focus to the next, as a strict effect does", async () => {
+  const backend = scripted("settings", "{}");
+  const workbench = await testWorkbench(backend);
+  workbench.userFiles.focus("settings");
+  const Wrapper = inWorkbench(workbench);
+  render(
+    <StrictMode>
+      <Wrapper>
+        <UserFileEditor file="settings" />
+      </Wrapper>
+    </StrictMode>,
+  );
+  await waitFor(() => {
+    expect(document.activeElement?.tagName).toBe("TEXTAREA");
+  });
+  expect(fake.models).toHaveLength(1);
 });
 
 test("the settings editor completes nothing of its own", async () => {

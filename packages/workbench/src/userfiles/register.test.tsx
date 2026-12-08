@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import type { UserFile } from "@twigo/protocol";
+import { IpcError, type UserFile } from "@twigo/protocol";
 import { createFake } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { afterEach, expect, test, vi } from "vitest";
@@ -145,6 +145,27 @@ test("the toolbar offers Save and Discard Changes for unsaved text and the bar o
   await press("userFile/changed", "keybindings", "Keep mine");
   expect(userFiles.text("keybindings")).toBe("again");
   expect(userFiles.changed("keybindings")).toBe(false);
+});
+
+test("each command that works on a file gives its editor the focus again, also when it fails, since the button that ran it is gone or is not the editor", async () => {
+  const { fake, workbench, run } = await setup();
+  const { userFiles } = workbench;
+  await act(() => userFiles.follow("settings"));
+  const focus = vi.spyOn(userFiles, "focus");
+  fake.reply("user_file_save", () => {
+    throw new IpcError("user-file.changed", "changed on disk");
+  });
+  vi.spyOn(workbench.editors, "active", "get").mockReturnValue(SETTINGS);
+  act(() => {
+    userFiles.edit("settings", "mine");
+  });
+  const report = vi.spyOn(workbench, "report");
+  await run(SAVE_USER_FILE, { uri: SETTINGS });
+  expect(report.mock.calls[0]?.[0]).toMatchObject({
+    code: "user-file.changed",
+  });
+  await run(DISCARD_USER_FILE, { uri: SETTINGS });
+  expect(focus.mock.calls).toEqual([["settings"], ["settings"]]);
 });
 
 test("the keys follow the active editor and its file, and Save is bound to mod+s only in the editor, where the text is unsaved", async () => {

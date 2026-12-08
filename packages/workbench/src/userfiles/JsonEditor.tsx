@@ -43,6 +43,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
   const { userFiles } = workbench;
   const host = useRef<HTMLDivElement>(null);
   const model = useRef<editor.ITextModel>(undefined);
+  const view = useRef<editor.IStandaloneCodeEditor>(undefined);
   const latest = useRef(text);
   useEffect(() => {
     latest.current = text;
@@ -76,6 +77,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
     });
     if (buffer.view) instance.restoreViewState(buffer.view);
     model.current = created;
+    view.current = instance;
     buffer.focus = () => {
       instance.focus();
       // In WebKit a panel that moved leaves Monaco sure it has the focus, and
@@ -89,18 +91,24 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
       userFiles.edit(file, created.getValue());
     });
     return () => {
+      const held = element.contains(element.ownerDocument.activeElement);
       buffer.view = instance.saveViewState();
       buffer.focus = undefined;
       content.dispose();
       instance.dispose();
+      if (held) userFiles.focus(file);
       model.current = undefined;
+      view.current = undefined;
     };
   }, [file, userFiles]);
 
   useEffect(() => {
     const current = model.current;
     if (!current || current.getValue() === text) return;
+    // `setValue` puts the cursor back at the start.
+    const where = view.current?.saveViewState();
     current.setValue(text);
+    if (where) view.current?.restoreViewState(where);
   }, [text]);
 
   useEffect(() => {
