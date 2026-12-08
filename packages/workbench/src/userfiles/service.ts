@@ -56,7 +56,8 @@ export class UserFiles {
       },
     ]),
   );
-  readonly #saving = new Set<UserFile>();
+  /** The text each save on its way sent. */
+  readonly #saving = new Map<UserFile, string>();
   readonly #backups: Backups<Copy, "app">;
 
   constructor(
@@ -156,13 +157,14 @@ export class UserFiles {
    * Sends the text with the version it was made of. What was written is the
    * file unless the watch has brought a version since; what was typed
    * meanwhile is made of the version written, so a newer one is a change
-   * under it.
+   * under it. A version the watch brings with the text sent is the save's
+   * own, which what was typed is made of at once.
    */
   async save(file: UserFile): Promise<void> {
     const held = this.#of(file);
     const { copy } = held;
     if (!copy || this.#saving.has(file)) return;
-    this.#saving.add(file);
+    this.#saving.set(file, copy.text);
     this.changes.emit();
     try {
       const { version } = await this.backend.invoke("user_file_save", {
@@ -203,8 +205,11 @@ export class UserFiles {
 
   #take(file: UserFile, disk: Disk): void {
     const held = this.#of(file);
+    const { copy } = held;
     held.disk = disk;
-    if (held.copy?.text === (disk.text ?? "")) held.copy = undefined;
+    if (copy?.text === (disk.text ?? "")) held.copy = undefined;
+    else if (copy && disk.text === this.#saving.get(file))
+      held.copy = { text: copy.text, base: disk.version };
     this.#changed(file);
   }
 

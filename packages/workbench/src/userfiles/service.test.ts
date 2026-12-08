@@ -212,13 +212,16 @@ test.each([
   },
 );
 
-test("the saved version the watch brings before the save's answer leaves text typed meanwhile a copy of it, and so does text typed back to what the file was", async () => {
+test("the saved version the watch brings before the save's answer makes text typed meanwhile a copy of it at once, and so does text typed back to what the file was", async () => {
   const { files, fake, read } = await followed('{"a": 1}');
   const held = fake.hold("user_file_save");
   files.edit("settings", '{"a": 5}');
   const saving = files.save("settings");
   files.edit("settings", '{"a": 6}');
   read('{"a": 5}', B);
+  expect(files.text("settings")).toBe('{"a": 6}');
+  expect(files.dirty("settings")).toBe(true);
+  expect(files.changed("settings")).toBe(false);
   held.release({ version: B });
   await act(() => saving);
   expect(files.text("settings")).toBe('{"a": 6}');
