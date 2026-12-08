@@ -397,6 +397,8 @@ mod tests {
         /// Seeing the file, though it tells of a change only when a test
         /// says.
         Running,
+        /// As the app's does.
+        Real,
     }
 
     struct Fake {
@@ -414,6 +416,9 @@ mod tests {
         ) -> Started {
             self.tries.fetch_add(1, Ordering::SeqCst);
             let starts = *self.starts.lock().unwrap();
+            if starts == Starts::Real {
+                return (Kuberc::new(twigo_panic::reports().0).start)(file, changed, on_panic);
+            }
             if starts == Starts::Hung {
                 let _ = std::fs::read(file);
             }
@@ -786,6 +791,22 @@ mod tests {
         assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
         assert_eq!(restarted.elapsed(), BEAT);
         assert_eq!(duty.fake.tries(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_the_real_watch_sees_reaches_the_policy_before_the_next_tick() {
+        let mut duty = Duty::start(Starts::Real, Some("AllowAll"));
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+
+        let (seen, unseen) = mpsc::channel::<()>();
+        let stopped_clock =
+            tokio::task::spawn_blocking(move || unseen.recv_timeout(Duration::from_secs(10)));
+        let written = Instant::now();
+        duty.write("DenyAll");
+        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
+        assert_eq!(written.elapsed(), Duration::ZERO);
+        drop(seen);
+        stopped_clock.await.unwrap().unwrap_err();
     }
 
     #[tokio::test(start_paused = true)]
