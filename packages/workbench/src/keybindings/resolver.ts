@@ -1,4 +1,5 @@
 import { covers } from "../contextkey/implication";
+import { whenIsEntirelyIncluded } from "../contextkey/normalized";
 import {
   evaluate,
   parseWhen,
@@ -138,7 +139,7 @@ export class Resolver {
       .reverse();
   }
 
-  /** Whether later rules of other commands, on the same presses or on chords that start or continue the binding's, win between them wherever the binding's `when` holds; whether those commands are enabled is not weighed. */
+  /** Whether later rules of other commands, on the same presses or on chords that start or continue the binding's, win wherever the binding's `when` holds, one of them alone or all between them; whether those commands are enabled is not weighed. */
   #shadowed(binding: Binding): boolean {
     const sharing = this.#byFirst.get(pressId(binding.presses[0])) ?? [];
     const taking = sharing
@@ -147,12 +148,11 @@ export class Resolver {
         (later) =>
           later.command !== binding.command && overlaps(later.ids, binding.ids),
       );
+    const whens = taking.map(({ when }) => when);
     return (
-      taking.length > 0 &&
-      covers(
-        binding.when,
-        taking.map(({ when }) => when),
-      )
+      whens.length > 0 &&
+      (whens.some((when) => covers(binding.when, [when])) ||
+        covers(binding.when, whens))
     );
   }
 }
@@ -190,17 +190,13 @@ interface Resolved {
 }
 
 /**
- * A removal drops the default bindings of its command, as VS Code's does
- * (keybindingResolver.ts at 1.144.0): the removal's presses are a prefix of
- * the binding's, and the binding's `when` implies the removal's, `true` being
- * no `when`.
+ * A removal drops the default bindings of its command, as VS Code's
+ * `handleRemovals` does (keybindingResolver.ts at 1.144.0): the removal's
+ * presses are a prefix of the binding's, and the binding's `when` implies the
+ * removal's, `true` being no `when`.
  */
 function removes(removal: Resolved, binding: Binding): boolean {
   if (removal.command !== binding.command) return false;
   if (removal.ids?.some((id, at) => id !== binding.ids[at])) return false;
-  return (
-    removal.when === undefined ||
-    removal.when.op === "true" ||
-    covers(binding.when, [removal.when])
-  );
+  return whenIsEntirelyIncluded(binding.when, removal.when);
 }

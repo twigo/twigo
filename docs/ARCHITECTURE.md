@@ -2490,10 +2490,13 @@ interface Command extends CommandDescriptor {
     The last matching rule whose `when` holds wins.
     A rule whose command is disabled where the key is pressed does not fire, and the key goes on to the rule under it, a user rule's included.
   - A command's key hint, in menus, tooltips and the palette, is its winning binding that no later rule of another command takes: rules on the same presses, or on chords that start or continue its own, whose `when`s between them hold wherever the binding's does.
-    Later rules take it together where their `when`s cover the binding's, as one under `w` and one under `!w` do, as far as the expressions' structure shows: each comparison counts as a fact of its own, so `a == 1` does not rule out `a == 2`, and an expression of more than twelve different comparisons is not weighed and takes nothing.
+    Later rules take it where their `when`s cover the binding's, each alone first and then all together, as one under `w` and one under `!w` do, as far as the expressions' structure shows: each comparison counts as a fact of its own, so `a == 1` does not rule out `a == 2`.
+    Where the binding's `when` and the rules' hold more than twelve different comparisons they are not weighed, and the command keeps its hint.
     Where the layout maps two rules to one press the earlier command has no hint.
     Whether the later command is enabled is not weighed.
   - **A removal** in the user's `keybindings.json`, `{ "key": "mod+k", "command": "-k8s.resource.delete", "when": "listFocus" }`, drops bindings of the weights below the user's as VS Code's does ([`keybindingResolver.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/keybinding/common/keybindingResolver.ts)): those of that command whose presses begin with the removal's, any where it has no `key`, and whose `when` implies the removal's, any where it has none or it is `true`.
+    Implication is VS Code's `whenIsEntirelyIncluded`, structural and of any size, over the normal forms of the two expressions (`packages/workbench/src/contextkey/normalized.ts`): a negation is pushed into what it negates, so `a >= 5` and `!(a < 5)` are one expression, an `&&` over an `||` is distributed, and the terms are sorted and made unique.
+    It proves what that form shows and no more, so `a < 5` does not imply `a <= 5`; two regexes of one source but other flags are two expressions, which VS Code's comparison does not tell apart.
     A removal never drops a user rule.
   - **A key** is chords separated by spaces (`mod+k mod+s`), as in VS Code's `keybindings.json`, each chord prefix modifiers and a key: `mod` is ⌘ on macOS and Ctrl elsewhere, `ctrl`, `shift` and `alt` are themselves, and `cmd`, `meta` and `win` are the system key.
     The rest of the chord is its key, so `mod++` is `mod` and `+`.

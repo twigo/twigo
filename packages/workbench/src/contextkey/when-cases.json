@@ -1,5 +1,5 @@
 {
-  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
+  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. `included` holds two sources, either null for no `when`, and whether the first provably implies the second as VS Code's `whenIsEntirelyIncluded` has it, which a removal of a default binding goes by. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
   "context": {
     "listFocus": true,
     "inputFocus": false,
@@ -357,6 +357,91 @@
     { "source": "!(inputFocus || listFocus)", "holds": false },
     {
       "source": "listFocus&&resource.kind==Pod&&selection.count>1",
+      "holds": true
+    }
+  ],
+  "included": [
+    { "implying": null, "implied": null, "holds": true },
+    { "implying": null, "implied": "true", "holds": true },
+    { "implying": "true", "implied": null, "holds": true },
+    { "implying": "true", "implied": "true", "holds": true },
+    { "implying": "key1", "implied": null, "holds": true },
+    { "implying": "key1", "implied": "key1", "holds": true },
+    { "implying": "key1", "implied": "true", "holds": true },
+    { "implying": "!key1", "implied": null, "holds": true },
+    { "implying": "!key1", "implied": "!key1", "holds": true },
+    { "implying": "key2", "implied": null, "holds": true },
+    { "implying": "key2", "implied": "key2", "holds": true },
+    {
+      "implying": "key1 && key1 && key2 && key2",
+      "implied": "key2",
+      "holds": true
+    },
+    { "implying": "key1 && key2", "implied": "key2", "holds": true },
+    { "implying": "key1 && key2", "implied": "key1", "holds": true },
+    { "implying": "key1 && key2", "implied": null, "holds": true },
+    { "implying": "key1", "implied": "key1 || key2", "holds": true },
+    { "implying": "key1 || !key1", "implied": "key2 || !key2", "holds": true },
+    { "implying": "key1", "implied": "key1 || key2 && key3", "holds": true },
+    { "implying": "key1", "implied": "!key1", "holds": false },
+    { "implying": "!key1", "implied": "key1", "holds": false },
+    { "implying": "key1 && key2", "implied": "key3", "holds": false },
+    { "implying": "key1 && key2", "implied": "key4", "holds": false },
+    { "implying": "key1", "implied": "key2", "holds": false },
+    { "implying": "key1 || key2", "implied": "key2", "holds": false },
+    { "implying": null, "implied": "key2", "holds": false },
+    { "implying": "b && a", "implied": "a && b", "holds": true },
+    { "implying": "a", "implied": "a && b", "holds": false },
+    { "implying": "a || b", "implied": "a || b || c", "holds": true },
+    { "implying": "a || a || b", "implied": "a || b", "holds": true },
+    { "implying": "a || b", "implied": "a", "holds": false },
+    { "implying": "false", "implied": "a", "holds": true },
+    { "implying": "a && !a", "implied": "b", "holds": true },
+    { "implying": "a || !a", "implied": "b", "holds": false },
+    { "implying": "b", "implied": "a || !a", "holds": true },
+    { "implying": "a >= 5", "implied": "!(a < 5)", "holds": true },
+    { "implying": "!(a < 5)", "implied": "a >= 5", "holds": true },
+    { "implying": "a > 5", "implied": "!(a <= 5)", "holds": true },
+    { "implying": "a <= 5", "implied": "!(a > 5)", "holds": true },
+    { "implying": "!(a >= 5)", "implied": "a < 5", "holds": true },
+    { "implying": "a < 5", "implied": "!(a >= 5)", "holds": true },
+    { "implying": "a || b", "implied": "a || c", "holds": false },
+    { "implying": "a && b", "implied": "a && c", "holds": false },
+    { "implying": "a && b && c", "implied": "a && c", "holds": true },
+    { "implying": "a < 5", "implied": "a <= 5", "holds": false },
+    { "implying": "a > 5", "implied": "a >= 5", "holds": false },
+    { "implying": "a != x", "implied": "!(a == x)", "holds": true },
+    { "implying": "a == x", "implied": "a == y", "holds": false },
+    { "implying": "a == 1", "implied": "a", "holds": false },
+    { "implying": "a not in b", "implied": "!(a in b)", "holds": true },
+    { "implying": "a in b", "implied": "!(a not in b)", "holds": true },
+    { "implying": "!(a && b)", "implied": "!a || !b", "holds": true },
+    { "implying": "!a || !b", "implied": "!(a && b)", "holds": true },
+    { "implying": "!(a || b)", "implied": "!a && !b", "holds": true },
+    { "implying": "!a && !b", "implied": "!(a || b)", "holds": true },
+    {
+      "implying": "!(a || b && c)",
+      "implied": "!a && !b || !a && !c",
+      "holds": true
+    },
+    {
+      "implying": "!a && !b || !a && !c",
+      "implied": "!(a || b && c)",
+      "holds": true
+    },
+    {
+      "implying": "a && (b || c)",
+      "implied": "a && b || a && c",
+      "holds": true
+    },
+    { "implying": "a && b", "implied": "a && (b || c)", "holds": true },
+    { "implying": "a", "implied": "a && (b || c)", "holds": false },
+    { "implying": "a =~ /x/", "implied": "a =~ /x/", "holds": true },
+    { "implying": "a =~ /x/i", "implied": "a =~ /x/", "holds": false },
+    { "implying": "!(a =~ /x/)", "implied": "a =~ /x/", "holds": false },
+    {
+      "implying": "k0 == v && k1 == v && k2 == v && k3 == v && k4 == v && k5 == v && k6 == v && k7 == v && k8 == v && k9 == v && k10 == v && k11 == v && k12 == v && k13 == v",
+      "implied": "k13 == v && k12 == v && k11 == v && k10 == v && k9 == v && k8 == v && k7 == v && k6 == v && k5 == v && k4 == v && k3 == v && k2 == v && k1 == v && k0 == v",
       "holds": true
     }
   ]

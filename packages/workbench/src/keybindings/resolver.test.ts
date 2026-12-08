@@ -230,6 +230,40 @@ describe("removals", () => {
     expect(target.bindingsOf("open")).toEqual([]);
   });
 
+  test("a removal that copies a default's when removes it, however many comparisons it holds", () => {
+    const long = Array.from({ length: 14 }, (_, at) => `k${String(at)} == v`);
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [{ key: "mod+j", command: "open", when: long.join(" && ") }],
+      },
+      {
+        weight: "user",
+        rules: [{ command: "-open", when: long.join(" && ") }],
+      },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test.each([
+    ["a >= 5", "!(a < 5)"],
+    ["!(a < 5)", "a >= 5"],
+    ["a > 5", "!(a <= 5)"],
+    ["a != x", "!(a == x)"],
+    ["a not in b", "!(a in b)"],
+    ["!(a && b)", "!a || !b"],
+    ["a && (b || c)", "a && b || a && c"],
+  ])("a removal by %s removes a binding by %s", (removal, binding) => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [{ key: "mod+j", command: "open", when: binding }],
+      },
+      { weight: "user", rules: [{ command: "-open", when: removal }] },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
   test("a removal spares the user's own bindings", () => {
     const target = resolver(core, {
       weight: "user",
@@ -461,6 +495,33 @@ describe("shadowing", () => {
     );
     expect(target.bindingsOf("first")).toEqual([]);
     expect(target.bindingsOf("fourth")).toHaveLength(1);
+  });
+
+  test("a later rule that takes the key alone does so whatever the rules after it hold", () => {
+    const many = Array.from({ length: 12 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        { key: "mod+o", command: "second", when: "listFocus" },
+        { key: "mod+o", command: "third", when: many.join(" && ") },
+      ),
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test("a later rule of more than twelve different comparisons is not weighed, and the command keeps its key", () => {
+    const many = Array.from({ length: 13 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        {
+          key: "mod+o",
+          command: "second",
+          when: `listFocus || ${many.join(" && ")}`,
+        },
+      ),
+    );
+    expect(target.bindingsOf("open")).toHaveLength(1);
   });
 
   test("a later single chord shadows the chords that start with it, and a later chord shadows the single one it starts", () => {
