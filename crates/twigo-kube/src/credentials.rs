@@ -3,7 +3,9 @@
 //! terminal's stdin and stderr, three times for each client it builds
 //! (`kube-client/src/client/auth/mod.rs`, `client/builder.rs`).
 
+mod allow;
 mod exec;
+mod lookup;
 mod oidc;
 mod output;
 mod run;
@@ -13,7 +15,8 @@ mod source;
 mod tests;
 
 pub(crate) use exec::token_or_basic;
-pub use exec::{ApiVersion, Exec, ExecError, Mode};
+pub use exec::{ApiVersion, Exec, ExecError, Mode, Plugin};
+pub(crate) use lookup::clean;
 pub use oidc::{Oidc, OidcEntry, OidcError};
 pub use output::{Credential, OutputError};
 pub use run::RunError;

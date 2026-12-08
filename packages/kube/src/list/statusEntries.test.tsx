@@ -51,6 +51,7 @@ const withParts = (parts: Parts, status?: ViewState) =>
 
 const AZURE = {
   command: "kubelogin",
+  program: "/opt/homebrew/bin/kubelogin",
   args: ["get-token", "--login", "devicecode"],
   env: [],
   digest: "azure-prod-eu",

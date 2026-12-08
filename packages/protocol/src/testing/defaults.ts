@@ -89,7 +89,7 @@ export function startup(contexts: () => readonly Context[]): Replies {
     approvals_watch: null,
     agents_watch: null,
     mcp_clients: [],
-    exec_review: { reviewed: true, plugins: [] },
+    exec_review: { reviewed: true, plugins: [], denied: [] },
     context_auth_watch: { state: "none" },
     access_review: ({ checks }) => checks.map(() => true),
   };

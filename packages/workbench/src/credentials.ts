@@ -1,6 +1,7 @@
 import type {
   Backend,
   ContextAuth,
+  DeniedPlugin,
   ExecPlugin,
   ExecReview,
   ReviewedPlugin,
@@ -30,6 +31,7 @@ export class Credentials {
   /** How the active plugin's last run ended, if one did since it became active. */
   #settled: "ready" | "failed" | undefined;
   #review: readonly ReviewedPlugin[] = [];
+  #denied: readonly DeniedPlugin[] = [];
   /** The context whose untrusted plugin the trust prompt shows, once per activation. */
   #prompted: string | undefined;
   /** The plugin the open trust prompt shows; it closes if the kubeconfig changes it. */
@@ -72,6 +74,11 @@ export class Credentials {
     return this.#review;
   }
 
+  /** The plugins kuberc denies, which the review shows apart; empty once answered. */
+  get denied(): readonly DeniedPlugin[] {
+    return this.#denied;
+  }
+
   /** The plugin the open trust prompt shows, if it is open. */
   get prompt(): ExecPlugin | undefined {
     return this.#prompt;
@@ -100,7 +107,10 @@ export class Credentials {
     // First, so that the review, not the prompt, asks about the active
     // space's plugin.
     const review: ExecReview = await this.backend.invoke("exec_review", null);
-    if (!review.reviewed) this.#review = review.plugins;
+    if (!review.reviewed) {
+      this.#review = review.plugins;
+      this.#denied = review.denied;
+    }
     this.spaces.changes.subscribe(() => {
       this.#follow();
     });
@@ -117,6 +127,7 @@ export class Credentials {
     const active =
       this.#auth.state === "untrusted" ? this.#auth.plugin.digest : undefined;
     this.#review = [];
+    this.#denied = [];
     this.#prompted = context;
     this.changes.emit();
     try {
@@ -302,7 +313,9 @@ export class Credentials {
     }
     if (next.state === "untrusted" && this.#prompted !== context) {
       this.#prompted = context;
-      if (this.#review.length === 0) this.#prompt = next.plugin;
+      if (this.#review.length === 0 && this.#denied.length === 0) {
+        this.#prompt = next.plugin;
+      }
     }
     this.changes.emit();
   }

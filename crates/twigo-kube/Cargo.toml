@@ -38,7 +38,7 @@ ipnet.workspace = true
 jiff.workspace = true
 k8s-openapi.workspace = true
 kube = { workspace = true, features = ["ws"] }
-nix.workspace = true
+nix = { workspace = true, features = ["fs"] }
 notify-debouncer-full.workspace = true
 percent-encoding.workspace = true
 rustls.workspace = true

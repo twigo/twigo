@@ -299,6 +299,7 @@ fn plugin_code(error: &RunError) -> ErrorCode {
         RunError::NotFound(_) => ErrorCode::CredentialsPluginMissing,
         RunError::Cancelled(_) => ErrorCode::CredentialsPluginCancelled,
         RunError::Panicked(_) => ErrorCode::InternalPanic,
+        RunError::Denied(_) => ErrorCode::CredentialsPluginDenied,
         _ => ErrorCode::CredentialsPluginFailed,
     }
 }
@@ -541,6 +542,11 @@ mod tests {
             (
                 "a plugin that is missing",
                 run(RunError::NotFound("aws".to_owned())),
+                credential(false),
+            ),
+            (
+                "a plugin that kuberc denies",
+                run(RunError::Denied("no".to_owned())),
                 credential(false),
             ),
             (

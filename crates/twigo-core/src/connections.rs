@@ -1,15 +1,17 @@
 //! The clients of each context (ARCHITECTURE 3.2, 6.3): built when first
 //! asked for, rebuilt for every actor at once when the context's fingerprint
-//! or the login shell's proxy variables change, which retires the
-//! connections of the clients they replace.
+//! or the login shell's proxy variables change, or its `PATH` finds another
+//! program for the context's exec plugin, which retires the connections of
+//! the clients they replace.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use kube::Config;
 use kube::config::{KubeConfigOptions, KubeconfigError};
+use twigo_env::ShellEnv;
 use twigo_kube::client::{self, Clients, Cluster, Gate, Options, ProxyEnv, ProxyError, proxy_for};
-use twigo_kube::credentials::Provider;
+use twigo_kube::credentials::{Plugin, Provider};
 use twigo_kube::kubeconfig::{self, Fingerprint};
 use twigo_policy::ClusterDigest;
 
@@ -28,21 +30,36 @@ pub struct Connections {
 pub type Serving =
     Arc<dyn Fn(&Config, Gate, Options) -> Result<Clients, client::Error> + Send + Sync>;
 
-/// The last proxy variables and fingerprints followed.
+/// The last proxy variables, login shell and fingerprints followed.
 #[derive(Default)]
 struct Latest {
     env: Option<ProxyEnv>,
+    shell: Option<Arc<ShellEnv>>,
     fingerprints: Option<HashMap<String, Fingerprint>>,
 }
 
 impl Latest {
-    fn current(&self, context: &kubeconfig::Context, env: &ProxyEnv) -> bool {
+    fn current(
+        &self,
+        context: &kubeconfig::Context,
+        env: &ProxyEnv,
+        plugin: Option<&Plugin>,
+    ) -> bool {
         self.env.as_ref().is_none_or(|latest| latest == env)
             && self
                 .fingerprints
                 .as_ref()
                 .is_none_or(|latest| latest.get(&context.name) == Some(&context.fingerprint))
+            && !plugin
+                .zip(self.shell.as_deref())
+                .is_some_and(|(plugin, shell)| moved(plugin, shell))
     }
+}
+
+/// Whether `shell`'s `PATH` finds another program for the plugin's command
+/// than the one it runs, or none.
+fn moved(plugin: &Plugin, shell: &ShellEnv) -> bool {
+    plugin.exec().resolve(shell).ok().as_ref() != Some(plugin)
 }
 
 /// A context's clients, which retiring reaches while new ones are built.
@@ -64,6 +81,8 @@ impl Slot {
 struct Built {
     fingerprint: Fingerprint,
     env: ProxyEnv,
+    /// The exec plugin its credential comes from.
+    plugin: Option<Plugin>,
     clients: Arc<Clients>,
     version: Option<String>,
 }
@@ -103,6 +122,10 @@ impl Connections {
         }
         let config = config(context).await?;
         let proxy = proxy_for(&config.cluster_url, context.entries.proxy_url(), env)?;
+        let plugin = match &provider {
+            Some(Provider::Exec(source)) => Some(source.plugin().clone()),
+            Some(Provider::Oidc(_)) | None => None,
+        };
         let options = Options {
             proxy,
             provider,
@@ -111,10 +134,10 @@ impl Connections {
         #[cfg(feature = "test-util")]
         if let Some(serving) = self.serving.get() {
             let clients = Arc::new(serving(&config, gate, options)?);
-            return Ok(self.keep_built(context, env, &slot, clients));
+            return Ok(self.keep_built(context, env, plugin, &slot, clients));
         }
         let clients = Arc::new(Clients::new(&config, gate, options)?);
-        Ok(self.keep_built(context, env, &slot, clients))
+        Ok(self.keep_built(context, env, plugin, &slot, clients))
     }
 
     /// The context's clients, where they were built from what it and `env`
@@ -164,6 +187,7 @@ impl Connections {
         &self,
         context: &kubeconfig::Context,
         env: &ProxyEnv,
+        plugin: Option<Plugin>,
         slot: &Arc<Slot>,
         clients: Arc<Clients>,
     ) -> (Arc<Clients>, bool) {
@@ -174,10 +198,10 @@ impl Connections {
                 .get(&context.name)
                 .is_some_and(|kept| Arc::ptr_eq(kept, slot))
         };
-        if !(kept && latest.current(context, env)) {
-            // Built from a context or proxy variables that changed
-            // meanwhile, or for a slot `keep` dropped: whoever holds them
-            // moves to clients built from what holds now.
+        if !(kept && latest.current(context, env, plugin.as_ref())) {
+            // Built from a context, proxy variables or a plugin's program
+            // that changed meanwhile, or for a slot `keep` dropped: whoever
+            // holds them moves to clients built from what holds now.
             drop(latest);
             clients.connections().abandon();
             return (clients, false);
@@ -185,6 +209,7 @@ impl Connections {
         let replaced = slot.built.lock().expect("slot lock").replace(Built {
             fingerprint: context.fingerprint,
             env: env.clone(),
+            plugin,
             clients: Arc::clone(&clients),
             version: None,
         });
@@ -271,18 +296,26 @@ impl Connections {
     }
 
     /// Drops the clients built with other proxy variables than `env`, the
-    /// login shell's now, and retires their connections.
-    pub fn follow_env(&self, env: &ProxyEnv) {
+    /// login shell's now, or whose exec plugin runs another program than
+    /// `shell`'s `PATH` finds for it now, and retires their connections.
+    pub fn follow_env(&self, env: &ProxyEnv, shell: Arc<ShellEnv>) {
         let mut latest = self.latest.lock().expect("latest lock");
         latest.env = Some(env.clone());
         let contexts = self.contexts.lock().expect("connections lock");
         let mut gone = Vec::new();
         for slot in contexts.values() {
             let mut built = slot.built.lock().expect("slot lock");
-            if built.as_ref().is_some_and(|built| built.env != *env) {
+            if built.as_ref().is_some_and(|built| {
+                built.env != *env
+                    || built
+                        .plugin
+                        .as_ref()
+                        .is_some_and(|plugin| moved(plugin, &shell))
+            }) {
                 gone.extend(built.take().map(|built| built.clients));
             }
         }
+        latest.shell = Some(shell);
         drop(contexts);
         drop(latest);
         for clients in gone {
@@ -374,6 +407,13 @@ contexts:
 
     fn ca(dir: &Path, cert: &rcgen::CertifiedKey<rcgen::KeyPair>) {
         std::fs::write(dir.join("ca.pem"), cert.cert.pem()).unwrap();
+    }
+
+    fn no_shell() -> Arc<ShellEnv> {
+        Arc::new(ShellEnv::from_iter(std::iter::empty::<(
+            std::ffi::OsString,
+            std::ffi::OsString,
+        )>()))
     }
 
     #[tokio::test]
@@ -675,7 +715,7 @@ contexts:
         assert!(a_retired.has_changed().unwrap(), "its CA file changed");
         assert!(!b_retired.has_changed().unwrap(), "it did not change");
         connections.keep(&catalog.contexts);
-        connections.follow_env(&env);
+        connections.follow_env(&env, no_shell());
         assert!(
             !b_retired.has_changed().unwrap(),
             "the same contexts and proxy retire nothing"
@@ -684,7 +724,7 @@ contexts:
         let proxied = ProxyEnv::from_vars(|name| {
             (name == "HTTPS_PROXY").then(|| "http://proxy.example:3128".to_owned())
         });
-        connections.follow_env(&proxied);
+        connections.follow_env(&proxied, no_shell());
         assert!(b_retired.has_changed().unwrap(), "the proxy changed");
     }
 
@@ -727,6 +767,87 @@ contexts:
             .unwrap()
             .0;
         assert!(Arc::ptr_eq(&current, &again), "the current ones are kept");
+    }
+
+    #[tokio::test]
+    async fn clients_whose_plugin_the_shell_s_path_finds_elsewhere_or_nowhere_are_retired() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config"),
+            "
+clusters: [{ name: a, cluster: { server: 'https://a.example:6443' } }]
+contexts: [{ name: kind-a, context: { cluster: a, user: u } }]
+users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, interactiveMode: Never, command: aws } } }]
+",
+        )
+        .unwrap();
+        for bin in ["first", "second"] {
+            let program = dir.path().join(bin).join("aws");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(
+                &program,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let shell = |dirs: &[&str]| {
+            let path = std::env::join_paths(dirs.iter().map(|bin| dir.path().join(bin))).unwrap();
+            Arc::new(ShellEnv::from_iter([(
+                std::ffi::OsString::from("PATH"),
+                path,
+            )]))
+        };
+        let registry = twigo_kube::credentials::Registry::new(
+            tokio::sync::watch::channel(None).1,
+            tokio::sync::watch::channel(None).1,
+            tokio::sync::watch::channel(false).1,
+            twigo_kube::credentials::Timeouts::default(),
+        );
+        let catalog = load(dir.path());
+        let a = find(&catalog, "kind-a");
+        let exec = a.entries.exec().unwrap().unwrap();
+        let plugin = |shell: &ShellEnv| {
+            Some(Provider::Exec(
+                registry.source(exec.resolve(shell).unwrap()),
+            ))
+        };
+        let connections = Connections::default();
+        let env = ProxyEnv::default();
+        let first = shell(&["first"]);
+        connections.follow_env(&env, Arc::clone(&first));
+        let built = connections
+            .clients(a, &env, plugin(&first), Gate::unrestricted())
+            .await
+            .unwrap()
+            .0;
+        let retired = built.connections().retired();
+
+        connections.follow_env(&env, shell(&["first", "second"]));
+        assert!(!retired.has_changed().unwrap(), "the same program");
+
+        let second = shell(&["second", "first"]);
+        connections.follow_env(&env, Arc::clone(&second));
+        assert!(retired.has_changed().unwrap(), "another program");
+        let stale = connections
+            .clients(a, &env, plugin(&first), Gate::unrestricted())
+            .await
+            .unwrap();
+        assert!(!stale.1);
+        assert!(
+            *stale.0.connections().abandoned().borrow(),
+            "built for the program the shell found before"
+        );
+        let (current, kept) = connections
+            .clients(a, &env, plugin(&second), Gate::unrestricted())
+            .await
+            .unwrap();
+        assert!(kept);
+        assert!(!Arc::ptr_eq(&built, &current));
+
+        let retired = current.connections().retired();
+        connections.follow_env(&env, shell(&["third"]));
+        assert!(retired.has_changed().unwrap(), "no program");
     }
 
     #[tokio::test]
@@ -805,7 +926,7 @@ contexts:
         tokio::task::yield_now().await;
         connections.keep(std::iter::empty());
         connections.keep(&catalog.contexts);
-        connections.follow_env(&proxied);
+        connections.follow_env(&proxied, no_shell());
         let fresh = connections
             .clients(&a, &proxied, None, Gate::unrestricted())
             .await

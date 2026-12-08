@@ -264,6 +264,7 @@ fn setup(text: &str) -> Setup {
     let env: ShellEnv = Vec::<(OsString, OsString)>::new().into_iter().collect();
     let registry = Registry::new(
         watch::channel(Some(Arc::new(env))).1,
+        watch::channel(Some(Arc::new(twigo_kube::kuberc::Policy::AllowAll))).1,
         watch::channel(true).1,
         Timeouts::default(),
     );

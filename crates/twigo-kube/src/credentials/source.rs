@@ -22,10 +22,11 @@ use twigo_env::ShellEnv;
 
 use std::path::PathBuf;
 
-use super::exec::{Exec, Mode};
+use super::exec::{Mode, Plugin};
 use super::oidc::{Oidc, OidcEntry, Unsaved};
 use super::output::Credential;
 use super::run::{self, RunError};
+use crate::kuberc::Policy;
 
 /// A credential counts as expired this long before it does, so that a
 /// request never carries one that expires on its way (ARCHITECTURE 6.2).
@@ -73,6 +74,8 @@ struct Shared {
     /// The login shell's environment, None until it is known; a run waits
     /// for it.
     env: watch::Receiver<Option<Arc<ShellEnv>>>,
+    /// kuberc's policy, None until it has been read; a run waits for it.
+    policy: watch::Receiver<Option<Arc<Policy>>>,
     /// Whether a Twigo window has the focus.
     focused: watch::Receiver<bool>,
     timeouts: Timeouts,
@@ -81,6 +84,7 @@ struct Shared {
 impl Registry {
     pub fn new(
         env: watch::Receiver<Option<Arc<ShellEnv>>>,
+        policy: watch::Receiver<Option<Arc<Policy>>>,
         focused: watch::Receiver<bool>,
         timeouts: Timeouts,
     ) -> Self {
@@ -90,9 +94,25 @@ impl Registry {
             unsaved: Unsaved::default(),
             shared: Shared {
                 env,
+                policy,
                 focused,
                 timeouts,
             },
+        }
+    }
+
+    /// Drops the credential of each plugin that kuberc's policy denies now,
+    /// as soon as it does (ARCHITECTURE 6.2).
+    pub fn enforce(&self) {
+        let sources: Vec<_> = self
+            .sources
+            .lock()
+            .expect("registry lock")
+            .values()
+            .filter_map(Weak::upgrade)
+            .collect();
+        for source in sources {
+            source.denied(&mut source.state());
         }
     }
 
@@ -105,14 +125,14 @@ impl Registry {
         }
     }
 
-    pub fn source(&self, exec: Exec) -> Arc<Source> {
-        let key = exec.key();
+    pub fn source(&self, plugin: Plugin) -> Arc<Source> {
+        let key = plugin.key();
         let mut sources = self.sources.lock().expect("registry lock");
         if let Some(source) = sources.get(&key).and_then(Weak::upgrade) {
             return source;
         }
         sources.retain(|_, source| source.strong_count() > 0);
-        let source = Arc::new(Source::new(exec, self.shared.clone()));
+        let source = Arc::new(Source::new(plugin, self.shared.clone()));
         sources.insert(key, Arc::downgrade(&source));
         source
     }
@@ -179,7 +199,7 @@ pub enum CredentialError {
 }
 
 pub struct Source {
-    exec: Exec,
+    plugin: Plugin,
     shared: Shared,
     state: Mutex<State>,
     status: watch::Sender<Status>,
@@ -216,23 +236,23 @@ struct Run {
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Source")
-            .field("command", &self.exec.command())
+            .field("command", &self.plugin.exec().command())
             .finish_non_exhaustive()
     }
 }
 
 impl Source {
-    fn new(exec: Exec, shared: Shared) -> Self {
+    fn new(plugin: Plugin, shared: Shared) -> Self {
         Self {
-            exec,
+            plugin,
             shared,
             state: Mutex::default(),
             status: watch::Sender::new(Status::Idle),
         }
     }
 
-    pub fn exec(&self) -> &Exec {
-        &self.exec
+    pub fn plugin(&self) -> &Plugin {
+        &self.plugin
     }
 
     pub fn status(&self) -> watch::Receiver<Status> {
@@ -246,6 +266,9 @@ impl Source {
         loop {
             let done = {
                 let mut state = self.state();
+                if let Some(denied) = self.denied(&mut state) {
+                    return Err(denied.into());
+                }
                 let kept = state
                     .kept_until
                     .is_none_or(|until| Timestamp::now() < until);
@@ -272,7 +295,7 @@ impl Source {
                 }
             };
             match done {
-                Some(done) => return Ok(outcome(done, self.exec.command()).await?),
+                Some(done) => return Ok(outcome(done, self.plugin.exec().command()).await?),
                 None => {
                     if focused.changed().await.is_err() {
                         std::future::pending::<()>().await;
@@ -290,7 +313,10 @@ impl Source {
         if !self.signs_in() {
             return self.credential().await;
         }
-        let state = self.state();
+        let mut state = self.state();
+        if let Some(denied) = self.denied(&mut state) {
+            return Err(denied.into());
+        }
         let kept = state
             .kept_until
             .is_none_or(|until| Timestamp::now() < until);
@@ -311,7 +337,7 @@ impl Source {
         match state.run.as_mut() {
             None => {
                 let done = self.start(&mut state, true);
-                let command = self.exec.command().to_owned();
+                let command = self.plugin.exec().command().to_owned();
                 Some(async move { outcome(done, &command).await })
             }
             Some(run) if !run.shown => {
@@ -330,10 +356,24 @@ impl Source {
     /// shell's environment, which Azure/kubelogin reads its login method
     /// from too; as the entry alone says until that environment is known.
     pub fn signs_in(&self) -> bool {
+        let exec = self.plugin.exec();
         match &*self.shared.env.borrow() {
-            Some(env) => self.exec.signs_in_with(env),
-            None => self.exec.sign_in(),
+            Some(env) => exec.signs_in_with(env),
+            None => exec.sign_in(),
         }
+    }
+
+    /// Why kuberc's policy, as last read, denies the plugin, dropping the
+    /// credential it keeps; none while it allows or is not known yet.
+    fn denied(&self, state: &mut State) -> Option<RunError> {
+        let policy = self.shared.policy.borrow().clone()?;
+        let env = self.shared.env.borrow().clone()?;
+        let denied = self.plugin.allowed(&policy, &env).err()?;
+        state.kept_until = None;
+        if state.credential.take().is_some() && state.run.is_none() {
+            self.status.send_replace(Status::Idle);
+        }
+        Some(denied)
     }
 
     fn kill(&self) {
@@ -404,7 +444,11 @@ impl Source {
         tokio::spawn(async move {
             let result = twigo_panic::contain(ITEM, source.run(cancelled))
                 .await
-                .unwrap_or_else(|_| Err(RunError::Panicked(source.exec.command().to_owned())))
+                .unwrap_or_else(|_| {
+                    Err(RunError::Panicked(
+                        source.plugin.exec().command().to_owned(),
+                    ))
+                })
                 .map(Arc::new);
             let mut state = source.state();
             let output = state.run.take().map(|run| run.output).unwrap_or_default();
@@ -423,7 +467,7 @@ impl Source {
                     });
                 }
                 Err(error) => {
-                    if source.signs_in() {
+                    if source.signs_in() && !matches!(error, RunError::Denied(_)) {
                         state.held = Some(error.clone());
                     }
                     source.status.send_replace(Status::Failed {
@@ -439,7 +483,7 @@ impl Source {
     }
 
     async fn run(&self, cancelled: oneshot::Receiver<()>) -> Result<Credential, RunError> {
-        if self.exec.mode() == Mode::Always {
+        if self.plugin.exec().mode() == Mode::Always {
             return Err(RunError::NeedsTerminal);
         }
         let env = Arc::clone(
@@ -452,6 +496,16 @@ impl Source {
                 .as_ref()
                 .expect("waited for"),
         );
+        let policy = self
+            .shared
+            .policy
+            .clone()
+            .wait_for(Option::is_some)
+            .await
+            .expect("the policy outlives its sources")
+            .clone()
+            .expect("waited for");
+        self.plugin.allowed(&policy, &env)?;
         let cancel = async {
             // Dropped unsent only when the run is over.
             if cancelled.await.is_err() {
@@ -472,7 +526,7 @@ impl Source {
         let mut head = Vec::new();
         let mut tail = Vec::new();
         let mut cut = false;
-        run::run(&self.exec, &env, timeout, cancel, started, |mut chunk| {
+        run::run(&self.plugin, &env, timeout, cancel, started, |mut chunk| {
             let taken = OUTPUT_HEAD.saturating_sub(head.len()).min(chunk.len());
             head.extend_from_slice(&chunk[..taken]);
             chunk = &chunk[taken..];

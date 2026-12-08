@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use twigo_env::ShellEnv;
 
-use super::exec::Exec;
+use super::exec::Plugin;
 use super::output::{self, Credential, OutputError};
 
 /// An `ExecCredential` is a few KiB; past this a plugin is printing without
@@ -45,21 +45,26 @@ pub enum RunError {
     NeedsTerminal,
     #[error("Twigo stopped the run of {0} on an internal error")]
     Panicked(String),
+    /// kuberc's policy does not let it run, in client-go's words with the
+    /// kuberc's path.
+    #[error("{0}")]
+    Denied(String),
 }
 
-/// Runs `exec` once with `env`, the login shell's environment, tells
+/// Runs `plugin` once with `env`, the login shell's environment, tells
 /// `started` the process group it runs in, and passes each chunk of its
 /// stderr to `stderr`.
 pub(super) async fn run(
-    exec: &Exec,
+    plugin: &Plugin,
     env: &ShellEnv,
     timeout: Duration,
     cancel: impl Future<Output = ()>,
     started: impl FnOnce(Pid),
     mut stderr: impl FnMut(&[u8]),
 ) -> Result<Credential, RunError> {
+    let exec = plugin.exec();
     let command = exec.command().to_owned();
-    let mut child = spawn(exec, env).map_err(|error| match error.kind() {
+    let mut child = spawn(plugin, env).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => RunError::NotFound(command.clone()),
         _ => RunError::Start {
             command: command.clone(),
@@ -149,13 +154,14 @@ pub(super) async fn run(
     Ok(output::parse(&printed, exec.api_version())?)
 }
 
-/// The plugin gets the login shell's environment, then the entry's `env`,
-/// then `KUBERNETES_EXEC_INFO`, the last of each name winning, as client-go
-/// builds it. A command without a path separator is looked up on that
-/// environment's `PATH`.
-fn spawn(exec: &Exec, env: &ShellEnv) -> io::Result<tokio::process::Child> {
-    let mut command = Command::new(exec.command());
+/// The program runs with the command as its `argv[0]`, and gets the login
+/// shell's environment, then the entry's `env`, then `KUBERNETES_EXEC_INFO`,
+/// the last of each name winning, as client-go builds it.
+fn spawn(plugin: &Plugin, env: &ShellEnv) -> io::Result<tokio::process::Child> {
+    let exec = plugin.exec();
+    let mut command = Command::new(plugin.program());
     command
+        .arg0(plugin.command())
         .args(exec.args())
         .env_clear()
         .envs(env.iter())

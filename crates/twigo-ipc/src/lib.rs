@@ -50,7 +50,9 @@ pub use approval::{
 };
 pub use channel::{Frame, Message, NoChannel};
 pub use command::NAMES;
-pub use credentials::{ContextAuth, EnvVar, ExecPlugin, ExecReview, PluginStatus, ReviewedPlugin};
+pub use credentials::{
+    ContextAuth, DeniedPlugin, EnvVar, ExecPlugin, ExecReview, PluginStatus, ReviewedPlugin,
+};
 pub use diagnostics::{DiagnosticsEntry, DiagnosticsLevel, LogVerbosity, SetLogLevel};
 pub use discovery::{ClusterVersion, Discovered, Resource};
 pub use environment::ShellEnvironment;

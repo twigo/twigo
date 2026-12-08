@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ContextAuth, PluginStatus } from "@twigo/protocol";
-import type { FakeBackend } from "@twigo/protocol/testing";
+import { wire, type FakeBackend } from "@twigo/protocol/testing";
 import {
   AWS,
   AZURE,
@@ -116,6 +116,29 @@ test("the first start's review asks instead of the prompt", async () => {
   expect(credentials.prompt).toBeUndefined();
 });
 
+test("a review of the plugins kuberc denies asks instead of the prompt too", async () => {
+  const fake = threeSpaces();
+  credentialed(fake, { ...trusted(), "prod-eu": untrusted(AZURE) });
+  review(
+    fake,
+    [],
+    [
+      {
+        command: "aws",
+        args: [],
+        contexts: ["dev"],
+        error: wire("credentials.plugin-denied", "denied"),
+      },
+    ],
+  );
+  fake.reply("exec_trust", null);
+  const { credentials } = await started(fake);
+  expect(credentials.denied.map((p) => p.contexts)).toEqual([["dev"]]);
+  expect(credentials.prompt).toBeUndefined();
+  await credentials.answerReview([]);
+  expect(credentials.denied).toEqual([]);
+});
+
 test("a sign-in that prints a code shows the panel at once, a silent one after a moment", async () => {
   const printing = await started(
     scripted({ "prod-eu": using(AZURE, running(DEVICE_CODE)) }).fake,
@@ -187,7 +210,14 @@ test("a watch waits for the one before it to answer, since Rust keeps the follow
 test("a change that arrives before the answer is the newer state of the context", async () => {
   const plugin = (digest: string, status: PluginStatus): ContextAuth => ({
     state: "plugin",
-    plugin: { command: "kubelogin", args: [], env: [], digest, signsIn: false },
+    plugin: {
+      command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
+      args: [],
+      env: [],
+      digest,
+      signsIn: false,
+    },
     status,
   });
   const newer = plugin("newer", { state: "ready", expires: null });
@@ -206,6 +236,7 @@ test("what the watch of a context left sends, before its answer or with it, is n
     state: "plugin",
     plugin: {
       command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
       args: [],
       env: [],
       digest: "left",
@@ -468,6 +499,7 @@ test("a panel closed for a run stays closed in another space that shares the plu
     state: "plugin",
     plugin: {
       command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
       args: [],
       env: [],
       digest: "shared",
@@ -560,7 +592,14 @@ test("a credential comes after none or a failed run, not after a run its own rej
       act(() => {
         push("prod-eu", {
           state: "plugin",
-          plugin: { command: "aws", args: [], env: [], digest, signsIn: false },
+          plugin: {
+            command: "aws",
+            program: "/opt/homebrew/bin/aws",
+            args: [],
+            env: [],
+            digest,
+            signsIn: false,
+          },
           status,
         });
       });

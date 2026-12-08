@@ -741,8 +741,10 @@ users:
         let user = kubeconfig.auth_infos[0].auth_info.as_ref().unwrap();
         let exec = Exec::of("u", user, &Default::default()).unwrap().unwrap();
         let env: ShellEnv = std::env::vars_os().collect();
+        let plugin = exec.resolve(&env).unwrap();
         let registry = Registry::new(
             watch::channel(Some(Arc::new(env))).1,
+            watch::channel(Some(Arc::new(crate::kuberc::Policy::AllowAll))).1,
             watch::channel(true).1,
             Timeouts::default(),
         );
@@ -753,7 +755,7 @@ users:
             &Config::new(http::Uri::from_static("https://fake.invalid")),
             Gate::unrestricted(),
             Options {
-                provider: Some(Provider::Exec(registry.source(exec))),
+                provider: Some(Provider::Exec(registry.source(plugin))),
                 ..Options::default()
             },
             Pipe::new(service),

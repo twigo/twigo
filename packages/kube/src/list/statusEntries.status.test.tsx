@@ -28,6 +28,7 @@ test("the status bar says an error by its code's family", () => {
       { code: "kubeconfig.unparsable" },
       { code: "context.missing-user" },
       { code: "credentials.plugin-failed" },
+      { code: "credentials.plugin-denied" },
       { code: "answer.undecodable" },
       { code: "server.other" },
       {
@@ -41,6 +42,7 @@ test("the status bar says an error by its code's family", () => {
     "Kubeconfig error",
     "Kubeconfig error",
     "Sign-in failed",
+    "Denied by kuberc",
     "Error",
     "Server error",
     "BadRequest",

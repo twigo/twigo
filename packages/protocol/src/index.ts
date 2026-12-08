@@ -100,6 +100,7 @@ export type {
   ServerStatus,
   ExecPlugin,
   ExecReview,
+  DeniedPlugin,
   Grouping,
   Gvr,
   BusyWhy,

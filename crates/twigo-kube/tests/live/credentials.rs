@@ -146,15 +146,17 @@ impl Live {
             .collect::<Vec<(OsString, OsString)>>()
             .into_iter()
             .collect();
+        let plugin = exec.resolve(&shell).unwrap();
         let registry = Registry::new(
             watch::channel(Some(Arc::new(shell))).1,
+            watch::channel(Some(Arc::new(twigo_kube::kuberc::Policy::AllowAll))).1,
             watch::channel(true).1,
             timeouts,
         );
         let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
             .await
             .unwrap();
-        let source = registry.source(exec);
+        let source = registry.source(plugin);
         let clients = Clients::new(
             &config,
             Gate::unrestricted(),

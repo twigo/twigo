@@ -1,5 +1,6 @@
 //! The files a person or a tool writes, which Twigo follows as they change:
-//! the kubeconfigs and their terminals' copies, and Twigo's settings files.
+//! the kubeconfigs and their terminals' copies, kubectl's kuberc, and Twigo's
+//! settings files.
 //!
 //! Writers replace such a file by a rename, write it in place, delete it and
 //! make it again, so a watch follows the directory each file's way ends in
@@ -225,7 +226,7 @@ impl Watch {
         let scope = inject::Scope::current();
         #[expect(
             clippy::disallowed_methods,
-            reason = "left to tokio (ARCHITECTURE 2.1): a watch's thread, which ends with its `Watch` or its follower; the loop runs under catch_unwind and a panic calls `on_panic`, through which the kubeconfig and the settings watch tell the supervisor, which starts them again, while a terminal's kubeconfig watch, the one 2.1 leaves to tokio, then offers no more of its file, and only the log shows it"
+            reason = "left to tokio (ARCHITECTURE 2.1): a watch's thread, which ends with its `Watch` or its follower; the loop runs under catch_unwind and a panic calls `on_panic`, through which the kubeconfig, the settings and the kuberc watch tell the supervisor, which has them start again, while a terminal's kubeconfig watch, the one 2.1 leaves to tokio, then offers no more of its file, and only the log shows it"
         )]
         std::thread::Builder::new()
             .name(name.into())
@@ -362,7 +363,7 @@ impl<W: Watcher> Watched<W> {
             let error = failure.source;
             match failure.origin {
                 Some(PathOp::Watch(dir, _)) => {
-                    tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
+                    tracing::trace!(path = %dir.display(), %error, "could not watch a directory");
                     if self.dirs.contains(&dir) {
                         held.insert(dir.clone());
                     }
@@ -374,7 +375,7 @@ impl<W: Watcher> Watched<W> {
                 }
                 Some(_) => {}
                 None => {
-                    tracing::warn!(%error, "could not watch the directories");
+                    tracing::trace!(%error, "could not watch the directories");
                     let why = error.set_paths(Vec::new()).to_string();
                     for dir in &dirs {
                         failed.entry(dir.clone()).or_insert_with(|| why.clone());

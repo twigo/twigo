@@ -27,6 +27,11 @@ const THREE: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
 contexts: [{ name: kind-a, context: { cluster: c } }, { name: kind-b, context: { cluster: c } }, { name: kind-c, context: { cluster: c } }]
 ";
+const PLUGIN: &str = "
+clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
+contexts: [{ name: kind-a, context: { cluster: c, user: u } }]
+users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, interactiveMode: Never, command: /nowhere/plugin } } }]
+";
 
 fn write(dir: &Path, text: &str) {
     std::fs::write(dir.join("config"), text).unwrap();
@@ -48,6 +53,36 @@ fn listed(core: &Core) -> usize {
         .borrow()
         .as_ref()
         .map_or(0, |contexts| contexts.iter().count())
+}
+
+fn kuberc(home: &Path, policy: &str) {
+    let file = home.join(".kube").join("kuberc");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        format!(
+            "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: {policy}\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn at_home(home: &Path) -> (watch::Sender<Status>, watch::Receiver<Status>) {
+    watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter([(
+        OsString::from("HOME"),
+        home.as_os_str().to_owned(),
+    )]))))
+}
+
+async fn denied(core: &Core, what: &str, denies: bool) {
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while core.review().await.denied.is_empty() == denies {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| panic!("not within ten seconds: {what}"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -94,6 +129,44 @@ async fn a_settings_watch_that_panics_is_followed_again() {
 
     std::fs::write(&file, r#"{"list.flash": false}"#).unwrap();
     assert!(!next(&mut settings).await.list_flash, "the new watch");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kuberc_watch_that_panics_is_followed_again() {
+    inject::arm("kuberc watch", 2);
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), PLUGIN);
+    kuberc(dir.path(), "DenyAll");
+    let (_status, followed) = at_home(dir.path());
+    let core = core(dir.path()).start_for_tests(followed, Some(dir.path().join("config")));
+    denied(&core, "the first read", true).await;
+
+    kuberc(dir.path(), "AllowAll");
+    denied(&core, "the kuberc read again", false).await;
+    until("the watch panicked", || inject::armed("kuberc watch") < 2).await;
+
+    kuberc(dir.path(), "DenyAll");
+    until(
+        "the supervisor starts the watch again, which sees the next change",
+        || inject::armed("kuberc watch") == 0,
+    )
+    .await;
+    denied(&core, "the change", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kuberc_duty_that_panics_starts_again_and_follows_the_kuberc() {
+    inject::arm("kuberc", 1);
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), PLUGIN);
+    kuberc(dir.path(), "DenyAll");
+    let (_status, followed) = at_home(dir.path());
+    let core = core(dir.path()).start_for_tests(followed, Some(dir.path().join("config")));
+    denied(&core, "the duty started again reads the kuberc", true).await;
+    assert_eq!(inject::armed("kuberc"), 0, "it panicked");
+
+    kuberc(dir.path(), "AllowAll");
+    denied(&core, "a change reaches the policy", false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

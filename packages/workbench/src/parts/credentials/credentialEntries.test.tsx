@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ContextAuth } from "@twigo/protocol";
-import type { FakeBackend } from "@twigo/protocol/testing";
+import { wire, type FakeBackend } from "@twigo/protocol/testing";
 import {
   AWS,
   AZURE,
@@ -28,7 +28,7 @@ import { inWorkbench } from "../../testing";
 import { StatusEntries } from "../StatusBar";
 import { useCredentialEntries } from "./credentialEntries";
 import { SignInBody } from "./SignIn";
-import { TrustDialog } from "./TrustDialog";
+import { ReviewDialog, TrustDialog } from "./TrustDialog";
 
 afterEach(cleanup);
 
@@ -97,6 +97,98 @@ test("the trust prompt shows the whole command before anything runs", async () =
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
   expect(screen.getByRole("button", { name: "Trust kubelogin?" })).toBeTruthy();
+});
+
+test("the trust prompt names the program a bare command runs", async () => {
+  await show(scripted({ "prod-eu": untrusted(AWS) }).fake);
+  expect(await screen.findByText("runs /opt/homebrew/bin/aws")).toBeTruthy();
+});
+
+test("a command that is not found says so with its install hint and asks no trust", async () => {
+  await show(
+    scripted({
+      "prod-eu": {
+        state: "missing",
+        command: "aws",
+        error: wire(
+          "credentials.plugin-missing",
+          "exec: executable aws not found",
+        ),
+        installHint: "brew install awscli",
+      },
+    }).fake,
+  );
+  const entry = await screen.findByRole("status");
+  expect(entry.textContent).toBe("aws not found");
+  expect(entry.title).toContain("brew install awscli");
+  expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
+});
+
+const DENY_ALL = wire(
+  "credentials.plugin-denied",
+  '/home/kuberc: plugin "aws" not allowed: policy set to "DenyAll"',
+);
+
+test("a plugin kuberc denies says why and asks no trust", async () => {
+  await show(
+    scripted({
+      "prod-eu": { state: "denied", command: "aws", error: DENY_ALL },
+    }).fake,
+  );
+  const entry = await screen.findByRole("status");
+  expect(entry.textContent).toBe("aws denied by kuberc");
+  expect(entry.title).toContain(DENY_ALL.message);
+  expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
+});
+
+async function reviewing(plugins: boolean) {
+  const fake = threeSpaces();
+  credentialed(fake, { "prod-eu": untrusted(AZURE) });
+  review(fake, plugins ? [{ plugin: AZURE, contexts: ["prod-eu"] }] : [], [
+    {
+      command: "aws",
+      args: ["eks", "get-token"],
+      contexts: ["dev"],
+      error: DENY_ALL,
+    },
+  ]);
+  fake.reply("exec_trust", null);
+  fake.reply("context_sign_in", null);
+  const workbench = await testWorkbench(fake);
+  await act(() => workbench.credentials.start());
+  render(<ReviewDialog />, { wrapper: inWorkbench(workbench) });
+  return fake;
+}
+
+test("the review shows a plugin kuberc denies apart, with its reason and nothing to choose", async () => {
+  const fake = await reviewing(true);
+  expect(
+    await screen.findByText(
+      `Your kuberc does not let it run: ${DENY_ALL.message}`,
+    ),
+  ).toBeTruthy();
+  expect(document.body.textContent).toContain("aws eks get-token");
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Trust all" }));
+  await vi.waitFor(() => {
+    expect(fake.requests("exec_trust")).toEqual([[AZURE.digest]]);
+  });
+});
+
+test("a review of denied plugins alone has nothing to trust", async () => {
+  const fake = await reviewing(false);
+  await screen.findByText(
+    `Your kuberc does not let it run: ${DENY_ALL.message}`,
+  );
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Trust/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await vi.waitFor(() => {
+    expect(fake.requests("exec_trust")).toEqual([[]]);
+  });
+  expect(
+    screen.queryByText(`Your kuberc does not let it run: ${DENY_ALL.message}`),
+  ).toBeNull();
 });
 
 test("the link opens through Rust and is no anchor the webview could follow", async () => {
