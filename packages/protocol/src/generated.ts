@@ -456,7 +456,11 @@ unlockedUntil: number | null, };
 /**
  * How a context gets its credentials.
  */
-export type ContextAuth = { "state": "none" } | { "state": "invalid", error: IpcError, } | { "state": "untrusted", plugin: ExecPlugin, } | { "state": "plugin", plugin: ExecPlugin, status: PluginStatus, };
+export type ContextAuth = { "state": "none" } | { "state": "invalid", error: IpcError, } | { "state": "missing", command: string, error: IpcError, 
+/**
+ * The kubeconfig's `installHint`.
+ */
+installHint: string | null, } | { "state": "untrusted", plugin: ExecPlugin, } | { "state": "plugin", plugin: ExecPlugin, status: PluginStatus, };
 
 export type ContextColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
 
@@ -596,10 +600,15 @@ unavailable: IpcError | null, };
 /**
  * An exec credential plugin as the kubeconfig names it (ARCHITECTURE 6.2).
  */
-export type ExecPlugin = { command: string, args: Array<string>, env: Array<EnvVar>, 
+export type ExecPlugin = { command: string, 
 /**
- * Identifies what the person trusts: the command, its arguments and
- * its environment.
+ * The program it runs: the command, or the file the login shell's
+ * `PATH` finds for a bare one.
+ */
+program: string, args: Array<string>, env: Array<EnvVar>, 
+/**
+ * Identifies what the person trusts: the command, the program, its
+ * arguments and its environment.
  */
 digest: string, 
 /**

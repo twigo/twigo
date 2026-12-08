@@ -40,6 +40,7 @@ impl From<&ClientsError> for IpcError {
             ClientsError::NoPlugin(_) => ErrorCode::ContextNoPlugin,
             ClientsError::Invalid(..) | ClientsError::Connect(..) => ErrorCode::ContextInvalid,
             ClientsError::Oidc(..) => ErrorCode::CredentialsOidcConfig,
+            ClientsError::Missing(..) => ErrorCode::CredentialsPluginMissing,
             ClientsError::Untrusted(..) => ErrorCode::CredentialsUntrusted,
         };
         IpcError::new(code, error.to_string())
@@ -49,7 +50,9 @@ impl From<&ClientsError> for IpcError {
 impl From<&ClientsError> for ConnectError {
     fn from(error: &ClientsError) -> Self {
         let class = match error {
-            ClientsError::Untrusted(..) => Class::Credential { unanswered: false },
+            ClientsError::Missing(..) | ClientsError::Untrusted(..) => {
+                Class::Credential { unanswered: false }
+            }
             ClientsError::NoContext(_) | ClientsError::NoPlugin(_) => Class::NotFound,
             ClientsError::Invalid(..) | ClientsError::Oidc(..) | ClientsError::Connect(..) => {
                 Class::Refused

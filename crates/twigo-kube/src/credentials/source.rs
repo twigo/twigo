@@ -22,7 +22,7 @@ use twigo_env::ShellEnv;
 
 use std::path::PathBuf;
 
-use super::exec::{Exec, Mode};
+use super::exec::{Mode, Plugin};
 use super::oidc::{Oidc, OidcEntry, Unsaved};
 use super::output::Credential;
 use super::run::{self, RunError};
@@ -105,14 +105,14 @@ impl Registry {
         }
     }
 
-    pub fn source(&self, exec: Exec) -> Arc<Source> {
-        let key = exec.key();
+    pub fn source(&self, plugin: Plugin) -> Arc<Source> {
+        let key = plugin.key();
         let mut sources = self.sources.lock().expect("registry lock");
         if let Some(source) = sources.get(&key).and_then(Weak::upgrade) {
             return source;
         }
         sources.retain(|_, source| source.strong_count() > 0);
-        let source = Arc::new(Source::new(exec, self.shared.clone()));
+        let source = Arc::new(Source::new(plugin, self.shared.clone()));
         sources.insert(key, Arc::downgrade(&source));
         source
     }
@@ -179,7 +179,7 @@ pub enum CredentialError {
 }
 
 pub struct Source {
-    exec: Exec,
+    plugin: Plugin,
     shared: Shared,
     state: Mutex<State>,
     status: watch::Sender<Status>,
@@ -216,23 +216,23 @@ struct Run {
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Source")
-            .field("command", &self.exec.command())
+            .field("command", &self.plugin.exec().command())
             .finish_non_exhaustive()
     }
 }
 
 impl Source {
-    fn new(exec: Exec, shared: Shared) -> Self {
+    fn new(plugin: Plugin, shared: Shared) -> Self {
         Self {
-            exec,
+            plugin,
             shared,
             state: Mutex::default(),
             status: watch::Sender::new(Status::Idle),
         }
     }
 
-    pub fn exec(&self) -> &Exec {
-        &self.exec
+    pub fn plugin(&self) -> &Plugin {
+        &self.plugin
     }
 
     pub fn status(&self) -> watch::Receiver<Status> {
@@ -272,7 +272,7 @@ impl Source {
                 }
             };
             match done {
-                Some(done) => return Ok(outcome(done, self.exec.command()).await?),
+                Some(done) => return Ok(outcome(done, self.plugin.exec().command()).await?),
                 None => {
                     if focused.changed().await.is_err() {
                         std::future::pending::<()>().await;
@@ -311,7 +311,7 @@ impl Source {
         match state.run.as_mut() {
             None => {
                 let done = self.start(&mut state, true);
-                let command = self.exec.command().to_owned();
+                let command = self.plugin.exec().command().to_owned();
                 Some(async move { outcome(done, &command).await })
             }
             Some(run) if !run.shown => {
@@ -330,9 +330,10 @@ impl Source {
     /// shell's environment, which Azure/kubelogin reads its login method
     /// from too; as the entry alone says until that environment is known.
     pub fn signs_in(&self) -> bool {
+        let exec = self.plugin.exec();
         match &*self.shared.env.borrow() {
-            Some(env) => self.exec.signs_in_with(env),
-            None => self.exec.sign_in(),
+            Some(env) => exec.signs_in_with(env),
+            None => exec.sign_in(),
         }
     }
 
@@ -404,7 +405,11 @@ impl Source {
         tokio::spawn(async move {
             let result = twigo_panic::contain(ITEM, source.run(cancelled))
                 .await
-                .unwrap_or_else(|_| Err(RunError::Panicked(source.exec.command().to_owned())))
+                .unwrap_or_else(|_| {
+                    Err(RunError::Panicked(
+                        source.plugin.exec().command().to_owned(),
+                    ))
+                })
                 .map(Arc::new);
             let mut state = source.state();
             let output = state.run.take().map(|run| run.output).unwrap_or_default();
@@ -439,7 +444,7 @@ impl Source {
     }
 
     async fn run(&self, cancelled: oneshot::Receiver<()>) -> Result<Credential, RunError> {
-        if self.exec.mode() == Mode::Always {
+        if self.plugin.exec().mode() == Mode::Always {
             return Err(RunError::NeedsTerminal);
         }
         let env = Arc::clone(
@@ -472,7 +477,7 @@ impl Source {
         let mut head = Vec::new();
         let mut tail = Vec::new();
         let mut cut = false;
-        run::run(&self.exec, &env, timeout, cancel, started, |mut chunk| {
+        run::run(&self.plugin, &env, timeout, cancel, started, |mut chunk| {
             let taken = OUTPUT_HEAD.saturating_sub(head.len()).min(chunk.len());
             head.extend_from_slice(&chunk[..taken]);
             chunk = &chunk[taken..];

@@ -3,17 +3,23 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::watch;
+use twigo_env::ShellEnv;
 use twigo_ipc::{
     ContextAuth, EnvVar, ErrorCode, ExecPlugin, ExecReview, IpcError, PluginStatus, ReviewedPlugin,
 };
-use twigo_kube::credentials::{Exec, RunError, Source, Status};
+use twigo_kube::credentials::{Exec, Plugin, RunError, Source, Status};
 
 use crate::Core;
 use crate::catalog::Contexts;
 use crate::trust::Trusted;
 use crate::windows::{Follows, Unfollow, Window};
+
+/// How often a context whose plugin's command is not on the login shell's
+/// `PATH` looks again: nothing tells Twigo when one is installed.
+const RECHECK: Duration = Duration::from_secs(2);
 
 impl Core {
     /// How the context gets its credentials; then `send` gets each change,
@@ -29,6 +35,7 @@ impl Core {
         let turn = window.id().turn();
         let mut auth = AuthFollower {
             contexts: self.catalog.subscribe(),
+            shell: self.shell_env.subscribe(),
             trust: self.trust.subscribe(),
             core: Arc::clone(self),
             context,
@@ -50,23 +57,28 @@ impl Core {
     }
 
     /// The plugins the person has not trusted, with the contexts that use
-    /// each, once the catalog has been read.
+    /// each, once the catalog has been read; a plugin whose command is not
+    /// on the login shell's `PATH` asks nothing.
     pub async fn review(&self) -> ExecReview {
         let contexts = self.catalog.contexts().await;
+        let shell = self.shell().await;
         let trusted = self.trust.current();
         let mut plugins: Vec<ReviewedPlugin> = Vec::new();
         for context in contexts.iter() {
             let Ok(Some(exec)) = context.entries.exec() else {
                 continue;
             };
-            let digest = exec.trust_digest();
+            let Ok(resolved) = exec.resolve(&shell) else {
+                continue;
+            };
+            let digest = resolved.trust_digest();
             if trusted.trusts(&digest) {
                 continue;
             }
             match plugins.iter_mut().find(|p| p.plugin.digest == digest) {
                 Some(reviewed) => reviewed.contexts.push(context.name.clone()),
                 None => plugins.push(ReviewedPlugin {
-                    plugin: plugin(&exec),
+                    plugin: plugin(&resolved),
                     contexts: vec![context.name.clone()],
                 }),
             }
@@ -78,7 +90,8 @@ impl Core {
     }
 
     /// Trusts the plugins of `digests`, each new one recorded in the audit
-    /// log with the program that the catalog's contexts run for it.
+    /// log with the program that the catalog's contexts run for it, as the
+    /// login shell's `PATH` finds it.
     pub fn trust_plugins(&self, digests: Vec<String>) -> Result<(), IpcError> {
         let trusted = self.trust.current();
         let new: BTreeSet<String> = digests
@@ -93,11 +106,16 @@ impl Core {
             )
         })?;
         let listed = self.catalog.current();
+        let shell = self.shell_env.borrow().clone();
         let programs: HashMap<String, String> = listed
             .iter()
             .flat_map(|contexts| contexts.iter())
             .filter_map(|context| context.entries.exec().ok().flatten())
-            .map(|exec| (exec.trust_digest(), exec.command().to_owned()))
+            .filter_map(|exec| exec.resolve(shell.as_deref()?).ok())
+            .map(|plugin| {
+                let program = plugin.program().display().to_string();
+                (plugin.trust_digest(), program)
+            })
             .collect();
         for digest in &new {
             let program = programs.get(digest).map(String::as_str);
@@ -111,6 +129,7 @@ struct AuthFollower {
     core: Arc<Core>,
     context: String,
     contexts: watch::Receiver<Option<Arc<Contexts>>>,
+    shell: watch::Receiver<Option<Arc<ShellEnv>>>,
     trust: watch::Receiver<Trusted>,
     /// The trusted plugin's, which the follower keeps alive with it.
     status: Option<watch::Receiver<Status>>,
@@ -140,10 +159,20 @@ impl AuthFollower {
                 None => std::future::pending().await,
             }
         };
+        let missing = matches!(self.last, Some(ContextAuth::Missing { .. }));
+        let recheck = async {
+            if missing {
+                tokio::time::sleep(RECHECK).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
         let ended = tokio::select! {
             changed = self.contexts.changed() => changed.is_err(),
+            changed = self.shell.changed() => changed.is_err(),
             changed = self.trust.changed() => changed.is_err(),
             changed = status => changed.is_err(),
+            () = recheck => false,
         };
         if ended {
             std::future::pending::<()>().await;
@@ -177,16 +206,33 @@ impl AuthFollower {
                 };
             }
         };
-        if !trusted.trusts(&exec.trust_digest()) {
+        let shell = self
+            .shell
+            .wait_for(Option::is_some)
+            .await
+            .expect("the core outlives its followers")
+            .clone()
+            .expect("waited for");
+        let resolved = match exec.resolve(&shell) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return ContextAuth::Missing {
+                    command: exec.command().to_owned(),
+                    error: twigo_kube::errors::plugin(&error),
+                    install_hint: exec.install_hint().map(str::to_owned),
+                };
+            }
+        };
+        if !trusted.trusts(&resolved.trust_digest()) {
             return ContextAuth::Untrusted {
-                plugin: plugin(&exec),
+                plugin: plugin(&resolved),
             };
         }
-        let source = self.core.credentials.source(exec.clone());
+        let mut described = plugin(&resolved);
+        let source = self.core.credentials.source(resolved);
         drop(held);
         let mut status = source.status();
         let current = status.borrow_and_update().clone();
-        let mut described = plugin(&exec);
         described.signs_in = source.signs_in();
         self.status = Some(status);
         self.plugin = Some(source);
@@ -197,9 +243,11 @@ impl AuthFollower {
     }
 }
 
-fn plugin(exec: &Exec) -> ExecPlugin {
+fn plugin(resolved: &Plugin) -> ExecPlugin {
+    let exec = resolved.exec();
     ExecPlugin {
         command: exec.command().to_owned(),
+        program: resolved.program().display().to_string(),
         args: exec.args().to_vec(),
         env: exec
             .env()
@@ -209,7 +257,7 @@ fn plugin(exec: &Exec) -> ExecPlugin {
                 value: value.clone(),
             })
             .collect(),
-        digest: exec.trust_digest(),
+        digest: resolved.trust_digest(),
         signs_in: exec.sign_in(),
     }
 }

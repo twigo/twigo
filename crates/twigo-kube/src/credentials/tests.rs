@@ -113,6 +113,18 @@ fn exec(command: &Path, extra: &str) -> Exec {
     .expect("an exec entry")
 }
 
+fn plugin(command: &Path, extra: &str) -> Plugin {
+    exec(command, extra)
+        .resolve(&ShellEnv::from_process())
+        .expect("a path resolves to itself")
+}
+
+fn shell(vars: &[(&str, &str)]) -> ShellEnv {
+    vars.iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect()
+}
+
 fn env(vars: &[(&str, &str)]) -> watch::Receiver<Option<Arc<ShellEnv>>> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     env.extend(vars.iter().map(|(name, value)| (name.into(), value.into())));
@@ -211,7 +223,7 @@ fn the_exec_info_carries_the_cluster_only_when_asked() {
 
 #[test]
 fn trust_follows_the_command_its_arguments_and_its_environment() {
-    let digest = |extra: &str| exec(Path::new("/usr/local/bin/aws"), extra).trust_digest();
+    let digest = |extra: &str| plugin(Path::new("/usr/local/bin/aws"), extra).trust_digest();
     let plain = digest("");
     assert_eq!(plain, digest("      installHint: brew install awscli\n"));
     assert_ne!(plain, digest("      args: [eks, get-token]\n"));
@@ -219,7 +231,25 @@ fn trust_follows_the_command_its_arguments_and_its_environment() {
         plain,
         digest("      env: [{ name: AWS_PROFILE, value: prod }]\n")
     );
-    assert_ne!(plain, exec(Path::new("/opt/aws"), "").trust_digest());
+    assert_ne!(plain, plugin(Path::new("/opt/aws"), "").trust_digest());
+
+    let plugins = Plugins::new();
+    let (first, second) = (plugins.dir.path().join("a"), plugins.dir.path().join("b"));
+    for dir in [&first, &second] {
+        std::fs::create_dir(dir).unwrap();
+        plugins.token(
+            &format!("{}/aws", dir.file_name().unwrap().to_str().unwrap()),
+            "t",
+            None,
+        );
+    }
+    let found_in = |dir: &Path| {
+        exec(Path::new("aws"), "")
+            .resolve(&shell(&[("PATH", dir.to_str().unwrap())]))
+            .unwrap()
+            .trust_digest()
+    };
+    assert_ne!(found_in(&first), found_in(&second));
 }
 
 #[test]
@@ -311,7 +341,7 @@ printf '{"status":{"token":"%s-%s"}}' "$FROM_SHELL" "$OVERRIDDEN""#,
         focused(true),
         Timeouts::default(),
     );
-    let source = registry.source(exec(
+    let source = registry.source(plugin(
         &script,
         "      env: [{ name: OVERRIDDEN, value: entry }]\n",
     ));
@@ -327,16 +357,117 @@ async fn a_bare_command_is_found_on_the_shell_s_path() {
         plugins.dir.path().display(),
         std::env::var("PATH").unwrap()
     );
+    let shell = shell(&[("PATH", &path)]);
     let registry = Registry::new(env(&[("PATH", &path)]), focused(true), Timeouts::default());
-    let source = registry.source(exec(Path::new("only-in-shell-path"), ""));
+    let found = exec(Path::new("only-in-shell-path"), "")
+        .resolve(&shell)
+        .unwrap();
+    assert_eq!(
+        found.program(),
+        plugins.dir.path().join("only-in-shell-path")
+    );
+    let source = registry.source(found);
     assert_eq!(token(&source.credential().await.unwrap()), "found");
 
-    let missing = registry.source(exec(Path::new("twigo-no-such-plugin"), ""));
+    let missing = exec(Path::new("twigo-no-such-plugin"), "");
     assert_eq!(
-        missing.credential().await.unwrap_err(),
-        CredentialError::Run(RunError::NotFound("twigo-no-such-plugin".to_owned()))
+        missing.resolve(&shell).unwrap_err(),
+        RunError::NotFound("twigo-no-such-plugin".to_owned())
     );
-    assert!(missing.exec().on_path());
+    assert!(missing.on_path());
+}
+
+#[tokio::test]
+async fn the_plugin_runs_the_program_the_shell_s_path_finds_as_its_command() {
+    let plugins = Plugins::new();
+    let on_shell = plugins.dir.path().join("shell");
+    let on_entry = plugins.dir.path().join("entry");
+    std::fs::create_dir(&on_shell).unwrap();
+    std::fs::create_dir(&on_entry).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", on_shell.join("company-auth")).unwrap();
+    plugins.token("entry/company-auth", "entry", None);
+    let entry = exec(
+        Path::new("company-auth"),
+        &format!(
+            "      args:\n      - -c\n      - printf '{{\"status\":{{\"token\":\"%s\"}}}}' \"$0\"\n      env: [{{ name: PATH, value: '{}' }}]\n",
+            on_entry.display()
+        ),
+    );
+    let path = on_shell.to_str().unwrap();
+    let plugin = entry.resolve(&shell(&[("PATH", path)])).unwrap();
+    assert_eq!(plugin.program(), on_shell.join("company-auth"));
+    let registry = Registry::new(env(&[("PATH", path)]), focused(true), Timeouts::default());
+    let source = registry.source(plugin);
+    assert_eq!(token(&source.credential().await.unwrap()), "company-auth");
+    assert_eq!(plugins.runs(), 0);
+
+    assert_eq!(
+        entry.resolve(&shell(&[])).unwrap_err(),
+        RunError::NotFound("company-auth".to_owned()),
+        "the entry's PATH is not searched"
+    );
+}
+
+#[test]
+fn a_command_is_found_as_go_s_look_path_finds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = dir.path().join("tool");
+    std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path().join("plain"), "").unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let path = |dirs: &[&str]| OsString::from(dirs.join(":"));
+    let found = |file: &str, dirs: &[&str]| lookup::look_path(file, Some(&path(dirs)));
+    let at = dir.path().to_str().unwrap();
+
+    assert_eq!(found("tool", &["/nowhere", at]).unwrap(), tool);
+    assert_eq!(
+        found(tool.to_str().unwrap(), &[]).unwrap(),
+        tool,
+        "a path is not looked up"
+    );
+    for missing in ["plain", "sub", "", ".", ".."] {
+        assert!(found(missing, &[at]).is_err(), "{missing:?}");
+    }
+    assert!(lookup::look_path("tool", None).is_err());
+
+    let cwd = std::env::current_dir().unwrap();
+    let relative = format!(
+        "{}{}",
+        "../".repeat(cwd.components().count() - 1),
+        dir.path().strip_prefix("/").unwrap().display()
+    );
+    let refused = found("tool", &[&relative, at]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "exec: \"tool\": cannot run executable found relative to current directory"
+    );
+}
+
+#[test]
+fn a_path_is_cleaned_as_go_cleans_it() {
+    for (path, cleaned) in [
+        ("", "."),
+        (".", "."),
+        ("..", ".."),
+        ("abc/", "abc"),
+        ("../../abc", "../../abc"),
+        ("/", "/"),
+        ("//abc//", "/abc"),
+        ("abc/./def", "abc/def"),
+        ("abc/def/../ghi/../jkl", "abc/jkl"),
+        ("abc/def/../..", "."),
+        ("/abc/def/../../..", "/"),
+        ("abc/def/../../../ghi/jkl/../../../mno", "../../mno"),
+        ("/../abc", "/abc"),
+        ("abc/../../././../def", "../../def"),
+    ] {
+        assert_eq!(
+            String::from_utf8(lookup::clean(path.as_bytes())).unwrap(),
+            cleaned,
+            "{path:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -346,7 +477,7 @@ async fn concurrent_first_requests_share_one_run() {
         "slow",
         r#"sleep 0.3; printf '{"status":{"token":"shared"}}'"#,
     );
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let credentials = join_all((0..10).map(|_| source.credential())).await;
     assert!(
         credentials
@@ -356,7 +487,7 @@ async fn concurrent_first_requests_share_one_run() {
     assert_eq!(plugins.runs(), 1);
 
     let failing = plugins.script("failing", "sleep 0.3; echo 'no such profile' >&2; exit 3");
-    let source = registry().source(exec(&failing, ""));
+    let source = registry().source(plugin(&failing, ""));
     let failures = join_all((0..10).map(|_| source.credential())).await;
     assert!(failures.iter().all(Result::is_err));
     assert_eq!(plugins.runs(), 2, "waiters share a failure too");
@@ -377,12 +508,12 @@ async fn contexts_naming_the_same_plugin_share_its_credential() {
     let plugins = Plugins::new();
     let script = plugins.token("shared", "one", None);
     let registry = registry();
-    let a = registry.source(exec(&script, ""));
-    let b = registry.source(exec(&script, ""));
+    let a = registry.source(plugin(&script, ""));
+    let b = registry.source(plugin(&script, ""));
     a.credential().await.unwrap();
     b.credential().await.unwrap();
     assert_eq!(plugins.runs(), 1);
-    let other = registry.source(exec(&script, "      args: [other]\n"));
+    let other = registry.source(plugin(&script, "      args: [other]\n"));
     other.credential().await.unwrap();
     assert_eq!(plugins.runs(), 2);
 }
@@ -396,7 +527,7 @@ async fn a_credential_is_kept_until_a_minute_before_it_expires_or_till_it_expire
         "t",
         Some(Timestamp::now() + SignedDuration::from_hours(1)),
     );
-    let source = registry().source(exec(&lasting, ""));
+    let source = registry().source(plugin(&lasting, ""));
     source.credential().await.unwrap();
     source.credential().await.unwrap();
     assert_eq!(plugins.runs(), 1);
@@ -410,7 +541,7 @@ async fn a_credential_is_kept_until_a_minute_before_it_expires_or_till_it_expire
         "t",
         Some(Timestamp::now() + SignedDuration::from_secs(50)),
     );
-    let source = registry().source(exec(&ending, ""));
+    let source = registry().source(plugin(&ending, ""));
     source.credential().await.unwrap();
     source.credential().await.unwrap();
     assert_eq!(plugins.runs(), 2);
@@ -420,7 +551,7 @@ async fn a_credential_is_kept_until_a_minute_before_it_expires_or_till_it_expire
         "t",
         Some(Timestamp::now() + SignedDuration::from_secs(62)),
     );
-    let source = registry().source(exec(&nearly, ""));
+    let source = registry().source(plugin(&nearly, ""));
     source.credential().await.unwrap();
     source.credential().await.unwrap();
     assert_eq!(plugins.runs(), 3);
@@ -433,7 +564,7 @@ async fn a_credential_is_kept_until_a_minute_before_it_expires_or_till_it_expire
 async fn a_rejected_credential_is_dropped_unless_already_replaced() {
     let plugins = Plugins::new();
     let script = plugins.token("plugin", "t", None);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let first = source.credential().await.unwrap();
     source.reject(&first);
     assert_eq!(*source.status().borrow(), Status::Idle);
@@ -454,7 +585,7 @@ async fn a_plugin_that_needs_a_terminal_never_runs() {
     ))
     .unwrap()
     .unwrap();
-    let source = registry().source(always);
+    let source = registry().source(always.resolve(&ShellEnv::from_process()).unwrap());
     assert_eq!(
         source.credential().await.unwrap_err(),
         CredentialError::Run(RunError::NeedsTerminal)
@@ -466,7 +597,7 @@ async fn a_plugin_that_needs_a_terminal_never_runs() {
 async fn endless_output_is_cut_off() {
     let plugins = Plugins::new();
     let script = plugins.script("chatty", "exec yes");
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     assert_eq!(
         source.credential().await.unwrap_err(),
         CredentialError::Run(RunError::TooMuchOutput(script.display().to_string()))
@@ -516,7 +647,7 @@ async fn a_plugin_that_never_answers_is_killed_with_its_group_at_the_timeout() {
         unattended: Duration::from_secs(60),
         sign_in: timeout,
     };
-    let source = Registry::new(env(&[]), focused(true), timeouts).source(exec(&script, ""));
+    let source = Registry::new(env(&[]), focused(true), timeouts).source(plugin(&script, ""));
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -540,7 +671,7 @@ async fn a_plugin_that_never_answers_is_killed_with_its_group_at_the_timeout() {
 async fn a_cancel_ends_the_run() {
     let plugins = Plugins::new();
     let script = hanging(&plugins);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -723,8 +854,8 @@ async fn a_plugin_that_may_ask_runs_only_while_the_window_has_the_focus() {
     let plugins = Plugins::new();
     let script = plugins.token("company-login", "t", None);
     let (focus, focused) = watch::channel(false);
-    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(exec(&script, ""));
-    assert!(source.exec().sign_in());
+    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(plugin(&script, ""));
+    assert!(source.plugin().exec().sign_in());
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -741,7 +872,7 @@ async fn a_plugin_that_may_ask_runs_only_while_the_window_has_the_focus() {
 
     let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
     let source = Registry::new(env(&[]), watch::channel(false).1, Timeouts::default())
-        .source(exec(&script, ""));
+        .source(plugin(&script, ""));
     assert_eq!(
         token(&source.credential().await.unwrap()),
         "u",
@@ -761,7 +892,7 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
     let plugins = Plugins::new();
     let script = plugins.token("company-login", "t", None);
     let (focus, focused) = watch::channel(false);
-    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(exec(&script, ""));
+    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(plugin(&script, ""));
     for focused in [false, true] {
         focus.send_replace(focused);
         assert_eq!(
@@ -776,7 +907,7 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
     assert_eq!(plugins.runs(), 1);
 
     let script = hanging(&plugins);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let signing_in = source.sign_in().unwrap();
     child(&plugins).await;
     assert_eq!(
@@ -789,7 +920,7 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
 
     let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
     let source = Registry::new(env(&[]), watch::channel(false).1, Timeouts::default())
-        .source(exec(&script, ""));
+        .source(plugin(&script, ""));
     assert_eq!(token(&now(&source).await.unwrap()), "u");
 }
 
@@ -797,7 +928,7 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
 async fn after_a_failed_sign_in_the_plugin_waits_to_be_asked_again() {
     let plugins = Plugins::new();
     let script = plugins.script("company-login", "echo 'denied' >&2; exit 1");
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let failed = RunError::Exit {
         command: script.display().to_string(),
         status: "exit code 1".to_owned(),
@@ -820,7 +951,7 @@ async fn after_a_failed_sign_in_the_plugin_waits_to_be_asked_again() {
     assert_eq!(plugins.runs(), 2);
 
     let script = unattended(&plugins, "exit 1");
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     assert!(source.credential().await.is_err());
     assert!(source.credential().await.is_err());
     assert_eq!(plugins.runs(), 4, "an unattended plugin runs again at once");
@@ -838,7 +969,7 @@ echo 'run aws sso login' >&2; sleep 2; exit 1"#,
             fixed.display()
         ),
     );
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     assert!(source.credential().await.is_err());
     let failed = source.status().borrow().clone();
     assert!(matches!(&failed, Status::Failed { output, .. } if output == "run aws sso login\n"));
@@ -890,7 +1021,7 @@ printf '{{"status":{{"token":"done"}}}}'"#,
         unattended: Duration::from_secs(2),
         sign_in: Duration::from_secs(2),
     };
-    let source = Registry::new(env(&[]), focused(true), timeouts).source(exec(&script, ""));
+    let source = Registry::new(env(&[]), focused(true), timeouts).source(plugin(&script, ""));
     assert_eq!(token(&source.credential().await.unwrap()), "done");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(survived.exists(), "the helper's late write met a reader");
@@ -906,7 +1037,7 @@ i=0; while [ $i -lt 400 ]; do echo 'progress ...................................
 echo 'the last word' >&2
 exit 1"#,
     );
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     assert!(source.credential().await.is_err());
     let Status::Failed { output, .. } = source.status().borrow().clone() else {
         panic!("the run failed");
@@ -926,11 +1057,6 @@ fn the_login_shell_s_environment_can_make_a_plugin_ask() {
         Path::new("kubelogin"),
         "      args: [get-token, --server-id, x, --login, azurecli]\n",
     );
-    let shell = |vars: &[(&str, &str)]| -> ShellEnv {
-        vars.iter()
-            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
-            .collect()
-    };
     assert!(!azure.signs_in_with(&shell(&[])));
     assert!(azure.signs_in_with(&shell(&[("AAD_LOGIN_METHOD", "devicecode")])));
 }
@@ -940,7 +1066,7 @@ async fn the_plugins_under_way_die_with_the_app() {
     let plugins = Plugins::new();
     let script = hanging(&plugins);
     let registry = registry();
-    let source = registry.source(exec(&script, ""));
+    let source = registry.source(plugin(&script, ""));
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -966,7 +1092,7 @@ printf '{{"status":{{"token":"first"}}}}'"#,
             plugins.runs_file().display()
         ),
     );
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let first = source.credential().await.unwrap();
     source.sign_in();
     let mut status = source.status();
@@ -995,7 +1121,7 @@ async fn an_expiry_at_the_start_of_time_neither_panics_nor_is_kept() {
         "t",
         Some(Timestamp::MIN + SignedDuration::from_secs(30)),
     );
-    let source = registry().source(exec(&ancient, ""));
+    let source = registry().source(plugin(&ancient, ""));
     for _ in 0..2 {
         tokio::time::timeout(Duration::from_secs(5), source.credential())
             .await
@@ -1009,7 +1135,7 @@ async fn an_expiry_at_the_start_of_time_neither_panics_nor_is_kept() {
 async fn a_sign_in_tells_the_outcome_of_the_run_it_starts_and_of_no_other() {
     let plugins = Plugins::new();
     let script = unattended(&plugins, r#"sleep 1; printf '{"status":{"token":"t"}}'"#);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     let asked = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -1027,7 +1153,7 @@ async fn a_sign_in_tells_the_outcome_of_the_run_it_starts_and_of_no_other() {
 async fn a_run_that_panicked_fails_as_any_run_does_and_the_next_one_runs_the_plugin() {
     let plugins = Plugins::new();
     let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     twigo_panic::inject::arm("credential run", 1);
     let panicked = RunError::Panicked(script.display().to_string());
     assert_eq!(
@@ -1044,7 +1170,7 @@ async fn a_run_that_panicked_fails_as_any_run_does_and_the_next_one_runs_the_plu
     assert_eq!(token(&source.credential().await.unwrap()), "u");
 
     let script = plugins.token("company-login", "t", None);
-    let source = registry().source(exec(&script, ""));
+    let source = registry().source(plugin(&script, ""));
     twigo_panic::inject::arm("credential run", 1);
     let panicked = RunError::Panicked(script.display().to_string());
     assert_eq!(
@@ -1068,7 +1194,7 @@ async fn a_run_that_panicked_under_the_source_s_lock_fails_and_the_next_request_
         r#"echo 'signing in' >&2; printf '{"status":{"token":"u"}}'"#,
     );
     let registry = registry();
-    let source = registry.source(exec(&script, ""));
+    let source = registry.source(plugin(&script, ""));
     twigo_panic::inject::arm("credential output", 1);
     let panicked = RunError::Panicked(script.display().to_string());
     assert_eq!(

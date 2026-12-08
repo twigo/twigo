@@ -64,7 +64,9 @@ use twigo_ipc::{
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
-use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
+use twigo_kube::credentials::{
+    Exec, ExecError, OidcError, Provider, Registry, RunError, Source, Timeouts,
+};
 use twigo_kube::discovery::Cache;
 use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig;
@@ -157,6 +159,9 @@ pub(crate) enum ClientsError {
     Invalid(String, #[source] ExecError),
     #[error("the context {0:?}: {1}")]
     Oidc(String, #[source] OidcError),
+    /// Its plugin's command is not on the login shell's `PATH`.
+    #[error("the context {0:?}: {1}")]
+    Missing(String, #[source] RunError),
     #[error("Twigo runs {1} for the context {0:?} only once you trust it")]
     Untrusted(String, String),
     #[error("the context {0:?} has no credential plugin")]
@@ -346,7 +351,7 @@ impl Core {
         let Some(found) = contexts.find(context) else {
             return Err(ClientsError::NoContext(context.to_owned()));
         };
-        let provider = self.provider(found)?;
+        let provider = self.provider(found).await?;
         let env = self
             .proxy_env
             .subscribe()
@@ -374,9 +379,23 @@ impl Core {
         Ok(clients)
     }
 
+    /// The login shell's environment, once it is known.
+    async fn shell(&self) -> Arc<ShellEnv> {
+        self.shell_env
+            .subscribe()
+            .wait_for(Option::is_some)
+            .await
+            .expect("the core outlives its subscribers")
+            .clone()
+            .expect("waited for")
+    }
+
     /// Where the context's credential comes from when Twigo gets it: its
     /// exec plugin, once the person trusts it, or its oidc provider.
-    fn provider(&self, context: &kubeconfig::Context) -> Result<Option<Provider>, ClientsError> {
+    async fn provider(
+        &self,
+        context: &kubeconfig::Context,
+    ) -> Result<Option<Provider>, ClientsError> {
         if let Some(oidc) = context.entries.oidc() {
             let oidc = oidc.map_err(|error| ClientsError::Oidc(context.name.clone(), error))?;
             return Ok(Some(Provider::Oidc(self.credentials.oidc(
@@ -385,11 +404,15 @@ impl Core {
                 oidc.entry,
             ))));
         }
-        Ok(self.plugin(context)?.map(Provider::Exec))
+        Ok(self.plugin(context).await?.map(Provider::Exec))
     }
 
-    /// The context's exec plugin, once the person trusts it.
-    fn plugin(&self, context: &kubeconfig::Context) -> Result<Option<Arc<Source>>, ClientsError> {
+    /// The context's exec plugin, once its command is found on the login
+    /// shell's `PATH` and the person trusts it.
+    async fn plugin(
+        &self,
+        context: &kubeconfig::Context,
+    ) -> Result<Option<Arc<Source>>, ClientsError> {
         let exec = context
             .entries
             .exec()
@@ -397,13 +420,16 @@ impl Core {
         let Some(exec) = exec else {
             return Ok(None);
         };
-        if !self.trust.current().trusts(&exec.trust_digest()) {
+        let plugin = exec
+            .resolve(&*self.shell().await)
+            .map_err(|error| ClientsError::Missing(context.name.clone(), error))?;
+        if !self.trust.current().trusts(&plugin.trust_digest()) {
             return Err(ClientsError::Untrusted(
                 context.name.clone(),
                 exec.command().to_owned(),
             ));
         }
-        Ok(Some(self.credentials.source(exec)))
+        Ok(Some(self.credentials.source(plugin)))
     }
 
     async fn trusted_plugin(&self, context: &str) -> Result<Arc<Source>, ClientsError> {
@@ -411,7 +437,8 @@ impl Core {
         let found = contexts
             .find(context)
             .ok_or_else(|| ClientsError::NoContext(context.to_owned()))?;
-        self.plugin(found)?
+        self.plugin(found)
+            .await?
             .ok_or_else(|| ClientsError::NoPlugin(context.to_owned()))
     }
 
@@ -434,7 +461,7 @@ impl Core {
                 if run.await.is_ok()
                     && let Some(core) = core.upgrade()
                 {
-                    core.signed_in(plugin.exec()).await;
+                    core.signed_in(plugin.plugin().exec()).await;
                 }
             });
         }

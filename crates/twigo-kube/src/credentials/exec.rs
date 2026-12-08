@@ -2,7 +2,7 @@
 //! (`tools/clientcmd/validation.go`), and what it runs with.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
@@ -14,7 +14,8 @@ use serde_json::{Map, Value, json};
 
 use twigo_env::ShellEnv;
 
-use super::sign_in;
+use super::run::RunError;
+use super::{lookup, sign_in};
 
 /// The cluster extension client-go hands the plugin as `spec.cluster.config`.
 const CLUSTER_EXTENSION: &str = "client.authentication.k8s.io/exec";
@@ -196,16 +197,24 @@ impl Exec {
         Path::new(&self.command).file_name() == Some(self.command.as_ref())
     }
 
-    /// Identifies what the person trusts: the command, its arguments and its
-    /// environment (ARCHITECTURE 6.2). Kept on disk, so it hashes alike in
-    /// every build.
-    pub fn trust_digest(&self) -> String {
-        hex(&json!([self.command, self.args, self.env]))
-    }
-
-    /// Identifies the plugin's runs and credential.
-    pub(super) fn key(&self) -> String {
-        hex(&serde_json::to_value(self).expect("an exec config serializes to JSON"))
+    /// The plugin with the program it runs, as client-go's `exec.Command`
+    /// finds it: the command cleaned as a Go path, and a bare one looked up
+    /// on the login shell's `PATH`, never on a `PATH` the entry's `env` sets
+    /// (ARCHITECTURE 6.2).
+    pub fn resolve(&self, shell: &ShellEnv) -> Result<Plugin, RunError> {
+        let command = String::from_utf8(lookup::clean(self.command.as_bytes()))
+            .expect("cleaning a UTF-8 path keeps it UTF-8");
+        let program = if command.contains('/') {
+            PathBuf::from(&command)
+        } else {
+            lookup::look_path(&command, shell.get("PATH"))
+                .map_err(|_| RunError::NotFound(command.clone()))?
+        };
+        Ok(Plugin {
+            exec: self.clone(),
+            command,
+            program,
+        })
     }
 
     /// `KUBERNETES_EXEC_INFO`: Twigo never passes a terminal, so the plugin
@@ -222,6 +231,52 @@ impl Exec {
             "spec": spec,
         })
         .to_string()
+    }
+}
+
+/// An exec plugin and the program it runs, which is what the person trusts
+/// and what runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plugin {
+    exec: Exec,
+    /// The command cleaned as Go cleans a path: the program's `argv[0]`, as
+    /// client-go runs it.
+    command: String,
+    program: PathBuf,
+}
+
+impl Plugin {
+    pub fn exec(&self) -> &Exec {
+        &self.exec
+    }
+
+    /// The command as client-go runs and checks it.
+    pub fn command(&self) -> &str {
+        &self.command
+    }
+
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    /// Identifies what the person trusts: the command as written, the
+    /// program it runs, its arguments and its environment (ARCHITECTURE
+    /// 6.2). Kept on disk, so it hashes alike in every build.
+    pub fn trust_digest(&self) -> String {
+        hex(&json!([
+            self.exec.command,
+            self.program.to_string_lossy(),
+            self.exec.args,
+            self.exec.env
+        ]))
+    }
+
+    /// Identifies the plugin's runs and credential.
+    pub(super) fn key(&self) -> String {
+        hex(&json!([
+            serde_json::to_value(&self.exec).expect("an exec config serializes to JSON"),
+            self.program.to_string_lossy()
+        ]))
     }
 }
 

@@ -8,8 +8,8 @@ import { useSignIn } from "./useSignIn";
 
 /**
  * The active context's credentials in the status bar, when they need the
- * person: a plugin to trust, a run under way, or one that failed. The
- * sign-in panel opens above it.
+ * person: a plugin to install or to trust, a run under way, or one that
+ * failed. The sign-in panel opens above it.
  */
 export function useCredentialEntries(): readonly StatusEntry[] {
   const { credentials } = useWorkbench();
@@ -24,6 +24,18 @@ export function useCredentialEntries(): readonly StatusEntry[] {
         text: "Kubeconfig entry unusable",
         icon: TriangleAlert,
         tooltip: errorText(auth.error),
+      },
+    ];
+  }
+  if (auth.state === "missing") {
+    return [
+      {
+        id: "credentials",
+        text: `${auth.command} not found`,
+        icon: TriangleAlert,
+        tooltip: [errorText(auth.error), auth.installHint]
+          .filter(Boolean)
+          .join("\n\n"),
       },
     ];
   }

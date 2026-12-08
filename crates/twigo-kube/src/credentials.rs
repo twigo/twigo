@@ -4,6 +4,7 @@
 //! (`kube-client/src/client/auth/mod.rs`, `client/builder.rs`).
 
 mod exec;
+mod lookup;
 mod oidc;
 mod output;
 mod run;
@@ -13,7 +14,7 @@ mod source;
 mod tests;
 
 pub(crate) use exec::token_or_basic;
-pub use exec::{ApiVersion, Exec, ExecError, Mode};
+pub use exec::{ApiVersion, Exec, ExecError, Mode, Plugin};
 pub use oidc::{Oidc, OidcEntry, OidcError};
 pub use output::{Credential, OutputError};
 pub use run::RunError;

@@ -187,7 +187,14 @@ test("a watch waits for the one before it to answer, since Rust keeps the follow
 test("a change that arrives before the answer is the newer state of the context", async () => {
   const plugin = (digest: string, status: PluginStatus): ContextAuth => ({
     state: "plugin",
-    plugin: { command: "kubelogin", args: [], env: [], digest, signsIn: false },
+    plugin: {
+      command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
+      args: [],
+      env: [],
+      digest,
+      signsIn: false,
+    },
     status,
   });
   const newer = plugin("newer", { state: "ready", expires: null });
@@ -206,6 +213,7 @@ test("what the watch of a context left sends, before its answer or with it, is n
     state: "plugin",
     plugin: {
       command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
       args: [],
       env: [],
       digest: "left",
@@ -468,6 +476,7 @@ test("a panel closed for a run stays closed in another space that shares the plu
     state: "plugin",
     plugin: {
       command: "kubelogin",
+      program: "/opt/homebrew/bin/kubelogin",
       args: [],
       env: [],
       digest: "shared",
@@ -560,7 +569,14 @@ test("a credential comes after none or a failed run, not after a run its own rej
       act(() => {
         push("prod-eu", {
           state: "plugin",
-          plugin: { command: "aws", args: [], env: [], digest, signsIn: false },
+          plugin: {
+            command: "aws",
+            program: "/opt/homebrew/bin/aws",
+            args: [],
+            env: [],
+            digest,
+            signsIn: false,
+          },
           status,
         });
       });

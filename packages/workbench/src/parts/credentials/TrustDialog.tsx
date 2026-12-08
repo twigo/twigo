@@ -165,6 +165,9 @@ function Command({ plugin }: { plugin: ExecPlugin }) {
         <span className="font-semibold">{plugin.command}</span>{" "}
         {plugin.args.join(" ")}
       </p>
+      {plugin.program !== plugin.command && (
+        <p className="break-all text-support">runs {plugin.program}</p>
+      )}
       {plugin.env.length > 0 && (
         <ul className="mt-1 text-support">
           {plugin.env.map(({ name, value }) => (

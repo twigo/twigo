@@ -8,10 +8,13 @@ use crate::IpcError;
 #[serde(rename_all = "camelCase")]
 pub struct ExecPlugin {
     pub command: String,
+    /// The program it runs: the command, or the file the login shell's
+    /// `PATH` finds for a bare one.
+    pub program: String,
     pub args: Vec<String>,
     pub env: Vec<EnvVar>,
-    /// Identifies what the person trusts: the command, its arguments and
-    /// its environment.
+    /// Identifies what the person trusts: the command, the program, its
+    /// arguments and its environment.
     pub digest: String,
     /// It may open a browser or print a device code, so it runs only while
     /// a Twigo window has the focus.
@@ -26,12 +29,24 @@ pub struct EnvVar {
 
 /// How a context gets its credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "state", rename_all = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ContextAuth {
     /// No plugin: a token, a certificate or nothing, from the kubeconfig.
     None,
     /// The kubeconfig's entry for the context cannot be used.
     Invalid { error: IpcError },
+    /// The plugin's command is not on the login shell's `PATH`, so there is
+    /// nothing to trust or run.
+    Missing {
+        command: String,
+        error: IpcError,
+        /// The kubeconfig's `installHint`.
+        install_hint: Option<String>,
+    },
     /// The plugin runs only once the person trusts it.
     Untrusted { plugin: ExecPlugin },
     Plugin {

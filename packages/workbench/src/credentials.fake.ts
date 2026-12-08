@@ -8,6 +8,7 @@ import { wire, type FakeBackend } from "@twigo/protocol/testing";
 
 export const AZURE: ExecPlugin = {
   command: "kubelogin",
+  program: "/opt/homebrew/bin/kubelogin",
   args: [
     "get-token",
     "--login",
@@ -28,6 +29,7 @@ export const AZURE: ExecPlugin = {
 
 export const OIDC: ExecPlugin = {
   command: "kubectl",
+  program: "/usr/local/bin/kubectl",
   args: [
     "oidc-login",
     "get-token",
@@ -41,6 +43,7 @@ export const OIDC: ExecPlugin = {
 
 export const AWS: ExecPlugin = {
   command: "aws",
+  program: "/opt/homebrew/bin/aws",
   args: [
     "--region",
     "eu-west-1",
@@ -58,6 +61,7 @@ export const AWS: ExecPlugin = {
 
 export const TSH: ExecPlugin = {
   command: "/usr/local/bin/tsh",
+  program: "/usr/local/bin/tsh",
   args: [
     "kube",
     "credentials",

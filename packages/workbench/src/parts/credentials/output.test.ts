@@ -4,6 +4,7 @@ import { hints, plain, remedy } from "./output";
 
 const AWS: ExecPlugin = {
   command: "aws",
+  program: "/opt/homebrew/bin/aws",
   args: ["eks", "get-token", "--cluster-name", "dev"],
   env: [{ name: "AWS_PROFILE", value: "dev-admin" }],
   digest: "aws",

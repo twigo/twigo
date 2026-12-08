@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ContextAuth } from "@twigo/protocol";
-import type { FakeBackend } from "@twigo/protocol/testing";
+import { wire, type FakeBackend } from "@twigo/protocol/testing";
 import {
   AWS,
   AZURE,
@@ -97,6 +97,31 @@ test("the trust prompt shows the whole command before anything runs", async () =
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
   expect(screen.getByRole("button", { name: "Trust kubelogin?" })).toBeTruthy();
+});
+
+test("the trust prompt names the program a bare command runs", async () => {
+  await show(scripted({ "prod-eu": untrusted(AWS) }).fake);
+  expect(await screen.findByText("runs /opt/homebrew/bin/aws")).toBeTruthy();
+});
+
+test("a command that is not found says so with its install hint and asks no trust", async () => {
+  await show(
+    scripted({
+      "prod-eu": {
+        state: "missing",
+        command: "aws",
+        error: wire(
+          "credentials.plugin-missing",
+          "exec: executable aws not found",
+        ),
+        installHint: "brew install awscli",
+      },
+    }).fake,
+  );
+  const entry = await screen.findByRole("status");
+  expect(entry.textContent).toBe("aws not found");
+  expect(entry.title).toContain("brew install awscli");
+  expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
 });
 
 test("the link opens through Rust and is no anchor the webview could follow", async () => {

@@ -492,6 +492,159 @@ async fn a_credential_got_by_signing_in_outlives_a_reread_of_its_context() {
     assert_eq!(plugins.runs(), 1);
 }
 
+struct BareAws {
+    dir: tempfile::TempDir,
+    shell: watch::Sender<Status>,
+    core: Started,
+    window: Arc<Window>,
+    _data: tempfile::TempDir,
+}
+
+impl BareAws {
+    async fn start(dirs: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let kubeconfig = dir.path().join("config");
+        std::fs::write(
+            &kubeconfig,
+            "clusters: [{ name: c, cluster: { server: 'https://127.0.0.1:1' } }]
+contexts: [{ name: kind-0, context: { cluster: c, user: u } }]
+users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, interactiveMode: Never, command: aws, installHint: brew install awscli } } }]
+",
+        )
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (core, windows) = TestCore::new(data.path()).core();
+        let (shell, followed) = watch::channel(Self::path(dir.path(), dirs));
+        let core = core.start_for_tests(followed, Some(kubeconfig));
+        core.catalog.contexts().await;
+        Self {
+            dir,
+            shell,
+            core,
+            window: windows.open("main"),
+            _data: data,
+        }
+    }
+
+    fn path(at: &Path, dirs: &[&str]) -> Status {
+        let path = std::env::join_paths(dirs.iter().map(|dir| at.join(dir))).unwrap();
+        Status::Resolved(Arc::new(ShellEnv::from_iter([(
+            OsString::from("PATH"),
+            path,
+        )])))
+    }
+
+    fn set_path(&self, dirs: &[&str]) {
+        self.shell.send_replace(Self::path(self.dir.path(), dirs));
+    }
+
+    fn install(&self, dir: &str) -> PathBuf {
+        let at = self.dir.path().join(dir);
+        std::fs::create_dir_all(&at).unwrap();
+        let program = at.join("aws");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nprintf '{{\"status\":{{\"token\":\"t\"}}}}'\n",
+                self.dir.path().join("runs").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        program
+    }
+
+    fn runs(&self) -> usize {
+        std::fs::read_to_string(self.dir.path().join("runs"))
+            .map(|runs| runs.lines().count())
+            .unwrap_or(0)
+    }
+}
+
+#[tokio::test]
+async fn a_command_the_shell_s_path_does_not_find_is_missing_before_trust_is_asked() {
+    let aws = BareAws::start(&["bin"]).await;
+    assert!(aws.core.review().await.plugins.is_empty());
+    let (send, mut auth) = sink();
+    let twigo_ipc::ContextAuth::Missing {
+        command,
+        error,
+        install_hint,
+    } = aws
+        .core
+        .follow_auth(&aws.window, "kind-0".to_owned(), send)
+        .await
+    else {
+        panic!("a command that is not found");
+    };
+    assert_eq!(command, "aws");
+    assert_eq!(error.code, twigo_ipc::ErrorCode::CredentialsPluginMissing);
+    assert_eq!(install_hint.as_deref(), Some("brew install awscli"));
+    let refused = aws.core.cluster_version("kind-0").await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        twigo_ipc::ErrorCode::CredentialsPluginMissing,
+        "{refused:?}"
+    );
+
+    let program = aws.install("bin");
+    let found = tokio::time::timeout(Duration::from_secs(5), auth.recv())
+        .await
+        .expect("the follower looks again")
+        .unwrap();
+    let twigo_ipc::ContextAuth::Untrusted { plugin } = found else {
+        panic!("an installed command asks to be trusted: {found:?}");
+    };
+    assert_eq!(plugin.program, program.display().to_string());
+}
+
+#[tokio::test]
+async fn a_command_found_elsewhere_on_the_shell_s_path_asks_again_and_never_runs() {
+    let aws = BareAws::start(&["trusted"]).await;
+    let trusted = aws.install("trusted");
+    let review = aws.core.review().await;
+    assert_eq!(
+        review.plugins[0].plugin.program,
+        trusted.display().to_string()
+    );
+    aws.core
+        .trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
+        .unwrap();
+    let (send, mut auth) = sink();
+    let shown = aws
+        .core
+        .follow_auth(&aws.window, "kind-0".to_owned(), send)
+        .await;
+    assert!(
+        matches!(shown, twigo_ipc::ContextAuth::Plugin { .. }),
+        "{shown:?}"
+    );
+
+    let other = aws.install("earlier");
+    aws.set_path(&["earlier", "trusted"]);
+    let asked = tokio::time::timeout(Duration::from_secs(5), auth.recv())
+        .await
+        .expect("the follower follows the login shell")
+        .unwrap();
+    let twigo_ipc::ContextAuth::Untrusted { plugin } = asked else {
+        panic!("another program asks again: {asked:?}");
+    };
+    assert_eq!(plugin.program, other.display().to_string());
+    aws.core.set_focused(true);
+    let refused = aws.core.cluster_version("kind-0").await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        twigo_ipc::ErrorCode::CredentialsUntrusted,
+        "{refused:?}"
+    );
+    settle().await;
+    assert_eq!(aws.runs(), 0);
+}
+
 fn pods(space: &str) -> ListQuery {
     ListQuery {
         space: space.to_owned(),
