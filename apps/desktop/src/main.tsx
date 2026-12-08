@@ -66,6 +66,7 @@ async function start(backend: Backend) {
     backend,
     platformOf(navigator.userAgent),
     animationFrames,
+    import.meta.env.DEV,
   );
   registerKube(workbench);
   await installZoom(workbench);

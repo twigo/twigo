@@ -1,4 +1,10 @@
-import { overlay, type ContextValue, type Lookup } from "@twigo/workbench";
+import {
+  flagKey,
+  overlay,
+  type ContextKeyDescriptor,
+  type ContextValue,
+  type Lookup,
+} from "@twigo/workbench";
 import type { EditServices } from "../edit/services";
 import { parseDiffUri } from "../uri";
 import { workloadOf } from "./workload";
@@ -8,10 +14,13 @@ export type RolloutServices = Pick<
   "rollbacks" | "lockedByPolicy"
 >;
 
-export const ROLLOUT_KEYS: readonly string[] = [
-  "rollout.ready",
-  "rollout.policyLocked",
-  "rollout.applicable",
+export const ROLLOUT_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("rollout.ready", "The rollback preview is ready."),
+  flagKey(
+    "rollout.policyLocked",
+    "The policy locks the rollback, and no unlock lifts it.",
+  ),
+  flagKey("rollout.applicable", "The rollback preview can be applied."),
 ];
 
 /**
@@ -56,6 +65,22 @@ export const ROLLOUT_PAIR = "rollout.pair";
 export const ROLLOUT_CURRENT = "rollout.current";
 /** Of the row a menu is built for: the workload lists an older revision. */
 export const ROLLOUT_OLDER = "rollout.older";
+
+export const MARK_KEYS: readonly ContextKeyDescriptor[] = [
+  {
+    key: ROLLOUT_PAGE,
+    type: "string",
+    internal: true,
+    description: "The page whose revisions are marked.",
+  },
+  flagKey(ROLLOUT_MARKED, "The workload's revisions have marked rows."),
+  flagKey(ROLLOUT_PAIR, "Two revisions are marked."),
+  flagKey(ROLLOUT_CURRENT, "The row's revision is the one the workload runs."),
+  flagKey(
+    ROLLOUT_OLDER,
+    "The workload lists an older revision than the row's.",
+  ),
+];
 
 /**
  * The keys of the `held` revisions marked in the History view that a page or

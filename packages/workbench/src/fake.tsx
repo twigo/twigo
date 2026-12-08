@@ -75,6 +75,7 @@ export async function testWorkbench(
     { id: "us", keys: {} },
     state,
     createFrames(),
+    true,
   );
   registerCore(workbench);
   await act(() =>

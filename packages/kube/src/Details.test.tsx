@@ -19,6 +19,7 @@ import {
   type Pushed,
 } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
+import { KUBE_KEYS } from "./contextKeys";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { Details } from "./Details";
 import type { Selected } from "./selection";
@@ -805,6 +806,7 @@ test("once the object has come, the measures a poll brings to the selected row d
   const pending = testWorkbench(serving(createFake()));
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
+  workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
   const uri = "twigo://prod-eu/list/v1/pods";
   const name = "payments-api-7f9c8d6b5-h8lbx";
@@ -860,6 +862,7 @@ test("while the object has not come, the stand-in draws what a poll brings to th
   const pending = testWorkbench(unanswered(serving(createFake())));
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
+  workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
   const uri = "twigo://prod-eu/list/v1/pods";
   const name = "payments-api-7f9c8d6b5-h8lbx";
@@ -937,6 +940,7 @@ async function stopped(after: boolean) {
     return fake.streams("object_open").length;
   });
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(KUBE_KEYS);
   render(
     <Details
       uri="twigo://prod-eu/list/v1/pods"

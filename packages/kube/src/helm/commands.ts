@@ -18,6 +18,7 @@ import { LIST_URI, objectOf } from "../selection";
 import type { ListServices } from "../services";
 import { diffUri, helmUri, listUri, parseListUri } from "../uri";
 import {
+  HELM_KEYS,
   HELM_NO_COMMAND,
   HELM_PREVIOUS,
   HELM_REVISION,
@@ -98,7 +99,8 @@ export function registerHelm(
   workbench: Workbench,
   { selection, releases }: Pick<ListServices, "selection" | "releases">,
 ): void {
-  const { commands, menus, editors, keybindings, spaces } = workbench;
+  const { commands, menus, editors, keybindings, keys, spaces } = workbench;
+  keys.registry.register(HELM_KEYS);
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
   };

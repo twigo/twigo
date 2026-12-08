@@ -1,8 +1,14 @@
 import { RotateCcw, SquareTerminal } from "lucide-react";
 import * as v from "valibot";
 import type { ShellKind, ShellTarget } from "@twigo/protocol";
-import type { QuickPickItem, StatusEntry, Workbench } from "@twigo/workbench";
-import { useChanges } from "@twigo/workbench";
+import {
+  flagKey,
+  useChanges,
+  type ContextKeyDescriptor,
+  type QuickPickItem,
+  type StatusEntry,
+  type Workbench,
+} from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import { EXEC_KIND, execUri, parseExecUri, type ExecInput } from "../uri";
 import { ExecActions } from "./ExecActions";
@@ -40,6 +46,11 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * and in an object editor's title through `k8s.shell.open`; a status-bar
  * entry lists the open shells.
  */
+const EXEC_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("exec.open", "A shell is open."),
+  flagKey("exec.ended", "The shell in the active tab has ended."),
+];
+
 export function registerExec(
   workbench: Workbench,
   tabs: ExecTabs,
@@ -47,6 +58,7 @@ export function registerExec(
 ): void {
   const { backend, commands, editors, keys, menus, operations, quickAccess } =
     workbench;
+  keys.registry.register(EXEC_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });

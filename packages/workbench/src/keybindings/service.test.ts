@@ -424,3 +424,35 @@ test("a user rule binds an internal command", async () => {
   expect(ran).toEqual(["internal"]);
   expect(keybindings.problems(source)).toEqual([]);
 });
+
+test("a user rule that reads a context key nobody registered is reported and left out until somebody does", async () => {
+  const { keybindings, keys, ran } = setup();
+  const source = keybindings.register("user", [
+    {
+      key: "mod+j",
+      command: "logs",
+      when: "elsewhere && !listFocus",
+      place: 1,
+    },
+    { command: "-palette", when: "elsewhere", place: 2 },
+  ]);
+  expect(
+    keybindings.problems(source).map(({ place, code }) => [place, code]),
+  ).toEqual([
+    [1, "keybindings.unknown-context-key"],
+    [2, "keybindings.unknown-context-key"],
+  ]);
+  const press = (code: string, init: KeyboardEventInit = {}) =>
+    keybindings.dispatch(new KeyboardEvent("keydown", { code, ...init }));
+  expect(press("KeyJ", { metaKey: true })).toBe(false);
+  expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
+  keys.registry.register([
+    { key: "elsewhere", type: "boolean", description: "Elsewhere." },
+    { key: "listFocus", type: "boolean", description: "A list." },
+  ]);
+  keys.set("elsewhere", true);
+  expect(keybindings.problems(source)).toEqual([]);
+  expect(press("KeyJ", { metaKey: true })).toBe(true);
+  await settle();
+  expect(ran).toEqual(["palette", "logs"]);
+});

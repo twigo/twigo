@@ -37,6 +37,7 @@ export function registerRollout(
 ): void {
   const { commands, menus, editors, operations, keys, keybindings } = workbench;
   const { rollbacks } = edits;
+  keys.registry.register(ROLLOUT_KEYS);
 
   commands.register({
     id: "k8s.rollout.confirm",
@@ -89,7 +90,7 @@ export function registerRollout(
     const active = editors.active;
     const now: Readonly<Record<string, ContextValue>> =
       active === undefined ? {} : rolloutKeys(edits, active);
-    for (const key of ROLLOUT_KEYS) keys.set(key, now[key]);
+    for (const { key } of ROLLOUT_KEYS) keys.set(key, now[key]);
   };
   editors.changes.subscribe(follow);
   rollbacks.changes.subscribe(follow);

@@ -1,6 +1,7 @@
 import { Bot, FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
 import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
 import { RequestDetail } from "./approvals/RequestDetail";
+import { KUBE_KEYS } from "./contextKeys";
 import { Explorer, EXPLORER_VIEW } from "./explorer/Explorer";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
@@ -52,6 +53,7 @@ import {
 
 /** Kubernetes in the workbench, through its registries only (ARCHITECTURE 2.3). */
 export function registerKube(workbench: Workbench): void {
+  workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
   const { views, editors, commands, keybindings, quickAccess, menus } =
     workbench;

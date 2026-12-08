@@ -1,5 +1,11 @@
 import type { Blocked, Forward } from "@twigo/protocol";
-import { canUnlock, overlay, type Lookup } from "@twigo/workbench";
+import {
+  canUnlock,
+  flagKey,
+  overlay,
+  type ContextKeyDescriptor,
+  type Lookup,
+} from "@twigo/workbench";
 import { listensOn, webOf } from "./words";
 
 /**
@@ -10,6 +16,20 @@ import { listensOn, webOf } from "./words";
 function startMayPass(blocked: Blocked): boolean {
   return blocked.source.kind === "moved" || canUnlock(blocked);
 }
+
+export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("forwardsFocus", "The focus is in the Port forwards view."),
+  {
+    key: "forwards.runningCount",
+    type: "number",
+    description: "How many forwards of the active space are running.",
+  },
+  flagKey("forward.selected", "The row or tab is a forward."),
+  flagKey("forward.running", "That forward is not stopped."),
+  flagKey("forward.startable", "That forward can start again."),
+  flagKey("forward.movable", "That forward can move to another local port."),
+  flagKey("forward.web", "That forward serves a page that opens in a browser."),
+];
 
 /**
  * What a forward's commands read: that there is one, and what its state lets

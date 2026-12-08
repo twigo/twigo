@@ -1,7 +1,11 @@
 import { ScrollText } from "lucide-react";
 import * as v from "valibot";
 import type { LogTarget } from "@twigo/protocol";
-import type { Workbench } from "@twigo/workbench";
+import {
+  flagKey,
+  type ContextKeyDescriptor,
+  type Workbench,
+} from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import { LOGS_KIND, logsUri, parseLogsUri } from "../uri";
 import { logsKind } from "./entries";
@@ -13,12 +17,19 @@ import type { LogsTab, LogsTabs } from "./state";
  * opened by `l` on a row, in the details and in an object's editor through
  * `k8s.logs.open`, and the keys of a logs tab.
  */
+const LOGS_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("logsFocus", "The focus is in a logs tab."),
+  flagKey("logs.lines", "The focus is in the lines of a logs tab."),
+  flagKey("logsReopenable", "A closed logs tab can be reopened."),
+];
+
 export function registerLogs(
   workbench: Workbench,
   tabs: LogsTabs,
   paths: TabPaths,
 ): void {
   const { editors, commands, keybindings, keys, menus, spaces } = workbench;
+  keys.registry.register(LOGS_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });

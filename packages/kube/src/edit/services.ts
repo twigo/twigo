@@ -1,7 +1,9 @@
 import {
   accessOfSpace,
+  flagKey,
   parseAddress,
   unchangeable,
+  type ContextKeyDescriptor,
   type ContextValue,
   overlay,
   type Lookup,
@@ -133,21 +135,24 @@ export function sourceOf(uri: string): string {
   return diff?.kind === "apply" || diff?.kind === "server" ? diff.editor : uri;
 }
 
-export const EDIT_KEYS: readonly string[] = [
-  "edit.object",
-  "edit.draft",
-  "edit.new",
-  "edit.dirty",
-  "edit.edited",
-  "edit.based",
-  "edit.answered",
-  "edit.conflicts",
-  "edit.keepable",
-  "edit.ready",
-  "edit.unshown",
-  "edit.policyLocked",
-  "edit.applicable",
-  "edit.recreate",
+export const EDIT_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("edit.object", "The editor is an object's."),
+  flagKey("edit.draft", "The editor is an agent's draft."),
+  flagKey("edit.new", "The editor is a new manifest."),
+  flagKey("edit.dirty", "The editor holds an edit."),
+  flagKey("edit.edited", "The text differs from what the editor opened with."),
+  flagKey("edit.based", "The edit has a base to compare against."),
+  flagKey("edit.answered", "The core has answered the edit's preview."),
+  flagKey("edit.conflicts", "The edit conflicts with the live object."),
+  flagKey("edit.keepable", "The edit can stay while its base is stale."),
+  flagKey("edit.ready", "The edit's preview is ready."),
+  flagKey("edit.unshown", "A ready preview has no tab yet."),
+  flagKey(
+    "edit.policyLocked",
+    "The policy locks the edit, and no unlock lifts it.",
+  ),
+  flagKey("edit.applicable", "The shown preview can be applied."),
+  flagKey("edit.recreate", "The edit can apply by recreating the object."),
 ];
 
 export function editLookup(edits: EditKeys, uri: string, base: Lookup): Lookup {

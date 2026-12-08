@@ -355,6 +355,7 @@ test("before the catalog is read the commands are off, rather than doing nothing
     { id: "us", keys: {} },
     state,
     createFrames(),
+    true,
   );
   registerCore(workbench);
   void workbench.catalog.watch();

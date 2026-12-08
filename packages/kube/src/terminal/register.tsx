@@ -1,6 +1,11 @@
 import { RotateCcw, Terminal } from "lucide-react";
 import * as v from "valibot";
-import { spaceMark, type Workbench } from "@twigo/workbench";
+import {
+  flagKey,
+  spaceMark,
+  type ContextKeyDescriptor,
+  type Workbench,
+} from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import {
   parseTerminalUri,
@@ -32,12 +37,23 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * `terminal` editor of `tabs`, each started by `terminal_create` with the
  * space's context.
  */
+const TERMINAL_KEYS: readonly ContextKeyDescriptor[] = [
+  flagKey("terminalFocus", "The focus is in a terminal."),
+  flagKey("terminal.open", "A terminal is open."),
+  flagKey(
+    "terminal.restartable",
+    "The terminal in the active tab can start again.",
+  ),
+];
+
 export function registerTerminals(
   workbench: Workbench,
   tabs: TerminalTabs,
   paths: TabPaths,
 ): void {
-  const { backend, commands, editors, keybindings, menus, spaces } = workbench;
+  const { backend, commands, editors, keybindings, keys, menus, spaces } =
+    workbench;
+  keys.registry.register(TERMINAL_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });

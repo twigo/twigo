@@ -1,6 +1,7 @@
 import { ArrowLeftRight } from "lucide-react";
 import * as v from "valibot";
 import type { Workbench } from "@twigo/workbench";
+import { FORWARD_KEYS } from "./keys";
 import type { TabPaths } from "../tabPaths";
 import { FORWARD_KIND, parseForwardUri } from "../uri";
 import {
@@ -41,6 +42,7 @@ export function registerForwards(
   paths: TabPaths,
 ): void {
   const { commands, editors, keybindings, keys, spaces, views } = workbench;
+  keys.registry.register(FORWARD_KEYS);
   forwards.watch().catch((error: unknown) => {
     workbench.report(error);
   });

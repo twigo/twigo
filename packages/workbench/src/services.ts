@@ -7,6 +7,8 @@ import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
 import { Commands } from "./commands/registry";
+import { WORKBENCH_KEYS } from "./contextkey/keys";
+import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
 import { RecentEditors } from "./editors/recent";
 import { Editors } from "./editors/registry";
@@ -41,47 +43,14 @@ const kubeconfigToast = (source: string) => `kubeconfig:${source}`;
  * contribute through the same registries (ARCHITECTURE 1, 2.3).
  */
 export class Workbench {
-  readonly keys = new ContextKeys();
+  readonly keys: ContextKeys;
   readonly commands = new Commands((command, error) => {
     this.report(error, command);
   });
   readonly menus = new Menus();
   readonly views = new Views();
-  readonly editors = new Editors(
-    this.keys,
-    (area) => {
-      const space = this.spaces.active;
-      if (!space) return;
-      // A maximized panel covers the editor area, as VS Code's does until an
-      // editor opens there.
-      this.spaces.setPart(
-        space.id,
-        "panel",
-        area === "panel" ? { visible: true } : { maximized: false },
-      );
-    },
-    () => {
-      const space = this.spaces.active;
-      if (!space) return;
-      this.spaces.setPart(space.id, "panel", {
-        visible: false,
-        maximized: false,
-      });
-    },
-    (space, area) => {
-      const state = this.spaces.state(space);
-      return area === "panel" ? state.panelEditors : state.editors;
-    },
-    (area) => {
-      const space = this.spaces.active;
-      const panel = space && this.spaces.state(space.id).parts.panel;
-      const visible = panel?.visible ?? false;
-      return area === "panel" ? visible : !(visible && panel?.maximized);
-    },
-  );
-  readonly quickAccess = new QuickAccess(this.keys, (to) => {
-    this.editors.returnFocus(to);
-  });
+  readonly editors: Editors;
+  readonly quickAccess: QuickAccess;
   readonly lists = new Lists();
   readonly spaceStatus = new SpaceStatus();
   readonly keybindings: Keybindings;
@@ -106,7 +75,46 @@ export class Workbench {
     layout: KeyboardLayout,
     readonly state: StateStore,
     readonly frames: Frames,
+    strict: boolean,
   ) {
+    const registry = new ContextKeyRegistry(strict);
+    registry.register(WORKBENCH_KEYS);
+    this.keys = new ContextKeys(registry);
+    this.editors = new Editors(
+      this.keys,
+      (area) => {
+        const space = this.spaces.active;
+        if (!space) return;
+        // A maximized panel covers the editor area, as VS Code's does until an
+        // editor opens there.
+        this.spaces.setPart(
+          space.id,
+          "panel",
+          area === "panel" ? { visible: true } : { maximized: false },
+        );
+      },
+      () => {
+        const space = this.spaces.active;
+        if (!space) return;
+        this.spaces.setPart(space.id, "panel", {
+          visible: false,
+          maximized: false,
+        });
+      },
+      (space, area) => {
+        const state = this.spaces.state(space);
+        return area === "panel" ? state.panelEditors : state.editors;
+      },
+      (area) => {
+        const space = this.spaces.active;
+        const panel = space && this.spaces.state(space.id).parts.panel;
+        const visible = panel?.visible ?? false;
+        return area === "panel" ? visible : !(visible && panel?.maximized);
+      },
+    );
+    this.quickAccess = new QuickAccess(this.keys, (to) => {
+      this.editors.returnFocus(to);
+    });
     this.keys.set("platform", platform);
     this.keybindings = new Keybindings(
       this.commands,
@@ -207,12 +215,15 @@ export class Workbench {
 /**
  * A workbench on the backend's keyboard layout and stored state, following
  * their changes, with the spaces loaded. The catalog comes when its sources
- * have been read, which waits for the login shell's environment.
+ * have been read, which waits for the login shell's environment. `strict`
+ * makes a context key that nobody registered throw, as tests and the
+ * development build want.
  */
 export async function createWorkbench(
   backend: Backend,
   platform: Platform,
   frames: Frames,
+  strict: boolean,
 ): Promise<Workbench> {
   const target: { workbench?: Workbench } = {};
   const state = await StateStore.load(backend, (error) => {
@@ -230,6 +241,7 @@ export async function createWorkbench(
     newest(await layout.start()),
     state,
     frames,
+    strict,
   );
   target.workbench = workbench;
   registerCore(workbench);

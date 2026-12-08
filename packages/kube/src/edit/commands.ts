@@ -64,6 +64,7 @@ export function registerEdits(
   const { commands, menus, keybindings, editors, keys, quickAccess, spaces } =
     workbench;
   const { copies, drafts, previews } = edits;
+  keys.registry.register(EDIT_KEYS);
 
   /** The editor a command acts on: a diff's is the editor whose edit it shows. */
   const editorOf = (args: unknown): string | undefined => {
@@ -646,7 +647,7 @@ export function registerEdits(
     const active = editors.active;
     const now: Readonly<Record<string, ContextValue>> =
       active === undefined ? {} : editKeys(edits, sourceOf(active));
-    for (const key of EDIT_KEYS) keys.set(key, now[key]);
+    for (const { key } of EDIT_KEYS) keys.set(key, now[key]);
   };
   editors.changes.subscribe(follow);
   copies.changes.subscribe(follow);

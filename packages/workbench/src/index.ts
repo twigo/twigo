@@ -6,6 +6,11 @@ export {
   type NativeMenuItem,
 } from "./commands/nativeMenu";
 export { overlay } from "./contextkey/overlay";
+export { flagKey } from "./contextkey/registry";
+export type {
+  ContextKeyDescriptor,
+  ContextKeyType,
+} from "./contextkey/registry";
 export type { Scope } from "./contextkey/service";
 export type { ContextValue, Lookup } from "./contextkey/when";
 export {

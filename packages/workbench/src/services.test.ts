@@ -23,7 +23,7 @@ test("a layout sent before the watch answers wins over its answer, and later one
     return US;
   });
   const workbench = await act(() =>
-    createWorkbench(fake, "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames(), true),
   );
   expect(sidebarKey(workbench)).toBe("KeyN");
   fake.stream("keyboard_layout_watch").push(US);
@@ -47,7 +47,7 @@ test("the window follows the approval broker from startup", async () => {
     unmarked: false,
   };
   const workbench = await act(() =>
-    createWorkbench(fake, "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames(), true),
   );
   fake.stream("approvals_watch").push({ event: "asked", ask });
   expect(workbench.approvals.asks).toEqual([ask]);
@@ -60,7 +60,7 @@ test("the window follows the problems of Twigo's own files from the start", asyn
     wire("audit.off", "off"),
   ]);
   const workbench = await act(() =>
-    createWorkbench(fake, "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames(), true),
   );
   await vi.waitFor(() => {
     expect(workbench.problems.list.map(({ code }) => code)).toEqual([

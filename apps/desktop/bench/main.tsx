@@ -136,6 +136,7 @@ async function run(container: HTMLElement) {
     probe.backend,
     platformOf(navigator.userAgent),
     animationFrames,
+    false,
   );
   registerKube(workbench);
   await installZoom(workbench);

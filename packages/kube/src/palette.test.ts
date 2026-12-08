@@ -64,7 +64,7 @@ async function withEveryEnablement() {
   ])
     workbench.keys.set(key, true);
   workbench.keys.set("forwards.runningCount", 1);
-  for (const key of [...EDIT_KEYS, ...ROLLOUT_KEYS])
+  for (const { key } of [...EDIT_KEYS, ...ROLLOUT_KEYS])
     workbench.keys.set(key, true);
   for (const capability of [
     "resource.capability.delete",

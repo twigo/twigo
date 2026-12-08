@@ -21,6 +21,7 @@ import {
 } from "@twigo/protocol/testing";
 import { EditorShownContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
+import { KUBE_KEYS } from "../contextKeys";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import { answering, listed, viewing } from "../../test/cluster";
@@ -59,6 +60,7 @@ async function shown(
   const pending = testWorkbench(fake);
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
+  workbench.keys.registry.register(KUBE_KEYS);
   render(
     <EmbeddedList
       list={list}

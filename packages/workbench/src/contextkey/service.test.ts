@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { ContextKeyRegistry } from "./registry";
 import { ContextKeys } from "./service";
 
 afterEach(() => {
@@ -96,4 +97,23 @@ test("changes notify subscribers and bump the version", () => {
   unsubscribe();
   keys.set("platform", "linux");
   expect(calls).toBe(3);
+});
+
+test("a strict registry refuses to set, scope or read a key nobody registered", () => {
+  const registry = new ContextKeyRegistry(true);
+  registry.register([
+    { key: "listFocus", type: "boolean", description: "The list has focus." },
+  ]);
+  const keys = new ContextKeys(registry);
+  const { list } = tree();
+  keys.set("listFocus", true);
+  keys.scope(list).set("listFocus", true);
+  expect(keys.lookup(list)("listFocus")).toBe(true);
+  expect(() => {
+    keys.set("typo", true);
+  }).toThrow("not registered");
+  expect(() => {
+    keys.scope(document.body).set("typo", true);
+  }).toThrow("not registered");
+  expect(() => keys.lookup(list)("typo")).toThrow("not registered");
 });

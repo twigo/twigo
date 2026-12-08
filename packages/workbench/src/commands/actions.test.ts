@@ -2,10 +2,24 @@ import { act } from "@testing-library/react";
 import { Trash2 } from "lucide-react";
 import { expect, test, vi } from "vitest";
 import type { Lookup } from "../contextkey/when";
+import { overlay } from "../contextkey/overlay";
 import { testWorkbench, threeSpaces } from "../fake";
 
 async function withScale() {
   const workbench = await testWorkbench(threeSpaces());
+  workbench.keys.registry.register([
+    { key: "resource.kind", type: "string", description: "The kind." },
+    {
+      key: "resource.selected",
+      type: "boolean",
+      description: "A row is selected.",
+    },
+    {
+      key: "resource.capability.*",
+      type: "boolean",
+      description: "A capability.",
+    },
+  ]);
   const run = vi.fn();
   workbench.commands.register({
     id: "scale",
@@ -51,10 +65,8 @@ async function withScale() {
   return { workbench, run };
 }
 
-const keys =
-  (values: Record<string, string | boolean>, base: Lookup): Lookup =>
-  (key) =>
-    key in values ? values[key] : base(key);
+const keys = (values: Record<string, string | boolean>, base: Lookup): Lookup =>
+  overlay(base, values);
 
 test("a menu's actions say which are pinned, why one cannot run, and which destroys", async () => {
   const { workbench } = await withScale();

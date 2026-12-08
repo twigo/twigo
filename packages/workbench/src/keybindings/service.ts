@@ -2,6 +2,7 @@ import type { KeyboardLayout } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { Commands } from "../commands/registry";
 import type { ContextKeys } from "../contextkey/service";
+import { keysOf } from "../contextkey/when";
 import type { Chord, Platform } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
 import type { KeybindingProblem } from "./problems";
@@ -16,6 +17,8 @@ import {
   type KeybindingRemoval,
   type KeybindingRule,
   type Read,
+  type Removal,
+  type Rule,
 } from "./rules";
 
 /** A binding's keys for a control: `⇧⌘P` as the keycap prints them, `Shift+Meta+P` for `aria-keyshortcuts`, which has none for a chord of several presses. */
@@ -52,7 +55,10 @@ export class Keybindings {
   ) {
     this.#mapper = new KeyboardMapper(layout, platform);
     commands.changes.subscribe(() => {
-      if (this.#namesCommands()) this.problemsChanged.emit();
+      if (this.#hasUserRules()) this.problemsChanged.emit();
+    });
+    keys.registry.changes.subscribe(() => {
+      if (this.#hasUserRules()) this.#changed();
     });
   }
 
@@ -81,7 +87,7 @@ export class Keybindings {
     this.#changed();
   }
 
-  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a user rule, a command that does not exist. */
+  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a user rule, a command that does not exist or a context key nobody registered. */
   problems(source: KeybindingSource): readonly KeybindingProblem[] {
     const read = this.#sources.get(source);
     if (!read) return [];
@@ -102,6 +108,14 @@ export class Keybindings {
           place,
           code: "keybindings.unknown-command",
           message: "Twigo has no command by this name.",
+        })),
+      ...(source.weight === "user" ? taken : [])
+        .filter((rule) => this.#readsUnknownKey(rule))
+        .map(({ place }): KeybindingProblem => ({
+          place,
+          code: "keybindings.unknown-context-key",
+          message:
+            "The when expression reads a context key Twigo does not have.",
         })),
     ];
   }
@@ -201,8 +215,9 @@ export class Keybindings {
     this.#resolver ??= new Resolver(
       [...this.#sources].map(([{ weight }, { rules, removals }]) => ({
         weight,
-        rules,
-        removals,
+        rules: weight === "user" ? rules.filter(this.#readsKnownKeys) : rules,
+        removals:
+          weight === "user" ? removals.filter(this.#readsKnownKeys) : removals,
       })),
       this.#mapper,
     );
@@ -213,7 +228,17 @@ export class Keybindings {
     return readRules(rules, this.#mapper.platform);
   }
 
-  #namesCommands(): boolean {
+  #readsUnknownKey({ when }: Rule | Removal): boolean {
+    return (
+      when !== undefined &&
+      keysOf(when).some((key) => !this.keys.registry.get(key))
+    );
+  }
+
+  readonly #readsKnownKeys = (rule: Rule | Removal): boolean =>
+    !this.#readsUnknownKey(rule);
+
+  #hasUserRules(): boolean {
     return [...this.#sources].some(
       ([{ weight }, { rules, removals }]) =>
         weight === "user" && rules.length + removals.length > 0,
