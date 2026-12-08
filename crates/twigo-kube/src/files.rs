@@ -35,7 +35,9 @@ pub use notify_debouncer_full::notify::Error;
 /// Long enough to take a writer's temporary file, rename and chmod as one
 /// change.
 const DEBOUNCE: Duration = Duration::from_millis(250);
-/// How long a torn text waits for the next change before it reads again.
+/// How long a torn read that differs from the last waits for the next change
+/// before it reads again, or the rest of a missing file's 2 s where that is
+/// longer.
 const RETRY: Duration = Duration::from_millis(200);
 /// How long after a read first found a file missing a read takes it as
 /// missing, or as a text that is not whole that followed, so that a writer
@@ -90,8 +92,9 @@ pub struct Reading<'a> {
 /// read; then again at once while it reads the same.
 #[derive(Debug, Default)]
 pub struct Settling {
-    /// The read last taken, which a read that finds the same takes at once;
-    /// none once a whole read is taken.
+    /// The read last taken that was not whole, or the follower's own read
+    /// before its watch started, whole or not, which a read that finds the
+    /// same takes at once; none once a whole read is taken.
     taken: Option<Found>,
     /// The last read, where it was torn.
     torn: Option<Found>,
