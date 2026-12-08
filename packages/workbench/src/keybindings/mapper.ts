@@ -222,12 +222,11 @@ export class KeyboardMapper {
   /**
    * The chord as a menu accelerator for Tauri 2.13 (its grammar is muda
    * 0.22.2's `Accelerator`: modifiers, then the name of a physical key, which
-   * macOS turns into the character that key types on a US keyboard). The OS
-   * matches a key equivalent by the character typed, so the chord gets one
-   * only where the key its press lands on types that US character on the
-   * layout: the menu never names a key the binding does not fire on. None
-   * where muda has no name for the key, since a name macOS cannot turn into a
-   * key equivalent fails the whole menu.
+   * macOS turns into the character that key types on a US keyboard, as the
+   * item's key equivalent). So the chord gets one only where the key its press
+   * lands on types that US character on the layout: the menu never names a key
+   * the binding does not fire on. None where muda has no name for the key,
+   * since a name macOS cannot turn into a key equivalent fails the whole menu.
    */
   accelerator(chord: Chord): string | undefined {
     const press = this.press(chord);
