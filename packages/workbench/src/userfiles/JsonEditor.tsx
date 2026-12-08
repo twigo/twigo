@@ -1,6 +1,9 @@
 import { useEffect } from "react";
-import { SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
-import type { LocatedProblem } from "../keybindings/user";
+import {
+  SETTINGS_SCHEMA,
+  type FileProblem,
+  type UserFile,
+} from "@twigo/protocol";
 import { pageAddress } from "../editors/address";
 import {
   editor,
@@ -49,7 +52,7 @@ export interface JsonEditorProps {
   readonly file: UserFile;
   readonly text: string;
   /** What is wrong in `text`, at its places: none for a text that is not the version they were found in. */
-  readonly problems: readonly LocatedProblem[];
+  readonly problems: readonly FileProblem[];
 }
 
 /**

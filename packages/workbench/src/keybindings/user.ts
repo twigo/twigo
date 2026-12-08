@@ -1,6 +1,6 @@
 import type {
   Backend,
-  ErrorCode,
+  FileProblem,
   FileVersion,
   KeybindingsFile,
   TextRange,
@@ -13,13 +13,6 @@ import { newest, Watch } from "../watch";
 import type { KeybindingProblem, KeybindingProblemCode } from "./problems";
 import type { KeybindingRule, KeybindingRemoval } from "./rules";
 import type { Keybindings, KeybindingSource } from "./service";
-
-/** Something wrong in the text of `keybindings.json`, at the span it is about. */
-export interface LocatedProblem {
-  readonly span: TextRange;
-  readonly code: ErrorCode;
-  readonly message: string;
-}
 
 const PROBLEMS = "keybindings.json";
 
@@ -61,7 +54,7 @@ export class UserKeybindings {
   }
 
   /** What is wrong in the file's text at `version`; none for any other, whose places they are not. */
-  located(version: FileVersion | null): readonly LocatedProblem[] {
+  located(version: FileVersion | null): readonly FileProblem[] {
     const file = this.#file;
     return file?.version === version ? this.#located(file) : [];
   }
@@ -73,7 +66,7 @@ export class UserKeybindings {
     else this.keybindings.replace(this.#source, file.rules.map(written));
   }
 
-  #located(file: KeybindingsFile): readonly LocatedProblem[] {
+  #located(file: KeybindingsFile): readonly FileProblem[] {
     const { problems } = file;
     if (unreadable(file)) return problems;
     return [
