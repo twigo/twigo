@@ -40,15 +40,15 @@ interface Held {
 
 /**
  * A save on its way: the text it sent, its end, the one save more asked for
- * meanwhile, and what the watch has brought since it was sent: nothing, the
- * text sent alone, or another text too, which a version cannot tell, since
- * bytes put back bring their version back.
+ * meanwhile, and whether the watch has brought a text since it was sent,
+ * which a version cannot tell, since bytes put back bring their version back
+ * and the same text can come at other bytes.
  */
 interface Saving {
   readonly text: string;
   readonly done: Promise<void>;
   next?: Promise<void>;
-  brought: "nothing" | "sent" | "other";
+  brought: boolean;
 }
 
 /**
@@ -59,8 +59,9 @@ interface Saving {
  * app's state, so closing the editor keeps it and so does a quit. A text that
  * is the file again ends the copy, but never while a save is on its way: the
  * save's end ends it then, unless the core refused the save as
- * `user-file.changed` with nothing brought by the watch since it was sent, as
- * the file's new text is still to come, which the copy meets as any change.
+ * `user-file.changed` though it was made of the file the webview has and the
+ * watch has brought nothing since it was sent: the file on disk is then
+ * another, whose text the copy meets as any change when the watch brings it.
  *
  * A file that changes while the person has no copy is taken at once. One that
  * changes under a copy is `changed`: the editor says so and offers Reload and
@@ -178,11 +179,13 @@ export class UserFiles {
    * Sends the text with the version it was made of. Until the save ends
    * the text stays the person's copy, whatever the watch brings and whatever is
    * typed, as VS Code never takes the disk's text while it saves. What was
-   * written is the file unless the watch has brought another text since it
-   * was sent, the one it replaced included; what was typed meanwhile is made
-   * of the version written, so a text the watch brings after it is a change
-   * under it. A version the watch brings with the text sent is the
-   * save's own, which the copy is made of at once. A save asked for while
+   * written is the file unless the watch has brought a text since it was
+   * sent, the save's own write included, which the core sends before it
+   * answers, so a text written from outside meanwhile stays the file's; what
+   * was typed meanwhile is made of the version written, so a text the watch
+   * brings after it is a change under it. A version the watch brings with the
+   * text sent, the save's own write or that text at other bytes, is the one
+   * the copy is made of from then on. A save asked for while
    * one is on its way joins it when its text is the one sent, though typed
    * away and back, where VS Code joins only one with no edit since; one
    * with newer text runs once that one ends, with the text of then, as
@@ -204,7 +207,7 @@ export class UserFiles {
       copy,
       this.backend.invoke("user_file_save", { file, text, base }),
     );
-    this.#saving.set(file, { text, done, brought: "nothing" });
+    this.#saving.set(file, { text, done, brought: false });
     this.changes.emit();
     return done;
   }
@@ -219,7 +222,7 @@ export class UserFiles {
     try {
       const { version } = await answer;
       const shown = this.text(file);
-      if (this.#saving.get(file)?.brought !== "other") {
+      if (!this.#saving.get(file)?.brought) {
         held.disk = { text: copy.text, version };
       }
       held.copy =
@@ -227,7 +230,8 @@ export class UserFiles {
     } catch (error) {
       current =
         toIpcError(error).code !== "user-file.changed" ||
-        this.#saving.get(file)?.brought !== "nothing";
+        this.#saving.get(file)?.brought === true ||
+        held.disk?.version !== copy.base;
       throw error;
     } finally {
       this.#saving.delete(file);
@@ -259,8 +263,7 @@ export class UserFiles {
     const { copy } = held;
     const saving = this.#saving.get(file);
     const sent = saving?.text;
-    if (saving && saving.brought !== "other")
-      saving.brought = disk.text === sent ? "sent" : "other";
+    if (saving) saving.brought = true;
     held.disk = disk;
     if (sent === undefined && copy?.text === (disk.text ?? ""))
       held.copy = undefined;

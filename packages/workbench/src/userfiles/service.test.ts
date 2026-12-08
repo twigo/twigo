@@ -429,6 +429,39 @@ test.each([
   },
 );
 
+test("a save made of an older version while the file's change shows, refused as changed on disk, ends a copy typed to the file's text", async () => {
+  const { files, fake, read } = await followed('{"a": 1}');
+  files.edit("settings", '{"a": 5}');
+  read('{"c": 3}', C);
+  expect(files.changed("settings")).toBe(true);
+  const held = fake.hold("user_file_save");
+  const saving = files.save("settings");
+  files.edit("settings", '{"c": 3}');
+  held.refuse("user-file.changed", "changed on disk");
+  await act(() => saving.catch(() => undefined));
+  expect(fake.requests("user_file_save")[0]).toMatchObject({ base: A });
+  expect(files.text("settings")).toBe('{"c": 3}');
+  expect(files.versionOfText("settings")).toBe(C);
+  expect(files.dirty("settings")).toBe(false);
+  expect(files.changed("settings")).toBe(false);
+});
+
+test("a save's answer is not the file once the watch brings the text sent at other bytes, as a byte order mark put on it from outside gives", async () => {
+  const { files, fake, read } = await followed('{"a": 1}');
+  const held = fake.hold("user_file_save");
+  files.edit("settings", '{"a": 5}');
+  const saving = files.save("settings");
+  read('{"a": 5}', B);
+  read('{"a": 5}', "version-b-with-a-byte-order-mark");
+  held.release({ version: B });
+  await act(() => saving);
+  expect(files.text("settings")).toBe('{"a": 5}');
+  expect(files.versionOfText("settings")).toBe(
+    "version-b-with-a-byte-order-mark",
+  );
+  expect(files.dirty("settings")).toBe(false);
+});
+
 test("while a save is on its way the text stays the person's though the watch brings the save's own write and then a version written from outside, which the answer leaves the file's", async () => {
   const { files, fake, read } = await followed('{"a": 1}');
   const held = fake.hold("user_file_save");
