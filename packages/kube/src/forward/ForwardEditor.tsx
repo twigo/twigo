@@ -19,6 +19,7 @@ import {
   ReportLink,
   useChanges,
   useFocusTarget,
+  useScopeKeys,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
@@ -89,20 +90,9 @@ export function ForwardEditor({
 }
 
 function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
-  const { editors, keys } = useWorkbench();
+  const { editors } = useWorkbench();
   const [root, setRoot] = useFocusTarget(uri);
-  const scoped = JSON.stringify(forwardKeys(forward));
-  useEffect(() => {
-    if (!root) return;
-    const scope = keys.scope(root);
-    for (const [key, value] of Object.entries(
-      JSON.parse(scoped) as Record<string, boolean | number>,
-    ))
-      scope.set(key, value);
-    return () => {
-      scope.dispose();
-    };
-  }, [root, keys, scoped]);
+  useScopeKeys(root, forwardKeys(forward));
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;

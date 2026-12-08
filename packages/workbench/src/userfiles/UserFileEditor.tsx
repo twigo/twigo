@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import type { UserFile } from "@twigo/protocol";
 import { ActionBar, Banner, Skeleton } from "@twigo/ui";
 import type { MenuId } from "../commands/menus";
-import { useChanges, useWorkbench } from "../react";
+import { useChanges, useScopeKeys, useWorkbench } from "../react";
 import { userFileKeys } from "./keys";
 
 const JsonEditor = lazy(() => import("./JsonEditor"));
@@ -35,27 +35,10 @@ export function UserFileEditor({ file }: { file: UserFile }) {
   }, [userFiles, workbench, file]);
 
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const dirty = userFiles.dirty(file);
   const changed = userFiles.changed(file);
-  const saving = userFiles.saving(file);
-  useEffect(() => {
-    if (!root) return;
-    const scope = workbench.keys.scope(root);
-    for (const [key, value] of Object.entries(
-      userFileKeys(
-        { dirty: () => dirty, changed: () => changed, saving: () => saving },
-        file,
-      ),
-    ))
-      scope.set(key, value);
-    return () => {
-      scope.dispose();
-    };
-  }, [root, workbench, file, dirty, changed, saving]);
-  const lookup = workbench.keys.overlay(
-    workbench.keys.lookup(null),
-    userFileKeys(userFiles, file),
-  );
+  const fileKeys = userFileKeys(userFiles, file);
+  useScopeKeys(root, fileKeys);
+  const lookup = workbench.keys.overlay(workbench.keys.lookup(null), fileKeys);
   const actions = (menu: MenuId) => workbench.actions(menu, lookup);
   const version = userFiles.versionOfText(file);
   const problems =

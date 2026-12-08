@@ -9,6 +9,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Changes } from "./changes";
+import type { ContextValue } from "./contextkey/when";
+import type { Scope } from "./contextkey/service";
 import type { Workbench } from "./services";
 
 export const WorkbenchContext = createContext<Workbench | undefined>(undefined);
@@ -47,6 +49,33 @@ export function useFocusTarget(
     [editors, uri, enabled, element],
   );
   return [element, setElement];
+}
+
+/**
+ * `values` on the context key scope of `element`, which is made once for the
+ * element and written on each render: a value that has not changed emits
+ * nothing (ARCHITECTURE 5.1).
+ */
+export function useScopeKeys(
+  element: Element | null,
+  values: Readonly<Record<string, ContextValue | undefined>>,
+): void {
+  const { keys } = useWorkbench();
+  const scope = useRef<Scope>(undefined);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const made = keys.scope(element);
+    scope.current = made;
+    return () => {
+      scope.current = undefined;
+      made.dispose();
+    };
+  }, [keys, element]);
+  useLayoutEffect(() => {
+    for (const [key, value] of Object.entries(values)) {
+      scope.current?.set(key, value);
+    }
+  });
 }
 
 /**

@@ -42,6 +42,7 @@ export {
   useChanges,
   useEditorShown,
   useFocusTarget,
+  useScopeKeys,
   useWorkbench,
 } from "./react";
 export type {
