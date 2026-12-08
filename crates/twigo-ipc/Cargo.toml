@@ -19,3 +19,4 @@ ts-rs.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
+pulldown-cmark.workspace = true
