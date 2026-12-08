@@ -53,8 +53,9 @@ export function useFocusTarget(
 
 /**
  * `values` on the context key scope of `element`, which is made once for the
- * element and written on each render: a value that has not changed emits
- * nothing, and a key that `values` no longer has is unset (ARCHITECTURE 5.1).
+ * element and written on each render: a value the scope holds already, as
+ * `===` tells, emits nothing, so a list made in the render would emit at each,
+ * and a key that `values` no longer has is unset (ARCHITECTURE 5.1).
  */
 export function useScopeKeys(
   element: Element | null,
