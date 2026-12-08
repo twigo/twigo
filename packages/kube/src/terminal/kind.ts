@@ -54,7 +54,7 @@ function reason(why: ProxyWhy, context: string): string {
     case "setting":
       return `terminal.usePolicyProxy in your settings sends ${context} through the proxy.`;
     case "settingsUnreadable":
-      return "Twigo could not read your settings.json when this terminal started, so every terminal goes through the proxy until it can.";
+      return `Twigo could not read terminal.usePolicyProxy in your settings for ${context} (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`;
   }
 }
 

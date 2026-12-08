@@ -769,7 +769,7 @@ printf '{\n  "list.flash": false\n  "terminal.usePolicyProxy": false\n}\n' > $se
 The comma after `false` is missing.
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-unreadable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Reveal Log File` and `Report…`; it quotes no word of the file.
-Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read your settings.json when this terminal started, so every terminal goes through the proxy until it can.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
+Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read terminal.usePolicyProxy in your settings for kind-twigo-review (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
 Put the comma in `<the run's directory>/data/settings.json`: the notification goes, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
 Undo: `rm -r $seed`.
 

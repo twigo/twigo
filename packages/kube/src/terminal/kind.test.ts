@@ -48,7 +48,7 @@ test("a terminal through the proxy says the context's mode now, and what made it
     "terminal.usePolicyProxy in your settings sends prod-eu through the proxy.",
   );
   expect(words("settingsUnreadable").why).toContain(
-    "Twigo could not read your settings.json when this terminal started, so every terminal goes through the proxy until it can.",
+    "Twigo could not read terminal.usePolicyProxy in your settings for prod-eu (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.",
   );
   expect(
     describeKind(zsh({ kind: "proxy", why: "mode" }), "prod-eu", undefined, [])

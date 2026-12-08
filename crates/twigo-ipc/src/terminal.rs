@@ -58,8 +58,9 @@ pub enum ProxyWhy {
     PolicyFile,
     /// The person's `terminal.usePolicyProxy` turns it on for its context.
     Setting,
-    /// `settings.json` could not be read when the terminal started, so every
-    /// terminal goes through the proxy until it can.
+    /// The person's `terminal.usePolicyProxy` for its context could not be
+    /// read when it started: `settings.json`, the key's value, or a
+    /// `[context:…]` section that may set it.
     SettingsUnreadable,
 }
 
