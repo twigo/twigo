@@ -770,7 +770,7 @@ contexts:
     }
 
     #[tokio::test]
-    async fn clients_whose_plugin_the_login_shell_s_path_finds_elsewhere_are_retired_at_once() {
+    async fn clients_whose_plugin_the_shell_s_path_finds_elsewhere_or_nowhere_are_retired() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config"),
@@ -844,6 +844,10 @@ users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, 
             .unwrap();
         assert!(kept);
         assert!(!Arc::ptr_eq(&built, &current));
+
+        let retired = current.connections().retired();
+        connections.follow_env(&env, shell(&["third"]));
+        assert!(retired.has_changed().unwrap(), "no program");
     }
 
     #[tokio::test]
