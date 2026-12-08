@@ -11,7 +11,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use twigo_env::ShellEnv;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::files::{self, Read, Watch};
-use twigo_kube::kuberc::{self, Follower, Location, Policy};
+use twigo_kube::kuberc::{self, Follower, Loaded, Location, Policy};
 use twigo_log::{Repeats, problems};
 use twigo_panic::Reporter;
 
@@ -238,8 +238,9 @@ impl Kuberc {
     }
 
     fn read_file(&self, file: &mut File) {
+        let loaded = Loaded::read(file.follower.file());
         let in_force = self.current();
-        file.again = match file.follower.read(in_force.as_deref()) {
+        file.again = match file.follower.read(loaded, in_force.as_deref()) {
             kuberc::Read::Taken(policy) => {
                 self.publish(policy);
                 None

@@ -18,12 +18,11 @@ use twigo_env::ShellEnv;
 mod tests;
 
 const GROUP: &str = "kubectl.config.k8s.io";
-/// How long after a read first found a looser policy a read that finds the
-/// same bytes again takes it.
+/// How long the file reads the same before a looser policy is taken.
 const SETTLE: Duration = Duration::from_millis(200);
-/// How long after a read found no file, or could not read it, a looser read
-/// is taken, so that a writer that deletes the file and writes it again,
-/// as `stow -D` and then `stow` do, loosens nothing meanwhile.
+/// How long no file is found before that is taken as a looser policy, so
+/// that a writer that deletes the file and writes it again, as `stow -D` and
+/// then `stow` do, loosens nothing meanwhile.
 const MISSING: Duration = Duration::from_secs(2);
 
 /// Where kubectl in the login shell reads its kuberc.
@@ -446,25 +445,43 @@ mod v1alpha1 {
     }
 }
 
+/// What a read of the kuberc's file found, and when it began and returned.
+pub struct Loaded {
+    file: io::Result<Option<Vec<u8>>>,
+    began: Instant,
+    returned: Instant,
+}
+
+impl Loaded {
+    /// Reads `file`, for as long as its file system takes.
+    pub fn read(file: &Path) -> Self {
+        let began = Instant::now();
+        let file = load(file);
+        Self {
+            file,
+            began,
+            returned: Instant::now(),
+        }
+    }
+}
+
 /// What a follower of the kuberc makes of each read, against the policy in
 /// force: a policy that lets no plugin run that the one in force does not is
-/// taken at once, and a looser one only once a read at least 200 ms after the
-/// first that found the same bytes finds them again, and no sooner than 2 s
-/// after a read found no file or could not read it, since a write caught
+/// taken at once, and a looser one once the file has read the same for
+/// 200 ms, or for 2 s where the read finds no file, since a write caught
 /// halfway may read as a looser policy than the file will hold, and a file
-/// deleted to be written again as none. Only a first read while no policy is
-/// in force takes a file that is not there at once.
+/// deleted to be written again as none. The count starts when the first such
+/// read has returned, and other bytes, or a read that is taken, start it
+/// again. Only a first read while no policy is in force takes a file that is
+/// not there at once.
 pub struct Follower {
     location: Location,
     file: PathBuf,
-    /// Whether it has not read the file yet.
+    /// Whether no read has come yet.
     first: bool,
     /// The bytes of the looser read that waits, none for no file, and when
-    /// a read first found them.
+    /// the first read that found them returned.
     looser: Option<(Option<Vec<u8>>, Instant)>,
-    /// When a read first found no file, or could not read it, since a read
-    /// that found the file was taken.
-    missing: Option<Instant>,
 }
 
 /// What a follower makes of a read.
@@ -472,7 +489,8 @@ pub struct Follower {
 pub enum Read {
     /// The policy to put in force.
     Taken(Policy),
-    /// A looser policy, which it takes if a read then finds the same.
+    /// A looser policy, which it takes if a read that begins then finds the
+    /// same.
     Again(Instant),
 }
 
@@ -484,7 +502,6 @@ impl Follower {
             file: location.file()?.to_owned(),
             first: true,
             looser: None,
-            missing: None,
         })
     }
 
@@ -492,39 +509,28 @@ impl Follower {
         &self.file
     }
 
-    /// Reads the file, while `in_force` is the policy in force.
-    pub fn read(&mut self, in_force: Option<&Policy>) -> Read {
-        let now = Instant::now();
+    /// What it makes of a read that `loaded` this, while `in_force` is the
+    /// policy in force.
+    pub fn read(&mut self, loaded: Loaded, in_force: Option<&Policy>) -> Read {
         let first = std::mem::replace(&mut self.first, false);
-        let read = load(&self.file);
-        let none = matches!(read, Ok(None));
-        let bytes = read.as_ref().ok().cloned().flatten();
-        let found = bytes.is_some();
-        if !found {
-            self.missing.get_or_insert(now);
-        }
-        let policy = Policy::of(&self.location, &self.file, read);
+        let none = matches!(loaded.file, Ok(None));
+        let bytes = loaded.file.as_ref().ok().cloned().flatten();
+        let policy = Policy::of(&self.location, &self.file, loaded.file);
         let started = first && none && in_force.is_none();
         if !started && policy.loosens(in_force) {
             let since = match &self.looser {
                 Some((looser, since)) if *looser == bytes => *since,
                 _ => {
-                    self.looser = Some((bytes, now));
-                    now
+                    self.looser = Some((bytes, loaded.returned));
+                    loaded.returned
                 }
             };
-            let due = self
-                .missing
-                .map_or(since, |missing| missing + MISSING)
-                .max(since + SETTLE);
-            if due > now {
+            let due = since + if none { MISSING } else { SETTLE };
+            if due > loaded.began {
                 return Read::Again(due);
             }
         }
         self.looser = None;
-        if found {
-            self.missing = None;
-        }
         Read::Taken(policy)
     }
 }

@@ -30,7 +30,8 @@ A Preference it reads is validated whichever file it came from, and an invalid p
   The watch only makes a change seen sooner; the tick makes sure it is seen, as where the watch could not start or the OS will not watch a directory on the file's way, which each tick tries again.
   Reading one small file every 2 s costs nothing worth measuring.
 - **A read that loosens the policy in force waits to be read again.**
-  A read that lets no plugin run that the policy in force does not is taken at once, and one that lets more run only once a read at least 200 ms after the first that found the same bytes finds them again, and no sooner than 2 s after a read that found no file or could not read it, so that a write caught halfway or a file deleted to be written again loosens nothing.
+  A read that lets no plugin run that the policy in force does not is taken at once, and one that lets more run once the file has read the same for 200 ms, or for 2 s where the read finds no file, so that a write caught halfway or a file deleted to be written again loosens nothing.
+  The count starts when the first such read has returned, and other bytes, or a read that is taken, start it again.
   A follow of a new place loosens from the policy in force at the old one.
   Only the first read while no policy is in force takes a file that is not there at once, so a person with no kuberc does not wait for the first plugin.
 - **A policy that starts denying drops the credentials its plugins keep at once**, and a denied plugin is shown apart in the first start's review, with kuberc's reason and nothing to trust.

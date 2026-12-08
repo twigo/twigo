@@ -357,13 +357,27 @@ impl Reads {
     }
 
     fn again(&mut self) -> Option<Policy> {
-        match self.follower.read(self.in_force.as_ref()) {
+        self.loaded(Loaded::read(&self.file))
+    }
+
+    fn loaded(&mut self, loaded: Loaded) -> Option<Policy> {
+        match self.follower.read(loaded, self.in_force.as_ref()) {
             Read::Taken(policy) => {
                 self.in_force = Some(policy.clone());
                 Some(policy)
             }
             Read::Again(_) => None,
         }
+    }
+}
+
+async fn slow(text: &str, takes: Duration) -> Loaded {
+    let began = Instant::now();
+    later(takes).await;
+    Loaded {
+        file: Ok(Some(text.as_bytes().to_vec())),
+        began,
+        returned: Instant::now(),
     }
 }
 
@@ -491,9 +505,10 @@ async fn only_a_first_read_while_no_policy_is_in_force_takes_a_file_that_is_not_
     reads.in_force = Some(Policy::DenyAll {
         file: reads.file.clone(),
     });
-    let started = tokio::time::Instant::now();
+    let started = Instant::now();
+    let loaded = Loaded::read(&reads.file);
     assert_eq!(
-        reads.follower.read(reads.in_force.as_ref()),
+        reads.follower.read(loaded, reads.in_force.as_ref()),
         Read::Again(started + MISSING),
         "a first read where a policy is in force"
     );
@@ -516,29 +531,36 @@ async fn a_first_read_loosens_from_the_policy_in_force() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_read_counts_from_its_return_and_one_that_takes_it_begins_200_ms_later() {
+    let mut reads = Reads::of(DENY_ALL);
+    assert!(matches!(reads.again(), Some(Policy::DenyAll { .. })));
+
+    let loaded = slow(CUT, 2 * SETTLE).await;
+    assert_eq!(reads.loaded(loaded), None);
+    assert_eq!(reads.read(CUT), None, "at once after a slow read");
+    let loaded = slow(CUT, 2 * SETTLE).await;
+    assert_eq!(reads.loaded(loaded), None, "begun before the 200 ms");
+    assert_eq!(reads.read(CUT), Some(Policy::AllowAll));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_file_deleted_allows_only_once_it_stays_away_2_s() {
-    let mut reads = Reads::of(&allowlist(&["aws"]));
+    let aws = allowlist(&["aws"]);
+    let mut reads = Reads::of(&aws);
     assert_eq!(reads.again(), None);
     later(SETTLE).await;
     assert!(matches!(reads.again(), Some(Policy::Allowlist { .. })));
 
     std::fs::remove_file(&reads.file).unwrap();
     assert_eq!(reads.again(), None);
-    later(MISSING / 2).await;
-    assert_eq!(reads.read(""), None, "written again empty");
-    later(MISSING / 2 - SETTLE / 2).await;
-    assert_eq!(reads.again(), None, "2 s from the read that found no file");
-    later(SETTLE / 2).await;
-    assert_eq!(reads.again(), Some(Policy::AllowAll));
+    later(MISSING - Duration::from_millis(1)).await;
+    assert_eq!(reads.again(), None);
+    assert!(reads.read(&aws).is_some(), "written again");
 
-    assert!(matches!(
-        reads.read(&allowlist(&["aws"])),
-        Some(Policy::Allowlist { .. })
-    ));
     std::fs::remove_file(&reads.file).unwrap();
     assert_eq!(reads.again(), None);
     later(MISSING - Duration::from_millis(1)).await;
-    assert_eq!(reads.again(), None);
+    assert_eq!(reads.again(), None, "the count starts again");
     later(Duration::from_millis(1)).await;
     assert_eq!(reads.again(), Some(Policy::AllowAll));
 }
