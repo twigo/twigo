@@ -25,9 +25,9 @@ paths:
 
 - A command id and a context key are dotted camelCase (`k8s.resource.delete`, `resource.capability.patch`), an editor's `editor.type` is its address kind and a view's id a lower-case name ([decision](../../docs/decisions/context-keys-and-commands.md)).
   A person's `keybindings.json` names them, so a rename changes every use at once and keeps no alias.
-- A context key is a `ContextKeyDescriptor` (type, one line of description, `internal` where it is plumbing) registered where its feature registers its commands, never set or read unregistered; the workbench's are in `contextkey/keys.ts`, kube's beside their features.
+- A context key is a `ContextKeyDescriptor` (type, one line of description, `internal` where it is plumbing or only a menu's lookup answers it) registered where its feature registers its commands, never set or read unregistered; the workbench's are in `contextkey/keys.ts`, kube's beside their features.
   A family is one entry ending in `.*`.
-- A new public key is named in ARCHITECTURE 5.1, which `packages/kube/src/completeness.test.ts` holds; an internal one is not.
+- A new public key is named in ARCHITECTURE 5.1, which `packages/kube/src/completeness.test.ts` holds; an internal one is named in the list before it, never in the public one.
 - A command that acts on what its caller names is `internal: true`, never hidden by a menu item whose `when` is `false`.
 - A rule of `keybindings.json` is read on its own: one that does not parse or names something that does not exist is left out and reported with its place, and the others apply.
   A core or built-in rule that cannot be taken throws where the registry is strict.
