@@ -11,6 +11,7 @@ import { WORKBENCH_KEYS } from "./contextkey/keys";
 import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
 import { pageAddress } from "./editors/address";
+import { EditorBuffers } from "./editors/buffers";
 import { RecentEditors } from "./editors/recent";
 import { Editors } from "./editors/registry";
 import { ShellEnvironmentStatus } from "./environment";
@@ -54,6 +55,7 @@ export class Workbench {
   readonly menus = new Menus();
   readonly views = new Views();
   readonly editors: Editors;
+  readonly buffers = new EditorBuffers();
   readonly quickAccess: QuickAccess;
   readonly lists = new Lists();
   readonly spaceStatus = new SpaceStatus();
@@ -119,6 +121,9 @@ export class Workbench {
         return area === "panel" ? visible : !(visible && panel?.maximized);
       },
     );
+    this.editors.onClose((uri) => {
+      this.buffers.closed(uri);
+    });
     this.quickAccess = new QuickAccess(this.keys, (to) => {
       this.editors.returnFocus(to);
     });

@@ -8,7 +8,8 @@
     "./styles.css": "./src/styles.css",
     "./fake": "./src/fake.tsx",
     "./testing": "./src/testing.tsx",
-    "./monaco": "./src/monaco/index.ts"
+    "./monaco": "./src/monaco/index.ts",
+    "./monaco/view": "./src/monaco/view.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

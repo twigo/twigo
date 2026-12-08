@@ -1,14 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { UserFile } from "@twigo/protocol";
 import type { LocatedProblem } from "../keybindings/user";
+import { pageAddress } from "../editors/address";
 import {
   editor,
   languages,
   MarkerSeverity,
   setJsonSchema,
-  textOptions,
   Uri,
 } from "../monaco";
+import { useTextView } from "../monaco/view";
 import { useEditorShown, useWorkbench } from "../react";
 import {
   commandSuggestions,
@@ -16,7 +17,6 @@ import {
   whenSuggestions,
   type Suggestion,
 } from "./schemas";
-import type { EditorBuffer } from "./service";
 
 const MARKER_OWNER = "twigo";
 
@@ -30,9 +30,9 @@ export interface JsonEditorProps {
 /**
  * The editor of a settings file, in Monaco's JSON language, bundled locally
  * and loaded on its first use (ARCHITECTURE 4.6). Its text lives in the
- * service of the files and its model in the service's buffer, so this keeps
- * nothing of its own. Only an editor on screen has a Monaco view, as the
- * YAML editor's.
+ * service of the files and its model in the workbench's buffers, so this
+ * keeps nothing of its own. Only an editor on screen has a Monaco view, as
+ * the YAML editor's.
  */
 export default function JsonEditor(props: JsonEditorProps) {
   return useEditorShown() ? <ShownJsonEditor {...props} /> : null;
@@ -40,76 +40,24 @@ export default function JsonEditor(props: JsonEditorProps) {
 
 function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
   const workbench = useWorkbench();
-  const { userFiles } = workbench;
-  const host = useRef<HTMLDivElement>(null);
-  const model = useRef<editor.ITextModel>(undefined);
-  const view = useRef<editor.IStandaloneCodeEditor>(undefined);
-  const latest = useRef(text);
-  useEffect(() => {
-    latest.current = text;
-  });
-
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const buffer = userFiles.buffer(file, (): EditorBuffer => ({
-      model: editor.createModel(
-        latest.current,
+  const { userFiles, buffers } = workbench;
+  const { host, model } = useTextView({
+    uri: pageAddress(file),
+    text,
+    makeModel: (first) =>
+      editor.createModel(
+        first,
         "json",
         Uri.from({ scheme: "twigo-edit", path: `/${file}.json` }),
       ),
-      view: null,
-    }));
-    const created = buffer.model;
-    const instance = editor.create(element, {
-      model: created,
-      automaticLayout: true,
-      minimap: { enabled: false },
-      scrollBeyondLastLine: false,
-      ...textOptions(),
-      lineNumbersMinChars: 3,
-      renderLineHighlight: "none",
-      tabSize: 2,
-      insertSpaces: true,
-      detectIndentation: false,
+    options: {
       quickSuggestions: { strings: true, comments: false, other: true },
-      wordBasedSuggestions: "off",
-    });
-    if (buffer.view) instance.restoreViewState(buffer.view);
-    model.current = created;
-    view.current = instance;
-    buffer.focus = () => {
-      instance.focus();
-      // In WebKit a panel that moved leaves Monaco sure it has the focus, and
-      // `focus` then only corrects that belief.
-      if (!element.contains(element.ownerDocument.activeElement)) {
-        instance.focus();
-      }
-    };
-    if (userFiles.takeFocus(file)) instance.focus();
-    const content = created.onDidChangeContent(() => {
-      userFiles.edit(file, created.getValue());
-    });
-    return () => {
-      const held = element.contains(element.ownerDocument.activeElement);
-      buffer.view = instance.saveViewState();
-      buffer.focus = undefined;
-      content.dispose();
-      instance.dispose();
-      if (held) userFiles.focus(file);
-      model.current = undefined;
-      view.current = undefined;
-    };
-  }, [file, userFiles]);
-
-  useEffect(() => {
-    const current = model.current;
-    if (!current || current.getValue() === text) return;
-    // `setValue` puts the cursor back at the start.
-    const where = view.current?.saveViewState();
-    current.setValue(text);
-    if (where) view.current?.restoreViewState(where);
-  }, [text]);
+    },
+    buffers,
+    onChange: (changed) => {
+      userFiles.edit(file, changed);
+    },
+  });
 
   useEffect(() => {
     const current = model.current;
@@ -128,7 +76,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
       stale = true;
       setJsonSchema(current.uri, source, undefined);
     };
-  }, [file, userFiles, workbench]);
+  }, [file, userFiles, workbench, model]);
 
   useEffect(() => {
     const current = model.current;
@@ -149,7 +97,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
         };
       }),
     );
-  }, [file, text, problems]);
+  }, [file, text, problems, model]);
 
   useEffect(() => {
     const current = model.current;
@@ -195,7 +143,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
     return () => {
       provider.dispose();
     };
-  }, [file, workbench]);
+  }, [file, workbench, model]);
 
   return <div ref={host} className="h-full w-full" />;
 }

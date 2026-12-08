@@ -15,9 +15,9 @@ import {
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
+import { EditorBuffers } from "@twigo/workbench";
 import { mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
-import { WorkingCopies } from "./edit/copies";
 import { diffUri } from "./uri";
 
 beforeEach(() => {
@@ -209,7 +209,7 @@ function showPod(fake: FakeBackend) {
 }
 
 test("a new manifest, and an object on its YAML tab, ask for the focus of the view they are about to get; an object on another tab asks for none", async () => {
-  const focus = vi.spyOn(WorkingCopies.prototype, "focus");
+  const focus = vi.spyOn(EditorBuffers.prototype, "focus");
   const fake = createFake();
   const workbench = await mountKube(fake);
   const manifest = "twigo://prod-eu/manifest/1";

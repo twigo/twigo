@@ -1,19 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { useEditorShown } from "@twigo/workbench";
-import type { EditorBuffer } from "./copies";
+import { useEffect, useState } from "react";
+import { useEditorShown, type EditorBuffers } from "@twigo/workbench";
+import { useTextView } from "@twigo/workbench/monaco/view";
 import type {
   IKeyboardEvent,
   IPosition,
   Selection,
 } from "monaco-editor/editor";
-import {
-  editor,
-  KeyCode,
-  MarkerSeverity,
-  setSchema,
-  textOptions,
-  Uri,
-} from "./monaco";
+import { editor, KeyCode, MarkerSeverity, setSchema, Uri } from "./monaco";
 import { topKeyMarks } from "./landmarks";
 import { statusLines } from "./object";
 import { landmarksOf, outlineOf, pathAt, type Entry } from "./outline";
@@ -46,11 +39,7 @@ export interface YamlEditorProps {
    * Keeps the editor's model, cursor, scroll and undo while it is not shown.
    * Without it they go with the view, as in a read-only viewer.
    */
-  readonly buffers?: {
-    buffer(uri: string, make: () => EditorBuffer): EditorBuffer;
-    takeFocus(uri: string): boolean;
-    focus(uri: string): void;
-  };
+  readonly buffers?: EditorBuffers;
 }
 
 const STATUS_IS_THE_SERVERS = {
@@ -152,9 +141,7 @@ function typesCharacter(event: IKeyboardEvent): boolean {
  * The YAML editor, bundled locally and loaded on its first use (ARCHITECTURE
  * 4.6), on the app's light or dark theme. Its text lives in the editor's
  * working copy and its model in `buffers`, so this keeps nothing of its own.
- * Only an editor on screen has a Monaco view: Monaco sends a typed key to
- * whichever view says it has the focus, and in WebKit a view whose panel left
- * the page goes on saying so.
+ * Only an editor on screen has a Monaco view ({@link useTextView}).
  */
 export default function YamlEditor(props: YamlEditorProps) {
   return useEditorShown() ? <ShownYamlEditor {...props} /> : null;
@@ -170,113 +157,54 @@ function ShownYamlEditor({
   error,
   buffers,
 }: YamlEditorProps) {
-  const host = useRef<HTMLDivElement>(null);
-  const model = useRef<editor.ITextModel>(undefined);
-  const view = useRef<editor.IStandaloneCodeEditor>(undefined);
-  const changed = useRef(onChange);
-  const latest = useRef(text);
-  const setting = useRef(false);
   const [path, setPath] = useState<readonly string[]>([]);
-  useEffect(() => {
-    changed.current = onChange;
-    latest.current = text;
-  });
-
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const make = (): EditorBuffer => ({
-      model: editor.createModel(
-        latest.current,
+  const { host, model, view } = useTextView({
+    uri,
+    text,
+    makeModel: (first) =>
+      editor.createModel(
+        first,
         "yaml",
         Uri.from({ scheme: "twigo-edit", path: `/${uri}` }),
       ),
-      view: null,
-    });
-    const buffer = buffers ? buffers.buffer(uri, make) : make();
-    const created = buffer.model;
-    const instance = editor.create(element, {
-      model: created,
-      readOnly,
-      automaticLayout: true,
-      minimap: { enabled: false },
-      scrollBeyondLastLine: false,
-      ...textOptions(),
-      lineNumbersMinChars: 3,
-      renderLineHighlight: "none",
-      tabSize: 2,
-      insertSpaces: true,
-      detectIndentation: false,
-      // A YAML key being typed tokenizes as a plain scalar, which is a string.
-      quickSuggestions: { strings: true },
-      // Quick suggestions in strings also offer the document's words in values
-      // and block scalars, and Enter then replaces what was typed with one.
-      wordBasedSuggestions: "off",
-    });
-    if (buffer.view) instance.restoreViewState(buffer.view);
-    model.current = created;
-    view.current = instance;
-    buffer.focus = () => {
-      instance.focus();
-      // In WebKit a panel that moved leaves Monaco sure it has the focus, and
-      // `focus` then only corrects that belief.
-      if (!element.contains(element.ownerDocument.activeElement)) {
-        instance.focus();
-      }
-    };
-    if (buffers?.takeFocus(uri)) instance.focus();
-    let outlined: { version: number; entries: readonly Entry[] } | undefined;
-    const outline = () => {
-      const version = created.getVersionId();
-      if (outlined?.version !== version) {
-        outlined = { version, entries: outlineOf(created.getValue()) };
-      }
-      return outlined.entries;
-    };
-    const marks = instance.createDecorationsCollection(
-      landmarks(outline(), created),
-    );
-    const follow = () => {
-      const line = instance.getPosition()?.lineNumber;
-      const next = line === undefined ? [] : pathAt(outline(), line);
-      setPath((now) =>
-        now.length === next.length && now.every((key, i) => key === next[i])
-          ? now
-          : next,
+    readOnly,
+    // A YAML key being typed tokenizes as a plain scalar, which is a string.
+    options: { quickSuggestions: { strings: true } },
+    ...(buffers && { buffers }),
+    ...(onChange && { onChange }),
+    onView: (instance, created) => {
+      let outlined: { version: number; entries: readonly Entry[] } | undefined;
+      const outline = () => {
+        const version = created.getVersionId();
+        if (outlined?.version !== version) {
+          outlined = { version, entries: outlineOf(created.getValue()) };
+        }
+        return outlined.entries;
+      };
+      const marks = instance.createDecorationsCollection(
+        landmarks(outline(), created),
       );
-    };
-    follow();
-    const content = created.onDidChangeContent(() => {
-      if (!setting.current) changed.current?.(created.getValue());
-      marks.set(landmarks(outline(), created));
+      const follow = () => {
+        const line = instance.getPosition()?.lineNumber;
+        const next = line === undefined ? [] : pathAt(outline(), line);
+        setPath((now) =>
+          now.length === next.length && now.every((key, i) => key === next[i])
+            ? now
+            : next,
+        );
+      };
       follow();
-    });
-    const moved = instance.onDidChangeCursorPosition(follow);
-    return () => {
-      const held = element.contains(element.ownerDocument.activeElement);
-      buffer.view = instance.saveViewState();
-      buffer.focus = undefined;
-      content.dispose();
-      moved.dispose();
-      instance.dispose();
-      if (!buffers) created.dispose();
-      // A view replaced while it holds the focus hands it to the next.
-      if (held) buffers?.focus(uri);
-      model.current = undefined;
-      view.current = undefined;
-    };
-  }, [uri, readOnly, buffers]);
-
-  useEffect(() => {
-    const current = model.current;
-    if (!current || current.getValue() === text) return;
-    // `setValue` puts the cursor back at the start.
-    const where = view.current?.saveViewState();
-    setting.current = true;
-    current.setValue(text);
-    setting.current = false;
-    if (where) view.current?.restoreViewState(where);
-  }, [text]);
+      const content = created.onDidChangeContent(() => {
+        marks.set(landmarks(outline(), created));
+        follow();
+      });
+      const moved = instance.onDidChangeCursorPosition(follow);
+      return () => {
+        content.dispose();
+        moved.dispose();
+      };
+    },
+  });
 
   useEffect(() => {
     const current = model.current;
@@ -285,7 +213,7 @@ function ShownYamlEditor({
     return () => {
       void setSchema(current.uri, schema.source, undefined);
     };
-  }, [uri, readOnly, schema]);
+  }, [uri, readOnly, schema, model]);
 
   useEffect(() => {
     const current = model.current;
@@ -361,7 +289,7 @@ function ShownYamlEditor({
       content.dispose();
       instance.updateOptions({ readOnly: false });
     };
-  }, [uri, readOnly, statusLocked]);
+  }, [uri, readOnly, statusLocked, host, model, view]);
 
   useEffect(() => {
     const current = model.current;
@@ -382,7 +310,7 @@ function ShownYamlEditor({
           ]
         : [],
     );
-  }, [uri, readOnly, error]);
+  }, [uri, readOnly, error, model]);
 
   return (
     <div className="flex h-full w-full flex-col">

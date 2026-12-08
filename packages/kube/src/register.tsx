@@ -180,7 +180,7 @@ export function registerKube(workbench: Workbench): void {
     ),
     focus: (uri) => {
       const tab = objectTabs.get(uri);
-      if (tab === "yaml") services.edits.copies.focus(uri);
+      if (tab === "yaml") workbench.buffers.focus(uri);
       else if (tab === "overview") editors.roots.focusOnceDrawn(uri);
     },
   });
@@ -203,7 +203,7 @@ export function registerKube(workbench: Workbench): void {
       />
     ),
     focus: (uri) => {
-      services.edits.copies.focus(uri);
+      workbench.buffers.focus(uri);
     },
   });
 
@@ -266,7 +266,7 @@ export function registerKube(workbench: Workbench): void {
       />
     ),
     focus: (uri) => {
-      services.edits.copies.focus(uri);
+      workbench.buffers.focus(uri);
     },
   });
 

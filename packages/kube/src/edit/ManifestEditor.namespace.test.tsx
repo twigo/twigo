@@ -7,7 +7,7 @@ import { BARE } from "../../test/edits";
 import { setupManifest } from "../../test/fake";
 import { ManifestEditor } from "./ManifestEditor";
 
-vi.mock("./monaco", async () => {
+vi.mock("@twigo/workbench/monaco", async () => {
   const monaco = await import("monaco-editor/editor");
   return {
     editor: {
@@ -18,10 +18,14 @@ vi.mock("./monaco", async () => {
     KeyCode: monaco.KeyCode,
     MarkerSeverity: monaco.MarkerSeverity,
     Uri: monaco.Uri,
-    setSchema: () => Promise.resolve(undefined),
     textOptions: () => ({}),
   };
 });
+
+vi.mock("./monaco", async () => ({
+  ...(await import("@twigo/workbench/monaco")),
+  setSchema: () => Promise.resolve(undefined),
+}));
 
 afterEach(cleanup);
 
@@ -71,9 +75,9 @@ test("in a mounted editor the fill is one step of undo that leaves the cursor on
 });
 
 test("an editor that is not mounted takes the fill in its model too, so the view it gets later shows it", async () => {
-  const { edits, manifest, execute } = await manifesting();
+  const { workbench, edits, manifest, execute } = await manifesting();
   const model = editor.createModel(BARE, "yaml");
-  edits.copies.buffer(manifest, () => ({ model, view: null }));
+  workbench.buffers.buffer(manifest, () => ({ model, view: null }));
 
   await execute("k8s.edit.apply");
 
@@ -81,5 +85,5 @@ test("an editor that is not mounted takes the fill in its model too, so the view
   expect(edits.copies.get(manifest)?.text).toBe(model.getValue());
   await model.undo();
   expect(model.getValue()).toBe(BARE);
-  edits.copies.closed(manifest);
+  workbench.buffers.closed(manifest);
 });

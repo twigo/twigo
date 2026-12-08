@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { IpcError } from "@twigo/protocol";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { testWorkbench } from "../fake";
 import { KEYBINDINGS_SCHEMA } from "./schemas";
 import { UserFiles } from "./service";
@@ -249,23 +249,6 @@ test("a save that the core refuses leaves the copy, and a change that arrives af
   expect(files.changed("settings")).toBe(false);
   read('{"a": 2}', B);
   expect(files.changed("settings")).toBe(true);
-});
-
-test("the editor's buffer is made once and the focus asked for before it has a view goes to its first", async () => {
-  const { files } = await followed();
-  const make = vi.fn(() => ({ model: {} as never, view: null }));
-  const first = files.buffer("settings", make);
-  expect(files.buffer("settings", make)).toBe(first);
-  expect(make).toHaveBeenCalledOnce();
-
-  files.focus("settings");
-  expect(files.takeFocus("settings")).toBe(true);
-  expect(files.takeFocus("settings")).toBe(false);
-
-  first.focus = vi.fn();
-  files.focus("settings");
-  expect(first.focus).toHaveBeenCalledOnce();
-  expect(files.takeFocus("settings")).toBe(false);
 });
 
 test("a watch that fails is reported to the caller, and the next follow asks again", async () => {

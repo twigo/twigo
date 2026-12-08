@@ -1,5 +1,4 @@
 import type { Backend, FileVersion, UserFile } from "@twigo/protocol";
-import type { editor } from "monaco-editor/editor";
 import { Changes } from "../changes";
 import { Watch } from "../watch";
 import { KEYBINDINGS_SCHEMA } from "./schemas";
@@ -18,22 +17,10 @@ interface Copy {
   readonly base: FileVersion | null;
 }
 
-/**
- * What Monaco keeps of an editor while it is not shown: its model, whose undo
- * stack lives there, and the cursor and scroll of its view.
- */
-export interface EditorBuffer {
-  readonly model: editor.ITextModel;
-  view: editor.ICodeEditorViewState | null;
-  focus?: () => void;
-}
-
 interface Held {
   disk: Disk | undefined;
   copy: Copy | undefined;
-  buffer: EditorBuffer | undefined;
   following: boolean;
-  focusing: boolean;
   schema: Promise<object> | undefined;
 }
 
@@ -56,9 +43,7 @@ export class UserFiles {
       {
         disk: undefined,
         copy: undefined,
-        buffer: undefined,
         following: false,
-        focusing: false,
         schema: undefined,
       },
     ]),
@@ -212,28 +197,6 @@ export class UserFiles {
           )
         : Promise.resolve(KEYBINDINGS_SCHEMA);
     return held.schema;
-  }
-
-  /** The editor's buffer, `make`d the first time it is shown. */
-  buffer(file: UserFile, make: () => EditorBuffer): EditorBuffer {
-    const held = this.#of(file);
-    held.buffer ??= make();
-    return held.buffer;
-  }
-
-  /** Gives the editor the keyboard focus: now if it has a view, else when it has. */
-  focus(file: UserFile): void {
-    const held = this.#of(file);
-    if (held.buffer?.focus) held.buffer.focus();
-    else held.focusing = true;
-  }
-
-  /** Whether the editor was asked for focus while it had no view, which its new view takes. */
-  takeFocus(file: UserFile): boolean {
-    const held = this.#of(file);
-    const asked = held.focusing;
-    held.focusing = false;
-    return asked;
   }
 
   #take(file: UserFile, disk: Disk): void {

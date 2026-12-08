@@ -37,6 +37,7 @@ export function createEdits(workbench: Workbench): EditServices {
   const copies = new WorkingCopies(
     workbench.state,
     workbench.editors,
+    workbench.buffers,
     workbench.spaces,
   );
   const rollbacks = new Rollbacks(workbench.backend);

@@ -2,7 +2,6 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorShownContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
-import { createEdits } from "./services";
 import YamlEditor from "./YamlEditor";
 
 interface FakeModel {
@@ -46,7 +45,7 @@ const fake = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("./monaco", () => {
+const monaco = vi.hoisted(() => {
   const dispose = () => ({ dispose: () => undefined });
   return {
     MarkerSeverity: { Error: 8 },
@@ -152,6 +151,9 @@ vi.mock("./monaco", () => {
   };
 });
 
+vi.mock("./monaco", () => monaco);
+vi.mock("@twigo/workbench/monaco", () => monaco);
+
 afterEach(() => {
   cleanup();
   fake.models.length = 0;
@@ -161,14 +163,14 @@ afterEach(() => {
 
 const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
-async function buffers() {
+async function editorBuffers() {
   const workbench = await testWorkbench();
-  return createEdits(workbench).copies;
+  return workbench.buffers;
 }
 
 test("the model and the view's state outlive the view that shows them, until the editor closes", async () => {
-  const copies = await buffers();
-  const first = render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  const buffers = await editorBuffers();
+  const first = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   const [model] = fake.models;
   const [shown] = fake.views;
   if (!model || !shown) throw new Error("no editor was made");
@@ -177,12 +179,12 @@ test("the model and the view's state outlive the view that shows them, until the
   expect(shown.disposed).toBe(true);
   expect(model.disposed).toBe(false);
 
-  render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   expect(fake.models).toHaveLength(1);
   expect(fake.views[1]?.model).toBe(model);
   expect(fake.views[1]?.cursor).toBe(42);
 
-  copies.closed(URI);
+  buffers.closed(URI);
   expect(model.disposed).toBe(true);
 });
 
@@ -200,21 +202,21 @@ test("a viewer without buffers keeps nothing of its own", () => {
 });
 
 test("a text that comes from outside replaces the model's and leaves the cursor where it was", async () => {
-  const copies = await buffers();
-  const view = render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  const buffers = await editorBuffers();
+  const view = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   const [shown] = fake.views;
   if (!shown) throw new Error("no editor was made");
   shown.cursor = 7;
-  view.rerender(<YamlEditor uri={URI} text="a: 2" buffers={copies} />);
+  view.rerender(<YamlEditor uri={URI} text="a: 2" buffers={buffers} />);
   expect(fake.models[0]?.value).toBe("a: 2");
   expect(shown.cursor).toBe(7);
 });
 
 test("an edit in the editor reaches onChange with the text, and a text set from outside does not", async () => {
-  const copies = await buffers();
+  const buffers = await editorBuffers();
   const onChange = vi.fn();
   const view = render(
-    <YamlEditor uri={URI} text="a: 1" buffers={copies} onChange={onChange} />,
+    <YamlEditor uri={URI} text="a: 1" buffers={buffers} onChange={onChange} />,
   );
   const [model] = fake.models;
   if (!model) throw new Error("no editor was made");
@@ -226,41 +228,41 @@ test("an edit in the editor reaches onChange with the text, and a text set from 
   expect(onChange).toHaveBeenLastCalledWith("a: 2");
 
   view.rerender(
-    <YamlEditor uri={URI} text="a: 3" buffers={copies} onChange={onChange} />,
+    <YamlEditor uri={URI} text="a: 3" buffers={buffers} onChange={onChange} />,
   );
   expect(model.value).toBe("a: 3");
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
 test("a focus asked of the editor goes to its view now, or to the one it gets, and a view replaced while it holds the focus hands it on", async () => {
-  const copies = await buffers();
-  copies.focus(URI);
-  const first = render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  const buffers = await editorBuffers();
+  buffers.focus(URI);
+  const first = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   expect(fake.views[0]?.focused).toBe(true);
   first.rerender(
-    <YamlEditor uri={URI} text="a: 1" buffers={copies} readOnly />,
+    <YamlEditor uri={URI} text="a: 1" buffers={buffers} readOnly />,
   );
   expect(fake.views[0]?.disposed).toBe(true);
   expect(fake.views[1]?.focused).toBe(true);
 
   first.unmount();
-  const third = render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  const third = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   expect(fake.views[2]?.focused).toBe(false);
-  copies.focus(URI);
+  buffers.focus(URI);
   expect(fake.views[2]?.focused).toBe(true);
-  expect(copies.takeFocus(URI)).toBe(false);
+  expect(buffers.takeFocus(URI)).toBe(false);
 
   third.unmount();
-  render(<YamlEditor uri={URI} text="a: 1" buffers={copies} />);
+  render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
   expect(fake.views[3]?.focused).toBe(false);
 });
 
 test("an editor that is not on screen has no view, so a key typed into the one that is cannot reach its text", async () => {
-  const copies = await buffers();
+  const buffers = await editorBuffers();
   const OTHER = "twigo://dev/object//v1/configmaps/default/other";
   const shown = (uri: string, on: boolean) => (
     <EditorShownContext.Provider value={on}>
-      <YamlEditor uri={uri} text="a: 1" buffers={copies} />
+      <YamlEditor uri={uri} text="a: 1" buffers={buffers} />
     </EditorShownContext.Provider>
   );
   const a = render(shown(URI, true));

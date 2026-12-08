@@ -155,7 +155,7 @@ test("each command that works on a file gives its editor the focus again, also w
   const { fake, workbench, run } = await setup();
   const { userFiles } = workbench;
   await act(() => userFiles.follow("settings"));
-  const focus = vi.spyOn(userFiles, "focus");
+  const focus = vi.spyOn(workbench.buffers, "focus");
   fake.reply("user_file_save", () => {
     throw new IpcError("user-file.changed", "changed on disk");
   });
@@ -168,7 +168,7 @@ test("each command that works on a file gives its editor the focus again, also w
     code: "user-file.changed",
   });
   await run(DISCARD_USER_FILE, "settings");
-  expect(focus.mock.calls).toEqual([["settings"], ["settings"]]);
+  expect(focus.mock.calls).toEqual([[SETTINGS], [SETTINGS]]);
 });
 
 test("a command run where no settings file's tab is acts on no file", async () => {
