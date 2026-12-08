@@ -273,6 +273,16 @@ describe("bare keys", () => {
     expect(resolve(target, [press("ArrowDown")], input)).toBe("none");
   });
 
+  test("a numpad key types, so its rule never fires in an input", () => {
+    const keypad = resolver({
+      weight: "user",
+      rules: [{ key: "numpad5", command: "five" }],
+    });
+    const input = { listFocus: true, inputFocus: true };
+    expect(resolve(keypad, [press("Numpad5")], LIST)).toBe("five");
+    expect(resolve(keypad, [press("Numpad5")], input)).toBe("none");
+  });
+
   test("↑, ↓ and Enter drive quick access from its input, other bare keys do not", () => {
     const quick = resolver({
       weight: "core",

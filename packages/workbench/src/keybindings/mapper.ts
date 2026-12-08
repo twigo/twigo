@@ -1,5 +1,5 @@
 import type { KeyboardLayout } from "@twigo/protocol";
-import { NAMED_KEYS, type Chord, type Platform } from "./chord";
+import { NAMED_KEYS, PHYSICAL_KEYS, type Chord, type Platform } from "./chord";
 
 /** A physical key press: what `KeyboardEvent` reports and dispatch matches on. */
 export interface Press {
@@ -47,6 +47,7 @@ const US: readonly (readonly [string, string, string])[] = [
 
 const TEXT_CODES = new Set([
   ...US.map(([code]) => code),
+  ...[...PHYSICAL_KEYS.values()].filter((code) => code.startsWith("Numpad")),
   "Space",
   "IntlBackslash",
   "IntlRo",

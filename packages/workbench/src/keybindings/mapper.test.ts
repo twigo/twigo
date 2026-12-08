@@ -104,6 +104,22 @@ test("bare presses are the keys that type or move the caret, without Ctrl, Alt o
   ]) {
     expect(isBare(press(key)), key).toBe(true);
   }
+  for (const key of [
+    "numpad0",
+    "numpad5",
+    "numpad_add",
+    "numpad_subtract",
+    "numpad_multiply",
+    "numpad_divide",
+    "numpad_decimal",
+    "[NumpadEnter]",
+    "[NumpadEqual]",
+    "[NumpadComma]",
+  ]) {
+    expect(isBare(press(key)), key).toBe(true);
+  }
+  expect(isBare(press("mod+numpad5"))).toBe(false);
+  expect(isBare(press("[NumLock]"))).toBe(false);
   expect(isBare(press("escape"))).toBe(false);
   expect(isBare(press("f5"))).toBe(false);
   expect(isBare(press("mod+j"))).toBe(false);
