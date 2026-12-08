@@ -1,8 +1,8 @@
 //! The problems of `settings.json` reach the run's list, which the window
-//! reads: each read puts on it what holds and takes off what does not,
-//! whatever the list held before. Every core of a process puts its settings
-//! problems on that one list at each read, so this binary holds this test
-//! alone.
+//! reads: each take of the settings puts on it what holds and takes off what
+//! does not, whatever the list held before. Every core of a process puts its
+//! settings problems on that one list at each take, so this binary holds this
+//! test alone.
 //!
 //! cargo test -p twigo-core --test settings_problems
 
