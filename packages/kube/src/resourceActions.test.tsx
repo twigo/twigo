@@ -259,37 +259,27 @@ const STREAMS = [
   },
 ] as const;
 
+const ASKS: ClusterVersion = { gitVersion: "v1.37.3", streamNeedsCreate: true };
+const NOT: ClusterVersion = { gitVersion: "v1.34.2" };
+
 test.each(STREAMS)(
-  "$command needs get, and create from Kubernetes 1.35, as RBAC and the release say",
+  "$command needs get, and create where the server asks it, as RBAC says",
   async ({ command, subresource, noun }) => {
     const get = `You may not get pods/${subresource}; Twigo needs get, kubectl's SPDY only create`;
     const create = `From Kubernetes 1.35 ${noun} also needs create on pods/${subresource}`;
-    const cases: [
-      string | ClusterVersion | Error,
-      string[],
-      string | undefined,
-    ][] = [
-      ["v1.37.3", [], undefined],
-      ["v1.37.3", ["get"], get],
-      ["v1.37.3", ["create"], create],
-      ["v1.37.3", ["get", "create"], get],
-      ["v1.35.0", ["create"], create],
-      ["v1.34.2", ["create"], undefined],
-      ["v1.34.2", ["get"], get],
-      [{ gitVersion: "v1.35.0", emulated: "v1.34" }, ["create"], undefined],
-      [{ gitVersion: "v1.35.0", emulated: "v1.34" }, ["get"], get],
-      [{ gitVersion: "v1.37.3", emulated: "v1.34" }, ["create"], undefined],
-      [{ gitVersion: "v1.37.3", emulated: "v1.35" }, ["create"], create],
+    const cases: [ClusterVersion | Error, string[], string | undefined][] = [
+      [ASKS, [], undefined],
+      [ASKS, ["get"], get],
+      [ASKS, ["create"], create],
+      [ASKS, ["get", "create"], get],
+      [NOT, ["create"], undefined],
+      [NOT, ["get"], get],
       [new Error("no answer"), ["create"], undefined],
     ];
-    for (const [release, refused, reason] of cases) {
+    for (const [version, refused, reason] of cases) {
       const fake = cluster();
-      if (release instanceof Error) fake.reject("cluster_version", release);
-      else
-        fake.reply(
-          "cluster_version",
-          typeof release === "string" ? { gitVersion: release } : release,
-        );
+      if (version instanceof Error) fake.reject("cluster_version", version);
+      else fake.reply("cluster_version", version);
       reviews(fake, ({ checks }) =>
         checks.map(
           ({ resource, subresource: asked, verb }) =>
@@ -305,7 +295,7 @@ test.each(STREAMS)(
         "twigo://staging/list/v1/pods",
       );
       const lookup = workbench.keys.lookup(await selectFirst());
-      const said = `${JSON.stringify(release instanceof Error ? release.message : release)} refusing ${refused.join(" and ")}`;
+      const said = `${JSON.stringify(version instanceof Error ? version.message : version)} refusing ${refused.join(" and ")}`;
       expect(workbench.commands.enabled(command, lookup), said).toBe(
         reason === undefined,
       );
@@ -315,13 +305,13 @@ test.each(STREAMS)(
   },
 );
 
-test("a pod's page draws Shell disabled, saying why, where the release asks create of a stream and RBAC refuses it", async () => {
-  for (const [release, enabled] of [
-    ["v1.37.3", false],
-    ["v1.34.2", true],
+test("a pod's page draws Shell disabled, saying why, where the server asks create of a stream and RBAC refuses it", async () => {
+  for (const [version, enabled] of [
+    [ASKS, false],
+    [NOT, true],
   ] as const) {
     const fake = cluster();
-    fake.reply("cluster_version", { gitVersion: release });
+    fake.reply("cluster_version", version);
     reviews(fake, ({ checks }) => checks.map(({ verb }) => verb !== "create"));
     await openInStaging(
       fake,
@@ -330,9 +320,10 @@ test("a pod's page draws Shell disabled, saying why, where the release asks crea
     const shell = within(
       screen.getByRole("toolbar", { name: "Pod actions" }),
     ).getByRole("button", { name: "Shell" });
-    expect(shell.getAttribute("aria-disabled") === "true", release).toBe(
-      !enabled,
-    );
+    expect(
+      shell.getAttribute("aria-disabled") === "true",
+      version.gitVersion,
+    ).toBe(!enabled);
     cleanup();
   }
 });

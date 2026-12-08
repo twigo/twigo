@@ -59,25 +59,10 @@ async fn missing(
         return Some("get");
     }
     let release = clients.api.apiserver_version().await.ok()?;
-    if !needs_create(cluster_version(release).release()) {
+    if !cluster_version(release).stream_needs_create {
         return None;
     }
     (!may("create").await?).then_some("create")
-}
-
-fn needs_create(release: &str) -> bool {
-    let number = |part: Option<&str>| {
-        part?
-            .split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<u32>()
-            .ok()
-    };
-    let mut parts = release.trim_start_matches('v').split('.');
-    matches!(
-        (number(parts.next()), number(parts.next())),
-        (Some(major), Some(minor)) if (major, minor) >= (1, 35)
-    )
 }
 
 fn lacking(verb: &str, pod: &str, subresource: &str, refused: IpcError) -> IpcError {
@@ -100,24 +85,5 @@ fn lacking(verb: &str, pod: &str, subresource: &str, refused: IpcError) -> IpcEr
     match refused.server {
         Some(server) => error.with_server(server),
         None => error,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::needs_create;
-
-    #[test]
-    fn a_release_from_1_35_asks_create() {
-        for (git_version, asks) in [
-            ("v1.34.11", false),
-            ("v1.35.0", true),
-            ("v1.35.8-eks-1234", true),
-            ("v1.37.0+k3s1", true),
-            ("", false),
-            ("v1.x.0", false),
-        ] {
-            assert_eq!(needs_create(git_version), asks, "{git_version}");
-        }
     }
 }

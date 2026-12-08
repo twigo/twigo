@@ -261,11 +261,12 @@ export type ClusterVersion = {
  */
 gitVersion: string, 
 /**
- * The release whose features the server runs, such as `v1.34`, where
- * `/version` names one: a kube-apiserver started with
- * `--emulated-version` reports its binary's release in `git_version`.
+ * Whether kube-apiserver authorizes the WebSocket upgrade of an exec, an
+ * attach and a port-forward as `create` as well as `get`, which it does
+ * from 1.35 by the release whose features it runs, not its binary's
+ * (ARCHITECTURE 6.3); absent where false.
  */
-emulated?: string, };
+streamNeedsCreate?: boolean, };
 
 /**
  * The colors of Twigo's windows: light or dark as the system's appearance

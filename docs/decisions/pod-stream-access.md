@@ -7,7 +7,7 @@ Decided 2026-12-08.
 - Shell, Attach and Forward need `get` on `pods/exec`, `pods/attach` and `pods/portforward` on Kubernetes 1.33 and 1.34, and `get` and `create` from 1.35.
   Twigo opens each over a WebSocket, which the API server authorizes as `get`, and from 1.35 as `create` too.
 - Their commands require both through `access_review`, disabled with the missing verb as the reason; the reason for `get` adds that Twigo needs it where kubectl's SPDY needs only `create`, as the refusal's words do.
-  `create` is required only where `cluster.streamNeedsCreate` is true, which the webview sets on a list's and an object page's scope from the context's `cluster_version`, by its `emulated` release where it names one, else its `gitVersion`.
+  `create` is required only where `cluster.streamNeedsCreate` is true, which the webview sets on a list's and an object page's scope from the context's `cluster_version`, whose `streamNeedsCreate` Rust answers (`twigo_kube::release`, the one place that parses the release), so the webview copies no rule.
   A release that is not known, or not read, requires `get` alone, and a refusal that may come says the rest.
   Forward asks across the row's namespace, as the other keys without a name do.
 - A `403` on the upgrade of a shell, an attach or a forward is diagnosed through the session's own clients: a SelfSubjectAccessReview for `get` on `pods/<subresource>` of that pod, then, where the release whose features the cluster runs is 1.35 or later, for `create`: `emulationMajor` and `emulationMinor` of its `/version` where it carries them, else `gitVersion`.
