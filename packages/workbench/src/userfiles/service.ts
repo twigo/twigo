@@ -1,9 +1,10 @@
 import * as v from "valibot";
-import type {
-  Backend,
-  FileVersion,
-  UserFile,
-  UserFileSaved,
+import {
+  toIpcError,
+  type Backend,
+  type FileVersion,
+  type UserFile,
+  type UserFileSaved,
 } from "@twigo/protocol";
 import { Changes } from "../changes";
 import { Backups } from "../state/backups";
@@ -39,15 +40,15 @@ interface Held {
 
 /**
  * A save on its way: the text it sent, its end, the one save more asked for
- * meanwhile, and whether the watch has brought a text but the one sent since
- * it was sent, which a version cannot tell, since bytes put back bring their
- * version back.
+ * meanwhile, and what the watch has brought since it was sent: nothing, the
+ * text sent alone, or another text too, which a version cannot tell, since
+ * bytes put back bring their version back.
  */
 interface Saving {
   readonly text: string;
   readonly done: Promise<void>;
   next?: Promise<void>;
-  overtaken: boolean;
+  brought: "nothing" | "sent" | "other";
 }
 
 /**
@@ -57,7 +58,9 @@ interface Saving {
  * A copy lives in memory and, as a YAML editor's does, in a backup in the
  * app's state, so closing the editor keeps it and so does a quit. A text that
  * is the file again ends the copy, but never while a save is on its way: the
- * save's end, answered or refused, ends it then.
+ * save's end ends it then, unless the core refused the save as
+ * `user-file.changed` with nothing brought by the watch since it was sent, as
+ * the file's new text is still to come, which the copy meets as any change.
  *
  * A file that changes while the person has no copy is taken at once. One that
  * changes under a copy is `changed`: the editor says so and offers Reload and
@@ -201,7 +204,7 @@ export class UserFiles {
       copy,
       this.backend.invoke("user_file_save", { file, text, base }),
     );
-    this.#saving.set(file, { text, done, overtaken: false });
+    this.#saving.set(file, { text, done, brought: "nothing" });
     this.changes.emit();
     return done;
   }
@@ -212,17 +215,24 @@ export class UserFiles {
     answer: Promise<UserFileSaved>,
   ): Promise<void> {
     const held = this.#of(file);
+    let current = true;
     try {
       const { version } = await answer;
       const shown = this.text(file);
-      if (!this.#saving.get(file)?.overtaken) {
+      if (this.#saving.get(file)?.brought !== "other") {
         held.disk = { text: copy.text, version };
       }
       held.copy =
         shown === copy.text ? undefined : { text: shown, base: version };
+    } catch (error) {
+      current =
+        toIpcError(error).code !== "user-file.changed" ||
+        this.#saving.get(file)?.brought !== "nothing";
+      throw error;
     } finally {
       this.#saving.delete(file);
-      if (held.copy?.text === (held.disk?.text ?? "")) held.copy = undefined;
+      if (current && held.copy?.text === (held.disk?.text ?? ""))
+        held.copy = undefined;
       this.#changed(file);
     }
   }
@@ -249,7 +259,8 @@ export class UserFiles {
     const { copy } = held;
     const saving = this.#saving.get(file);
     const sent = saving?.text;
-    if (saving && disk.text !== sent) saving.overtaken = true;
+    if (saving && saving.brought !== "other")
+      saving.brought = disk.text === sent ? "sent" : "other";
     held.disk = disk;
     if (sent === undefined && copy?.text === (disk.text ?? ""))
       held.copy = undefined;

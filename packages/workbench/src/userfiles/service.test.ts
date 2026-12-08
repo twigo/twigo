@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
-import { IpcError } from "@twigo/protocol";
+import { IpcError, type ErrorCode } from "@twigo/protocol";
 import { afterEach, expect, test, vi } from "vitest";
 import { stored, testWorkbench } from "../fake";
 import { StateStore } from "../state/store";
@@ -328,7 +328,7 @@ const ENDS: readonly {
   name: string;
   typed: string | undefined;
   watch: readonly [string, string] | undefined;
-  answered: boolean;
+  refused: ErrorCode | undefined;
   text: string;
   version: string;
 }[] = [
@@ -336,7 +336,7 @@ const ENDS: readonly {
     name: "text typed back to the file's, then the core refuses",
     typed: '{"a": 1}',
     watch: undefined,
-    answered: false,
+    refused: "user-file.unsaved",
     text: '{"a": 1}',
     version: A,
   },
@@ -344,7 +344,7 @@ const ENDS: readonly {
     name: "the watch bringing the text typed, then the core refuses",
     typed: '{"x": 9}',
     watch: ['{"x": 9}', C],
-    answered: false,
+    refused: "user-file.unsaved",
     text: '{"x": 9}',
     version: C,
   },
@@ -352,7 +352,7 @@ const ENDS: readonly {
     name: "the watch bringing the text typed, then the save is answered",
     typed: '{"x": 9}',
     watch: ['{"x": 9}', C],
-    answered: true,
+    refused: undefined,
     text: '{"x": 9}',
     version: C,
   },
@@ -360,28 +360,69 @@ const ENDS: readonly {
     name: "the watch bringing the save's own write, then the save fails",
     typed: undefined,
     watch: ['{"a": 5}', B],
-    answered: false,
+    refused: "user-file.unsaved",
     text: '{"a": 5}',
     version: B,
+  },
+  {
+    name: "the watch bringing the text typed, written from outside, then the core refuses it as changed on disk",
+    typed: '{"x": 9}',
+    watch: ['{"x": 9}', C],
+    refused: "user-file.changed",
+    text: '{"x": 9}',
+    version: C,
+  },
+  {
+    name: "the watch bringing the text sent, written from outside, then the core refuses it as changed on disk",
+    typed: undefined,
+    watch: ['{"a": 5}', C],
+    refused: "user-file.changed",
+    text: '{"a": 5}',
+    version: C,
   },
 ];
 
 test.each(ENDS)(
   "a copy whose text is the file's when a save ends is no copy: $name",
-  async ({ typed, watch, answered, text, version }) => {
+  async ({ typed, watch, refused, text, version }) => {
     const { files, fake, read } = await followed('{"a": 1}');
     const held = fake.hold("user_file_save");
     files.edit("settings", '{"a": 5}');
     const saving = files.save("settings");
     if (typed !== undefined) files.edit("settings", typed);
     if (watch) read(...watch);
-    if (answered) held.release({ version: B });
-    else held.refuse("user-file.unsaved", "write failed");
+    if (refused) held.refuse(refused, "not saved");
+    else held.release({ version: B });
     await act(() => saving.catch(() => undefined));
     expect(files.text("settings")).toBe(text);
     expect(files.versionOfText("settings")).toBe(version);
     expect(files.dirty("settings")).toBe(false);
     expect(files.changed("settings")).toBe(false);
+  },
+);
+
+test.each([
+  ["the refusal comes before the watch brings the file's new text", false],
+  ["the watch brings the file's new text before the refusal", true],
+])(
+  "text typed back to the file's while a save is on its way stays the person's when the core refuses the save as changed on disk, and the file's new text is a change under it: %s",
+  async (_, watchFirst) => {
+    const { files, fake, read } = await followed('{"a": 1}');
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const saving = files.save("settings");
+    files.edit("settings", '{"a": 1}');
+    if (watchFirst) read('{"c": 3}', C);
+    held.refuse("user-file.changed", "changed on disk");
+    await act(() => saving.catch(() => undefined));
+    if (!watchFirst) {
+      expect(files.text("settings")).toBe('{"a": 1}');
+      expect(files.dirty("settings")).toBe(true);
+      read('{"c": 3}', C);
+    }
+    expect(files.text("settings")).toBe('{"a": 1}');
+    expect(files.dirty("settings")).toBe(true);
+    expect(files.changed("settings")).toBe(true);
   },
 );
 
