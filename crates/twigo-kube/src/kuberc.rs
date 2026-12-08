@@ -89,9 +89,10 @@ pub enum Unusable {
     Missing,
     Unread(io::ErrorKind),
     /// A line anywhere in the file that starts with `---` and goes on with
-    /// more than a comment. kubectl reads the documents one by one and stops
-    /// at the first usable Preference, so only such a line before it stops
-    /// kubectl's read; Twigo denies wherever it is.
+    /// more than a comment. kubectl reads the documents one by one, each with
+    /// the line that ends it, and stops at the first usable Preference, so
+    /// such a line fails kubectl's read where it comes before that Preference
+    /// or ends it, and is never read after that; Twigo denies wherever it is.
     Separator {
         line: usize,
     },
