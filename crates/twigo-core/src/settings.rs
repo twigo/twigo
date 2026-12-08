@@ -307,7 +307,7 @@ impl UserFiles {
     /// with, which the editor's text never has.
     fn save(&self, request: SaveUserFile) -> Result<UserFileSaved, IpcError> {
         let SaveUserFile { file, text, base } = request;
-        let _saving = self.saving.lock().expect("settings save lock");
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let unsaved = |error: io::Error| {
             IpcError::new(
                 ErrorCode::UserFileUnsaved,

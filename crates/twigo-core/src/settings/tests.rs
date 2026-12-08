@@ -788,6 +788,29 @@ fn a_panic_under_the_problems_locks_leaves_the_next_read_reporting_what_holds() 
     assert_eq!(reported(&files, ErrorCode::SettingsUnreadable), None);
 }
 
+#[test]
+fn a_panic_under_the_lock_a_save_takes_leaves_the_next_save_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = UserFiles::open(dir.path().to_owned());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = files.saving.lock().unwrap();
+        panic!("a panic under the lock a save takes");
+    }));
+    assert!(poisoned.is_err());
+
+    files
+        .save(SaveUserFile {
+            file: UserFile::Settings,
+            text: "{}".to_owned(),
+            base: None,
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+        "{}"
+    );
+}
+
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !reached() {
