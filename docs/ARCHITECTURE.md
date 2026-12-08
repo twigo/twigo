@@ -599,7 +599,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     An upstream counts as listed only once a whole list has ended.
   - The fact is kept per group-version, the unit an APIService serves, with the context's clients, as are the access reviews of the scope: clients rebuilt for another server learn them again, a retirement keeps them, and a group-version once paged is not asked for a stream again while its clients live.
   - A relist, after `410 Gone` or over rebuilt clients, keeps the rows on screen and replaces them with its own once it ends.
-  - A changed fingerprint or proxy variables, or a context no source lists any more, retire the connections of its clients at once, so its watches re-open over rebuilt clients and relist, or show that no source lists the context.
+  - A changed fingerprint or proxy variables, a login shell's `PATH` that resolves its exec plugin to another program, or a context no source lists any more, retire the connections of its clients at once, so its watches re-open over rebuilt clients and relist, or show that no source lists the context.
     Such clients are abandoned, not only retired: a watch that starts on them later still learns that they were replaced, which a count of retirements, followed from the moment it subscribes, would not tell it; so are clients a build finishes after such a change.
   - A resource the server cannot watch, which answers a watch with 405 as ComponentStatus does ([`handleWatch`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/get.go#L268-L270)), is listed in pages again every 15 s.
     Metrics are not relisted by the hub, which would reset every reader on every poll, linger 60 s after the last, and spend a watch on the 405: the poller of 3.6 reads them.
@@ -2970,7 +2970,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - `twigo_kube::errors::classify` reads the code `request` gave the failure, and a 410 first, into the `Class` the core's retries branch on; the credential plugin's failures and a 401 are `Credential`, with `unanswered` for a plugin that timed out or panicked.
 - When the kubeconfig changes, Twigo fingerprints each context from its context, cluster and user entries plus the files they reference, the user's oidc tokens left out (6.2).
   It rebuilds only the clients whose fingerprint changed, for every actor at once, since each actor's kube clients hold the context's shared pools (6.4), and restarts their upstreams.
-  New proxy variables in the login shell rebuild every context's clients the same way.
+  New proxy variables in the login shell rebuild every context's clients the same way, and a new `PATH` there the clients of each context whose exec plugin's command it resolves to another program, or to none, so that its requests, its status-bar item and its sign-in use one plugin, and a new program asks to be trusted everywhere (6.2).
 - Exec, attach and port-forward use kube-rs WebSockets (`v5.channel.k8s.io`, falling back to `v4`; there is no SPDY) over the HTTP/1.1 client; requests, watches and logs share the HTTP/2 connection (3.2).
   RBAC needs `create` on `pods/exec`, `pods/attach` and `pods/portforward` for WebSocket upgrades from 1.35.
   No access review comes first: Shell and Attach need only a container that runs and Forward only a kind that has ports, and a refused upgrade comes back as the API server's own words (3.7, 4.6).

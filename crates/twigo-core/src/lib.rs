@@ -1216,7 +1216,7 @@ impl Core {
                 // Published first, so a watch the retire re-opens builds
                 // with the new variables.
                 self.proxy_env.send_replace(Some(proxy.clone()));
-                self.connections.follow_env(&proxy);
+                self.connections.follow_env(&proxy, Arc::clone(&env));
                 self.shell_env.send_replace(Some(Arc::clone(&env)));
                 if explicit.is_none() {
                     let home = env.get("HOME").map(Path::new);

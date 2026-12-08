@@ -42,7 +42,7 @@ async fn an_actor_s_clients_are_built_again_over_rebuilt_clients_of_the_context(
         (name == "HTTPS_PROXY").then(|| "http://proxy.example:3128".to_owned())
     });
     core.proxy_env.send_replace(Some(proxied.clone()));
-    core.connections.follow_env(&proxied);
+    core.connections.follow_env(&proxied, core.shell().await);
     let again = built(&core, &holder).await;
     assert_ne!(again.build(), actor.build());
     assert!(!Arc::ptr_eq(&actor, &again));
