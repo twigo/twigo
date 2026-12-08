@@ -35,7 +35,9 @@ export function showForwards(workbench: Workbench): void {
 /**
  * What a person does to a forward, as commands the tab's title and the
  * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward of the
- * row or tab it is run from, which the keys `forward.*` name.
+ * row or tab it is run from, which the keys `forward.*` name, and is enabled
+ * only where those keys say one is in hand, so the palette offers it only
+ * there.
  */
 export function registerForwardActions(
   workbench: Workbench,
@@ -184,7 +186,6 @@ export function registerForwardActions(
       category: "Port Forward",
       icon,
       enablement: when,
-      internal: true,
       run: async (_args, lookup) => {
         const forward = forwardOf(lookup);
         if (forward) await run(forward);

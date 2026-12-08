@@ -2384,7 +2384,8 @@ interface Command extends CommandDescriptor {
 - **One namespace for commands**, as VS Code's CommandsRegistry.
   Every UI action is a command, including the single-key table verbs.
   An id is dotted camelCase, `workbench.action.quickOpen` or `k8s.resource.delete`, and a person's `keybindings.json` names it, so a release freezes it ([decision](decisions/context-keys-and-commands.md)).
-  A command that acts on what its caller names, as a row's menu does with the row it was built for, is `internal`: the palette, the keybindings' completion and their schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands.
+  A command that acts on what its caller names in its arguments is `internal`: the palette, the keybindings' completion and their schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands.
+  A command that acts on what is in hand, the object of an object editor or a list's selected row, or the forward of a forward's tab or a Port forwards row, is public: its enablement reads the keys that say one is in hand, so the palette offers it only there, and a user rule binds it under a `when` of the same keys.
 - **Backend commands.**
   - All Kubernetes operations: apply, delete, scale, restart, rollback to a revision, drain, cordon, trigger, suspend, Helm, a shell or an attach in a pod (4.6), and a Reveal of secret-grade data (3.6).
   - A rollback, as an apply, plans from a preview the person has read: `rollback_preview` dry-runs kubectl's request and keeps what it prepared under a `PreviewId` for the page, and `PlanRequest::Rollback` takes it (6.5).
@@ -2434,6 +2435,10 @@ interface Command extends CommandDescriptor {
   - Show YAML, Open Details and Open in Editor need `list.uri`, so an object editor does not offer them.
   - Forward is one command, `k8s.resource.forward`, on `f`: it asks which of the target's ports, the default first, and goes to the forward a port already has rather than start a second; there is no `⇧F` and no Forward Port….
   - `k8s.resource.openEditor`, Open in Editor, is on ⌘Enter, and a double-click on a list's row runs it.
+
+- **Commands on a forward**, `k8s.forward.openTab`, `openInBrowser`, `copyAddress`, `stop`, `start`, `changeLocal` and `remove`, take their forward from `forward.id`, which a forward's tab and the Port forwards view's selected row answer, as the commands on an object take `object.subject`.
+  They are public, and each is enabled by the `forward.*` keys it needs, so the palette offers it only where a forward is in hand, and a forward's own keys (`forward.running`, `forward.startable`) say which of Stop and Start it is.
+  `k8s.forward.open` takes the target to forward in its arguments and is internal.
 
 - **Context keys** are typed values scoped to the focused element.
   A `when` expression evaluates them, with the subset of VS Code's grammar and its precedence and coercions ([`contextkey.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/contextkey/common/contextkey.ts)): `==`, `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>` and `>=`.

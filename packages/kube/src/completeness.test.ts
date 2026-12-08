@@ -13,12 +13,13 @@ import { markKeys } from "./rollout/keys";
 import {
   parseWhen,
   keysOf,
+  type Lookup,
   type Platform,
   type Workbench,
 } from "@twigo/workbench";
-import { forward } from "../test/forward";
+import { forward, stopped } from "../test/forward";
 import { createEdits, editKeys } from "./edit/services";
-import { forwardKeys } from "./forward/keys";
+import { forwardKeys, withForward } from "./forward/keys";
 import { registerKube } from "./register";
 import { rolloutKeys } from "./rollout/keys";
 import { ROW_STATE_KEYS } from "./rowState";
@@ -98,6 +99,40 @@ test("every built-in binding and menu item names a registered command", async ()
   ];
   expect(named.length).toBeGreaterThan(150);
   expect(named.filter((id) => !commands.get(id))).toEqual([]);
+});
+
+test("the forward commands are public, and the palette offers them only where a forward is in hand", async () => {
+  const workbench = await app();
+  const own = [
+    "k8s.forward.openTab",
+    "k8s.forward.openInBrowser",
+    "k8s.forward.copyAddress",
+    "k8s.forward.stop",
+    "k8s.forward.start",
+    "k8s.forward.changeLocal",
+    "k8s.forward.remove",
+  ];
+  const found = own.map((id) => workbench.commands.get(id));
+  expect(found.every((command) => command && !command.internal)).toBe(true);
+  const provider = workbench.quickAccess.resolve(">")?.provider;
+  const offered = async (lookup: Lookup) =>
+    (await provider?.items("", { lookup }))
+      ?.map(({ id }) => id)
+      .filter((id) => own.includes(id))
+      .sort();
+  expect(await offered(workbench.keys.lookup(null))).toEqual([]);
+  expect(await offered(withForward(workbench.keys, forward()))).toEqual(
+    own.filter((id) => id !== "k8s.forward.start").sort(),
+  );
+  expect(
+    await offered(withForward(workbench.keys, stopped(forward()))),
+  ).toEqual(
+    own
+      .filter(
+        (id) => !["k8s.forward.stop", "k8s.forward.openInBrowser"].includes(id),
+      )
+      .sort(),
+  );
 });
 
 test("every command id has the shape of a dotted camelCase name", async () => {
