@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createFake } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
@@ -97,10 +99,32 @@ test("every command id has the shape of a dotted camelCase name", async () => {
   ).toEqual([]);
 });
 
-test("every editor provider takes its address kind for its id, and it is lower case with hyphens", async () => {
-  const { editors } = await app();
+test("every editor provider takes its address kind for its id, and ids are lower case with hyphens", async () => {
+  const { editors, views } = await app();
   const providers = editors.providers();
   expect(providers.length).toBeGreaterThan(8);
   expect(providers.filter(({ id }) => !PROVIDER.test(id))).toEqual([]);
   expect(providers.filter(({ id, kind }) => id !== kind)).toEqual([]);
+  const ids = views.allViews().map(({ id }) => id);
+  expect(ids.length).toBeGreaterThan(1);
+  expect(ids.filter((id) => !PROVIDER.test(id))).toEqual([]);
+});
+
+test("ARCHITECTURE 5.1 lists every public context key", async () => {
+  const { keys } = await app();
+  const architecture = readFileSync(
+    join(import.meta.dirname, "../../../docs/ARCHITECTURE.md"),
+    "utf8",
+  );
+  const section = architecture.slice(
+    architecture.indexOf("- **Context keys** are typed values"),
+    architecture.indexOf("### 5.2 Keybindings"),
+  );
+  const shown = keys.registry.all().filter(({ internal }) => !internal);
+  expect(shown.length).toBeGreaterThan(70);
+  expect(
+    shown
+      .map(({ key }) => key)
+      .filter((key) => !section.includes(`\`${key}\``)),
+  ).toEqual([]);
 });

@@ -634,7 +634,7 @@ TWIGO_LAYOUT=german pnpm --filter @twigo/desktop browser
 
 The shortcuts the page prints follow it (2026-12-04).
 The filter's key is `/` on `us`, `ukrainian` and `dvorak`, `⇧7` on `german` and `⇧:` on `french`.
-New Terminal's key is ``⌃⇧` `` on `us`, `french` and `dvorak`, `⌃⇧'` on `ukrainian`, and it has none on `german`.
+New Terminal's key is on the physical key that types the backtick on a US keyboard: ``⌃⇧` `` on `us` and `dvorak`, `⌃⇧<` on `german` and `french` and `⌃⇧'` on `ukrainian` (the mapper on the five recorded layouts, 2026-12-08).
 
 ## Files the host reads at its start
 

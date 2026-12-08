@@ -1112,7 +1112,7 @@ The interface zoom is the app's too.
 Zoom In (⌘=, ⇧⌘= and the numpad's +), Zoom Out (⌘- and the numpad's −) and Reset Zoom (⌘0 and the numpad's 0), with Ctrl on Linux and Windows, step it from 0.5 to 2 in tenths; the palette and the macOS View menu hold them too.
 The workbench keeps the factor under `window/zoom` (4.8), read once at start, and `apps/desktop` applies a stored factor other than 1 before the first render (the webview starts at 1, so 1 sends nothing and the first render does not wait for a command that changes nothing), then each change in turn: in the app as the webview's zoom, which wry sets on macOS as WKWebView's `pageZoom` ([mod.rs at wry-v0.57.1](https://github.com/tauri-apps/wry/blob/wry-v0.57.1/src/wkwebview/mod.rs#L1024-L1031)), and in a browser as CSS `zoom` on `<html>`.
 In WKWebView that zoom scales `devicePixelRatio`, the screen's scale times the page zoom ([`devicePixelRatio`](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/LocalDOMWindow.cpp#L1780-L1794)), while resolution media queries keep the screen's scale (a plain WKWebView on macOS 27.2, 2026-11-14).
-On a layout where `=` needs ⇧, as the German one, ⌘+ zooms nothing, while the numpad's + works on every layout ([`TODO.md`](../TODO.md)).
+Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` needs ⇧, as the German one, where `mod+=` is ⇧⌘0, and the numpad's + works on every layout.
 
 ### 4.2 Spaces (D6)
 
@@ -2339,6 +2339,7 @@ interface CommandDescriptor {
   requires?: { when: string; reason: string }[]; // each says why it cannot run while it fails
   danger?: boolean; // destroys what it acts on
   sends?: "write" | "exec"; // the class of request it asks the gate for
+  internal?: boolean; // acts on what its caller names, so no list offers it to a person
 }
 interface Command extends CommandDescriptor {
   run(args: unknown, lookup: Lookup): void | Promise<void>;
@@ -2347,6 +2348,8 @@ interface Command extends CommandDescriptor {
 
 - **One namespace for commands**, as VS Code's CommandsRegistry.
   Every UI action is a command, including the single-key table verbs.
+  An id is dotted camelCase, `workbench.action.quickOpen` or `k8s.resource.delete`, and a person's `keybindings.json` names it, so a release freezes it ([decision](decisions/context-keys-and-commands.md)).
+  A command that acts on what its caller names, as a row's menu does with the row it was built for, is `internal`: the palette, the keybindings' completion and their schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands.
 - **Backend commands.**
   - All Kubernetes operations: apply, delete, scale, restart, rollback to a revision, drain, cordon, trigger, suspend, Helm, a shell or an attach in a pod (4.6), and a Reveal of secret-grade data (3.6).
   - A rollback, as an apply, plans from a preview the person has read: `rollback_preview` dry-runs kubectl's request and keeps what it prepared under a `PreviewId` for the page, and `PlanRequest::Rollback` takes it (6.5).
@@ -2398,8 +2401,19 @@ interface Command extends CommandDescriptor {
   - `k8s.resource.openEditor`, Open in Editor, is on ⌘Enter, and a double-click on a list's row runs it.
 
 - **Context keys** are typed values scoped to the focused element.
-  A `when` expression evaluates them, using a subset of the VS Code grammar: `==`, `!=`, `&&`, `||`, `!`, `=~`, `in`, `<`, `>`.
-  Core keys:
+  A `when` expression evaluates them, with the subset of VS Code's grammar and its precedence and coercions ([`contextkey.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/contextkey/common/contextkey.ts)): `==`, `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>` and `>=`.
+  A regex keeps its flags but `g` and `y`, which would make one test depend on the one before it, and one that does not compile, like any other mistake in an expression, is a `WhenSyntaxError` that names its offset.
+  The parse also gives the keys an expression reads.
+  **Every key is registered**, in `ContextKeyRegistry` (`packages/workbench/src/contextkey/registry.ts`), with its type (`boolean`, `string`, `number` or `string[]`), a line of description and whether it is internal.
+  A family is one entry ending in `.*`: `capability.*` and `resource.capability.*`.
+  The workbench registers its own keys when it is built, and each part of `packages/kube` registers its own beside the commands that read them, so a feature's keys sit with the feature.
+  An extension registers its keys under its own prefix, and a key outside it is refused.
+  A key registered twice is refused too.
+  **Setting, scoping or answering a key nobody registered is a programming error**: it throws in tests and in the development build, while the release build sets and reads it anyway, since nothing in front of a person may throw.
+  **A public key is the person's**: completion and the schema of `keybindings.json` offer it and this section lists it.
+  An internal key is plumbing, an address, a JSON string or a family answered from a request, and is named here only where a design rests on it; a rule may still read it.
+  **A rule's `when` that reads a key nobody registered** is left out of the keybindings and reported (5.2), so a typo in a key is a finding and not a rule that never holds.
+  The public keys:
   - `space.id`, `space.contexts`, `space.multiContext`, `space.count`
   - `context.name`, `context.readOnly`, `context.mode`, `context.unlocked`
   - `listFocus`, `treeFocus` (a tree, which is also a list: left and right close and open), `editorFocus`, `inputFocus`
@@ -2413,12 +2427,17 @@ interface Command extends CommandDescriptor {
   - `resource.cordoned`, `resource.suspended`, `resource.ended`: what the selected row's cells say, or an object editor's printed cells (`header.printed`) once its Overview has come, so a menu offers Uncordon only on a cordoned node, Resume only on a suspended Job or CronJob, and neither Suspend nor Resume on a Job that ended
   - `resource.noContainerRuns`: on the scope of the details and of an object editor, true only while the object's Overview lists containers and none of them runs, on every view (4.6)
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
-  - `editor.open`, `editor.type`
+  - `editor.open`, `editor.type`: an editor is open, and the kind of the active editor's address, which is its provider's id (`list`, `object`, `diff`, `logs`, …)
   - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
   - `logsFocus`, `logs.lines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
-  - `edit.object`, `edit.new`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
+  - `panelFocus`: the focus is in the panel
+  - `view`: the id of the view whose title menu is built, `resources` or `forwards`
+  - `exec.open`, `exec.ended`, `terminal.open`, `terminal.restartable`: a shell or a terminal is open, and the active tab's has ended or can start again
+  - `forwards.runningCount`: how many forwards of the active space run
+  - `forward.selected`, `forward.running`, `forward.startable`, `forward.movable`, `forward.web`: the row or tab is a forward, and whether it is not stopped, can start again, can move to another local port and serves a page that opens in a browser
+  - `edit.object`, `edit.new`, `edit.draft`, `edit.edited`, `edit.based`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
   - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.page`, `rollout.marked`, `rollout.pair`: the marks' holder and the marks, which the page's or the inspector's scope holds while the History view is shown; `rollout.current` and `rollout.older`, which its row menu reads for the row it is built for (4.3)
-  - `helm.page`, `helm.tab`, `helm.revision`, `helm.previous`, `helm.marked`, `helm.noCommand` and the `helm.can*` keys: a release page's view, its revisions and marked rows, and what it can reveal or hide (4.3)
+  - `helm.page`, `helm.tab`, `helm.revision`, `helm.previous`, `helm.marked`, `helm.noCommand`, `helm.canReveal`, `helm.canHide`, `helm.canRevealAll` and `helm.canHideAll`: a release page's view, its revisions and marked rows, and what it can reveal or hide (4.3)
   - `panelHasEditor`: the panel holds an editor, which Maximize Panel Size needs (4.1)
   - `logsReopenable`: the active space has a closed logs tab to bring back, for Reopen Logs (4.3)
   - `capability.<verb>.<resource>[/<subresource>]`, the resource by kubectl's name (`capability.create.jobs.batch`), and `resource.capability.<verb>[/<subresource>]` for the list's own resource, which a command of every resource, as delete, cannot name.
@@ -2432,18 +2451,33 @@ interface Command extends CommandDescriptor {
   - `operationUndo`: the spaces whose last action an undo puts back now
   - `platform`
 
-  Extensions may define keys under their own prefix.
-
 ### 5.2 Keybindings
 
 - **Resolution as in VS Code's `keybindingResolver`.**
   - Rules carry a weight: core < built-in extension < extension < user.
     The last matching rule whose `when` holds wins.
-  - A command's key hint, in menus, tooltips and the palette, is its winning binding that no later rule of another command takes: one on the same presses, or on chords that start or continue its own, whose `when` holds wherever the binding's does.
-    Where the layout maps two rules to one press, as Ctrl+\` and Ctrl+Shift+\` on a layout that types the backtick with Shift, the earlier command has no hint.
+    A rule whose command is disabled where the key is pressed does not fire, and the key goes on to the rule under it, a user rule's included.
+  - A command's key hint, in menus, tooltips and the palette, is its winning binding that no later rule of another command takes: rules on the same presses, or on chords that start or continue its own, whose `when`s between them hold wherever the binding's does.
+    Later rules take it together where their `when`s cover the binding's, as one under `w` and one under `!w` do, as far as the expressions' structure shows: each comparison counts as a fact of its own, so `a == 1` does not rule out `a == 2`, and an expression of more than twelve different comparisons is not weighed and takes nothing.
+    Where the layout maps two rules to one press the earlier command has no hint.
     Whether the later command is enabled is not weighed.
-  - In the user's `keybindings.json`, `"-command"` removes a binding.
-  - Chords are supported (⌘K ⌘S), as are per-platform variants (`mac`, `linux`, `win`).
+  - **A removal** in the user's `keybindings.json`, `{ "key": "mod+k", "command": "-k8s.resource.delete", "when": "listFocus" }`, drops bindings of the weights below the user's as VS Code's does ([`keybindingResolver.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/keybinding/common/keybindingResolver.ts)): those of that command whose presses begin with the removal's, any where it has no `key`, and whose `when` implies the removal's, any where it has none or it is `true`.
+    A removal never drops a user rule.
+  - **A key** is chords separated by spaces (`mod+k mod+s`), as in VS Code's `keybindings.json`, each chord prefix modifiers and a key: `mod` is ⌘ on macOS and Ctrl elsewhere, `ctrl`, `shift` and `alt` are themselves, and `cmd`, `meta` and `win` are the system key.
+    The rest of the chord is its key, so `mod++` is `mod` and `+`.
+    The key is a character, which follows the layout; a name for a key with no character, which sits on its `KeyboardEvent.code` whatever the layout (`enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1` to `f24`, `numpad0` to `numpad9`, `numpad_add`, `numpad_subtract`, `numpad_multiply`, `numpad_divide` and `numpad_decimal`); or a physical key in brackets by its code, `[Backquote]` or `[KeyA]`, for the text, editing, navigation, function and numpad keys of VS Code's `ScanCode` ([`keyCodes.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/base/common/keyCodes.ts)), and not its media, browser, launch, power and IME keys.
+    A binding by physical key is one press on every layout, as the terminal's New Terminal and Toggle Terminal, `ctrl+shift+[Backquote]` and `ctrl+[Backquote]`, are, which a character that needs Shift on one layout cannot be; its label prints what the layout has on that key, ⌃⇧\` on a US one and ⌃⇧< on a German one.
+    A rule for one platform says so in its `when`, `platform == mac`.
+  - **The service keeps what it can read and reports the rest**, so one bad rule in a person's file costs that rule alone.
+    A source of rules, one per place they come from, is registered with its weight and replaced as a whole, in one change; the chord a person is half way through is dropped when the rules change.
+    Only a person's and an extension's rules are written by someone else: a core or built-in rule that cannot be taken throws in tests and in the development build, as a key nobody registered does, and the release build leaves it out.
+    A user rule for an internal command binds it (5.1).
+    Each rule that does not parse, or that the service cannot take, is left out, and `problems(source)` answers for it with the place its writer gave the rule, a code and words that name no text of it:
+    - `keybindings.key-invalid`: the key does not parse;
+    - `keybindings.key-unmapped`: the layout has no key that types it, so the rule holds again on a layout that has;
+    - `keybindings.when-invalid`: the `when` does not parse, its words naming the offset;
+    - `keybindings.unknown-command`: a user rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
+    - `keybindings.unknown-context-key`: a user rule's `when` reads a key nobody registered (5.1).
 - **Dispatch** happens on `KeyboardEvent.code`, mapped through the active keyboard layout.
   - WebKit has no Keyboard Map API, so `twigo-keyboard` supplies what each writing-system key types, plain, with Shift, AltGr (Option on macOS) and both, and `keyboard_layout_watch` sends every change.
     - macOS: TIS names the layout and `UCKeyTranslate` reads its keys; the distributed notification `kTISNotifySelectedKeyboardInputSourceChanged` reports a switch.
