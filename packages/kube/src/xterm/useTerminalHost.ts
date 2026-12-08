@@ -49,14 +49,14 @@ export function useTerminalHost(
     const restored = () => tab.getStatus().state === "restored";
     return editors.focus.register(uri, {
       get ready() {
-        return restored() || (tab.opened && container !== null);
+        return restored() || tab.opened;
       },
       focus: () => {
         if (restored()) root.focus();
         else tab.focus();
       },
     });
-  }, [editors, uri, tab, root, container, opened]);
+  }, [editors, uri, tab, root, opened]);
 
   const wasVisible = useRef(panelVisible);
   useEffect(() => {
