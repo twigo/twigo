@@ -114,6 +114,7 @@ function Grid({
     catalog,
     editors,
     quickAccess,
+    settings,
   } = workbench;
   const {
     presets,
@@ -125,6 +126,7 @@ function Grid({
     capabilities,
   } = services;
   useChanges(spaces.changes);
+  useChanges(settings.changes);
   useChanges(states.changes);
   useChanges(selection.changes);
   useChanges(menus.changes);
@@ -172,7 +174,7 @@ function Grid({
     query: shown,
     setWindow,
     setMetrics,
-  } = useListView(backend, frames, query);
+  } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);

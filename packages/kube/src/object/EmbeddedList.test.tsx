@@ -15,8 +15,10 @@ import type {
 import {
   createFake,
   firstBatch,
+  listBatch,
   POD_COLUMNS,
   row,
+  settings,
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { EditorShownContext } from "@twigo/workbench";
@@ -319,6 +321,50 @@ test("a node's pod that is not ready and restarted within the hour warns in Read
       ) instanceof Element;
   expect([warns("a", "Ready"), warns("a", "Restarts")]).toEqual([true, false]);
   expect([warns("b", "Ready"), warns("b", "Restarts")]).toEqual([false, true]);
+});
+
+test("a node's pods flash no changed cell while the list's flash setting is off, and flash it again once it is on", async () => {
+  const fake = createFake();
+  await shown(NODE_PODS, vi.fn(), new OverviewStates(), fake);
+  const columns = [
+    { name: "Name", kind: "string", priority: 0 },
+    { name: "Restarts", kind: "string", priority: 0 },
+  ] as const;
+  const push = async (restarts: string, first = false) => {
+    const upserts = [row("a", ["a", restarts])];
+    act(() => {
+      fake
+        .stream("list_subscribe")
+        .push(
+          first
+            ? firstBatch(columns, upserts)
+            : listBatch({ total: 1, upserts }),
+        );
+    });
+    await settle(1);
+  };
+  const flashes = () =>
+    screen
+      .getByText("a")
+      .closest("[role=row]")
+      ?.querySelector('[data-column="Restarts"]')
+      ?.firstElementChild?.className.includes("animate-flash");
+
+  const setFlash = async (on: boolean) => {
+    act(() => {
+      fake.stream("settings_watch").push(settings({ "list.flash": on }));
+    });
+    await settle(1);
+  };
+
+  await push("0", true);
+  await setFlash(false);
+  await push("1");
+  expect(flashes()).toBe(false);
+
+  await setFlash(true);
+  await push("2");
+  expect(flashes()).toBe(true);
 });
 
 function listWrapper(): HTMLElement {

@@ -16,6 +16,7 @@ import {
   listBatch,
   POD_COLUMNS,
   row,
+  settings,
   type FakeBackend,
   type Pushed,
   wire,
@@ -486,6 +487,38 @@ test("a changed cell flashes through the next batch, and a storm flashes nothing
       restarts(id)?.className.includes("animate-flash"),
     ),
   ).toEqual([]);
+});
+
+test("the list's flash setting turns the flash off for the next batch and on again for the one after", async () => {
+  const fake = createFake();
+  await openOnFake(fake);
+  const list = fake.stream("list_subscribe");
+  const send = async (pushed: Pushed<"list_subscribe">) => {
+    act(() => {
+      list.push(pushed);
+    });
+    await settle(1);
+  };
+  const flash = async (on: boolean) => {
+    act(() => {
+      fake.stream("settings_watch").push(settings({ "list.flash": on }));
+    });
+    await settle(1);
+  };
+  const flashes = (id: string) =>
+    cellOf(
+      screen.getByText(id).closest<HTMLElement>("[role=row]") ?? undefined,
+      "Restarts",
+    )?.firstElementChild?.className.includes("animate-flash");
+
+  await send(batch(Object.fromEntries(IDS.map((id) => [id, "0"])), true));
+  await flash(false);
+  await send(batch({ a: "1" }));
+  expect(flashes("a")).toBe(false);
+
+  await flash(true);
+  await send(batch({ a: "2" }));
+  expect(flashes("a")).toBe(true);
 });
 
 test("a batch draws the rows whose cells it changed, and the one whose flash ended, and no other", async () => {

@@ -21,9 +21,11 @@ export class FlashTracker {
 
   /**
    * A column whose rule does not flash, such as a measure that moves at
-   * every poll, neither flashes nor counts toward the limit of rows.
+   * every poll, neither flashes nor counts toward the limit of rows. With
+   * `flashes` off, which is the `list.flash` setting, the batch starts no
+   * flash and those on their way end as they would.
    */
-  record(snapshot: ListSnapshot, now: number): void {
+  record(snapshot: ListSnapshot, now: number, flashes = true): void {
     if (snapshot.seq === this.#seq) return;
     this.#seq = snapshot.seq;
     for (const [id, columns] of this.#changed) {
@@ -32,6 +34,7 @@ export class FlashTracker {
       if (alive.length === 0) this.#changed.delete(id);
       else this.#changed.set(id, new Map(alive));
     }
+    if (!flashes) return;
     const flashing = [...snapshot.changed]
       .map(([id, cells]) => [id, this.#flashing(snapshot, cells)] as const)
       .filter(([, names]) => names.length > 0);
