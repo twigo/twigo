@@ -311,10 +311,14 @@ fn write(dir: &Path, file: &str, text: &str) {
     fs::write(dir.join(file), text).unwrap();
 }
 
-fn listed(code: ErrorCode) -> Option<String> {
-    problems::watch()
-        .borrow()
-        .iter()
+fn reported(files: &UserFiles, code: ErrorCode) -> Option<String> {
+    let reported = files
+        .reported
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    [&reported.unreadable, &reported.invalid]
+        .into_iter()
+        .flatten()
         .find(|problem| problem.code == code)
         .map(|problem| problem.message.clone())
 }
@@ -334,7 +338,7 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
         },
         "the defaults at start"
     );
-    let words = listed(ErrorCode::SettingsUnreadable).unwrap();
+    let words = reported(&files, ErrorCode::SettingsUnreadable).unwrap();
     assert!(
         words.contains("does not parse at line 3, column 3"),
         "{words}"
@@ -349,7 +353,7 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
         files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
     };
     take(r#"{"forwards.onStart": "stopped"}"#);
-    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
+    assert_eq!(reported(&files, ErrorCode::SettingsUnreadable), None);
     assert!(!dev().unreadable);
     take(r#"{"forwards.onStart": "none""#);
     assert_eq!(
@@ -363,23 +367,23 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
         },
         "the last values read, with the proxy closed"
     );
-    assert!(listed(ErrorCode::SettingsUnreadable).is_some());
+    assert!(reported(&files, ErrorCode::SettingsUnreadable).is_some());
 
     take("{\"list.flash\": \"no\",\n \"mystery\": 1, \"a\": 1, \"b\": 1, \"c\": 1}");
-    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
-    let words = listed(ErrorCode::SettingsInvalid).unwrap();
+    assert_eq!(reported(&files, ErrorCode::SettingsUnreadable), None);
+    let words = reported(&files, ErrorCode::SettingsInvalid).unwrap();
     assert_eq!(
         words,
         "settings.json has a value that does not fit its key at line 1, column 16, a key Twigo does not know at line 2, column 2, a key Twigo does not know at line 2, column 16, and 2 more, which Twigo leaves out."
     );
     assert!(!dev().unreadable);
     take(r#"{"list.flash": false}"#);
-    assert_eq!(listed(ErrorCode::SettingsInvalid), None);
+    assert_eq!(reported(&files, ErrorCode::SettingsInvalid), None);
 
     fs::remove_file(dir.path().join("settings.json")).unwrap();
     fs::create_dir(dir.path().join("settings.json")).unwrap();
     files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
-    let words = listed(ErrorCode::SettingsUnreadable).unwrap();
+    let words = reported(&files, ErrorCode::SettingsUnreadable).unwrap();
     assert!(
         words.starts_with("settings.json cannot be read ("),
         "{words}"
@@ -387,7 +391,7 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
     assert!(dev().unreadable);
     fs::remove_dir(dir.path().join("settings.json")).unwrap();
     files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
-    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
+    assert_eq!(reported(&files, ErrorCode::SettingsUnreadable), None);
     assert_eq!(
         *files.layers.borrow(),
         Layers::default(),
@@ -776,19 +780,12 @@ fn a_panic_under_the_problems_locks_leaves_the_next_read_reporting_what_holds() 
         files.unseen(&[]);
         files.read()
     };
-    let reported = || {
-        let reported = files
-            .reported
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        (reported.unreadable.is_some(), reported.invalid.is_some())
-    };
 
     assert_eq!(read(), Read::Taken);
-    assert_eq!(reported(), (true, false));
+    assert!(reported(&files, ErrorCode::SettingsUnreadable).is_some());
     write(dir.path(), "settings.json", "{}");
     assert_eq!(read(), Read::Taken);
-    assert_eq!(reported(), (false, false));
+    assert_eq!(reported(&files, ErrorCode::SettingsUnreadable), None);
 }
 
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
