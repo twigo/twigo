@@ -183,10 +183,10 @@ export class UserFiles {
    * of the version written, so a text the watch brings after it is a change
    * under it. A version the watch brings with the text sent is the
    * save's own, which the copy is made of at once. A save asked for while
-   * one is on its way joins it when its text is the one sent, as VS Code
-   * joins a save of the same version; one with newer text runs once that
-   * one ends, with the text of then, as VS Code queues it, and those asked
-   * for meanwhile join it.
+   * one is on its way joins it when its text is the one sent, though typed
+   * away and back, where VS Code joins only one with no edit since; one
+   * with newer text runs once that one ends, with the text of then, as
+   * VS Code queues it, and those asked for meanwhile join it.
    */
   save(file: UserFile): Promise<void> {
     const saving = this.#saving.get(file);
