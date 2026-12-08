@@ -96,11 +96,7 @@ export function ForwardsView({
           preserveFocus: true,
         });
       }}
-      menu={workbench.actions(
-        "view/item",
-        lookup ?? keys.lookup(null),
-        selected && { id: selected.id },
-      )}
+      menu={workbench.actions("view/item", lookup ?? keys.lookup(null))}
       overlayMenu
       loading={!forwards.loaded}
       empty={

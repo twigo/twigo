@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Hourglass, Info, Unplug } from "lucide-react";
 import { CLUSTER_SESSIONS, type Forward } from "@twigo/protocol";
 import {
@@ -23,6 +23,7 @@ import {
 } from "@twigo/workbench";
 import { objectUri, parseForwardUri } from "../uri";
 import { isPod } from "./kinds";
+import { forwardKeys } from "./keys";
 import type { Forwards } from "./service";
 import {
   addressOf,
@@ -87,7 +88,20 @@ export function ForwardEditor({
 }
 
 function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
-  const { editors } = useWorkbench();
+  const { editors, keys } = useWorkbench();
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const scoped = JSON.stringify(forwardKeys(forward));
+  useEffect(() => {
+    if (!root) return;
+    const scope = keys.scope(root);
+    for (const [key, value] of Object.entries(
+      JSON.parse(scoped) as Record<string, boolean | number>,
+    ))
+      scope.set(key, value);
+    return () => {
+      scope.dispose();
+    };
+  }, [root, keys, scoped]);
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;
@@ -213,7 +227,7 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
     },
   ];
   return (
-    <div className="flex h-full min-h-0 flex-col bg-editor">
+    <div ref={setRoot} className="flex h-full min-h-0 flex-col bg-editor">
       <Notices forward={forward} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex max-w-3xl flex-col gap-4 px-3.5 pt-3 pb-4 text-body">

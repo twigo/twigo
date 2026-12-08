@@ -9,15 +9,12 @@ import {
   Trash2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import * as v from "valibot";
 import type { Forward } from "@twigo/protocol";
-import type { MenuId, Workbench } from "@twigo/workbench";
+import type { Lookup, MenuId, Workbench } from "@twigo/workbench";
 import { forwardUri } from "../uri";
 import { tellBind, tellFailure, unlessRefused, validPort } from "./busy";
 import type { Forwards } from "./service";
 import { addressOf, listensOn, targetWords, webUrl } from "./words";
-
-const ARGUMENT = v.object({ id: v.number() });
 
 /** The Port forwards view: the container in the side bar, and its one view. */
 export const FORWARDS_CONTAINER = "kube.forwards";
@@ -37,8 +34,8 @@ export function showForwards(workbench: Workbench): void {
 
 /**
  * What a person does to a forward, as commands the tab's title and the
- * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward its
- * caller names by id.
+ * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward of the
+ * row or tab it is run from, which the keys `forward.*` name.
  */
 export function registerForwardActions(
   workbench: Workbench,
@@ -47,13 +44,10 @@ export function registerForwardActions(
   const { backend, commands, editors, menus, quickAccess } = workbench;
   const told = tellFailure(workbench, forwards);
 
-  /** The forward its caller names, else the one selected in the Port forwards list, whose keys name no one. */
-  const forwardOf = (args: unknown): Forward | undefined => {
-    const parsed = v.safeParse(ARGUMENT, args);
-    if (parsed.success) return forwards.get(parsed.output.id);
-    const space = workbench.spaces.active?.id;
-    const id = space === undefined ? undefined : forwards.selected(space);
-    return id === undefined ? undefined : forwards.get(id);
+  /** The forward of the row or tab a command is run from. */
+  const forwardOf = (lookup: Lookup): Forward | undefined => {
+    const id = lookup("forward.id");
+    return typeof id === "number" ? forwards.get(id) : undefined;
   };
 
   const resume = async (forward: Forward, local: number | null) => {
@@ -191,8 +185,8 @@ export function registerForwardActions(
       icon,
       enablement: when,
       internal: true,
-      run: async (args) => {
-        const forward = forwardOf(args);
+      run: async (_args, lookup) => {
+        const forward = forwardOf(lookup);
         if (forward) await run(forward);
       },
     });

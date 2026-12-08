@@ -24,6 +24,12 @@ export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
     type: "number",
     description: "How many forwards of the active space are running.",
   },
+  {
+    key: "forward.id",
+    type: "number",
+    description: "The id of the forward a row or tab is.",
+    internal: true,
+  },
   flagKey("forward.selected", "The row or tab is a forward."),
   flagKey("forward.running", "That forward is not stopped."),
   flagKey("forward.startable", "That forward can start again."),
@@ -32,13 +38,13 @@ export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
 ];
 
 /**
- * What a forward's commands read: that there is one, and what its state lets
- * be done to it. A forward that failed on a lock no start may get past may
+ * What a forward's commands read: which one it is, and what its state lets be
+ * done to it. A forward that failed on a lock no start may get past may
  * neither start nor move until the lock goes.
  */
 export function forwardKeys(
   forward: Forward,
-): Readonly<Record<string, boolean>> {
+): Readonly<Record<string, boolean | number>> {
   const { state } = forward;
   const locked =
     state.state === "failed" &&
@@ -46,6 +52,7 @@ export function forwardKeys(
     !startMayPass(state.error.blocked);
   const listens = listensOn(forward).length > 0;
   return {
+    "forward.id": forward.id,
     "forward.selected": true,
     "forward.running": state.state !== "stopped",
     "forward.startable":

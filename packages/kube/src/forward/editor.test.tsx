@@ -509,6 +509,49 @@ test("Stop stops the forward and Start brings it back, from the same tab, which 
   expect(tabSays()).toBe("running");
 });
 
+test("a rule on the forward keys holds in a forward's tab and runs on that tab's forward, whichever row the list has selected", async () => {
+  const stopped = forward({ id: 2, local: 8081, state: { state: "stopped" } });
+  const { workbench, open, fake, forwards } = await mounted(
+    [forward(), stopped, forward({ id: 3, local: 8082 })],
+    "qa",
+    resuming,
+  );
+  workbench.keybindings.register("user", [
+    { key: "mod+alt+s", command: "k8s.forward.stop", when: "forward.running" },
+    {
+      key: "mod+alt+r",
+      command: "k8s.forward.start",
+      when: "forward.startable",
+    },
+  ]);
+  forwards.select("qa", 3);
+  const uri = await open(forward());
+  const press = (code: string) => {
+    fireEvent.keyDown(screen.getByText("Connections"), {
+      code,
+      key: code.slice(3).toLowerCase(),
+      metaKey: true,
+      altKey: true,
+    });
+  };
+  press("KeyS");
+  await settle(4);
+  expect(fake.requests("forward_stop")).toEqual([1]);
+  press("KeyR");
+  await settle(4);
+  expect(fake.requests("forward_resume")).toEqual([]);
+  expect(workbench.editors.active).toBe(uri);
+  act(() => {
+    workbench.editors.open(forwardUri({ space: "qa", id: 2 }));
+  });
+  await settle(6);
+  press("KeyS");
+  press("KeyR");
+  await settle(4);
+  expect(fake.requests("forward_stop")).toEqual([1]);
+  expect(fake.requests("forward_resume")).toEqual([{ id: 2, local: null }]);
+});
+
 test("Remove removes the forward and closes its tab", async () => {
   const { open, fake, core, forwards } = await mounted([forward()]);
   await open(forward());

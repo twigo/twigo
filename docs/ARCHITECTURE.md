@@ -2453,6 +2453,7 @@ interface Command extends CommandDescriptor {
   - `object.subject`: the object an object editor shows, as `resource/details` names it, once discovery has named its resource; the commands of a resource take it as their subject where they are given none, and the details set none, their verbs acting on the list's selected row
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
   - `view`: the id of the view whose title menu is built, `resources` or `forwards`, answered for that menu alone
+  - `forward.id`: the forward a Port forwards row or a forward's tab is, on the list's scope and the tab's, which the forward commands act on
   - `rollout.page`: the page whose History revisions are marked; `rollout.current` and `rollout.older` are answered for the row a History menu is built for and no keybinding's lookup holds them (4.3)
   - `helm.page`, `helm.revision`, `helm.previous`: the release page a command was run from, the revision it shows and the highest one below it that Helm keeps (4.3)
   - `operationUndo`: the spaces whose last action an undo puts back now

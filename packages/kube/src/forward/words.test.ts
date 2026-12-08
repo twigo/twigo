@@ -314,6 +314,7 @@ test.each<
   ],
 ])("the keys of a forward that is %s", (_name, more, expected) => {
   expect(forwardKeys(forward({ portName: "http", ...more }))).toEqual({
+    "forward.id": 1,
     "forward.selected": true,
     "forward.running": expected.running,
     "forward.startable": expected.startable,

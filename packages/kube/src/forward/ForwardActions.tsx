@@ -34,9 +34,7 @@ export function ForwardActions({
         {label}
       </StatusLabel>
       <InlineActions
-        actions={workbench
-          .actions("editor/title", lookup, { id: forward.id })
-          .flat()}
+        actions={workbench.actions("editor/title", lookup).flat()}
       />
     </div>
   );
