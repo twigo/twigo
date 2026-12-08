@@ -1,5 +1,6 @@
 import { EditorExtensionsRegistry } from "monaco-editor/editor/browser/editorExtensions";
 import { expect, test, vi } from "vitest";
+import ".";
 
 vi.mock("monaco-editor/editor/editor.worker?worker", () => ({
   default: vi.fn(),
@@ -15,7 +16,6 @@ const registered = () => [
 ];
 
 test("the JSON mode, which the first JSON model loads, gives the editors no contribution or action of its own", async () => {
-  await import(".");
   const before = registered();
   expect(before).toContain("editor.contrib.suggestController");
 
