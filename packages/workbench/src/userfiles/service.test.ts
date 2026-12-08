@@ -1,0 +1,225 @@
+import { act } from "@testing-library/react";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import { IpcError } from "@twigo/protocol";
+import { expect, test, vi } from "vitest";
+import { testWorkbench } from "../fake";
+import { KEYBINDINGS_SCHEMA } from "./schemas";
+import { UserFiles } from "./service";
+
+const A = "version-a";
+const B = "version-b";
+const C = "version-c";
+
+function setup(fake: FakeBackend = createFake()) {
+  const dirty: boolean[] = [];
+  const files = new UserFiles(
+    fake,
+    { setDirty: (_uri, now) => dirty.push(now) },
+    (file) => `twigo:///${file}`,
+  );
+  const read = (text: string | null, version: string | null) =>
+    act(() => {
+      fake.stream("user_file_watch").push({ file: "settings", text, version });
+    });
+  return { fake, files, dirty, read };
+}
+
+async function followed(text: string | null = '{"a": 1}', version = A) {
+  const fake = createFake();
+  fake.reply("user_file_watch", (_request, stream) => {
+    stream.push({
+      file: "settings",
+      text,
+      version: text === null ? null : version,
+    });
+    return null;
+  });
+  const made = setup(fake);
+  await act(() => made.files.follow("settings"));
+  return made;
+}
+
+test("the text is the file's, which comes over the channel before the watch answers, and a file that does not exist is empty", async () => {
+  const { files } = await followed('{"a": 1}');
+  expect(files.loaded("settings")).toBe(true);
+  expect(files.text("settings")).toBe('{"a": 1}');
+  expect(files.versionOfText("settings")).toBe(A);
+
+  const missing = await followed(null);
+  expect(missing.files.text("settings")).toBe("");
+  expect(missing.files.versionOfText("settings")).toBeNull();
+});
+
+test("a file is read before its first text arrives as nothing, and followed once however often it is asked", async () => {
+  const fake = createFake();
+  const { files } = setup(fake);
+  expect(files.loaded("settings")).toBe(false);
+  fake.reply("user_file_watch", null);
+  await act(() => files.follow("settings"));
+  await act(() => files.follow("settings"));
+  expect(fake.requests("user_file_watch")).toEqual(["settings"]);
+});
+
+test("a change on disk with no text of the person's is taken at once", async () => {
+  const { files, read } = await followed();
+  read('{"a": 2}', B);
+  expect(files.text("settings")).toBe('{"a": 2}');
+  expect(files.dirty("settings")).toBe(false);
+  expect(files.changed("settings")).toBe(false);
+});
+
+test("a text of the person's is a copy that marks the tab dirty, and the file's own text ends it", async () => {
+  const { files, dirty } = await followed();
+  files.edit("settings", '{"a": 5}');
+  expect(files.dirty("settings")).toBe(true);
+  expect(files.text("settings")).toBe('{"a": 5}');
+  expect(files.versionOfText("settings")).toBeUndefined();
+  expect(dirty).toEqual([false, true]);
+
+  files.edit("settings", '{"a": 1}');
+  expect(files.dirty("settings")).toBe(false);
+  expect(dirty).toEqual([false, true, false]);
+});
+
+test("a change on disk under a copy leaves the copy as it is and says the file changed; Keep mine takes the file as the base, and Reload takes its text", async () => {
+  const { files, read } = await followed();
+  files.edit("settings", '{"a": 5}');
+  read('{"a": 2}', B);
+  expect(files.text("settings")).toBe('{"a": 5}');
+  expect(files.changed("settings")).toBe(true);
+
+  files.edit("settings", '{"a": 6}');
+  expect(files.changed("settings")).toBe(true);
+  files.edit("settings", '{"a": 5}');
+
+  files.keepMine("settings");
+  expect(files.changed("settings")).toBe(false);
+  expect(files.text("settings")).toBe('{"a": 5}');
+
+  read('{"a": 3}', C);
+  expect(files.changed("settings")).toBe(true);
+  files.reload("settings");
+  expect(files.text("settings")).toBe('{"a": 3}');
+  expect(files.dirty("settings")).toBe(false);
+});
+
+test("the file taking the person's own text ends the copy", async () => {
+  const { files, read } = await followed();
+  files.edit("settings", '{"a": 5}');
+  read('{"a": 5}', B);
+  expect(files.dirty("settings")).toBe(false);
+  expect(files.changed("settings")).toBe(false);
+});
+
+test("a save sends the text with the version it was edited from, and what was written is the file at once", async () => {
+  const { files, fake, dirty } = await followed();
+  fake.reply("user_file_save", { version: B });
+  files.edit("settings", '{"a": 5}');
+  await act(() => files.save("settings"));
+  expect(fake.requests("user_file_save")).toEqual([
+    { file: "settings", text: '{"a": 5}', base: A },
+  ]);
+  expect(files.dirty("settings")).toBe(false);
+  expect(files.versionOfText("settings")).toBe(B);
+  expect(dirty).toEqual([false, true, false]);
+});
+
+test("text typed while a save is on its way stays a copy of its own, made of the file as it was saved", async () => {
+  const { files, fake } = await followed();
+  const held = fake.hold("user_file_save");
+  files.edit("settings", '{"a": 5}');
+  const saving = files.save("settings");
+  expect(files.saving("settings")).toBe(true);
+  files.edit("settings", '{"a": 6}');
+  held.release({ version: B });
+  await act(() => saving);
+  expect(files.dirty("settings")).toBe(true);
+  expect(files.text("settings")).toBe('{"a": 6}');
+  expect(files.changed("settings")).toBe(false);
+  expect(files.saving("settings")).toBe(false);
+  fake.reply("user_file_save", { version: C });
+  await act(() => files.save("settings"));
+  expect(fake.requests("user_file_save")[1]).toEqual({
+    file: "settings",
+    text: '{"a": 6}',
+    base: B,
+  });
+});
+
+test("a save of a file that did not exist is made of no version", async () => {
+  const { files, fake } = await followed(null);
+  fake.reply("user_file_save", { version: A });
+  files.edit("settings", "{}");
+  await act(() => files.save("settings"));
+  expect(fake.requests("user_file_save")).toEqual([
+    { file: "settings", text: "{}", base: null },
+  ]);
+});
+
+test("a save that the core refuses leaves the copy, and a change that arrives after it says the file changed", async () => {
+  const { files, fake, read } = await followed();
+  fake.reply("user_file_save", () => {
+    throw new IpcError("user-file.changed", "changed on disk");
+  });
+  files.edit("settings", '{"a": 5}');
+  await expect(act(() => files.save("settings"))).rejects.toMatchObject({
+    code: "user-file.changed",
+  });
+  expect(files.dirty("settings")).toBe(true);
+  expect(files.saving("settings")).toBe(false);
+  expect(files.changed("settings")).toBe(false);
+  read('{"a": 2}', B);
+  expect(files.changed("settings")).toBe(true);
+});
+
+test("the editor's buffer is made once and the focus asked for before it has a view goes to its first", async () => {
+  const { files } = await followed();
+  const make = vi.fn(() => ({ model: {} as never, view: null }));
+  const first = files.buffer("settings", make);
+  expect(files.buffer("settings", make)).toBe(first);
+  expect(make).toHaveBeenCalledOnce();
+
+  files.focus("settings");
+  expect(files.takeFocus("settings")).toBe(true);
+  expect(files.takeFocus("settings")).toBe(false);
+
+  first.focus = vi.fn();
+  files.focus("settings");
+  expect(first.focus).toHaveBeenCalledOnce();
+  expect(files.takeFocus("settings")).toBe(false);
+});
+
+test("a watch that fails is reported to the caller, and the next follow asks again", async () => {
+  const fake = createFake();
+  fake.reply("user_file_watch", () => {
+    throw new IpcError("internal.request", "no watch");
+  });
+  const { files } = setup(fake);
+  await expect(files.follow("settings")).rejects.toMatchObject({
+    code: "internal.request",
+  });
+  fake.reply("user_file_watch", null);
+  await act(() => files.follow("settings"));
+  expect(fake.requests("user_file_watch")).toEqual(["settings", "settings"]);
+});
+
+test("the settings' schema is the core's, asked once and asked again after a failure, and the keybindings' is the rules' shape", async () => {
+  const fake = createFake();
+  const { files } = setup(fake);
+  fake.reply("settings_schema", () => {
+    throw new IpcError("internal.request", "no schema");
+  });
+  await expect(files.schema("settings")).rejects.toMatchObject({
+    code: "internal.request",
+  });
+  fake.reply("settings_schema", '{"type":"object"}');
+  expect(await files.schema("settings")).toEqual({ type: "object" });
+  expect(await files.schema("settings")).toEqual({ type: "object" });
+  expect(fake.requests("settings_schema")).toEqual([null, null]);
+  expect(await files.schema("keybindings")).toBe(KEYBINDINGS_SCHEMA);
+});
+
+test("a workbench has the two files", async () => {
+  const workbench = await testWorkbench();
+  expect(workbench.userFiles.loaded("keybindings")).toBe(false);
+});

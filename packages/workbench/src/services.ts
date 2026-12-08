@@ -10,6 +10,7 @@ import { Commands } from "./commands/registry";
 import { WORKBENCH_KEYS } from "./contextkey/keys";
 import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
+import { pageAddress } from "./editors/address";
 import { RecentEditors } from "./editors/recent";
 import { Editors } from "./editors/registry";
 import { ShellEnvironmentStatus } from "./environment";
@@ -28,6 +29,7 @@ import { ProblemReport } from "./report/service";
 import { spaceMark } from "./parts/spaceMark";
 import { QuickAccess } from "./quickaccess/registry";
 import { UserSettings } from "./settings/service";
+import { UserFiles } from "./userfiles/service";
 import { Catalog } from "./spaces/catalog";
 import { ContextColors } from "./spaces/colors";
 import { SpaceStatus } from "./spaces/status";
@@ -58,6 +60,7 @@ export class Workbench {
   readonly keybindings: Keybindings;
   readonly userKeybindings: UserKeybindings;
   readonly settings: UserSettings;
+  readonly userFiles: UserFiles;
   readonly catalog: Catalog;
   readonly colors: ContextColors;
   readonly spaces: Spaces;
@@ -127,6 +130,7 @@ export class Workbench {
       platform,
     );
     this.settings = new UserSettings(backend);
+    this.userFiles = new UserFiles(backend, this.editors, pageAddress);
     this.catalog = new Catalog(
       backend,
       (failure) => {
