@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import {
   isRefused,
   type History,
@@ -8,7 +8,7 @@ import {
   type RelatedObject,
 } from "@twigo/protocol";
 import { cn, EmptyState, LinkButton, Skeleton } from "@twigo/ui";
-import { ErrorMessage, type EditorRoots } from "@twigo/workbench";
+import { ErrorMessage } from "@twigo/workbench";
 import { ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
@@ -31,7 +31,7 @@ export function ObjectContent({
   states,
   kind,
   pages,
-  roots,
+  scroller,
   uri,
   object,
   snapshot,
@@ -53,8 +53,8 @@ export function ObjectContent({
   /** The object's resource, `apps/deployments`. */
   kind: string;
   pages: PageStates;
-  /** Where the page takes the focus of the editor it is in, the list editor's for the details. */
-  roots: EditorRoots;
+  /** The page's own scroller, which takes the focus where the page does. */
+  scroller: RefObject<HTMLDivElement | null>;
   uri: string;
   /** The object shown, as `namespace/name`. */
   object: string;
@@ -77,12 +77,7 @@ export function ObjectContent({
   /** The full page, whose sections open but the Metadata. */
   fullPage?: boolean;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
   const overview = tab === "overview" && snapshot.overview !== undefined;
-  useEffect(() => {
-    const element = scroller.current;
-    return element ? roots.attach(uri, element) : undefined;
-  }, [roots, uri]);
   // Another object of the kind opens where the last was left, which one of
   // its changes, drawn again, must not undo.
   useLayoutEffect(() => {
@@ -91,7 +86,7 @@ export function ObjectContent({
     return keepPlace(element, pages.place(uri), (place) => {
       pages.setPlace(uri, place);
     });
-  }, [pages, uri, overview]);
+  }, [scroller, pages, uri, overview]);
   return (
     <div
       ref={scroller}

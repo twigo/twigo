@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import type { ObjectRef } from "@twigo/protocol";
 import { ActionRow, EmptyState, FullActionRow, IconButton } from "@twigo/ui";
@@ -123,6 +123,13 @@ function ObjectPage({
   const editing =
     edits.copies.get(uri) !== undefined || edits.copies.held(uri) !== undefined;
   const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target = scroller.current;
+    // The YAML view is the target on its own tab.
+    if (tab === "yaml" || !target) return;
+    return editors.focus.register(uri, target);
+  }, [editors, uri, tab]);
   const wide = useHeld(useClientWidth(element), FULL_PAGE);
   const asked =
     tab === "overview" && visible && input !== undefined && hasUsage(input.gvr);
@@ -251,7 +258,8 @@ function ObjectPage({
       ref={setElement}
       role="region"
       aria-label={`${known?.kind ?? input.gvr.resource} ${input.name}`}
-      className="flex h-full min-h-0 flex-col bg-editor"
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
     >
       <ObjectHeader
         object={uri}
@@ -308,7 +316,7 @@ function ObjectPage({
             tabs.set(uri, next);
           }}
           pages={pages}
-          roots={workbench.editors.roots}
+          onLeave={() => scroller.current?.focus()}
           uri={uri}
           kind={known?.kind ?? "object"}
         />
@@ -321,7 +329,7 @@ function ObjectPage({
               states={states}
               kind={resource}
               pages={pages}
-              roots={workbench.editors.roots}
+              scroller={scroller}
               uri={uri}
               object={`${input.namespace ?? ""}/${input.name}`}
               snapshot={snapshot}

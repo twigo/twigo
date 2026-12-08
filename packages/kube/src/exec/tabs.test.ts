@@ -142,6 +142,23 @@ test("the session opens once the terminal is mounted and fitted, with its size",
   expect(tab.term.cols).toBe(78);
 });
 
+test("a terminal says when it is on the page, so its view can offer it the focus then and not before", async () => {
+  const { tabs, container } = setup();
+  const changed = vi.fn();
+  tabs.changes.subscribe(changed);
+  tabs.start(URI, INPUT, shell(7));
+  const tab = tabs.get(URI);
+  if (!tab) throw new Error("no tab");
+  sized(tab);
+  tab.attach(container());
+  expect(tab.opened).toBe(false);
+  changed.mockClear();
+  tab.setShown(true);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(tab.opened).toBe(true);
+  expect(changed).toHaveBeenCalled();
+});
+
 test("Start on a tab that nothing started waits for the terminal's size too", async () => {
   const { tabs, opens, container } = setup();
   const tab = tabs.tab(URI, INPUT);
@@ -564,18 +581,6 @@ test("an ending turns focus reporting off, so a terminal focused in the task of 
   tab.focus();
   await vi.advanceTimersByTimeAsync(50);
   expect(sent("shell_input")).toEqual([{ id: 7, data: [27, 91, 79] }]);
-});
-
-test("a focus asked for while the terminal is off the page waits for the view that puts it back", async () => {
-  const { mounted, container } = setup();
-  const tab = await mounted();
-  tab.host.remove();
-  tab.focus();
-  expect(document.activeElement).not.toBe(tab.term.textarea);
-  tab.attach(container());
-  tab.layout();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(document.activeElement).toBe(tab.term.textarea);
 });
 
 test("a focus asked for while the terminal is on the page takes it at once", async () => {

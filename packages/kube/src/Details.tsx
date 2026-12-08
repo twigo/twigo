@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -105,6 +106,7 @@ function Panel({
   useChanges(keys.changes);
   const resources = useResources(discovery, space);
   const [element, setElement] = useState<HTMLElement | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const { gvr, kind, namespaced, row } = selected;
   const { namespace, name } = objectOf(selected);
   const { group, version, resource } = gvr;
@@ -252,7 +254,7 @@ function Panel({
           states.setDetailsTab(uri, next);
         }}
         pages={services.pages}
-        roots={workbench.editors.roots}
+        onLeave={() => scroller.current?.focus()}
         uri={uri}
         kind={kind}
       />
@@ -265,7 +267,7 @@ function Panel({
             states={services.overviews}
             kind={`${group}/${resource}`}
             pages={services.pages}
-            roots={workbench.editors.roots}
+            scroller={scroller}
             uri={uri}
             object={`${namespace ?? ""}/${name}`}
             snapshot={snapshot}
@@ -343,9 +345,10 @@ export function DetailsFrame({
     <aside
       ref={setElement}
       aria-label={label}
+      tabIndex={-1}
       style={{ width, ...(docked && { minWidth: MIN_WIDTH }) }}
       className={cn(
-        "flex h-full max-w-[85%] flex-col border-l border-border bg-editor",
+        "flex h-full max-w-[85%] flex-col border-l border-border bg-editor outline-none",
         docked
           ? "relative"
           : "absolute inset-y-0 right-0 z-10 animate-in shadow-lg animation-duration-150 slide-in-from-right-8",

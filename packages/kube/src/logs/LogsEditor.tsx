@@ -56,7 +56,18 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const width = useWidth(element);
 
-  const register = useListRegistration({ "logs.lines": true });
+  const registerList = useListRegistration({ "logs.lines": true });
+  const register = useCallback(
+    (lines: HTMLElement, controller: Parameters<typeof registerList>[1]) => {
+      const forget = editors.focus.register(uri, lines);
+      const unregister = registerList(lines, controller);
+      return () => {
+        unregister();
+        forget();
+      };
+    },
+    [registerList, editors, uri],
+  );
 
   // `/` focuses the filter, as in a list.
   useEffect(() => {
@@ -73,10 +84,6 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
       scope.dispose();
     };
   }, [element, keys, lists, tabs, uri]);
-  useEffect(
-    () => (element ? editors.roots.attach(uri, element) : undefined),
-    [element, editors, uri],
-  );
 
   const onWindow = useCallback(
     (window: LineWindow) => {

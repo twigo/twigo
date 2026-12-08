@@ -80,9 +80,6 @@ export function registerTerminals(
     actions: ({ uri }) => (
       <TerminalActions uri={uri} tabs={tabs} offers={offers} />
     ),
-    focus: (uri) => {
-      tabs.get(uri)?.focus();
-    },
     keep: (uri) => {
       const input = parseTerminalUri(uri);
       return () => {

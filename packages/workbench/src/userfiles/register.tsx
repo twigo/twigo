@@ -54,16 +54,8 @@ const FILES: Readonly<
 
 /** The two settings files as editors (ARCHITECTURE 4.8): where they open, what a tab does with them, and the commands that open and save them. */
 export function registerUserFiles(workbench: Workbench): void {
-  const {
-    commands,
-    menus,
-    keys,
-    keybindings,
-    editors,
-    spaces,
-    userFiles,
-    buffers,
-  } = workbench;
+  const { commands, menus, keys, keybindings, editors, spaces, userFiles } =
+    workbench;
   keys.registry.register(USER_FILE_KEYS);
 
   const reveal = async (file: UserFile) => {
@@ -76,9 +68,6 @@ export function registerUserFiles(workbench: Workbench): void {
       title: () => title,
       icon: ({ className }) => <Icon className={className} />,
       component: () => <UserFileEditor file={file} />,
-      focus: () => {
-        buffers.focus(pageAddress(file));
-      },
     });
     commands.register({
       id: open,
@@ -183,7 +172,7 @@ export function registerUserFiles(workbench: Workbench): void {
         try {
           await run(file);
         } finally {
-          buffers.focus(pageAddress(file));
+          editors.focus.request(pageAddress(file));
         }
       },
     });

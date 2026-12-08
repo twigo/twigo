@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { Field } from "../../test/field";
 import { click, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
@@ -348,10 +349,7 @@ function withFields(workbench: Workbench) {
   workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Field uri={uri} />,
   });
 }
 
@@ -567,13 +565,11 @@ test("a click on the empty part of a group's tab strip gives the focus to that g
 test("opening, moving or a space shown gives the active group the focus that fell to the page, and an editor that can hold it its own", async () => {
   const { workbench, editors } = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/field/a");
@@ -629,13 +625,11 @@ test("opening, moving or a space shown gives the active group the focus that fel
 test("a focus that fell to a group, as after a diff tab took it, goes to the editor that becomes active", async () => {
   const { workbench, editors } = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/field/a");
@@ -676,13 +670,11 @@ test("a field outside the editors keeps its focus when an editor opens, whether 
 async function apart() {
   const mount = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   mount.workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     mount.editors.open("twigo://prod-eu/field/a");

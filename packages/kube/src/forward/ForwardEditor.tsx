@@ -103,7 +103,7 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
     };
   }, [root, keys, scoped]);
   useEffect(
-    () => (root ? editors.roots.attach(uri, root) : undefined),
+    () => (root ? editors.focus.register(uri, root) : undefined),
     [root, editors, uri],
   );
   const shown = stateOf(forward);

@@ -199,7 +199,7 @@ export function registerEdits(
     if (!inView(uri)) return;
     if (parseDraftUri(uri) && copies.get(uri) === undefined) return;
     editors.open(uri, { preserveFocus: late });
-    if (!late) workbench.buffers.focus(uri);
+    if (!late) editors.focus.request(uri);
   };
 
   /**

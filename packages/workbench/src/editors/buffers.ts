@@ -7,7 +7,6 @@ import type { editor } from "monaco-editor/editor";
 export interface EditorBuffer {
   readonly model: editor.ITextModel;
   view: editor.ICodeEditorViewState | null;
-  focus?: () => void;
 }
 
 /**
@@ -19,7 +18,6 @@ export interface EditorBuffer {
  */
 export class EditorBuffers {
   readonly #buffers = new Map<string, EditorBuffer>();
-  readonly #focusing = new Set<string>();
 
   /** The editor's buffer, `make`d the first time it is shown. */
   buffer(uri: string, make: () => EditorBuffer): EditorBuffer {
@@ -36,25 +34,9 @@ export class EditorBuffers {
     return this.#buffers.get(uri)?.model;
   }
 
-  /**
-   * Gives the editor the keyboard focus, as a bar or a diff that had it goes:
-   * now if the editor has a view, else when it has.
-   */
-  focus(uri: string): void {
-    const focus = this.#buffers.get(uri)?.focus;
-    if (focus) focus();
-    else this.#focusing.add(uri);
-  }
-
-  /** Whether the editor was asked for focus while it had no view, which its new view takes. */
-  takeFocus(uri: string): boolean {
-    return this.#focusing.delete(uri);
-  }
-
   /** The editor closed: its buffer goes. */
   closed(uri: string): void {
     this.#buffers.get(uri)?.model.dispose();
     this.#buffers.delete(uri);
-    this.#focusing.delete(uri);
   }
 }

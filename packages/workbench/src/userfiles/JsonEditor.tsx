@@ -49,6 +49,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
       quickSuggestions: { strings: true, comments: false, other: true },
     },
     buffers,
+    focus: workbench.editors.focus,
     onChange: (changed) => {
       userFiles.edit(file, changed);
     },

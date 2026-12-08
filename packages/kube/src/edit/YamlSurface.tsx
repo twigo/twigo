@@ -148,6 +148,7 @@ export function YamlSurface({
             onChange={onChange}
             statusLocked={statusLocked}
             buffers={workbench.buffers}
+            focus={workbench.editors.focus}
             {...(schema && { schema })}
             {...(error && { error })}
           />

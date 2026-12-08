@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { EditorBuffer, EditorBuffers } from "../editors/buffers";
+import type { EditorFocus } from "../editors/focus";
 import { editor, textOptions } from ".";
 
 export interface TextViewOptions {
@@ -13,11 +14,16 @@ export interface TextViewOptions {
   /** What this editor takes beside what every text editor does. */
   readonly options?: editor.IStandaloneEditorConstructionOptions;
   /**
-   * Keeps the model, cursor, scroll and undo while the editor is not shown,
-   * and a focus asked for before it has a view. Without it they go with the
-   * view, as in a read-only viewer.
+   * Keeps the model, cursor, scroll and undo while the editor is not shown.
+   * Without it they go with the view, as in a read-only viewer.
    */
-  readonly buffers?: Pick<EditorBuffers, "buffer" | "takeFocus" | "focus">;
+  readonly buffers?: Pick<EditorBuffers, "buffer">;
+  /**
+   * Where the view takes the editor's focus, and gives it to the next view
+   * when it goes holding it. Without it the view is no editor's target, as a
+   * read-only viewer's.
+   */
+  readonly focus?: Pick<EditorFocus, "register" | "request">;
   /** The person changed the text; a text set from `text` is no change. */
   readonly onChange?: (text: string) => void;
   /** Wires what the editor adds to each view it gets, and returns what undoes it as the view goes. */
@@ -49,6 +55,7 @@ export function useTextView({
   readOnly = false,
   options,
   buffers,
+  focus,
   onChange,
   onView,
 }: TextViewOptions): TextView {
@@ -90,15 +97,16 @@ export function useTextView({
     if (buffer.view) instance.restoreViewState(buffer.view);
     model.current = created;
     view.current = instance;
-    buffer.focus = () => {
-      instance.focus();
-      // In WebKit a panel that moved leaves Monaco sure it has the focus, and
-      // `focus` then only corrects that belief.
-      if (!element.contains(element.ownerDocument.activeElement)) {
+    const unfocus = focus?.register(uri, {
+      focus: () => {
         instance.focus();
-      }
-    };
-    if (buffers?.takeFocus(uri)) instance.focus();
+        // In WebKit a panel that moved leaves Monaco sure it has the focus,
+        // and `focus` then only corrects that belief.
+        if (!element.contains(element.ownerDocument.activeElement)) {
+          instance.focus();
+        }
+      },
+    });
     const content = created.onDidChangeContent(() => {
       if (!setting.current) latest.current.onChange?.(created.getValue());
     });
@@ -106,17 +114,17 @@ export function useTextView({
     return () => {
       const held = element.contains(element.ownerDocument.activeElement);
       buffer.view = instance.saveViewState();
-      buffer.focus = undefined;
+      unfocus?.();
       added?.();
       content.dispose();
       instance.dispose();
       if (!buffers) created.dispose();
       // A view replaced while it holds the focus hands it to the next.
-      if (held) buffers?.focus(uri);
+      if (held) focus?.request(uri);
       model.current = undefined;
       view.current = undefined;
     };
-  }, [uri, readOnly, buffers]);
+  }, [uri, readOnly, buffers, focus]);
 
   useEffect(() => {
     const current = model.current;

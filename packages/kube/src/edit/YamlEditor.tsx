@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import { useEditorShown, type EditorBuffers } from "@twigo/workbench";
+import {
+  useEditorShown,
+  type EditorBuffers,
+  type EditorFocus,
+} from "@twigo/workbench";
 import { useTextView } from "@twigo/workbench/monaco/view";
 import type {
   IKeyboardEvent,
@@ -40,6 +44,12 @@ export interface YamlEditorProps {
    * Without it they go with the view, as in a read-only viewer.
    */
   readonly buffers?: EditorBuffers;
+  /**
+   * Makes the view the editor's focus target and hands the focus it holds to
+   * the next view. Without it the view is no editor's target, as in a
+   * read-only viewer.
+   */
+  readonly focus?: EditorFocus;
 }
 
 const STATUS_IS_THE_SERVERS = {
@@ -156,6 +166,7 @@ function ShownYamlEditor({
   schema,
   error,
   buffers,
+  focus,
 }: YamlEditorProps) {
   const [path, setPath] = useState<readonly string[]>([]);
   const { host, model, view } = useTextView({
@@ -171,6 +182,7 @@ function ShownYamlEditor({
     // A YAML key being typed tokenizes as a plain scalar, which is a string.
     options: { quickSuggestions: { strings: true } },
     ...(buffers && { buffers }),
+    ...(focus && { focus }),
     ...(onChange && { onChange }),
     onView: (instance, created) => {
       let outlined: { version: number; entries: readonly Entry[] } | undefined;

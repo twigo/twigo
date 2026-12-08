@@ -63,7 +63,11 @@ export function UserFileEditor({ file }: { file: UserFile }) {
   }
   const toolbar = actions("userFile/toolbar");
   return (
-    <div ref={setRoot} className="flex h-full min-h-0 flex-col">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col outline-none"
+    >
       <div className="flex min-h-8 flex-none items-center gap-2 border-b border-border-subtle pr-2 pl-3 text-xs">
         <span className="min-w-0 flex-1 truncate text-support">
           {NOTES[file]}

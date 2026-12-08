@@ -476,7 +476,7 @@ test("a file that cannot be followed is reported, and the editor stays a skeleto
 test("a focus asked for before the editor is on screen goes to it once it is, and one asked for later goes to it at once", async () => {
   const backend = scripted("settings", "{}");
   const workbench = await testWorkbench(backend);
-  workbench.buffers.focus("twigo:///settings");
+  workbench.editors.focus.request("twigo:///settings");
   const Wrapper = inWorkbench(workbench);
   render(
     <Wrapper>
@@ -489,7 +489,7 @@ test("a focus asked for before the editor is on screen goes to it once it is, an
   (document.activeElement as HTMLElement).blur();
   expect(document.activeElement?.tagName).toBe("BODY");
   act(() => {
-    workbench.buffers.focus("twigo:///settings");
+    workbench.editors.focus.request("twigo:///settings");
   });
   expect(document.activeElement?.tagName).toBe("TEXTAREA");
 });
@@ -497,7 +497,7 @@ test("a focus asked for before the editor is on screen goes to it once it is, an
 test("a view that is made again while it holds the focus hands the focus to the next, as a strict effect does", async () => {
   const backend = scripted("settings", "{}");
   const workbench = await testWorkbench(backend);
-  workbench.buffers.focus("twigo:///settings");
+  workbench.editors.focus.request("twigo:///settings");
   const Wrapper = inWorkbench(workbench);
   render(
     <StrictMode>

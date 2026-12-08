@@ -52,9 +52,6 @@ export function registerAgents(workbench: Workbench): void {
     title: () => "Agents",
     icon: ({ className }) => <Bot className={className} />,
     component: ({ uri }) => <AgentsPage uri={uri} />,
-    focus: (uri) => {
-      editors.roots.focusOnceDrawn(uri);
-    },
   });
   commands.register({
     id: OPEN_AGENTS,

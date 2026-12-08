@@ -28,6 +28,7 @@ import {
 import { mountKube, openList as openOn } from "../../test/fake";
 import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
+import { click } from "@twigo/workbench/testing";
 import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { parseListUri } from "../uri";
@@ -799,6 +800,20 @@ const markBar = () =>
     .find((bar) => bar.textContent.includes("marked")) ?? null;
 const isMarked = (row: HTMLElement | undefined) =>
   row?.querySelector("[role=checkbox]")?.getAttribute("aria-checked");
+
+test("a press on the bar of marked rows keeps the list's keys, since nothing there takes the focus but the list's own element", async () => {
+  const workbench = await openList();
+  fireEvent.click(
+    within(rows()[0] ?? document.body).getByRole("checkbox", {
+      name: "Mark row",
+    }),
+  );
+  await settle(1);
+  click(within(markBar() ?? document.body).getByText(/marked/));
+  expect(workbench.keys.lookup(document.activeElement)("listMarked")).toBe(
+    true,
+  );
+});
 
 test("a row's box marks it, x marks the cursor's row, shift+down marks while moving, and Copy Names copies their names sorted", async () => {
   const writeText = clipboard();

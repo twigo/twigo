@@ -34,30 +34,6 @@ test("an editor's buffer is made once and kept for as long as the editor lives",
   expect(second.dispose).not.toHaveBeenCalled();
 });
 
-test("a focus asked of an editor without a view waits for its view, and closing the editor forgets it", () => {
-  const buffers = new EditorBuffers();
-  const { buffer } = fakeBuffer();
-  buffers.buffer(EDITOR, () => buffer);
-  const focus = vi.fn();
-  buffer.focus = focus;
-  buffers.focus(EDITOR);
-  expect(focus).toHaveBeenCalledTimes(1);
-  expect(buffers.takeFocus(EDITOR)).toBe(false);
-
-  buffer.focus = undefined;
-  buffers.focus(EDITOR);
-  expect(focus).toHaveBeenCalledTimes(1);
-  expect(buffers.takeFocus(EDITOR)).toBe(true);
-  expect(buffers.takeFocus(EDITOR)).toBe(false);
-
-  buffers.focus(EDITOR);
-  buffers.closed(EDITOR);
-  expect(buffers.takeFocus(EDITOR)).toBe(false);
-
-  buffers.focus("twigo:///settings");
-  expect(buffers.takeFocus("twigo:///settings")).toBe(true);
-});
-
 test("the workbench's buffer of an editor goes as the editor closes", async () => {
   const onClose = vi.spyOn(Editors.prototype, "onClose");
   const workbench = await testWorkbench();

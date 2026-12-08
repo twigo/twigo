@@ -232,7 +232,11 @@ function Loaded({
   ]);
 
   return (
-    <div ref={setWrapper} className="relative flex h-full overflow-hidden">
+    <div
+      ref={setWrapper}
+      tabIndex={-1}
+      className="relative flex h-full overflow-hidden outline-none"
+    >
       <div
         ref={setColumn}
         style={beside ? { minWidth: stripMin } : undefined}

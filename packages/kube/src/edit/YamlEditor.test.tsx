@@ -235,26 +235,41 @@ test("an edit in the editor reaches onChange with the text, and a text set from 
 });
 
 test("a focus asked of the editor goes to its view now, or to the one it gets, and a view replaced while it holds the focus hands it on", async () => {
-  const buffers = await editorBuffers();
-  buffers.focus(URI);
-  const first = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
-  expect(fake.views[0]?.focused).toBe(true);
-  first.rerender(
-    <YamlEditor uri={URI} text="a: 1" buffers={buffers} readOnly />,
+  const workbench = await testWorkbench();
+  const { buffers } = workbench;
+  const { focus } = workbench.editors;
+  const yaml = (readOnly = false) => (
+    <YamlEditor
+      uri={URI}
+      text="a: 1"
+      buffers={buffers}
+      focus={focus}
+      readOnly={readOnly}
+    />
   );
+  focus.request(URI);
+  const first = render(yaml());
+  expect(fake.views[0]?.focused).toBe(true);
+  first.rerender(yaml(true));
   expect(fake.views[0]?.disposed).toBe(true);
   expect(fake.views[1]?.focused).toBe(true);
 
   first.unmount();
-  const third = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
+  const third = render(yaml());
   expect(fake.views[2]?.focused).toBe(false);
-  buffers.focus(URI);
+  focus.request(URI);
   expect(fake.views[2]?.focused).toBe(true);
-  expect(buffers.takeFocus(URI)).toBe(false);
 
   third.unmount();
-  render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
+  render(yaml());
   expect(fake.views[3]?.focused).toBe(false);
+});
+
+test("a viewer with no focus registry is no editor's target", async () => {
+  const workbench = await testWorkbench();
+  render(<YamlEditor uri={URI} text="a: 1" buffers={workbench.buffers} />);
+  workbench.editors.focus.request(URI);
+  expect(fake.views[0]?.focused).toBe(false);
 });
 
 test("an editor that is not on screen has no view, so a key typed into the one that is cannot reach its text", async () => {

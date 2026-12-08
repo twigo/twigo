@@ -3,7 +3,7 @@ import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
 import { KIND, parseAddress, SHARE } from "./address";
-import { EditorRoots } from "./roots";
+import { EditorFocus } from "./focus";
 
 export interface EditorProps {
   readonly uri: string;
@@ -42,8 +42,6 @@ export interface EditorProvider {
   /** The tab's icon, which may depend on the URI (the kind of a list). */
   readonly icon?: ComponentType<{ uri: string; className?: string }>;
   readonly component: ComponentType<EditorProps>;
-  /** Gives the editor the keyboard focus, inside its own root: the one `Editors.roots` holds for it, or what it holds itself, such as a text editor's view. */
-  readonly focus?: (uri: string) => void;
   /** What the editor shows at the right of its group's tab strip while it is the group's active one. */
   readonly actions?: ComponentType<EditorProps>;
   /**
@@ -111,8 +109,8 @@ interface Closed {
  */
 export class Editors {
   readonly changes = new Changes();
-  /** Where each drawn editor takes the focus, for its provider's `focus`. */
-  readonly roots = new EditorRoots();
+  /** What takes each drawn editor's keyboard focus. */
+  readonly focus = new EditorFocus();
   readonly #providers = new Set<EditorProvider>();
   readonly #symbols = new Map<string, readonly EditorSymbol[]>();
   readonly #closed = new Set<(uri: string) => void>();
@@ -685,7 +683,7 @@ export class Editors {
   #focus(area: Area, uri: string | undefined): void {
     if (this.#keysHeld) return;
     this.#apis.get(area)?.focus();
-    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
+    if (uri !== undefined) this.focus.request(uri);
   }
 
   /** A tab that is not active in the area's active group, or the area's active editor where it has none. */
@@ -765,7 +763,7 @@ export class Editors {
 
   #notifyClosed(uri: string): void {
     this.#titles.delete(uri);
-    this.roots.closed(uri);
+    this.focus.closed(uri);
     for (const closed of this.#closed) closed(uri);
   }
 

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   act,
   cleanup,
@@ -10,6 +11,7 @@ import { toIpcError, type ApprovalAsk, type Opening } from "@twigo/protocol";
 import { createFake, space } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
+import { useWorkbench } from "../react";
 import { nameOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { OPENED_LASTS_MS } from "./opens";
@@ -20,6 +22,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function Note({ uri, focused }: { uri: string; focused: string[] }) {
+  const { editors } = useWorkbench();
+  const note = useRef<HTMLButtonElement>(null);
+  useEffect(
+    () =>
+      editors.focus.register(uri, {
+        focus: () => {
+          focused.push(uri);
+          note.current?.focus();
+        },
+      }),
+    [editors, uri, focused],
+  );
+  return (
+    <button ref={note} type="button" data-note={uri}>
+      body of {uri}
+    </button>
+  );
+}
+
 async function mounted() {
   const fake = threeSpaces(createFake());
   const workbench = await testWorkbench(fake);
@@ -27,15 +49,7 @@ async function mounted() {
   workbench.editors.register({
     kind: "note",
     title: nameOf,
-    component: ({ uri }) => (
-      <button type="button" data-note={uri}>
-        body of {uri}
-      </button>
-    ),
-    focus: (uri) => {
-      focused.push(uri);
-      document.querySelector<HTMLElement>(`[data-note="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Note uri={uri} focused={focused} />,
   });
   workbench.editors.register({
     kind: "session",

@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { ObjectSnapshot } from "@twigo/protocol";
 import { cn, SearchField, TabBar, useWidth } from "@twigo/ui";
-import { useChanges, type EditorRoots } from "@twigo/workbench";
+import { useChanges } from "@twigo/workbench";
 import { FILTER_STAGES, fitFilter } from "./filterStage";
 import { compile, describeMatches, matchesIn } from "./pageFilter";
 import type { PageStates } from "./pageStates";
@@ -59,7 +59,7 @@ export function ObjectViews<V extends string>({
   snapshot,
   onChange,
   pages,
-  roots,
+  onLeave,
   uri,
   kind,
 }: {
@@ -69,7 +69,8 @@ export function ObjectViews<V extends string>({
   snapshot: Pick<ObjectSnapshot, "overview" | "events" | "usage">;
   onChange: (tab: V) => void;
   pages: PageStates;
-  roots: EditorRoots;
+  /** Escape in the empty filter gives the page the focus back, where its keys hold. */
+  onLeave: () => void;
   uri: string;
   kind: string;
 }) {
@@ -163,7 +164,7 @@ export function ObjectViews<V extends string>({
             if (event.key !== "Escape" || text !== "") return;
             event.preventDefault();
             event.stopPropagation();
-            roots.focus(uri);
+            onLeave();
             pages.closeFilter(uri);
           }}
           onBlur={(event) => {

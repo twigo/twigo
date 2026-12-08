@@ -35,7 +35,7 @@ export function AgentsPage({ uri }: EditorProps) {
   const { clients, unreadable } = agents;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useEffect(
-    () => (root ? editors.roots.attach(uri, root) : undefined),
+    () => (root ? editors.focus.register(uri, root) : undefined),
     [root, editors, uri],
   );
   const [cards, setCards] = useState<HTMLElement | null>(null);

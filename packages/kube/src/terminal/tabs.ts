@@ -33,8 +33,6 @@ export class TerminalTab extends ShellTerminal {
     this.#created = session;
   }
 
-  #restoredView: HTMLElement | null = null;
-
   /** How it reaches clusters; none for a tab restored from the saved layout. */
   get kind(): TerminalKind | undefined {
     return this.#created?.kind;
@@ -47,16 +45,6 @@ export class TerminalTab extends ShellTerminal {
   /** What the core said of the terminal it created; none for a tab restored from the saved layout. */
   get facts(): TerminalKindFacts | undefined {
     return this.#created;
-  }
-
-  /** The view of a tab nothing started, which takes the focus in place of a terminal, so that `terminalFocus` holds. */
-  setRestoredView(view: HTMLElement | null): void {
-    this.#restoredView = view;
-  }
-
-  override focus(): void {
-    if (this.getStatus().state === "restored") this.#restoredView?.focus();
-    else super.focus();
   }
 
   override start(session: TerminalStart): void {

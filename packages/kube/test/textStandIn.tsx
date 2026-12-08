@@ -1,35 +1,32 @@
 import { useEffect, useRef } from "react";
 
 interface Buffers {
-  buffer(
-    uri: string,
-    make: () => { model: unknown; view: unknown; focus?: () => void },
-  ): { focus?: () => void };
-  takeFocus(uri: string): boolean;
+  buffer(uri: string, make: () => { model: unknown; view: unknown }): unknown;
+}
+
+interface Focus {
+  register(uri: string, target: { focus(): void }): () => void;
 }
 
 export interface StandInProps {
   readonly uri: string;
   readonly buffers?: Buffers;
+  readonly focus?: Focus;
   readonly label: string;
 }
 
-export function TextStandIn({ uri, buffers, label }: StandInProps) {
+export function TextStandIn({ uri, buffers, focus, label }: StandInProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    const buffer = buffers?.buffer(uri, () => ({
+    buffers?.buffer(uri, () => ({
       model: { dispose: () => undefined },
       view: null,
     }));
-    if (buffer) {
-      buffer.focus = () => {
+    return focus?.register(uri, {
+      focus: () => {
         field.current?.focus();
-      };
-    }
-    if (buffers?.takeFocus(uri)) field.current?.focus();
-    return () => {
-      if (buffer) buffer.focus = undefined;
-    };
-  }, [uri, buffers]);
+      },
+    });
+  }, [uri, buffers, focus]);
   return <textarea ref={field} aria-label={label} />;
 }

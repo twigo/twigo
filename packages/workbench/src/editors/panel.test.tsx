@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
 import { stored, testWorkbench, threeSpaces } from "../fake";
+import { Field } from "../../test/field";
 import { click, nameOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 
@@ -137,10 +138,7 @@ function withFields(
   workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Field uri={uri} />,
   });
   workbench.editors.register({
     kind: "input",
@@ -364,18 +362,18 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
     const inert = root(area)?.closest("[inert]") ?? null;
     inertAtFocus.push(`${area}:${String(inert !== null)}`);
   };
+  const focusInEditors = focusing("editor");
+  const focusInPanel = focusing("panel");
   workbench.editors.register({
     kind: "focusing",
     title: nameOf,
-    component: ({ uri }) => <p>focusing {uri}</p>,
-    focus: focusing("editor"),
+    component: ({ uri }) => <Field uri={uri} focus={focusInEditors} />,
   });
   workbench.editors.register({
     kind: "shell",
     area: "panel",
     title: nameOf,
-    component: ({ uri }) => <p>shell {uri}</p>,
-    focus: focusing("panel"),
+    component: ({ uri }) => <Field uri={uri} focus={focusInPanel} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/session/x");
@@ -715,10 +713,7 @@ function withTerminal(
     kind: "terminal",
     area: "panel",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Field uri={uri} />,
   });
 }
 
@@ -814,8 +809,7 @@ test("a hidden panel is not asked for the focus", async () => {
     kind: "terminal",
     area: "panel",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus,
+    component: ({ uri }) => <Field uri={uri} focus={focus} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/terminal/x");

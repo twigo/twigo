@@ -116,15 +116,8 @@ function Grid({
     quickAccess,
     settings,
   } = workbench;
-  const {
-    presets,
-    states,
-    selection,
-    statuses,
-    grids,
-    measures,
-    capabilities,
-  } = services;
+  const { presets, states, selection, statuses, measures, capabilities } =
+    services;
   useChanges(spaces.changes);
   useChanges(settings.changes);
   useChanges(states.changes);
@@ -419,14 +412,14 @@ function Grid({
     (element: HTMLElement, controller: Parameters<typeof register>[1]) => {
       setGrid(element);
       const unregister = register(element, controller);
-      const forget = grids.add(uri, element);
+      const forget = editors.focus.register(uri, element);
       return () => {
         forget();
         unregister();
         setGrid(null);
       };
     },
-    [register, grids, uri, setGrid],
+    [register, editors, uri, setGrid],
   );
   const problem = isRefused(snapshot.status);
   // The problem takes the grid's place, and with it the focus it held, which

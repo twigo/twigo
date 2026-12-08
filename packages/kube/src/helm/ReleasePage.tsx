@@ -161,6 +161,8 @@ function pageOverview(
 interface ReleasePageProps {
   /** What the page's state is kept by: the editor's URI, or the list's for its inspector. */
   readonly uri: string;
+  /** The page is the editor itself, so its root takes the editor's focus; the list's inspector is not. */
+  readonly editor?: boolean;
   readonly release: ReleaseInput;
   readonly services: ListServices;
   /** Beside the header's name: Copy Name, and for the inspector Open and Close; `run` executes a command on this release. */
@@ -180,6 +182,7 @@ interface ReleasePageProps {
  */
 export function ReleasePage({
   uri,
+  editor = false,
   release,
   services,
   controls,
@@ -324,8 +327,11 @@ export function ReleasePage({
     filtered,
   ]);
   useEffect(
-    () => (element ? workbench.editors.roots.attach(uri, element) : undefined),
-    [element, workbench, uri],
+    () =>
+      editor && element
+        ? workbench.editors.focus.register(uri, element)
+        : undefined,
+    [editor, element, workbench, uri],
   );
   useEffect(() => {
     latest.current = { text, under, show, hide, epoch };
@@ -477,7 +483,7 @@ export function ReleasePage({
             states.setTab(uri, next);
           }}
           pages={services.pages}
-          roots={workbench.editors.roots}
+          onLeave={() => element?.focus()}
           uri={uri}
           kind={KIND}
         />

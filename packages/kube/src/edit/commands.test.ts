@@ -808,7 +808,7 @@ test("a diff tab acts on the edit it shows, ⌘S stays off it, and the palette's
 test("a bar's action gives the focus back to the editor, while an answer and a plan that end come on their own and take it from the page only", async () => {
   const { fake, workbench, open, uri, run } = await setupEdit(editing());
   fake.reply("apply_preview", ANSWERS.stale);
-  const focus = vi.spyOn(workbench.buffers, "focus");
+  const focus = vi.spyOn(workbench.editors.focus, "request");
   await run("k8s.edit.apply");
   expect(open).toHaveBeenLastCalledWith(uri, { preserveFocus: true });
   expect(focus).not.toHaveBeenCalled();
@@ -821,7 +821,7 @@ test("a bar's action gives the focus back to the editor, while an answer and a p
   expect(focus).toHaveBeenCalledWith(uri);
 
   const answered = await setupEdit(editing());
-  const afterDiff = vi.spyOn(answered.workbench.buffers, "focus");
+  const afterDiff = vi.spyOn(answered.workbench.editors.focus, "request");
   await answered.run("k8s.edit.apply");
   await answered.run("k8s.edit.confirm");
   expect(answered.open).toHaveBeenLastCalledWith(answered.uri, {

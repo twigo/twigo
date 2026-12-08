@@ -24,6 +24,7 @@ export function ReleaseEditor({
     <ReleasePage
       key={attempt}
       uri={uri}
+      editor
       release={input}
       services={services}
       controls={(run) => (

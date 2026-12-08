@@ -29,6 +29,7 @@ import {
 import { notify, Toaster } from "@twigo/ui";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
+import { Field } from "../../test/field";
 import { inWorkbench, nameOf, toastWords } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { COUNTING_DOWN, UNDOABLE, type Outcome } from "./service";
@@ -174,10 +175,7 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   workbench.editors.register({
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Field uri={uri} />,
   });
   render(<WorkbenchView workbench={workbench} />);
   await act(() => vi.advanceTimersByTimeAsync(0));

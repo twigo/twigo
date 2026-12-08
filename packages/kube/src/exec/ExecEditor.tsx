@@ -29,7 +29,7 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
     [input, tabs, uri],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const setContainer = useTerminalHost(tab, uri, input?.space);
+  const setContainer = useTerminalHost(tab, uri, input?.space, root);
   const status = tab?.getStatus();
   const ended = status?.state === "ended" || status?.state === "restored";
 
@@ -57,7 +57,11 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
 
   if (status.state === "restored") {
     return (
-      <div ref={setRoot} className="h-full bg-editor">
+      <div
+        ref={setRoot}
+        tabIndex={-1}
+        className="h-full bg-editor outline-none"
+      >
         <EmptyState
           icon={SquareTerminal}
           title="This shell ended when Twigo closed"
@@ -73,7 +77,11 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
 
   const stopped = internalEnd(status);
   return (
-    <div ref={setRoot} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       {status.state === "queued" && (
         <Banner
           tone="warn"

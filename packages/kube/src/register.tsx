@@ -125,9 +125,6 @@ export function registerKube(workbench: Workbench): void {
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
-    focus: (uri) => {
-      services.grids.focus(uri);
-    },
   });
   editors.register({
     kind: HELM_LIST_KIND,
@@ -136,9 +133,6 @@ export function registerKube(workbench: Workbench): void {
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
-    focus: (uri) => {
-      services.grids.focus(uri);
-    },
   });
   editors.register({
     kind: HELM_KIND,
@@ -152,9 +146,6 @@ export function registerKube(workbench: Workbench): void {
     tooltip: (uri) => paths.release(uri.href),
     icon: ({ className }) => <ShipWheel className={className} />,
     component: ({ uri }) => <ReleaseEditor uri={uri} services={services} />,
-    focus: (uri) => {
-      editors.roots.focusOnceDrawn(uri);
-    },
   });
 
   const objectTabs = new ObjectTabs();
@@ -178,11 +169,6 @@ export function registerKube(workbench: Workbench): void {
         fullPages={fullPages}
       />
     ),
-    focus: (uri) => {
-      const tab = objectTabs.get(uri);
-      if (tab === "yaml") workbench.buffers.focus(uri);
-      else if (tab === "overview") editors.roots.focusOnceDrawn(uri);
-    },
   });
 
   const draftName = (uri: string) =>
@@ -202,9 +188,6 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
-    focus: (uri) => {
-      workbench.buffers.focus(uri);
-    },
   });
 
   editors.register({
@@ -248,9 +231,6 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
-    focus: (uri) => {
-      editors.roots.focusOnceDrawn(uri);
-    },
   });
 
   editors.register({
@@ -265,9 +245,6 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
-    focus: (uri) => {
-      workbench.buffers.focus(uri);
-    },
   });
 
   commands.register({

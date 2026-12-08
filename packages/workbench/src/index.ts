@@ -29,7 +29,7 @@ export type {
   SessionState,
 } from "./editors/registry";
 export type { RecentEditor, RecentEditors } from "./editors/recent";
-export { EditorRoots } from "./editors/roots";
+export { EditorFocus } from "./editors/focus";
 export { EditorBuffers } from "./editors/buffers";
 export type { ListTarget } from "./lists/service";
 export { useListRegistration } from "./lists/react";

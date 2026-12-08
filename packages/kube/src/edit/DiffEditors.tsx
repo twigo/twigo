@@ -33,7 +33,7 @@ export function DiffEditor(props: EditorProps & DiffServices) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { uri } = props;
   useEffect(
-    () => (root ? editors.roots.attach(uri, root) : undefined),
+    () => (root ? editors.focus.register(uri, root) : undefined),
     [root, editors, uri],
   );
   return (

@@ -75,9 +75,6 @@ export function registerExec(
     icon: ({ className }) => <SquareTerminal className={className} />,
     component: ({ uri }) => <ExecEditor uri={uri} tabs={tabs} />,
     actions: ({ uri }) => <ExecActions uri={uri} tabs={tabs} />,
-    focus: (uri) => {
-      tabs.get(uri)?.focus();
-    },
     keep: (uri) => {
       const input = parseExecUri(uri);
       return () => {
