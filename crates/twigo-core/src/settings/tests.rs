@@ -445,6 +445,39 @@ fn a_save_writes_back_the_byte_order_mark_the_file_began_with() {
     assert_eq!(saved.version, version(&on_disk));
 }
 
+#[test]
+fn a_save_sends_what_it_wrote_so_the_old_bytes_put_back_before_the_next_read_are_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = r#"{"list.flash": false}"#;
+    write(dir.path(), "settings.json", old);
+    let files = UserFiles::open(dir.path().to_owned());
+    let mut texts = files.settings_text.subscribe();
+    let text = |texts: &mut watch::Receiver<Option<Content>>| {
+        texts
+            .borrow_and_update()
+            .as_ref()
+            .map(|content| (content.text.clone(), content.version.clone()))
+    };
+
+    let saved = files
+        .save(SaveUserFile {
+            file: UserFile::Settings,
+            text: "{}".to_owned(),
+            base: Some(version(old.as_bytes())),
+        })
+        .unwrap();
+    assert!(texts.has_changed().unwrap());
+    assert_eq!(text(&mut texts), Some(("{}".to_owned(), saved.version)));
+
+    write(dir.path(), "settings.json", old);
+    assert_eq!(files.read(), Read::Taken);
+    assert!(texts.has_changed().unwrap());
+    assert_eq!(
+        text(&mut texts),
+        Some((old.to_owned(), version(old.as_bytes())))
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_behind_a_link_whose_end_is_missing_cannot_be_read_while_a_missing_one_holds_nothing() {
@@ -793,7 +826,7 @@ fn a_panic_under_the_lock_a_save_takes_leaves_the_next_save_writing() {
     let dir = tempfile::tempdir().unwrap();
     let files = UserFiles::open(dir.path().to_owned());
     let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _held = files.saving.lock().unwrap();
+        let _held = files.settling.lock().unwrap();
         panic!("a panic under the lock a save takes");
     }));
     assert!(poisoned.is_err());

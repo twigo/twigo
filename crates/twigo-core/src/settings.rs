@@ -47,11 +47,12 @@ pub(crate) struct UserFiles {
     watch: Mutex<Option<Watch>>,
     /// How the watch's reads of each file settle, from what `open` took, and
     /// afresh after a panic under its lock, which may have left it half
-    /// changed.
+    /// changed. A read holds the lock from the bytes it reads to the texts
+    /// it sends, and a save from the version it checks to the text it sends,
+    /// so a save replaces the version it checks, and a read after it sends
+    /// any bytes but those it wrote. A save, which changes none of it, takes
+    /// it as it is after a panic and leaves the poison to the next read.
     settling: Mutex<[Settling; 2]>,
-    /// One save at a time, so that the version a save checks is the one it
-    /// replaces.
-    saving: Mutex<()>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,7 +103,6 @@ impl UserFiles {
             unseen: Mutex::default(),
             watch: Mutex::default(),
             settling: Mutex::new(settling),
-            saving: Mutex::default(),
         });
         for (file, read) in FILES.into_iter().zip(reads) {
             files.take(file, read);
@@ -304,10 +304,11 @@ impl UserFiles {
     }
 
     /// Writes the editor's text, after the byte order mark the file began
-    /// with, which the editor's text never has.
+    /// with, which the editor's text never has, and sends it as the file's
+    /// text.
     fn save(&self, request: SaveUserFile) -> Result<UserFileSaved, IpcError> {
         let SaveUserFile { file, text, base } = request;
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let _settling = self.settling.lock().unwrap_or_else(PoisonError::into_inner);
         let unsaved = |error: io::Error| {
             IpcError::new(
                 ErrorCode::UserFileUnsaved,
@@ -333,9 +334,11 @@ impl UserFiles {
             _ => text.into_bytes(),
         };
         files::replace(&target, &bytes).map_err(unsaved)?;
-        Ok(UserFileSaved {
-            version: version(&bytes),
-        })
+        let written = Content::of(bytes);
+        let version = written.version.clone();
+        self.text(file)
+            .send_if_modified(|held| replace(held, Some(written)));
+        Ok(UserFileSaved { version })
     }
 
     /// What Reveal shows: the file, or the closest directory above it while
