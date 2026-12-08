@@ -6,9 +6,10 @@
 //! A proxy terminal's file is also read for contexts that reach their
 //! clusters past the proxy's entries.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use twigo_kube::files::{Error, Read, Settling, Watch};
+use twigo_kube::files::{Error, Read, Reading, Settling, Watch};
 use twigo_kube::kubeconfig::{Names, Reach};
 
 use super::offers::{Offers, Source};
@@ -42,16 +43,12 @@ pub(super) fn watch(
         proxied,
         offered: Names::default(),
         settling: Settling::default(),
+        unseen: None,
     };
     let (watch, unseen) = Watch::start(
         "terminal kubeconfig watch",
         vec![source.file.clone()],
-        move |reading| {
-            if reading.first {
-                return Read::Taken;
-            }
-            follower.read(&told, &followed)
-        },
+        move |reading| follower.change(&reading, &told, &followed),
         || {},
     )?;
     if let Some((_, why)) = unseen.first() {
@@ -69,9 +66,36 @@ struct Follower {
     proxied: Option<Reach>,
     offered: Names,
     settling: Settling,
+    /// Why the OS will not watch the file's directory, where it stopped
+    /// after the watch started.
+    unseen: Option<String>,
 }
 
 impl Follower {
+    fn change(&mut self, reading: &Reading<'_>, offers: &Offers, source: &Arc<Source>) -> Read {
+        if reading.first {
+            return Read::Taken;
+        }
+        self.unseen(&source.file, reading.unseen.first().map(|(_, why)| why));
+        self.read(offers, source)
+    }
+
+    /// Logs a change of whether the watch sees the file's directory.
+    fn unseen(&mut self, file: &Path, why: Option<&String>) {
+        if self.unseen.as_ref() == why {
+            return;
+        }
+        match why {
+            Some(why) => {
+                tracing::warn!(path = %file.display(), why, "Twigo no longer watches the terminal's kubeconfig, so what tools write there is not offered");
+            }
+            None => {
+                tracing::info!(path = %file.display(), "Twigo watches the terminal's kubeconfig again");
+            }
+        }
+        self.unseen = why.cloned();
+    }
+
     /// Reads the file after a change. Ends once the terminal or its page has
     /// gone.
     fn read(&mut self, offers: &Offers, source: &Arc<Source>) -> Read {
@@ -139,6 +163,7 @@ mod tests {
             proxied: None,
             offered: Names::default(),
             settling: Settling::default(),
+            unseen: None,
         }
     }
 
@@ -196,6 +221,36 @@ mod tests {
             follower.read(&offers, &source),
             Read::Ended,
             "its terminal is gone"
+        );
+    }
+
+    #[test]
+    fn a_directory_refused_after_the_start_is_logged_once_and_again_once_it_is_watched() {
+        let logged = twigo_log::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let window = Pages::default().page();
+        let source = source(dir.path(), &window);
+        let offers = Offers::new();
+        let mut follower = follower();
+        let refused = [(source.file.clone(), "refused".to_owned())];
+        for unseen in [&refused[..], &refused, &[], &[]] {
+            let reading = Reading {
+                first: false,
+                unseen,
+            };
+            follower.change(&reading, &offers, &source);
+        }
+        let said: Vec<_> = logged
+            .lines()
+            .into_iter()
+            .map(|line| (line["level"].clone(), line["fields"]["why"].clone()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("WARN".into(), "refused".into()),
+                ("INFO".into(), serde_json::Value::Null)
+            ]
         );
     }
 
