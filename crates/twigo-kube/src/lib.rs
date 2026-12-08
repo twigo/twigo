@@ -7,6 +7,7 @@ mod disk;
 pub mod errors;
 pub mod files;
 pub mod kubeconfig;
+pub mod kuberc;
 pub mod openapi;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;

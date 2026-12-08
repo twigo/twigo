@@ -182,6 +182,13 @@ error_codes! {
     /// sign in, which an agent's request never waits for.
     CredentialsSignInNeeded = "credentials.sign-in-needed", Unauthorized;
 
+    // kubectl's kuberc, whose policy says which plugins may run.
+    /// The kuberc that kubectl in the login shell reads cannot be used, so
+    /// no plugin runs: it cannot be read or split into documents, holds no
+    /// valid Preference or an invalid policy, or `KUBERC` names a file that
+    /// is not there.
+    KubercUnreadable = "kuberc.unreadable", InvalidInput;
+
     // The kubeconfig files.
     KubeconfigUnreadable = "kubeconfig.unreadable", InvalidInput;
     KubeconfigUnparsable = "kubeconfig.unparsable", InvalidInput;

@@ -98,7 +98,7 @@ fn words(errno: Errno) -> String {
 
 /// Go's `filepath.Clean` on Unix: the shortest path that names the same
 /// file by lexical processing alone.
-pub(super) fn clean(path: &[u8]) -> Vec<u8> {
+pub(crate) fn clean(path: &[u8]) -> Vec<u8> {
     if path.is_empty() {
         return b".".to_vec();
     }

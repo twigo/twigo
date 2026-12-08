@@ -23,6 +23,7 @@ mod forward;
 mod grants;
 mod helm;
 mod kept;
+mod kuberc;
 pub mod objects;
 mod opening;
 mod proxy;
@@ -135,6 +136,8 @@ pub struct Core {
     /// and the agents' reads keep.
     discovery: Arc<Cache>,
     credentials: Registry,
+    /// The policy of kubectl's kuberc for exec plugins.
+    kuberc: kuberc::Kuberc,
     /// Whether a Twigo window has the focus, which a plugin that may ask
     /// the person to sign in waits for.
     focused: watch::Sender<bool>,
@@ -291,6 +294,7 @@ impl Core {
                     focused.subscribe(),
                     Timeouts::default(),
                 ),
+                kuberc: kuberc::Kuberc::new(reporter.clone()),
                 focused,
                 environment,
                 keyboard,
@@ -1124,6 +1128,9 @@ impl Core {
         self.duty(&mut supervisor, "forward modes", |core| async move {
             core.follow_forward_modes().await;
         });
+        self.duty(&mut supervisor, "kuberc", |core| async move {
+            core.follow_kuberc().await;
+        });
         if let Some(watch) = network {
             self.duty(&mut supervisor, "network", move |core| async move {
                 core.follow_network(watch()).await;
@@ -1136,6 +1143,8 @@ impl Core {
                 .map(|sources| core.catalog.follow(sources))
                 .is_some()
         });
+        let core = Arc::clone(self);
+        supervisor.thread("kuberc watch", move || core.kuberc.restart());
         let core = Arc::clone(self);
         supervisor.thread("state writer", move || core.state.can_write());
         self.user_files.watch(&self.reporter);

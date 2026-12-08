@@ -1473,6 +1473,54 @@ async fn the_contexts_come_again_once_for_a_change_of_what_one_lets_through_or_o
 }
 
 #[tokio::test]
+async fn a_kuberc_that_cannot_be_used_is_a_problem_until_it_can() {
+    let home = tempfile::tempdir().unwrap();
+    let kuberc = home.path().join(".kube").join("kuberc");
+    std::fs::create_dir_all(kuberc.parent().unwrap()).unwrap();
+    let preference = "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n";
+    std::fs::write(
+        &kuberc,
+        format!("{preference}credentialPluginPolicy: Deny\n"),
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(data.path()).core();
+    let (_shell, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter([(
+        OsString::from("HOME"),
+        home.path().as_os_str().to_owned(),
+    )]))));
+    let core = core.start_for_tests(followed, None);
+    let window = windows.open("main");
+    let (send, mut sent) = sink();
+    let mut problems = core.follow_problems(&window, send).await;
+    let listed = |problems: &[IpcError]| {
+        problems
+            .iter()
+            .find(|problem| problem.code == ErrorCode::KubercUnreadable)
+            .map(|problem| problem.message.clone())
+    };
+    let mut until = async |told: bool| {
+        while listed(&problems).is_some() != told {
+            problems = tokio::time::timeout(Duration::from_secs(10), sent.recv())
+                .await
+                .expect("the list changes")
+                .unwrap();
+        }
+        listed(&problems)
+    };
+    let told = until(true).await.unwrap();
+    assert!(told.contains(&kuberc.display().to_string()), "{told}");
+    assert!(told.contains("unknown plugin policy: \"Deny\""), "{told}");
+
+    std::fs::write(
+        &kuberc,
+        format!("{preference}credentialPluginPolicy: DenyAll\n"),
+    )
+    .unwrap();
+    until(false).await;
+}
+
+#[tokio::test]
 async fn a_page_follows_twigo_s_own_problems_and_a_space_s_resources() {
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = TestCore::new(dir.path()).core();
