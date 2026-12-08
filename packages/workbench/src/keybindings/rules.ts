@@ -1,5 +1,10 @@
 import { MAX_TERMS, WhenTooLarge } from "../contextkey/form";
-import { parseWhen, WhenSyntaxError, type When } from "../contextkey/when";
+import {
+  parseWhenKeys,
+  WhenSyntaxError,
+  type Parsed,
+  type When,
+} from "../contextkey/when";
 import { KeySyntaxError, parseKeys, type Chord, type Platform } from "./chord";
 import type { KeybindingProblem } from "./problems";
 
@@ -29,6 +34,8 @@ export interface Rule {
   readonly args: unknown;
   readonly chords: readonly [Chord, ...Chord[]];
   readonly when: When | undefined;
+  /** The context keys its `when` names as written, which the form of `a || !a` does not keep. */
+  readonly keys: readonly string[];
 }
 
 /** A removal whose key and `when` parse, of the command without its `-`. */
@@ -37,6 +44,7 @@ export interface Removal {
   readonly command: string;
   readonly chords: readonly [Chord, ...Chord[]] | undefined;
   readonly when: When | undefined;
+  readonly keys: readonly string[];
 }
 
 /** The rules and removals of a list of written rules that parse, and a problem for each that does not. */
@@ -55,18 +63,31 @@ export function readRules(
   const problems: KeybindingProblem[] = [];
   for (const item of written) {
     const { place } = item;
-    const when =
+    const parsed =
       item.when === undefined ? undefined : readWhen(item.when, place);
     const chords =
       item.key === undefined ? undefined : readKeys(item.key, platform, place);
-    if (isProblem(chords) || isProblem(when)) {
-      problems.push(...[chords, when].filter(isProblem));
+    if (isProblem(chords) || isProblem(parsed)) {
+      problems.push(...[chords, parsed].filter(isProblem));
     } else if (isRemoval(item)) {
       const command = item.command.slice(1);
-      removals.push({ place, command, chords, when });
+      removals.push({
+        place,
+        command,
+        chords,
+        when: parsed?.when,
+        keys: parsed?.keys ?? [],
+      });
     } else if (chords) {
       const { command, args } = item;
-      rules.push({ place, command, args, chords, when });
+      rules.push({
+        place,
+        command,
+        args,
+        chords,
+        when: parsed?.when,
+        keys: parsed?.keys ?? [],
+      });
     }
   }
   return { rules, removals, problems };
@@ -102,9 +123,9 @@ function readKeys(
   }
 }
 
-function readWhen(source: string, place: unknown): When | KeybindingProblem {
+function readWhen(source: string, place: unknown): Parsed | KeybindingProblem {
   try {
-    return parseWhen(source);
+    return parseWhenKeys(source);
   } catch (error) {
     if (error instanceof WhenTooLarge) {
       return {

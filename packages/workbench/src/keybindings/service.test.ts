@@ -515,6 +515,31 @@ test("a user rule that reads a context key nobody registered is reported and lef
   expect(ran).toEqual(["palette", "logs"]);
 });
 
+test.each([
+  ["true by its own negation", "typo || !typo"],
+  ["false by a constant", "listFocus && false && typo"],
+  ["false by a contradiction", "listFocus && !(typo && !typo)"],
+])(
+  "a user rule that reads a key nobody registered is reported and left out where the form collapses to %s",
+  (_, when) => {
+    const { keybindings } = setup();
+    const source = keybindings.register("user", [
+      { key: "mod+j", command: "logs", when, place: "typo" },
+      { command: "-palette", when, place: "removal" },
+    ]);
+    expect(
+      keybindings.problems(source).map(({ place, code }) => [place, code]),
+    ).toEqual([
+      ["typo", "keybindings.unknown-context-key"],
+      ["removal", "keybindings.unknown-context-key"],
+    ]);
+    const press = (code: string, init: KeyboardEventInit = {}) =>
+      keybindings.dispatch(new KeyboardEvent("keydown", { code, ...init }));
+    expect(press("KeyJ", { metaKey: true })).toBe(false);
+    expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
+  },
+);
+
 test("a rule whose when is too large is a problem of its own, and a built-in one throws", () => {
   const { keybindings } = setup();
   const large = Array.from(

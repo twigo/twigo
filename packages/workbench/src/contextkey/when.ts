@@ -151,9 +151,20 @@ function regexAfter(source: string, from: number, tokens: Token[]): number {
   return end + 1 + flags.length;
 }
 
+/** A parsed `when` with the keys its text names, which its form loses where it collapses to `true` or `false`. */
+export interface Parsed {
+  readonly when: When;
+  readonly keys: readonly string[];
+}
+
 export function parseWhen(source: string): When {
+  return parseWhenKeys(source).when;
+}
+
+export function parseWhenKeys(source: string): Parsed {
   const tokens = tokenize(source);
   const budget = new Budget();
+  const keys = new Set<string>();
   let next = 0;
   const peek = () => tokens[next] ?? tokens[tokens.length - 1];
   const fail = (reason: string, at = peek()?.at ?? source.length): never => {
@@ -200,6 +211,7 @@ export function parseWhen(source: string): When {
     const word = take();
     if (word?.kind !== "word") return fail("expected a key");
     if (word.text === "true" || word.text === "false") return { op: word.text };
+    keys.add(word.text);
     return { op: "has", key: word.text };
   };
 
@@ -219,6 +231,7 @@ export function parseWhen(source: string): When {
       take();
       const list = take();
       if (list?.kind !== "word") return fail("expected a key after in");
+      keys.add(list.text);
       return { op: "in", key, list: list.text };
     }
     if (token?.kind === "word" && token.text === "not") {
@@ -229,6 +242,7 @@ export function parseWhen(source: string): When {
       }
       const list = take();
       if (list?.kind !== "word") return fail("expected a key after in");
+      keys.add(list.text);
       return negate({ op: "in", key, list: list.text }, budget);
     }
     if (token?.kind !== "op") return left;
@@ -288,7 +302,7 @@ export function parseWhen(source: string): When {
 
   const expression = disjunction();
   if (peek()?.kind !== "end") fail("unexpected token");
-  return expression;
+  return { when: expression, keys: [...keys] };
 }
 
 /** The keys an expression reads. */

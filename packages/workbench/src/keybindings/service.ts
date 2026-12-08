@@ -2,7 +2,6 @@ import type { KeyboardLayout } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { Commands } from "../commands/registry";
 import type { ContextKeys } from "../contextkey/service";
-import { keysOf } from "../contextkey/when";
 import type { Chord, Platform } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
 import type { KeybindingProblem } from "./problems";
@@ -248,11 +247,8 @@ export class Keybindings {
     return read;
   }
 
-  #readsUnknownKey({ when }: Rule | Removal): boolean {
-    return (
-      when !== undefined &&
-      keysOf(when).some((key) => !this.keys.registry.get(key))
-    );
+  #readsUnknownKey({ keys }: Rule | Removal): boolean {
+    return keys.some((key) => !this.keys.registry.get(key));
   }
 
   readonly #isKnown = (rule: Rule | Removal): boolean =>

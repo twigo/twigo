@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 import cases from "./when-cases.json";
 import { MAX_TERMS, WhenTooLarge } from "./form";
-import { evaluate, parseWhen, WhenSyntaxError, type When } from "./when";
+import {
+  evaluate,
+  parseWhen,
+  parseWhenKeys,
+  WhenSyntaxError,
+  type When,
+} from "./when";
 
 const lookup = (key: string) => {
   const context = new Map(Object.entries(cases.context));
@@ -36,6 +42,19 @@ describe("evaluate", () => {
     const when = parseWhen(source);
     expect(evaluate(when, lookup)).toBe(holds);
     expect(evaluate(when, lookup)).toBe(holds);
+  });
+});
+
+describe("keys", () => {
+  test.each([
+    ["a || !a", ["a"], { op: "true" }],
+    ["b && false && c", ["b", "c"], { op: "false" }],
+    ["x == y && !(z =~ /w/) && n >= 2", ["x", "z", "n"], undefined],
+    ["k in l && m not in l && true", ["k", "l", "m"], undefined],
+  ])("%s names %j as written", (source, keys, form) => {
+    const parsed = parseWhenKeys(source);
+    expect(parsed.keys).toEqual(keys);
+    if (form) expect(parsed.when).toEqual(form);
   });
 });
 
