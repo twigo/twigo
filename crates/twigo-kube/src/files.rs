@@ -362,7 +362,7 @@ impl<W: Watcher> Watched<W> {
             let error = failure.source;
             match failure.origin {
                 Some(PathOp::Watch(dir, _)) => {
-                    tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
+                    tracing::trace!(path = %dir.display(), %error, "could not watch a directory");
                     if self.dirs.contains(&dir) {
                         held.insert(dir.clone());
                     }
@@ -374,7 +374,7 @@ impl<W: Watcher> Watched<W> {
                 }
                 Some(_) => {}
                 None => {
-                    tracing::warn!(%error, "could not watch the directories");
+                    tracing::trace!(%error, "could not watch the directories");
                     let why = error.set_paths(Vec::new()).to_string();
                     for dir in &dirs {
                         failed.entry(dir.clone()).or_insert_with(|| why.clone());
