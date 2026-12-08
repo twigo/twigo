@@ -214,8 +214,9 @@ impl Fake {
         }
     }
 
-    pub fn allow(&self, verb: &str) {
-        self.objects.allow(Some(NAMESPACE), verb, "pods");
+    pub fn allow(&self, verb: &str, subresource: &str, pod: &str) {
+        self.objects
+            .allow_on(Some(NAMESPACE), verb, "pods", subresource, Some(pod));
     }
 
     pub fn end_watches(&self) {

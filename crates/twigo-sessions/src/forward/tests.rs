@@ -1392,8 +1392,8 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
     forward.pods.allow("web-1");
     wakes_and_serves(&mut forward, b"again").await;
 
-    fake.allow("get");
-    fake.allow("create");
+    fake.allow("get", "portforward", "web-1");
+    fake.allow("create", "portforward", "web-1");
     forward.pods.refuse("web-1", 403);
     let mut client = forward.client();
     let status = forward.state("the forward waits", is_reconnecting).await;
@@ -1410,14 +1410,37 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
 async fn a_403_on_the_upgrade_makes_a_forward_reconnect_saying_which_verb_the_person_lacks() {
     for (allowed, code) in [
         (&[][..], ErrorCode::StreamGetRefused),
-        (&["create"], ErrorCode::StreamGetRefused),
-        (&["get"], ErrorCode::StreamCreateRefused),
-        (&["get", "create"], ErrorCode::ServerForbidden),
+        (
+            &[("create", "portforward", "web-1")],
+            ErrorCode::StreamGetRefused,
+        ),
+        (
+            &[("get", "portforward", "web-1")],
+            ErrorCode::StreamCreateRefused,
+        ),
+        (
+            &[
+                ("get", "portforward", "web-1"),
+                ("create", "portforward", "web-1"),
+            ],
+            ErrorCode::ServerForbidden,
+        ),
+        (
+            &[("get", "exec", "web-1"), ("create", "exec", "web-1")],
+            ErrorCode::StreamGetRefused,
+        ),
+        (
+            &[
+                ("get", "portforward", "web-2"),
+                ("create", "portforward", "web-2"),
+            ],
+            ErrorCode::StreamGetRefused,
+        ),
     ] {
         let fake = Fake::default();
         fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
-        for verb in allowed {
-            fake.allow(verb);
+        for (verb, subresource, pod) in allowed {
+            fake.allow(verb, subresource, pod);
         }
         let mut forward = start(&fake, pod_target("web-1"), false, Budgets::default());
         forward.ready().await;
