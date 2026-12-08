@@ -11,6 +11,7 @@ use k8s_openapi::api::rbac::v1::Role;
 use kube::Api;
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
+use tokio::io::AsyncWriteExt;
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
     Access, AccessQuery, ErrorCode, ForwardStarted, ForwardState, ForwardTarget, Gvr, OpenShell,
@@ -384,9 +385,10 @@ async fn a_forward_says_which_verb_a_role_lacks_where_the_server_refuses() {
                 .unwrap();
             let client = Mutex::new(None);
             eventually("the forward reconnects, saying what is missing", || async {
-                let connected = tokio::net::TcpStream::connect(("127.0.0.1", local))
+                let mut connected = tokio::net::TcpStream::connect(("127.0.0.1", local))
                     .await
                     .unwrap();
+                connected.write_all(b"x").await.unwrap();
                 *client.lock().unwrap() = Some(connected);
                 matches!(state(), ForwardState::Reconnecting { reason } if reason.code == code)
             })
