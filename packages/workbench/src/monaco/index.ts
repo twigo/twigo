@@ -5,6 +5,7 @@ import {
   MarkerSeverity,
   Uri,
 } from "monaco-editor/editor";
+import "monaco-editor/languages/features/json/register";
 import "monaco-editor/features/clipboard/register";
 import "monaco-editor/features/codeAction/register";
 import "monaco-editor/features/comment/register";
@@ -24,13 +25,17 @@ import "monaco-editor/features/suggest/register";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";
 import "monaco-editor/features/wordOperations/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+import JsonWorker from "monaco-editor/languages/features/json/json.worker?worker";
 import { followTheme } from "./theme";
+import { setJsonSchema } from "./json";
 
+/** Monaco asks for a language's worker by its label; the editor's own has the label of none. */
 self.MonacoEnvironment = {
-  getWorker: () => new EditorWorker(),
+  getWorker: (_id, label) =>
+    label === "json" ? new JsonWorker() : new EditorWorker(),
 };
 
-export { editor, KeyCode, languages, MarkerSeverity, Uri };
+export { editor, KeyCode, languages, MarkerSeverity, setJsonSchema, Uri };
 
 const FONT_SIZE = 13;
 
