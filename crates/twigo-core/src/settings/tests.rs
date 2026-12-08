@@ -797,6 +797,29 @@ fn a_panic_under_the_settling_lock_leaves_the_next_read_settling_afresh() {
 }
 
 #[test]
+fn a_problem_of_settings_json_is_logged_as_it_starts_and_as_it_ends_and_not_at_each_take() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", "{}");
+    let files = UserFiles::open(dir.path().to_owned());
+    let take = |text: &str| {
+        write(dir.path(), "settings.json", text);
+        files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
+    };
+    let logged = twigo_log::capture();
+
+    take("{");
+    take("{ ");
+    take("{}");
+    take("{} ");
+    let levels: Vec<_> = logged
+        .lines()
+        .iter()
+        .map(|line| line["level"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(levels, ["WARN", "INFO"]);
+}
+
+#[test]
 fn a_panic_under_the_problems_locks_leaves_the_next_read_reporting_what_holds() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "settings.json", "{");
