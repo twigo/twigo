@@ -19,16 +19,13 @@ pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>) {
         Ok(Some(root)) => root,
         Ok(None) => return (Vec::new(), Vec::new()),
         Err(range) => {
-            return unreadable(
-                &range,
-                "keybindings.json does not parse here: Twigo reads none of its rules until it does.",
-            );
+            return unreadable(&range, "keybindings.json does not parse here.");
         }
     };
     let Node::Array(rules) = &root else {
         return unreadable(
             &root,
-            "keybindings.json is a list of rules: Twigo reads none of them until it is one.",
+            "keybindings.json is a list of rules, and this is not one.",
         );
     };
     let mut read = Reader {
@@ -47,9 +44,7 @@ pub(super) fn unread(why: impl std::fmt::Display) -> FileProblem {
     FileProblem {
         span: TextSpan { start: 0, end: 0 },
         code: ErrorCode::KeybindingsUnreadable,
-        message: format!(
-            "keybindings.json cannot be read ({why}): Twigo reads none of its rules until it can."
-        ),
+        message: format!("keybindings.json cannot be read ({why})."),
     }
 }
 
