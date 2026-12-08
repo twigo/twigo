@@ -1,5 +1,8 @@
 //! The bench harness's tools (ARCHITECTURE 3.8), run by `bench/harness.sh`:
 //!
+//! - `twigo-bench fixture apply|check --kubeconfig PATH --pods 5000|20000|50000` brings a kwok
+//!   cluster to the fixture's shape, or checks that it has exactly that, and prints its counts as
+//!   one JSON line.
 //! - `twigo-bench churn [--kubeconfig PATH] [--rate 100] [--seconds S] [--bare] --log FILE`
 //!   restarts `bench/bench` pods after a crash, or bumps their counts alone with `--bare`, until
 //!   S seconds pass or SIGINT, logs each change as a JSON line, and prints a summary. The
@@ -21,6 +24,8 @@
 )]
 
 mod churn;
+mod cluster;
+mod fixture;
 mod process;
 mod report;
 mod sessions;
@@ -30,7 +35,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: twigo-bench churn [--kubeconfig PATH] [--rate N] [--seconds S] [--bare] --log FILE
+    "usage: twigo-bench fixture apply|check --kubeconfig PATH --pods 5000|20000|50000
+       twigo-bench churn [--kubeconfig PATH] [--rate N] [--seconds S] [--bare] --log FILE
        twigo-bench launch <program> [args...]
        twigo-bench sample <pid>
        twigo-bench report <dir>";
@@ -38,6 +44,7 @@ const USAGE: &str =
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("fixture") => fixture(&args[1..]),
         Some("churn") => churn(&args[1..]),
         Some("launch") => launch(&args[1..]),
         Some("sample") => sample(&args[1..]),
@@ -51,6 +58,37 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn fixture(args: &[String]) -> Result<(), String> {
+    let [command, flags @ ..] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let (mut kubeconfig, mut pods) = (None, None);
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        let value = flags.next().ok_or(USAGE)?;
+        match flag.as_str() {
+            "--kubeconfig" => kubeconfig = Some(PathBuf::from(value)),
+            "--pods" => pods = Some(value.parse::<u32>().map_err(|_| USAGE)?),
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    let options = fixture::Options {
+        kubeconfig: kubeconfig.ok_or(USAGE)?,
+        pods: pods.ok_or(USAGE)?,
+    };
+    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    let summary = match command.as_str() {
+        "apply" => runtime.block_on(fixture::apply(&options))?,
+        "check" => runtime.block_on(fixture::check(&options))?,
+        _ => return Err(USAGE.to_owned()),
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&summary).map_err(|e| e.to_string())?
+    );
+    Ok(())
 }
 
 fn churn(args: &[String]) -> Result<(), String> {

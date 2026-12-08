@@ -2,9 +2,11 @@
 # Usage: bench/cluster.sh up|down <name> [kubernetes minor, default 1.37]
 #
 # A kind cluster with kwok and its fake nodes, $TWIGO_BENCH_NODES of them
-# (default 10), and metrics-server, which reads the nodes' simulated usage
-# from kwok: a pod's own comes from its annotations kwok.x-k8s.io/usage-cpu
-# and usage-memory (bench/pods.sh sets them). The metrics-server release is
+# (default 10, room for 10,000 pods; `twigo-bench fixture` refuses a cluster
+# with room for fewer pods than it is asked for), and metrics-server, which
+# reads the nodes' simulated usage from kwok: a pod's own comes from its
+# annotations kwok.x-k8s.io/usage-cpu and usage-memory (bench/pods.sh and
+# `twigo-bench fixture` set them). The metrics-server release is
 # the one whose README lists the cluster's Kubernetes minor. The kubeconfig lives in
 # $TWIGO_BENCH_DIR/<name>/kubeconfig, never in ~/.kube/config, and every
 # kubectl call passes it explicitly.
