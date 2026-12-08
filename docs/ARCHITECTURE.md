@@ -2923,7 +2923,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     It reads the file at each change that `twigo_kube::files`' watch sees and at a tick every 2 s, whether the watch runs or not, so a change the watch misses is still read within 2 s while the file answers.
     While the watch cannot start, or the OS will not watch a directory on the file's way, each tick also tries it again; the log says so once, as a warning, and how many tries failed once one starts or the follow ends.
     Each read, and the start of the watch, which walks the same path, runs on the blocking pool, one at a time, so a file system that hangs holds up neither the runtime nor a move to another place, which drops the old place's late answer.
-    While a read is out the ticks skip, and once it has not answered in 5 s, at start too, Twigo denies every plugin as for a file that cannot be used, until it answers and what it found goes by the rule below.
+    While a read is out the ticks skip, and once it has not answered in 5 s, the start of the watch before it included, at start too, Twigo denies every plugin as for a file that cannot be used, until it answers and what it found goes by the rule below.
     A read whose policy lets no plugin run that the policy in force does not is taken at once; one that lets more run, or lets any run while none is in force, is taken once the file has read the same for 200 ms, or for 2 s where the read finds no file.
     The count starts when the first such read has returned, and other bytes, or a read that is taken, start it again.
     The policy in force is the one a follow of a new place, after a change of the login shell's environment, loosens from too.

@@ -21,8 +21,8 @@ use twigo_panic::Reporter;
 /// How often the duty reads the kuberc, whether its watch runs or not, and
 /// tries the watch again where it does not.
 const TICK: Duration = Duration::from_secs(2);
-/// How long a read may take before the kuberc counts as one that cannot be
-/// used, until it answers.
+/// How long a read may take, the start of the watch before it included,
+/// before the kuberc counts as one that cannot be used, until it answers.
 const ANSWER: Duration = Duration::from_secs(5);
 
 /// Tells the duty of a change the watch saw, and whether the watch sees the
@@ -37,8 +37,9 @@ type Started = Result<(Watch, Vec<(PathBuf, String)>), files::Error>;
 type Start = Arc<dyn Fn(&Path, Changed, Box<dyn FnOnce() + Send>) -> Started + Send + Sync>;
 
 pub(crate) struct Kuberc {
-    /// None until the login shell's environment is known and a policy has
-    /// been taken: the file's, or AllowAll where kuberc is off.
+    /// None until the login shell's environment is known and a policy is in
+    /// force: the file's, AllowAll where kuberc is off, or `Unreadable` once
+    /// the first read has not answered.
     policy: watch::Sender<Option<Arc<Policy>>>,
     /// Woken by the watch at each change it sees.
     changed: Arc<Notify>,
@@ -105,12 +106,12 @@ impl Kuberc {
         self.policy.subscribe()
     }
 
-    /// The policy as last read, none before the first read.
+    /// The policy in force, none before the first.
     pub(crate) fn current(&self) -> Option<Arc<Policy>> {
         self.policy.borrow().clone()
     }
 
-    /// The policy, once the file has been read.
+    /// The policy, once one is in force.
     pub(crate) async fn policy(&self) -> Arc<Policy> {
         self.policy
             .subscribe()
@@ -379,10 +380,10 @@ fn tell(told: &Mutex<Option<IpcError>>, policy: &Policy) {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::io::Write as _;
-    use std::process::Command;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
+
+    use tokio::sync::oneshot;
 
     use super::*;
 
@@ -390,8 +391,6 @@ mod tests {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Starts {
         Refused,
-        /// Refused, once a read of the file has answered.
-        Hung,
         /// Without the file's directory.
         Blind,
         /// Seeing the file, though it tells of a change only when a test
@@ -405,6 +404,24 @@ mod tests {
         tries: AtomicUsize,
         starts: Mutex<Starts>,
         changed: Mutex<Option<Changed>>,
+        /// What the next start tells that it began, and waits for.
+        held: Mutex<Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>>,
+    }
+
+    /// A start that hangs, and with it the read after it, until this is
+    /// dropped, or for ten seconds, so that a test it holds up fails.
+    struct Hung {
+        begun: oneshot::Receiver<()>,
+        _held: mpsc::Sender<()>,
+    }
+
+    impl Hung {
+        async fn begun(&mut self) {
+            tokio::time::timeout(Duration::from_secs(60), &mut self.begun)
+                .await
+                .expect("the start begins")
+                .unwrap();
+        }
     }
 
     impl Fake {
@@ -415,14 +432,16 @@ mod tests {
             on_panic: Box<dyn FnOnce() + Send>,
         ) -> Started {
             self.tries.fetch_add(1, Ordering::SeqCst);
+            let held = self.held.lock().unwrap().take();
+            if let Some((begun, held)) = held {
+                let _ = begun.send(());
+                let _ = held.recv_timeout(Duration::from_secs(10));
+            }
             let starts = *self.starts.lock().unwrap();
             if starts == Starts::Real {
                 return (Kuberc::new(twigo_panic::reports().0).start)(file, changed, on_panic);
             }
-            if starts == Starts::Hung {
-                let _ = std::fs::read(file);
-            }
-            if matches!(starts, Starts::Refused | Starts::Hung) {
+            if starts == Starts::Refused {
                 return Err(files::Error::generic("refused"));
             }
             let (watch, _) = Watch::start(
@@ -436,6 +455,13 @@ mod tests {
                 Starts::Blind => Ok((watch, vec![(file.to_owned(), "refused".to_owned())])),
                 _ => Ok((watch, Vec::new())),
             }
+        }
+
+        fn hang_next(&self) -> Hung {
+            let (begins, begun) = oneshot::channel();
+            let (hold, held) = mpsc::channel();
+            *self.held.lock().unwrap() = Some((begins, held));
+            Hung { begun, _held: hold }
         }
 
         fn starts(&self, starts: Starts) {
@@ -466,14 +492,11 @@ mod tests {
             if let Some(policy) = policy {
                 write(home.path(), policy);
             }
-            Self::at(home, starts)
-        }
-
-        fn at(home: tempfile::TempDir, starts: Starts) -> Self {
             let fake = Arc::new(Fake {
                 tries: AtomicUsize::new(0),
                 starts: Mutex::new(starts),
                 changed: Mutex::default(),
+                held: Mutex::default(),
             });
             let kuberc = Arc::new(Kuberc {
                 start: Arc::new({
@@ -515,63 +538,6 @@ mod tests {
         fn drop(&mut self) {
             self.task.abort();
         }
-    }
-
-    /// A FIFO in the kuberc's place, whose read answers once the test or the
-    /// drop says, or after ten seconds, so that a test it holds up fails.
-    struct Hung {
-        fifo: PathBuf,
-        _ends: mpsc::Sender<()>,
-    }
-
-    impl Hung {
-        fn at(home: &Path) -> Self {
-            let kube = home.join(".kube");
-            std::fs::create_dir_all(&kube).unwrap();
-            let (fifo, linked) = (kube.join("fifo"), kube.join("linked"));
-            assert!(
-                Command::new("mkfifo")
-                    .arg(&fifo)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-            std::fs::hard_link(&fifo, &linked).unwrap();
-            std::fs::rename(linked, kube.join("kuberc")).unwrap();
-            let (ends, ended) = mpsc::channel();
-            let held = fifo.clone();
-            std::thread::spawn(move || {
-                let waited = ended.recv_timeout(Duration::from_secs(10));
-                if waited == Err(mpsc::RecvTimeoutError::Timeout) {
-                    clear(&held);
-                }
-            });
-            Self { fifo, _ends: ends }
-        }
-
-        fn answer(&self, text: &str) {
-            answer(&self.fifo, text);
-        }
-    }
-
-    impl Drop for Hung {
-        fn drop(&mut self) {
-            clear(&self.fifo);
-        }
-    }
-
-    fn clear(fifo: &Path) {
-        let _ = std::fs::remove_file(fifo.with_file_name("kuberc"));
-        answer(fifo, "");
-    }
-
-    fn answer(fifo: &Path, text: &str) {
-        let mut opened = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .open(fifo)
-            .unwrap();
-        opened.write_all(text.as_bytes()).unwrap();
     }
 
     async fn pass(time: Duration) {
@@ -714,9 +680,10 @@ mod tests {
             }
         });
 
-        let hung = Hung::at(duty.home.path());
+        let mut hung = duty.fake.hang_next();
         let began = Instant::now();
-        duty.fake.tell(true);
+        duty.kuberc.restart();
+        hung.begun().await;
         pass(ANSWER - BEAT).await;
         assert!(!duty.policy.has_changed().unwrap());
         assert_eq!(beats.load(Ordering::SeqCst), 49);
@@ -737,7 +704,8 @@ mod tests {
         assert_eq!(began.elapsed(), ANSWER);
 
         beating.abort();
-        hung.answer(&preference("Deny"));
+        duty.write("Deny");
+        drop(hung);
         tokio::time::sleep(10 * TICK).await;
         assert!(
             !duty.policy.has_changed().unwrap(),
@@ -748,9 +716,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_start_that_hangs_denies_after_5_s_is_tried_once_and_its_answer_waits_as_any() {
         let logged = twigo_log::capture();
-        let home = tempfile::tempdir().unwrap();
-        let hung = Hung::at(home.path());
-        let (mut duty, hung) = (Duty::at(home, Starts::Hung), hung);
+        let mut duty = Duty::start(Starts::Refused, Some("AllowAll"));
+        let mut hung = duty.fake.hang_next();
+        hung.begun().await;
         pass(ANSWER + 2 * TICK).await;
         assert!(matches!(
             *duty.next().await,
@@ -767,9 +735,8 @@ mod tests {
         assert_eq!(told.len(), 1);
         assert_eq!(told[0]["error"], "a read of it has not answered in 5 s");
 
-        duty.write("AllowAll");
         let answered = Instant::now();
-        hung.answer("");
+        drop(hung);
         assert_eq!(*duty.next().await, Policy::AllowAll);
         assert_eq!(answered.elapsed(), SETTLE);
     }
@@ -778,19 +745,20 @@ mod tests {
     async fn a_restart_returns_while_a_read_is_out_and_starts_the_watch_after_it() {
         let mut duty = Duty::start(Starts::Running, Some("AllowAll"));
         assert_eq!(*duty.next().await, Policy::AllowAll);
-        let hung = Hung::at(duty.home.path());
-        duty.fake.tell(true);
-        pass(BEAT).await;
+        let mut hung = duty.fake.hang_next();
+        duty.kuberc.restart();
+        hung.begun().await;
 
         let restarted = Instant::now();
         duty.kuberc.restart();
         pass(BEAT).await;
-        assert_eq!(duty.fake.tries(), 1);
-        duty.write("DenyAll");
-        hung.answer("");
-        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
-        assert_eq!(restarted.elapsed(), BEAT);
         assert_eq!(duty.fake.tries(), 2);
+        let mut again = duty.fake.hang_next();
+        duty.write("DenyAll");
+        drop(hung);
+        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
+        again.begun().await;
+        assert_eq!(restarted.elapsed(), BEAT);
     }
 
     #[tokio::test(start_paused = true)]
