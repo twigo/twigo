@@ -34,12 +34,10 @@ pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>, u32) {
         rules: Vec::new(),
         problems: Vec::new(),
     };
-    let mut left_out = 0;
     for rule in &rules.elements {
-        if !read.rule(rule) {
-            left_out += 1;
-        }
+        read.rule(rule);
     }
+    let left_out = u32::try_from(rules.elements.len() - read.rules.len()).unwrap_or(u32::MAX);
     (read.rules, read.problems, left_out)
 }
 
@@ -59,12 +57,11 @@ struct Reader<'p> {
 }
 
 impl Reader<'_> {
-    /// Keeps `node` as a rule where its shape is one, else says why not;
-    /// whether it kept it.
-    fn rule(&mut self, node: &Node<'_>) -> bool {
+    /// Keeps `node` as a rule where its shape is one, else says why not.
+    fn rule(&mut self, node: &Node<'_>) {
         let Node::Object(object) = node else {
             self.invalid(node, "A rule is an object, with a key and a command.");
-            return false;
+            return;
         };
         let before = self.problems.len();
         let props = last_of_each(object);
@@ -92,10 +89,10 @@ impl Reader<'_> {
             );
         }
         let Some(command) = command else {
-            return false;
+            return;
         };
         if self.problems.len() != before {
-            return false;
+            return;
         }
         self.rules.push(UserRule {
             span: self.places.span(node.range()),
@@ -104,7 +101,6 @@ impl Reader<'_> {
             when,
             args,
         });
-        true
     }
 
     fn string(&mut self, prop: &ObjectProp<'_>, why: &str) -> Option<Placed<String>> {
