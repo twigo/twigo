@@ -1045,7 +1045,9 @@ impl Core {
         }
     }
 
-    /// The supervisor of the core's duties, which have not started yet.
+    /// The supervisor of the core's duties, which have not started yet, and
+    /// of its threads, which tell it of a panic: the settings watch starts
+    /// here, the kubeconfig watch with its duty, and the state writer before.
     fn supervisor(
         self: &Arc<Self>,
         status: watch::Receiver<Status>,
