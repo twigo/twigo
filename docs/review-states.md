@@ -639,6 +639,7 @@ New Terminal's key is on the physical key that types the backtick on a US keyboa
 ## Files the host reads at its start
 
 The core reads the admin's policy file, the person's `protection.json`, `state.json` and `audit.jsonl` once, as it starts, from the host's directory, which the host makes under a random name as it starts.
+It reads the person's `settings.json` and `keybindings.json` as it starts too, from `data/`, which is the host's configuration directory as well as its data, and then watches them, so an edit of the run's copy takes effect at once.
 `TWIGO_DEVHOST_SEED` names a directory whose tree the host copies into its own before the core reads it: `policy.json` at its top, and the core's files in `data/`.
 `pnpm --filter @twigo/desktop browser` passes the variable on, so a recipe stops the command and starts it again with the seed; give an absolute path.
 The seed is only read: the run writes to its copy, which the host removes as it ends.
@@ -648,6 +649,7 @@ A file the host cannot read cannot be copied, so a recipe makes an unreadable fi
 Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
 The command runs in the shell that holds only `env.sh`, which has no `seed`, so a recipe's start line names the seed's path in full.
 The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.
+The two settings recipes were written on 2026-12-08 from the core's words and the page's, before the webview's settings editor, and were not run in the page.
 
 ### The admin's policy file
 
@@ -754,6 +756,34 @@ mkdir -p $seed/data/audit.jsonl
 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/audit-unopenable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `The audit log could not be opened, so Twigo records none of what it sends to a cluster`, `audit.off`, `Reveal Log File` and `Report…`.
+Undo: `rm -r $seed`.
+
+### A settings file that does not parse
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/settings-unreadable
+mkdir -p $seed/data
+printf '{\n  "list.flash": false\n  "terminal.usePolicyProxy": false\n}\n' > $seed/data/settings.json
+```
+
+The comma after `false` is missing.
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-unreadable pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Reveal Log File` and `Report…`; it quotes no word of the file.
+Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read your settings.json when this terminal started, so every terminal goes through the proxy until it can.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
+Put the comma in `<the run's directory>/data/settings.json`: the notification goes, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
+Undo: `rm -r $seed`.
+
+### A setting whose value does not fit
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/settings-invalid
+mkdir -p $seed/data
+printf '{\n  "forwards.onStart": "paused",\n  "terminal.usePolicyProxy": true\n}\n' > $seed/data/settings.json
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-invalid pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Reveal Log File` and `Report…`.
+`forwards.onStart` stays at its default, `restore`, and `terminal.usePolicyProxy` is read: set the type of `$base` to Development and open a terminal, whose chip says `Proxy · read-write` and whose tooltip says `terminal.usePolicyProxy in your settings sends kind-twigo-review through the proxy.`
 Undo: `rm -r $seed`.
 
 ## More lists than the watch budget

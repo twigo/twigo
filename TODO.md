@@ -102,7 +102,6 @@ Findings that belong to no step yet.
   - Closing a dirty editor keeps its copy and Discard Changes asks nothing.
   - Compare with… offers the objects of the kind in the space and those opened lately, not another space's.
 - The integrated terminal (`twigo_core::terminal`, ARCHITECTURE 4.6):
-  - The person's `terminal.usePolicyProxy`, which turns the proxy on for `read-write` contexts too, waits for the settings files of M3; so far only the admin's policy file sets it.
   - On Ubuntu the global zshrc runs `compinit` while `ZDOTDIR` is still Twigo's (`crates/twigo-env/src/terminal.rs`), so `.zcompdump` is written into the terminal's directory and goes with its tab: each terminal builds its completion dump anew; not measured how long that takes.
 - The terminal (`packages/kube/src/xterm`, `packages/kube/src/terminal`, ARCHITECTURE 4.6):
   - `theme.ts` hands xterm the tokens in sRGB hex and carries an `@todo`: the WebGL addon's pattern glyphs, such as ░, throw on `oklch` (`drawPatternChar` in 0.20.0-beta.333); xterm.js had no issue for it on 2026-11-10.
@@ -112,8 +111,6 @@ Findings that belong to no step yet.
   - The HTTP request tester of 4.3 comes later: the `forward` tab has Open in browser and Copy address only.
   - A server that answers only after end of input gets no answer through a forward, as through kubectl on containerd: no half-close reaches the pod over `v4.channel.k8s.io`, and kubectl's SPDY tunnel loses the answer after 1 s on containerd 2.3.4 (kind 1.37, 2026-11-11, ARCHITECTURE 4.6).
     CRI-O was not read or run.
-  - What forwards do when the app starts is fixed: they come back as they were.
-    The settings files of M3 let a person choose: as they were, all stopped, or none.
   - A forward's `failure` is the runtime's text as it comes, which on containerd names the sandbox's id and both loopback dials.
   - A Pod target whose upgrade answers `404` fails as gone, though a kubelet answers `404` around its restart (ARCHITECTURE 4.6); it looks again at its next connection.
   - A `500` or a timeout from one pod behind a Service makes the forward `Reconnecting`, though another pod may be ready.

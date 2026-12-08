@@ -189,7 +189,7 @@ The hook of `twigo-log` records every panic first (4.10).
 - **The app-wide duties** run as tasks of their own under one supervisor, which `Core::start` builds: the catalog's sources, the contexts seen, the terminals' offers, the end of unlocks, the forwards' modes and the network.
   A duty that panics starts again, at most three times in five minutes, and logs it with its name and task id; past that, or when a thread of the core that cannot go on panics (the state writer once its lock is poisoned), or when the policy proxy's accept loop panics, which no restart brings back for the kubeconfigs that name its address, the fatal path runs, and the other duties go on.
   The network duty coalesces the OS's events in its own task, so a panic there starts it again with a new watch.
-  The kubeconfig watch and the state writer are threads, and report to the same supervisor; a start of the watch that panics counts as another panic of it, and a panic of the supervisor's own task takes the fatal path.
+  The kubeconfig watch, the settings watch (4.8) and the state writer are threads, and report to the same supervisor; a start of a watch that panics counts as another panic of it, and a panic of the supervisor's own task takes the fatal path.
 - **The MCP socket** (6.6) is the one duty of a supervisor of its own, `twigo_mcp::Server::run`, which the app's `setup` starts beside `Core::start`, as the development host does beside its core.
   Its loop starts again after a panic, at most three times in five minutes, and past that the log says that no agent connects, and no fatal path runs, since Twigo goes on without agents; a socket it cannot serve is one warning in the log, and the duty ends.
 - **The login shell's environment** is resolved by `Core::start` too, beside the duties, under `twigo_panic::contain` and not as a duty, since a resolution runs once and again only when the person retries (6.1).
@@ -225,7 +225,7 @@ The hook of `twigo-log` records every panic first (4.10).
   A panic of the X11 thread itself ends it, so the layout is read no more; only the log shows it.
 - **A task or thread that spawns bare** says its panic story where it spawns, in an `#[expect]` on the call, since clippy refuses `tokio::spawn`, `std::thread::spawn` and the other spawns otherwise ([decision](decisions/panics.md)).
 - **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, the proxy's connections and the development host's.
-- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `agent grants`, `grant uses`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, `mcp socket`, `mcp connection`, `mcp call`, and the threads `state writer` and `kubeconfig watch`.
+- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and a watch of files at each change of them, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `agent grants`, `grant uses`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, `mcp socket`, `mcp connection`, `mcp call`, and the threads `state writer`, `kubeconfig watch`, `settings watch` and `terminal kubeconfig watch`.
 
 A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
@@ -325,13 +325,13 @@ twigo/
 ├─ apps/desktop/              Tauri app: thin glue; src-tauri serves the command table over Tauri's IPC
 ├─ apps/devhost/              twigo-devhost: the command table over a WebSocket on 127.0.0.1, for the webview in a browser (2.1)
 ├─ crates/
-│  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report, an MCP client's reads and its grants (6.6); settings layers later (4.8)
-│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
+│  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report, an MCP client's reads and its grants (6.6), the settings files read, watched, layered and saved (4.8)
+│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache, the watch and the writer of the files a person or a tool writes
 │  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
 │  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3); what an open pod or node uses, from plain figures (3.6)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
-│  ├─ twigo-policy/           read-only modes and the person's protection file, the MCP clients' grants, authorize(), what an approval covers, audit log, the writer of a file for the person alone
+│  ├─ twigo-policy/           read-only modes and the person's protection file, the MCP clients' grants, authorize(), what an approval covers, audit log, the writer of a file for the person alone, the context glob
 │  ├─ twigo-redact/           what the webview and an agent may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
 │  ├─ twigo-kinds/            the kinds Twigo names and what their controllers make, resources and the paths of their objects, what a pod's status says, resource quantities: pure
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
@@ -373,7 +373,10 @@ Why these crates:
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
-  `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the kubeconfig's writer shares.
+  `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the writer of the files a person or a tool writes shares.
+  So is `ContextGlob`, the policy file's glob of a context's name, which the settings file's `[context:<glob>]` sections match with too (4.8), so a glob means one thing in both.
+- `twigo-kube` holds the watch and the writer of the files a person or a tool writes (`twigo_kube::files`), as the lowest crate that watches one: the kubeconfig's watch, a terminal's kubeconfig watch and the settings watch share the watch, and the kubeconfig's entries, an OIDC user's refreshed tokens and the settings files the writer, so `twigo-core` has no file watcher of its own.
+  The watch follows directories and the ends of symbolic links, again at each change, and reads a file that is not whole again until it is (4.8).
 - `twigo-redact` is pure and holds what the webview may see of a Secret and of a Helm release (3.6): the masks, the scrubbing of texts that may quote a value, the Reveals and `Held`.
   `twigo-describe` and `twigo-helm` are pure too and take it without the policy's gate, its tokio and its tower, and `twigo-core` takes it for open Secrets, apply, Reveal, approvals and the problem report.
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
@@ -1825,6 +1828,7 @@ Extensions add commands, not prefixes.
     A local port of 0 is refused.
     The bytes count since the app started, so a stop, a resume and a move keep them.
     A forward that ran listens on its port again at a start and waits, `Restored`; no credential plugin runs at a start.
+    So it is with `forwards.onStart` at `restore`, its default, for the space's first context (4.8): `stopped` puts the space's forwards back stopped and saves them so, and `none` forgets them and saves the space without them, while the ids they had stay given and each target's port keeps the local port it had last.
     A port that another process holds, or that another forward of Twigo holds, makes it `Failed` with that.
     Until the catalog has loaded, which outside the explicit mode waits for the login shell's environment, the restore refuses nothing, since neither the context nor its mode is known (the mode of a context the catalog does not list reads as read-only): a forward restored then is `Restored`, and the check that follows the load refuses it in place if it must.
     Once the catalog has loaded, one that its context's mode refuses as it is restored, or whose context the catalog does not list, begins `Failed` with that and closes whatever it accepts.
@@ -1870,8 +1874,10 @@ Extensions add commands, not prefixes.
     Its own entries reach nothing but the proxy, so `--context`, k9s `:ctx` or `config use-context` to any of them cannot reach real credentials by accident; entries a tool writes into it can (6.4).
     The proxy follows the current mode, so a relock applies to terminals that are already open.
     A write from a `guarded` terminal raises a Twigo approval.
-  - `terminal.usePolicyProxy` in the person's settings will turn the proxy on for `read-write` contexts too, once the settings files come (M3).
-    The policy file's `terminal.usePolicyProxy` forces it on for the contexts its globs match (4.8), and settings cannot turn that off.
+  - `terminal.usePolicyProxy` in the person's settings turns the proxy on for `read-write` contexts too, for every context or, in a `[context:<glob>]` section, for those its glob matches (4.8).
+    The kind is the policy file's first, then the mode's, then the person's, so nothing the person writes turns off what the policy or the mode turns on: the policy file's `terminal.usePolicyProxy` forces the proxy on for the contexts its globs match (`PolicyFile`), a context that is not `read-write` gets it (`Mode`), and only then does the setting give it (`Setting`).
+    A setting that cannot be read gives it too (`SettingsUnreadable`): while `settings.json` does not parse or cannot be read, and where a value of the key does not fit (4.8), so a file broken halfway through a save loosens nothing it tightened.
+    The chip's tooltip says which, and a change of the setting changes no running terminal, as a change of mode does not.
   - **The tab and its commands.**
     A terminal is a `twigo://<space>/terminal/<n>` editor of the panel, titled `Terminal <n>`, with `n` the first number no tab of the space has.
     New Terminal (⌃⇧\`) asks the core to create one for the space's context, and the tab opens its session as a shell tab does, with the terminal's size.
@@ -1999,10 +2005,10 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
 ### 4.8 Settings and state
 
 - **Layers**, lowest first, highest wins:
-  1. defaults (from contributed schemas);
-  2. user `settings.json` (JSONC);
-  3. context overrides (`"[context:prod-*]": { … }`, VS Code's language overrides turned into context globs);
-  4. policy.
+  1. the defaults, which `twigo_ipc::Settings` declares once with each key's type, and from which the schema the editor checks the file against is generated; contributed schemas join them later (7.2);
+  2. the person's `settings.json`, key by key;
+  3. its `[context:<glob>]` sections (`"[context:prod-*]": { … }`, VS Code's language overrides turned into context globs), for the contexts their globs match;
+  4. the policy, which no setting weakens: where the policy file and a setting both speak, as both turn on a terminal's proxy (4.6), the stricter holds.
 - **Policy** is an admin-managed file, `/Library/Application Support/Twigo/policy.json` or `/etc/twigo/policy.json`, and later MDM.
   It locks values: for example "contexts matching `prod-*` are read-only", "extensions only from these registries", "MCP off".
   So far it sets modes by context glob, what `read-only` does with a port-forward, and by context glob the terminals that go through the policy proxy whatever their mode (4.6), `{"contexts": {"prod-*": "read-only"}, "readOnly": {"allowPortForward": false}, "terminal": {"usePolicyProxy": ["prod-*"]}}`, and it is read once, as the app starts.
@@ -2020,9 +2026,28 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
   A client made and a grant given hold only once the file holds them, as a choice of protection does, while a grant withdrawn and a client forgotten hold at once, whatever the save does, since holding them until the file does would let an agent read what the person took back; a grant's last use is written at most once a minute, and a write of it that fails is only logged.
   It reads closed, as `protection.json` does, with the strictest reading, no grant: a file that cannot be read, is not JSON, has an unknown key, holds a value that does not read back or has a version this build does not know holds no client and is never written, so every agent's call answers `grants.unreadable` in Twigo's words, which say that no agent reads through Twigo until the person restores the file or moves it aside and starts Twigo again, the agents page says that Twigo cannot read the file, and every new client and grant is refused as `grants.unreadable` until Twigo starts again with a file it can read, which keeps a newer build's file through a downgrade; `problems_watch` lists it as `grants.unreadable` (4.10, [decision](decisions/kept-files.md)).
   A missing file holds no client, and the first client made writes it.
-- Settings are files the user edits as text, in the app's editor with a schema or in any other; a generated settings UI is later (7.2).
-  Changes are picked up live.
-  `keybindings.json` works the same way.
+- **The settings files**, `settings.json` and `keybindings.json`, are the person's, edited as text in the app's editor with a schema or in any other; a generated settings UI is later (7.2).
+  - They live in the configuration directory, Tauri's `app_config_dir`: on macOS `~/Library/Application Support/io.twigo.ide/`, the app-data directory, and on Linux `$XDG_CONFIG_HOME/io.twigo.ide/`, else `~/.config/io.twigo.ide/`, where dotfiles keep such files, not the data directory under `~/.local/share` ([`app_config_dir`](https://github.com/tauri-apps/tauri/blob/9379ff12ec0d87b969bb3e845acc5e34f19f5b31/crates/tauri/src/path/desktop.rs#L236-L245), Tauri 2.13.0, over dirs 7.0.0's `config_dir`).
+    `Core::new` takes it beside the data and cache directories, and the development host gives its own data directory.
+  - Both are JSONC, JSON with comments and trailing commas and nothing looser, read by one reader (`jsonc-parser`), which keeps the file's order and the place of each value; a key written twice counts as its last, as JSON reads it.
+  - `twigo-core` reads both as it starts, beside the state and the policy, so the forwards' restore and the first terminal see the settings, and then follows them with the settings watch (2.1) of the configuration directory, `twigo-kube`'s watch of the files a person or a tool writes (2.2).
+    It follows a symbolic link to a dotfiles directory to its end, again at each change, sees a save by rename, a delete and a re-create, and waits out a write in place caught halfway: a read that does not parse, or is empty, is read again at the next change or 200 ms later, and is taken once it is whole or reads the same twice.
+  - `settings.json` is read key by key: each top-level key into its type on its own, so a value that does not fit leaves that key at its default and the others as set, and a key Twigo does not know changes nothing else.
+    A key `[context:<glob>]` is a section, whose glob is the policy file's (`ContextGlob`: case-sensitive, `*` crosses `/`), and which sets only the keys a context may, those of `ContextSettings`, today `terminal.usePolicyProxy` and `forwards.onStart`.
+    For a context every section whose glob matches it sets its keys over the top-level values in the file's order, so the later one wins, and the core reads a context's values where they decide: a terminal's kind as it is created (4.6) and a space's forwards at a start, for its first context.
+    The webview reads its own keys, `workbench.colorTheme` and `list.flash`, from `settings_watch`, the top-level values without the sections, the first at once and again when they change.
+  - A file that does not parse, or whose top is not an object, keeps the values last read during the run, the defaults at start, and so does one that cannot be read; a missing file is the defaults.
+  - `terminal.usePolicyProxy` is the one key that reads closed, `true`, wherever its value cannot be read, since losing the file must not loosen what it tightens: for every context while the file does not parse or cannot be read, and where a value of the key does not fit, at the top or in a section for the contexts its glob matches; a section whose glob does not parse and that sets it to anything but `false` closes it for every context, as nothing says which contexts it meant.
+    A terminal it gives the proxy says so (`SettingsUnreadable`, 4.6).
+  - Twigo never writes either file on its own and never moves one aside: no migration, formatting or normalizing, since the text is the person's and an edit moved aside would be lost ([decision](decisions/settings-files.md)).
+    So neither has a version or a kept file's fixture: the names are what a person's file depends on, and a test pins every key.
+  - The editor follows a file's text and its version, the SHA-256 of its bytes, through `user_file_watch`, the first at once and again on each change of the bytes, and saves its text through `user_file_save`, the one way Twigo writes either file.
+    It refuses with `user-file.changed` when the file's version is no longer the one the editor's text was read at, writes through a symbolic link to its end with `twigo-kube`'s writer, which keeps an existing file's mode and, where the process may, its owner and group, and gives a new one 0600, makes the configuration directory if it is missing, and answers `user-file.unsaved` when the write fails.
+    The values follow from the watch reading the saved file, never from the request.
+    `user_file_reveal` shows the file, or the closest directory above it that exists.
+  - `keybindings.json` is a list of rules, which reach the webview through `keybindings_watch` in the file's order with the place of each part in UTF-16 code units, as the editor counts them, beside the problems of their shape Rust finds, `keybindings.unreadable` and `keybindings.invalid`, at their places; a rule with such a problem is left out, and a file that does not parse or is not a list sends none.
+    The webview resolves the keys, the commands and `when` (5.2).
+  - The settings' problems are Rust's and go to `problems_watch` (4.10); the keybindings' are the webview's and never do.
 - **State** is what the UI leaves behind and nobody edits by hand: layouts, recent items, command history, column choices ([research](research/state.md)).
   - It has two scopes, as VS Code's storage has: the app's, and each space's.
     The app keeps the rail's spaces in order, the active space, part sizes, quick-access history, the columns chosen per kind, the colours chosen for contexts and the interface zoom (4.1).
@@ -2255,6 +2280,12 @@ What a person needs when something goes wrong, and what a bug report holds, star
   Each is reported where it is logged, with Twigo's words and no path or value; a report of a code replaces its last.
   Each is logged at error where it fails, as are `kubeconfig.unwatched` (5.5) and `policy.file-unreadable` (4.8), while a kubeconfig file that does not parse is a warning, since the person's own file is what is wrong there.
   `audit.unwritten` is raised only by a write that failed, not by a log that could not move aside or open anew, which loses no line, and it goes with the next line that lands; `tokens.unsaved` stays while any user's refreshed tokens are in memory only, the registry holding those users by their oidc key, and goes when the last of them is written back by a later refresh, as `state.unsaved` goes with the next save that works.
+- The person's `settings.json` is listed there too, though it is no file of Twigo's own, since what Twigo makes of it changes what the person set up (4.8).
+  `settings.unreadable` holds while it does not parse, its top is not an object or it cannot be read, in words that say where (`does not parse at line 2, column 22`) or what failed (`cannot be read (permission denied)`), and that Twigo keeps the settings it last read, or its defaults, and has every new terminal go through the policy proxy until it can read the file.
+  `settings.invalid` holds while the file has places Twigo leaves out, in words that name the first three by their kind, line and column, and how many more, such as `a value that does not fit its key at line 2, column 23`; it goes while the file cannot be read, since nothing in it is read then.
+  Neither quotes a word of the file.
+  Each is logged as a warning with the file's path when it is reported or its words change, since the person's own file is what is wrong, and a later read that no longer has it takes it off the list and says so in the log at info.
+  The problems of `keybindings.json` never go there: the webview shows them with the file (5.2).
 - `problems_watch` answers the list and sends it again on every change.
   The list is the run's, not a window's: the files are read before any core exists, and the crates that fail do not know one.
   The window follows it from the start, and raises one notification when a code joins the list, in Rust's words, which say what it means for the person, with Reveal Log File and Report… beside Dismiss (4.7), or, for `protection.unreadable`, Start Over… with those two under more.

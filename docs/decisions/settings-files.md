@@ -1,0 +1,65 @@
+# The settings files are the person's: read key by key, never written on their own, and one key reads closed
+
+Decided 2026-12-08 (ARCHITECTURE 4.6, 4.8, 4.10).
+
+## Context
+
+`settings.json` and `keybindings.json` are files a person writes, in Twigo's editor or in any other, keeps in their dotfiles and copies between machines, as they do VS Code's.
+Twigo's other files are its own: `state.json`, `trust.json`, `protection.json` and `grants.json` hold what Twigo wrote for the person, with a version and a fixture, and are moved aside or never written when they cannot be read ([kept files](kept-files.md)).
+Neither rule fits a file whose every byte the person typed.
+
+A settings file is often broken for a moment: an editor that writes in place leaves half a file between two writes, a person types a value that does not fit, or a key a newer build knows reaches an older one.
+One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which sends the terminals of `read-write` contexts through the policy proxy, and Twigo must not loosen it because a file broke.
+
+## Decision
+
+- **Where.**
+  Both files live in the configuration directory, Tauri's `app_config_dir`: on macOS the app-data directory, and on Linux `$XDG_CONFIG_HOME/io.twigo.ide/`, else `~/.config/io.twigo.ide/`, where dotfiles keep such files.
+  `Core::new` takes it beside the data and the cache directories.
+- **One reader.**
+  Both are JSONC, read by one reader (`jsonc-parser`) that allows comments and trailing commas and nothing looser, and keeps the file's order and the place of each value, which reach the webview in UTF-16 code units, as the editor counts them.
+- **One watch.**
+  The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, sees a save by rename, a delete and a re-create, and takes a read that does not parse, or is empty, only once it is whole or reads the same twice, so a write in place caught halfway is not taken.
+  It is a duty thread under the supervisor, `settings watch`.
+- **Key by key.**
+  Each top-level key of `settings.json` is read into its type on its own: a value that does not fit leaves that key at its default, and a key Twigo does not know changes nothing else.
+  A `[context:<glob>]` section sets the keys a context may, over the top-level values, for the contexts the policy file's glob matcher (`ContextGlob`) says it matches, every matching section in the file's order.
+  A file that does not parse, whose top is not an object or that cannot be read keeps the values last read during the run, the defaults at start.
+- **The one key that reads closed.**
+  `terminal.usePolicyProxy` reads `true` wherever its value cannot be read: everywhere while the file cannot be read, where a value of it does not fit, and everywhere when a section whose glob does not parse sets it to anything but `false`.
+  A terminal says why it got the proxy (`SettingsUnreadable`).
+  The policy file and the mode come before the setting, so nothing the person writes turns off what they turn on.
+- **Never written on its own, never moved aside.**
+  Twigo writes a settings file only when the person saves it from Twigo's editor, and only the text they saved: no migration, formatting or normalizing.
+  A save is refused when the file changed on disk since the editor read it, goes through a symbolic link to its end, and keeps an existing file's mode, with `twigo-kube`'s writer, which the kubeconfig's entries share.
+  The values follow from the watch reading the saved file, never from the request.
+  A file that cannot be read is left where it is.
+- **No version and no fixture**, as the files carry none of Twigo's: the keys are what a person's file depends on, so a test pins every key, and a key a release has shipped is never renamed or removed.
+- **Problems go by their consumer.**
+  Rust decides what `settings.json` sets, so its problems are Rust's: `settings.unreadable` and `settings.invalid` in `problems_watch`, in words that give the place's kind, line and column and never a word of the file, logged as warnings, and gone once a read no longer has them.
+  The webview decides what `keybindings.json` binds, since the key and `when` grammars are its own, so Rust sends the rules' shape problems with the rules in `keybindings_watch` and puts nothing in `problems_watch`.
+
+## Why
+
+- Read whole, one value that does not fit would throw away every other setting until the next save, and a half-written file would flip them all for a moment; read key by key, a mistake costs the key it is in.
+- Kept from the last read, a file broken halfway through a save leaves what the person set in force; at start there is nothing earlier to keep, so the defaults hold, and `terminal.usePolicyProxy` reads closed.
+- A setting that tightens must not loosen when it cannot be read, as a protection file reads closed, but only that one key does: the others are preferences whose defaults lose the person nothing they relied on for safety.
+- A file moved aside or rewritten would lose the person's own text, comments and order, which no default gives back; a file left broken costs them only the values Twigo cannot read, and says where.
+- A save refused once the file changed keeps an edit made in another editor, which the person would otherwise overwrite without seeing it.
+- One watch and one writer for the files a person or a tool writes means a link to a dotfiles directory, an editor's save by rename and a write caught halfway are handled once, for the kubeconfig and the settings alike.
+
+## Consequences
+
+- A person whose `settings.json` does not parse keeps their last settings, sees one notice that says where, and gets every new terminal through the policy proxy until they fix it.
+- A value of `terminal.usePolicyProxy` that does not fit sends terminals through the proxy for the contexts it was meant for, not straight to the cluster.
+- A key renamed in Rust fails the test that pins the keys, and a renamed key after the first release needs a deprecation that still reads the old name.
+- A section with a glob that does not parse sets nothing, and closes the proxy everywhere if it would have turned it on.
+- A change of the settings changes no running terminal; a space's forwards read `forwards.onStart` once, at a start.
+
+## Where it is implemented
+
+- `crates/twigo-ipc/src/settings.rs` declares the keys, their defaults and the schema, and `crates/twigo-ipc/tests/ipc/settings.rs` pins them.
+- `crates/twigo-core/src/settings.rs` holds the files, their watch, their problems and the commands' methods; `settings/jsonc.rs` the reader, `settings/layers.rs` the layers and the closed key, and `settings/keybindings.rs` the rules' shape.
+- `crates/twigo-core/tests/cases/settings-cases.json` holds the reader and the schema to one set of texts.
+- `crates/twigo-kube/src/files.rs` holds the watch and the writer; `crates/twigo-policy/src/context_glob.rs` the glob.
+- `crates/twigo-core/src/terminal.rs` (`kind`) and `crates/twigo-core/src/forward.rs` (`restore_forwards`) read a context's settings.
