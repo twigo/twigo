@@ -354,6 +354,7 @@ fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_the
     let ends = |entry: &str, links: &[&str]| Way {
         end: Some((root.join("real/twigo"), root.join(entry))),
         links: links.iter().map(|link| root.join(link)).collect(),
+        missing_top: false,
     };
     let links = ["home/.config/io.twigo.ide", "home/dotfiles"];
 
@@ -396,6 +397,7 @@ fn a_link_in_the_root_directory_is_followed_and_taken_to_stay_as_it_is() {
         Way {
             end: Some((end.clone(), end.join(&missing))),
             links: Vec::new(),
+            missing_top: false,
         },
         "{link:?}"
     );
@@ -403,7 +405,7 @@ fn a_link_in_the_root_directory_is_followed_and_taken_to_stay_as_it_is() {
 
 #[cfg(unix)]
 #[test]
-fn a_way_is_walked_while_it_passes_a_link_or_ends_in_the_root_directory() {
+fn a_way_is_walked_while_it_passes_a_link_or_ends_at_a_missing_top_level_directory() {
     let (_tempdir, root) = canonical_tempdir();
     fs::create_dir(root.join("real")).unwrap();
     std::os::unix::fs::symlink("real", root.join("link")).unwrap();
@@ -413,6 +415,7 @@ fn a_way_is_walked_while_it_passes_a_link_or_ends_in_the_root_directory() {
     assert!(way(&root.join("link/settings.json")).walked());
     assert!(way(&top.join("settings.json")).walked());
     assert!(way(&top.join("twigo/settings.json")).walked());
+    assert!(!way(&top).walked(), "a file in the root directory");
 }
 
 #[cfg(unix)]

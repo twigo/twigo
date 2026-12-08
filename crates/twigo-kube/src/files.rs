@@ -11,8 +11,8 @@
 //! end: on macOS that would bring every file event below it into the watch,
 //! as notify's FSEvents stream gets a directory's whole tree and drops what
 //! is not watched only in its callback. For that reason it never watches the
-//! root directory, and walks a way that ends there, so a top-level directory
-//! made later is seen too.
+//! root directory, and walks a way that ends at a top-level directory that
+//! does not exist, so one made later is seen too.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -394,18 +394,18 @@ struct Way {
     /// or Fedora Atomic's `/home`, which it follows and takes to stay as
     /// they are.
     links: Vec<PathBuf>,
+    /// Whether it ends at a top-level directory that does not exist, whose
+    /// making the watch, which never watches the root directory, does not
+    /// see.
+    missing_top: bool,
 }
 
 impl Way {
     /// Whether only a walk sees it move: it passes a symbolic link, which
-    /// may be pointed elsewhere, or ends in the root directory, which the
-    /// watch does not watch for the top-level directory it needs.
+    /// may be pointed elsewhere, or ends at a top-level directory that does
+    /// not exist, which may be made.
     fn walked(&self) -> bool {
-        !self.links.is_empty()
-            || self
-                .end
-                .as_ref()
-                .is_some_and(|(dir, _)| dir.parent().is_none())
+        !self.links.is_empty() || self.missing_top
     }
 }
 
@@ -417,6 +417,7 @@ fn way(file: &Path) -> Way {
     let mut way = Way {
         end: None,
         links: Vec::new(),
+        missing_top: false,
     };
     let Ok(mut path) = std::path::absolute(file) else {
         return way;
@@ -435,8 +436,9 @@ fn way(file: &Path) -> Way {
                 };
                 path = to;
             }
-            Some(Step::End { dir, name }) => {
+            Some(Step::End { dir, name, last }) => {
                 let dir = canonical(dir);
+                way.missing_top = !last && dir.parent().is_none();
                 let entry = dir.join(name);
                 way.end = Some((dir, entry));
                 break;
@@ -463,8 +465,12 @@ enum Step {
         name: OsString,
         to: Option<PathBuf>,
     },
-    /// The path's last part, or the first that does not exist.
-    End { dir: PathBuf, name: OsString },
+    /// The path's last part, or the first that does not exist, and which.
+    End {
+        dir: PathBuf,
+        name: OsString,
+        last: bool,
+    },
 }
 
 /// The first step of the way to an absolute `path`: its first link, or its
@@ -495,7 +501,7 @@ fn step(path: &Path) -> Option<Step> {
                 return Some(Step::Link { dir, name, to });
             }
             Ok(_) if !last => dir = entry,
-            _ => return Some(Step::End { dir, name }),
+            _ => return Some(Step::End { dir, name, last }),
         }
     }
     None
