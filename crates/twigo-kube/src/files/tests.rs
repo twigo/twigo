@@ -227,6 +227,56 @@ fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
 
 #[cfg(unix)]
 #[test]
+fn the_watch_takes_the_directory_of_each_link_on_the_way_and_the_one_the_way_ends_in() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("real/twigo")).unwrap();
+    symlink("real", root.join("dotfiles")).unwrap();
+    symlink("dotfiles/twigo", root.join("io.twigo.ide")).unwrap();
+    let entries = |found: Vec<(PathBuf, PathBuf)>| -> Vec<PathBuf> {
+        assert!(found.iter().all(|(dir, entry)| entry.parent() == Some(dir)));
+        found.into_iter().map(|(_, entry)| entry).collect()
+    };
+
+    let file = dir.path().join("io.twigo.ide/settings.json");
+    assert_eq!(
+        entries(watched(&file)),
+        [
+            root.join("io.twigo.ide"),
+            root.join("dotfiles"),
+            root.join("real/twigo/settings.json"),
+        ]
+    );
+    let made_later = dir.path().join("io.twigo.ide/later/settings.json");
+    assert_eq!(
+        entries(watched(&made_later))[2],
+        root.join("real/twigo/later")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_directory_pointed_elsewhere_is_followed_to_its_new_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("io.twigo.ide");
+    for (name, text) in [("a", "a"), ("b", "b")] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        fs::write(dir.path().join(name).join("settings.json"), text).unwrap();
+    }
+    std::os::unix::fs::symlink("a", &config).unwrap();
+    let (_watch, reads) = follow(&config.join("settings.json"));
+
+    fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink("b", &config).unwrap();
+    read_until(&reads, Some("b"));
+    while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    fs::write(dir.path().join("b/settings.json"), "b2").unwrap();
+    read_until(&reads, Some("b2"));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_file_keeps_its_mode_and_its_group_and_a_new_one_only_its_user_reads() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let dir = tempfile::tempdir().unwrap();

@@ -3,15 +3,16 @@
 //!
 //! Writers replace such a file by a rename, write it in place, delete it and
 //! make it again, so a watch follows the files' directories rather than the
-//! files: the closest one that exists, so that a directory made later is
-//! seen too, and the directory of a symbolic link's target, which is where
-//! writes through the link land, or the closest one above the end of links
-//! that name no file, where a write through them makes it.
+//! files: the directory of each symbolic link on the way to a file, which
+//! pointing the link elsewhere changes, and the directory the way ends in,
+//! where writes through the links land, or the closest one that exists,
+//! where a write makes the file and a directory made later is seen.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -255,33 +256,82 @@ fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet
 }
 
 /// The directories to watch for `file`, canonical as the OS reports event
-/// paths, each with its entry on the way to `file`: the closest existing
-/// directory above it, and the directory of its target when it is a symlink,
-/// or the closest one above the end of its links when they name no file,
-/// where a write through them creates it.
+/// paths, each with its entry on the way to `file`: the directory of each
+/// symbolic link on the way, and the directory the way ends in, the file's
+/// or the closest one that exists. A link in the root directory is the
+/// system's, as macOS's `/var` is, and is left out: notify's FSEvents stream
+/// for `/` would get every file event below it and filter them only then.
 fn watched(file: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let mut found: Vec<_> = closest(file).into_iter().collect();
-    let landing = match file.canonicalize() {
-        Ok(target) => target.parent().map(|dir| (dir.to_owned(), target.clone())),
-        Err(_) => linked_end(file).ok().and_then(|end| closest(&end)),
+    let mut found = Vec::new();
+    let mut add = |dir: PathBuf, name: &OsStr| {
+        let dir = dir.canonicalize().unwrap_or(dir);
+        let entry = dir.join(name);
+        if !found.contains(&(dir.clone(), entry.clone())) {
+            found.push((dir, entry));
+        }
     };
-    if let Some(landing) = landing
-        && !found.contains(&landing)
-    {
-        found.push(landing);
+    let Ok(mut path) = std::path::absolute(file) else {
+        return found;
+    };
+    for _ in 0..=LINKS {
+        match step(&path) {
+            Some(Step::Link { dir, name, next }) => {
+                if dir.parent().is_some() {
+                    add(dir, &name);
+                }
+                path = next;
+            }
+            Some(Step::End { dir, name }) => {
+                add(dir, &name);
+                break;
+            }
+            None => break,
+        }
     }
     found
 }
 
-/// The closest existing directory above `path`, canonical, with its entry on
-/// the way to `path`.
-fn closest(path: &Path) -> Option<(PathBuf, PathBuf)> {
-    let mut entry = path;
-    while let (Some(parent), Some(name)) = (entry.parent(), entry.file_name()) {
-        if let Ok(dir) = parent.canonicalize() {
-            return Some((dir.clone(), dir.join(name)));
+/// Where the way to a path first meets a symbolic link, or where it ends.
+enum Step {
+    /// `name` in `dir` is a link, and the way goes on at `next`.
+    Link {
+        dir: PathBuf,
+        name: OsString,
+        next: PathBuf,
+    },
+    /// `name` in `dir` is the path's last part, or the first that does not
+    /// exist.
+    End { dir: PathBuf, name: OsString },
+}
+
+/// The first step of the way to an absolute `path`: its first link, or its
+/// end.
+fn step(path: &Path) -> Option<Step> {
+    let mut dir = PathBuf::new();
+    let mut rest = path.components();
+    while let Some(component) = rest.next() {
+        let name = match component {
+            Component::Normal(name) => name.to_owned(),
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                dir.pop();
+                continue;
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                dir.push(component);
+                continue;
+            }
+        };
+        let entry = dir.join(&name);
+        let last = rest.as_path().as_os_str().is_empty();
+        match fs::symlink_metadata(&entry) {
+            Ok(found) if found.is_symlink() => {
+                let next = dir.join(fs::read_link(&entry).ok()?).join(rest.as_path());
+                return Some(Step::Link { dir, name, next });
+            }
+            Ok(_) if !last => dir = entry,
+            _ => return Some(Step::End { dir, name }),
         }
-        entry = parent;
     }
     None
 }
