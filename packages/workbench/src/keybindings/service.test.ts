@@ -402,6 +402,33 @@ test("a user rule that names no command takes nothing from the rules under it, u
   expect(ran).toEqual(["palette", "later"]);
 });
 
+test("a command that registers late tells what listens to the changes of the keys, which hold the hints", () => {
+  const { keybindings, commands } = setup();
+  keybindings.register("user", [{ key: "mod+shift+p", command: "later" }]);
+  const changed = vi.fn();
+  keybindings.changes.subscribe(changed);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => undefined,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test("a context key that registers late tells what listens to the changes of the keys", () => {
+  const { keybindings, keys } = setup();
+  keybindings.register("user", [
+    { key: "mod+shift+p", command: "logs", when: "later" },
+  ]);
+  const changed = vi.fn();
+  keybindings.changes.subscribe(changed);
+  keys.registry.register([
+    { key: "later", type: "boolean", description: "Registers late." },
+  ]);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
 test("a rule whose key the layout cannot type is reported until a layout can", () => {
   const { keybindings } = setup();
   const source = keybindings.register("core", [
