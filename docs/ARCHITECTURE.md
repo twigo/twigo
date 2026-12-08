@@ -186,10 +186,10 @@ Twigo has one Rust process.
 A tokio task that panics does not take the process down: Twigo contains it where it happens, as [a decision](decisions/panics.md) records.
 The hook of `twigo-log` records every panic first (4.10).
 
-- **The app-wide duties** run as tasks of their own under one supervisor, which `Core::start` builds: the catalog's sources, the contexts seen, the terminals' offers, the end of unlocks, the forwards' modes and the network.
+- **The app-wide duties** run as tasks of their own under one supervisor, which `Core::start` builds: the catalog's sources, the contexts seen, the terminals' offers, the end of unlocks, the forwards' modes, kuberc's policy (6.2) and the network.
   A duty that panics starts again, at most three times in five minutes, and logs it with its name and task id; past that, or when a thread of the core that cannot go on panics (the state writer once its lock is poisoned), or when the policy proxy's accept loop panics, which no restart brings back for the kubeconfigs that name its address, the fatal path runs, and the other duties go on.
   The network duty coalesces the OS's events in its own task, so a panic there starts it again with a new watch.
-  The kubeconfig watch, the settings watch (4.8) and the state writer are threads, and report to the same supervisor; a start of a watch that panics counts as another panic of it, and a panic of the supervisor's own task takes the fatal path.
+  The kubeconfig watch, the settings watch (4.8), the kuberc watch (6.2) and the state writer are threads, and report to the same supervisor; a start of a watch that panics counts as another panic of it, and a panic of the supervisor's own task takes the fatal path.
 - **The MCP socket** (6.6) is the one duty of a supervisor of its own, `twigo_mcp::Server::run`, which the app's `setup` starts beside `Core::start`, as the development host does beside its core.
   Its loop starts again after a panic, at most three times in five minutes, and past that the log says that no agent connects, and no fatal path runs, since Twigo goes on without agents; a socket it cannot serve is one warning in the log, and the duty ends.
 - **The login shell's environment** is resolved by `Core::start` too, beside the duties, under `twigo_panic::contain` and not as a duty, since a resolution runs once and again only when the person retries (6.1).
@@ -225,7 +225,7 @@ The hook of `twigo-log` records every panic first (4.10).
   A panic of the X11 thread itself ends it, so the layout is read no more; only the log shows it.
 - **A task or thread that spawns bare** says its panic story where it spawns, in an `#[expect]` on the call, since clippy refuses `tokio::spawn`, `std::thread::spawn` and the other spawns otherwise ([decision](decisions/panics.md)).
 - **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, the proxy's connections and the development host's.
-- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and a watch of files at each change of them, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `agent grants`, `grant uses`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, `mcp socket`, `mcp connection`, `mcp call`, and the threads `state writer`, `kubeconfig watch`, `settings watch` and `terminal kubeconfig watch`.
+- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and a watch of files at each change of them, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `agent grants`, `grant uses`, `forward modes`, `kuberc` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, `mcp socket`, `mcp connection`, `mcp call`, and the threads `state writer`, `kubeconfig watch`, `settings watch`, `kuberc watch` and `terminal kubeconfig watch`.
 
 A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
@@ -326,7 +326,7 @@ twigo/
 ├─ apps/devhost/              twigo-devhost: the command table over a WebSocket on 127.0.0.1, for the webview in a browser (2.1)
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report, an MCP client's reads and its grants (6.6), the settings files read, watched, layered and saved (4.8)
-│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache, the watch and the writer of the files a person or a tool writes
+│  ├─ twigo-kube/             contexts, client factory, credential runner, kuberc's plugin policy, discovery/OpenAPI cache, the watch and the writer of the files a person or a tool writes
 │  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
 │  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3); what an open pod or node uses, from plain figures (3.6)
@@ -375,7 +375,7 @@ Why these crates:
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
   `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the writer of the files a person or a tool writes shares.
   So is `ContextGlob`, the policy file's glob of a context's name, which the settings file's `[context:<glob>]` sections match with too (4.8), so a glob means one thing in both.
-- `twigo-kube` holds the watch and the writer of the files a person or a tool writes (`twigo_kube::files`), as the lowest crate that watches one: the kubeconfig's watch, a terminal's kubeconfig watch and the settings watch share the watch, and the kubeconfig's entries, an OIDC user's refreshed tokens and the settings files the writer, so `twigo-core` has no file watcher of its own.
+- `twigo-kube` holds the watch and the writer of the files a person or a tool writes (`twigo_kube::files`), as the lowest crate that watches one: the kubeconfig's watch, a terminal's kubeconfig watch, the kuberc watch and the settings watch share the watch, and the kubeconfig's entries, an OIDC user's refreshed tokens and the settings files the writer, so `twigo-core` has no file watcher of its own.
   The watch follows the directory each file's way ends in once the symbolic links on the way, at its entry or at a directory above it, are followed to their end, which it does again at each change, at a link's own change where its entry lies in a directory the watch watches, and otherwise by a walk every 2 s rather than by watching a link's directory, but for a link in the root directory, the system's own, which it takes to stay as it is (5.5); and it takes a read that is not whole once it settles (4.8).
 - `twigo-redact` is pure and holds what the webview may see of a Secret and of a Helm release (3.6): the masks, the scrubbing of texts that may quote a value, the Reveals and `Held`.
   `twigo-describe` and `twigo-helm` are pure too and take it without the policy's gate, its tokio and its tower, and `twigo-core` takes it for open Secrets, apply, Reveal, approvals and the problem report.
@@ -2333,6 +2333,9 @@ What a person needs when something goes wrong, and what a bug report holds, star
   Neither quotes a word of the file.
   Each is logged as a warning with the file's path when it is reported or its words change, since the person's own file is what is wrong, and a later read that no longer has it takes it off the list and says so in the log at info.
   The problems of `keybindings.json` never go there: the webview finds them, and its list of them joins Rust's on the page (5.2).
+- kubectl's kuberc is listed there too, as `kuberc.unreadable`, while the file kubectl in the login shell reads exists and cannot be used, or `KUBERC` names one that is not there, since Twigo runs no credential plugin then (6.2).
+  Its words name the file and say why: that it cannot be read, that `KUBERC` names it and it does not exist, where its documents cannot be split (`line 3: invalid YAML document separator`), that no document is a valid Preference, or client-go's words for an invalid policy.
+  It is logged as a warning with the file's path when it is reported or its words change, and a later read that can use the file takes it off the list and says so in the log at info.
 - `problems_watch` answers the list and sends it again on every change.
   The list is the run's, not a window's: the files are read before any core exists, and the crates that fail do not know one.
   The window follows it from the start, and raises one notification when a code joins the list, in Rust's words, which say what it means for the person, with Reveal Log File and Report… beside Dismiss (4.7), or, for `protection.unreadable`, Start Over…, and for the codes of the two settings files, Open Settings (JSON) or Open Keyboard Shortcuts (JSON), with those two under more.
@@ -2835,7 +2838,7 @@ That is why `aws`, `gke-gcloud-auth-plugin` and `kubelogin` "are not found" in L
     Both runs share the one 10 s timeout.
 - **The result** is an `Arc<ShellEnv>` applied to every child process: exec plugins, terminals, tier-3 processes, agents.
   Twigo never calls `set_var` on its own process; that is unsafe once threads exist.
-- **The core reads `KUBECONFIG` and the proxy variables from `ShellEnv` explicitly**, in the catalog and in the connector.
+- **The core reads `KUBECONFIG` and the proxy variables from `ShellEnv` explicitly**, in the catalog and in the connector, and `PATH`, `HOME`, `KUBERC` and `KUBECTL_KUBERC` for the exec plugins and kuberc's policy (6.2).
   kube-rs reads them from the process environment, which on a Dock launch is launchd's.
 - **`--dump-env` is handled in `main()` before the Tauri builder**, so the single-instance plugin does not swallow it; `twigo mcp` is handled there too, right after Tauri's generated context, which names the identifier its socket's place goes by (6.6).
 - **Ordering.**
@@ -2858,6 +2861,10 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   The exec block is stripped from the config first, and the `gcp` and `azure` auth providers are refused with client-go's messages, since kube would run gcp's `cmd-path`.
   A token, basic auth or a client certificate in the user entry wins over its plugin, as in client-go, which reads an empty one as none.
 - **The credential runner.**
+  - Runs the program a bare command resolves to on the login shell's `PATH` by Go's `LookPath` rules, as client-go resolves it on kubectl's: an empty element is the current directory, a program found through a relative one is refused, and the file must be executable.
+    A `PATH` the entry's `env` sets is never searched.
+    The program runs with the command, cleaned as Go cleans a path, as its `argv[0]`, which is client-go's argv.
+    A bare command that does not resolve is `credentials.plugin-missing`, with the kubeconfig's install hint, before trust is asked, and its context looks again every 2 s, since nothing tells Twigo when a program is installed.
   - Uses `tokio::process` with the shell environment, then the entry's `env`, then `KUBERNETES_EXEC_INFO`; null stdin, its own process group, killed whole on a timeout, a cancel or the app's quit, and stdout capped at 1 MiB.
     It waits for stdout to close but not stderr, which a helper the plugin left running may hold, and reads stderr to its end in the background so that helper never meets a broken pipe; client-go hands stderr to the terminal.
     The panel gets the first and the last 8 KiB of stderr: device codes and URLs come first, errors last.
@@ -2894,10 +2901,24 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   Headlamp #7879 is the failure this avoids.
 - **Kubeconfig trust**, adapted from VS Code's workspace trust.
   - An exec plugin is a command chosen by whoever wrote the kubeconfig.
-  - On the first start, Twigo lists every exec plugin the kubeconfigs name, with the contexts that use each, and the person trusts them once.
-  - A new or changed entry (a different digest of command, args and env) asks when its space activates, before it runs.
+  - On the first start, Twigo lists every exec plugin the kubeconfigs name, with the contexts that use each, and the person trusts them once; those kuberc's policy denies are listed apart, with its reason, and cannot be trusted.
+  - A new or changed plugin (a different digest of the command as written, the program it resolves to, its args and env) asks when its space activates, before it runs, so a login shell whose `PATH` resolves a bare command elsewhere asks again.
+  - A plugin runs only when kuberc's policy allows it and the person trusts it.
   - The digests live in `trust.json` beside the state store, which only Rust writes.
     It reads closed: a file that cannot be read, has another version or a key nothing reads moves aside as `trust.json.unreadable` and trusts nothing, so each plugin asks again, and is listed as the problem `trust.set-aside` (4.10, [decision](decisions/kept-files.md)).
+- **kuberc's credential plugin policy**, which kubectl 1.37 reads from its kuberc ([`LoadKuberc`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L357-L377), [`decodePreference`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/marshal.go#L40-L105)) and client-go enforces ([exec.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/plugin/pkg/client/auth/exec/exec.go#L581-L703)), binds Twigo's plugins too ([decision](decisions/kuberc-plugin-policy.md)).
+  - `twigo_kube::kuberc` finds the file from the login shell's environment in kubectl's order: `KUBECTL_KUBERC=false` or `KUBERC=off` turns it off, a `KUBERC` that is set names it, and else it is `$HOME/.kube/kuberc`.
+    A login shell with no `HOME` has none, where kubectl would read `.kube/kuberc` below its working directory.
+  - It takes the first document that is a Preference of `v1alpha1` or `v1beta1` and decodes, as kubectl does, and of it only `credentialPluginPolicy` and `credentialPluginAllowlist`, validated and in client-go's words.
+    The other fields count only for their types, which decide whether a document is one, and a `v1alpha1` Preference has no policy and allows every plugin, as in kubectl.
+  - It reads closed: a file that exists and cannot be read, a link whose end is missing included, one whose documents kubectl cannot split, one with no usable Preference, a `v1` one alone included until a Kubernetes release tags `v1`, an invalid policy, or a file `KUBERC` names that is not there denies every plugin and is listed as `kuberc.unreadable` (4.10).
+    No file at the default place allows, as in kubectl, which only warns for a default file it cannot use.
+  - The core follows the file as a duty (2.1) through `twigo_kube::files`' watch and its settling, so a write caught halfway or a file deleted to be written again loosens nothing, and follows its place with the login shell's environment.
+  - `twigo_kube::credentials` checks the policy right before each run of a plugin and before it hands out a kept credential, with the allowlist matched as client-go matches it: the cleaned command or the program it runs as listed, else an entry of the program's name that the login shell's `PATH` resolves to the same program.
+    client-go keeps what an entry resolved to for the authenticator's life; Twigo resolves the entries again at each check, since it runs for days.
+  - A denial is `credentials.plugin-denied`, in client-go's words with the kuberc's path, and no request retries it; a policy that starts denying drops the credentials its plugins keep at once.
+  - The context's status-bar item says that kuberc denies its plugin, ahead of trust, and looks again every 2 s, since an allowlist resolves programs that may be installed later.
+  - kubectl in a terminal reads kuberc itself (6.4), and the credential the policy proxy sends upstream comes through the same runner, so the policy holds there too.
 - **The deprecated `auth-provider: oidc`.**
   - Twigo refreshes it as client-go does: the id-token until 10 s before its `exp`, then discovery and a `refresh_token` grant, with the IdP's CA and the login shell's proxy.
   - It writes the new id-token and refresh-token back to the user's file, as kubectl does, since the file is the token store every client shares and Dex rotates the refresh token on every refresh (the owner's choice, 2026-11-01).
@@ -3078,6 +3099,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     That includes tier-3 processes, agents and terminals.
   - The terminal of a `read-write` context from the user's kubeconfig uses real credentials by design: it is the user's own shell, like any terminal app (4.6).
   - A user's kuberc, `$KUBERC` or else `~/.kube/kuberc`, can default any flag of a kubectl command, `--kubeconfig`, `--context` and `--server` included, as kubectl checks only a flag's form there ([`applyOverrides`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L166-L223)), so kubectl in a proxy terminal can go to a cluster with the user's own credentials; `KUBERC=off` or `KUBECTL_KUBERC=false` turns kuberc off.
+    Its policy for credential plugins binds Twigo's own plugins too (6.2), and kubectl in a terminal enforces it itself.
   - A startup file that sets `KUBECONFIG` replaces the terminal's in a shell other than zsh, bash, fish and pwsh, since an interactive shell reads it after Twigo set the variable, and that terminal's tab warns of it: a proxy terminal then reaches clusters with the person's own credentials, and a kubeconfig terminal is no longer pinned (without Twigo's files, macOS 27.2's `/bin/zsh -l -i` and `/bin/bash -i` with such a startup file and `KUBECONFIG` set printed the startup file's value, 2026-11-11).
     In those four Twigo sets it again once their startup files are done (4.6), and what runs after that can still set another, with the same outcome and no warning (with Twigo's files, macOS 27.2's zsh 5.9 as `/bin/zsh -i` under a `precmd`, a `.zshrc` that `exec`s bash or tmux 3.7c, and a typed `exec zsh` or `source ~/.zshrc`, and bash 3.2.57 and 5.3.15 under a `PROMPT_COMMAND`, each printed the person's value, 2026-11-11):
     - a startup file of zsh when an `/etc/zshenv` sets `ZDOTDIR`, which zsh reads before any `ZDOTDIR`, so the person's files run without Twigo's;

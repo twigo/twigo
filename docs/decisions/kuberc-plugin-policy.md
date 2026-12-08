@@ -1,0 +1,43 @@
+# kuberc's credential plugin policy binds Twigo's plugins, a kuberc that cannot be used denies, and trust covers the program a command resolves to
+
+Decided 2026-12-08 (ARCHITECTURE 4.10, 6.2, 6.4).
+
+## Context
+
+kubectl 1.37 reads a policy for exec credential plugins from its kuberc: `credentialPluginPolicy` is `AllowAll`, `DenyAll` or `Allowlist`, and `credentialPluginAllowlist` lists the commands an allowlist lets run ([`LoadKuberc`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L357-L377), [`decodePreference`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/marshal.go#L40-L105), [the `v1beta1` Preference](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/config/v1beta1/types.go#L76-L133)).
+client-go checks it right before each run of a plugin, and matches an allowlist against the command and the program it resolves to ([exec.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/plugin/pkg/client/auth/exec/exec.go#L581-L703)).
+Twigo ran its plugins without reading kuberc, so a person or an organisation that denied a plugin to kubectl still had it run by Twigo.
+
+Twigo ran a bare command, such as `aws`, through the child's `PATH`: the entry's `PATH` where its `env` set one, else the login shell's.
+client-go looks it up on kubectl's own `PATH` and ignores the entry's.
+Trust covered the command as written, so trusting `aws` trusted whatever `aws` a `PATH` found at each run.
+
+kubectl reads a kuberc leniently: a default file that cannot be read or holds no usable Preference only warns and runs every plugin, and only a file `KUBERC` names fails kubectl.
+
+## Decision
+
+- **Twigo checks kuberc's policy as client-go does**, right before each run and before it hands out a kept credential, with client-go's validation, matching order and words, and the kuberc's path in front of them.
+  It finds the file from the login shell's environment, in kubectl's order: `KUBECTL_KUBERC=false` or `KUBERC=off` turns it off, a `KUBERC` that is set names it, and else it is `$HOME/.kube/kuberc`.
+  It reads the first document that is a Preference of `v1alpha1` or `v1beta1` and decodes, as kubectl does, and only the policy's fields: the others count only for their types, which decide whether a document is one.
+  A `v1alpha1` Preference has no policy and allows every plugin, as in kubectl.
+  `v1` is not read until a Kubernetes release tags it.
+- **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a link whose end is missing, a file whose documents kubectl cannot split, one with no usable Preference, a `v1` one among them, an invalid policy, or a file `KUBERC` names that is not there.
+  No file at the default place allows, as in kubectl.
+  This is stricter than kubectl for a default file, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.
+- **A policy that starts denying drops the credentials its plugins keep at once**, and a denied plugin is shown apart in the first start's review, with kuberc's reason and nothing to trust.
+  A denial is `credentials.plugin-denied`, which no request retries.
+- **A bare command resolves on the login shell's `PATH` by Go's `LookPath` rules**, ignoring a `PATH` in the entry's `env`, as client-go resolves it on kubectl's: an empty element is the current directory, a program found through a relative one is refused, and the file must be executable.
+  The runner spawns the resolved program with the command as its `argv[0]`, which is client-go's argv, so the program the allowlist checked is the one that runs.
+  A bare command that does not resolve says `credentials.plugin-missing`, with the kubeconfig's install hint, before trust is asked.
+- **Trust covers the command as written and the program it resolves to**, with its arguments and environment.
+  A change of the login shell's `PATH` that resolves the command elsewhere asks again.
+  `trust.json`'s format stays, and the digests of the trust it held before stop matching once, which no release has shipped.
+- **A plugin runs only when kuberc allows it and the person trusts it.**
+
+## Consequences
+
+- An allowlist resolves its bare entries afresh at each check, where client-go keeps what one resolved for the authenticator's life: kubectl's process is short, and Twigo's runs for days.
+- A context whose plugin is missing or denied looks again every 2 s while a page follows it, since an allowlist's entries and the command resolve on programs that may be installed later, and nothing tells Twigo.
+- A login shell with no `HOME` has no kuberc, where kubectl would read `.kube/kuberc` below its working directory.
+- kubectl in a terminal reads kuberc itself, and the credential Twigo's policy proxy sends upstream comes through the same runner, so the policy holds there too.
+- Only Unix's `LookPath` is mirrored; Windows is not.
