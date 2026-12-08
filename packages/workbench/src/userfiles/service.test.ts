@@ -169,6 +169,40 @@ test("text typed while a save is on its way stays a copy of its own, made of the
 });
 
 test.each([
+  ["answered", true],
+  ["refused", false],
+])(
+  "a save asked for while one is on its way runs once that one is %s, with the text of then, and those asked for meanwhile join it",
+  async (_, answered) => {
+    const { files, fake } = await followed();
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const first = files.save("settings");
+    files.edit("settings", '{"a": 6}');
+    const next = files.save("settings");
+    files.edit("settings", '{"a": 7}');
+    const joined = files.save("settings");
+    expect(fake.requests("user_file_save")).toHaveLength(1);
+
+    if (answered) held.release({ version: B });
+    else held.refuse("user-file.changed", "changed on disk");
+    await act(() => first.catch(() => undefined));
+    expect(fake.requests("user_file_save")).toEqual([
+      { file: "settings", text: '{"a": 5}', base: A },
+      { file: "settings", text: '{"a": 7}', base: answered ? B : A },
+    ]);
+    expect(files.saving("settings")).toBe(true);
+    files.edit("settings", '{"a": 8}');
+    held.release({ version: C });
+    await act(() => Promise.all([next, joined]));
+    expect(fake.requests("user_file_save")).toHaveLength(2);
+    expect(files.text("settings")).toBe('{"a": 8}');
+    expect(files.dirty("settings")).toBe(true);
+    expect(files.changed("settings")).toBe(false);
+  },
+);
+
+test.each([
   ["the watch's newer version comes before the save's answer", true],
   ["the save's answer comes before the watch's newer version", false],
 ])(

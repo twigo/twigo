@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import type { Backend, FileVersion, UserFile } from "@twigo/protocol";
+import type {
+  Backend,
+  FileVersion,
+  UserFile,
+  UserFileSaved,
+} from "@twigo/protocol";
 import { Changes } from "../changes";
 import { Backups } from "../state/backups";
 import { appKeys } from "../state/keys";
@@ -32,6 +37,13 @@ interface Held {
   following: boolean;
 }
 
+/** A save on its way: the text it sent, its end, and the one save more asked for meanwhile. */
+interface Saving {
+  readonly text: string;
+  readonly done: Promise<void>;
+  next?: Promise<void>;
+}
+
 /**
  * The text of `settings.json` and `keybindings.json` as the app's editors
  * hold it (ARCHITECTURE 4.8): the file as it is on disk, which the core sends
@@ -57,8 +69,7 @@ export class UserFiles {
       },
     ]),
   );
-  /** The text each save on its way sent. */
-  readonly #saving = new Map<UserFile, string>();
+  readonly #saving = new Map<UserFile, Saving>();
   readonly #backups: Backups<Copy, "app">;
 
   constructor(
@@ -161,20 +172,38 @@ export class UserFiles {
    * written is the file unless the watch has brought a version since; what
    * was typed meanwhile is made of the version written, so a newer one is a
    * change under it. A version the watch brings with the text sent is the
-   * save's own, which the copy is made of at once.
+   * save's own, which the copy is made of at once. A save asked for while
+   * one is on its way runs once that one ends, with the text of then, as VS
+   * Code queues it, and those asked for meanwhile join it.
    */
-  async save(file: UserFile): Promise<void> {
-    const held = this.#of(file);
-    const { copy } = held;
-    if (!copy || this.#saving.has(file)) return;
-    this.#saving.set(file, copy.text);
+  save(file: UserFile): Promise<void> {
+    const saving = this.#saving.get(file);
+    if (saving) {
+      const again = () => this.save(file);
+      saving.next ??= saving.done.then(again, again);
+      return saving.next;
+    }
+    const { copy } = this.#of(file);
+    if (!copy) return Promise.resolve();
+    const { text, base } = copy;
+    const done = this.#written(
+      file,
+      copy,
+      this.backend.invoke("user_file_save", { file, text, base }),
+    );
+    this.#saving.set(file, { text, done });
     this.changes.emit();
+    return done;
+  }
+
+  async #written(
+    file: UserFile,
+    copy: Copy,
+    answer: Promise<UserFileSaved>,
+  ): Promise<void> {
+    const held = this.#of(file);
     try {
-      const { version } = await this.backend.invoke("user_file_save", {
-        file,
-        text: copy.text,
-        base: copy.base,
-      });
+      const { version } = await answer;
       const shown = this.text(file);
       if (held.disk?.version === copy.base) {
         held.disk = { text: copy.text, version };
@@ -209,7 +238,7 @@ export class UserFiles {
   #take(file: UserFile, disk: Disk): void {
     const held = this.#of(file);
     const { copy } = held;
-    const sent = this.#saving.get(file);
+    const sent = this.#saving.get(file)?.text;
     held.disk = disk;
     if (sent === undefined && copy?.text === (disk.text ?? ""))
       held.copy = undefined;
