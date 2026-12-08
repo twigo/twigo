@@ -156,21 +156,73 @@ impl Settings {
         schema.insert("additionalProperties".to_owned(), false.into());
         schema.insert("allowComments".to_owned(), true.into());
         schema.insert("allowTrailingCommas".to_owned(), true.into());
-        RecursiveTransform(unwrap_description).transform(&mut schema);
+        RecursiveTransform(for_monaco).transform(&mut schema);
         schema.into()
     }
 }
 
-/// Joins the lines of a doc's paragraph, which Monaco's hover would show as
-/// paragraphs of their own.
-fn unwrap_description(schema: &mut Schema) {
-    if let Some(Value::String(description)) = schema.get_mut("description") {
-        *description = description
-            .split("\n\n")
-            .map(|paragraph| paragraph.replace('\n', " "))
-            .collect::<Vec<_>>()
-            .join("\n\n");
+/// Gives the docs as VS Code's settings give theirs, for Monaco's hover to
+/// show the key's description on the key and on its values, with a value's
+/// own after it. A choice of documented values goes as an `enum` beside their
+/// descriptions, not as schemars' `oneOf` of described constants, where the
+/// hover takes the matched constant's description for the key's. A text with
+/// a code span goes as Markdown, which the hover would otherwise escape.
+fn for_monaco(schema: &mut Schema) {
+    if let Some((values, descriptions)) = described_values(schema) {
+        schema.remove("oneOf");
+        schema.insert("type".to_owned(), "string".into());
+        schema.insert("enum".to_owned(), values.into());
+        let key = if descriptions.iter().any(|text| markdown(text)) {
+            "markdownEnumDescriptions"
+        } else {
+            "enumDescriptions"
+        };
+        schema.insert(key.to_owned(), descriptions.into());
     }
+    if let Some(Value::String(description)) = schema.remove("description") {
+        let description = unwrapped(&description);
+        let key = if markdown(&description) {
+            "markdownDescription"
+        } else {
+            "description"
+        };
+        schema.insert(key.to_owned(), description.into());
+    }
+}
+
+/// The constants and their descriptions of a `oneOf` that lists only
+/// described strings, as schemars gives an enum whose unit variants all have
+/// docs.
+fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<String>)> {
+    schema
+        .get("oneOf")?
+        .as_array()?
+        .iter()
+        .map(|choice| {
+            let choice = choice.as_object()?;
+            if choice.len() != 3 || choice.get("type")? != "string" {
+                return None;
+            }
+            Some((
+                choice.get("const")?.clone(),
+                unwrapped(choice.get("description")?.as_str()?),
+            ))
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|choices| choices.into_iter().unzip())
+}
+
+/// A doc's paragraphs, each on one line, which Monaco's hover would show line
+/// by line as paragraphs.
+fn unwrapped(doc: &str) -> String {
+    doc.split("\n\n")
+        .map(|paragraph| paragraph.replace('\n', " "))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn markdown(text: &str) -> bool {
+    text.contains('`')
 }
 
 /// What the saved forwards of a space do when Twigo starts.

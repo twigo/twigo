@@ -2929,28 +2929,22 @@ export const SETTINGS_SCHEMA: object = {
   "patternProperties": {
     "^\\[context:(.+)\\]$": {
       "additionalProperties": false,
-      "description": "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
+      "markdownDescription": "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
       "properties": {
         "forwards.onStart": {
           "default": "restore",
           "description": "What the saved forwards of a space do when Twigo starts.",
-          "oneOf": [
-            {
-              "const": "restore",
-              "description": "They come back as they were: running ones start again.",
-              "type": "string"
-            },
-            {
-              "const": "stopped",
-              "description": "They come back stopped.",
-              "type": "string"
-            },
-            {
-              "const": "none",
-              "description": "They are forgotten; the next forward still takes a new id.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "restore",
+            "stopped",
+            "none"
+          ],
+          "enumDescriptions": [
+            "They come back as they were: running ones start again.",
+            "They come back stopped.",
+            "They are forgotten; the next forward still takes a new id."
+          ],
+          "type": "string"
         },
         "terminal.usePolicyProxy": {
           "default": false,
@@ -2965,23 +2959,17 @@ export const SETTINGS_SCHEMA: object = {
     "forwards.onStart": {
       "default": "restore",
       "description": "What the saved forwards of a space do when Twigo starts.",
-      "oneOf": [
-        {
-          "const": "restore",
-          "description": "They come back as they were: running ones start again.",
-          "type": "string"
-        },
-        {
-          "const": "stopped",
-          "description": "They come back stopped.",
-          "type": "string"
-        },
-        {
-          "const": "none",
-          "description": "They are forgotten; the next forward still takes a new id.",
-          "type": "string"
-        }
-      ]
+      "enum": [
+        "restore",
+        "stopped",
+        "none"
+      ],
+      "enumDescriptions": [
+        "They come back as they were: running ones start again.",
+        "They come back stopped.",
+        "They are forgotten; the next forward still takes a new id."
+      ],
+      "type": "string"
     },
     "list.flash": {
       "default": true,

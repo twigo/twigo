@@ -16,5 +16,9 @@ declare module "monaco-editor/languages/features/json/jsonWorker" {
       },
     );
     doValidation(uri: string): Promise<{ readonly message: string }[]>;
+    doHover(
+      uri: string,
+      position: { readonly line: number; readonly character: number },
+    ): Promise<{ readonly contents: readonly string[] } | null>;
   }
 }

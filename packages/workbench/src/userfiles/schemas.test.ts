@@ -1,6 +1,7 @@
 import { Uri } from "monaco-editor/editor";
 import { JSONWorker } from "monaco-editor/languages/features/json/jsonWorker";
 import { jsonDefaults } from "monaco-editor/languages/features/json/register";
+import { SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
 import { expect, test } from "vitest";
 import { setJsonSchema } from "../monaco/json";
 import { keybindingsSchema, whenSuggestions, whenWordAt } from "./schemas";
@@ -10,13 +11,15 @@ const COMMANDS = [
   { id: "a.close", title: "Close", category: "File", internal: true },
 ];
 
-async function problemsOf(text: string): Promise<string[]> {
-  const model = Uri.from({ scheme: "twigo-edit", path: "/keybindings.json" });
-  setJsonSchema(
-    model,
-    "twigo-schema:/keybindings",
-    keybindingsSchema(COMMANDS),
-  );
+async function inWorker<T>(
+  file: UserFile,
+  schema: object,
+  text: string,
+  ask: (worker: JSONWorker, uri: string) => Promise<T>,
+): Promise<T> {
+  const model = Uri.from({ scheme: "twigo-edit", path: `/${file}.json` });
+  const source = `twigo-schema:/${file}`;
+  setJsonSchema(model, source, schema);
   const worker = new JSONWorker(
     {
       getMirrorModels: () => [{ uri: model, version: 1, getValue: () => text }],
@@ -27,10 +30,79 @@ async function problemsOf(text: string): Promise<string[]> {
       enableSchemaRequest: false,
     },
   );
-  const found = await worker.doValidation(model.toString());
-  setJsonSchema(model, "twigo-schema:/keybindings", undefined);
+  try {
+    return await ask(worker, model.toString());
+  } finally {
+    setJsonSchema(model, source, undefined);
+  }
+}
+
+async function problemsOf(text: string): Promise<string[]> {
+  const found = await inWorker(
+    "keybindings",
+    keybindingsSchema(COMMANDS),
+    text,
+    (worker, uri) => worker.doValidation(uri),
+  );
   return found.map(({ message }) => message);
 }
+
+async function hoverOf(text: string, at: string): Promise<string | undefined> {
+  const hover = await inWorker(
+    "settings",
+    SETTINGS_SCHEMA,
+    text,
+    (worker, uri) =>
+      worker.doHover(uri, { line: 0, character: text.indexOf(at) + 1 }),
+  );
+  return hover?.contents.join("\n\n");
+}
+
+const ON_START = "What the saved forwards of a space do when Twigo starts\\.";
+
+test.each([
+  ["", ""],
+  ['"[context:prod-*]": {', "}"],
+])(
+  "a hover on a value of forwards.onStart or on its key shows the key's description, and the value's after it where the value is one of them: %s",
+  async (open, close) => {
+    const text = (value: string) =>
+      `{${open}"forwards.onStart": "${value}"${close}}`;
+    expect(await hoverOf(text("paused"), '"paused"')).toBe(ON_START);
+    const stopped = `${ON_START}\n\n\`stopped\`: They come back stopped\\.`;
+    expect(await hoverOf(text("stopped"), '"stopped"')).toBe(stopped);
+    expect(await hoverOf(text("stopped"), '"forwards.onStart"')).toBe(stopped);
+  },
+);
+
+test("a hover on any setting's key shows its description first, at the top and in a section, and on a section the section's, its code span kept", async () => {
+  type Properties = Record<string, { default: unknown; description: string }>;
+  const schema = SETTINGS_SCHEMA as {
+    properties: Properties;
+    patternProperties: Record<string, { properties: Properties }>;
+  };
+  const [section] = Object.values(schema.patternProperties);
+  if (!section) throw new Error("no section");
+  const places: [Properties, (entry: string) => string][] = [
+    [schema.properties, (entry) => `{${entry}}`],
+    [section.properties, (entry) => `{"[context:prod-*]": {${entry}}}`],
+  ];
+  for (const [properties, place] of places) {
+    for (const [key, { default: value, description }] of Object.entries(
+      properties,
+    )) {
+      const hover = await hoverOf(
+        place(`"${key}": ${JSON.stringify(value)}`),
+        `"${key}"`,
+      );
+      const shown = hover?.replace(/\\(.)/g, "$1");
+      expect(shown?.slice(0, description.length), key).toBe(description);
+    }
+  }
+  expect(await hoverOf('{"[context:prod-*]": {}}', '"[context')).toBe(
+    "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
+  );
+});
 
 test.each([
   [

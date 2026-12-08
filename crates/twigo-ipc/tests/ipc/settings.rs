@@ -114,7 +114,11 @@ fn the_schema_names_every_key_with_its_default_and_its_description() {
         })
     );
     for (key, property) in properties {
-        let description = property["description"].as_str().unwrap_or_default();
+        let description = property
+            .get("description")
+            .or_else(|| property.get("markdownDescription"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         assert!(
             !description.is_empty() && !description.contains('\n'),
             "{key}: {description:?}"
