@@ -1,3 +1,4 @@
+import type { ClusterVersion } from "@twigo/protocol";
 import { useChanges, useWorkbench } from "@twigo/workbench";
 import { useClusterVersion, type Discovery } from "../discovery";
 
@@ -6,11 +7,16 @@ export const STREAM_NEEDS_CREATE = "cluster.streamNeedsCreate";
 /**
  * Whether kube-apiserver of this release authorizes the WebSocket upgrade of
  * an exec, an attach and a port-forward as `create` too, which it does from
- * 1.35 (ARCHITECTURE 6.3); a release that is not known, or not read, asks
- * for `get` only, and the refusal that may come says the rest.
+ * 1.35 (ARCHITECTURE 6.3), by the release whose features it runs, the
+ * emulated one where it emulates; a release that is not known, or not read,
+ * asks for `get` only, and the refusal that may come says the rest.
  */
-export function streamNeedsCreate(gitVersion: string | undefined): boolean {
-  const match = /^v(\d+)\.(\d+)/.exec(gitVersion ?? "");
+export function streamNeedsCreate(
+  version: ClusterVersion | undefined,
+): boolean {
+  const match = /^v(\d+)\.(\d+)/.exec(
+    version?.emulated ?? version?.gitVersion ?? "",
+  );
   if (!match) return false;
   const major = Number(match[1]);
   const minor = Number(match[2]);

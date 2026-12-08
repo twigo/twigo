@@ -44,4 +44,17 @@ pub enum Discovered {
 pub struct ClusterVersion {
     /// Such as `v1.33.4`.
     pub git_version: String,
+    /// The release whose features the server runs, such as `v1.34`, where
+    /// `/version` names one: a kube-apiserver started with
+    /// `--emulated-version` reports its binary's release in `git_version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub emulated: Option<String>,
+}
+
+impl ClusterVersion {
+    /// The release whose features the server runs.
+    pub fn release(&self) -> &str {
+        self.emulated.as_deref().unwrap_or(&self.git_version)
+    }
 }

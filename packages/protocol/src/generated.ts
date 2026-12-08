@@ -259,7 +259,13 @@ export type ClusterVersion = {
 /**
  * Such as `v1.33.4`.
  */
-gitVersion: string, };
+gitVersion: string, 
+/**
+ * The release whose features the server runs, such as `v1.34`, where
+ * `/version` names one: a kube-apiserver started with
+ * `--emulated-version` reports its binary's release in `git_version`.
+ */
+emulated?: string, };
 
 /**
  * The colors of Twigo's windows: light or dark as the system's appearance

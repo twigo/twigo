@@ -10,6 +10,7 @@ use twigo_cache::hub::allows;
 use twigo_ipc::{Access, ErrorCode, IpcError};
 use twigo_kube::client::Clients;
 use twigo_kube::errors::{Class, classify, request};
+use twigo_kube::release::cluster_version;
 
 /// How long the reviews and the read of the release take together, past
 /// which the refusal stays the server's.
@@ -56,13 +57,13 @@ async fn missing(
         return Some("get");
     }
     let release = clients.api.apiserver_version().await.ok()?;
-    if !needs_create(&release.git_version) {
+    if !needs_create(cluster_version(release).release()) {
         return None;
     }
     (!may("create").await?).then_some("create")
 }
 
-fn needs_create(git_version: &str) -> bool {
+fn needs_create(release: &str) -> bool {
     let number = |part: Option<&str>| {
         part?
             .split(|c: char| !c.is_ascii_digit())
@@ -70,7 +71,7 @@ fn needs_create(git_version: &str) -> bool {
             .parse::<u32>()
             .ok()
     };
-    let mut parts = git_version.trim_start_matches('v').split('.');
+    let mut parts = release.trim_start_matches('v').split('.');
     matches!(
         (number(parts.next()), number(parts.next())),
         (Some(major), Some(minor)) if (major, minor) >= (1, 35)

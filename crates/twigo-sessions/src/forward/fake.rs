@@ -218,6 +218,10 @@ impl Fake {
         self.objects.state().git_version = Some(git_version.to_owned());
     }
 
+    pub fn emulate(&self, major: u32, minor: u32) {
+        self.objects.state().emulating = Some((major, minor));
+    }
+
     pub fn allow(&self, verb: &str, subresource: &str, pod: &str) {
         self.objects
             .allow_on(Some(NAMESPACE), verb, "pods", subresource, Some(pod));

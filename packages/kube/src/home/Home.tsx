@@ -76,7 +76,7 @@ function HomeCounts({
   const version = useClusterVersion(
     services.discovery,
     more.length === 0 ? only : undefined,
-  );
+  )?.gitVersion;
   if (!space) return null;
 
   const open = (

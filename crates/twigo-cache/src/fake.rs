@@ -98,6 +98,9 @@ pub struct State {
     reviews_waiting: usize,
     /// The `gitVersion` `/version` answers, `v1.37.0` where none.
     pub git_version: Option<String>,
+    /// The release `/version` says the server emulates, as `emulationMajor`
+    /// and `emulationMinor`, none where it says none.
+    pub emulating: Option<(u32, u32)>,
     /// `/version` fails as over a dead connection.
     pub dead: bool,
     /// Every connection the clients dial is refused.
@@ -867,7 +870,12 @@ impl Fake {
                 return stream(receiver, false);
             }
             let git_version = state.git_version.as_deref().unwrap_or("v1.37.0");
-            return full(StatusCode::OK, &json!({ "gitVersion": git_version }), false);
+            let mut version = json!({ "gitVersion": git_version });
+            if let Some((major, minor)) = state.emulating {
+                version["emulationMajor"] = json!(major.to_string());
+                version["emulationMinor"] = json!(minor.to_string());
+            }
+            return full(StatusCode::OK, &version, false);
         }
         if state.unavailable > 0 {
             state.unavailable -= 1;

@@ -958,10 +958,12 @@ async fn refused_as(
     join: Join,
     refusal: kube::Error,
     release: &str,
+    emulating: Option<(u32, u32)>,
     grants: &[(&str, &str, &str)],
 ) -> (twigo_ipc::IpcError, usize) {
     let cluster = Cluster::default();
     cluster.state().git_version = Some(release.to_owned());
+    cluster.state().emulating = emulating;
     for (verb, subresource, pod) in grants {
         cluster.allow_on(Some("ns"), verb, "pods", subresource, Some(pod));
     }
@@ -1001,7 +1003,7 @@ async fn a_403_says_which_verb_the_person_lacks_on_the_subresource_of_the_pod_it
                 ErrorCode::StreamGetRefused,
             ),
         ] {
-            let (error, _) = refused_as(join.clone(), refusal(403), release, &grants).await;
+            let (error, _) = refused_as(join.clone(), refusal(403), release, None, &grants).await;
             let said = format!("{join:?} {release} {grants:?}");
             assert_eq!(error.code, code, "{said}");
             assert_eq!(error.kind, ErrorKind::Forbidden, "{said}");
@@ -1011,6 +1013,31 @@ async fn a_403_says_which_verb_the_person_lacks_on_the_subresource_of_the_pod_it
                 "{said}"
             );
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_follows_the_release_the_server_emulates_not_its_binary() {
+    let get = ("get", "exec", "web-1");
+    let create = ("create", "exec", "web-1");
+    for (release, emulating, grants, code) in [
+        ("v1.35.0", (1, 34), vec![get], ErrorCode::ServerForbidden),
+        (
+            "v1.35.0",
+            (1, 34),
+            vec![create],
+            ErrorCode::StreamGetRefused,
+        ),
+        (
+            "v1.37.0",
+            (1, 35),
+            vec![get],
+            ErrorCode::StreamCreateRefused,
+        ),
+    ] {
+        let join = Join::Exec(vec!["sh".to_owned()]);
+        let (error, _) = refused_as(join, refusal(403), release, Some(emulating), &grants).await;
+        assert_eq!(error.code, code, "{release} {emulating:?} {grants:?}");
     }
 }
 
@@ -1062,7 +1089,7 @@ async fn a_diagnosis_that_outlasts_its_limit_leaves_the_servers_refusal() {
 
 #[tokio::test(start_paused = true)]
 async fn a_refusal_that_is_no_403_asks_no_review() {
-    let (error, reviews) = refused_as(Join::Attach, refusal(404), "v1.37.0", &[]).await;
+    let (error, reviews) = refused_as(Join::Attach, refusal(404), "v1.37.0", None, &[]).await;
     assert_eq!(error.code, ErrorCode::ServerNotFound);
     assert_eq!(reviews, 0);
 }

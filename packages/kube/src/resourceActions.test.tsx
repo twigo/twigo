@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AccessQuery, ResourceRef } from "@twigo/protocol";
+import type { AccessQuery, ClusterVersion, ResourceRef } from "@twigo/protocol";
 import {
   ACCESS,
   context,
@@ -264,7 +264,11 @@ test.each(STREAMS)(
   async ({ command, subresource, noun }) => {
     const get = `You may not get pods/${subresource}; Twigo needs get, kubectl's SPDY only create`;
     const create = `From Kubernetes 1.35 ${noun} also needs create on pods/${subresource}`;
-    const cases: [string | Error, string[], string | undefined][] = [
+    const cases: [
+      string | ClusterVersion | Error,
+      string[],
+      string | undefined,
+    ][] = [
       ["v1.37.3", [], undefined],
       ["v1.37.3", ["get"], get],
       ["v1.37.3", ["create"], create],
@@ -272,12 +276,20 @@ test.each(STREAMS)(
       ["v1.35.0", ["create"], create],
       ["v1.34.2", ["create"], undefined],
       ["v1.34.2", ["get"], get],
+      [{ gitVersion: "v1.35.0", emulated: "v1.34" }, ["create"], undefined],
+      [{ gitVersion: "v1.35.0", emulated: "v1.34" }, ["get"], get],
+      [{ gitVersion: "v1.37.3", emulated: "v1.34" }, ["create"], undefined],
+      [{ gitVersion: "v1.37.3", emulated: "v1.35" }, ["create"], create],
       [new Error("no answer"), ["create"], undefined],
     ];
     for (const [release, refused, reason] of cases) {
       const fake = cluster();
       if (release instanceof Error) fake.reject("cluster_version", release);
-      else fake.reply("cluster_version", { gitVersion: release });
+      else
+        fake.reply(
+          "cluster_version",
+          typeof release === "string" ? { gitVersion: release } : release,
+        );
       reviews(fake, ({ checks }) =>
         checks.map(
           ({ resource, subresource: asked, verb }) =>
@@ -293,7 +305,7 @@ test.each(STREAMS)(
         "twigo://staging/list/v1/pods",
       );
       const lookup = workbench.keys.lookup(await selectFirst());
-      const said = `${String(release)} refusing ${refused.join(" and ")}`;
+      const said = `${JSON.stringify(release instanceof Error ? release.message : release)} refusing ${refused.join(" and ")}`;
       expect(workbench.commands.enabled(command, lookup), said).toBe(
         reason === undefined,
       );
