@@ -1790,7 +1790,7 @@ Extensions add commands, not prefixes.
     - A session's permit is held by the connection's task, not by the upgraded stream.
   - **States.**
     A proof finds a pod and opens a first stream to its port, which proves the credentials, the rights, the upgrade and, by the pod's silence for 250 ms, that something listens: the window starts when the upgrade returns, and a port that nothing listens on answered on the error channel within 1.51 ms of that (60 tries in 3 runs of `cargo test -p twigo-sessions --lib forward::live -- --ignored --nocapture` at a load average of 73.8 to 75.0, kind 1.37, containerd 2.3.4, 2026-11-12; the connect itself took 5.5 to 12.3 ms).
-    No access review comes first, since the offer's review (5.1) already says whether the person may `get`, and from 1.35 `create`, on `pods/portforward`; a proof's `403` on the upgrade is diagnosed by a review of both after the fact (6.3).
+    No access review comes first, since the offer's review (5.1) already says whether the person may `get`, and from 1.35 `create`, on `pods/portforward`; a proof's `403` on the upgrade is diagnosed after the fact by a review of `get`, and of `create` only once `get` was allowed and where the release is 1.35 or later (6.3).
     What a proof may do depends on who asked for it.
     - A person asks only by a start or a resume of a forward that does not run or that failed.
       That proof says `Starting`, holds the forward's subscriptions with no connection, and ends `Ready` or `Failed` within 15 s for a place among the sessions and 20 s for a pod or for the hub to list anything; any failure fails the forward, one that may pass too, but a first stream lost to clients replaced or to a network that moved, which it tries again after a pause.
