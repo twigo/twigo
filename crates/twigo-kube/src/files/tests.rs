@@ -224,3 +224,41 @@ fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
     fs::rename(&temporary, &target).unwrap();
     read_until(&reads, Some("{\"a\": 5}"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_keeps_its_mode_and_its_group_and_a_new_one_only_its_user_reads() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("config");
+    fs::write(&target, "apiVersion: v1\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    let made = fs::metadata(&target).unwrap().gid();
+    let groups = std::process::Command::new("id")
+        .arg("-G")
+        .output()
+        .unwrap()
+        .stdout;
+    let group = String::from_utf8(groups)
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|gid| gid.parse::<u32>().ok())
+        .find(|&gid| gid != made && std::os::unix::fs::chown(&target, None, Some(gid)).is_ok())
+        .expect("a second group of the user that runs the tests");
+
+    replace(&target, b"apiVersion: v1\nkind: Config\n").unwrap();
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "apiVersion: v1\nkind: Config\n"
+    );
+    let metadata = fs::metadata(&target).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
+    assert_eq!(metadata.gid(), group);
+
+    let new = dir.path().join("settings.json");
+    replace(&new, b"{}").unwrap();
+    assert_eq!(
+        fs::metadata(&new).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

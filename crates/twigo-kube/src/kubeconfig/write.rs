@@ -12,7 +12,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use atomic_write_file::AtomicWriteFile;
 use yaml_edit::YamlError;
 
 /// kubectl holds its lock for one write.
@@ -53,20 +52,6 @@ impl From<YamlError> for WriteError {
     }
 }
 
-/// Replaces `target` whole, keeping its mode and, where the process may, its
-/// owner, or at 0600 for a target that does not exist. `target` is the file
-/// a link names, since the rename would replace the link.
-pub(crate) fn replace(target: &Path, text: &str) -> Result<(), WriteError> {
-    let mut options = AtomicWriteFile::options();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    twigo_policy::write_whole(options.open(target)?, text.as_bytes())?;
-    Ok(())
-}
-
 /// kubectl's `<file>.lock`, removed on drop.
 pub(crate) struct Lock(PathBuf);
 
@@ -103,36 +88,6 @@ mod tests {
     use yaml_edit::YamlFile;
 
     use super::*;
-
-    #[test]
-    fn a_file_keeps_its_mode_and_its_group() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("config");
-        fs::write(&target, "apiVersion: v1\n").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
-        let made = fs::metadata(&target).unwrap().gid();
-        let groups = std::process::Command::new("id")
-            .arg("-G")
-            .output()
-            .unwrap()
-            .stdout;
-        let group = String::from_utf8(groups)
-            .unwrap()
-            .split_whitespace()
-            .filter_map(|gid| gid.parse::<u32>().ok())
-            .find(|&gid| gid != made && std::os::unix::fs::chown(&target, None, Some(gid)).is_ok())
-            .expect("a second group of the user that runs the tests");
-
-        replace(&target, "apiVersion: v1\nkind: Config\n").unwrap();
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "apiVersion: v1\nkind: Config\n"
-        );
-        let metadata = fs::metadata(&target).unwrap();
-        assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
-        assert_eq!(metadata.gid(), group);
-    }
 
     #[test]
     fn a_file_that_does_not_parse_is_named_by_its_place_and_not_by_the_text_around_it() {

@@ -8,7 +8,8 @@ use std::str::FromStr;
 
 use yaml_edit::YamlFile;
 
-use crate::kubeconfig::write::{Lock, WriteError, replace};
+use crate::files::replace;
+use crate::kubeconfig::write::{Lock, WriteError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PersistError {
@@ -35,7 +36,8 @@ pub fn write(
     let target = fs::canonicalize(file).map_err(WriteError::from)?;
     let text = fs::read_to_string(&target).map_err(WriteError::from)?;
     let edited = edit(&text, user, issuer, client_id, id_token, refresh_token)?;
-    Ok(replace(&target, &edited)?)
+    replace(&target, edited.as_bytes()).map_err(WriteError::from)?;
+    Ok(())
 }
 
 fn edit(

@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use atomic_write_file::AtomicWriteFile;
 use notify_debouncer_full::notify::{ErrorKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
     Config, DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
@@ -283,6 +284,19 @@ fn closest(path: &Path) -> Option<(PathBuf, PathBuf)> {
         entry = parent;
     }
     None
+}
+
+/// Replaces `target` whole, keeping its mode and, where the process may, its
+/// owner, or at 0600 for a target that does not exist. `target` is the file
+/// a link names, [`linked_end`], since the rename would replace the link.
+pub fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = AtomicWriteFile::options();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    twigo_policy::write_whole(options.open(target)?, bytes)
 }
 
 /// The path the links from `path` end at, each read against the directory
