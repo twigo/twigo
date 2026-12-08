@@ -337,7 +337,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
   const backend = scripted("settings", '{"a": 1}');
   backend.reply("user_file_save", { version: "v2" });
   const { workbench, model } = await shown("settings", backend);
-  const { keybindings, keys, menus, userFiles, editors } = workbench;
+  const { keybindings, keys, quickAccess, userFiles, editors } = workbench;
   vi.spyOn(editors, "active", "get").mockReturnValue("twigo:///settings");
   act(() => {
     editors.changes.emit();
@@ -366,17 +366,21 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
       await Promise.resolve();
     });
   };
-  const palette = (target: Element) =>
-    [
-      SAVE_USER_FILE,
-      DISCARD_USER_FILE,
-      RELOAD_USER_FILE,
-      KEEP_MINE_USER_FILE,
-    ].filter((id) => menus.shows("commandPalette", id, keys.lookup(target)));
+  const palette = async (target: Element) => {
+    const offered = await quickAccess
+      .resolve(">")
+      ?.provider.items("", { lookup: keys.lookup(target) });
+    return (offered ?? [])
+      .map(({ id }) => id)
+      .filter((id) => id.startsWith("workbench.userFile."))
+      .sort();
+  };
 
   type(model, '{"a": 2}');
-  expect(palette(editor)).toEqual([SAVE_USER_FILE, DISCARD_USER_FILE]);
-  expect(palette(sidebar)).toEqual([]);
+  expect(await palette(editor)).toEqual(
+    [SAVE_USER_FILE, DISCARD_USER_FILE].sort(),
+  );
+  expect(await palette(sidebar)).toEqual([]);
   await press(sidebar, "d");
   expect(userFiles.dirty("settings")).toBe(true);
   await press(editor, "d");
@@ -389,13 +393,15 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
       .stream("user_file_watch")
       .push({ file: "settings", text: '{"a": 3}', version: "v3" });
   });
-  expect(palette(editor)).toEqual([
-    SAVE_USER_FILE,
-    DISCARD_USER_FILE,
-    RELOAD_USER_FILE,
-    KEEP_MINE_USER_FILE,
-  ]);
-  expect(palette(sidebar)).toEqual([]);
+  expect(await palette(editor)).toEqual(
+    [
+      SAVE_USER_FILE,
+      DISCARD_USER_FILE,
+      RELOAD_USER_FILE,
+      KEEP_MINE_USER_FILE,
+    ].sort(),
+  );
+  expect(await palette(sidebar)).toEqual([]);
   await press(sidebar, "k");
   await press(sidebar, "r");
   expect(userFiles.changed("settings")).toBe(true);

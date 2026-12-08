@@ -176,9 +176,6 @@ export function registerUserFiles(workbench: Workbench): void {
         }
       },
     });
-    if (enablement) {
-      menus.append("commandPalette", { command: id, when: enablement });
-    }
     const [name, group, when] = menu;
     menus.append(name, { command: id, group, ...(when && { when }) });
   }
