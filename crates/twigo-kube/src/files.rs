@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atomic_write_file::AtomicWriteFile;
-use notify_debouncer_full::notify::{ErrorKind, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::notify::{ErrorKind, PathOp, RecommendedWatcher, Watcher};
 use notify_debouncer_full::{
     Config, DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
 };
@@ -171,10 +171,10 @@ impl Settling {
     }
 }
 
-struct Watched {
+struct Watched<W: Watcher = RecommendedWatcher> {
     /// No file id cache: renames need no tracking, as every change rereads
     /// the files, and the cache would walk the watched directories.
-    debouncer: Debouncer<RecommendedWatcher, NoCache>,
+    debouncer: Debouncer<W, NoCache>,
     dirs: HashSet<PathBuf>,
     /// The entries that lead to a file: where each way ends, and the links
     /// on it, so a link in a directory watched for an end is followed at
@@ -302,7 +302,7 @@ fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Watched> {
     shared.lock().expect("file watch lock")
 }
 
-impl Watched {
+impl<W: Watcher> Watched<W> {
     fn relevant(&self, result: &DebounceEventResult) -> bool {
         match result {
             Ok(events) => touches(events, &self.targets, &self.dirs),
@@ -327,34 +327,57 @@ impl Watched {
         (ways != self.ways).then_some(ways)
     }
 
-    /// Watches the directories that `files`, by their `ways` now, need,
-    /// afresh: a directory deleted and created again is another directory
-    /// to the OS, and inotify drops the watch of a deleted one by itself.
-    /// Says which files go unseen for a directory it would not watch, and
-    /// why.
+    /// Watches the directories that `files`, by their `ways` now, need, and
+    /// stops watching those they no longer need, in one batch, which notify's
+    /// FSEvents stream takes with one restart, or none where each directory
+    /// is the one it watches. It asks again for those it watches, since a
+    /// directory deleted and created again is another directory to the OS,
+    /// which notify tells by its device and inode on macOS and inotify by
+    /// the descriptor it answers; inotify drops the watch of a deleted one by
+    /// itself, so stopping it may find none. It never watches the root
+    /// directory. Says which files go unseen for a directory it would not
+    /// watch, and why, in words that name no path: a notify error's words
+    /// name its paths.
     fn follow(&mut self, files: &[PathBuf], ways: Vec<Way>) -> Vec<(PathBuf, String)> {
-        for dir in self.dirs.drain() {
-            match self.debouncer.unwatch(&dir) {
-                Err(error) if !matches!(error.kind, ErrorKind::WatchNotFound) => {
+        let mut failed = HashMap::new();
+        let mut dirs = HashSet::new();
+        for (dir, _) in ways.iter().filter_map(|way| way.end.as_ref()) {
+            if dir.parent().is_none() {
+                failed.insert(dir.clone(), ROOT.to_owned());
+            } else {
+                dirs.insert(dir.clone());
+            }
+        }
+        let mut ops: Vec<_> = self
+            .dirs
+            .difference(&dirs)
+            .map(PathOp::unwatch)
+            .chain(dirs.iter().map(PathOp::watch_non_recursive))
+            .collect();
+        while let Err(failure) = self.debouncer.update_paths(ops) {
+            let error = failure.source;
+            match failure.origin {
+                Some(PathOp::Watch(dir, _)) => {
+                    tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
+                    failed.insert(dir, error.set_paths(Vec::new()).to_string());
+                }
+                Some(PathOp::Unwatch(dir)) if !matches!(error.kind, ErrorKind::WatchNotFound) => {
                     tracing::warn!(path = %dir.display(), %error, "could not stop watching a directory");
                 }
-                _ => {}
-            }
-        }
-        let mut failed = HashMap::new();
-        for (dir, _) in ways.iter().filter_map(|way| way.end.as_ref()) {
-            if self.dirs.contains(dir) || failed.contains_key(dir) {
-                continue;
-            }
-            match self.watch(dir) {
-                Ok(()) => {
-                    self.dirs.insert(dir.clone());
-                }
-                Err(why) => {
-                    failed.insert(dir.clone(), why);
+                Some(_) => {}
+                None => {
+                    tracing::warn!(%error, "could not watch the directories");
+                    let why = error.set_paths(Vec::new()).to_string();
+                    for dir in &dirs {
+                        failed.entry(dir.clone()).or_insert_with(|| why.clone());
+                    }
+                    break;
                 }
             }
+            ops = failure.remaining;
         }
+        dirs.retain(|dir| !failed.contains_key(dir));
+        self.dirs = dirs;
         self.targets = ways
             .iter()
             .flat_map(|way| way.end.iter().map(|(_, entry)| entry).chain(&way.links))
@@ -370,20 +393,6 @@ impl Watched {
             .collect();
         self.ways = ways;
         unseen
-    }
-
-    /// Watches `dir`, never the root directory, or says why not, in words
-    /// that name no path: a notify error's words name its paths.
-    fn watch(&mut self, dir: &Path) -> Result<(), String> {
-        if dir.parent().is_none() {
-            return Err(ROOT.to_owned());
-        }
-        self.debouncer
-            .watch(dir, RecursiveMode::NonRecursive)
-            .map_err(|error| {
-                tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
-                error.set_paths(Vec::new()).to_string()
-            })
     }
 }
 

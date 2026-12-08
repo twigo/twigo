@@ -1,8 +1,9 @@
+use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
 use notify_debouncer_full::notify::event::{Flag, ModifyKind, RemoveKind};
-use notify_debouncer_full::notify::{Event, EventKind};
+use notify_debouncer_full::notify::{Event, EventHandler, EventKind, RecursiveMode, WatcherKind};
 
 use super::*;
 
@@ -469,6 +470,120 @@ fn the_root_directory_is_never_watched() {
             .into_iter()
             .map(|file| (file, ROOT.to_owned()))
             .collect::<Vec<_>>()
+    );
+}
+
+thread_local! {
+    static ASKED: RefCell<Vec<Asked>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Asked {
+    Watch(PathBuf),
+    Unwatch(PathBuf),
+}
+
+struct Asking;
+
+impl Watcher for Asking {
+    fn new<F: EventHandler>(_: F, _: notify_debouncer_full::notify::Config) -> Result<Self, Error> {
+        Ok(Self)
+    }
+
+    fn watch(&mut self, path: &Path, _: RecursiveMode) -> Result<(), Error> {
+        if path.ends_with("refused") {
+            return Err(Error::new(ErrorKind::MaxFilesWatch).add_path(path.to_owned()));
+        }
+        ASKED.with_borrow_mut(|asked| asked.push(Asked::Watch(path.to_owned())));
+        Ok(())
+    }
+
+    fn unwatch(&mut self, path: &Path) -> Result<(), Error> {
+        ASKED.with_borrow_mut(|asked| asked.push(Asked::Unwatch(path.to_owned())));
+        if path.exists() {
+            Ok(())
+        } else {
+            Err(Error::watch_not_found())
+        }
+    }
+
+    fn kind() -> WatcherKind {
+        WatcherKind::NullWatcher
+    }
+}
+
+fn asking() -> Watched<Asking> {
+    Watched {
+        debouncer: new_debouncer_opt(Config::default(), |_: DebounceEventResult| {}, NoCache)
+            .unwrap(),
+        dirs: HashSet::new(),
+        targets: HashSet::new(),
+        ways: Vec::new(),
+    }
+}
+
+fn asked() -> Vec<Asked> {
+    let mut asked = ASKED.take();
+    asked.sort();
+    asked
+}
+
+#[test]
+fn a_follow_that_finds_the_ways_as_they_were_unwatches_nothing_and_one_that_moves_only_what_left() {
+    let (_tempdir, root) = canonical_tempdir();
+    for dir in ["a", "b"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let files = [
+        root.join("a/settings.json"),
+        root.join("b/keybindings.json"),
+    ];
+    let mut watched = asking();
+    let both = || vec![Asked::Watch(root.join("a")), Asked::Watch(root.join("b"))];
+
+    watched.follow(&files, walk(&files));
+    assert_eq!(asked(), both());
+    watched.follow(&files, walk(&files));
+    assert_eq!(asked(), both());
+
+    fs::remove_dir(root.join("b")).unwrap();
+    watched.follow(&files, walk(&files));
+    assert_eq!(
+        asked(),
+        [
+            Asked::Watch(root.clone()),
+            Asked::Watch(root.join("a")),
+            Asked::Unwatch(root.join("b")),
+        ]
+    );
+    assert_eq!(watched.dirs, HashSet::from([root.clone(), root.join("a")]));
+}
+
+#[test]
+fn a_directory_the_os_will_not_watch_leaves_its_files_unseen_and_the_others_watched() {
+    let (_tempdir, root) = canonical_tempdir();
+    for dir in ["a", "refused", "b"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let files = [
+        root.join("a/settings.json"),
+        root.join("refused/settings.json"),
+        root.join("b/settings.json"),
+    ];
+    let mut watched = asking();
+
+    let unseen = watched.follow(&files, walk(&files));
+    assert_eq!(
+        unseen,
+        [(files[1].clone(), "OS file watch limit reached.".to_owned())]
+    );
+    assert_eq!(
+        asked(),
+        [Asked::Watch(root.join("a")), Asked::Watch(root.join("b"))]
+    );
+    assert_eq!(
+        watched.dirs,
+        HashSet::from([root.join("a"), root.join("b")])
     );
 }
 
