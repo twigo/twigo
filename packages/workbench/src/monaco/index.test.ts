@@ -4,6 +4,7 @@ import { setJsonSchema, textOptions } from ".";
 
 const fake = vi.hoisted(() => ({
   remeasured: 0,
+  jsonMode: 0,
   diagnostics: vi.fn<(options: unknown) => void>(),
 }));
 
@@ -46,6 +47,10 @@ vi.mock("monaco-editor/languages/features/json/json.worker?worker", () => ({
     return { made: "json's" };
   },
 }));
+vi.mock("monaco-editor/languages/features/json/jsonMode", () => {
+  fake.jsonMode++;
+  return {};
+});
 vi.mock("monaco-editor/languages/features/json/register", () => ({
   jsonDefaults: { setDiagnosticsOptions: fake.diagnostics },
 }));
@@ -167,4 +172,8 @@ test("the JSON language reads comments and trailing commas as the files hold the
       schemas: [expect.objectContaining({ uri: "twigo-schema:/keybindings" })],
     }),
   );
+});
+
+test("the JSON mode loads with Monaco, before any editor is made, not on the first JSON model", () => {
+  expect(fake.jsonMode).toBe(1);
 });

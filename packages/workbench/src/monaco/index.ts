@@ -6,6 +6,11 @@ import {
   Uri,
 } from "monaco-editor/editor";
 import "monaco-editor/languages/features/json/register";
+// `register` loads the mode when the first JSON model is made, after Monaco
+// has fixed its services as the first editor was created, and the mode brings
+// every editor contribution with it: an editor made after that fails with
+// "depends on UNKNOWN service ICodeLensCache".
+import "monaco-editor/languages/features/json/jsonMode";
 import "monaco-editor/features/clipboard/register";
 import "monaco-editor/features/codeAction/register";
 import "monaco-editor/features/comment/register";
