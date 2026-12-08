@@ -1,54 +1,56 @@
 //! The policy of the kuberc that kubectl in the login shell reads, which
 //! decides which exec plugins may run (ARCHITECTURE 6.2), and its problem.
 
+use std::future::pending;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use tokio::sync::{Notify, watch};
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 use twigo_env::ShellEnv;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::files::{self, Read, Watch};
-use twigo_kube::kuberc::{self, Follower, Loaded, Location, Policy};
+use twigo_kube::kuberc::{self, Follower, Loaded, Location, Policy, Unusable};
 use twigo_log::{Repeats, problems};
 use twigo_panic::Reporter;
 
 /// How often the duty reads the kuberc, whether its watch runs or not, and
 /// tries the watch again where it does not.
 const TICK: Duration = Duration::from_secs(2);
+/// How long a read may take before the kuberc counts as one that cannot be
+/// used, until it answers.
+const ANSWER: Duration = Duration::from_secs(5);
 
 /// Tells the duty of a change the watch saw, and whether the watch sees the
 /// file's directory.
 type Changed = Box<dyn Fn(bool) + Send>;
 
+/// A watch, and the files it could not see as it started, each with why.
+type Started = Result<(Watch, Vec<(PathBuf, String)>), files::Error>;
+
 /// Starts the watch of a kuberc's file: [`Watch::start`], but for the tests
 /// of a watch that cannot start, does not see the file or tells nothing.
-type Start = Box<
-    dyn Fn(
-            &Path,
-            Changed,
-            Box<dyn FnOnce() + Send>,
-        ) -> Result<(Watch, Vec<(PathBuf, String)>), files::Error>
-        + Send
-        + Sync,
->;
+type Start = Arc<dyn Fn(&Path, Changed, Box<dyn FnOnce() + Send>) -> Started + Send + Sync>;
 
 pub(crate) struct Kuberc {
     /// None until the login shell's environment is known and a policy has
     /// been taken: the file's, or AllowAll where kuberc is off.
     policy: watch::Sender<Option<Arc<Policy>>>,
-    followed: Mutex<Option<Followed>>,
     /// Woken by the watch at each change it sees.
     changed: Arc<Notify>,
+    /// Woken once the watch's thread has panicked.
+    ended: Notify,
     /// The problem last told, so that it logs each change once.
     told: Mutex<Option<IpcError>>,
     reporter: Reporter,
     start: Start,
 }
 
-/// Where it follows the file, and how.
+/// Where the duty follows the file, and how.
 struct Followed {
     location: Location,
     /// None where kuberc is off, which has no file.
@@ -58,38 +60,34 @@ struct Followed {
 /// The follow of the kuberc's file.
 struct File {
     follower: Follower,
-    /// When the follower reads again, to take a looser read it found.
-    again: Option<Instant>,
-    watching: Watching,
+    /// Its watch, which sees the file's directory while the flag holds, as
+    /// its thread sets it at each change; none where the last try failed.
+    watch: Option<(Watch, Arc<AtomicBool>)>,
+    /// The tries to start the watch that failed since one last started.
+    failures: Option<Repeats>,
+    /// The read that is out, on the blocking pool, since its file system may
+    /// never answer.
+    out: Option<BoxFuture<'static, Answer>>,
+    /// When the read that is out has taken too long, or, while none is, when
+    /// the next begins, to take a looser read the follower found.
+    wake: Option<Instant>,
 }
 
-enum Watching {
-    /// Its watch, which sees the file's directory while `sees` holds, as
-    /// its thread sets it at each change.
-    Sees {
-        _watch: Watch,
-        sees: Arc<AtomicBool>,
-    },
-    /// No watch: it could not start, or did not see the file's directory,
-    /// at each of these tries.
-    Fails(Repeats),
-}
-
-impl Watching {
-    fn sees(&self) -> bool {
-        matches!(self, Self::Sees { sees, .. } if sees.load(Ordering::Acquire))
-    }
+struct Answer {
+    /// The watch the read started first, where one was due.
+    watch: Option<(Started, Arc<AtomicBool>)>,
+    loaded: Loaded,
 }
 
 impl Kuberc {
     pub(crate) fn new(reporter: Reporter) -> Self {
         Self {
             policy: watch::Sender::new(None),
-            followed: Mutex::default(),
             changed: Arc::default(),
+            ended: Notify::new(),
             told: Mutex::default(),
             reporter,
-            start: Box::new(|file, changed, on_panic| {
+            start: Arc::new(|file, changed, on_panic| {
                 Watch::start(
                     "kuberc watch",
                     vec![file.to_owned()],
@@ -123,11 +121,17 @@ impl Kuberc {
             .expect("waited for")
     }
 
+    /// Has the duty start the watch again, as after its thread panicked.
+    pub(crate) fn restart(&self) {
+        self.ended.notify_one();
+    }
+
     /// Follows the kuberc where the login shell's environment says it is,
     /// and calls `enforce` at each change of its policy or of the shell:
     /// reads the file at each change its watch sees and at a tick every 2 s,
     /// whether the watch runs or not, and at the tick tries the watch again
-    /// where it does not.
+    /// where it does not. A read that does not answer holds up nothing but
+    /// the next read of its place.
     pub(crate) async fn follow_shell(
         &self,
         mut shell: watch::Receiver<Option<Arc<ShellEnv>>>,
@@ -136,21 +140,18 @@ impl Kuberc {
         let mut policy = self.subscribe();
         let mut tick = tokio::time::interval_at(Instant::now() + TICK, TICK);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut followed = None;
         loop {
             let env = shell.borrow_and_update().clone();
             if let Some(env) = env {
-                self.follow(Location::of(&env));
+                self.follow(&mut followed, Location::of(&env));
             }
             policy.borrow_and_update();
             enforce();
             loop {
-                let again = self.again();
-                let read_again = async {
-                    match again {
-                        Some(again) => tokio::time::sleep_until(again).await,
-                        None => std::future::pending().await,
-                    }
-                };
+                let file = followed
+                    .as_mut()
+                    .and_then(|followed| followed.file.as_mut());
                 tokio::select! {
                     changed = shell.changed() => match changed {
                         Ok(()) => break,
@@ -160,17 +161,15 @@ impl Kuberc {
                         Ok(()) => break,
                         Err(_) => return,
                     },
-                    () = self.changed.notified() => self.read(false),
-                    _ = tick.tick() => self.read(true),
-                    () = read_again => self.read(false),
+                    () = self.turn(file, &mut tick) => {}
                 }
             }
         }
     }
 
-    /// Follows the kuberc at `location`, unless it does already.
-    fn follow(&self, location: Location) {
-        let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Follows the kuberc at `location`, unless it does already, and drops
+    /// the follow of the old place with the read that is out there.
+    fn follow(&self, followed: &mut Option<Followed>, location: Location) {
         if followed
             .as_ref()
             .is_some_and(|held| held.location == location)
@@ -185,13 +184,14 @@ impl Kuberc {
         }
         let file = match Follower::of(&location) {
             Some(follower) => {
-                let watching = self.watching(follower.file(), None);
                 let mut file = File {
                     follower,
-                    again: None,
-                    watching,
+                    watch: None,
+                    failures: None,
+                    out: None,
+                    wake: None,
                 };
-                self.read_file(&mut file);
+                self.read(&mut file, true);
                 Some(file)
             }
             None => {
@@ -202,111 +202,87 @@ impl Kuberc {
         *followed = Some(Followed { location, file });
     }
 
-    /// Starts the watch of the kuberc it follows again, as after its thread
-    /// panicked, and says whether it follows one.
-    pub(crate) fn restart(&self) -> bool {
-        let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(followed) = followed.as_mut() else {
-            return false;
+    /// Waits for what the follow of `file` does next, and does it.
+    async fn turn(&self, file: Option<&mut File>, tick: &mut Interval) {
+        let Some(file) = file else {
+            return pending().await;
         };
-        if let Some(file) = &mut followed.file {
-            self.rewatch(file);
-        }
-        true
-    }
-
-    /// When the follower reads again, to take a looser read it found.
-    fn again(&self) -> Option<Instant> {
-        let followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
-        followed.as_ref()?.file.as_ref()?.again
-    }
-
-    /// Reads the file it follows, at a tick after it tries the watch again
-    /// where it does not see the file.
-    fn read(&self, tick: bool) {
-        let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(file) = followed
-            .as_mut()
-            .and_then(|followed| followed.file.as_mut())
-        else {
-            return;
+        let wake = file.wake;
+        let wake = async move {
+            match wake {
+                Some(wake) => tokio::time::sleep_until(wake).await,
+                None => pending().await,
+            }
         };
-        if tick && !file.watching.sees() {
-            self.rewatch(file);
+        if let Some(out) = &mut file.out {
+            tokio::select! {
+                biased;
+                answer = out => self.answered(file, answer),
+                _ = tick.tick() => {}
+                () = wake => {
+                    file.wake = None;
+                    self.publish(Policy::Unreadable {
+                        file: file.follower.file().to_owned(),
+                        error: Unusable::Unanswered(ANSWER),
+                    });
+                }
+            }
+        } else {
+            tokio::select! {
+                () = self.ended.notified() => self.read(file, true),
+                () = self.changed.notified() => self.read(file, false),
+                _ = tick.tick() => self.read(file, !file.sees()),
+                () = wake => self.read(file, false),
+            }
         }
-        self.read_file(file);
     }
 
-    fn read_file(&self, file: &mut File) {
-        let loaded = Loaded::read(file.follower.file());
+    /// Begins a read of `file`, which first starts its watch anew where
+    /// `watch` says so.
+    fn read(&self, file: &mut File, watch: bool) {
+        let path = file.follower.file().to_owned();
+        let start = watch.then(|| {
+            file.watch = None;
+            let sees = Arc::new(AtomicBool::new(true));
+            let changed: Changed = {
+                let (sees, changed) = (Arc::clone(&sees), Arc::clone(&self.changed));
+                Box::new(move |seen| {
+                    sees.store(seen, Ordering::Release);
+                    changed.notify_one();
+                })
+            };
+            (
+                Arc::clone(&self.start),
+                changed,
+                self.reporter.clone(),
+                sees,
+            )
+        });
+        let read = twigo_panic::blocking(move || {
+            let watch = start.map(|(start, changed, reporter, sees)| {
+                let on_panic = Box::new(move || reporter.panicked("kuberc watch"));
+                (start(&path, changed, on_panic), sees)
+            });
+            let loaded = Loaded::read(&path);
+            Answer { watch, loaded }
+        });
+        file.out = Some(read.boxed());
+        file.wake = Some(Instant::now() + ANSWER);
+    }
+
+    fn answered(&self, file: &mut File, answer: Answer) {
+        file.out = None;
+        if let Some((started, sees)) = answer.watch {
+            file.watched(started, sees);
+        }
         let in_force = self.current();
-        file.again = match file.follower.read(loaded, in_force.as_deref()) {
+        file.wake = match file.follower.read(answer.loaded, in_force.as_deref()) {
             kuberc::Read::Taken(policy) => {
                 self.publish(policy);
                 None
             }
             kuberc::Read::Again(again) => Some(again),
         };
-    }
-
-    /// Starts the watch of `file` anew, in place of one that ended, does not
-    /// see the file or could not start.
-    fn rewatch(&self, file: &mut File) {
-        let failures =
-            match std::mem::replace(&mut file.watching, Watching::Fails(Repeats::default())) {
-                Watching::Sees { .. } => None,
-                Watching::Fails(failures) => Some(failures),
-            };
-        file.watching = self.watching(file.follower.file(), failures);
-    }
-
-    /// Starts the watch of `file`, after the tries that `failures` counts,
-    /// and logs a change: the first try that fails at warn, and how many
-    /// more failed once one starts.
-    fn watching(&self, file: &Path, failures: Option<Repeats>) -> Watching {
-        let sees = Arc::new(AtomicBool::new(true));
-        let changed: Changed = {
-            let (sees, changed) = (Arc::clone(&sees), Arc::clone(&self.changed));
-            Box::new(move |seen| {
-                sees.store(seen, Ordering::Release);
-                changed.notify_one();
-            })
-        };
-        let reporter = self.reporter.clone();
-        let started = (self.start)(
-            file,
-            changed,
-            Box::new(move || reporter.panicked("kuberc watch")),
-        );
-        let why = match started {
-            Ok((watch, unseen)) => match unseen.into_iter().next() {
-                None => {
-                    if let Some(mut failures) = failures {
-                        match failures.ended() {
-                            Some(count) => tracing::info!(
-                                path = %file.display(),
-                                count,
-                                "the kuberc is watched again, after more failures"
-                            ),
-                            None => {
-                                tracing::info!(path = %file.display(), "the kuberc is watched again");
-                            }
-                        }
-                    }
-                    return Watching::Sees {
-                        _watch: watch,
-                        sees,
-                    };
-                }
-                Some((_, why)) => why,
-            },
-            Err(error) => error.set_paths(Vec::new()).to_string(),
-        };
-        let mut failures = failures.unwrap_or_default();
-        if failures.failed() {
-            tracing::warn!(path = %file.display(), why, "could not watch the kuberc, so Twigo sees a change to it only at its read every 2 s");
-        }
-        Watching::Fails(failures)
     }
 
     fn publish(&self, next: Policy) {
@@ -322,12 +298,46 @@ impl Kuberc {
 }
 
 impl File {
+    fn sees(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|(_, sees)| sees.load(Ordering::Acquire))
+    }
+
+    /// Keeps the watch a try `started`, unless it does not see the file, and
+    /// logs a change: the first try that fails at warn, and how many more
+    /// failed once one starts.
+    fn watched(&mut self, started: Started, sees: Arc<AtomicBool>) {
+        let path = self.follower.file().display();
+        let why = match started {
+            Ok((watch, unseen)) => match unseen.into_iter().next() {
+                None => {
+                    if let Some(mut failures) = self.failures.take() {
+                        match failures.ended() {
+                            Some(count) => tracing::info!(
+                                %path,
+                                count,
+                                "the kuberc is watched again, after more failures"
+                            ),
+                            None => tracing::info!(%path, "the kuberc is watched again"),
+                        }
+                    }
+                    self.watch = Some((watch, sees));
+                    return;
+                }
+                Some((_, why)) => why,
+            },
+            Err(error) => error.set_paths(Vec::new()).to_string(),
+        };
+        if self.failures.get_or_insert_default().failed() {
+            tracing::warn!(%path, why, "could not watch the kuberc, so Twigo sees a change to it only at its read every 2 s");
+        }
+    }
+
     /// Ends the follow, and logs how many more tries to start its watch
     /// failed where none started since the first.
     fn end(self) {
-        if let Watching::Fails(mut failures) = self.watching
-            && let Some(count) = failures.ended()
-        {
+        if let Some(count) = self.failures.and_then(|mut failures| failures.ended()) {
             tracing::info!(
                 path = %self.follower.file().display(),
                 count,
@@ -369,7 +379,10 @@ fn tell(told: &Mutex<Option<IpcError>>, policy: &Policy) {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::io::Write as _;
+    use std::process::Command;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
 
     use super::*;
 
@@ -377,6 +390,8 @@ mod tests {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Starts {
         Refused,
+        /// Refused, once a read of the file has answered.
+        Hung,
         /// Without the file's directory.
         Blind,
         /// Seeing the file, though it tells of a change only when a test
@@ -396,10 +411,13 @@ mod tests {
             file: &Path,
             changed: Changed,
             on_panic: Box<dyn FnOnce() + Send>,
-        ) -> Result<(Watch, Vec<(PathBuf, String)>), files::Error> {
+        ) -> Started {
             self.tries.fetch_add(1, Ordering::SeqCst);
             let starts = *self.starts.lock().unwrap();
-            if starts == Starts::Refused {
+            if starts == Starts::Hung {
+                let _ = std::fs::read(file);
+            }
+            if matches!(starts, Starts::Refused | Starts::Hung) {
                 return Err(files::Error::generic("refused"));
             }
             let (watch, _) = Watch::start(
@@ -440,21 +458,25 @@ mod tests {
     impl Duty {
         fn start(starts: Starts, policy: Option<&str>) -> Self {
             let home = tempfile::tempdir().unwrap();
+            if let Some(policy) = policy {
+                write(home.path(), policy);
+            }
+            Self::at(home, starts)
+        }
+
+        fn at(home: tempfile::TempDir, starts: Starts) -> Self {
             let fake = Arc::new(Fake {
                 tries: AtomicUsize::new(0),
                 starts: Mutex::new(starts),
                 changed: Mutex::default(),
             });
             let kuberc = Arc::new(Kuberc {
-                start: Box::new({
+                start: Arc::new({
                     let fake = Arc::clone(&fake);
                     move |file, changed, on_panic| fake.start(file, changed, on_panic)
                 }),
                 ..Kuberc::new(twigo_panic::reports().0)
             });
-            if let Some(policy) = policy {
-                write(home.path(), policy);
-            }
             let (shell, followed) = watch::channel(Some(at(home.path())));
             let policy = kuberc.subscribe();
             let task = tokio::spawn({
@@ -482,14 +504,6 @@ mod tests {
                 .unwrap();
             self.policy.borrow_and_update().clone().unwrap()
         }
-
-        fn watched(&self) -> bool {
-            let followed = self.kuberc.followed.lock().unwrap();
-            followed
-                .as_ref()
-                .and_then(|followed| followed.file.as_ref())
-                .is_some_and(|file| file.watching.sees())
-        }
     }
 
     impl Drop for Duty {
@@ -498,16 +512,88 @@ mod tests {
         }
     }
 
-    fn write(home: &Path, policy: &str) {
-        let file = home.join(".kube").join("kuberc");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            file,
-            format!(
-                "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: {policy}\n"
-            ),
+    /// A FIFO in the kuberc's place, whose read answers once the test or the
+    /// drop says, or after ten seconds, so that a test it holds up fails.
+    struct Hung {
+        fifo: PathBuf,
+        _ends: mpsc::Sender<()>,
+    }
+
+    impl Hung {
+        fn at(home: &Path) -> Self {
+            let kube = home.join(".kube");
+            std::fs::create_dir_all(&kube).unwrap();
+            let (fifo, linked) = (kube.join("fifo"), kube.join("linked"));
+            assert!(
+                Command::new("mkfifo")
+                    .arg(&fifo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            std::fs::hard_link(&fifo, &linked).unwrap();
+            std::fs::rename(linked, kube.join("kuberc")).unwrap();
+            let (ends, ended) = mpsc::channel();
+            let held = fifo.clone();
+            std::thread::spawn(move || {
+                let waited = ended.recv_timeout(Duration::from_secs(10));
+                if waited == Err(mpsc::RecvTimeoutError::Timeout) {
+                    clear(&held);
+                }
+            });
+            Self { fifo, _ends: ends }
+        }
+
+        fn answer(&self, text: &str) {
+            answer(&self.fifo, text);
+        }
+    }
+
+    impl Drop for Hung {
+        fn drop(&mut self) {
+            clear(&self.fifo);
+        }
+    }
+
+    fn clear(fifo: &Path) {
+        let _ = std::fs::remove_file(fifo.with_file_name("kuberc"));
+        answer(fifo, "");
+    }
+
+    fn answer(fifo: &Path, text: &str) {
+        let mut opened = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(fifo)
+            .unwrap();
+        opened.write_all(text.as_bytes()).unwrap();
+    }
+
+    async fn pass(time: Duration) {
+        ready().await;
+        for _ in 0..time.as_millis() / BEAT.as_millis() {
+            tokio::time::advance(BEAT).await;
+            ready().await;
+        }
+    }
+
+    async fn ready() {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn preference(policy: &str) -> String {
+        format!(
+            "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: {policy}\n"
         )
-        .unwrap();
+    }
+
+    fn write(home: &Path, policy: &str) {
+        let kube = home.join(".kube");
+        std::fs::create_dir_all(&kube).unwrap();
+        std::fs::write(kube.join("new"), preference(policy)).unwrap();
+        std::fs::rename(kube.join("new"), kube.join("kuberc")).unwrap();
     }
 
     fn at(home: &Path) -> Arc<ShellEnv> {
@@ -526,6 +612,7 @@ mod tests {
     }
 
     const SETTLE: Duration = Duration::from_millis(200);
+    const BEAT: Duration = Duration::from_millis(100);
 
     #[tokio::test(start_paused = true)]
     async fn a_kuberc_whose_watch_cannot_start_is_read_and_its_watch_tried_every_2_s() {
@@ -547,18 +634,14 @@ mod tests {
         duty.fake.starts(Starts::Blind);
         tokio::time::sleep(TICK + Duration::from_millis(1)).await;
         assert_eq!(duty.fake.tries(), 4);
-        assert!(!duty.watched());
 
         duty.fake.starts(Starts::Running);
-        tokio::time::sleep(TICK).await;
-        assert!(duty.watched());
         tokio::time::sleep(10 * TICK).await;
         assert_eq!(duty.fake.tries(), 5);
 
         duty.fake.tell(false);
-        tokio::time::sleep(TICK).await;
+        tokio::time::sleep(10 * TICK).await;
         assert_eq!(duty.fake.tries(), 6);
-        assert!(duty.watched());
 
         let lines = logged.lines();
         let warned = said(
@@ -578,8 +661,9 @@ mod tests {
         assert_eq!(*duty.next().await, Policy::AllowAll);
 
         duty.fake.starts(Starts::Refused);
-        assert!(duty.kuberc.restart());
-        assert!(!duty.watched());
+        duty.kuberc.restart();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(duty.fake.tries(), 2);
         let written = Instant::now();
         duty.write("DenyAll");
         assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
@@ -608,6 +692,100 @@ mod tests {
         duty.fake.tell(true);
         assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
         assert_eq!(written.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_that_hangs_denies_after_5_s_and_holds_up_no_timer_and_no_move() {
+        let mut duty = Duty::start(Starts::Running, Some("AllowAll"));
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+        let beats = Arc::new(AtomicUsize::new(0));
+        let beating = tokio::spawn({
+            let beats = Arc::clone(&beats);
+            async move {
+                loop {
+                    tokio::time::sleep(BEAT).await;
+                    beats.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+
+        let hung = Hung::at(duty.home.path());
+        let began = Instant::now();
+        duty.fake.tell(true);
+        pass(ANSWER - BEAT).await;
+        assert!(!duty.policy.has_changed().unwrap());
+        assert_eq!(beats.load(Ordering::SeqCst), 49);
+        pass(BEAT).await;
+        assert!(matches!(
+            *duty.next().await,
+            Policy::Unreadable {
+                error: Unusable::Unanswered(ANSWER),
+                ..
+            }
+        ));
+        assert_eq!(began.elapsed(), ANSWER);
+
+        let denied = tempfile::tempdir().unwrap();
+        write(denied.path(), "DenyAll");
+        duty.shell.send_replace(Some(at(denied.path())));
+        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
+        assert_eq!(began.elapsed(), ANSWER);
+
+        beating.abort();
+        hung.answer(&preference("Deny"));
+        tokio::time::sleep(10 * TICK).await;
+        assert!(
+            !duty.policy.has_changed().unwrap(),
+            "the old place's answer is dropped"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_that_hangs_denies_after_5_s_is_tried_once_and_its_answer_waits_as_any() {
+        let logged = twigo_log::capture();
+        let home = tempfile::tempdir().unwrap();
+        let hung = Hung::at(home.path());
+        let (mut duty, hung) = (Duty::at(home, Starts::Hung), hung);
+        pass(ANSWER + 2 * TICK).await;
+        assert!(matches!(
+            *duty.next().await,
+            Policy::Unreadable {
+                error: Unusable::Unanswered(ANSWER),
+                ..
+            }
+        ));
+        assert_eq!(duty.fake.tries(), 1);
+        let told = said(
+            &logged.lines(),
+            "Twigo runs no credential plugin while the kuberc cannot be used",
+        );
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["error"], "a read of it has not answered in 5 s");
+
+        duty.write("AllowAll");
+        let answered = Instant::now();
+        hung.answer("");
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+        assert_eq!(answered.elapsed(), SETTLE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_returns_while_a_read_is_out_and_starts_the_watch_after_it() {
+        let mut duty = Duty::start(Starts::Running, Some("AllowAll"));
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+        let hung = Hung::at(duty.home.path());
+        duty.fake.tell(true);
+        pass(BEAT).await;
+
+        let restarted = Instant::now();
+        duty.kuberc.restart();
+        pass(BEAT).await;
+        assert_eq!(duty.fake.tries(), 1);
+        duty.write("DenyAll");
+        hung.answer("");
+        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
+        assert_eq!(restarted.elapsed(), BEAT);
+        assert_eq!(duty.fake.tries(), 2);
     }
 
     #[tokio::test(start_paused = true)]

@@ -94,6 +94,8 @@ pub enum Unusable {
     /// `KUBERC` names a file that is not there.
     Missing,
     Unread(io::ErrorKind),
+    /// A read of it has gone on for this long.
+    Unanswered(Duration),
     /// A line anywhere in the file that starts with `---` and goes on with
     /// more than a comment. kubectl reads the documents one by one, each with
     /// the line that ends it, and stops at the first usable Preference, so
@@ -113,6 +115,9 @@ impl fmt::Display for Unusable {
         match self {
             Self::Missing => f.write_str("KUBERC names it, and it does not exist"),
             Self::Unread(kind) => write!(f, "it cannot be read: {kind}"),
+            Self::Unanswered(after) => {
+                write!(f, "a read of it has not answered in {} s", after.as_secs())
+            }
             Self::Separator { line } => {
                 write!(f, "line {line}: invalid YAML document separator")
             }

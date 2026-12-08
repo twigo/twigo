@@ -1156,7 +1156,10 @@ impl Core {
                 .is_some()
         });
         let core = Arc::clone(self);
-        supervisor.thread("kuberc watch", move || core.kuberc.restart());
+        supervisor.thread("kuberc watch", move || {
+            core.kuberc.restart();
+            true
+        });
         let core = Arc::clone(self);
         supervisor.thread("state writer", move || core.state.can_write());
         self.user_files.watch(&self.reporter);

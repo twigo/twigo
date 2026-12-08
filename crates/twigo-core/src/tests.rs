@@ -1632,8 +1632,9 @@ async fn a_kuberc_that_cannot_be_used_is_a_problem_until_it_can() {
     let listed = |problems: &[IpcError]| {
         problems
             .iter()
-            .find(|problem| problem.code == ErrorCode::KubercUnreadable)
+            .filter(|problem| problem.code == ErrorCode::KubercUnreadable)
             .map(|problem| problem.message.clone())
+            .find(|told| told.contains(&kuberc.display().to_string()))
     };
     let mut until = async |told: bool| {
         while listed(&problems).is_some() != told {
@@ -1645,7 +1646,6 @@ async fn a_kuberc_that_cannot_be_used_is_a_problem_until_it_can() {
         listed(&problems)
     };
     let told = until(true).await.unwrap();
-    assert!(told.contains(&kuberc.display().to_string()), "{told}");
     assert!(told.contains("unknown plugin policy: \"Deny\""), "{told}");
 
     std::fs::write(
