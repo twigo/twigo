@@ -14,7 +14,7 @@ use serde::Deserialize;
 use tokio::time::Instant;
 use twigo_env::ShellEnv;
 
-use crate::files::{self, Read, Watch};
+use crate::files::Read;
 
 #[cfg(test)]
 mod tests;
@@ -448,36 +448,6 @@ mod v1alpha1 {
     }
 }
 
-/// Follows the kuberc at `location`: calls `publish` with its policy as it
-/// reads it, and again after each change, none where kuberc is off.
-/// `on_panic` is called from the watch's thread if it panics.
-pub fn follow(
-    location: &Location,
-    publish: impl Fn(Policy) + Send + 'static,
-    on_panic: impl FnOnce() + Send + 'static,
-) -> Result<Option<Watch>, files::Error> {
-    let Some(mut follower) = Follower::of(location) else {
-        publish(Policy::AllowAll);
-        return Ok(None);
-    };
-    let mut unseen: Vec<(PathBuf, String)> = Vec::new();
-    let (watch, _) = Watch::start(
-        "kuberc watch",
-        vec![follower.file.clone()],
-        move |reading| {
-            if reading.unseen != unseen {
-                for (path, why) in reading.unseen {
-                    tracing::error!(path = %path.display(), why, "Twigo cannot watch the directory of the kuberc, so it sees no change to it");
-                }
-                unseen = reading.unseen.to_vec();
-            }
-            follower.read(&publish)
-        },
-        on_panic,
-    )?;
-    Ok(Some(watch))
-}
-
 /// What a follower of the kuberc makes of each read: a policy that lets no
 /// plugin run that the one it last published does not is published at once,
 /// and a looser one, or a first that lets any run, only once a read at least
@@ -507,6 +477,10 @@ impl Follower {
             looser: None,
             missing: None,
         })
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
     }
 
     /// Reads the file and calls `publish` with its policy where it may.

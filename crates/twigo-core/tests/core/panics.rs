@@ -133,7 +133,7 @@ async fn a_settings_watch_that_panics_is_followed_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kuberc_watch_that_panics_is_followed_again() {
-    inject::arm("kuberc watch", 1);
+    inject::arm("kuberc watch", 2);
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), PLUGIN);
     kuberc(dir.path(), "DenyAll");
@@ -142,11 +142,16 @@ async fn a_kuberc_watch_that_panics_is_followed_again() {
     denied(&core, "the first read", true).await;
 
     kuberc(dir.path(), "AllowAll");
-    denied(&core, "the supervisor follows the kuberc again", false).await;
-    assert_eq!(inject::armed("kuberc watch"), 0, "it panicked");
+    denied(&core, "the kuberc read again", false).await;
+    until("the watch panicked", || inject::armed("kuberc watch") < 2).await;
 
     kuberc(dir.path(), "DenyAll");
-    denied(&core, "the new watch", true).await;
+    until(
+        "the supervisor starts the watch again, which sees the next change",
+        || inject::armed("kuberc watch") == 0,
+    )
+    .await;
+    denied(&core, "the change", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -26,6 +26,9 @@ A Preference it reads is validated whichever file it came from, and an invalid p
   No file at the default place allows, as in kubectl.
   kubectl reads the documents one by one, each with the line that ends it, and stops at the first usable Preference, so a separator it refuses fails its read where it comes before that Preference or ends it, and is never read after that, where Twigo denies.
   This is stricter than kubectl for a default file it cannot read or find a usable Preference in, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.
+- **The core reads the kuberc at each change its watch sees and at a tick every 2 s**, whether the watch runs or not.
+  The watch only makes a change seen sooner; the tick makes sure it is seen, as where the watch could not start or the OS will not watch a directory on the file's way, which each tick tries again.
+  Reading one small file every 2 s costs nothing worth measuring.
 - **A policy that starts denying drops the credentials its plugins keep at once**, and a denied plugin is shown apart in the first start's review, with kuberc's reason and nothing to trust.
   A denial is `credentials.plugin-denied`, which no request retries.
 - **A bare command resolves on the login shell's `PATH` by Go's `LookPath` rules**, ignoring a `PATH` in the entry's `env`, as client-go resolves it on kubectl's: an empty element is the current directory, a program found through a relative one is refused, and the file must be executable.

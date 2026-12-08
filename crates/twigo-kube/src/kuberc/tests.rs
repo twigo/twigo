@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
@@ -503,80 +502,4 @@ async fn a_file_deleted_allows_only_once_it_stays_away_2_s() {
     assert_eq!(reads.again(), None);
     later(Duration::from_millis(1)).await;
     assert_eq!(reads.again(), Some(Policy::AllowAll));
-}
-
-#[test]
-fn a_write_caught_halfway_as_the_watch_starts_publishes_nothing_before_the_whole_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("kuberc");
-    std::fs::write(&file, CUT).unwrap();
-    let (sent, policies) = mpsc::channel();
-    let _watch = follow(
-        &Location::Default(file.clone()),
-        move |policy| sent.send(policy).unwrap(),
-        || {},
-    )
-    .unwrap()
-    .unwrap();
-    assert!(policies.try_recv().is_err());
-
-    std::fs::write(&file, DENY_ALL).unwrap();
-    assert_eq!(
-        policies.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Policy::DenyAll { file }
-    );
-}
-
-#[test]
-fn a_change_to_the_file_is_followed_and_a_file_deleted_allows_only_once_it_stays_away() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("kuberc");
-    std::fs::write(&file, format!("{BETA}credentialPluginPolicy: DenyAll\n")).unwrap();
-    let (sent, policies) = mpsc::channel();
-    let _watch = follow(
-        &Location::Default(file.clone()),
-        move |policy| sent.send(policy).unwrap(),
-        || {},
-    )
-    .unwrap()
-    .unwrap();
-    let mut last = policies.try_recv().unwrap();
-    assert_eq!(last, Policy::DenyAll { file: file.clone() });
-    let mut changed = |within: Duration| loop {
-        let next = policies.recv_timeout(within).ok()?;
-        if next != last {
-            last = next.clone();
-            return Some(next);
-        }
-    };
-
-    std::fs::write(
-        &file,
-        format!("{BETA}credentialPluginPolicy: Allowlist\ncredentialPluginAllowlist: [{{command: aws}}]\n"),
-    )
-    .unwrap();
-    assert_eq!(
-        changed(Duration::from_secs(10)),
-        Some(Policy::Allowlist {
-            file: file.clone(),
-            commands: vec!["aws".to_owned()]
-        })
-    );
-
-    std::fs::remove_file(&file).unwrap();
-    assert_eq!(changed(Duration::from_millis(1500)), None);
-    assert_eq!(changed(Duration::from_secs(10)), Some(Policy::AllowAll));
-}
-
-#[test]
-fn kuberc_off_publishes_allow_all_and_watches_nothing() {
-    let (sent, policies) = mpsc::channel();
-    let watch = follow(
-        &Location::Off,
-        move |policy| sent.send(policy).unwrap(),
-        || {},
-    )
-    .unwrap();
-    assert!(watch.is_none());
-    assert_eq!(policies.try_recv().unwrap(), Policy::AllowAll);
 }
