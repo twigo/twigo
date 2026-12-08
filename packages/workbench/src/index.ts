@@ -11,6 +11,7 @@ export { keysOf, parseWhen } from "./contextkey/when";
 export type { ContextValue, Lookup } from "./contextkey/when";
 export {
   formatAddress,
+  KIND,
   PAGES,
   parseAddress,
   SHARE,

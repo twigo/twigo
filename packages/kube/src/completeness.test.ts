@@ -11,6 +11,7 @@ import ukrainian from "../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import us from "../../../crates/twigo-keyboard/layouts/us.json";
 import { markKeys } from "./rollout/keys";
 import {
+  KIND,
   parseWhen,
   keysOf,
   type Lookup,
@@ -26,7 +27,6 @@ import { rolloutKeys } from "./rollout/keys";
 import { ROW_STATE_KEYS } from "./rowState";
 
 const COMMAND = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
-const VIEW = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 async function app(platform?: Platform): Promise<Workbench> {
   const workbench = await testWorkbench(createFake(), platform);
@@ -153,7 +153,7 @@ test("every view id is lower case with hyphens", async () => {
   const { views } = await app();
   const ids = views.allViews().map(({ id }) => id);
   expect(ids.length).toBeGreaterThan(1);
-  expect(ids.filter((id) => !VIEW.test(id))).toEqual([]);
+  expect(ids.filter((id) => !KIND.test(id))).toEqual([]);
 });
 
 function publicKeys(): string {
