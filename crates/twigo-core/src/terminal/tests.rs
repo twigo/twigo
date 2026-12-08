@@ -314,6 +314,15 @@ fn a_terminal_goes_through_the_proxy_where_the_policy_file_the_mode_or_the_setti
         kind(&policy, &unreadable, "dev"),
         proxied(ProxyWhy::SettingsUnreadable)
     );
+    let on_then_unreadable = ForContext {
+        unreadable: true,
+        ..on.clone()
+    };
+    assert_eq!(
+        kind(&policy, &on_then_unreadable, "dev"),
+        proxied(ProxyWhy::SettingsUnreadable),
+        "a file that turned it on, then broke"
+    );
     assert_eq!(
         kind(&policy, &read, "new"),
         proxied(ProxyWhy::Mode),
