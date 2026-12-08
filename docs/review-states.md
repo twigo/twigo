@@ -4,13 +4,14 @@ Design reviews and UI checkpoints run in the browser mode on the real core again
 A state the base cluster does not show is reached by one of the recipes below, never by a recorded or scripted page.
 
 The recipes were first run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench/cluster.sh` makes it (kwok 0.8.0, metrics-server 0.9.1), with the page in Google Chrome 158 headless, driven by Playwright 1.65.2 (`channel: "chrome"`), before the host's and the page's start-up changes.
-On 2026-12-04 these were run again at `6c8dcb22`, on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
+On 2026-12-04 these were run again on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
 They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
-Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day.
 An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
 Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
-The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 at `beb8493c` on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
+The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
+Later that day the hovers of [A setting whose value does not fit](#a-setting-whose-value-does-not-fit), and the steps of [The two settings editors](#the-two-settings-editors) for `Preferences: Reveal File` and for a save on its way, were run once more on a new kind 1.37.0, with the page in the same Chromium.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -786,7 +787,8 @@ printf '{\n  "forwards.onStart": "paused",\n  "terminal.usePolicyProxy": true\n}
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-invalid pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Open Settings (JSON)`, `Reveal Log File` and `Report…`.
 `forwards.onStart` stays at its default, `restore`, and `terminal.usePolicyProxy` is read: set the type of `$base` to Development and open a terminal, whose chip says `Proxy · read-write` and whose tooltip says `terminal.usePolicyProxy in your settings sends kind-twigo-review through the proxy.`
-Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the words of `restore` below, `They come back as they were: running ones start again.`, not the key's.
+Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the key's words below, `What the saved forwards of a space do when Twigo starts.`, which hovering `"forwards.onStart"` says alone.
+Type `"stopped"` over `"paused"`: the squiggle goes, and hovering the value or the key says the key's words and below them `stopped: They come back stopped.`
 Undo: `rm -r $seed`.
 
 ### A keybindings file with rules Twigo leaves out
@@ -825,6 +827,7 @@ printf '[\n  { "key": "mod+alt+j", "command": "workbench.action.zoomIn" }\n]\n' 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-editors pnpm --filter @twigo/desktop browser`.
 The page opens dark, with no notification.
 Run `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` from the command palette (`⌘⇧P`): each opens a tab named for its file, with a line above the text that says when Twigo reads the file and `Reveal File` at its right; `Save` (`⌘S`) and `Discard Changes` join it once the text is not the file's.
+With the focus in the text, `⌘⇧P` and `Reveal` list `Preferences: Reveal File` beside `Help: Reveal Log File`; with the focus in the side bar, only the latter.
 In `settings.json` put the caret on a new line inside the braces and type `"`: the completion lists `forwards.onStart` and `terminal.usePolicyProxy`, the keys the file does not set yet.
 After `"list.flash": ` press `⌃Space`: it lists `false` and `true`.
 In `keybindings.json` type `, "when": "edit` after the `command` and press `⌃Space`: the completion lists the public context keys that start so (`edit.answered`, `edit.applicable`, `edit.based`, …); in a `command` it lists the public commands, each also as its removal (`"-workbench.action.zoomIn"`, …).
@@ -832,6 +835,8 @@ Type `[{"command": "x"}]` over the whole text: a squiggle says `Missing property
 Change `"dark"` to `"light"` in `settings.json` and press `⌘S`: the page turns light (`html` loses its `dark` class) and the file on disk holds the text as typed, comment and all; `"system"` follows the browser's colour scheme (`dark` under a dark one, not under a light one) and `"dark"` turns it dark again.
 Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: the text is there, and after a reload of the page too, with `Save` and `Discard Changes` in the line above it.
 Write the file from outside (`printf … > <the run's directory>/data/keybindings.json`) while the tab has unsaved text: the tab shows `Changed on disk` with `Reload`, which takes the file's text, and `Keep mine`, which keeps the typed text so that `⌘S` is accepted and the file holds it; with no unsaved text the tab takes the file's text at once.
+A save on its way is reached by holding the host's frames for the page (Playwright's `page.routeWebSocket` between the page and the host's socket, forwarding everything else): hold the answer to `user_file_save` and the messages of `settings.json`'s `user_file_watch`, press `⌘S` and type a character, then let the watch's messages through: the text stays unsaved, as typed, with no `Changed on disk`, since the version the watch brought is the save's own write.
+Write the file from outside while the answer is still held: `Changed on disk` shows with `Reload` and `Keep mine` disabled, and `Discard Changes` too, so pressing them changes nothing; once the answer comes all three are enabled, the text typed during the save is still there, and `Keep mine` then `⌘S` writes it over the outside text.
 Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the Explorer's tab, and saves the file once it is in the editor.
 Undo: `rm -r $seed`.
 
