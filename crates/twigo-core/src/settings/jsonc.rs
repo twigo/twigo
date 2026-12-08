@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use jsonc_parser::ast::{Object, ObjectProp, ObjectPropName, Value};
 use jsonc_parser::common::Range;
+use jsonc_parser::tokens::{Token, TokenAndRange};
 use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 use twigo_ipc::TextSpan;
 
@@ -24,9 +25,31 @@ pub(super) fn parse(text: &str) -> Result<Option<Value<'_>>, Range> {
         allow_non_finite_numbers: false,
         allow_extended_string_escapes: false,
     };
-    parse_to_ast(text, &CollectOptions::default(), &options)
-        .map(|parsed| parsed.value)
-        .map_err(|error| error.range())
+    let collect = CollectOptions {
+        tokens: true,
+        ..CollectOptions::default()
+    };
+    let parsed = parse_to_ast(text, &collect, &options).map_err(|error| error.range())?;
+    match control(text, parsed.tokens.as_deref().unwrap_or_default()) {
+        Some(at) => Err(at),
+        None => Ok(parsed.value),
+    }
+}
+
+/// The first raw control character, U+0000 to U+001F, in a string, which
+/// JSON and Monaco refuse and jsonc-parser takes, with no option against it.
+fn control(text: &str, tokens: &[TokenAndRange<'_>]) -> Option<Range> {
+    tokens
+        .iter()
+        .filter(|token| matches!(token.token, Token::String(_)))
+        .find_map(|token| {
+            let raw = &text.as_bytes()[token.range.start..token.range.end];
+            let start = token.range.start + raw.iter().position(|&byte| byte < 0x20)?;
+            Some(Range {
+                start,
+                end: start + 1,
+            })
+        })
 }
 
 /// The properties of `object` in its order, each key's last only, as JSON

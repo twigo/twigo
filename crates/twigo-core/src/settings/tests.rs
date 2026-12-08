@@ -287,6 +287,20 @@ fn a_keybindings_file_that_does_not_parse_or_is_no_list_has_no_rules() {
         keybindings::read(" // none yet\n"),
         (Vec::new(), Vec::new())
     );
+    let text = "// a\tb\n[{\"key\": \"a\tb\", \"command\": \"x\"}]";
+    let (rules, problems) = keybindings::read(text);
+    assert!(rules.is_empty());
+    assert_eq!(
+        problems
+            .iter()
+            .map(|problem| (problem.code, problem.span))
+            .collect::<Vec<_>>(),
+        [(
+            ErrorCode::KeybindingsUnreadable,
+            TextSpan { start: 18, end: 19 }
+        )],
+        "a raw tab in a string, not in a comment"
+    );
 }
 
 fn write(dir: &Path, file: &str, text: &str) {

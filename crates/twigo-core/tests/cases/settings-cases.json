@@ -56,6 +56,24 @@
       "schema": null
     },
     {
+      "name": "a raw line break in a string is not JSONC",
+      "text": "{\"list.flash\": false, \"[context:a\nb]\": {}}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a raw tab in a string is not JSONC",
+      "text": "{\"[context:prod-\t*]\": {\"terminal.usePolicyProxy\": true}}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "an escaped tab in a string is",
+      "text": "{\"[context:prod-\\t*]\": {\"terminal.usePolicyProxy\": true}}",
+      "problems": [],
+      "schema": true
+    },
+    {
       "name": "a hexadecimal number is not JSONC",
       "text": "{\"list.flash\": 0x1}",
       "problems": ["settings.unreadable"],
