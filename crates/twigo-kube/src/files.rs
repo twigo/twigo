@@ -177,7 +177,7 @@ impl Watch {
             targets: HashSet::new(),
             ways: Vec::new(),
         };
-        let unseen = watched.follow(&files);
+        let unseen = watched.follow(&files, walk(&files));
         let (mut linked, mut walked) = (watched.linked(), Instant::now());
         let shared = Arc::new(Mutex::new(watched));
         let weak = Arc::downgrade(&shared);
@@ -220,18 +220,21 @@ impl Watch {
                         let unseen = {
                             let mut watched = lock(&shared);
                             let changed = result.is_some_and(|result| watched.relevant(&result));
-                            if !changed && !again.is_some_and(|again| again <= Instant::now()) {
-                                if !linked || walked.elapsed() < RECHECK {
+                            let ways =
+                                if changed || again.is_some_and(|again| again <= Instant::now()) {
+                                    walk(&files)
+                                } else if linked && walked.elapsed() >= RECHECK {
+                                    walked = Instant::now();
+                                    match watched.moved(&files) {
+                                        Some(ways) => ways,
+                                        None => continue,
+                                    }
+                                } else {
                                     continue;
-                                }
-                                walked = Instant::now();
-                                if !watched.moved(&files) {
-                                    continue;
-                                }
-                            }
+                                };
                             // Before the read, so that a file written meanwhile
                             // in a directory that has just appeared is seen.
-                            let unseen = watched.follow(&files);
+                            let unseen = watched.follow(&files, ways);
                             (linked, walked) = (watched.linked(), Instant::now());
                             unseen
                         };
@@ -284,17 +287,19 @@ impl Watched {
         self.ways.iter().any(|way| way.linked)
     }
 
-    /// Whether the ways to `files` are no longer those last followed.
-    fn moved(&self, files: &[PathBuf]) -> bool {
-        files.iter().map(|file| way(file)).collect::<Vec<_>>() != self.ways
+    /// The ways to `files` now, where they are no longer those last
+    /// followed.
+    fn moved(&self, files: &[PathBuf]) -> Option<Vec<Way>> {
+        let ways = walk(files);
+        (ways != self.ways).then_some(ways)
     }
 
-    /// Watches the directories `files` need now, afresh: a directory
-    /// deleted and created again is another directory to the OS, and
-    /// inotify drops the watch of a deleted one by itself. Says which files
-    /// go unseen for a directory it would not watch, and why.
-    fn follow(&mut self, files: &[PathBuf]) -> Vec<(PathBuf, String)> {
-        let ways: Vec<_> = files.iter().map(|file| way(file)).collect();
+    /// Watches the directories that `files`, by their `ways` now, need,
+    /// afresh: a directory deleted and created again is another directory
+    /// to the OS, and inotify drops the watch of a deleted one by itself.
+    /// Says which files go unseen for a directory it would not watch, and
+    /// why.
+    fn follow(&mut self, files: &[PathBuf], ways: Vec<Way>) -> Vec<(PathBuf, String)> {
         for dir in self.dirs.drain() {
             match self.debouncer.unwatch(&dir) {
                 Err(error) if !matches!(error.kind, ErrorKind::WatchNotFound) => {
@@ -372,6 +377,10 @@ struct Way {
     /// for a loop of links.
     end: Option<(PathBuf, PathBuf)>,
     linked: bool,
+}
+
+fn walk(files: &[PathBuf]) -> Vec<Way> {
+    files.iter().map(|file| way(file)).collect()
 }
 
 fn way(file: &Path) -> Way {
