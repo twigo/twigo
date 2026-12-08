@@ -864,15 +864,25 @@ test("an editor of no space opens in whichever space is shown, and a shared link
   }).toThrow(`no editor opens ${shared}`);
 });
 
-test("share is no kind an editor can register", async () => {
+test.each([
+  "share",
+  "helmList",
+  "helm_list",
+  "helm-",
+  "-helm",
+  "helm--list",
+  "2list",
+  "Object",
+  "",
+])("%j is no kind an editor can register", async (kind) => {
   const { workbench } = await mounted();
   expect(() =>
     workbench.editors.register({
-      kind: "share",
+      kind,
       title: nameOf,
       component: () => null,
     }),
-  ).toThrow("share is not a kind");
+  ).toThrow(`${kind} is not a kind`);
 });
 
 test("the editor closed last is looked up and reopened by its kind", async () => {

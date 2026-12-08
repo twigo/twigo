@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
-import { parseAddress, SHARE } from "./address";
+import { KIND, parseAddress, SHARE } from "./address";
 
 export interface EditorProps {
   readonly uri: string;
@@ -26,7 +26,7 @@ export interface SessionStates {
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
 export interface EditorProvider {
-  /** The `<kind>` of the addresses it opens, which is also the `editor.type` context key; `share` is the workbench's own. */
+  /** The `<kind>` of the addresses it opens, which is also the `editor.type` context key; it is lower case with hyphens between words, and `share` is the workbench's own. */
   readonly kind: string;
   readonly priority?: number;
   /** Where its editors open; the editor area by default. */
@@ -161,7 +161,9 @@ export class Editors {
   ) {}
 
   register(provider: EditorProvider): () => void {
-    if (provider.kind === SHARE) throw new Error(`${SHARE} is not a kind`);
+    if (provider.kind === SHARE || !KIND.test(provider.kind)) {
+      throw new Error(`${provider.kind} is not a kind`);
+    }
     this.#providers.add(provider);
     this.changes.emit();
     return () => {

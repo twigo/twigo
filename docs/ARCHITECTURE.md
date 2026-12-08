@@ -1148,7 +1148,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
 ### 4.3 Editor model
 
 Inputs are typed addresses, `twigo://<space>/<kind>/<rest>` ([decision](decisions/editor-addresses.md)).
-The workbench owns that shape (`packages/workbench/src/editors/address.ts`): the space's id percent-encoded in the authority, then the kind, then its rest.
+The workbench owns that shape (`packages/workbench/src/editors/address.ts`): the space's id percent-encoded in the authority, then the kind, which is lower case with single hyphens between its words and which a provider cannot register otherwise, then its rest.
 A resolver maps a kind to an editor pane by priority, as VS Code's editor resolver does, and each kind's package says what its rest holds, in one table of kinds (`packages/kube/src/uri.ts`):
 
 | Address, after `twigo://<space>/`                                                                            | Editor                                                                                                                                                                                                                                                                                     | Shared         |
