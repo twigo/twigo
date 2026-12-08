@@ -1,5 +1,5 @@
 {
-  "about": "What a key string of a binding says, as `parseKeys` reads it, and what each key does on the recorded keyboard layouts (crates/twigo-keyboard/layouts), as `KeyboardMapper` maps it. `parse` holds the string, the platform `mod` means, and either its chords or the kind of error it fails with; a chord is its modifiers, joined with `+` in the order ctrl, shift, alt, meta, and either the `character` it types or the `code` of the physical key. `layouts` holds, for a layout and a platform, rows of [key string, the press as `pressId` writes it, its label, its aria-keyshortcuts, its menu accelerator]; a null press is a character the layout cannot type, and a null shortcut or accelerator is none. A physical key takes an accelerator only where the layout types, unshifted, the character a US keyboard types there, since macOS matches a key equivalent by the character typed.",
+  "about": "What a key string of a binding says, as `parseKeys` reads it, and what each key does on the recorded keyboard layouts (crates/twigo-keyboard/layouts), as `KeyboardMapper` maps it. `parse` holds the string, the platform `mod` means, and either its chords or the kind of error it fails with; a chord is its modifiers, joined with `+` in the order ctrl, shift, alt, meta, and either the `character` it types or the `code` of the physical key. `layouts` holds, for a layout and a platform, rows of [key string, the press as `pressId` writes it, its label, its aria-keyshortcuts, its menu accelerator]; a null press is a character the layout cannot type, and a null shortcut or accelerator is none. A chord takes an accelerator only where the key its press lands on types, unshifted, the character a US keyboard types on the accelerator's key, since macOS matches a key equivalent by the character typed.",
   "parse": [
     {
       "key": "mod+k",
@@ -279,11 +279,11 @@
       "keys": [
         ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
         ["mod+z", "meta+KeyY", "⌘Z", "Meta+Z", "Cmd+Z"],
-        ["mod++", "meta+BracketRight", "⌘+", "Meta+Plus", "Shift+Cmd+="],
-        ["mod+=", "shift+meta+Digit0", "⇧⌘0", "Shift+Meta+0", "Cmd+="],
-        ["mod+/", "shift+meta+Digit7", "⇧⌘7", "Shift+Meta+7", "Cmd+/"],
+        ["mod++", "meta+BracketRight", "⌘+", "Meta+Plus", null],
+        ["mod+=", "shift+meta+Digit0", "⇧⌘0", "Shift+Meta+0", null],
+        ["mod+/", "shift+meta+Digit7", "⇧⌘7", "Shift+Meta+7", null],
         ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
-        ["ctrl+`", "ctrl+shift+Equal", "⌃⇧=", "Control+Shift+=", "Ctrl+`"],
+        ["ctrl+`", "ctrl+shift+Equal", "⌃⇧=", "Control+Shift+=", null],
         ["ctrl+[Backquote]", "ctrl+Backquote", "⌃<", "Control+<", null],
         [
           "ctrl+shift+[Backquote]",
@@ -292,7 +292,7 @@
           "Control+Shift+<",
           null
         ],
-        ["mod+\\", "meta+Backslash", "⌘#", "Meta+#", "Cmd+\\"],
+        ["mod+\\", "meta+Backslash", "⌘#", "Meta+#", null],
         ["mod+[KeyZ]", "meta+KeyZ", "⌘Y", "Meta+Y", null],
         ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", "Cmd+KeyA"],
         [
@@ -313,15 +313,9 @@
       "platform": "linux",
       "keys": [
         ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", "Ctrl+K"],
-        [
-          "mod++",
-          "ctrl+BracketRight",
-          "Ctrl++",
-          "Control+Plus",
-          "Ctrl+Shift+="
-        ],
+        ["mod++", "ctrl+BracketRight", "Ctrl++", "Control+Plus", null],
         ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+#", "Control+#", "Ctrl+\\"]
+        ["mod+\\", "ctrl+Backslash", "Ctrl+#", "Control+#", null]
       ]
     },
     {
@@ -332,8 +326,8 @@
         ["mod+z", "meta+KeyW", "⌘Z", "Meta+Z", "Cmd+Z"],
         ["mod++", "shift+meta+Slash", "⇧⌘=", "Shift+Meta+=", "Shift+Cmd+="],
         ["mod+=", "meta+Slash", "⌘=", "Meta+=", "Cmd+="],
-        ["mod+/", "shift+meta+Period", "⇧⌘:", "Shift+Meta+:", "Cmd+/"],
-        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
+        ["mod+/", "shift+meta+Period", "⇧⌘:", "Shift+Meta+:", null],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", null],
         ["ctrl+`", "ctrl+Backslash", "⌃`", "Control+`", "Ctrl+`"],
         ["ctrl+[Backquote]", "ctrl+Backquote", "⌃<", "Control+<", null],
         [
@@ -343,7 +337,7 @@
           "Control+Shift+<",
           null
         ],
-        ["mod+\\", "meta+Backslash", "⌘`", "Meta+`", "Cmd+\\"],
+        ["mod+\\", "meta+Backslash", "⌘`", "Meta+`", null],
         ["mod+[KeyZ]", "meta+KeyZ", "⌘W", "Meta+W", null],
         ["mod+[KeyA]", "meta+KeyA", "⌘Q", "Meta+Q", null],
         [
@@ -372,20 +366,20 @@
           "Ctrl+Shift+="
         ],
         ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+`", "Control+`", "Ctrl+\\"]
+        ["mod+\\", "ctrl+Backslash", "Ctrl+`", "Control+`", null]
       ]
     },
     {
       "layout": "ukrainian",
       "platform": "mac",
       "keys": [
-        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
-        ["mod+z", "meta+KeyZ", "⌘Z", "Meta+Z", "Cmd+Z"],
+        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", null],
+        ["mod+z", "meta+KeyZ", "⌘Z", "Meta+Z", null],
         ["mod++", "shift+meta+Equal", "⇧⌘=", "Shift+Meta+=", "Shift+Cmd+="],
         ["mod+=", "meta+Equal", "⌘=", "Meta+=", "Cmd+="],
         ["mod+/", "meta+Slash", "⌘/", "Meta+/", "Cmd+/"],
         ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
-        ["ctrl+`", "ctrl+Backquote", "⌃'", "Control+'", "Ctrl+`"],
+        ["ctrl+`", "ctrl+Backquote", "⌃'", "Control+'", null],
         ["ctrl+[Backquote]", "ctrl+Backquote", "⌃'", "Control+'", null],
         [
           "ctrl+shift+[Backquote]",
@@ -394,7 +388,7 @@
           "Control+Shift+'",
           null
         ],
-        ["mod+\\", "meta+Backslash", "⌘\\", "Meta+\\", "Cmd+\\"],
+        ["mod+\\", "meta+Backslash", "⌘\\", "Meta+\\", null],
         ["mod+[KeyZ]", "meta+KeyZ", "⌘Z", "Meta+Z", null],
         ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", null],
         [
@@ -414,7 +408,7 @@
       "layout": "ukrainian",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", "Ctrl+K"],
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", null],
         [
           "mod++",
           "ctrl+shift+Equal",
@@ -423,7 +417,7 @@
           "Ctrl+Shift+="
         ],
         ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+'", "Control+'", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\", "Ctrl+\\"]
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\", null]
       ]
     },
     {

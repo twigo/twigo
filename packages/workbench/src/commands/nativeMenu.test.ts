@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { testWorkbench } from "../fake";
 import { nativeMenus } from "./nativeMenu";
 
@@ -69,4 +70,23 @@ test("a rule on a core key for a command that does not exist leaves the menu's a
     title: "Toggle Primary Side Bar",
     accelerator: "Cmd+B",
   });
+});
+
+test("an item keeps no accelerator where the layout types another character on the key its binding fires on", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.setLayout(german);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(
+    view?.groups.flat().map((item) => [item.title, item.accelerator]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["Move Editor into New Group to the Right", undefined],
+      ["Zoom In", undefined],
+      ["Zoom Out", "Cmd+-"],
+      ["Reset Zoom", "Cmd+0"],
+    ]),
+  );
+  expect(workbench.keybindings.keysOf("workbench.action.zoomIn")?.label).toBe(
+    "⌘+",
+  );
 });

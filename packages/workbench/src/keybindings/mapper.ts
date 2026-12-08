@@ -222,16 +222,17 @@ export class KeyboardMapper {
    * The chord as a menu accelerator for Tauri 2.13 (its grammar is muda
    * 0.22.2's `Accelerator`: modifiers, then the name of a physical key, which
    * macOS turns into the character that key types on a US keyboard). The OS
-   * matches a key equivalent by the character typed, so a character names the
-   * US key that types it, as the binding resolves it on any layout, and a
-   * physical key gets one only where the layout types that US character on it.
-   * None where muda has no name for the key, since a name macOS cannot turn
-   * into a key equivalent fails the whole menu.
+   * matches a key equivalent by the character typed, so the chord gets one
+   * only where the key its press lands on types that US character on the
+   * layout: the menu never names a key the binding does not fire on. None
+   * where muda has no name for the key, since a name macOS cannot turn into a
+   * key equivalent fails the whole menu.
    */
   accelerator(chord: Chord): string | undefined {
+    const press = this.press(chord);
+    if (!press) return undefined;
     const { key } = chord;
     let name: string | undefined;
-    let shift = chord.shift;
     if ("code" in key) {
       name = this.#acceleratorName(key.code);
     } else {
@@ -239,17 +240,14 @@ export class KeyboardMapper {
         ([, plain, shifted]) =>
           key.character === plain || key.character === shifted,
       );
-      if (row) {
-        name = row[1].toUpperCase();
-        shift ||= key.character === row[2];
-      }
+      if (row && this.#types(press.code, row[1])) name = row[1].toUpperCase();
     }
     if (name === undefined) return undefined;
     return [
-      chord.ctrl && "Ctrl",
-      chord.alt && "Alt",
-      shift && "Shift",
-      chord.meta && (this.platform === "mac" ? "Cmd" : "Super"),
+      press.ctrl && "Ctrl",
+      press.alt && "Alt",
+      press.shift && "Shift",
+      press.meta && (this.platform === "mac" ? "Cmd" : "Super"),
       name,
     ]
       .filter(Boolean)
@@ -259,8 +257,13 @@ export class KeyboardMapper {
   #acceleratorName(code: string): string | undefined {
     if (ACCELERATOR_CODES.has(code)) return code;
     const row = US.find(([us]) => us === code);
-    if (!row) return undefined;
-    return (this.#plain.get(code) ?? row[1]) === row[1] ? code : undefined;
+    return row && this.#types(code, row[1]) ? code : undefined;
+  }
+
+  /** Whether the layout types `character`, unshifted, on the key. */
+  #types(code: string, character: string): boolean {
+    const us = US.find(([usCode]) => usCode === code);
+    return (this.#plain.get(code) ?? us?.[1]) === character;
   }
 
   #namedLabel(code: string): string {

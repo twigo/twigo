@@ -2531,6 +2531,8 @@ interface Command extends CommandDescriptor {
 - **Keymaps** are to ship as contributions (5.4): Default (VS Code-like) and k9s (`:` mode on bare `:` in `listFocus`); none is built yet, and the core's `list.*` bindings already take vim's `j`, `k` and `⇧G` (4.4).
 - **macOS native menu accelerators** come from the same table.
   The OS consumes them before the webview does, as legacy's menu already relied on.
+  An accelerator names a key, and muda 0.22.2 turns the name into the character a US keyboard types there (`code_key_equivalent`) for the menu item's key equivalent.
+  So a chord gets one only where the key its press lands on types that character, unshifted, on the layout, whether the chord names a character or a physical key: ⌘+ on a German layout fires on the key that types `+`, where a US keyboard has `]`, and has none, and the key still runs the command.
 - **Shortcuts the webview reserves** (for example ⌘Q, ⌘H, ⌘M, and some ⌘⌥ combinations on WebKitGTK) are documented and refused in the editor.
 
 ### 5.3 Extension runtime (D3, D4)
