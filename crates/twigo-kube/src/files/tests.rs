@@ -139,6 +139,13 @@ fn a_text_that_is_not_whole_after_a_missing_file_is_torn_until_the_same_2_s_have
         Read::Torn(MISSING),
         "a take ends it"
     );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(settling.read(Some(""), false), Read::Taken);
+    assert_eq!(
+        settling.read(None, false),
+        Read::Torn(MISSING),
+        "a take at once ends it"
+    );
 }
 
 #[test]
