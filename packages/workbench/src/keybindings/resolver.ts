@@ -51,6 +51,7 @@ const QUICK_OPEN_KEYS = new Set(["ArrowUp", "ArrowDown", "Enter"]);
 export class Resolver {
   readonly #bindings: readonly Binding[];
   readonly #byFirst = new Map<string, Binding[]>();
+  readonly #byCommand = new Map<string, readonly Binding[]>();
 
   /** The rules and removals whose keys the layout has no key for. */
   readonly unmapped: readonly (Rule | Removal)[];
@@ -131,12 +132,16 @@ export class Resolver {
   }
 
   /** The bindings of a command that resolve to it where their `when` holds, the one that wins first. */
-  bindingsOf(command: string): Binding[] {
-    return this.#bindings
+  bindingsOf(command: string): readonly Binding[] {
+    const known = this.#byCommand.get(command);
+    if (known) return known;
+    const bindings = this.#bindings
       .filter(
         (binding) => binding.command === command && !this.#shadowed(binding),
       )
       .reverse();
+    this.#byCommand.set(command, bindings);
+    return bindings;
   }
 
   /**
