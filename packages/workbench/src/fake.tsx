@@ -83,6 +83,7 @@ export async function testWorkbench(
       workbench.catalog.watch(),
       workbench.spaces.load(),
       workbench.settings.watch(),
+      workbench.userKeybindings.watch(),
     ]),
   );
   return workbench;

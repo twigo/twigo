@@ -88,6 +88,10 @@ export function startup(contexts: () => readonly Context[]): Replies {
       stream.push(settings());
       return null;
     },
+    keybindings_watch: (_request, stream) => {
+      stream.push({ version: null, rules: [], problems: [] });
+      return null;
+    },
     approvals_watch: null,
     agents_watch: null,
     mcp_clients: [],

@@ -17,6 +17,7 @@ import type { Platform } from "./keybindings/chord";
 import { Credentials } from "./credentials";
 import type { Lookup } from "./contextkey/when";
 import { Keybindings } from "./keybindings/service";
+import { UserKeybindings } from "./keybindings/user";
 import { Lists } from "./lists/service";
 import { notifyError } from "./notifyError";
 import { CANCEL_COUNTDOWN, Operations, UNDO } from "./operations/service";
@@ -55,6 +56,7 @@ export class Workbench {
   readonly lists = new Lists();
   readonly spaceStatus = new SpaceStatus();
   readonly keybindings: Keybindings;
+  readonly userKeybindings: UserKeybindings;
   readonly settings: UserSettings;
   readonly catalog: Catalog;
   readonly colors: ContextColors;
@@ -178,6 +180,11 @@ export class Workbench {
       },
       dismissProblem,
     );
+    this.userKeybindings = new UserKeybindings(
+      backend,
+      this.keybindings,
+      this.problems,
+    );
     this.agentOpens = new AgentOpens(this.spaces, this.editors, (error) => {
       this.report(error);
     });
@@ -260,6 +267,9 @@ export async function createWorkbench(
     workbench.report(error);
   });
   workbench.problems.watch().catch((error: unknown) => {
+    workbench.report(error);
+  });
+  workbench.userKeybindings.watch().catch((error: unknown) => {
     workbench.report(error);
   });
   // Rust denies every ask while no window follows them.
