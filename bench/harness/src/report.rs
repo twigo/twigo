@@ -1,6 +1,8 @@
-//! The report of ARCHITECTURE 3.8's six metrics at 5k pods and of what M2's sessions add, from
-//! what the app's bench mode, the process sampler, the churn generator and the gate's cost wrote
-//! into one directory.
+//! The report of ARCHITECTURE 3.8's metrics at 5,000, 20,000 or 50,000 pods and of what M2's
+//! sessions add at 5,000, from what the app's bench mode, the process sampler, the churn generator
+//! and the gate's cost wrote into one directory, with the cases of the larger sizes beside it.
+
+mod cases;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -10,21 +12,93 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::churn::Summary as Churn;
-use crate::process::{Process, Sample};
+use crate::process::{Launch, Process, Sample};
 use crate::sessions::{self, Baseline};
 use crate::stats::{Spread, percentile};
 
-const FIRST_PAINT_MS: f64 = 1000.0;
-const CHANGE_P95_MS: f64 = 150.0;
-const FPS: f64 = 60.0;
 /// requestAnimationFrame jitters, so a scroll passes at 95 % of the target's frames.
-const FPS_PASS: f64 = 57.0;
-const SORT_P95_MS: f64 = 50.0;
-const CORE_FOOTPRINT_MB: f64 = 70.0;
-const WEBVIEW_MB: f64 = 300.0;
-const IDLE_CPU_PERCENT: f64 = 2.0;
+const FPS_PASS_SHARE: f64 = 0.95;
 const MB: f64 = 1_000_000.0;
 const GPU_PROCESS: &str = "com.apple.WebKit.GPU";
+/// A second whose median frame interval is this long or more was drawn at half speed or slower
+/// (docs/bench.md, the window).
+const HALF_SPEED_MS: f64 = 25.0;
+/// A frame this long after the last means the page napped.
+const NAP_MS: f64 = 100.0;
+
+/// The pod counts a run is measured at, each with its own column of targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub enum Pods {
+    K5,
+    K20,
+    K50,
+}
+
+impl TryFrom<u32> for Pods {
+    type Error = String;
+
+    fn try_from(pods: u32) -> Result<Self, String> {
+        match pods {
+            5_000 => Ok(Pods::K5),
+            20_000 => Ok(Pods::K20),
+            50_000 => Ok(Pods::K50),
+            _ => Err(format!(
+                "{pods} pods have no column of targets: 5000, 20000 or 50000"
+            )),
+        }
+    }
+}
+
+impl From<Pods> for u32 {
+    fn from(pods: Pods) -> u32 {
+        match pods {
+            Pods::K5 => 5_000,
+            Pods::K20 => 20_000,
+            Pods::K50 => 50_000,
+        }
+    }
+}
+
+/// What a column judges against; a metric with no target yet is shown and never fails.
+struct Targets {
+    first_paint_ms: Option<f64>,
+    change_p95_ms: Option<f64>,
+    scroll_fps: Option<f64>,
+    sort_p95_ms: Option<f64>,
+    core_footprint_mb: Option<f64>,
+    webview_mb: Option<f64>,
+    idle_cpu_percent: Option<f64>,
+}
+
+impl Targets {
+    const NONE: Targets = Targets {
+        first_paint_ms: None,
+        change_p95_ms: None,
+        scroll_fps: None,
+        sort_p95_ms: None,
+        core_footprint_mb: None,
+        webview_mb: None,
+        idle_cpu_percent: None,
+    };
+}
+
+impl Pods {
+    fn targets(self) -> Targets {
+        match self {
+            Pods::K5 => Targets {
+                first_paint_ms: Some(1000.0),
+                change_p95_ms: Some(150.0),
+                scroll_fps: Some(60.0),
+                sort_p95_ms: Some(50.0),
+                core_footprint_mb: Some(70.0),
+                webview_mb: Some(300.0),
+                idle_cpu_percent: Some(2.0),
+            },
+            Pods::K20 | Pods::K50 => Targets::NONE,
+        }
+    }
+}
 
 /// What the app's webview driver measured (`apps/desktop/bench`).
 #[derive(Deserialize)]
@@ -33,9 +107,27 @@ pub struct Webview {
     pub rows: u32,
     pub refresh_ms: f64,
     pub first_paint_ms: f64,
+    pub first_rows_at: f64,
     pub scroll: Scroll,
     pub sort: Vec<SortSample>,
     pub changes: Changes,
+    pub keys: Keys,
+    pub filter: Filters,
+}
+
+/// The time from a key's command to its row painted, per press.
+#[derive(Deserialize)]
+pub struct Keys {
+    pub last: Vec<f64>,
+    pub first: Vec<f64>,
+}
+
+/// The time from a filter's text typed, and from it cleared, to the rows painted, per repeat.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Filters {
+    pub filter_ms: Vec<f64>,
+    pub clear_ms: Vec<f64>,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +154,7 @@ pub struct Changes {
     pub offscreen: u32,
     pub superseded: u32,
     pub timed_out: u32,
+    pub frame_ms: Vec<f64>,
 }
 
 /// A restart count painted, in Unix milliseconds.
@@ -98,6 +191,16 @@ pub struct Away {
     pub seconds: f64,
 }
 
+/// What `twigo-bench fixture` printed of the cluster the run measured.
+#[derive(Deserialize, Serialize)]
+pub struct Fixture {
+    pub pods: u32,
+    pub hot: u32,
+    pub namespaces: u32,
+    pub deployments: u32,
+    pub nodes: u32,
+}
+
 /// The run, from `bench/harness.sh`.
 #[derive(Deserialize, Serialize)]
 pub struct Run {
@@ -108,10 +211,16 @@ pub struct Run {
     pub build: String,
     /// The version of the program the terminal ran, which the proxy rows depend on.
     pub kubectl: Option<String>,
+    pub pods: Pods,
+    pub fixture: Fixture,
+    /// What the API server's `/metrics` said of its etcd storage and its own memory once the run began.
+    pub apiserver_storage_size_bytes: u64,
+    pub apiserver_resident_memory_bytes: u64,
 }
 
 pub struct Inputs {
     pub run: Run,
+    pub launch: Launch,
     pub webview: Webview,
     pub memory: Vec<Sample>,
     pub visible: (Sample, Sample),
@@ -120,7 +229,9 @@ pub struct Inputs {
     pub hidden: Option<Hidden>,
     pub churn: Option<Churn>,
     pub log: Vec<Logged>,
-    pub sessions: sessions::Inputs,
+    /// Only a run of 5,000 pods opens the sessions.
+    pub sessions: Option<sessions::Inputs>,
+    pub cases: Vec<cases::Case>,
 }
 
 pub(crate) fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T, String> {
@@ -162,8 +273,11 @@ fn read_log(dir: &Path) -> Result<Vec<Logged>, String> {
 
 impl Inputs {
     pub fn read(dir: &Path) -> Result<Self, String> {
+        let run: Run = read(dir, "run.json")?;
+        let sessions = (run.pods == Pods::K5).then(|| sessions::Inputs::read(dir));
         Ok(Inputs {
-            run: read(dir, "run.json")?,
+            run,
+            launch: read(dir, "launch.json")?,
             webview: read(dir, "webview.json")?,
             memory: read_memory(dir)?,
             visible: (
@@ -175,7 +289,8 @@ impl Inputs {
             hidden: read_optional(dir, "hidden.json")?,
             churn: read_optional(dir, "churn.json")?,
             log: read_log(dir)?,
-            sessions: sessions::Inputs::read(dir),
+            sessions,
+            cases: cases::read_all(dir),
         })
     }
 }
@@ -217,6 +332,7 @@ pub struct Report {
     pub run: Run,
     pub rows: Vec<Row>,
     pub churn: Option<Churn>,
+    pub cases: Vec<cases::CaseReport>,
 }
 
 impl Report {
@@ -293,9 +409,78 @@ fn spread_text(spread: &Spread) -> String {
     )
 }
 
+/// How the page drew the frames of the change window.
+#[derive(Debug, PartialEq)]
+pub struct Regime {
+    pub seconds: usize,
+    pub half_speed: usize,
+    pub longest_ms: f64,
+}
+
+impl Regime {
+    /// Half-speed drawing, or a nap, makes the window's latencies no measure of the app.
+    pub fn voids_the_run(&self) -> bool {
+        self.half_speed > 0 || self.longest_ms >= NAP_MS
+    }
+}
+
+/// Seconds of the window by the sum of the frame intervals before them, with the median of each,
+/// and the longest interval. None without a frame.
+pub fn regime(frame_ms: &[f64]) -> Option<Regime> {
+    let mut seconds: Vec<Vec<f64>> = Vec::new();
+    let mut elapsed = 0.0;
+    for &ms in frame_ms {
+        let second = (elapsed / 1000.0) as usize;
+        if seconds.len() <= second {
+            seconds.resize_with(second + 1, Vec::new);
+        }
+        seconds[second].push(ms);
+        elapsed += ms;
+    }
+    let longest_ms = frame_ms.iter().copied().max_by(f64::total_cmp)?;
+    Some(Regime {
+        seconds: seconds.len(),
+        half_speed: seconds
+            .iter()
+            .filter(|second| percentile(second, 50.0).is_none_or(|ms| ms >= HALF_SPEED_MS))
+            .count(),
+        longest_ms,
+    })
+}
+
+fn total_footprint(sample: &Sample) -> u64 {
+    sample.app.footprint + sample.webkit.iter().map(|p| p.footprint).sum::<u64>()
+}
+
+fn verdict(target: Option<f64>, passes: impl FnOnce(f64) -> bool) -> Status {
+    target.map_or(Status::Shown, |target| Status::judged(passes(target)))
+}
+
+fn below(target: Option<f64>, unit: &str) -> String {
+    target.map_or("no target yet".into(), |target| {
+        format!("< {target:.0} {unit}")
+    })
+}
+
+fn shown(metric: &str, value: String, measured: String) -> Row {
+    Row {
+        metric: metric.into(),
+        value: Some(value),
+        target: "-".into(),
+        status: Status::Shown,
+        measured,
+    }
+}
+
 pub fn build(inputs: Inputs) -> Report {
+    let targets = inputs.run.pods.targets();
+    judge(inputs, &targets)
+}
+
+fn judge(inputs: Inputs, targets: &Targets) -> Report {
     let Inputs {
         run,
+        launch,
         webview,
         memory,
         visible,
@@ -305,27 +490,37 @@ pub fn build(inputs: Inputs) -> Report {
         churn,
         log,
         sessions,
+        cases,
     } = inputs;
     let mut rows = Vec::new();
 
     rows.push(Row {
         metric: "First paint after the space connects".into(),
         value: Some(format!("{:.0} ms", webview.first_paint_ms)),
-        target: format!("< {:.0} s", FIRST_PAINT_MS / 1000.0),
-        status: Status::judged(webview.first_paint_ms < FIRST_PAINT_MS),
+        target: below(targets.first_paint_ms.map(|ms| ms / 1000.0), "s"),
+        status: verdict(targets.first_paint_ms, |target| {
+            webview.first_paint_ms < target
+        }),
         measured: format!(
             "the pod list opened in the bench's space → its first rows painted: what remains of the space's discovery, which starts as the space opens, and the list of {} pods",
             webview.rows
         ),
     });
+    rows.push(shown(
+        "Launch → first rows",
+        format!("{:.0} ms", webview.first_rows_at - launch.spawned_at_ms),
+        "`twigo-bench launch` about to start the app → the pod list's first rows painted, from launch.json and the driver's Unix ms: the app's start, its window, the space's discovery and the list (docs/bench.md)".into(),
+    ));
 
     let (latencies, unjoined) = change_latencies(&webview.changes.painted, &log);
     let changes = Spread::of(&latencies);
     rows.push(Row {
         metric: "Change → painted cell, p95".into(),
         value: changes.as_ref().map(|s| format!("{:.1} ms", s.p95)),
-        target: format!("< {CHANGE_P95_MS:.0} ms"),
-        status: Status::judged(changes.as_ref().is_some_and(|s| s.p95 < CHANGE_P95_MS)),
+        target: below(targets.change_p95_ms, "ms"),
+        status: verdict(targets.change_p95_ms, |target| {
+            changes.as_ref().is_some_and(|s| s.p95 < target)
+        }),
         measured: format!(
             "the churn's patch sent → the new Restarts count painted, for rows on screen over {:.0} s, joined by pod and count through Unix ms; {}; {unjoined} paints not in the churn's log; {} offscreen, {} superseded, {} timed out",
             webview.changes.seconds,
@@ -335,14 +530,40 @@ pub fn build(inputs: Inputs) -> Report {
             webview.changes.timed_out,
         ),
     });
+    rows.push(match regime(&webview.changes.frame_ms) {
+        Some(regime) => shown(
+            "  Frames of the change window",
+            format!(
+                "{} of {} s at half speed, longest {:.0} ms",
+                regime.half_speed, regime.seconds, regime.longest_ms
+            ),
+            format!(
+                "requestAnimationFrame intervals over the window of the row above; a second whose median interval is {HALF_SPEED_MS:.0} ms or more is half-speed drawing, and a gap of {NAP_MS:.0} ms or more is a nap (docs/bench.md); {}",
+                if regime.voids_the_run() {
+                    "the page did not draw as it does at rest: re-run, and do not count this run"
+                } else {
+                    "the page drew at full speed"
+                }
+            ),
+        ),
+        None => shown(
+            "  Frames of the change window",
+            "-".into(),
+            "no frame was drawn in the window".into(),
+        ),
+    });
 
     let scroll_fps = fps(&webview.scroll.frame_ms);
     let frame_p95 = percentile(&webview.scroll.frame_ms, 95.0).unwrap_or(f64::NAN);
     rows.push(Row {
         metric: "Scroll and sort: scroll".into(),
         value: Some(format!("{scroll_fps:.1} fps")),
-        target: format!("{FPS:.0} fps"),
-        status: Status::judged(scroll_fps >= FPS_PASS),
+        target: targets
+            .scroll_fps
+            .map_or("no target yet".into(), |target| format!("{target:.0} fps")),
+        status: verdict(targets.scroll_fps, |target| {
+            scroll_fps >= target * FPS_PASS_SHARE
+        }),
         measured: format!(
             "requestAnimationFrame over {:.0} s of programmatic scroll at {:.0} px/s; frame p95 {frame_p95:.1} ms, display frame {:.1} ms; rows awaiting data in {} of {} frames",
             webview.scroll.seconds,
@@ -363,8 +584,10 @@ pub fn build(inputs: Inputs) -> Report {
     rows.push(Row {
         metric: "Scroll and sort: sort".into(),
         value: sort.as_ref().map(|s| format!("p95 {:.1} ms", s.p95)),
-        target: format!("< {SORT_P95_MS:.0} ms"),
-        status: Status::judged(sort.as_ref().is_some_and(|s| s.p95 < SORT_P95_MS)),
+        target: below(targets.sort_p95_ms, "ms"),
+        status: verdict(targets.sort_p95_ms, |target| {
+            sort.as_ref().is_some_and(|s| s.p95 < target)
+        }),
         measured: format!(
             "header click → resorted rows painted, {}; {}",
             columns.join(" "),
@@ -372,13 +595,47 @@ pub fn build(inputs: Inputs) -> Report {
         ),
     });
 
+    let spread_row = |metric: &str, what: &str, samples: &[f64]| {
+        let spread = Spread::of(samples);
+        Row {
+            metric: metric.into(),
+            value: spread.as_ref().map(|s| format!("p50 {:.1} ms", s.p50)),
+            target: "-".into(),
+            status: Status::Shown,
+            measured: format!(
+                "{what}; {}",
+                spread.as_ref().map_or("no samples".into(), spread_text)
+            ),
+        }
+    };
+    rows.push(spread_row(
+        "Key → painted: End",
+        "`list.focusLast`, run as a command with the pod list focused → the last row, with the cursor, painted; pressed from the first row",
+        &webview.keys.last,
+    ));
+    rows.push(spread_row(
+        "Key → painted: Home",
+        "`list.focusFirst`, run as a command with the pod list focused → the first row, with the cursor, painted; pressed from the last row",
+        &webview.keys.first,
+    ));
+    rows.push(spread_row(
+        "Filter → painted",
+        "`list.find`'s field given a text of one namespace → the rows of the view that answers painted, after the change window",
+        &webview.filter.filter_ms,
+    ));
+    rows.push(spread_row(
+        "Filter cleared → painted",
+        "the same field emptied → the whole list's rows painted",
+        &webview.filter.clear_ms,
+    ));
+
     let first = &memory[0];
     let core = median_mb(&memory, |s| s.app.footprint);
     rows.push(Row {
         metric: "Core footprint with the pod list open".into(),
         value: Some(format!("{core:.0} MB")),
-        target: format!("< {CORE_FOOTPRINT_MB:.0} MB"),
-        status: Status::judged(core < CORE_FOOTPRINT_MB),
+        target: below(targets.core_footprint_mb, "MB"),
+        status: verdict(targets.core_footprint_mb, |target| core < target),
         measured: format!(
             "physical footprint of {} (pid {}) under churn with the list open, its row store, query view and batcher included, the median of {} samples",
             first.app.name,
@@ -387,16 +644,14 @@ pub fn build(inputs: Inputs) -> Report {
         ),
     });
     let core_rss = median_mb(&memory, |s| s.app.rss);
-    rows.push(Row {
-        metric: "  Resident size".into(),
-        value: Some(format!("{core_rss:.0} MB")),
-        target: "-".into(),
-        status: Status::Shown,
-        measured: format!(
+    rows.push(shown(
+        "  Resident size",
+        format!("{core_rss:.0} MB"),
+        format!(
             "the same process's resident size, the median of {} samples; it adds clean pages of the binary, the frameworks and mapped files, which macOS takes back when it wants, so it swings between runs (docs/bench.md)",
             memory.len()
         ),
-    });
+    ));
 
     let webkit_rss = median_mb(&memory, |s| budgeted(s, |p| p.rss));
     let webkit_footprint = median_mb(&memory, |s| budgeted(s, |p| p.footprint));
@@ -423,8 +678,8 @@ pub fn build(inputs: Inputs) -> Report {
     rows.push(Row {
         metric: "Webview memory with the pod list open".into(),
         value: Some(format!("{webkit_rss:.0} MB")),
-        target: format!("< {WEBVIEW_MB:.0} MB"),
-        status: Status::judged(webkit_rss < WEBVIEW_MB),
+        target: below(targets.webview_mb, "MB"),
+        status: verdict(targets.webview_mb, |target| webkit_rss < target),
         measured: format!(
             "resident size of the WebKit processes the app is responsible for but the GPU process ({}), under churn, the median of {} samples; {} other WebKit processes left out",
             per_process(|p| p.rss).join(", "),
@@ -432,17 +687,15 @@ pub fn build(inputs: Inputs) -> Report {
             first.other_webkit.len(),
         ),
     });
-    rows.push(Row {
-        metric: "  Physical footprint".into(),
-        value: Some(format!("{webkit_footprint:.0} MB")),
-        target: "-".into(),
-        status: Status::Shown,
-        measured: format!(
+    rows.push(shown(
+        "  Physical footprint",
+        format!("{webkit_footprint:.0} MB"),
+        format!(
             "the same processes' physical footprint ({}), the median of {} samples; it leaves out pages WebKit reused and counts graphics that resident size does not, so it swings between runs (docs/bench.md)",
             per_process(|p| p.footprint).join(", "),
             memory.len(),
         ),
-    });
+    ));
 
     let gpu = median_mb(&memory, |s| {
         s.webkit
@@ -451,30 +704,34 @@ pub fn build(inputs: Inputs) -> Report {
             .map(|p| p.footprint)
             .sum()
     });
-    rows.push(Row {
-        metric: "  GPU process".into(),
-        value: Some(format!("{gpu:.0} MB")),
-        target: "-".into(),
-        status: Status::Shown,
-        measured: format!(
+    rows.push(shown(
+        "  GPU process",
+        format!("{gpu:.0} MB"),
+        format!(
             "physical footprint of the app's WebKit GPU process, the median of {} samples; any page that repaints holds about 260 MB there, WebKit's pool of IOSurfaces, so it stays out of the budget (docs/bench.md)",
             memory.len()
         ),
-    });
+    ));
+    rows.push(shown(
+        "Total memory with the pod list open",
+        format!("{:.0} MB", median_mb(&memory, total_footprint)),
+        format!(
+            "physical footprint of the app plus every WebKit process it is responsible for, the GPU process included, the median of {} samples; nothing judges it (docs/bench.md)",
+            memory.len()
+        ),
+    ));
 
     let (start, end) = &visible;
     let cpu = cpu_percent(start, end);
-    rows.push(Row {
-        metric: "Visible CPU, 100 changes/s, window on screen".into(),
-        value: Some(format!("{cpu:.2} %")),
-        target: "-".into(),
-        status: Status::Shown,
-        measured: format!(
+    rows.push(shown(
+        "Visible CPU, 100 changes/s, window on screen",
+        format!("{cpu:.2} %"),
+        format!(
             "CPU time of the app and its {} WebKit processes over {:.0} s, as a share of one core; sorted by Restarts descending, the rows the churn changes on screen, while the driver sleeps; it swings between runs, so nothing judges it (docs/bench.md)",
             end.webkit.len(),
             (end.at_ms - start.at_ms) / 1000.0,
         ),
-    });
+    ));
 
     let (start, end) = &idle;
     let cpu = cpu_percent(start, end);
@@ -482,8 +739,10 @@ pub fn build(inputs: Inputs) -> Report {
     rows.push(Row {
         metric: "Idle CPU, 100 changes/s, window hidden".into(),
         value: Some(format!("{cpu:.2} %")),
-        target: format!("< {IDLE_CPU_PERCENT:.0} %"),
-        status: Status::judged(cpu < IDLE_CPU_PERCENT && margin_s > 0.0),
+        target: below(targets.idle_cpu_percent, "%"),
+        status: verdict(targets.idle_cpu_percent, |target| {
+            cpu < target && margin_s > 0.0
+        }),
         measured: format!(
             "CPU time of the app and its {} WebKit processes over {:.0} s, as a share of one core; document {}; hidden, the webview acknowledges no batch, so Rust coalesces the churn and sends nothing; {}",
             end.webkit.len(),
@@ -500,13 +759,32 @@ pub fn build(inputs: Inputs) -> Report {
         ),
     });
 
-    let baseline = Baseline {
-        core_mb: core,
-        webview_mb: webkit_rss,
-    };
-    rows.extend(sessions::rows(&sessions, &baseline));
+    if let Some(sessions) = &sessions {
+        let baseline = Baseline {
+            core_mb: core,
+            webview_mb: webkit_rss,
+        };
+        rows.extend(sessions::rows(sessions, &baseline));
+    }
 
-    Report { run, rows, churn }
+    Report {
+        run,
+        rows,
+        churn,
+        cases: cases.iter().map(cases::report).collect(),
+    }
+}
+
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 pub fn table(report: &Report) -> String {
@@ -521,6 +799,18 @@ pub fn table(report: &Report) -> String {
         let _ = write!(out, ", kubectl {kubectl}");
     }
     let _ = writeln!(out);
+    let fixture = &run.fixture;
+    let _ = writeln!(
+        out,
+        "{} pods, {} namespaces, {} churned; {} deployments on {} nodes; the API server holds {:.2} GB resident and {:.0} MB in etcd",
+        thousands(run.pods.into()),
+        thousands(fixture.namespaces),
+        thousands(fixture.hot),
+        thousands(fixture.deployments),
+        fixture.nodes,
+        run.apiserver_resident_memory_bytes as f64 / 1e9,
+        run.apiserver_storage_size_bytes as f64 / MB,
+    );
     if let Some(churn) = &report.churn {
         let _ = writeln!(
             out,
@@ -551,6 +841,10 @@ pub fn table(report: &Report) -> String {
             row.status.label(),
             row.measured
         );
+    }
+    if !report.cases.is_empty() {
+        let _ = writeln!(out);
+        out.push_str(&cases::table(&report.cases));
     }
     out
 }
@@ -619,11 +913,25 @@ mod tests {
                 commit: "abc".into(),
                 build: "release".into(),
                 kubectl: Some("v1.34.1".into()),
+                pods: Pods::K5,
+                fixture: Fixture {
+                    pods: 5000,
+                    hot: 5000,
+                    namespaces: 400,
+                    deployments: 8,
+                    nodes: 10,
+                },
+                apiserver_storage_size_bytes: 600_000_000,
+                apiserver_resident_memory_bytes: 3_400_000_000,
+            },
+            launch: Launch {
+                spawned_at_ms: 3_500.0,
             },
             webview: Webview {
                 rows: 5000,
                 refresh_ms: 16.7,
                 first_paint_ms: 400.0,
+                first_rows_at: 5_000.0,
                 scroll: Scroll {
                     seconds: 5.0,
                     px_per_second: 4000.0,
@@ -646,6 +954,15 @@ mod tests {
                     offscreen: 0,
                     superseded: 0,
                     timed_out: 0,
+                    frame_ms: vec![16.7; 3600],
+                },
+                keys: Keys {
+                    last: vec![30.0, 10.0, 20.0],
+                    first: vec![5.0],
+                },
+                filter: Filters {
+                    filter_ms: vec![40.0, 60.0, 50.0],
+                    clear_ms: vec![70.0],
                 },
             },
             memory: vec![sample(0.0, 0, webkit(0))],
@@ -662,7 +979,8 @@ mod tests {
                 visibility: "hidden".into(),
             }),
             churn: None,
-            sessions: sessions::fixture::inputs(300, 200),
+            sessions: Some(sessions::fixture::inputs(300, 200)),
+            cases: Vec::new(),
             log: vec![
                 logged("bench-a", 1, 980.0),
                 logged("bench-a", 2, 1_040.0),
@@ -675,60 +993,101 @@ mod tests {
         }
     }
 
-    fn statuses(report: &Report) -> Vec<(&str, &Status)> {
+    const JUDGED: [&str; 7] = [
+        "First paint after the space connects",
+        "Change → painted cell, p95",
+        "Scroll and sort: scroll",
+        "Scroll and sort: sort",
+        "Core footprint with the pod list open",
+        "Webview memory with the pod list open",
+        "Idle CPU, 100 changes/s, window hidden",
+    ];
+
+    fn row<'a>(report: &'a Report, metric: &str) -> &'a Row {
         report
             .rows
             .iter()
-            .map(|row| (row.metric.as_str(), &row.status))
-            .collect()
+            .find(|row| row.metric.trim() == metric)
+            .unwrap_or_else(|| panic!("no row {metric:?}"))
+    }
+
+    fn value<'a>(report: &'a Report, metric: &str) -> Option<&'a str> {
+        row(report, metric).value.as_deref()
     }
 
     #[test]
-    fn every_metric_has_a_row_and_is_judged() {
+    fn the_seven_metrics_are_judged_and_every_other_row_is_shown() {
         let report = build(inputs(20.0, 16.7, 1_000_000));
+        for metric in JUDGED {
+            assert_eq!(row(&report, metric).status, Status::Pass, "{metric}");
+        }
+        for row in &report.rows {
+            if !JUDGED.contains(&row.metric.as_str()) {
+                assert_eq!(row.status, Status::Shown, "{}", row.metric);
+            }
+        }
         assert_eq!(
-            statuses(&report),
-            [
-                ("First paint after the space connects", &Status::Pass),
-                ("Change → painted cell, p95", &Status::Pass),
-                ("Scroll and sort: scroll", &Status::Pass),
-                ("Scroll and sort: sort", &Status::Pass),
-                ("Core footprint with the pod list open", &Status::Pass),
-                ("  Resident size", &Status::Shown),
-                ("Webview memory with the pod list open", &Status::Pass),
-                ("  Physical footprint", &Status::Shown),
-                ("  GPU process", &Status::Shown),
-                (
-                    "Visible CPU, 100 changes/s, window on screen",
-                    &Status::Shown
-                ),
-                ("Idle CPU, 100 changes/s, window hidden", &Status::Pass),
-                ("Core footprint, sessions open", &Status::Shown),
-                ("  Webview memory, sessions open", &Status::Shown),
-                (
-                    "Visible CPU, sessions open, window on screen",
-                    &Status::Shown
-                ),
-                ("Idle CPU, sessions open, window hidden", &Status::Shown),
-                (
-                    "Terminal watch through the policy proxy: core CPU",
-                    &Status::Shown
-                ),
-                ("  The same watch straight to the cluster", &Status::Shown),
-                ("  The policy proxy's share", &Status::Shown),
-                (
-                    "Gate, share of the core's CPU, steady phase",
-                    &Status::Shown
-                ),
-            ]
+            value(&report, "First paint after the space connects"),
+            Some("400 ms")
         );
-        assert_eq!(report.rows[0].value.as_deref(), Some("400 ms"));
-        assert_eq!(report.rows[4].value.as_deref(), Some("50 MB"));
-        assert_eq!(report.rows[5].value.as_deref(), Some("90 MB"));
-        assert_eq!(report.rows[6].value.as_deref(), Some("220 MB"));
-        assert_eq!(report.rows[7].value.as_deref(), Some("160 MB"));
-        assert_eq!(report.rows[8].value.as_deref(), Some("500 MB"));
-        assert_eq!(report.rows[10].value.as_deref(), Some("0.01 %"));
+        assert_eq!(
+            value(&report, "Core footprint with the pod list open"),
+            Some("50 MB")
+        );
+        assert_eq!(value(&report, "Resident size"), Some("90 MB"));
+        assert_eq!(
+            value(&report, "Webview memory with the pod list open"),
+            Some("220 MB")
+        );
+        assert_eq!(value(&report, "Physical footprint"), Some("160 MB"));
+        assert_eq!(value(&report, "GPU process"), Some("500 MB"));
+        assert_eq!(
+            value(&report, "Idle CPU, 100 changes/s, window hidden"),
+            Some("0.01 %")
+        );
+    }
+
+    #[test]
+    fn the_time_from_launch_to_the_first_rows_is_the_drivers_first_rows_less_the_spawn() {
+        let report = build(inputs(20.0, 16.7, 0));
+        assert_eq!(value(&report, "Launch → first rows"), Some("1500 ms"));
+    }
+
+    #[test]
+    fn keys_and_filters_are_shown_by_their_median_and_their_slowest() {
+        let report = build(inputs(20.0, 16.7, 0));
+        assert_eq!(value(&report, "Key → painted: End"), Some("p50 20.0 ms"));
+        assert!(
+            row(&report, "Key → painted: End")
+                .measured
+                .contains("max 30.0 ms, n = 3"),
+            "{}",
+            row(&report, "Key → painted: End").measured
+        );
+        assert_eq!(value(&report, "Key → painted: Home"), Some("p50 5.0 ms"));
+        assert_eq!(value(&report, "Filter → painted"), Some("p50 50.0 ms"));
+        assert_eq!(
+            value(&report, "Filter cleared → painted"),
+            Some("p50 70.0 ms")
+        );
+    }
+
+    #[test]
+    fn total_memory_is_the_apps_footprint_and_every_webkit_process_it_is_responsible_for() {
+        let mut all = inputs(20.0, 16.7, 0);
+        all.memory[0].other_webkit = vec![process(
+            501,
+            "com.apple.WebKit.WebContent",
+            1,
+            900_000_000,
+            1,
+        )];
+        let report = build(all);
+        assert_eq!(
+            value(&report, "Total memory with the pod list open"),
+            Some("710 MB"),
+            "the app's 50 MB, and 150 MB, 10 MB and the GPU process's 500 MB of its WebKit processes"
+        );
     }
 
     #[test]
@@ -738,24 +1097,26 @@ mod tests {
         assert_eq!(latencies, [20.0, 60.0, 10.0]);
         assert_eq!(unjoined, 1, "a patch that failed sets no count");
         let report = build(inputs);
+        let measured = &row(&report, "Change → painted cell, p95").measured;
         assert!(
-            report.rows[1]
-                .measured
-                .contains("1 paints not in the churn's log"),
-            "{}",
-            report.rows[1].measured
+            measured.contains("1 paints not in the churn's log"),
+            "{measured}"
         );
     }
 
-    #[test]
-    fn slow_paints_sorts_dropped_frames_and_a_busy_idle_fail() {
+    fn slow() -> Inputs {
         let mut slow = inputs(80.0, 20.0, 300_000_000);
         slow.webview.first_paint_ms = 1_500.0;
         slow.log[0].sent = 0.0;
         slow.log[1].sent = 0.0;
         slow.log[2].sent = 0.0;
+        slow
+    }
+
+    #[test]
+    fn slow_paints_sorts_dropped_frames_and_a_busy_idle_fail() {
         assert_eq!(
-            build(slow).failed(),
+            build(slow()).failed(),
             [
                 "First paint after the space connects",
                 "Change → painted cell, p95",
@@ -767,12 +1128,44 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_judged_by_the_column_of_its_pod_count() {
+        for pods in [Pods::K20, Pods::K50] {
+            let mut run = slow();
+            run.run.pods = pods;
+            let report = build(run);
+            assert!(report.failed().is_empty(), "{pods:?}");
+            for metric in JUDGED {
+                let row = row(&report, metric);
+                assert_eq!(row.target, "no target yet", "{pods:?} {metric}");
+                assert_eq!(row.status, Status::Shown, "{pods:?} {metric}");
+            }
+        }
+        let report = build(slow());
+        assert_eq!(row(&report, JUDGED[0]).target, "< 1 s");
+        assert_eq!(row(&report, JUDGED[4]).target, "< 70 MB");
+    }
+
+    #[test]
+    fn a_column_with_a_tighter_target_fails_the_value_that_the_looser_one_passes() {
+        let tighter = Targets {
+            core_footprint_mb: Some(40.0),
+            ..Targets::NONE
+        };
+        assert!(build(inputs(20.0, 16.7, 0)).failed().is_empty());
+        assert_eq!(
+            judge(inputs(20.0, 16.7, 0), &tighter).failed(),
+            ["Core footprint with the pod list open"]
+        );
+    }
+
+    #[test]
     fn no_paint_to_join_fails_the_change_row() {
         let mut none = inputs(20.0, 16.7, 0);
         none.log.clear();
         let report = build(none);
-        assert_eq!(report.rows[1].status, Status::Fail);
-        assert!(report.rows[1].measured.contains("no samples"));
+        let change = row(&report, "Change → painted cell, p95");
+        assert_eq!(change.status, Status::Fail);
+        assert!(change.measured.contains("no samples"));
     }
 
     #[test]
@@ -800,20 +1193,20 @@ mod tests {
             })
             .collect();
         let report = build(all);
-        assert_eq!(report.rows[4].value.as_deref(), Some("200 MB"));
-        assert_eq!(report.rows[6].value.as_deref(), Some("200 MB"));
-        assert_eq!(report.rows[7].value.as_deref(), Some("400 MB"));
-        assert_eq!(report.rows[8].value.as_deref(), Some("10 MB"));
-        assert!(
-            report.rows[6].measured.contains("(WebContent 200 MB)"),
-            "{}",
-            report.rows[6].measured
+        assert_eq!(
+            value(&report, "Core footprint with the pod list open"),
+            Some("200 MB")
         );
-        assert!(
-            report.rows[7].measured.contains("(WebContent 400 MB)"),
-            "{}",
-            report.rows[7].measured
+        assert_eq!(
+            value(&report, "Webview memory with the pod list open"),
+            Some("200 MB")
         );
+        assert_eq!(value(&report, "Physical footprint"), Some("400 MB"));
+        assert_eq!(value(&report, "GPU process"), Some("10 MB"));
+        let rss = &row(&report, "Webview memory with the pod list open").measured;
+        assert!(rss.contains("(WebContent 200 MB)"), "{rss}");
+        let footprint = &row(&report, "Physical footprint").measured;
+        assert!(footprint.contains("(WebContent 400 MB)"), "{footprint}");
     }
 
     fn with_webcontent(rss: u64, footprint: u64) -> Inputs {
@@ -869,11 +1262,12 @@ mod tests {
 
     #[test]
     fn an_idle_sample_that_the_window_came_back_in_is_void() {
+        const IDLE: &str = "Idle CPU, 100 changes/s, window hidden";
         let mut back = inputs(20.0, 16.7, 1_000_000);
         back.away.at_ms = -35_001.0;
         let report = build(back);
-        assert_eq!(report.failed(), ["Idle CPU, 100 changes/s, window hidden"]);
-        let measured = &report.rows[10].measured;
+        assert_eq!(report.failed(), [IDLE]);
+        let measured = &row(&report, IDLE).measured;
         assert!(
             measured.contains("void, since the window was shown again 0.0 s before"),
             "{measured}"
@@ -881,8 +1275,8 @@ mod tests {
         let mut late = inputs(20.0, 16.7, 1_000_000);
         late.away.at_ms = -40_000.0;
         let report = build(late);
-        assert_eq!(report.failed(), ["Idle CPU, 100 changes/s, window hidden"]);
-        let measured = &report.rows[10].measured;
+        assert_eq!(report.failed(), [IDLE]);
+        let measured = &row(&report, IDLE).measured;
         assert!(
             measured.contains("void, since the window was shown again 5.0 s"),
             "{measured}"
@@ -891,7 +1285,7 @@ mod tests {
         still_hidden.away.at_ms = -34_000.0;
         let report = build(still_hidden);
         assert!(report.failed().is_empty());
-        let measured = &report.rows[10].measured;
+        let measured = &row(&report, IDLE).measured;
         assert!(
             measured.contains("the sample ended 1.0 s before the window was shown again"),
             "{measured}"
@@ -907,7 +1301,10 @@ mod tests {
         );
         let report = build(all);
         assert!(report.failed().is_empty());
-        assert_eq!(report.rows[9].value.as_deref(), Some("90.00 %"));
+        assert_eq!(
+            value(&report, "Visible CPU, 100 changes/s, window on screen"),
+            Some("90.00 %")
+        );
     }
 
     #[test]
@@ -921,23 +1318,63 @@ mod tests {
         assert!((cpu_percent(&start, &end) - 1.0).abs() < 1e-9);
     }
 
-    fn run_dir_before_the_sessions(idle_ns: u64) -> tempfile::TempDir {
+    #[test]
+    fn the_frames_of_the_window_are_counted_by_second_and_a_long_gap_marks_the_run() {
+        assert_eq!(
+            regime(&[30.0; 100]),
+            Some(Regime {
+                seconds: 3,
+                half_speed: 3,
+                longest_ms: 30.0
+            })
+        );
+        let mut frames = vec![16.7; 120];
+        assert!(!regime(&frames).unwrap().voids_the_run());
+        frames[60] = 150.0;
+        let gap = regime(&frames).unwrap();
+        assert_eq!(gap.half_speed, 0);
+        assert!(gap.voids_the_run());
+        assert_eq!(regime(&[]), None);
+
+        let mut napped = inputs(20.0, 16.7, 0);
+        napped.webview.changes.frame_ms = frames;
+        let report = build(napped);
+        let frames = row(&report, "Frames of the change window");
+        assert!(frames.value.as_deref().unwrap().contains("longest 150 ms"));
+        assert!(frames.measured.contains("re-run"), "{}", frames.measured);
+        assert_eq!(frames.status, Status::Shown);
+    }
+
+    fn put(dir: &Path, name: &str, value: serde_json::Value) {
+        std::fs::write(dir.join(name), value.to_string()).unwrap();
+    }
+
+    fn run_dir(pods: u32, idle_ns: u64) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let put = |name: &str, value: serde_json::Value| {
-            std::fs::write(dir.path().join(name), value.to_string()).unwrap();
-        };
         let at = |ms: f64, app_cpu: u64| serde_json::to_value(sample(ms, app_cpu, vec![])).unwrap();
         put(
+            dir.path(),
             "run.json",
             serde_json::json!({
                 "date": "2026-11-01", "machine": "Apple M4 Max", "os": "macOS 27.0",
-                "commit": "abc", "build": "release",
+                "commit": "abc", "build": "release", "pods": pods,
+                "fixture": {
+                    "pods": pods, "hot": 5000, "namespaces": 400, "deployments": 8, "nodes": 10,
+                },
+                "apiserver_storage_size_bytes": 600_000_000,
+                "apiserver_resident_memory_bytes": 3_400_000_000_u64,
             }),
         );
         put(
+            dir.path(),
+            "launch.json",
+            serde_json::json!({ "spawnedAtMs": 500.0 }),
+        );
+        put(
+            dir.path(),
             "webview.json",
             serde_json::json!({
-                "rows": 5000, "refreshMs": 16.7, "firstPaintMs": 400.0,
+                "rows": pods, "refreshMs": 16.7, "firstPaintMs": 400.0, "firstRowsAt": 1000.0,
                 "scroll": {
                     "seconds": 5.0, "pxPerSecond": 4000.0,
                     "frameMs": vec![16.7; 300], "blankFrames": 0,
@@ -947,16 +1384,24 @@ mod tests {
                     "seconds": 60.0,
                     "painted": [{ "pod": "bench-a", "restarts": 1, "at": 1000.0 }],
                     "offscreen": 0, "superseded": 0, "timedOut": 0,
+                    "frameMs": vec![16.7; 3600],
                 },
+                "keys": { "last": [30.0], "first": [20.0] },
+                "filter": { "filterMs": [40.0], "clearMs": [50.0] },
             }),
         );
-        put("memory-1.json", at(0.0, 0));
-        put("visible-start.json", at(0.0, 0));
-        put("visible-end.json", at(10_000.0, 0));
-        put("idle-start.json", at(0.0, 0));
-        put("idle-end.json", at(10_000.0, idle_ns));
-        put("hidden.json", serde_json::json!({ "visibility": "hidden" }));
+        put(dir.path(), "memory-1.json", at(0.0, 0));
+        put(dir.path(), "visible-start.json", at(0.0, 0));
+        put(dir.path(), "visible-end.json", at(10_000.0, 0));
+        put(dir.path(), "idle-start.json", at(0.0, 0));
+        put(dir.path(), "idle-end.json", at(10_000.0, idle_ns));
         put(
+            dir.path(),
+            "hidden.json",
+            serde_json::json!({ "visibility": "hidden" }),
+        );
+        put(
+            dir.path(),
             "idle.json",
             serde_json::json!({ "atMs": -5_000.0, "seconds": 45 }),
         );
@@ -970,27 +1415,29 @@ mod tests {
 
     #[test]
     fn a_run_without_the_sessions_reports_and_judges_the_rows_it_has() {
-        let dir = run_dir_before_the_sessions(1_000_000);
+        let dir = run_dir(5000, 1_000_000);
         let report = build(Inputs::read(dir.path()).unwrap());
         assert_eq!(report.run.kubectl, None);
         assert!(
             table(&report)
                 .starts_with("2026-11-01, Apple M4 Max, macOS 27.0, release build, abc\n")
         );
-        assert_eq!(report.rows.len(), 19);
         assert!(report.failed().is_empty());
-        assert_eq!(report.rows[10].status, Status::Pass);
-        for row in &report.rows[11..] {
-            assert_eq!(row.value, None, "{}", row.metric);
+        assert_eq!(row(&report, JUDGED[6]).status, Status::Pass);
+        for metric in [
+            "Core footprint, sessions open",
+            "Gate, share of the core's CPU, steady phase",
+        ] {
+            let row = row(&report, metric);
+            assert_eq!(row.value, None, "{metric}");
             assert_eq!(row.status, Status::Shown);
             assert!(
                 row.measured.starts_with("not measured: "),
-                "{}: {}",
-                row.metric,
+                "{metric}: {}",
                 row.measured
             );
         }
-        let busy = run_dir_before_the_sessions(250_000_000);
+        let busy = run_dir(5000, 250_000_000);
         assert_eq!(
             build(Inputs::read(busy.path()).unwrap()).failed(),
             ["Idle CPU, 100 changes/s, window hidden"]
@@ -998,16 +1445,142 @@ mod tests {
     }
 
     #[test]
-    fn the_table_lists_every_row() {
+    fn a_pod_count_without_a_column_is_refused() {
+        assert!(Pods::try_from(7_000).unwrap_err().contains("7000"));
+        let dir = run_dir(7000, 0);
+        let error = Inputs::read(dir.path()).err().expect("a refused run");
+        assert!(error.starts_with("run.json: "), "{error}");
+    }
+
+    #[test]
+    fn the_sessions_and_the_gate_are_read_and_reported_only_at_5000_pods() {
+        let report = |pods| build(Inputs::read(run_dir(pods, 0).path()).unwrap());
+        let sessions = |report: &Report| {
+            report
+                .rows
+                .iter()
+                .any(|row| row.metric.trim() == "Core footprint, sessions open")
+        };
+        assert!(sessions(&report(5000)));
+        assert!(!sessions(&report(20_000)));
+        assert!(!sessions(&report(50_000)));
+    }
+
+    #[test]
+    fn the_table_names_the_column_and_lists_every_row() {
         let report = build(inputs(30.0, 16.7, 0));
         let table = table(&report);
-        assert_eq!(table.lines().filter(|l| l.starts_with("| ")).count(), 21);
+        for row in &report.rows {
+            assert!(
+                table.contains(&format!("| {} |", row.metric)),
+                "{}",
+                row.metric
+            );
+        }
         assert!(table.contains("| First paint after the space connects | 400 ms | < 1 s | pass |"));
         assert!(
             table.starts_with(
                 "2026-11-01, Apple M4 Max, macOS 27.0, release build, abc, kubectl v1.34.1\n"
             ),
             "{table}"
+        );
+        assert!(
+            table.contains("5,000 pods, 400 namespaces, 5,000 churned"),
+            "{table}"
+        );
+    }
+
+    fn case_dir(run: &Path, name: &str, unready: serde_json::Value, ready_ms: serde_json::Value) {
+        let dir = run.join("cases").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |ms: f64, app_cpu: u64| serde_json::to_value(sample(ms, app_cpu, vec![])).unwrap();
+        put(
+            &dir,
+            "case.json",
+            serde_json::json!({
+                "name": name, "rows": 4000, "firstPaintMs": 900.0, "firstRowsAt": 8000.0,
+                "readyMs": ready_ms,
+                "parts": { "count": 300, "omitted": 100, "unready": unready },
+                "filter": null,
+            }),
+        );
+        put(
+            &dir,
+            "launch.json",
+            serde_json::json!({ "spawnedAtMs": 5000.0 }),
+        );
+        put(&dir, "memory-1.json", at(0.0, 0));
+        put(&dir, "visible-start.json", at(0.0, 0));
+        put(&dir, "visible-end.json", at(20_000.0, 200_000_000));
+        put(&dir, "idle-start.json", at(0.0, 0));
+        put(&dir, "idle-end.json", at(30_000.0, 0));
+        put(
+            &dir,
+            "connections.json",
+            serde_json::json!({ "established": 1 }),
+        );
+        let metrics = |watches: u32| {
+            format!(
+                "apiserver_longrunning_requests{{component=\"apiserver\",group=\"\",resource=\"pods\",scope=\"namespace\",subresource=\"\",verb=\"WATCH\",version=\"v1\"}} {watches}\n"
+            )
+        };
+        std::fs::write(dir.join("apiserver-before.txt"), metrics(0)).unwrap();
+        std::fs::write(dir.join("apiserver-after.txt"), metrics(24)).unwrap();
+    }
+
+    #[test]
+    fn the_cases_of_a_larger_run_are_shown_beside_the_rows_and_never_fail_it() {
+        let dir = run_dir(50_000, 1_000_000);
+        case_dir(
+            dir.path(),
+            "reader-300",
+            serde_json::json!({ "queued": 276 }),
+            serde_json::Value::Null,
+        );
+        case_dir(
+            dir.path(),
+            "reader-30",
+            serde_json::json!({}),
+            serde_json::json!(4200.0),
+        );
+        let stopped = dir.path().join("cases").join("five");
+        std::fs::create_dir_all(&stopped).unwrap();
+        put(
+            &stopped,
+            "failure.json",
+            serde_json::json!({ "message": "no first rows" }),
+        );
+        let report = build(Inputs::read(dir.path()).unwrap());
+        assert!(report.failed().is_empty());
+        let names: Vec<&str> = report.cases.iter().map(|case| case.name).collect();
+        assert_eq!(names, ["five", "reader-30", "reader-300"]);
+        let table = table(&report);
+        let (_, cases) = table.split_once("Cases, each").expect("a table of cases");
+        let line = |metric: &str| {
+            cases
+                .lines()
+                .find(|line| line.starts_with(&format!("| {metric} |")))
+                .unwrap_or_else(|| panic!("no line {metric:?} in {cases}"))
+        };
+        assert_eq!(
+            line("All parts ready"),
+            "| All parts ready | - | 4.2 s | not within 120 s: 24 ready, 276 queued |"
+        );
+        assert_eq!(
+            line("Pod WATCHes held, namespace scope"),
+            "| Pod WATCHes held, namespace scope | - | 24 | 24 |"
+        );
+        assert_eq!(
+            line("Launch → first rows"),
+            "| Launch → first rows | - | 3000 ms | 3000 ms |"
+        );
+        assert_eq!(
+            line("Core CPU at rest, window on screen"),
+            "| Core CPU at rest, window on screen | - | 1.00 % | 1.00 % |"
+        );
+        assert_eq!(
+            line("Rows"),
+            "| Rows | not measured: the run stopped: no first rows | 4000 | 4000 |"
         );
     }
 }

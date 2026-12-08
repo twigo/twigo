@@ -260,7 +260,7 @@ pub struct Baseline {
 }
 
 /// CPU time of the app alone between two samples, as a share of one core.
-fn core_percent(start: &Sample, end: &Sample) -> f64 {
+pub(crate) fn core_percent(start: &Sample, end: &Sample) -> f64 {
     end.app.cpu_ns.saturating_sub(start.app.cpu_ns) as f64 / ((end.at_ms - start.at_ms) * 1e6)
         * 100.0
 }
@@ -288,7 +288,7 @@ fn shown(metric: &str, value: Option<String>, measured: String) -> Row {
 }
 
 /// The value of `labels` in a line of Prometheus text, which quotes each one.
-fn labels(line: &str) -> Option<HashMap<&str, &str>> {
+pub(crate) fn labels(line: &str) -> Option<HashMap<&str, &str>> {
     let inside = line.split_once('{')?.1.split_once('}')?.0;
     let mut found = HashMap::new();
     let mut rest = inside;
@@ -300,16 +300,25 @@ fn labels(line: &str) -> Option<HashMap<&str, &str>> {
     Some(found)
 }
 
+/// The sum of the samples of the series `name` in Prometheus text whose labels `count` takes.
+pub(crate) fn series(
+    metrics: &str,
+    name: &str,
+    count: impl Fn(&HashMap<&str, &str>) -> bool,
+) -> f64 {
+    let prefix = format!("{name}{{");
+    metrics
+        .lines()
+        .filter(|line| line.starts_with(&prefix))
+        .filter(|line| labels(line).is_some_and(|labels| count(&labels)))
+        .filter_map(|line| line.rsplit_once(' ')?.1.parse::<f64>().ok())
+        .sum()
+}
+
 /// How many requests the API server's `/metrics` counted in `apiserver_request_total` whose
 /// labels `count` takes.
 pub fn counted(metrics: &str, count: impl Fn(&HashMap<&str, &str>) -> bool) -> u64 {
-    metrics
-        .lines()
-        .filter(|line| line.starts_with("apiserver_request_total{"))
-        .filter(|line| labels(line).is_some_and(|labels| count(&labels)))
-        .filter_map(|line| line.rsplit_once(' ')?.1.parse::<f64>().ok())
-        .map(|n| n as u64)
-        .sum()
+    series(metrics, "apiserver_request_total", count) as u64
 }
 
 /// What the gate takes of the core's CPU in the steady phase, as far as the count and the cost of

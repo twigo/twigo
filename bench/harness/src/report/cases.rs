@@ -1,0 +1,351 @@
+//! The cases of 20,000 and 50,000 pods (ARCHITECTURE 3.8): each a fresh launch of the app that
+//! `bench/harness.sh` drives with `TWIGO_BENCH_CASE`, into `cases/<name>` of the run's
+//! directory. They are shown beside the judged rows and never judged.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Filters, cpu_percent, median_mb, read, read_memory, read_optional};
+use crate::process::{Launch, Sample};
+use crate::sessions::{core_percent, series};
+use crate::stats::Spread;
+
+pub const NAMES: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
+
+/// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
+const READY_CAP_SECONDS: u32 = 120;
+
+const LABELS: [&str; 15] = [
+    "Rows",
+    "Parts",
+    "Launch → first rows",
+    "First paint",
+    "All parts ready",
+    "Pod WATCHes held, namespace scope",
+    "Pod WATCHes held, cluster scope",
+    "Connections to the API server",
+    "Core footprint",
+    "Core CPU at rest, window on screen",
+    "Idle CPU, window hidden",
+    "LIST pods, namespace scope",
+    "LIST pods, cluster scope",
+    "Filter → painted",
+    "Filter cleared → painted",
+];
+
+/// The parts of the list when the case settled, by the state of those that were not ready.
+#[derive(Deserialize)]
+pub struct Parts {
+    pub count: u32,
+    pub omitted: u32,
+    pub unready: BTreeMap<String, u32>,
+}
+
+/// `case.json`, which the driver writes (`apps/desktop/bench/case.ts`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Results {
+    pub rows: u32,
+    pub first_paint_ms: f64,
+    pub first_rows_at: f64,
+    pub ready_ms: Option<f64>,
+    pub parts: Parts,
+    pub filter: Option<Filters>,
+}
+
+/// How many TCP connections the app held to the API server's port, which the harness counted.
+#[derive(Deserialize)]
+pub struct Connections {
+    pub established: u32,
+}
+
+pub struct Measured {
+    pub results: Results,
+    pub launch: Launch,
+    pub memory: Vec<Sample>,
+    pub visible: (Sample, Sample),
+    pub idle: (Sample, Sample),
+    pub connections: Connections,
+    /// The API server's `/metrics` before the app started and while it held the case.
+    pub apiserver: (String, String),
+}
+
+pub struct Case {
+    pub name: &'static str,
+    pub measured: Result<Measured, String>,
+}
+
+/// Why a case stopped (`failure.json`), written by the driver or the harness.
+#[derive(Deserialize)]
+struct Failure {
+    message: String,
+}
+
+fn text(dir: &Path, name: &str) -> Result<String, String> {
+    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
+}
+
+impl Measured {
+    fn read(dir: &Path) -> Result<Self, String> {
+        let stopped = read_optional::<Failure>(dir, "failure.json")
+            .map(|failure| failure.map(|failure| failure.message))
+            .unwrap_or_else(Some);
+        let measured = || -> Result<Self, String> {
+            Ok(Measured {
+                results: read(dir, "case.json")?,
+                launch: read(dir, "launch.json")?,
+                memory: read_memory(dir)?,
+                visible: (
+                    read(dir, "visible-start.json")?,
+                    read(dir, "visible-end.json")?,
+                ),
+                idle: (read(dir, "idle-start.json")?, read(dir, "idle-end.json")?),
+                connections: read(dir, "connections.json")?,
+                apiserver: (
+                    text(dir, "apiserver-before.txt")?,
+                    text(dir, "apiserver-after.txt")?,
+                ),
+            })
+        };
+        measured().map_err(|missing| {
+            stopped.map_or(missing, |message| format!("the run stopped: {message}"))
+        })
+    }
+}
+
+pub fn read_all(dir: &Path) -> Vec<Case> {
+    let cases = dir.join("cases");
+    NAMES
+        .into_iter()
+        .filter(|name| cases.join(name).is_dir())
+        .map(|name| Case {
+            name,
+            measured: Measured::read(&cases.join(name)),
+        })
+        .collect()
+}
+
+fn pods(metrics: &str, name: &str, verb: &str, scope: &str) -> f64 {
+    series(metrics, name, |labels| {
+        labels.get("group") == Some(&"")
+            && labels.get("resource") == Some(&"pods")
+            && labels.get("verb") == Some(&verb)
+            && labels.get("scope") == Some(&scope)
+    })
+}
+
+/// What the API server counted for the pods' `verb` in a scope between the two snapshots.
+fn grew(apiserver: &(String, String), name: &str, verb: &str, scope: &str) -> f64 {
+    pods(&apiserver.1, name, verb, scope) - pods(&apiserver.0, name, verb, scope)
+}
+
+/// Pod WATCHes that `apiserver_longrunning_requests` held in a scope while the case ran.
+pub fn watches(apiserver: &(String, String), scope: &str) -> f64 {
+    grew(apiserver, "apiserver_longrunning_requests", "WATCH", scope)
+}
+
+/// LIST requests for pods in a scope, and the bytes the API server answered them with.
+pub fn lists(apiserver: &(String, String), scope: &str) -> (f64, f64) {
+    (
+        grew(apiserver, "apiserver_request_total", "LIST", scope),
+        grew(apiserver, "apiserver_response_sizes_sum", "LIST", scope),
+    )
+}
+
+fn ready(parts: &Parts) -> String {
+    let queued: u32 = parts.unready.values().sum();
+    let held = parts.count.saturating_sub(queued);
+    std::iter::once(format!("{held} ready"))
+        .chain(
+            parts
+                .unready
+                .iter()
+                .map(|(state, count)| format!("{count} {state}")),
+        )
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn all_parts_ready(results: &Results) -> String {
+    match results.ready_ms {
+        Some(ms) => format!("{:.1} s", ms / 1000.0),
+        None => format!(
+            "not within {READY_CAP_SECONDS} s: {}",
+            ready(&results.parts)
+        ),
+    }
+}
+
+fn median(samples: &[f64]) -> String {
+    Spread::of(samples).map_or("-".into(), |s| format!("{:.1} ms", s.p50))
+}
+
+fn megabytes(bytes: f64) -> String {
+    format!("{:.1} MB", bytes / super::MB)
+}
+
+fn values(case: &Measured) -> Vec<String> {
+    let Measured {
+        results,
+        launch,
+        memory,
+        visible,
+        idle,
+        connections,
+        apiserver,
+    } = case;
+    let scoped = |scope: &str| {
+        let (requests, bytes) = lists(apiserver, scope);
+        format!("{requests:.0} requests, {}", megabytes(bytes))
+    };
+    let filter = |pick: fn(&Filters) -> &[f64]| {
+        results
+            .filter
+            .as_ref()
+            .map_or("-".into(), |filter| median(pick(filter)))
+    };
+    vec![
+        results.rows.to_string(),
+        format!(
+            "{} parts, {} omitted",
+            results.parts.count, results.parts.omitted
+        ),
+        format!("{:.0} ms", results.first_rows_at - launch.spawned_at_ms),
+        format!("{:.0} ms", results.first_paint_ms),
+        all_parts_ready(results),
+        format!("{:.0}", watches(apiserver, "namespace")),
+        format!("{:.0}", watches(apiserver, "cluster")),
+        connections.established.to_string(),
+        format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
+        format!("{:.2} %", core_percent(&visible.0, &visible.1)),
+        format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
+        scoped("namespace"),
+        scoped("cluster"),
+        filter(|f| &f.filter_ms),
+        filter(|f| &f.clear_ms),
+    ]
+}
+
+#[derive(Serialize)]
+pub struct CaseRow {
+    pub metric: &'static str,
+    pub value: String,
+}
+
+#[derive(Serialize)]
+pub struct CaseReport {
+    pub name: &'static str,
+    pub rows: Vec<CaseRow>,
+}
+
+/// The rows of one case, every one of them though the case stopped: the first then says why.
+pub fn report(case: &Case) -> CaseReport {
+    let values = match &case.measured {
+        Ok(measured) => values(measured),
+        Err(why) => std::iter::once(format!("not measured: {why}"))
+            .chain(std::iter::repeat_n("-".to_owned(), LABELS.len() - 1))
+            .collect(),
+    };
+    CaseReport {
+        name: case.name,
+        rows: LABELS
+            .into_iter()
+            .zip(values)
+            .map(|(metric, value)| CaseRow { metric, value })
+            .collect(),
+    }
+}
+
+pub fn table(cases: &[CaseReport]) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Cases, each a fresh launch of the app; shown, never judged"
+    );
+    let _ = writeln!(out);
+    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
+    let _ = writeln!(out, "| Metric | {} |", names.join(" | "));
+    let _ = writeln!(out, "| --- |{}", " --- |".repeat(names.len()));
+    for (i, metric) in LABELS.into_iter().enumerate() {
+        let cells: Vec<&str> = cases
+            .iter()
+            .map(|case| case.rows[i].value.as_str())
+            .collect();
+        let _ = writeln!(out, "| {metric} | {} |", cells.join(" | "));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BEFORE: &str = r#"# TYPE apiserver_longrunning_requests gauge
+apiserver_longrunning_requests{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="WATCH",version="v1"} 2
+apiserver_longrunning_requests{component="apiserver",group="",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1"} 0
+apiserver_longrunning_requests{component="apiserver",group="metrics.k8s.io",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1beta1"} 9
+apiserver_longrunning_requests{component="apiserver",group="",resource="nodes",scope="cluster",subresource="",verb="WATCH",version="v1"} 40
+apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 3
+apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 1000000
+"#;
+
+    const AFTER: &str = r#"# TYPE apiserver_longrunning_requests gauge
+apiserver_longrunning_requests{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="WATCH",version="v1"} 2
+apiserver_longrunning_requests{component="apiserver",group="",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1"} 24
+apiserver_longrunning_requests{component="apiserver",group="metrics.k8s.io",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1beta1"} 9
+apiserver_longrunning_requests{component="apiserver",group="",resource="nodes",scope="cluster",subresource="",verb="WATCH",version="v1"} 40
+apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 4
+apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="namespace",subresource="",verb="LIST",version="v1"} 6
+apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1"} 9
+apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 216500000
+apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="namespace",subresource="",verb="LIST",version="v1"} 5000000
+"#;
+
+    fn snapshots() -> (String, String) {
+        (BEFORE.to_owned(), AFTER.to_owned())
+    }
+
+    #[test]
+    fn the_pod_watches_and_lists_a_case_made_are_read_by_scope_from_the_snapshots() {
+        let apiserver = snapshots();
+        assert_eq!(watches(&apiserver, "namespace"), 24.0);
+        assert_eq!(watches(&apiserver, "cluster"), 0.0);
+        assert_eq!(lists(&apiserver, "namespace"), (6.0, 5_000_000.0));
+        assert_eq!(lists(&apiserver, "cluster"), (1.0, 215_500_000.0));
+    }
+
+    fn parts(held: u32, queued: u32) -> Parts {
+        Parts {
+            count: held + queued,
+            omitted: 100,
+            unready: BTreeMap::from([("queued".to_owned(), queued)]),
+        }
+    }
+
+    fn results(ready_ms: Option<f64>, parts: Parts) -> Results {
+        Results {
+            rows: 0,
+            first_paint_ms: 0.0,
+            first_rows_at: 0.0,
+            ready_ms,
+            parts,
+            filter: None,
+        }
+    }
+
+    #[test]
+    fn parts_ready_in_time_read_the_time_and_those_still_waiting_at_the_cap_read_by_state() {
+        assert_eq!(
+            all_parts_ready(&results(Some(4200.0), parts(30, 0))),
+            "4.2 s"
+        );
+        assert_eq!(
+            all_parts_ready(&results(None, parts(24, 276))),
+            "not within 120 s: 24 ready, 276 queued"
+        );
+    }
+}
