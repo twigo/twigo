@@ -1072,25 +1072,28 @@ async fn a_page_follows_the_text_the_settings_and_the_rules_from_their_first_rea
     let (key_texts, mut key_text) = tokio::sync::mpsc::unbounded_channel();
     let (all, mut settings) = tokio::sync::mpsc::unbounded_channel();
     let (keys, mut rules) = tokio::sync::mpsc::unbounded_channel();
-    core.follow_user_file(&window, UserFile::Settings, move |sent| {
-        texts.send(sent).is_ok()
-    })
-    .await;
-    core.follow_user_file(&window, UserFile::Keybindings, move |sent| {
-        key_texts.send(sent).is_ok()
-    })
-    .await;
-    core.follow_settings(&window, move |sent| all.send(sent).is_ok())
+    let first = core
+        .follow_user_file(&window, UserFile::Settings, move |sent| {
+            texts.send(sent).is_ok()
+        })
         .await;
-    core.follow_keybindings(&window, move |sent| keys.send(sent).is_ok())
+    let key_first = core
+        .follow_user_file(&window, UserFile::Keybindings, move |sent| {
+            key_texts.send(sent).is_ok()
+        })
+        .await;
+    let all_first = core
+        .follow_settings(&window, move |sent| all.send(sent).is_ok())
+        .await;
+    let rules_first = core
+        .follow_keybindings(&window, move |sent| keys.send(sent).is_ok())
         .await;
 
-    let first = next(&mut text).await;
     assert_eq!(first.text.as_deref(), Some(r#"{"list.flash": false}"#));
     assert_eq!(first.version, Some(version(br#"{"list.flash": false}"#)));
-    assert_eq!(next(&mut key_text).await.text, None);
-    assert!(!next(&mut settings).await.list_flash);
-    assert_eq!(next(&mut rules).await.version, None);
+    assert_eq!(key_first.text, None);
+    assert!(!all_first.list_flash);
+    assert_eq!(rules_first.version, None);
 
     write(
         &config,

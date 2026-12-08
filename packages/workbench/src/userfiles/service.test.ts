@@ -1,5 +1,9 @@
 import { act } from "@testing-library/react";
-import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  userFileText,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { IpcError, type ErrorCode } from "@twigo/protocol";
 import { afterEach, expect, test, vi } from "vitest";
 import { stored, testWorkbench } from "../fake";
@@ -40,14 +44,7 @@ function watching(
   version: string,
   fake: FakeBackend = createFake(),
 ) {
-  fake.reply("user_file_watch", (_request, stream) => {
-    stream.push({
-      file: "settings",
-      text,
-      version: text === null ? null : version,
-    });
-    return null;
-  });
+  fake.reply("user_file_watch", userFileText("settings", text, version));
   return fake;
 }
 
@@ -61,7 +58,7 @@ async function followed(
   return made;
 }
 
-test("the text is the file's, which comes over the channel before the watch answers, and a file that does not exist is empty", async () => {
+test("the text is the file's, which the watch answers with, and a file that does not exist is empty", async () => {
   const { files } = await followed('{"a": 1}');
   expect(files.loaded("settings")).toBe(true);
   expect(files.text("settings")).toBe('{"a": 1}');
@@ -72,11 +69,11 @@ test("the text is the file's, which comes over the channel before the watch answ
   expect(missing.files.versionOfText("settings")).toBeNull();
 });
 
-test("a file is read before its first text arrives as nothing, and followed once however often it is asked", async () => {
+test("a file is not loaded before its watch answers, and followed once however often it is asked", async () => {
   const fake = createFake();
   const { files } = await setup(fake);
   expect(files.loaded("settings")).toBe(false);
-  fake.reply("user_file_watch", null);
+  fake.reply("user_file_watch", userFileText("settings", null));
   await act(() => files.follow("settings"));
   await act(() => files.follow("settings"));
   expect(fake.requests("user_file_watch")).toEqual(["settings"]);
@@ -622,7 +619,7 @@ test("a watch that fails is reported to the caller, and the next follow asks aga
   await expect(files.follow("settings")).rejects.toMatchObject({
     code: "internal.request",
   });
-  fake.reply("user_file_watch", null);
+  fake.reply("user_file_watch", userFileText("settings", null));
   await act(() => files.follow("settings"));
   expect(fake.requests("user_file_watch")).toEqual(["settings", "settings"]);
 });

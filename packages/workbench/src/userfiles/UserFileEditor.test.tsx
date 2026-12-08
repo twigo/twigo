@@ -10,7 +10,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { IpcError, SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
-import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  keybindingsFile,
+  userFileText,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { testWorkbench } from "../fake";
 import type { KeybindingsFile } from "@twigo/protocol";
 import { EditorShownContext } from "../react";
@@ -90,10 +95,7 @@ function scripted(
   version = "v1",
 ): FakeBackend {
   const backend = createFake();
-  backend.reply("user_file_watch", (_request, stream) => {
-    stream.push({ file, text, version: text === null ? null : version });
-    return null;
-  });
+  backend.reply("user_file_watch", userFileText(file, text, version));
   return backend;
 }
 
@@ -223,7 +225,7 @@ test("a change on disk while the text is clean replaces the text, and one under 
     act(() => {
       backend
         .stream("user_file_watch")
-        .push({ file: "settings", text, version });
+        .push(userFileText("settings", text, version));
     });
   };
   push('{"a": 2}', "v2");
@@ -250,7 +252,7 @@ test("a text that changes on disk goes into the model with the cursor and scroll
   act(() => {
     backend
       .stream("user_file_watch")
-      .push({ file: "settings", text: '{"a": 2}', version: "v2" });
+      .push(userFileText("settings", '{"a": 2}', "v2"));
   });
   expect(model.value).toBe('{"a": 2}');
   expect(view.cursor).toBe(7);
@@ -264,7 +266,7 @@ test("Keep mine keeps the text and takes the file's version as the base of the n
   act(() => {
     backend
       .stream("user_file_watch")
-      .push({ file: "settings", text: '{"a": 3}', version: "v3" });
+      .push(userFileText("settings", '{"a": 3}', "v3"));
   });
   act(() => {
     screen.getByRole("button", { name: "Keep mine" }).click();
@@ -296,7 +298,7 @@ test.each([
     act(() => {
       backend
         .stream("user_file_watch")
-        .push({ file: "settings", text: '{"outside": 1}', version: "v2" });
+        .push(userFileText("settings", '{"outside": 1}', "v2"));
     });
     expect(screen.getByText("Changed on disk")).toBeDefined();
 
@@ -393,7 +395,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
   act(() => {
     backend
       .stream("user_file_watch")
-      .push({ file: "settings", text: '{"a": 3}', version: "v3" });
+      .push(userFileText("settings", '{"a": 3}', "v3"));
   });
   expect(await palette(editor)).toEqual(
     [
@@ -424,7 +426,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
 const RULE_FILE = '[\n  { "key": "mod+k", "command": "no.such" }\n]';
 
 function problemsOf(version: string): KeybindingsFile {
-  return {
+  return keybindingsFile({
     version,
     rules: [
       {
@@ -441,17 +443,12 @@ function problemsOf(version: string): KeybindingsFile {
         args: null,
       },
     ],
-    problems: [],
-    leftOut: 0,
-  };
+  });
 }
 
 test("the markers of the keybindings are those of the version on screen, placed by the spans, and none for text the person changed", async () => {
   const backend = scripted("keybindings", RULE_FILE, "v1");
-  backend.reply("keybindings_watch", (_request, stream) => {
-    stream.push(problemsOf("v1"));
-    return null;
-  });
+  backend.reply("keybindings_watch", problemsOf("v1"));
   const { model } = await shown("keybindings", backend);
   await waitFor(() => {
     expect(last(fake.markers)?.markers).toHaveLength(1);

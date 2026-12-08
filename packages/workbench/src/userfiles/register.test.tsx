@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { IpcError, type UserFile } from "@twigo/protocol";
-import { createFake } from "@twigo/protocol/testing";
+import { createFake, userFileText } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { testWorkbench } from "../fake";
@@ -34,10 +34,9 @@ function actionsOf(workbench: Workbench, menu: MenuId, file: UserFile) {
 
 async function setup() {
   const fake = createFake();
-  fake.reply("user_file_watch", (file, stream) => {
-    stream.push({ file, text: `{"${file}": 1}`, version: `v-${file}` });
-    return null;
-  });
+  fake.reply("user_file_watch", (file) =>
+    userFileText(file, `{"${file}": 1}`, `v-${file}`),
+  );
   const workbench = await testWorkbench(fake);
   const open = vi
     .spyOn(workbench.editors, "open")
@@ -140,7 +139,7 @@ test("the toolbar offers Save and Discard Changes for unsaved text and the bar o
   act(() => {
     fake
       .streams("user_file_watch")[1]
-      ?.push({ file: "keybindings", text: "[]", version: "v-new" });
+      ?.push(userFileText("keybindings", "[]", "v-new"));
   });
   expect(labels("userFile/changed", "keybindings")).toEqual([
     "Reload",

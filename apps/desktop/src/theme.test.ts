@@ -47,10 +47,7 @@ function turnSystem(dark: boolean) {
 
 async function started(theme: "system" | "light" | "dark") {
   const fake = createFake();
-  fake.reply("settings_watch", (_request, stream) => {
-    stream.push(settings({ "workbench.colorTheme": theme }));
-    return null;
-  });
+  fake.reply("settings_watch", settings({ "workbench.colorTheme": theme }));
   const workbench = await testWorkbench(fake);
   const send = (next: "system" | "light" | "dark") => {
     fake

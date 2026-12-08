@@ -7,7 +7,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { UserFile } from "@twigo/protocol";
-import { context, createFake, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  context,
+  createFake,
+  userFileText,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import {
   PAGES,
   useWorkbench,
@@ -107,10 +112,7 @@ async function opening(
 }
 
 function fileOnDisk(fake: FakeBackend, file: UserFile): void {
-  fake.reply("user_file_watch", (_request, stream) => {
-    stream.push({ file, text: "[]", version: "v1" });
-    return null;
-  });
+  fake.reply("user_file_watch", userFileText(file, "[]"));
 }
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {

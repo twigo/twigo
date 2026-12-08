@@ -239,12 +239,9 @@ test.each([
   ]);
 });
 
-test("the first rules reach a window whose watch answers after sending them", async () => {
+test("the first rules reach a window with the watch's answer", async () => {
   const fake = createFake();
-  fake.reply("keybindings_watch", (_request, stream) => {
-    stream.push(file("v1", [rule("test.run", "mod+k")]));
-    return null;
-  });
+  fake.reply("keybindings_watch", file("v1", [rule("test.run", "mod+k")]));
   const workbench = await testWorkbench(fake);
   workbench.commands.register({
     id: "test.run",

@@ -188,9 +188,9 @@ impl Handler for UserFileWatch {
     ) -> Answer<Self::Response> {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
-            core.follow_user_file(&window, file, move |text| sink.send(text))
-                .await;
-            Ok(())
+            Ok(core
+                .follow_user_file(&window, file, move |text| sink.send(text))
+                .await)
         })
     }
 }
@@ -226,9 +226,9 @@ impl Handler for SettingsWatch {
     ) -> Answer<Self::Response> {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
-            core.follow_settings(&window, move |settings| sink.send(settings))
-                .await;
-            Ok(())
+            Ok(core
+                .follow_settings(&window, move |settings| sink.send(settings))
+                .await)
         })
     }
 }
@@ -244,9 +244,9 @@ impl Handler for KeybindingsWatch {
     ) -> Answer<Self::Response> {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
-            core.follow_keybindings(&window, move |file| sink.send(file))
-                .await;
-            Ok(())
+            Ok(core
+                .follow_keybindings(&window, move |file| sink.send(file))
+                .await)
         })
     }
 }

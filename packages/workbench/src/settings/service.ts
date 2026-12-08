@@ -1,6 +1,6 @@
 import type { Backend, Settings } from "@twigo/protocol";
 import { Changes } from "../changes";
-import { Watch } from "../watch";
+import { newest, Watch } from "../watch";
 
 /**
  * The settings the webview reads, as `settings.json` sets them
@@ -20,24 +20,16 @@ export class UserSettings {
     return this.#values;
   }
 
-  /** Follows the settings: Rust sends them at once and again at each change, and this resolves with the first. */
+  /** Follows the settings: Rust answers with them and sends them again at each change, and this resolves with the answer. */
   async watch(): Promise<void> {
-    let arrived: () => void = () => undefined;
-    const first = new Promise<void>((resolve) => {
-      arrived = resolve;
-    });
     const take = (next: Settings) => {
       this.#values = next;
       this.changes.emit();
-      arrived();
     };
-    const watch = new Watch<null, Settings>(
+    const watch = new Watch<Settings>(
       (on) => this.backend.subscribe("settings_watch", null, on),
       take,
     );
-    const { early } = await watch.start();
-    const latest = early[early.length - 1];
-    if (latest) take(latest);
-    await first;
+    take(newest(await watch.start()));
   }
 }

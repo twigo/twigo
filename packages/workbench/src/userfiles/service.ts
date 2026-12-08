@@ -5,12 +5,13 @@ import {
   type FileVersion,
   type UserFile,
   type UserFileSaved,
+  type UserFileText,
 } from "@twigo/protocol";
 import { Changes } from "../changes";
 import { Backups } from "../state/backups";
 import { appKeys } from "../state/keys";
 import type { StateStore } from "../state/store";
-import { Watch } from "../watch";
+import { newest, Watch } from "../watch";
 
 export const USER_FILES: readonly UserFile[] = ["settings", "keybindings"];
 
@@ -110,19 +111,15 @@ export class UserFiles {
     const held = this.#of(file);
     if (held.following) return Promise.resolve();
     held.following = true;
-    const watch = new Watch<
-      null,
-      { text: string | null; version: FileVersion | null }
-    >(
+    const watch = new Watch<UserFileText>(
       (on) => this.backend.subscribe("user_file_watch", file, on),
       (disk) => {
         this.#take(file, disk);
       },
     );
     return watch.start().then(
-      ({ early }) => {
-        const latest = early[early.length - 1];
-        if (latest) this.#take(file, latest);
+      (answered) => {
+        this.#take(file, newest(answered));
       },
       (error: unknown) => {
         held.following = false;

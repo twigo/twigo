@@ -9,7 +9,7 @@ import type {
 import { Changes } from "../changes";
 import type { ErrorLike } from "../errors";
 import type { Problems } from "../problems/service";
-import { Watch } from "../watch";
+import { newest, Watch } from "../watch";
 import type { KeybindingProblem, KeybindingProblemCode } from "./problems";
 import type { KeybindingRule, KeybindingRemoval } from "./rules";
 import type { Keybindings, KeybindingSource } from "./service";
@@ -50,17 +50,15 @@ export class UserKeybindings {
     });
   }
 
-  /** Follows the file: Rust sends its rules at once and again at each change of its text. */
+  /** Follows the file: Rust answers with its rules and sends them again at each change of its text. */
   async watch(): Promise<void> {
-    const watch = new Watch<null, KeybindingsFile>(
+    const watch = new Watch<KeybindingsFile>(
       (on) => this.backend.subscribe("keybindings_watch", null, on),
       (file) => {
         this.#take(file);
       },
     );
-    const { early } = await watch.start();
-    const latest = early[early.length - 1];
-    if (latest) this.#take(latest);
+    this.#take(newest(await watch.start()));
   }
 
   /** What is wrong in the file's text at `version`; none for any other, whose places they are not. */

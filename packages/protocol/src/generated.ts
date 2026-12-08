@@ -2884,11 +2884,11 @@ export type Commands = {
   state_load: { request: null; response: StateSnapshot; message: null };
   state_set: { request: Array<StateEntry>; response: null; message: null };
   problems_watch: { request: null; response: Array<IpcError>; message: Array<IpcError> };
-  user_file_watch: { request: UserFile; response: null; message: UserFileText };
+  user_file_watch: { request: UserFile; response: UserFileText; message: UserFileText };
   user_file_save: { request: SaveUserFile; response: UserFileSaved; message: null };
   user_file_reveal: { request: UserFile; response: null; message: null };
-  settings_watch: { request: null; response: null; message: Settings };
-  keybindings_watch: { request: null; response: null; message: KeybindingsFile };
+  settings_watch: { request: null; response: Settings; message: Settings };
+  keybindings_watch: { request: null; response: KeybindingsFile; message: KeybindingsFile };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };

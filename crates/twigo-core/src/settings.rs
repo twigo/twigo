@@ -406,6 +406,18 @@ fn version(bytes: &[u8]) -> FileVersion {
     FileVersion(twigo_ipc::hex::encode(digest(&SHA256, bytes).as_ref()))
 }
 
+fn text_of(file: UserFile, content: &Option<Content>) -> UserFileText {
+    let (text, version) = match content {
+        Some(Content { text, version }) => (Some(text.clone()), Some(version.clone())),
+        None => (None, None),
+    };
+    UserFileText {
+        file,
+        text,
+        version,
+    }
+}
+
 /// Puts `next` in `held`, and says whether it changed it.
 fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
     if *held == next {
@@ -416,36 +428,27 @@ fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
 }
 
 impl Core {
-    /// A user file's text as the editor's model holds it, which `send` gets
-    /// first, then again whenever its bytes change, until it says the page
-    /// is gone.
+    /// A user file's text as the editor's model holds it; then `send` gets it
+    /// again whenever its bytes change, until it says the page is gone.
     /// Async, as it spawns.
     pub async fn follow_user_file(
         &self,
         window: &Window,
         file: UserFile,
         mut send: impl FnMut(UserFileText) -> bool + Send + 'static,
-    ) {
+    ) -> UserFileText {
         let turn = window.id().turn();
         let mut texts = self.user_files.text(file).subscribe();
+        let current = text_of(file, &texts.borrow_and_update());
         let follower = async move {
-            loop {
-                let content = texts.borrow_and_update().clone();
-                let (text, version) = match content {
-                    Some(Content { text, version }) => (Some(text), Some(version)),
-                    None => (None, None),
-                };
-                if !send(UserFileText {
-                    file,
-                    text,
-                    version,
-                }) || texts.changed().await.is_err()
-                {
+            while texts.changed().await.is_ok() {
+                if !send(text_of(file, &texts.borrow_and_update())) {
                     return;
                 }
             }
         };
         window.follow(Follows::UserFile(file), Unfollow::spawn(turn, follower));
+        current
     }
 
     /// Writes the app's editor's text of a user file, refused when the file
@@ -463,52 +466,53 @@ impl Core {
     }
 
     /// The settings as `settings.json` sets them, without its `[context:…]`
-    /// sections, which `send` gets first, then again at each change, until
-    /// it says the page is gone. Async, as it spawns.
+    /// sections; then `send` gets them again at each change, until it says
+    /// the page is gone. Async, as it spawns.
     pub async fn follow_settings(
         &self,
         window: &Window,
         mut send: impl FnMut(Settings) -> bool + Send + 'static,
-    ) {
+    ) -> Settings {
         let turn = window.id().turn();
         let mut layers = self.user_files.layers.subscribe();
+        let current = layers.borrow_and_update().top.clone();
+        let mut sent = current.clone();
         let follower = async move {
-            let mut sent = None;
-            loop {
+            while layers.changed().await.is_ok() {
                 let top = layers.borrow_and_update().top.clone();
-                if sent.as_ref() != Some(&top) {
+                if top != sent {
                     if !send(top.clone()) {
                         return;
                     }
-                    sent = Some(top);
-                }
-                if layers.changed().await.is_err() {
-                    return;
+                    sent = top;
                 }
             }
         };
         window.follow(Follows::Settings, Unfollow::spawn(turn, follower));
+        current
     }
 
     /// The rules of `keybindings.json` Rust could read, with what it could
-    /// not, which `send` gets first, then again at each change, until it
-    /// says the page is gone. Async, as it spawns.
+    /// not; then `send` gets them again at each change, until it says the
+    /// page is gone. Async, as it spawns.
     pub async fn follow_keybindings(
         &self,
         window: &Window,
         mut send: impl FnMut(KeybindingsFile) -> bool + Send + 'static,
-    ) {
+    ) -> KeybindingsFile {
         let turn = window.id().turn();
         let mut keybindings = self.user_files.keybindings.subscribe();
+        let current = keybindings.borrow_and_update().clone();
         let follower = async move {
-            loop {
+            while keybindings.changed().await.is_ok() {
                 let file = keybindings.borrow_and_update().clone();
-                if !send(file) || keybindings.changed().await.is_err() {
+                if !send(file) {
                     return;
                 }
             }
         };
         window.follow(Follows::Keybindings, Unfollow::spawn(turn, follower));
+        current
     }
 
     /// The theme `settings.json` sets, which the main window is built with so

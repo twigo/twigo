@@ -98,9 +98,10 @@ async fn a_settings_watch_that_panics_is_followed_again() {
     let (core, windows) = test.start();
     let window = windows.open("main");
     let (sent, mut settings) = mpsc::unbounded_channel();
-    core.follow_settings(&window, move |read| sent.send(read).is_ok())
+    let first = core
+        .follow_settings(&window, move |read| sent.send(read).is_ok())
         .await;
-    assert!(!next(&mut settings).await.list_flash);
+    assert!(!first.list_flash);
 
     std::fs::write(&file, r#"{"list.flash": true}"#).unwrap();
     assert!(

@@ -600,16 +600,16 @@ impl Command for KeyboardLayoutWatch {
     type Message = KeyboardLayout;
 }
 
-/// Follows one of the files a person writes beside Twigo's own: sends its
-/// text as it is on disk, then again whenever its bytes change, none while
-/// it does not exist. A later follower of the same file and page replaces an
-/// earlier one.
+/// Follows one of the files a person writes beside Twigo's own: answers with
+/// its text as it is on disk, then sends it again whenever its bytes change,
+/// none while it does not exist. A later follower of the same file and page
+/// replaces an earlier one.
 pub struct UserFileWatch;
 
 impl Command for UserFileWatch {
     const NAME: &'static str = "user_file_watch";
     type Request = UserFile;
-    type Response = ();
+    type Response = UserFileText;
     type Message = UserFileText;
 }
 
@@ -636,28 +636,28 @@ impl Command for UserFileReveal {
     type Message = NoChannel;
 }
 
-/// Follows the settings: sends them as `settings.json` sets them, without
-/// its `[context:…]` sections, then again at each change. What is wrong in
-/// the file reaches the person through `problems_watch`. A later follower of
-/// the same page replaces an earlier one.
+/// Follows the settings: answers with them as `settings.json` sets them,
+/// without its `[context:…]` sections, then sends them again at each change.
+/// What is wrong in the file reaches the person through `problems_watch`. A
+/// later follower of the same page replaces an earlier one.
 pub struct SettingsWatch;
 
 impl Command for SettingsWatch {
     const NAME: &'static str = "settings_watch";
     type Request = ();
-    type Response = ();
+    type Response = Settings;
     type Message = Settings;
 }
 
-/// Follows the rules of `keybindings.json`: sends those Rust could read, with
-/// what it could not, then again at each change. A later follower of the
-/// same page replaces an earlier one.
+/// Follows the rules of `keybindings.json`: answers with those Rust could
+/// read, with what it could not, then sends them again at each change. A
+/// later follower of the same page replaces an earlier one.
 pub struct KeybindingsWatch;
 
 impl Command for KeybindingsWatch {
     const NAME: &'static str = "keybindings_watch";
     type Request = ();
-    type Response = ();
+    type Response = KeybindingsFile;
     type Message = KeybindingsFile;
 }
 
