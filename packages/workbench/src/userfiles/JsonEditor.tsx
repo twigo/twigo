@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
 import type { LocatedProblem } from "../keybindings/user";
 import { pageAddress } from "../editors/address";
@@ -11,9 +11,39 @@ import {
 } from "../monaco";
 import { useTextView } from "../monaco/view";
 import { useEditorShown, useWorkbench } from "../react";
+import type { Workbench } from "../services";
 import { keybindingsSchema, whenSuggestions, whenWordAt } from "./schemas";
 
 const MARKER_OWNER = "twigo";
+
+/**
+ * The model of a settings file, which its schema is associated with once:
+ * before the model is made, so that the validation it starts reads the schema,
+ * and for the keybindings again when the commands change, for as long as the
+ * model lives, since each association stops Monaco's JSON worker.
+ */
+function makeModel(
+  { commands }: Workbench,
+  file: UserFile,
+  text: string,
+): editor.ITextModel {
+  const uri = Uri.from({ scheme: "twigo-edit", path: `/${file}.json` });
+  const source = `twigo-schema:/${file}`;
+  const schema = () =>
+    file === "keybindings"
+      ? keybindingsSchema(commands.all())
+      : SETTINGS_SCHEMA;
+  setJsonSchema(uri, source, schema());
+  const model = editor.createModel(text, "json", uri);
+  if (file === "keybindings") {
+    model.onWillDispose(
+      commands.changes.subscribe(() => {
+        setJsonSchema(uri, source, schema());
+      }),
+    );
+  }
+  return model;
+}
 
 export interface JsonEditorProps {
   readonly file: UserFile;
@@ -39,12 +69,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
   const { host, model } = useTextView({
     uri: pageAddress(file),
     text,
-    makeModel: (first) =>
-      editor.createModel(
-        first,
-        "json",
-        Uri.from({ scheme: "twigo-edit", path: `/${file}.json` }),
-      ),
+    makeModel: (first) => makeModel(workbench, file, first),
     options: {
       quickSuggestions: { strings: true, comments: false, other: true },
     },
@@ -54,26 +79,6 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
       userFiles.edit(file, changed);
     },
   });
-
-  const commands = useSyncExternalStore(
-    workbench.commands.changes.subscribe,
-    () => workbench.commands.all(),
-  );
-  const schema = useMemo(
-    () =>
-      file === "keybindings" ? keybindingsSchema(commands) : SETTINGS_SCHEMA,
-    [file, commands],
-  );
-
-  useEffect(() => {
-    const current = model.current;
-    if (!current) return;
-    const source = `twigo-schema:/${file}`;
-    setJsonSchema(current.uri, source, schema);
-    return () => {
-      setJsonSchema(current.uri, source, undefined);
-    };
-  }, [file, schema, model]);
 
   useEffect(() => {
     const current = model.current;

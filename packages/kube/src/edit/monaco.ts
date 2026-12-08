@@ -2,6 +2,7 @@ import "monaco-editor/languages/definitions/yaml/register";
 import { configureMonacoYaml, type SchemasSettings } from "monaco-yaml";
 import YamlWorker from "monaco-yaml/yaml.worker?worker";
 import {
+  associations,
   editor,
   KeyCode,
   languages,
@@ -48,17 +49,9 @@ const yaml = configureMonacoYaml(
   },
 );
 
-const schemas = new Map<string, SchemasSettings>();
-
-export function setSchema(
-  model: Uri,
-  source: string,
-  schema: SchemasSettings["schema"] | undefined,
-): Promise<undefined> {
-  const key = model.toString();
-  if (schema === undefined) schemas.delete(key);
-  else schemas.set(key, { fileMatch: [key], uri: source, schema });
-  return yaml.update({ schemas: [...schemas.values()] });
-}
+export const setSchema = associations<
+  NonNullable<SchemasSettings["schema"]>,
+  Promise<undefined>
+>((schemas) => yaml.update({ schemas }));
 
 export { editor, KeyCode, MarkerSeverity, textOptions, Uri };

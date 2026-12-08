@@ -27,6 +27,7 @@ import "monaco-editor/features/wordOperations/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/languages/features/json/json.worker?worker";
 import { followTheme } from "./theme";
+import { associations } from "./associations";
 import { setJsonSchema } from "./json";
 
 /** Monaco asks for a language's worker by its label; the editor's own has the label of none. */
@@ -35,7 +36,15 @@ self.MonacoEnvironment = {
     label === "json" ? new JsonWorker() : new EditorWorker(),
 };
 
-export { editor, KeyCode, languages, MarkerSeverity, setJsonSchema, Uri };
+export {
+  associations,
+  editor,
+  KeyCode,
+  languages,
+  MarkerSeverity,
+  setJsonSchema,
+  Uri,
+};
 
 const FONT_SIZE = 13;
 

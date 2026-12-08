@@ -13,6 +13,7 @@ import { IpcError, SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { testWorkbench } from "../fake";
 import type { KeybindingsFile } from "@twigo/protocol";
+import { EditorShownContext } from "../react";
 import { inWorkbench } from "../testing";
 import {
   DISCARD_USER_FILE,
@@ -28,6 +29,7 @@ interface FakeModel {
   value: string;
   readonly uri: string;
   listeners: Set<() => void>;
+  disposing: Set<() => void>;
   edit(text: string): void;
 }
 
@@ -72,6 +74,7 @@ vi.mock("../monaco", () => ({
         value,
         uri,
         listeners: new Set(),
+        disposing: new Set<() => void>(),
         edit(text: string) {
           this.value = text;
           for (const listener of [...this.listeners]) listener();
@@ -96,6 +99,13 @@ vi.mock("../monaco", () => ({
         onDidChangeContent(listener: () => void) {
           this.listeners.add(listener);
           return { dispose: () => this.listeners.delete(listener) };
+        },
+        onWillDispose(listener: () => void) {
+          this.disposing.add(listener);
+          return { dispose: () => this.disposing.delete(listener) };
+        },
+        dispose() {
+          for (const listener of [...this.disposing]) listener();
         },
       };
       fake.models.push(model);
@@ -166,30 +176,23 @@ test("the editor shows the file's text in a model of its own, checked against Ru
   const { model } = await shown("settings", scripted("settings", '{"a": 1}'));
   expect(model.value).toBe('{"a": 1}');
   expect(model.uri).toBe("/settings.json");
-  await waitFor(() => {
-    expect(fake.schemas).toEqual([
-      {
-        uri: "/settings.json",
-        source: "twigo-schema:/settings",
-        schema: SETTINGS_SCHEMA,
-      },
-    ]);
-  });
+  expect(fake.schemas).toEqual([
+    {
+      uri: "/settings.json",
+      source: "twigo-schema:/settings",
+      schema: SETTINGS_SCHEMA,
+    },
+  ]);
   cleanup();
-  expect(last(fake.schemas)).toEqual({
-    uri: "/settings.json",
-    source: "twigo-schema:/settings",
-    schema: undefined,
-  });
+  expect(fake.schemas).toHaveLength(1);
   fake.schemas.length = 0;
 
   const rules = scripted("keybindings", "[]");
   const { workbench } = await shown("keybindings", rules);
-  await vi.waitFor(() => {
-    expect(last(fake.schemas)?.schema).toEqual(
-      keybindingsSchema(workbench.commands.all()),
-    );
-  });
+  expect(fake.schemas).toHaveLength(1);
+  expect(last(fake.schemas)?.schema).toEqual(
+    keybindingsSchema(workbench.commands.all()),
+  );
   expect(JSON.stringify(last(fake.schemas))).not.toContain("test.later");
   act(() => {
     workbench.commands.register({
@@ -199,11 +202,50 @@ test("the editor shows the file's text in a model of its own, checked against Ru
       run: () => undefined,
     });
   });
-  await vi.waitFor(() => {
-    expect(JSON.stringify(last(fake.schemas)?.schema)).toContain(
-      '"-test.later"',
-    );
+  expect(fake.schemas).toHaveLength(2);
+  expect(JSON.stringify(last(fake.schemas)?.schema)).toContain('"-test.later"');
+});
+
+test("a view that its tab hides and shows again, or that mounts anew, sends no schema, since each send stops Monaco's JSON worker; a model that is gone is not followed", async () => {
+  const workbench = await testWorkbench(scripted("keybindings", "[]"));
+  await import("./JsonEditor");
+  const Wrapper = inWorkbench(workbench);
+  const draw = (shown: boolean) => (
+    <Wrapper>
+      <EditorShownContext.Provider value={shown}>
+        <UserFileEditor file="keybindings" />
+      </EditorShownContext.Provider>
+    </Wrapper>
+  );
+  const viewed = () =>
+    waitFor(() => {
+      expect(document.querySelector("textarea")).not.toBeNull();
+    });
+  const first = render(draw(true));
+  await viewed();
+  expect(fake.schemas).toHaveLength(1);
+
+  first.rerender(draw(false));
+  expect(document.querySelector("textarea")).toBeNull();
+  first.rerender(draw(true));
+  await viewed();
+  first.unmount();
+  render(draw(true));
+  await viewed();
+  expect(fake.models).toHaveLength(1);
+  expect(fake.schemas).toHaveLength(1);
+
+  cleanup();
+  workbench.buffers.closed("twigo:///keybindings");
+  act(() => {
+    workbench.commands.register({
+      id: "test.later",
+      title: "Later",
+      category: "Test",
+      run: () => undefined,
+    });
   });
+  expect(fake.schemas).toHaveLength(1);
 });
 
 test("typing makes the toolbar offer Save, which sends the text with the version it was edited from", async () => {
