@@ -76,18 +76,40 @@ pub struct Reading<'a> {
 
 /// Tells a write caught halfway from a file left as it is: a read that is
 /// not whole is torn the first time it is read, and taken once it reads the
-/// same again, as a writer that is done leaves it.
+/// same again, as a writer that is done leaves it, and again at once while
+/// it reads the same.
 #[derive(Debug, Default)]
 pub struct Settling {
-    torn: Option<Option<String>>,
+    /// The read last taken, which a read that finds the same takes at once;
+    /// none once a whole read is taken.
+    taken: Option<Found>,
+    /// The last read, where it was torn.
+    torn: Option<Found>,
 }
 
+/// What a read found: a text, or no file.
+type Found = Option<String>;
+
 impl Settling {
+    /// One that has taken `text`, or no file, as a follower that read the
+    /// file before its watch started has.
+    pub fn taken(text: Option<&str>) -> Self {
+        Self {
+            taken: Some(text.map(str::to_owned)),
+            torn: None,
+        }
+    }
+
     /// What a follower makes of a read that found `text`, or no file, which
     /// is `whole` or not.
     pub fn read(&mut self, text: Option<&str>, whole: bool) -> Read {
-        if whole || self.torn.as_ref().map(Option::as_deref) == Some(text) {
-            self.torn = None;
+        if whole {
+            *self = Self::default();
+            return Read::Taken;
+        }
+        let same = |found: &Option<Found>| found.as_ref().map(Option::as_deref) == Some(text);
+        if same(&self.taken) || same(&self.torn) {
+            *self = Self::taken(text);
             return Read::Taken;
         }
         self.torn = Some(text.map(str::to_owned));

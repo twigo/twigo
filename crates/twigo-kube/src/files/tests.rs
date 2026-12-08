@@ -70,7 +70,7 @@ fn only_changes_of_a_file_or_a_watched_directory_count() {
 }
 
 #[test]
-fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
+fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again_and_then_stays_taken() {
     let mut settling = Settling::default();
     assert_eq!(settling.read(Some("{\"a\": "), false), Read::Torn);
     assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Torn);
@@ -81,6 +81,14 @@ fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
     assert_eq!(settling.read(Some(""), false), Read::Torn);
     assert_eq!(settling.read(None, false), Read::Torn);
     assert_eq!(settling.read(None, false), Read::Taken);
+    assert_eq!(settling.read(None, false), Read::Taken);
+    assert_eq!(settling.read(Some(""), false), Read::Torn);
+    assert_eq!(settling.read(None, false), Read::Taken, "as last taken");
+
+    let mut settling = Settling::taken(Some(""));
+    assert_eq!(settling.read(Some(""), false), Read::Taken);
+    assert_eq!(settling.read(Some("{}"), true), Read::Taken);
+    assert_eq!(settling.read(Some(""), false), Read::Torn);
 }
 
 #[test]

@@ -44,6 +44,8 @@ pub(crate) struct UserFiles {
     /// The files the watch could not see, as last logged.
     unseen: Mutex<Vec<(PathBuf, String)>>,
     watch: Mutex<Option<Watch>>,
+    /// How the watch's reads of each file settle, from what `open` took.
+    settling: Mutex<[Settling; 2]>,
     /// One save at a time, so that the version a save checks is the one it
     /// replaces.
     saving: Mutex<()>,
@@ -73,6 +75,11 @@ struct Problems {
 impl UserFiles {
     /// Reads the files in `dir`, which need not exist.
     pub(crate) fn open(dir: PathBuf) -> Arc<Self> {
+        let reads = FILES.map(|file| load(&dir.join(name(file))));
+        let settling = reads.each_ref().map(|read| match read {
+            Ok(found) => Settling::taken(found.as_deref().map(jsonc::text).as_deref()),
+            Err(_) => Settling::default(),
+        });
         let files = Arc::new(Self {
             dir,
             settings_text: watch::Sender::new(None),
@@ -87,10 +94,11 @@ impl UserFiles {
             reported: Mutex::default(),
             unseen: Mutex::default(),
             watch: Mutex::default(),
+            settling: Mutex::new(settling),
             saving: Mutex::default(),
         });
-        for file in FILES {
-            files.take(file, load(&files.path(file)));
+        for (file, read) in FILES.into_iter().zip(reads) {
+            files.take(file, read);
         }
         files
     }
@@ -99,7 +107,6 @@ impl UserFiles {
     /// panic ended; the watch's own panic goes to `reporter`.
     pub(crate) fn watch(self: &Arc<Self>, reporter: &Reporter) {
         let this = Arc::downgrade(self);
-        let mut settling = [Settling::default(), Settling::default()];
         let reporter = reporter.clone();
         let started = Watch::start(
             "settings watch",
@@ -109,7 +116,7 @@ impl UserFiles {
                     return Read::Ended;
                 };
                 files.unseen(reading.unseen);
-                files.read(&mut settling)
+                files.read()
             },
             move || reporter.panicked("settings watch"),
         );
@@ -127,10 +134,12 @@ impl UserFiles {
     /// empty, cut after a leading comment or cut anywhere else, and a file
     /// that is not there, as a writer that deletes it and writes it again
     /// leaves it between the two, waits for the next read, and is taken
-    /// once it reads the same again.
-    fn read(&self, settling: &mut [Settling; 2]) -> Read {
+    /// once it reads the same again, or at once where it reads as last
+    /// taken.
+    fn read(&self) -> Read {
+        let mut settling = self.settling.lock().expect("settings settling lock");
         let mut torn = false;
-        for (file, settling) in FILES.into_iter().zip(settling) {
+        for (file, settling) in FILES.into_iter().zip(settling.iter_mut()) {
             let read = load(&self.path(file));
             let settled = match &read {
                 Ok(Some(bytes)) => {

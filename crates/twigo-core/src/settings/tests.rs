@@ -542,11 +542,10 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
     write(dir.path(), "settings.json", settings);
     write(dir.path(), "keybindings.json", keybindings);
     let files = UserFiles::open(dir.path().to_owned());
-    let mut settling = [Settling::default(), Settling::default()];
-    let mut read = |settings: &str, keybindings: &str| {
+    let read = |settings: &str, keybindings: &str| {
         write(dir.path(), "settings.json", settings);
         write(dir.path(), "keybindings.json", keybindings);
-        files.read(&mut settling)
+        files.read()
     };
     let dev = || files.for_context("dev");
     let rules = || files.keybindings.borrow().rules.len();
@@ -608,7 +607,6 @@ fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_
     write(dir.path(), "settings.json", settings);
     write(dir.path(), "keybindings.json", keybindings);
     let files = UserFiles::open(dir.path().to_owned());
-    let mut settling = [Settling::default(), Settling::default()];
     let remove = || {
         for file in FILES {
             fs::remove_file(files.path(file)).unwrap();
@@ -634,21 +632,21 @@ fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_
     );
 
     remove();
-    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert_eq!(files.read(), Read::Torn);
     assert_eq!(held(), set);
     write(dir.path(), "settings.json", settings);
     write(dir.path(), "keybindings.json", keybindings);
     assert_eq!(
-        files.read(&mut settling),
+        files.read(),
         Read::Taken,
         "a writer that deletes and writes again"
     );
     assert_eq!(held(), set);
 
     remove();
-    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert_eq!(files.read(), Read::Torn);
     assert_eq!(held(), set);
-    assert_eq!(files.read(&mut settling), Read::Taken);
+    assert_eq!(files.read(), Read::Taken);
     assert_eq!(
         held(),
         (
@@ -660,6 +658,28 @@ fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_
             false,
         )
     );
+}
+
+#[test]
+fn a_file_missing_or_empty_as_last_taken_is_taken_at_once_at_each_change_of_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", "{}");
+    let files = UserFiles::open(dir.path().to_owned());
+
+    assert_eq!(
+        files.read(),
+        Read::Taken,
+        "no keybindings.json, as open found it"
+    );
+    write(dir.path(), "settings.json", r#"{"list.flash": false}"#);
+    assert_eq!(files.read(), Read::Taken, "no keybindings.json");
+
+    write(dir.path(), "keybindings.json", "");
+    assert_eq!(files.read(), Read::Torn);
+    assert_eq!(files.read(), Read::Taken);
+    write(dir.path(), "settings.json", r#"{"list.flash": true}"#);
+    assert_eq!(files.read(), Read::Taken, "an empty keybindings.json");
+    assert!(files.layers.borrow().top.list_flash);
 }
 
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
