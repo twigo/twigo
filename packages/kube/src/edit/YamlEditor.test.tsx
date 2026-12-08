@@ -2,14 +2,9 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorShownContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
+import * as stand from "../../../workbench/test/monaco";
+import type { StandInModel, StandInView } from "../../../workbench/test/monaco";
 import YamlEditor from "./YamlEditor";
-
-interface FakeModel {
-  value: string;
-  disposed: boolean;
-  readonly uri: string;
-  edit(text: string): void;
-}
 
 interface Decoration {
   readonly range: {
@@ -21,110 +16,27 @@ interface Decoration {
   readonly options: { readonly inlineClassName: string };
 }
 
-interface FakeView {
-  readonly model: FakeModel;
+interface YamlView extends StandInView {
   readonly decorations: Decoration[][];
-  cursor: number;
   line: number;
   moved: (() => void) | undefined;
-  disposed: boolean;
-  focused: boolean;
-  focus(): void;
 }
 
-const fake = vi.hoisted(() => ({
-  models: [] as FakeModel[],
-  views: [] as FakeView[],
-  options: [] as object[],
-  /** As Monaco's `type`: the text goes to the first view that says it has the focus. */
-  type(text: string) {
-    const view = this.views.find(
-      ({ disposed, focused }) => focused && !disposed,
-    );
-    if (view) view.model.value += text;
-  },
-}));
+const views = () => stand.views as YamlView[];
 
-const monaco = vi.hoisted(() => {
+const monaco = vi.hoisted(() => async () => {
+  const standing = await import("../../../workbench/test/monaco");
   const dispose = () => ({ dispose: () => undefined });
+  const made = standing.monaco();
   return {
-    MarkerSeverity: { Error: 8 },
-    KeyCode: {},
-    Uri: { from: ({ path }: { path: string }) => path },
+    ...made,
     setSchema: () => Promise.resolve(undefined),
-    textOptions: () => ({}),
     editor: {
-      setModelMarkers: () => undefined,
-      createModel: (value: string, _language: string, uri: string) => {
-        const model = {
-          value,
-          disposed: false,
-          uri,
-          version: 1,
-          listeners: new Set<() => void>(),
-          getValue() {
-            return this.value;
-          },
-          edit(next: string) {
-            this.value = next;
-            this.version++;
-            for (const listener of [...this.listeners]) listener();
-          },
-          setValue(next: string) {
-            this.edit(next);
-            for (const view of fake.views) {
-              if (view.model === this) view.cursor = 0;
-            }
-          },
-          getVersionId() {
-            return this.version;
-          },
-          getPositionAt(offset: number) {
-            const before = this.value.slice(0, offset).split("\n");
-            return {
-              lineNumber: before.length,
-              column: (before[before.length - 1]?.length ?? 0) + 1,
-            };
-          },
-          getLineMaxColumn(line: number) {
-            return (this.value.split("\n")[line - 1]?.length ?? 0) + 1;
-          },
-          onDidChangeContent(listener: () => void) {
-            this.listeners.add(listener);
-            return { dispose: () => this.listeners.delete(listener) };
-          },
-          dispose() {
-            this.disposed = true;
-          },
-        };
-        fake.models.push(model);
-        return model;
-      },
-      create: (host: HTMLElement, options: { model: FakeModel }) => {
-        const { model } = options;
-        fake.options.push(options);
-        const input = document.createElement("textarea");
-        host.append(input);
-        const view = {
-          model,
-          cursor: 0,
+      ...made.editor,
+      create: (host: HTMLElement, options: { model: StandInModel }) =>
+        Object.assign(standing.create(host, options), {
           line: 1,
           moved: undefined as (() => void) | undefined,
-          disposed: false,
-          focused: false,
-          focus() {
-            this.focused = true;
-            input.focus();
-          },
-          saveViewState() {
-            return { cursor: this.cursor };
-          },
-          restoreViewState(state: { cursor: number }) {
-            this.cursor = state.cursor;
-          },
-          dispose() {
-            this.disposed = true;
-          },
           decorations: [] as Decoration[][],
           updateOptions: () => undefined,
           createDecorationsCollection(initial: Decoration[]) {
@@ -143,22 +55,17 @@ const monaco = vi.hoisted(() => {
           onKeyDown: dispose,
           onDidCompositionStart: dispose,
           onDidCompositionEnd: dispose,
-        };
-        fake.views.push(view);
-        return view;
-      },
+        }),
     },
   };
 });
 
-vi.mock("./monaco", () => monaco);
-vi.mock("@twigo/workbench/monaco", () => monaco);
+vi.mock("./monaco", monaco);
+vi.mock("@twigo/workbench/monaco", monaco);
 
 afterEach(() => {
   cleanup();
-  fake.models.length = 0;
-  fake.views.length = 0;
-  fake.options.length = 0;
+  stand.reset();
 });
 
 const URI = "twigo://dev/object//v1/configmaps/default/settings";
@@ -171,8 +78,8 @@ async function editorBuffers() {
 test("the model and the view's state outlive the view that shows them, until the editor closes", async () => {
   const buffers = await editorBuffers();
   const first = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
-  const [model] = fake.models;
-  const [shown] = fake.views;
+  const [model] = stand.models;
+  const [shown] = views();
   if (!model || !shown) throw new Error("no editor was made");
   shown.cursor = 42;
   first.unmount();
@@ -180,9 +87,9 @@ test("the model and the view's state outlive the view that shows them, until the
   expect(model.disposed).toBe(false);
 
   render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
-  expect(fake.models).toHaveLength(1);
-  expect(fake.views[1]?.model).toBe(model);
-  expect(fake.views[1]?.cursor).toBe(42);
+  expect(stand.models).toHaveLength(1);
+  expect(views()[1]?.model).toBe(model);
+  expect(views()[1]?.cursor).toBe(42);
 
   buffers.closed(URI);
   expect(model.disposed).toBe(true);
@@ -190,7 +97,7 @@ test("the model and the view's state outlive the view that shows them, until the
 
 test("completion rises as a key is typed, which YAML tokenizes as a string, and offers no words of the document", () => {
   render(<YamlEditor uri="details:1" text="a: 1" readOnly />);
-  expect(fake.options[0]).toMatchObject({
+  expect(stand.options[0]).toMatchObject({
     quickSuggestions: { strings: true },
     wordBasedSuggestions: "off",
   });
@@ -198,17 +105,17 @@ test("completion rises as a key is typed, which YAML tokenizes as a string, and 
 
 test("a viewer without buffers keeps nothing of its own", () => {
   render(<YamlEditor uri="details:1" text="a: 1" readOnly />).unmount();
-  expect(fake.models.map(({ disposed }) => disposed)).toEqual([true]);
+  expect(stand.models.map(({ disposed }) => disposed)).toEqual([true]);
 });
 
 test("a text that comes from outside replaces the model's and leaves the cursor where it was", async () => {
   const buffers = await editorBuffers();
   const view = render(<YamlEditor uri={URI} text="a: 1" buffers={buffers} />);
-  const [shown] = fake.views;
+  const [shown] = views();
   if (!shown) throw new Error("no editor was made");
   shown.cursor = 7;
   view.rerender(<YamlEditor uri={URI} text="a: 2" buffers={buffers} />);
-  expect(fake.models[0]?.value).toBe("a: 2");
+  expect(stand.models[0]?.value).toBe("a: 2");
   expect(shown.cursor).toBe(7);
 });
 
@@ -218,7 +125,7 @@ test("an edit in the editor reaches onChange with the text, and a text set from 
   const view = render(
     <YamlEditor uri={URI} text="a: 1" buffers={buffers} onChange={onChange} />,
   );
-  const [model] = fake.models;
+  const [model] = stand.models;
   if (!model) throw new Error("no editor was made");
 
   act(() => {
@@ -249,27 +156,27 @@ test("a focus asked of the editor goes to its view now, or to the one it gets, a
   );
   focus.request(URI);
   const first = render(yaml());
-  expect(fake.views[0]?.focused).toBe(true);
+  expect(views()[0]?.focused).toBe(true);
   first.rerender(yaml(true));
-  expect(fake.views[0]?.disposed).toBe(true);
-  expect(fake.views[1]?.focused).toBe(true);
+  expect(views()[0]?.disposed).toBe(true);
+  expect(views()[1]?.focused).toBe(true);
 
   first.unmount();
   const third = render(yaml());
-  expect(fake.views[2]?.focused).toBe(false);
+  expect(views()[2]?.focused).toBe(false);
   focus.request(URI);
-  expect(fake.views[2]?.focused).toBe(true);
+  expect(views()[2]?.focused).toBe(true);
 
   third.unmount();
   render(yaml());
-  expect(fake.views[3]?.focused).toBe(false);
+  expect(views()[3]?.focused).toBe(false);
 });
 
 test("a viewer with no focus registry is no editor's target", async () => {
   const workbench = await testWorkbench();
   render(<YamlEditor uri={URI} text="a: 1" buffers={workbench.buffers} />);
   workbench.editors.focus.request(URI);
-  expect(fake.views[0]?.focused).toBe(false);
+  expect(views()[0]?.focused).toBe(false);
 });
 
 test("an editor that is not on screen has no view, so a key typed into the one that is cannot reach its text", async () => {
@@ -281,20 +188,20 @@ test("an editor that is not on screen has no view, so a key typed into the one t
     </EditorShownContext.Provider>
   );
   const a = render(shown(URI, true));
-  const [view] = fake.views;
+  const [view] = views();
   view?.focus();
   a.rerender(shown(URI, false));
   expect(view?.disposed).toBe(true);
   render(shown(OTHER, true));
-  fake.views[1]?.focus();
+  views()[1]?.focus();
 
-  fake.type("typed");
+  stand.type("typed");
 
-  expect(fake.models.map(({ value }) => value)).toEqual(["a: 1", "a: 1typed"]);
-  expect(fake.models.map(({ disposed }) => disposed)).toEqual([false, false]);
+  expect(stand.models.map(({ value }) => value)).toEqual(["a: 1", "a: 1typed"]);
+  expect(stand.models.map(({ disposed }) => disposed)).toEqual([false, false]);
 
   a.rerender(shown(URI, true));
-  expect(fake.views[2]?.model).toBe(fake.models[0]);
+  expect(views()[2]?.model).toBe(stand.models[0]);
 });
 
 test("the path shows on opening and follows the cursor and an edit, as the decorations do", () => {
@@ -303,8 +210,8 @@ test("the path shows on opening and follows the cursor and an edit, as the decor
   const { container } = render(
     <YamlEditor uri="details:2" text={before} readOnly />,
   );
-  const [model] = fake.models;
-  const [view] = fake.views;
+  const [model] = stand.models;
+  const [view] = views();
   if (!model || !view) throw new Error("no editor was made");
   const landmarks = () =>
     view.decorations[view.decorations.length - 1]?.map(

@@ -15,6 +15,8 @@ import { testWorkbench } from "../fake";
 import type { KeybindingsFile } from "@twigo/protocol";
 import { EditorShownContext } from "../react";
 import { inWorkbench } from "../testing";
+import * as stand from "../../test/monaco";
+import type { StandInModel } from "../../test/monaco";
 import {
   DISCARD_USER_FILE,
   KEEP_MINE_USER_FILE,
@@ -25,112 +27,58 @@ import {
 import { keybindingsSchema } from "./schemas";
 import { UserFileEditor } from "./UserFileEditor";
 
-interface FakeModel {
-  value: string;
-  readonly uri: string;
-  listeners: Set<() => void>;
-  disposing: Set<() => void>;
-  edit(text: string): void;
+interface Provider {
+  provideCompletionItems(
+    model: StandInModel,
+    position: { lineNumber: number; column: number },
+  ): { suggestions: { label: string; range: object }[] };
 }
 
 const fake = vi.hoisted(() => ({
-  models: [] as FakeModel[],
-  markers: [] as { model: FakeModel; owner: string; markers: object[] }[],
+  markers: [] as { model: StandInModel; owner: string; markers: object[] }[],
   schemas: [] as { uri: string; source: string; schema: object | undefined }[],
-  restored: [] as object[],
-  providers: [] as {
-    provideCompletionItems(
-      model: FakeModel,
-      position: { lineNumber: number; column: number },
-    ): { suggestions: { label: string; range: object }[] };
-  }[],
+  providers: [] as Provider[],
 }));
 
-vi.mock("../monaco", () => ({
-  MarkerSeverity: { Error: 8 },
-  KeyCode: {},
-  Uri: { from: ({ path }: { path: string }) => path },
-  textOptions: () => ({}),
-  setJsonSchema: (model: string, source: string, schema: object | undefined) =>
-    fake.schemas.push({ uri: model, source, schema }),
-  languages: {
-    CompletionItemKind: { Function: 1, Variable: 2 },
-    registerCompletionItemProvider: (
-      _language: string,
-      provider: (typeof fake.providers)[number],
-    ) => {
-      fake.providers.push(provider);
-      return {
-        dispose: () =>
-          fake.providers.splice(fake.providers.indexOf(provider), 1),
-      };
+vi.mock("../monaco", async () => {
+  const made = (await import("../../test/monaco")).monaco();
+  return {
+    ...made,
+    setJsonSchema: (
+      model: string,
+      source: string,
+      schema: object | undefined,
+    ) => fake.schemas.push({ uri: model, source, schema }),
+    languages: {
+      CompletionItemKind: { Function: 1, Variable: 2 },
+      registerCompletionItemProvider: (
+        _language: string,
+        provider: Provider,
+      ) => {
+        fake.providers.push(provider);
+        return {
+          dispose: () =>
+            fake.providers.splice(fake.providers.indexOf(provider), 1),
+        };
+      },
     },
-  },
-  editor: {
-    setModelMarkers: (model: FakeModel, owner: string, markers: object[]) =>
-      fake.markers.push({ model, owner, markers }),
-    createModel: (value: string, _language: string, uri: string) => {
-      const model: FakeModel & Record<string, unknown> = {
-        value,
-        uri,
-        listeners: new Set(),
-        disposing: new Set<() => void>(),
-        edit(text: string) {
-          this.value = text;
-          for (const listener of [...this.listeners]) listener();
-        },
-        getValue() {
-          return this.value;
-        },
-        setValue(text: string) {
-          this.edit(text);
-        },
-        getPositionAt(offset: number) {
-          const before = this.value.slice(0, offset).split("\n");
-          return {
-            lineNumber: before.length,
-            column: (before[before.length - 1]?.length ?? 0) + 1,
-          };
-        },
-        getValueInRange(range: { endColumn: number; startLineNumber: number }) {
-          const line = this.value.split("\n")[range.startLineNumber - 1] ?? "";
-          return line.slice(0, range.endColumn - 1);
-        },
-        onDidChangeContent(listener: () => void) {
-          this.listeners.add(listener);
-          return { dispose: () => this.listeners.delete(listener) };
-        },
-        onWillDispose(listener: () => void) {
-          this.disposing.add(listener);
-          return { dispose: () => this.disposing.delete(listener) };
-        },
-        dispose() {
-          for (const listener of [...this.disposing]) listener();
-        },
-      };
-      fake.models.push(model);
-      return model;
+    editor: {
+      ...made.editor,
+      setModelMarkers: (
+        model: StandInModel,
+        owner: string,
+        markers: object[],
+      ) => fake.markers.push({ model, owner, markers }),
     },
-    create: (host: HTMLElement) => {
-      const input = document.createElement("textarea");
-      host.append(input);
-      return {
-        saveViewState: () => ({ cursor: "kept" }),
-        restoreViewState: (state: object) => fake.restored.push(state),
-        focus: () => input.focus(),
-        dispose: () => input.remove(),
-      };
-    },
-  },
-}));
+  };
+});
 
 afterEach(() => {
   cleanup();
-  fake.models.length = 0;
+  stand.reset();
   fake.markers.length = 0;
   fake.schemas.length = 0;
   fake.providers.length = 0;
-  fake.restored.length = 0;
 });
 
 const last = <T,>(items: readonly T[]): T | undefined =>
@@ -159,14 +107,14 @@ async function shown(file: UserFile, backend: FakeBackend) {
     </Wrapper>,
   );
   await waitFor(() => {
-    expect(fake.models).toHaveLength(1);
+    expect(stand.models).toHaveLength(1);
   });
-  const model = fake.models[0];
+  const model = stand.models[0];
   if (!model) throw new Error("no model");
   return { workbench, model };
 }
 
-const type = (model: FakeModel, text: string) => {
+const type = (model: StandInModel, text: string) => {
   act(() => {
     model.edit(text);
   });
@@ -232,7 +180,7 @@ test("a view that its tab hides and shows again, or that mounts anew, sends no s
   first.unmount();
   render(draw(true));
   await viewed();
-  expect(fake.models).toHaveLength(1);
+  expect(stand.models).toHaveLength(1);
   expect(fake.schemas).toHaveLength(1);
 
   cleanup();
@@ -296,14 +244,16 @@ test("a change on disk while the text is clean replaces the text, and one under 
 test("a text that changes on disk goes into the model with the cursor and scroll where they were", async () => {
   const backend = scripted("settings", '{"a": 1}');
   const { model } = await shown("settings", backend);
-  expect(fake.restored).toEqual([]);
+  const view = stand.views[0];
+  if (!view) throw new Error("no view");
+  view.cursor = 7;
   act(() => {
     backend
       .stream("user_file_watch")
       .push({ file: "settings", text: '{"a": 2}', version: "v2" });
   });
   expect(model.value).toBe('{"a": 2}');
-  expect(fake.restored).toEqual([{ cursor: "kept" }]);
+  expect(view.cursor).toBe(7);
 });
 
 test("Keep mine keeps the text and takes the file's version as the base of the next save", async () => {
@@ -545,7 +495,7 @@ test("the keybindings editor completes the public context keys in a when, nothin
   });
   expect(at('{ "key": "mod+')).toEqual([]);
   expect(at('{ "command": "work')).toEqual([]);
-  const other: FakeModel = { ...model, uri: "/other.json" };
+  const other: StandInModel = { ...model, uri: "/other.json" };
   expect(
     provider.provideCompletionItems(other, { lineNumber: 1, column: 19 })
       .suggestions,
@@ -572,7 +522,7 @@ test("a file that cannot be followed is reported, and the editor stays a skeleto
     expect(report).toHaveBeenCalledTimes(1);
   });
   expect(report.mock.calls[0]?.[0]).toMatchObject({ code: "internal.request" });
-  expect(fake.models).toEqual([]);
+  expect(stand.models).toEqual([]);
 });
 
 test("a focus asked for before the editor is on screen goes to it once it is, and one asked for later goes to it at once", async () => {
@@ -611,7 +561,7 @@ test("a view that is made again while it holds the focus hands the focus to the 
   await waitFor(() => {
     expect(document.activeElement?.tagName).toBe("TEXTAREA");
   });
-  expect(fake.models).toHaveLength(1);
+  expect(stand.models).toHaveLength(1);
 });
 
 test("the settings editor completes nothing of its own", async () => {
