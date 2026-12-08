@@ -318,10 +318,10 @@ fn a_file_deleted_and_made_again_is_seen_each_time() {
 #[test]
 fn a_directory_created_later_is_watched() {
     let (_tempdir, dir) = canonical_tempdir();
-    let file = dir.join("io.twigo.ide").join("settings.json");
+    let file = dir.join("twigo").join("settings.json");
     let (_watch, reads) = follow(&file);
 
-    fs::create_dir(dir.join("io.twigo.ide")).unwrap();
+    fs::create_dir(dir.join("twigo")).unwrap();
     read_until(&reads, None);
     while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
     fs::write(&file, "{}").unwrap();
@@ -331,7 +331,7 @@ fn a_directory_created_later_is_watched() {
 #[test]
 fn a_watched_directory_deleted_and_made_again_is_watched_again() {
     let (_tempdir, dir) = canonical_tempdir();
-    let config = dir.join("io.twigo.ide");
+    let config = dir.join("twigo");
     fs::create_dir(&config).unwrap();
     let file = config.join("settings.json");
     fs::write(&file, "{}").unwrap();
@@ -351,7 +351,7 @@ fn a_watched_directory_deleted_and_made_again_is_watched_again() {
 fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
     let (_tempdir, dir) = canonical_tempdir();
     let dotfiles = dir.join("dotfiles");
-    let config = dir.join("io.twigo.ide");
+    let config = dir.join("twigo");
     fs::create_dir(&dotfiles).unwrap();
     fs::create_dir(&config).unwrap();
     let target = dotfiles.join("settings.json");
@@ -376,7 +376,7 @@ fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_the
     fs::create_dir_all(root.join("real/twigo")).unwrap();
     fs::create_dir_all(root.join("home/.config")).unwrap();
     symlink("../real", root.join("home/dotfiles")).unwrap();
-    symlink("../dotfiles/twigo", root.join("home/.config/io.twigo.ide")).unwrap();
+    symlink("../dotfiles/twigo", root.join("home/.config/twigo")).unwrap();
     symlink("loop-b", root.join("loop-a")).unwrap();
     symlink("loop-a", root.join("loop-b")).unwrap();
     let walk = |file: &str| way(&root.join(file));
@@ -385,14 +385,14 @@ fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_the
         links: links.iter().map(|link| root.join(link)).collect(),
         missing_top: false,
     };
-    let links = ["home/.config/io.twigo.ide", "home/dotfiles"];
+    let links = ["home/.config/twigo", "home/dotfiles"];
 
     assert_eq!(
-        walk("home/.config/io.twigo.ide/settings.json"),
+        walk("home/.config/twigo/settings.json"),
         ends("real/twigo/settings.json", &links)
     );
     assert_eq!(
-        walk("home/.config/io.twigo.ide/later/settings.json"),
+        walk("home/.config/twigo/later/settings.json"),
         ends("real/twigo/later", &links),
         "a directory made later"
     );
@@ -621,7 +621,7 @@ fn a_directory_whose_watch_the_os_refuses_again_is_stopped_once_it_leaves_the_wa
 #[test]
 fn a_linked_directory_pointed_elsewhere_is_followed_to_its_new_end() {
     let (_tempdir, dir) = canonical_tempdir();
-    let config = dir.join("io.twigo.ide");
+    let config = dir.join("twigo");
     for (name, text) in [("a", "a"), ("b", "b")] {
         fs::create_dir(dir.join(name)).unwrap();
         fs::write(dir.join(name).join("settings.json"), text).unwrap();
@@ -661,8 +661,8 @@ fn a_walk_that_finds_every_way_as_it_was_reads_nothing() {
     let (_tempdir, root) = canonical_tempdir();
     fs::create_dir(root.join("dotfiles")).unwrap();
     fs::write(root.join("dotfiles/settings.json"), "{}").unwrap();
-    std::os::unix::fs::symlink("dotfiles", root.join("io.twigo.ide")).unwrap();
-    let (_watch, reads) = follow(&root.join("io.twigo.ide/settings.json"));
+    std::os::unix::fs::symlink("dotfiles", root.join("twigo")).unwrap();
+    let (_watch, reads) = follow(&root.join("twigo/settings.json"));
     while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
 
     assert!(reads.recv_timeout(RECHECK * 2).is_err());
@@ -676,7 +676,7 @@ fn a_way_that_gains_its_first_link_is_walked_from_then_on() {
         fs::create_dir(root.join(name)).unwrap();
         fs::write(root.join(name).join("settings.json"), name).unwrap();
     }
-    let config = root.join("io.twigo.ide");
+    let config = root.join("twigo");
     fs::create_dir(&config).unwrap();
     let (_watch, reads) = follow(&config.join("settings.json"));
 

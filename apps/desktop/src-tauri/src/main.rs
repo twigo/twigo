@@ -17,7 +17,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, RunEvent, WindowEvent};
 use twigo_commands::Table;
-use twigo_core::{Core, PolicyFile, Windows};
+use twigo_core::{Core, PolicyFile, Windows, config_dir};
 use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Log};
 
@@ -186,7 +186,7 @@ fn main() {
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
                 let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
-                    &app.path().app_config_dir()?,
+                    &config_dir().ok_or("no home directory")?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
                     LayoutWatch::start(main),

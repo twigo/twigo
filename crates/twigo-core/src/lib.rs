@@ -88,6 +88,7 @@ use proxy::Proxy;
 #[cfg(feature = "test-util")]
 pub use proxy::ProxyProcess;
 use settings::UserFiles;
+pub use settings::config_dir;
 use state::{Registered, State};
 use trust::Trust;
 pub use twigo_policy::{ClientId, PolicyFile};
@@ -168,7 +169,7 @@ impl Core {
     /// The core whose state, trusted plugins, the person's protection, audit
     /// log, processes' kubeconfigs and terminals' directories live in
     /// `data`, the app's data directory, the person's settings files in
-    /// `config`, its configuration directory, its clusters' discovery in
+    /// `config`, [`config_dir`] in the app, its clusters' discovery in
     /// `cache`, its cache directory, whose admin's policy is the file at
     /// `policy_file`, and whose pages follow the keyboard layout through
     /// `keyboard`; with the only [`Windows`] that opens its pages.
