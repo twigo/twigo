@@ -5,7 +5,8 @@
 # until all of them are available, and gives each the usage kwok simulates
 # for it (kwok.x-k8s.io/usage-cpu and usage-memory, which metrics-server of
 # bench/cluster.sh reports), stepping with the pod's place in the list, so
-# that sorting by either has pods to tell apart.
+# that sorting by either has pods to tell apart. Every pod carries the label
+# bench.twigo.io/churn=true, which `twigo-bench churn` selects.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: $0 <kubeconfig> <count>" >&2; exit 2; }
@@ -30,7 +31,7 @@ spec:
     matchLabels: { app: bench }
   template:
     metadata:
-      labels: { app: bench }
+      labels: { app: bench, bench.twigo.io/churn: "true" }
     spec:
       nodeSelector: { type: kwok }
       tolerations:

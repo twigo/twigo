@@ -4,9 +4,9 @@
 //!   cluster to the fixture's shape, or checks that it has exactly that, and prints its counts as
 //!   one JSON line.
 //! - `twigo-bench churn [--kubeconfig PATH] [--rate 100] [--seconds S] [--bare] --log FILE`
-//!   restarts `bench/bench` pods after a crash, or bumps their counts alone with `--bare`, until
-//!   S seconds pass or SIGINT, logs each change as a JSON line, and prints a summary. The
-//!   kubeconfig defaults to `TWIGO_TEST_KUBECONFIG`.
+//!   restarts the pods labelled `bench.twigo.io/churn=true` after a crash, or bumps their counts
+//!   alone with `--bare`, until S seconds pass or SIGINT, logs each change as a JSON line, and
+//!   prints a summary. The kubeconfig defaults to `TWIGO_TEST_KUBECONFIG`.
 //! - `twigo-bench launch <program> [args…]` becomes the program, responsible for itself, so
 //!   that its WebKit processes are told apart from those of the terminal it was started from.
 //! - `twigo-bench sample <pid>` prints the memory and CPU time of the app and of the WebKit
