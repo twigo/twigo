@@ -157,10 +157,15 @@ export function credentialed(
   };
 }
 
-/** The first start's review, listing the plugins the test gives with the contexts that run each. */
+/** The first start's review, listing the plugins the test gives with the contexts that run each, and those kuberc denies. */
 export function review(
   fake: FakeBackend,
   plugins: ExecReview["plugins"],
+  denied: ExecReview["denied"] = [],
 ): void {
-  fake.reply("exec_review", { reviewed: false, plugins: [...plugins] });
+  fake.reply("exec_review", {
+    reviewed: false,
+    plugins: [...plugins],
+    denied: [...denied],
+  });
 }

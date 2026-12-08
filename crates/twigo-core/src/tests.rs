@@ -528,10 +528,31 @@ users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, 
 
     fn path(at: &Path, dirs: &[&str]) -> Status {
         let path = std::env::join_paths(dirs.iter().map(|dir| at.join(dir))).unwrap();
-        Status::Resolved(Arc::new(ShellEnv::from_iter([(
-            OsString::from("PATH"),
-            path,
-        )])))
+        Status::Resolved(Arc::new(ShellEnv::from_iter([
+            (OsString::from("PATH"), path),
+            (OsString::from("HOME"), at.as_os_str().to_owned()),
+        ])))
+    }
+
+    fn kuberc(&self, policy: &str) {
+        let file = self.dir.path().join(".kube").join("kuberc");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            file,
+            format!(
+                "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: {policy}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    async fn next(
+        auth: &mut tokio::sync::mpsc::UnboundedReceiver<twigo_ipc::ContextAuth>,
+    ) -> twigo_ipc::ContextAuth {
+        tokio::time::timeout(Duration::from_secs(10), auth.recv())
+            .await
+            .expect("the follower follows kuberc")
+            .unwrap()
     }
 
     fn set_path(&self, dirs: &[&str]) {
@@ -643,6 +664,121 @@ async fn a_command_found_elsewhere_on_the_shell_s_path_asks_again_and_never_runs
     );
     settle().await;
     assert_eq!(aws.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_plugin_kuberc_denies_is_shown_apart_cannot_be_trusted_and_never_runs() {
+    let aws = BareAws::start(&["bin"]).await;
+    aws.install("bin");
+    let (send, mut auth) = sink();
+    let shown = aws
+        .core
+        .follow_auth(&aws.window, "kind-0".to_owned(), send)
+        .await;
+    let twigo_ipc::ContextAuth::Untrusted { plugin } = shown else {
+        panic!("an untrusted plugin: {shown:?}");
+    };
+    aws.kuberc("DenyAll");
+    let denied = BareAws::next(&mut auth).await;
+    let twigo_ipc::ContextAuth::Denied { command, error } = denied else {
+        panic!("a plugin kuberc denies: {denied:?}");
+    };
+    assert_eq!(command, "aws");
+    assert_eq!(error.code, twigo_ipc::ErrorCode::CredentialsPluginDenied);
+
+    let review = aws.core.review().await;
+    assert!(review.plugins.is_empty());
+    assert_eq!(
+        review.denied,
+        [twigo_ipc::DeniedPlugin {
+            command: "aws".to_owned(),
+            args: Vec::new(),
+            contexts: vec!["kind-0".to_owned()],
+            error,
+        }]
+    );
+    let refused = aws.core.trust_plugins(vec![plugin.digest]).unwrap_err();
+    assert_eq!(refused.code, twigo_ipc::ErrorCode::CredentialsPluginDenied);
+    assert!(!aws.core.review().await.reviewed);
+    aws.core.set_focused(true);
+    let refused = aws.core.sign_in("kind-0").await.unwrap_err();
+    assert_eq!(refused.code, twigo_ipc::ErrorCode::CredentialsPluginDenied);
+    let refused = aws.core.cluster_version("kind-0").await.unwrap_err();
+    assert_eq!(refused.code, twigo_ipc::ErrorCode::CredentialsPluginDenied);
+    settle().await;
+    assert_eq!(aws.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_denial_that_an_installed_program_lifts_is_looked_at_again() {
+    let aws = BareAws::start(&["bin"]).await;
+    let listed = aws.dir.path().join("bin").join("aws");
+    aws.kuberc(&format!(
+        "Allowlist\ncredentialPluginAllowlist: [{{command: '{}'}}]",
+        listed.display()
+    ));
+    let (send, mut auth) = sink();
+    let mut shown = aws
+        .core
+        .follow_auth(&aws.window, "kind-0".to_owned(), send)
+        .await;
+    while !matches!(shown, twigo_ipc::ContextAuth::Denied { .. }) {
+        shown = BareAws::next(&mut auth).await;
+    }
+    aws.install("bin");
+    let found = BareAws::next(&mut auth).await;
+    let twigo_ipc::ContextAuth::Untrusted { plugin } = found else {
+        panic!("an installed program the allowlist names asks to be trusted: {found:?}");
+    };
+    assert_eq!(plugin.program, listed.display().to_string());
+}
+
+#[tokio::test]
+async fn a_policy_that_starts_denying_drops_the_kept_credential_at_once() {
+    let aws = BareAws::start(&["bin"]).await;
+    aws.install("bin");
+    let review = aws.core.review().await;
+    aws.core
+        .trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
+        .unwrap();
+    aws.core.set_focused(true);
+    let _ = aws.core.cluster_version("kind-0").await;
+    assert_eq!(aws.runs(), 1);
+    let (send, mut auth) = sink();
+    let shown = aws
+        .core
+        .follow_auth(&aws.window, "kind-0".to_owned(), send)
+        .await;
+    assert!(
+        matches!(
+            shown,
+            twigo_ipc::ContextAuth::Plugin {
+                status: twigo_ipc::PluginStatus::Ready { .. },
+                ..
+            }
+        ),
+        "{shown:?}"
+    );
+
+    aws.kuberc("DenyAll");
+    let denied = BareAws::next(&mut auth).await;
+    assert!(
+        matches!(denied, twigo_ipc::ContextAuth::Denied { .. }),
+        "{denied:?}"
+    );
+    aws.kuberc("AllowAll");
+    let allowed = BareAws::next(&mut auth).await;
+    assert!(
+        matches!(
+            allowed,
+            twigo_ipc::ContextAuth::Plugin {
+                status: twigo_ipc::PluginStatus::Idle,
+                ..
+            }
+        ),
+        "{allowed:?}"
+    );
+    assert_eq!(aws.runs(), 1);
 }
 
 fn pods(space: &str) -> ListQuery {

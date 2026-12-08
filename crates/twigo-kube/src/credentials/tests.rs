@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use twigo_env::ShellEnv;
 
 use super::*;
+use crate::kuberc::{Location, Policy};
 
 const V1: &str = "client.authentication.k8s.io/v1";
 
@@ -131,12 +132,20 @@ fn env(vars: &[(&str, &str)]) -> watch::Receiver<Option<Arc<ShellEnv>>> {
     watch::channel(Some(Arc::new(env.into_iter().collect()))).1
 }
 
+fn policy(policy: Policy) -> watch::Receiver<Option<Arc<Policy>>> {
+    watch::channel(Some(Arc::new(policy))).1
+}
+
+fn allow_all() -> watch::Receiver<Option<Arc<Policy>>> {
+    policy(Policy::AllowAll)
+}
+
 fn focused(focused: bool) -> watch::Receiver<bool> {
     watch::channel(focused).1
 }
 
 fn registry() -> Registry {
-    Registry::new(env(&[]), focused(true), Timeouts::default())
+    Registry::new(env(&[]), allow_all(), focused(true), Timeouts::default())
 }
 
 fn token(credential: &Credential) -> &str {
@@ -338,6 +347,7 @@ printf '{"status":{"token":"%s-%s"}}' "$FROM_SHELL" "$OVERRIDDEN""#,
     );
     let registry = Registry::new(
         env(&[("FROM_SHELL", "shell"), ("OVERRIDDEN", "shell")]),
+        allow_all(),
         focused(true),
         Timeouts::default(),
     );
@@ -358,7 +368,12 @@ async fn a_bare_command_is_found_on_the_shell_s_path() {
         std::env::var("PATH").unwrap()
     );
     let shell = shell(&[("PATH", &path)]);
-    let registry = Registry::new(env(&[("PATH", &path)]), focused(true), Timeouts::default());
+    let registry = Registry::new(
+        env(&[("PATH", &path)]),
+        allow_all(),
+        focused(true),
+        Timeouts::default(),
+    );
     let found = exec(Path::new("only-in-shell-path"), "")
         .resolve(&shell)
         .unwrap();
@@ -396,7 +411,12 @@ async fn the_plugin_runs_the_program_the_shell_s_path_finds_as_its_command() {
     let path = on_shell.to_str().unwrap();
     let plugin = entry.resolve(&shell(&[("PATH", path)])).unwrap();
     assert_eq!(plugin.program(), on_shell.join("company-auth"));
-    let registry = Registry::new(env(&[("PATH", path)]), focused(true), Timeouts::default());
+    let registry = Registry::new(
+        env(&[("PATH", path)]),
+        allow_all(),
+        focused(true),
+        Timeouts::default(),
+    );
     let source = registry.source(plugin);
     assert_eq!(token(&source.credential().await.unwrap()), "company-auth");
     assert_eq!(plugins.runs(), 0);
@@ -647,7 +667,8 @@ async fn a_plugin_that_never_answers_is_killed_with_its_group_at_the_timeout() {
         unattended: Duration::from_secs(60),
         sign_in: timeout,
     };
-    let source = Registry::new(env(&[]), focused(true), timeouts).source(plugin(&script, ""));
+    let source =
+        Registry::new(env(&[]), allow_all(), focused(true), timeouts).source(plugin(&script, ""));
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
         async move { source.credential().await }
@@ -854,7 +875,8 @@ async fn a_plugin_that_may_ask_runs_only_while_the_window_has_the_focus() {
     let plugins = Plugins::new();
     let script = plugins.token("company-login", "t", None);
     let (focus, focused) = watch::channel(false);
-    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(plugin(&script, ""));
+    let source = Registry::new(env(&[]), allow_all(), focused, Timeouts::default())
+        .source(plugin(&script, ""));
     assert!(source.plugin().exec().sign_in());
     let waiting = tokio::spawn({
         let source = Arc::clone(&source);
@@ -871,8 +893,13 @@ async fn a_plugin_that_may_ask_runs_only_while_the_window_has_the_focus() {
     assert_eq!(plugins.runs(), 1);
 
     let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
-    let source = Registry::new(env(&[]), watch::channel(false).1, Timeouts::default())
-        .source(plugin(&script, ""));
+    let source = Registry::new(
+        env(&[]),
+        allow_all(),
+        watch::channel(false).1,
+        Timeouts::default(),
+    )
+    .source(plugin(&script, ""));
     assert_eq!(
         token(&source.credential().await.unwrap()),
         "u",
@@ -892,7 +919,8 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
     let plugins = Plugins::new();
     let script = plugins.token("company-login", "t", None);
     let (focus, focused) = watch::channel(false);
-    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(plugin(&script, ""));
+    let source = Registry::new(env(&[]), allow_all(), focused, Timeouts::default())
+        .source(plugin(&script, ""));
     for focused in [false, true] {
         focus.send_replace(focused);
         assert_eq!(
@@ -919,8 +947,13 @@ async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_th
     signing_in.await.unwrap_err();
 
     let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
-    let source = Registry::new(env(&[]), watch::channel(false).1, Timeouts::default())
-        .source(plugin(&script, ""));
+    let source = Registry::new(
+        env(&[]),
+        allow_all(),
+        watch::channel(false).1,
+        Timeouts::default(),
+    )
+    .source(plugin(&script, ""));
     assert_eq!(token(&now(&source).await.unwrap()), "u");
 }
 
@@ -1021,7 +1054,8 @@ printf '{{"status":{{"token":"done"}}}}'"#,
         unattended: Duration::from_secs(2),
         sign_in: Duration::from_secs(2),
     };
-    let source = Registry::new(env(&[]), focused(true), timeouts).source(plugin(&script, ""));
+    let source =
+        Registry::new(env(&[]), allow_all(), focused(true), timeouts).source(plugin(&script, ""));
     assert_eq!(token(&source.credential().await.unwrap()), "done");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(survived.exists(), "the helper's late write met a reader");
@@ -1208,4 +1242,256 @@ async fn a_run_that_panicked_under_the_source_s_lock_fails_and_the_next_request_
     assert_eq!(token(&source.credential().await.unwrap()), "u");
     assert_eq!(plugins.runs(), 2);
     registry.shutdown();
+}
+
+const DENY_ALL: &str = "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: DenyAll\n";
+
+fn kuberc(home: &Path, text: &str) -> PathBuf {
+    let file = home.join(".kube").join("kuberc");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+fn read(vars: &[(&str, &str)]) -> watch::Receiver<Option<Arc<Policy>>> {
+    policy(Policy::read(&Location::of(&shell(vars))))
+}
+
+fn deny_all() -> Option<Arc<Policy>> {
+    Some(Arc::new(Policy::DenyAll {
+        file: PathBuf::from("/home/kuberc"),
+    }))
+}
+
+#[tokio::test]
+async fn a_plugin_kuberc_denies_never_runs() {
+    let plugins = Plugins::new();
+    let script = plugins.token("company-login", "t", None);
+    let file = kuberc(plugins.dir.path(), DENY_ALL);
+    let home = plugins.dir.path().to_str().unwrap();
+    let source = Registry::new(
+        env(&[]),
+        read(&[("HOME", home)]),
+        focused(true),
+        Timeouts::default(),
+    )
+    .source(plugin(&script, ""));
+    let denied = RunError::Denied(format!(
+        "{}: plugin {:?} not allowed: policy set to \"DenyAll\"",
+        file.display(),
+        script.display().to_string()
+    ));
+    assert_eq!(
+        source.credential().await.unwrap_err(),
+        CredentialError::Run(denied.clone())
+    );
+    let signed_in = source.sign_in().expect("a run of its own");
+    assert_eq!(signed_in.await.unwrap_err(), denied);
+    assert_eq!(plugins.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_kuberc_that_cannot_be_used_denies_every_plugin() {
+    let plugins = Plugins::new();
+    let script = plugins.token("aws", "t", None);
+    let file = kuberc(plugins.dir.path(), "credentialPluginPolicy: [\n");
+    let home = plugins.dir.path().to_str().unwrap();
+    let source = Registry::new(
+        env(&[]),
+        read(&[("HOME", home)]),
+        focused(true),
+        Timeouts::default(),
+    )
+    .source(plugin(&script, ""));
+    let error = source.credential().await.unwrap_err();
+    let CredentialError::Run(RunError::Denied(words)) = &error else {
+        panic!("denied: {error:?}");
+    };
+    assert!(
+        words.starts_with(&format!(
+            "Twigo runs no credential plugin while the kuberc {} cannot be used: ",
+            file.display()
+        )),
+        "{words}"
+    );
+    assert_eq!(plugins.runs(), 0);
+}
+
+#[tokio::test]
+async fn kuberc_binds_only_where_kubectl_in_the_login_shell_reads_it() {
+    let plugins = Plugins::new();
+    let script = plugins.token("aws", "t", None);
+    let denying = plugins.dir.path().join("denying");
+    let file = kuberc(&denying, DENY_ALL);
+    let empty = plugins.dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let (denying, file, empty) = (
+        denying.to_str().unwrap(),
+        file.to_str().unwrap(),
+        empty.to_str().unwrap(),
+    );
+    let ran = |vars: &[(&str, &str)]| {
+        Registry::new(env(&[]), read(vars), focused(true), Timeouts::default())
+            .source(plugin(&script, ""))
+    };
+    assert!(matches!(
+        ran(&[("HOME", denying)]).credential().await,
+        Err(CredentialError::Run(RunError::Denied(_)))
+    ));
+    for vars in [
+        &[("HOME", empty)][..],
+        &[("HOME", denying), ("KUBERC", "off")],
+        &[
+            ("HOME", denying),
+            ("KUBERC", file),
+            ("KUBECTL_KUBERC", "False"),
+        ],
+    ] {
+        let credential = ran(vars).credential().await;
+        assert_eq!(token(&credential.unwrap()), "t", "{vars:?}");
+    }
+    assert_eq!(plugins.runs(), 3);
+}
+
+#[test]
+fn the_allowlist_matches_as_client_go_matches() {
+    let plugins = Plugins::new();
+    let dir = plugins.dir.path();
+    for name in ["first", "second", "third"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+    }
+    let first = plugins.token("first/tool", "t", None);
+    let second = plugins.token("second/tool", "t", None);
+    plugins.token("third/tool", "t", None);
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let relative = format!(
+        "{}{}",
+        "../".repeat(up),
+        dir.join("third").strip_prefix("/").unwrap().display()
+    );
+    let gone = dir.join("gone").join("tool");
+    let path = format!(
+        "{}:{}",
+        dir.join("first").display(),
+        dir.join("second").display()
+    );
+    let (on_path, on_relative) = (shell(&[("PATH", &path)]), shell(&[("PATH", &relative)]));
+    let (first, second, gone) = (
+        first.to_str().unwrap(),
+        second.to_str().unwrap(),
+        gone.to_str().unwrap(),
+    );
+    let unclean = format!("{}/second/../first/tool", dir.display());
+    let check = |command: &str, commands: &[&str], shell: &ShellEnv| {
+        let policy = Policy::Allowlist {
+            file: PathBuf::from("/home/kuberc"),
+            commands: commands.iter().map(|&entry| entry.to_owned()).collect(),
+        };
+        exec(Path::new(command), "")
+            .check(&policy, shell)
+            .map(|plugin| plugin.program().to_owned())
+    };
+    let denied = |words: String| Err(RunError::Denied(format!("/home/kuberc: {words}")));
+    let not_permitted = |program: &str| {
+        denied(format!(
+            "plugin path {program:?} is not permitted by the credential plugin allowlist"
+        ))
+    };
+    let table = [
+        (first, vec![first], Ok(PathBuf::from(first))),
+        (first, vec!["tool"], Ok(PathBuf::from(first))),
+        ("tool", vec![first], Ok(PathBuf::from(first))),
+        ("tool", vec!["tool"], Ok(PathBuf::from(first))),
+        (&unclean, vec![first], Ok(PathBuf::from(first))),
+        ("tool", vec![second], not_permitted(first)),
+        (second, vec!["tool"], not_permitted(second)),
+        (first, vec!["other", "second/tool"], not_permitted(first)),
+        (
+            "nope",
+            vec![first],
+            denied(
+                "plugin path \"nope\" cannot be resolved for credential plugin allowlist check: exec: \"nope\": executable file not found in $PATH".to_owned(),
+            ),
+        ),
+        (
+            gone,
+            vec!["tool"],
+            denied(format!(
+                "plugin path {gone:?} cannot be resolved for credential plugin allowlist check: exec: {gone:?}: stat {gone}: no such file or directory"
+            )),
+        ),
+        ("nope", vec!["nope"], Err(RunError::NotFound("nope".to_owned()))),
+    ];
+    for (command, commands, checked) in table {
+        assert_eq!(
+            check(command, &commands, &on_path),
+            checked,
+            "{command} against {commands:?}"
+        );
+    }
+    assert_eq!(
+        check("tool", &["tool"], &on_relative),
+        Err(RunError::NotFound("tool".to_owned()))
+    );
+    assert_eq!(
+        check("tool", &[first], &on_relative),
+        denied(format!(
+            "plugin path {:?} cannot be resolved for credential plugin allowlist check: exec: \"tool\": cannot run executable found relative to current directory",
+            format!("{relative}/tool")
+        ))
+    );
+}
+
+#[tokio::test]
+async fn a_policy_that_starts_denying_drops_the_kept_credential() {
+    let plugins = Plugins::new();
+    let script = plugins.token("aws", "t", None);
+    let (policy, policies) = watch::channel(Some(Arc::new(Policy::AllowAll)));
+    let registry = Registry::new(env(&[]), policies, focused(true), Timeouts::default());
+    let source = registry.source(plugin(&script, ""));
+    source.credential().await.unwrap();
+    policy.send_replace(deny_all());
+    assert!(matches!(
+        source.credential().await,
+        Err(CredentialError::Run(RunError::Denied(_)))
+    ));
+    policy.send_replace(Some(Arc::new(Policy::AllowAll)));
+    source.credential().await.unwrap();
+    assert_eq!(plugins.runs(), 2);
+
+    policy.send_replace(deny_all());
+    registry.enforce();
+    assert_eq!(*source.status().borrow(), Status::Idle);
+    policy.send_replace(Some(Arc::new(Policy::AllowAll)));
+    source.credential().await.unwrap();
+    assert_eq!(plugins.runs(), 3);
+}
+
+#[tokio::test]
+async fn a_request_that_never_waits_gets_no_credential_kuberc_denies() {
+    let plugins = Plugins::new();
+    let script = plugins.token("company-login", "t", None);
+    let (policy, policies) = watch::channel(Some(Arc::new(Policy::AllowAll)));
+    let source = Registry::new(env(&[]), policies, focused(true), Timeouts::default())
+        .source(plugin(&script, ""));
+    source.credential().await.unwrap();
+    policy.send_replace(deny_all());
+    assert!(matches!(
+        now(&source).await,
+        Err(CredentialError::Run(RunError::Denied(_)))
+    ));
+}
+
+#[tokio::test]
+async fn a_denied_sign_in_holds_nothing_once_kuberc_allows_it() {
+    let plugins = Plugins::new();
+    let script = plugins.token("company-login", "t", None);
+    let (policy, policies) = watch::channel(deny_all());
+    let source = Registry::new(env(&[]), policies, focused(true), Timeouts::default())
+        .source(plugin(&script, ""));
+    let signed_in = source.sign_in().expect("a run of its own");
+    assert!(matches!(signed_in.await, Err(RunError::Denied(_))));
+    policy.send_replace(Some(Arc::new(Policy::AllowAll)));
+    assert_eq!(token(&source.credential().await.unwrap()), "t");
+    assert_eq!(plugins.runs(), 1);
 }

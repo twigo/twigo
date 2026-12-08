@@ -18,6 +18,17 @@ use nix::unistd::{AccessFlags, faccessat};
 pub(super) struct NotFound {
     name: String,
     reason: String,
+    /// The program in a relative directory, which Go returns with the error.
+    relative: Option<PathBuf>,
+}
+
+impl NotFound {
+    /// The path Go's `exec.Command` leaves as `cmd.Path` for `name`.
+    pub(super) fn path(&self) -> &OsStr {
+        self.relative
+            .as_deref()
+            .map_or(OsStr::new(&self.name), Path::as_os_str)
+    }
 }
 
 impl fmt::Display for NotFound {
@@ -34,6 +45,7 @@ pub(super) fn look_path(file: &str, path: Option<&OsStr>) -> Result<PathBuf, Not
     let refused = |reason: String| NotFound {
         name: file.to_owned(),
         reason,
+        relative: None,
     };
     let not_found = || refused("executable file not found in $PATH".to_owned());
     if matches!(file, "" | "." | "..") {
@@ -55,9 +67,12 @@ pub(super) fn look_path(file: &str, path: Option<&OsStr>) -> Result<PathBuf, Not
         let program = PathBuf::from(OsString::from_vec(clean(&joined)));
         if executable(&program).is_ok() {
             if !program.is_absolute() {
-                return Err(refused(
-                    "cannot run executable found relative to current directory".to_owned(),
-                ));
+                return Err(NotFound {
+                    relative: Some(program),
+                    ..refused(
+                        "cannot run executable found relative to current directory".to_owned(),
+                    )
+                });
             }
             return Ok(program);
         }
@@ -94,6 +109,25 @@ fn words(errno: Errno) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_lowercase().chain(chars).collect()
     })
+}
+
+/// Go's `filepath.Base` on Unix: the last element, `.` for an empty path and
+/// `/` for one of slashes alone.
+pub(super) fn base(path: &OsStr) -> &OsStr {
+    let path = path.as_bytes();
+    if path.is_empty() {
+        return OsStr::new(".");
+    }
+    let end = path.len() - path.iter().rev().take_while(|&&byte| byte == b'/').count();
+    let path = &path[..end];
+    if path.is_empty() {
+        return OsStr::new("/");
+    }
+    let start = path
+        .iter()
+        .rposition(|&byte| byte == b'/')
+        .map_or(0, |at| at + 1);
+    OsStr::from_bytes(&path[start..])
 }
 
 /// Go's `filepath.Clean` on Unix: the shortest path that names the same

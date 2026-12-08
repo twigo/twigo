@@ -3,6 +3,7 @@
 //! terminal's stdin and stderr, three times for each client it builds
 //! (`kube-client/src/client/auth/mod.rs`, `client/builder.rs`).
 
+mod allow;
 mod exec;
 mod lookup;
 mod oidc;

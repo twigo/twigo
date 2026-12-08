@@ -165,6 +165,9 @@ pub(crate) enum ClientsError {
     /// Its plugin's command is not on the login shell's `PATH`.
     #[error("the context {0:?}: {1}")]
     Missing(String, #[source] RunError),
+    /// kuberc's policy does not let its plugin run.
+    #[error("the context {0:?}: {1}")]
+    Denied(String, #[source] RunError),
     #[error("Twigo runs {1} for the context {0:?} only once you trust it")]
     Untrusted(String, String),
     #[error("the context {0:?} has no credential plugin")]
@@ -239,6 +242,7 @@ impl Core {
         let shell_env = watch::Sender::new(None);
         let focused = watch::Sender::new(false);
         let (reporter, reports) = twigo_panic::reports();
+        let kuberc = kuberc::Kuberc::new(reporter.clone());
         let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
         let user_files = UserFiles::open(config.to_owned());
@@ -291,10 +295,11 @@ impl Core {
                 trust: Trust::open(data.join("trust.json")),
                 credentials: Registry::new(
                     shell_env.subscribe(),
+                    kuberc.subscribe(),
                     focused.subscribe(),
                     Timeouts::default(),
                 ),
-                kuberc: kuberc::Kuberc::new(reporter.clone()),
+                kuberc,
                 focused,
                 environment,
                 keyboard,
@@ -411,8 +416,9 @@ impl Core {
         Ok(self.plugin(context).await?.map(Provider::Exec))
     }
 
-    /// The context's exec plugin, once its command is found on the login
-    /// shell's `PATH` and the person trusts it.
+    /// The context's exec plugin, once kuberc's policy lets it run, its
+    /// command is found on the login shell's `PATH` and the person trusts
+    /// it.
     async fn plugin(
         &self,
         context: &kubeconfig::Context,
@@ -424,9 +430,13 @@ impl Core {
         let Some(exec) = exec else {
             return Ok(None);
         };
-        let plugin = exec
-            .resolve(&*self.shell().await)
-            .map_err(|error| ClientsError::Missing(context.name.clone(), error))?;
+        let shell = self.shell().await;
+        let plugin =
+            exec.check(&*self.kuberc.policy().await, &shell)
+                .map_err(|error| match error {
+                    RunError::Denied(_) => ClientsError::Denied(context.name.clone(), error),
+                    _ => ClientsError::Missing(context.name.clone(), error),
+                })?;
         if !self.trust.current().trusts(&plugin.trust_digest()) {
             return Err(ClientsError::Untrusted(
                 context.name.clone(),

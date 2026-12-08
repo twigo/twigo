@@ -45,6 +45,10 @@ pub enum RunError {
     NeedsTerminal,
     #[error("Twigo stopped the run of {0} on an internal error")]
     Panicked(String),
+    /// kuberc's policy does not let it run, in client-go's words with the
+    /// kuberc's path.
+    #[error("{0}")]
+    Denied(String),
 }
 
 /// Runs `plugin` once with `env`, the login shell's environment, tells

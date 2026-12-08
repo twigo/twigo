@@ -39,6 +39,9 @@ pub enum ContextAuth {
     None,
     /// The kubeconfig's entry for the context cannot be used.
     Invalid { error: IpcError },
+    /// kuberc's policy does not let the plugin run, which nothing in Twigo
+    /// changes.
+    Denied { command: String, error: IpcError },
     /// The plugin's command is not on the login shell's `PATH`, so there is
     /// nothing to trust or run.
     Missing {
@@ -95,6 +98,9 @@ pub struct ExecReview {
     /// when it is about to run.
     pub reviewed: bool,
     pub plugins: Vec<ReviewedPlugin>,
+    /// The plugins kuberc's policy does not let run, which the person
+    /// cannot trust.
+    pub denied: Vec<DeniedPlugin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -102,4 +108,14 @@ pub struct ReviewedPlugin {
     pub plugin: ExecPlugin,
     /// The contexts that use it.
     pub contexts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeniedPlugin {
+    pub command: String,
+    pub args: Vec<String>,
+    /// The contexts that use it.
+    pub contexts: Vec<String>,
+    /// Why, in client-go's words with the kuberc's path.
+    pub error: IpcError,
 }

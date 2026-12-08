@@ -38,6 +38,26 @@ impl Kuberc {
         }
     }
 
+    pub(crate) fn subscribe(&self) -> watch::Receiver<Option<Arc<Policy>>> {
+        self.policy.subscribe()
+    }
+
+    /// The policy as last read, none before the first read.
+    pub(crate) fn current(&self) -> Option<Arc<Policy>> {
+        self.policy.borrow().clone()
+    }
+
+    /// The policy, once the file has been read.
+    pub(crate) async fn policy(&self) -> Arc<Policy> {
+        self.policy
+            .subscribe()
+            .wait_for(Option::is_some)
+            .await
+            .expect("the core outlives its subscribers")
+            .clone()
+            .expect("waited for")
+    }
+
     /// Follows the kuberc at `location`, unless it does already.
     fn follow(&self, location: Location) {
         let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
@@ -124,15 +144,24 @@ fn tell(told: &Mutex<Option<IpcError>>, policy: &Policy) {
 }
 
 impl Core {
-    /// Follows the kuberc where the login shell's environment says it is.
+    /// Follows the kuberc where the login shell's environment says it is,
+    /// and drops the credentials of the plugins it denies as soon as it
+    /// does, or as the shell's `PATH` makes it.
     pub(crate) async fn follow_kuberc(&self) {
         let mut shell = self.shell_env.subscribe();
+        let mut policy = self.kuberc.subscribe();
         loop {
             let env = shell.borrow_and_update().clone();
             if let Some(env) = env {
                 self.kuberc.follow(Location::of(&env));
             }
-            if shell.changed().await.is_err() {
+            policy.borrow_and_update();
+            self.credentials.enforce();
+            let ended = tokio::select! {
+                changed = shell.changed() => changed.is_err(),
+                changed = policy.changed() => changed.is_err(),
+            };
+            if ended {
                 return;
             }
         }

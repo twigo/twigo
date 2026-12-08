@@ -744,6 +744,7 @@ users:
         let plugin = exec.resolve(&env).unwrap();
         let registry = Registry::new(
             watch::channel(Some(Arc::new(env))).1,
+            watch::channel(Some(Arc::new(crate::kuberc::Policy::AllowAll))).1,
             watch::channel(true).1,
             Timeouts::default(),
         );

@@ -301,6 +301,7 @@ fn budgeted_clients(server: &Server, exec: Exec, gate: Gate, budgets: Budgets) -
     let plugin = exec.resolve(&env).unwrap();
     let registry = Registry::new(
         watch::channel(Some(Arc::new(env))).1,
+        watch::channel(Some(Arc::new(twigo_kube::kuberc::Policy::AllowAll))).1,
         watch::channel(true).1,
         Timeouts::default(),
     );

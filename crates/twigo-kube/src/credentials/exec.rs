@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use twigo_env::ShellEnv;
 
 use super::run::RunError;
-use super::{lookup, sign_in};
+use super::{allow, lookup, sign_in};
+use crate::kuberc::Policy;
 
 /// The cluster extension client-go hands the plugin as `spec.cluster.config`.
 const CLUSTER_EXTENSION: &str = "client.authentication.k8s.io/exec";
@@ -202,19 +203,46 @@ impl Exec {
     /// on the login shell's `PATH`, never on a `PATH` the entry's `env` sets
     /// (ARCHITECTURE 6.2).
     pub fn resolve(&self, shell: &ShellEnv) -> Result<Plugin, RunError> {
+        let (command, found) = self.find(shell);
+        self.plugin(command, found)
+    }
+
+    /// [`Exec::resolve`] once kuberc's `policy` lets it run, checked as
+    /// client-go checks it before a run: a denial comes before a command
+    /// that is not found.
+    pub fn check(&self, policy: &Policy, shell: &ShellEnv) -> Result<Plugin, RunError> {
+        let (command, found) = self.find(shell);
+        allow::check(policy, &command, found.as_deref(), shell.get("PATH"))
+            .map_err(RunError::Denied)?;
+        self.plugin(command, found)
+    }
+
+    /// The cleaned command, and the program Go's `exec.Command` finds for
+    /// it: the command itself where it has a slash.
+    fn find(&self, shell: &ShellEnv) -> (String, Result<PathBuf, lookup::NotFound>) {
         let command = String::from_utf8(lookup::clean(self.command.as_bytes()))
             .expect("cleaning a UTF-8 path keeps it UTF-8");
-        let program = if command.contains('/') {
-            PathBuf::from(&command)
+        let found = if command.contains('/') {
+            Ok(PathBuf::from(&command))
         } else {
             lookup::look_path(&command, shell.get("PATH"))
-                .map_err(|_| RunError::NotFound(command.clone()))?
         };
-        Ok(Plugin {
-            exec: self.clone(),
-            command,
-            program,
-        })
+        (command, found)
+    }
+
+    fn plugin(
+        &self,
+        command: String,
+        found: Result<PathBuf, lookup::NotFound>,
+    ) -> Result<Plugin, RunError> {
+        match found {
+            Ok(program) => Ok(Plugin {
+                exec: self.clone(),
+                command,
+                program,
+            }),
+            Err(_) => Err(RunError::NotFound(command)),
+        }
     }
 
     /// `KUBERNETES_EXEC_INFO`: Twigo never passes a terminal, so the plugin
@@ -257,6 +285,14 @@ impl Plugin {
 
     pub fn program(&self) -> &Path {
         &self.program
+    }
+
+    /// Whether kuberc's `policy` lets the program run, checked right before
+    /// each run, with the allowlist's bare entries resolved on the login
+    /// shell's `PATH`.
+    pub fn allowed(&self, policy: &Policy, shell: &ShellEnv) -> Result<(), RunError> {
+        allow::check(policy, &self.command, Ok(&self.program), shell.get("PATH"))
+            .map_err(RunError::Denied)
     }
 
     /// Identifies what the person trusts: the command as written, the

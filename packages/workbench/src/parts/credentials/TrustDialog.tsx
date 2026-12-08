@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
-import type { ExecPlugin, ReviewedPlugin } from "@twigo/protocol";
+import type { DeniedPlugin, ExecPlugin, ReviewedPlugin } from "@twigo/protocol";
 import {
   Button,
   Dialog,
@@ -72,14 +72,18 @@ export function TrustDialog() {
   );
 }
 
-/** The first start's list of every plugin the kubeconfigs name. */
+/**
+ * The first start's list of every plugin the kubeconfigs name, with those
+ * kuberc denies apart, which nobody can trust.
+ */
 export function ReviewDialog() {
   const { credentials } = useWorkbench();
   useChanges(credentials.changes);
-  const { review } = credentials;
+  const { review, denied } = credentials;
   const [kept, setKept] = useState<ReadonlySet<string> | undefined>();
-  const returnFocus = useReturnFocus(review.length > 0);
-  if (review.length === 0) return null;
+  const open = review.length > 0 || denied.length > 0;
+  const returnFocus = useReturnFocus(open);
+  if (!open) return null;
   const chosen = kept ?? new Set(review.map((p) => p.plugin.digest));
   const toggle = (digest: string) => {
     const next = new Set(chosen);
@@ -112,6 +116,9 @@ export function ReviewDialog() {
           </div>
         </div>
         <ul className="mt-3 max-h-80 space-y-2 overflow-auto">
+          {denied.map((plugin) => (
+            <Denied key={deniedKey(plugin)} plugin={plugin} />
+          ))}
           {review.map(({ plugin, contexts }: ReviewedPlugin) => (
             <li key={plugin.digest}>
               <label className="flex cursor-pointer items-start gap-2">
@@ -141,20 +148,44 @@ export function ReviewDialog() {
               void credentials.answerReview([]);
             }}
           >
-            Ask me later
+            {review.length > 0 ? "Ask me later" : "Close"}
           </Button>
-          <Button
-            size="sm"
-            disabled={chosen.size === 0}
-            onClick={() => {
-              void credentials.answerReview([...chosen]);
-            }}
-          >
-            Trust {chosen.size === review.length ? "all" : "selected"}
-          </Button>
+          {review.length > 0 && (
+            <Button
+              size="sm"
+              disabled={chosen.size === 0}
+              onClick={() => {
+                void credentials.answerReview([...chosen]);
+              }}
+            >
+              Trust {chosen.size === review.length ? "all" : "selected"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function deniedKey({ command, args, error }: DeniedPlugin): string {
+  return JSON.stringify([command, args, error.message]);
+}
+
+/** A plugin kuberc denies: its command line and kuberc's reason, with nothing to choose. */
+function Denied({ plugin }: { plugin: DeniedPlugin }) {
+  return (
+    <li>
+      <div className="mt-3 rounded-lg border border-border bg-muted p-2 font-mono text-2xs leading-[18px]">
+        <p className="break-all">
+          <span className="font-semibold">{plugin.command}</span>{" "}
+          {plugin.args.join(" ")}
+        </p>
+      </div>
+      <p className="mt-1 text-2xs text-support">{plugin.contexts.join(", ")}</p>
+      <p className="mt-1 text-2xs text-warn-foreground">
+        Your kuberc does not let it run: {plugin.error.message}
+      </p>
+    </li>
   );
 }
 

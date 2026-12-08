@@ -8,8 +8,8 @@ import { useSignIn } from "./useSignIn";
 
 /**
  * The active context's credentials in the status bar, when they need the
- * person: a plugin to install or to trust, a run under way, or one that
- * failed. The sign-in panel opens above it.
+ * person: a plugin to install or to trust, one kuberc denies, a run under
+ * way, or one that failed. The sign-in panel opens above it.
  */
 export function useCredentialEntries(): readonly StatusEntry[] {
   const { credentials } = useWorkbench();
@@ -36,6 +36,16 @@ export function useCredentialEntries(): readonly StatusEntry[] {
         tooltip: [errorText(auth.error), auth.installHint]
           .filter(Boolean)
           .join("\n\n"),
+      },
+    ];
+  }
+  if (auth.state === "denied") {
+    return [
+      {
+        id: "credentials",
+        text: `${base(auth.command)} denied by kuberc`,
+        icon: ShieldAlert,
+        tooltip: errorText(auth.error),
       },
     ];
   }

@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ContextAuth, PluginStatus } from "@twigo/protocol";
-import type { FakeBackend } from "@twigo/protocol/testing";
+import { wire, type FakeBackend } from "@twigo/protocol/testing";
 import {
   AWS,
   AZURE,
@@ -114,6 +114,29 @@ test("the first start's review asks instead of the prompt", async () => {
   expect(fake.requests("exec_trust")).toEqual([[]]);
   expect(credentials.review).toEqual([]);
   expect(credentials.prompt).toBeUndefined();
+});
+
+test("a review of the plugins kuberc denies asks instead of the prompt too", async () => {
+  const fake = threeSpaces();
+  credentialed(fake, { ...trusted(), "prod-eu": untrusted(AZURE) });
+  review(
+    fake,
+    [],
+    [
+      {
+        command: "aws",
+        args: [],
+        contexts: ["dev"],
+        error: wire("credentials.plugin-denied", "denied"),
+      },
+    ],
+  );
+  fake.reply("exec_trust", null);
+  const { credentials } = await started(fake);
+  expect(credentials.denied.map((p) => p.contexts)).toEqual([["dev"]]);
+  expect(credentials.prompt).toBeUndefined();
+  await credentials.answerReview([]);
+  expect(credentials.denied).toEqual([]);
 });
 
 test("a sign-in that prints a code shows the panel at once, a silent one after a moment", async () => {

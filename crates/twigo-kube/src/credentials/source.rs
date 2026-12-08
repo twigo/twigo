@@ -26,6 +26,7 @@ use super::exec::{Mode, Plugin};
 use super::oidc::{Oidc, OidcEntry, Unsaved};
 use super::output::Credential;
 use super::run::{self, RunError};
+use crate::kuberc::Policy;
 
 /// A credential counts as expired this long before it does, so that a
 /// request never carries one that expires on its way (ARCHITECTURE 6.2).
@@ -73,6 +74,8 @@ struct Shared {
     /// The login shell's environment, None until it is known; a run waits
     /// for it.
     env: watch::Receiver<Option<Arc<ShellEnv>>>,
+    /// kuberc's policy, None until it has been read; a run waits for it.
+    policy: watch::Receiver<Option<Arc<Policy>>>,
     /// Whether a Twigo window has the focus.
     focused: watch::Receiver<bool>,
     timeouts: Timeouts,
@@ -81,6 +84,7 @@ struct Shared {
 impl Registry {
     pub fn new(
         env: watch::Receiver<Option<Arc<ShellEnv>>>,
+        policy: watch::Receiver<Option<Arc<Policy>>>,
         focused: watch::Receiver<bool>,
         timeouts: Timeouts,
     ) -> Self {
@@ -90,9 +94,25 @@ impl Registry {
             unsaved: Unsaved::default(),
             shared: Shared {
                 env,
+                policy,
                 focused,
                 timeouts,
             },
+        }
+    }
+
+    /// Drops the credential of each plugin that kuberc's policy denies now,
+    /// as soon as it does (ARCHITECTURE 6.2).
+    pub fn enforce(&self) {
+        let sources: Vec<_> = self
+            .sources
+            .lock()
+            .expect("registry lock")
+            .values()
+            .filter_map(Weak::upgrade)
+            .collect();
+        for source in sources {
+            source.denied(&mut source.state());
         }
     }
 
@@ -246,6 +266,9 @@ impl Source {
         loop {
             let done = {
                 let mut state = self.state();
+                if let Some(denied) = self.denied(&mut state) {
+                    return Err(denied.into());
+                }
                 let kept = state
                     .kept_until
                     .is_none_or(|until| Timestamp::now() < until);
@@ -290,7 +313,10 @@ impl Source {
         if !self.signs_in() {
             return self.credential().await;
         }
-        let state = self.state();
+        let mut state = self.state();
+        if let Some(denied) = self.denied(&mut state) {
+            return Err(denied.into());
+        }
         let kept = state
             .kept_until
             .is_none_or(|until| Timestamp::now() < until);
@@ -335,6 +361,19 @@ impl Source {
             Some(env) => exec.signs_in_with(env),
             None => exec.sign_in(),
         }
+    }
+
+    /// Why kuberc's policy, as last read, denies the plugin, dropping the
+    /// credential it keeps; none while it allows or is not known yet.
+    fn denied(&self, state: &mut State) -> Option<RunError> {
+        let policy = self.shared.policy.borrow().clone()?;
+        let env = self.shared.env.borrow().clone()?;
+        let denied = self.plugin.allowed(&policy, &env).err()?;
+        state.kept_until = None;
+        if state.credential.take().is_some() && state.run.is_none() {
+            self.status.send_replace(Status::Idle);
+        }
+        Some(denied)
     }
 
     fn kill(&self) {
@@ -428,7 +467,7 @@ impl Source {
                     });
                 }
                 Err(error) => {
-                    if source.signs_in() {
+                    if source.signs_in() && !matches!(error, RunError::Denied(_)) {
                         state.held = Some(error.clone());
                     }
                     source.status.send_replace(Status::Failed {
@@ -457,6 +496,16 @@ impl Source {
                 .as_ref()
                 .expect("waited for"),
         );
+        let policy = self
+            .shared
+            .policy
+            .clone()
+            .wait_for(Option::is_some)
+            .await
+            .expect("the policy outlives its sources")
+            .clone()
+            .expect("waited for");
+        self.plugin.allowed(&policy, &env)?;
         let cancel = async {
             // Dropped unsent only when the run is over.
             if cancelled.await.is_err() {

@@ -181,6 +181,8 @@ error_codes! {
     /// The context's plugin keeps no credential and may ask the person to
     /// sign in, which an agent's request never waits for.
     CredentialsSignInNeeded = "credentials.sign-in-needed", Unauthorized;
+    /// kuberc's policy does not let the plugin run (ARCHITECTURE 6.2).
+    CredentialsPluginDenied = "credentials.plugin-denied", Unauthorized;
 
     // kubectl's kuberc, whose policy says which plugins may run.
     /// The kuberc that kubectl in the login shell reads cannot be used, so

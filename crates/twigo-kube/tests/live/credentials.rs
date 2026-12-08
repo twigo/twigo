@@ -149,6 +149,7 @@ impl Live {
         let plugin = exec.resolve(&shell).unwrap();
         let registry = Registry::new(
             watch::channel(Some(Arc::new(shell))).1,
+            watch::channel(Some(Arc::new(twigo_kube::kuberc::Policy::AllowAll))).1,
             watch::channel(true).1,
             timeouts,
         );
