@@ -42,37 +42,3 @@ fn the_settings_schema_names_every_key_with_its_default_and_its_description() {
         );
     }
 }
-
-#[test]
-fn the_settings_schema_takes_a_context_section_of_the_keys_a_context_may_set_and_no_other() {
-    let validator = jsonschema::draft202012::new(&schema()).unwrap();
-
-    for taken in [
-        json!({}),
-        json!({
-            "terminal.usePolicyProxy": true,
-            "forwards.onStart": "stopped",
-            "workbench.colorTheme": "dark",
-            "list.flash": false,
-        }),
-        json!({
-            "forwards.onStart": "none",
-            "[context:prod-*]": {"terminal.usePolicyProxy": true, "forwards.onStart": "restore"},
-            "[context:arn:aws:eks:*:cluster/prod]": {},
-        }),
-    ] {
-        assert!(validator.is_valid(&taken), "{taken}");
-    }
-    for refused in [
-        json!({"[context:prod-*]": {"list.flash": false}}),
-        json!({"[context:prod-*]": {"terminal.usePolicyProxy": "yes"}}),
-        json!({"[context:prod-*]": true}),
-        json!({"[context:]": {}}),
-        json!({"list.flashes": false}),
-        json!({"list.flash": "no"}),
-        json!({"forwards.onStart": "paused"}),
-        json!([]),
-    ] {
-        assert!(!validator.is_valid(&refused), "{refused}");
-    }
-}

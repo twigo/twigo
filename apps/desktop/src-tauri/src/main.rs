@@ -186,6 +186,7 @@ fn main() {
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
                 let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
+                    &app.path().app_config_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
                     LayoutWatch::start(main),

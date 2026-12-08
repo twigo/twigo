@@ -189,7 +189,8 @@ impl Handler for UserFileWatch {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
             core.follow_user_file(&window, file, move |text| sink.send(text))
-                .await
+                .await;
+            Ok(())
         })
     }
 }
@@ -204,13 +205,12 @@ impl Handler for UserFileReveal {
         file: Self::Request,
         _: Sink<Self::Message>,
     ) -> Answer<Self::Response> {
-        Answer::Now(cx.core.user_file_to_reveal(file).and_then(|path| {
-            cx.host.reveal(&path).map_err(|error| {
-                IpcError::new(
-                    ErrorCode::FileUnrevealed,
-                    format!("could not show the file: {error}"),
-                )
-            })
+        let path = cx.core.user_file_to_reveal(file);
+        Answer::Now(cx.host.reveal(&path).map_err(|error| {
+            IpcError::new(
+                ErrorCode::FileUnrevealed,
+                format!("could not show the file: {error}"),
+            )
         }))
     }
 }
@@ -227,7 +227,8 @@ impl Handler for SettingsWatch {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
             core.follow_settings(&window, move |settings| sink.send(settings))
-                .await
+                .await;
+            Ok(())
         })
     }
 }
@@ -252,7 +253,8 @@ impl Handler for KeybindingsWatch {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
             core.follow_keybindings(&window, move |file| sink.send(file))
-                .await
+                .await;
+            Ok(())
         })
     }
 }

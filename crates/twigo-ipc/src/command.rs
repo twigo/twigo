@@ -603,8 +603,8 @@ impl Command for KeyboardLayoutWatch {
 
 /// Follows one of the files a person writes beside Twigo's own: sends its
 /// text as it is on disk, then again whenever its bytes change, none while
-/// it does not exist. A later follower of the same page replaces an earlier
-/// one.
+/// it does not exist. A later follower of the same file and page replaces an
+/// earlier one.
 pub struct UserFileWatch;
 
 impl Command for UserFileWatch {

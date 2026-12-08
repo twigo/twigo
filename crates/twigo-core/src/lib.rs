@@ -87,6 +87,7 @@ use objects::{Opened, Target};
 use proxy::Proxy;
 #[cfg(feature = "test-util")]
 pub use proxy::ProxyProcess;
+use settings::UserFiles;
 use state::{Registered, State};
 use trust::Trust;
 pub use twigo_policy::{ClientId, PolicyFile};
@@ -103,6 +104,8 @@ pub struct Core {
     /// For the runs the bus spawns, which outlive a call.
     this: Weak<Core>,
     state: State,
+    /// The person's settings files.
+    user_files: Arc<UserFiles>,
     catalog: Catalog,
     connections: Connections,
     trust: Trust,
@@ -164,18 +167,21 @@ pub(crate) enum ClientsError {
 impl Core {
     /// The core whose state, trusted plugins, the person's protection, audit
     /// log, processes' kubeconfigs and terminals' directories live in
-    /// `data`, the app's data directory, its clusters' discovery in `cache`,
-    /// its cache directory, whose admin's policy is the file at
+    /// `data`, the app's data directory, the person's settings files in
+    /// `config`, its configuration directory, its clusters' discovery in
+    /// `cache`, its cache directory, whose admin's policy is the file at
     /// `policy_file`, and whose pages follow the keyboard layout through
     /// `keyboard`; with the only [`Windows`] that opens its pages.
     pub fn new(
         data: &Path,
+        config: &Path,
         cache: &Path,
         policy_file: &Path,
         keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
     ) -> (Arc<Self>, Windows) {
         Self::with_hub(
             data,
+            config,
             cache,
             policy_file,
             Environment::default(),
@@ -189,6 +195,7 @@ impl Core {
     pub(crate) fn over(data: &Path, hub: Hub) -> (Arc<Self>, Windows) {
         Self::with_hub(
             data,
+            &data.join("settings"),
             &data.join("cache"),
             &data.join("policy.json"),
             Environment::default(),
@@ -202,6 +209,7 @@ impl Core {
     pub(crate) fn with_environment(data: &Path, environment: Environment) -> (Arc<Self>, Windows) {
         Self::with_hub(
             data,
+            &data.join("settings"),
             &data.join("cache"),
             &data.join("policy.json"),
             environment,
@@ -212,6 +220,7 @@ impl Core {
 
     fn with_hub(
         data: &Path,
+        config: &Path,
         cache: &Path,
         policy_file: &Path,
         environment: Environment,
@@ -223,6 +232,7 @@ impl Core {
         let (reporter, reports) = twigo_panic::reports();
         let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
+        let user_files = UserFiles::open(config.to_owned());
         let catalog = Catalog::default();
         let (policy, steward) = Policy::new(
             PolicyFile::read(policy_file),
@@ -266,6 +276,7 @@ impl Core {
                 openapi: openapi::Cache::new(cache.join("openapi")),
                 discovery,
                 state,
+                user_files,
                 catalog,
                 connections: Connections::default(),
                 trust: Trust::open(data.join("trust.json")),
@@ -1097,6 +1108,12 @@ impl Core {
         });
         let core = Arc::clone(self);
         supervisor.thread("state writer", move || core.state.can_write());
+        self.user_files.watch(&self.reporter);
+        let core = Arc::clone(self);
+        supervisor.thread("settings watch", move || {
+            core.user_files.watch(&core.reporter);
+            true
+        });
         supervisor
     }
 

@@ -18,7 +18,8 @@ use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::hub::Hub;
 use twigo_ipc::{
     BusyWhy, ErrorCode, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts,
-    ForwardStarted, ForwardState, ForwardTarget, IpcError, ResumeForward, StartForward,
+    ForwardStarted, ForwardState, ForwardTarget, ForwardsOnStart, IpcError, ResumeForward,
+    StartForward,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::Actor;
@@ -952,14 +953,17 @@ impl Core {
         }
     }
 
-    /// Binds the port of each forward that ran when Twigo quit, and lets it
-    /// wait for its first connection or its space's connecting: nothing asks
-    /// a cluster. A forward whose port another process holds fails with
-    /// that, and one that the policy or the catalog refuses as it is put in,
-    /// once the catalog has loaded, begins failed with the refusal; the rest
-    /// are asked again once both are loaded. The commands wait for it, and
-    /// the forwards of the spaces whose clients were made meanwhile are told
-    /// so at its end.
+    /// Puts back each space's forwards as `forwards.onStart` says for its
+    /// first context: binds the port of each forward that ran when Twigo
+    /// quit and lets it wait for its first connection or its space's
+    /// connecting, as `restore` does, puts them back stopped for `stopped`,
+    /// or forgets them for `none`, whose ids are still never taken again:
+    /// nothing asks a cluster. A forward whose port another process holds
+    /// fails with that, and one that the policy or the catalog refuses as it
+    /// is put in, once the catalog has loaded, begins failed with the
+    /// refusal; the rest are asked again once both are loaded. The commands
+    /// wait for it, and the forwards of the spaces whose clients were made
+    /// meanwhile are told so at its end.
     pub(crate) async fn restore_forwards(&self) {
         for space in self.state.spaces() {
             let saved = self.state.section::<SavedForwards>(&space.id);
@@ -973,8 +977,24 @@ impl Core {
                     table.remembered.insert(key, remembered);
                 }
             }
-            for saved in saved.forwards {
-                self.restore_forward(context, saved).await;
+            let on_start = self
+                .user_files
+                .for_context(context)
+                .settings
+                .forwards_on_start;
+            let changes = match on_start {
+                ForwardsOnStart::Restore => false,
+                ForwardsOnStart::Stopped => saved.forwards.iter().any(|saved| saved.runs),
+                ForwardsOnStart::None => !saved.forwards.is_empty(),
+            };
+            if on_start != ForwardsOnStart::None {
+                for mut saved in saved.forwards {
+                    saved.runs &= on_start == ForwardsOnStart::Restore;
+                    self.restore_forward(context, saved).await;
+                }
+            }
+            if changes {
+                self.save_forwards(&space.id);
             }
         }
         let mut table = self.forwards.table();

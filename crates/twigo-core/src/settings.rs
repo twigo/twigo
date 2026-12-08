@@ -1,74 +1,438 @@
 //! The files a person writes beside Twigo's own (ARCHITECTURE 4.8, 5.2):
-//! `settings.json` and `keybindings.json`, which the core reads, watches
-//! and saves for the pages, and the schema the app's editor checks
+//! `settings.json` and `keybindings.json` in the app's configuration
+//! directory, which the core reads as it starts and follows after, and
+//! saves only as the app's editor asks; and the schema the editor checks
 //! `settings.json` against.
 
-use std::path::PathBuf;
+mod jsonc;
+mod keybindings;
+mod layers;
+#[cfg(test)]
+mod tests;
 
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use aws_lc_rs::digest::{SHA256, digest};
+use tokio::sync::watch;
 use twigo_ipc::{
-    ErrorCode, IpcError, KeybindingsFile, SaveUserFile, Settings, UserFile, UserFileSaved,
-    UserFileText,
+    ErrorCode, FileVersion, IpcError, KeybindingsFile, SaveUserFile, Settings, UserFile,
+    UserFileSaved, UserFileText,
 };
+use twigo_kube::files::{self, Read, Settling, Watch};
+use twigo_log::problems;
+use twigo_panic::Reporter;
 
 use crate::Core;
-use crate::windows::Window;
+use crate::windows::{Follows, Unfollow, Window};
+pub(crate) use layers::{ForContext, Layers};
+
+const FILES: [UserFile; 2] = [UserFile::Settings, UserFile::Keybindings];
+
+/// What the core holds of the two files, as last read.
+pub(crate) struct UserFiles {
+    dir: PathBuf,
+    settings_text: watch::Sender<Option<Content>>,
+    keybindings_text: watch::Sender<Option<Content>>,
+    layers: watch::Sender<Layers>,
+    keybindings: watch::Sender<KeybindingsFile>,
+    /// The problems it last reported, which only it clears.
+    reported: Mutex<Problems>,
+    /// The files the watch could not see, as last logged.
+    unseen: Mutex<Vec<(PathBuf, String)>>,
+    watch: Mutex<Option<Watch>>,
+    /// One save at a time, so that the version a save checks is the one it
+    /// replaces.
+    saving: Mutex<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Content {
+    text: String,
+    version: FileVersion,
+}
+
+impl Content {
+    fn of(bytes: Vec<u8>) -> Self {
+        Self {
+            version: version(&bytes),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Problems {
+    unreadable: Option<IpcError>,
+    invalid: Option<IpcError>,
+}
+
+impl UserFiles {
+    /// Reads the files in `dir`, which need not exist.
+    pub(crate) fn open(dir: PathBuf) -> Arc<Self> {
+        let files = Arc::new(Self {
+            dir,
+            settings_text: watch::Sender::new(None),
+            keybindings_text: watch::Sender::new(None),
+            layers: watch::Sender::new(Layers::default()),
+            keybindings: watch::Sender::new(KeybindingsFile {
+                version: None,
+                rules: Vec::new(),
+                problems: Vec::new(),
+            }),
+            reported: Mutex::default(),
+            unseen: Mutex::default(),
+            watch: Mutex::default(),
+            saving: Mutex::default(),
+        });
+        for file in FILES {
+            files.take(file, load(&files.path(file)));
+        }
+        files
+    }
+
+    /// Follows the files from now on, in place of a watch before, which a
+    /// panic ended; the watch's own panic goes to `reporter`.
+    pub(crate) fn watch(self: &Arc<Self>, reporter: &Reporter) {
+        let this = Arc::downgrade(self);
+        let mut settling = [Settling::default(), Settling::default()];
+        let reporter = reporter.clone();
+        let started = Watch::start(
+            "settings watch",
+            FILES.map(|file| self.path(file)).to_vec(),
+            move |reading| {
+                let Some(files) = this.upgrade() else {
+                    return Read::Taken;
+                };
+                files.unseen(reading.unseen);
+                files.read(&mut settling)
+            },
+            move || reporter.panicked("settings watch"),
+        );
+        let watch = started
+            .inspect_err(|error| {
+                tracing::error!(path = %self.dir.display(), %error, "could not watch the settings files, so Twigo sees no change to them");
+            })
+            .ok();
+        *self.watch.lock().expect("settings watch lock") = watch;
+    }
+
+    /// Reads both files after a change, and takes each read that is whole:
+    /// one that does not parse, or is empty, as a write in place caught
+    /// halfway is, waits for the next read, and is taken once it reads the
+    /// same again.
+    fn read(&self, settling: &mut [Settling; 2]) -> Read {
+        let mut torn = false;
+        for (file, settling) in FILES.into_iter().zip(settling) {
+            let read = load(&self.path(file));
+            match &read {
+                Ok(Some(bytes)) => {
+                    let text = String::from_utf8_lossy(bytes);
+                    let whole = !text.trim().is_empty() && jsonc::parse(&text).is_ok();
+                    if settling.read(&text, whole) == Read::Torn {
+                        torn = true;
+                        continue;
+                    }
+                }
+                Ok(None) | Err(_) => *settling = Settling::default(),
+            }
+            self.take(file, read);
+        }
+        if torn { Read::Torn } else { Read::Taken }
+    }
+
+    pub(crate) fn for_context(&self, context: &str) -> ForContext {
+        self.layers.borrow().for_context(context)
+    }
+
+    fn path(&self, file: UserFile) -> PathBuf {
+        self.dir.join(name(file))
+    }
+
+    fn text(&self, file: UserFile) -> &watch::Sender<Option<Content>> {
+        match file {
+            UserFile::Settings => &self.settings_text,
+            UserFile::Keybindings => &self.keybindings_text,
+        }
+    }
+
+    /// Takes what a read of `file` found: its bytes, none while it does not
+    /// exist, or why it could not be read, which leaves its text as it was.
+    fn take(&self, file: UserFile, read: io::Result<Option<Vec<u8>>>) {
+        let read = read
+            .map(|bytes| bytes.map(Content::of))
+            .map_err(|error| error.kind());
+        match file {
+            UserFile::Settings => self.take_settings(&read),
+            UserFile::Keybindings => self.take_keybindings(&read),
+        }
+        if let Ok(content) = read {
+            self.text(file)
+                .send_if_modified(|held| replace(held, content));
+        }
+    }
+
+    fn take_settings(&self, read: &Result<Option<Content>, ErrorKind>) {
+        let (layers, problems) = match read {
+            Ok(Some(Content { text, .. })) => {
+                let places = jsonc::Places::of(text);
+                match layers::read(text) {
+                    Ok((layers, faults)) => (
+                        Some(layers),
+                        Problems {
+                            unreadable: None,
+                            invalid: layers::invalid(&faults, &places),
+                        },
+                    ),
+                    Err(unreadable) => (
+                        None,
+                        Problems {
+                            unreadable: Some(unreadable.problem(&places)),
+                            invalid: None,
+                        },
+                    ),
+                }
+            }
+            Ok(None) => (Some(Layers::default()), Problems::default()),
+            Err(kind) => (
+                None,
+                Problems {
+                    unreadable: Some(layers::unreadable(&format!("cannot be read ({kind})"))),
+                    invalid: None,
+                },
+            ),
+        };
+        self.layers.send_if_modified(|held| {
+            let next = layers.unwrap_or_else(|| held.closed());
+            replace(held, next)
+        });
+        self.tell(problems);
+    }
+
+    fn take_keybindings(&self, read: &Result<Option<Content>, ErrorKind>) {
+        let (version, (rules, problems)) = match read {
+            Ok(Some(Content { text, version })) => (Some(version.clone()), keybindings::read(text)),
+            Ok(None) => (None, (Vec::new(), Vec::new())),
+            Err(kind) => (None, (Vec::new(), vec![keybindings::unread(*kind)])),
+        };
+        let next = KeybindingsFile {
+            version,
+            rules,
+            problems,
+        };
+        self.keybindings
+            .send_if_modified(|held| replace(held, next));
+    }
+
+    /// Reports what changed of the problems, and clears what no longer
+    /// holds.
+    fn tell(&self, next: Problems) {
+        let mut reported = self.reported.lock().expect("settings problems lock");
+        let path = self.path(UserFile::Settings);
+        for (code, held, told) in [
+            (
+                ErrorCode::SettingsUnreadable,
+                &reported.unreadable,
+                &next.unreadable,
+            ),
+            (ErrorCode::SettingsInvalid, &reported.invalid, &next.invalid),
+        ] {
+            if held == told {
+                continue;
+            }
+            match told {
+                Some(problem) => {
+                    tracing::warn!(path = %path.display(), "{}", problem.message);
+                    problems::report(problem.clone());
+                }
+                None => {
+                    tracing::info!(path = %path.display(), %code, "a problem of settings.json no longer holds");
+                    problems::clear(code);
+                }
+            }
+        }
+        *reported = next;
+    }
+
+    fn unseen(&self, unseen: &[(PathBuf, String)]) {
+        let mut held = self.unseen.lock().expect("unseen settings lock");
+        if *held == unseen {
+            return;
+        }
+        for (path, why) in unseen {
+            tracing::error!(path = %path.display(), why, "Twigo cannot watch the directory of a settings file, so it sees no change to it");
+        }
+        if unseen.is_empty() {
+            tracing::info!(path = %self.dir.display(), "Twigo watches the settings files again");
+        }
+        *held = unseen.to_vec();
+    }
+
+    fn save(&self, request: SaveUserFile) -> Result<UserFileSaved, IpcError> {
+        let SaveUserFile { file, text, base } = request;
+        let _saving = self.saving.lock().expect("settings save lock");
+        let unsaved = |error: io::Error| {
+            IpcError::new(
+                ErrorCode::UserFileUnsaved,
+                format!("could not save {}: {error}", name(file)),
+            )
+        };
+        fs::create_dir_all(&self.dir).map_err(unsaved)?;
+        let target = files::linked_end(&self.path(file)).map_err(unsaved)?;
+        let on_disk = load(&target).map_err(unsaved)?;
+        if on_disk.as_deref().map(version) != base {
+            return Err(IpcError::new(
+                ErrorCode::UserFileChanged,
+                format!(
+                    "{} changed on disk since the editor read it, so Twigo saved nothing over it",
+                    name(file)
+                ),
+            ));
+        }
+        files::replace(&target, text.as_bytes()).map_err(unsaved)?;
+        Ok(UserFileSaved {
+            version: version(text.as_bytes()),
+        })
+    }
+
+    /// What Reveal shows: the file, or the closest directory above it while
+    /// it does not exist.
+    fn to_reveal(&self, file: UserFile) -> PathBuf {
+        let path = self.path(file);
+        path.ancestors()
+            .find(|found| found.exists())
+            .unwrap_or(&path)
+            .to_owned()
+    }
+}
+
+fn name(file: UserFile) -> &'static str {
+    match file {
+        UserFile::Settings => "settings.json",
+        UserFile::Keybindings => "keybindings.json",
+    }
+}
+
+fn load(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn version(bytes: &[u8]) -> FileVersion {
+    FileVersion(twigo_ipc::hex::encode(digest(&SHA256, bytes).as_ref()))
+}
+
+/// Puts `next` in `held`, and says whether it changed it.
+fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
+    if *held == next {
+        return false;
+    }
+    *held = next;
+    true
+}
 
 impl Core {
-    /// A user file's text as it is on disk; then `send` gets it again
-    /// whenever its bytes change, until it says the page is gone.
+    /// A user file's text as it is on disk, which `send` gets first, then
+    /// again whenever its bytes change, until it says the page is gone.
+    /// Async, as it spawns.
     pub async fn follow_user_file(
         &self,
-        _: &Window,
-        _: UserFile,
-        _: impl FnMut(UserFileText) -> bool + Send + 'static,
-    ) -> Result<(), IpcError> {
-        not_yet()
+        window: &Window,
+        file: UserFile,
+        mut send: impl FnMut(UserFileText) -> bool + Send + 'static,
+    ) {
+        let turn = window.id().turn();
+        let mut texts = self.user_files.text(file).subscribe();
+        let follower = async move {
+            loop {
+                let content = texts.borrow_and_update().clone();
+                let (text, version) = match content {
+                    Some(Content { text, version }) => (Some(text), Some(version)),
+                    None => (None, None),
+                };
+                if !send(UserFileText {
+                    file,
+                    text,
+                    version,
+                }) || texts.changed().await.is_err()
+                {
+                    return;
+                }
+            }
+        };
+        window.follow(Follows::UserFile(file), Unfollow::spawn(turn, follower));
     }
 
     /// Writes the app's editor's text of a user file, refused when the file
-    /// on disk is no longer the one it was edited from.
-    pub async fn user_file_save(&self, _: SaveUserFile) -> Result<UserFileSaved, IpcError> {
-        not_yet()
+    /// on disk is no longer the one it was edited from. What the file then
+    /// sets comes from the watch, which reads it as any change.
+    pub async fn user_file_save(&self, request: SaveUserFile) -> Result<UserFileSaved, IpcError> {
+        let files = Arc::clone(&self.user_files);
+        twigo_panic::blocking(move || files.save(request)).await
     }
 
-    /// What Reveal shows of a user file: the file, or its directory while
-    /// the file does not exist.
-    pub fn user_file_to_reveal(&self, _: UserFile) -> Result<PathBuf, IpcError> {
-        not_yet()
+    /// What Reveal shows of a user file: the file, or the closest directory
+    /// above it while the file does not exist.
+    pub fn user_file_to_reveal(&self, file: UserFile) -> PathBuf {
+        self.user_files.to_reveal(file)
     }
 
     /// The settings as `settings.json` sets them, without its `[context:…]`
-    /// sections; then `send` gets them again at each change, until it says
-    /// the page is gone.
+    /// sections, which `send` gets first, then again at each change, until
+    /// it says the page is gone. Async, as it spawns.
     pub async fn follow_settings(
         &self,
-        _: &Window,
-        _: impl FnMut(Settings) -> bool + Send + 'static,
-    ) -> Result<(), IpcError> {
-        not_yet()
+        window: &Window,
+        mut send: impl FnMut(Settings) -> bool + Send + 'static,
+    ) {
+        let turn = window.id().turn();
+        let mut layers = self.user_files.layers.subscribe();
+        let follower = async move {
+            let mut sent = None;
+            loop {
+                let top = layers.borrow_and_update().top.clone();
+                if sent.as_ref() != Some(&top) {
+                    if !send(top.clone()) {
+                        return;
+                    }
+                    sent = Some(top);
+                }
+                if layers.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        window.follow(Follows::Settings, Unfollow::spawn(turn, follower));
     }
 
     /// The rules of `keybindings.json` Rust could read, with what it could
-    /// not; then `send` gets them again at each change, until it says the
-    /// page is gone.
+    /// not, which `send` gets first, then again at each change, until it
+    /// says the page is gone. Async, as it spawns.
     pub async fn follow_keybindings(
         &self,
-        _: &Window,
-        _: impl FnMut(KeybindingsFile) -> bool + Send + 'static,
-    ) -> Result<(), IpcError> {
-        not_yet()
+        window: &Window,
+        mut send: impl FnMut(KeybindingsFile) -> bool + Send + 'static,
+    ) {
+        let turn = window.id().turn();
+        let mut keybindings = self.user_files.keybindings.subscribe();
+        let follower = async move {
+            loop {
+                let file = keybindings.borrow_and_update().clone();
+                if !send(file) || keybindings.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        window.follow(Follows::Keybindings, Unfollow::spawn(turn, follower));
     }
 
     /// The JSON Schema of `settings.json`, as JSON text.
     pub fn settings_schema(&self) -> String {
         Settings::schema().to_string()
     }
-}
-
-// @todo: remove `not_yet` once the core reads, watches and saves the settings files.
-fn not_yet<T>() -> Result<T, IpcError> {
-    Err(IpcError::new(
-        ErrorCode::InternalRequest,
-        "Twigo cannot read its settings files yet",
-    ))
 }

@@ -33,6 +33,7 @@ pub struct TestCore {
     dir: PathBuf,
     kubeconfig: Option<String>,
     policy: Option<String>,
+    settings: Option<String>,
     marks: Vec<(String, Environment)>,
     serving: Option<crate::connections::Serving>,
     keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
@@ -44,6 +45,7 @@ impl TestCore {
             dir: dir.to_owned(),
             kubeconfig: None,
             policy: None,
+            settings: None,
             marks: Vec::new(),
             serving: None,
             keyboard: no_keyboard(),
@@ -60,6 +62,16 @@ impl TestCore {
     pub fn policy(mut self, text: &str) -> Self {
         self.policy = Some(text.to_owned());
         self
+    }
+
+    pub fn settings(mut self, text: &str) -> Self {
+        self.settings = Some(text.to_owned());
+        self
+    }
+
+    /// Where the core reads the person's settings files.
+    pub fn config_dir(&self) -> PathBuf {
+        self.dir.join("settings")
     }
 
     /// Marks `context` once the catalog lists it, as a person would.
@@ -102,8 +114,14 @@ impl TestCore {
         if let Some(text) = &self.policy {
             std::fs::write(self.dir.join("policy.json"), text).expect("the policy is written");
         }
+        if let Some(text) = &self.settings {
+            std::fs::create_dir_all(self.config_dir()).expect("the settings' directory is made");
+            std::fs::write(self.config_dir().join("settings.json"), text)
+                .expect("the settings are written");
+        }
         let (core, windows) = Core::new(
             &self.dir,
+            &self.config_dir(),
             &self.dir.join("cache"),
             &self.dir.join("policy.json"),
             self.keyboard.clone(),

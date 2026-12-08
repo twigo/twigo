@@ -40,6 +40,7 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 json-patch.workspace = true
+jsonc-parser.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
 percent-encoding.workspace = true
@@ -75,6 +76,7 @@ twigo-sessions.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "server"] }
+jsonschema.workspace = true
 twigo-core = { workspace = true, features = ["test-util"] }
 twigo-cache = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }

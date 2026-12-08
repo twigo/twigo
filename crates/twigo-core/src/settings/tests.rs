@@ -1,0 +1,619 @@
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use twigo_ipc::{ColorTheme, ContextSettings, ForwardsOnStart, Placed, TextSpan, UserRule};
+
+use super::jsonc::Places;
+use super::layers::{CLOSED, Fault, Place};
+use super::*;
+use crate::testing::TestCore;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Case {
+    name: String,
+    text: String,
+    problems: Vec<ErrorCode>,
+    schema: Option<bool>,
+    reader_alone: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Cases {
+    cases: Vec<Case>,
+}
+
+fn codes(text: &str) -> Vec<ErrorCode> {
+    match layers::read(text) {
+        Err(_) => vec![ErrorCode::SettingsUnreadable],
+        Ok((_, faults)) if faults.is_empty() => Vec::new(),
+        Ok(_) => vec![ErrorCode::SettingsInvalid],
+    }
+}
+
+#[test]
+fn the_reader_and_the_schema_agree_on_every_case() {
+    let Cases { cases } =
+        serde_json::from_str(include_str!("../../tests/cases/settings-cases.json")).unwrap();
+    let validator = jsonschema::draft202012::new(&Settings::schema()).unwrap();
+    for case in cases {
+        let name = &case.name;
+        assert_eq!(codes(&case.text), case.problems, "{name}");
+        let judged = match jsonc::parse(&case.text) {
+            Ok(Some(root)) => Some(validator.is_valid(&jsonc::value(&root))),
+            Ok(None) | Err(_) => None,
+        };
+        assert_eq!(judged, case.schema, "{name}");
+        if let Some(accepted) = judged {
+            let clean = case.problems.is_empty();
+            match case.reader_alone {
+                None => assert_eq!(accepted, clean, "{name}"),
+                Some(_) => assert!(accepted && !clean, "{name}"),
+            }
+        }
+    }
+}
+
+fn faults(text: &str) -> Vec<Place> {
+    let (_, faults) = layers::read(text).unwrap();
+    faults
+        .into_iter()
+        .map(|Fault { place, .. }| place)
+        .collect()
+}
+
+#[test]
+fn each_key_is_read_on_its_own_and_sections_set_theirs_over_the_top_in_the_file_s_order() {
+    let text = r#"{
+        "list.flash": "no",
+        "workbench.colorTheme": "dark",
+        "forwards.onStart": "stopped",
+        "[context:prod-*]": {"forwards.onStart": "none", "terminal.usePolicyProxy": true},
+        "[context:prod-eu]": {"forwards.onStart": "restore"},
+        "[context:*-eu]": {"forwards.onStart": 1},
+        "mystery": true
+    }"#;
+    let (layers, _) = layers::read(text).unwrap();
+    assert_eq!(
+        layers.top,
+        Settings {
+            context: ContextSettings {
+                terminal_use_policy_proxy: false,
+                forwards_on_start: ForwardsOnStart::Stopped,
+            },
+            workbench_color_theme: ColorTheme::Dark,
+            list_flash: true,
+        }
+    );
+    assert_eq!(
+        faults(text),
+        [Place::Unfit, Place::Unfit, Place::UnknownKey]
+    );
+    let of = |context| layers.for_context(context);
+    assert_eq!(
+        of("prod-us").settings,
+        ContextSettings {
+            terminal_use_policy_proxy: true,
+            forwards_on_start: ForwardsOnStart::None,
+        }
+    );
+    assert_eq!(
+        of("prod-eu").settings.forwards_on_start,
+        ForwardsOnStart::Restore,
+        "the later section wins"
+    );
+    assert_eq!(of("dev").settings, layers.top.context);
+    assert!(
+        ["prod-us", "prod-eu", "dev"]
+            .iter()
+            .all(|context| !of(context).unreadable)
+    );
+
+    assert_eq!(
+        faults(
+            r#"{"[context:Prod-*]": {"list.flash": false, "forwards.onStart": "none"}, "[context:p[]": {}, "[context:x]": 1}"#
+        ),
+        [Place::SectionKey, Place::Glob, Place::NotASection]
+    );
+    let (cased, _) = layers::read(r#"{"[context:Prod-*]": {"forwards.onStart": "none"}}"#).unwrap();
+    assert_eq!(
+        cased.for_context("prod-a").settings.forwards_on_start,
+        ForwardsOnStart::Restore,
+        "a glob matches by case"
+    );
+}
+
+#[test]
+fn the_proxy_setting_reads_true_wherever_its_value_cannot_be_read() {
+    let unreadable = |text: &str, context: &str| {
+        let (layers, _) = layers::read(text).unwrap();
+        layers.for_context(context).unreadable
+    };
+    assert!(unreadable(r#"{"terminal.usePolicyProxy": "yes"}"#, "dev"));
+    assert!(!unreadable(r#"{"forwards.onStart": "paused"}"#, "dev"));
+    let section = r#"{"[context:prod-*]": {"terminal.usePolicyProxy": 1}}"#;
+    assert!(unreadable(section, "prod-eu"));
+    assert!(!unreadable(section, "dev"), "only where the glob matches");
+    assert!(unreadable(
+        r#"{"[context:prod-[a]": {"terminal.usePolicyProxy": true}}"#,
+        "dev"
+    ));
+    assert!(
+        !unreadable(
+            r#"{"[context:prod-[a]": {"terminal.usePolicyProxy": false}}"#,
+            "dev"
+        ),
+        "a section that could only turn it off"
+    );
+
+    let (layers, _) = layers::read(r#"{"forwards.onStart": "none"}"#).unwrap();
+    let kept = layers.closed().for_context("dev");
+    assert!(kept.unreadable);
+    assert_eq!(kept.settings.forwards_on_start, ForwardsOnStart::None);
+}
+
+#[test]
+fn the_closed_key_is_the_terminal_s_proxy_setting() {
+    let on = serde_json::to_value(ContextSettings {
+        terminal_use_policy_proxy: true,
+        ..ContextSettings::default()
+    })
+    .unwrap();
+    let off = serde_json::to_value(ContextSettings::default()).unwrap();
+    let changed: Vec<_> = on
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, value)| off[key.as_str()] != **value)
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(changed, [CLOSED]);
+}
+
+#[test]
+fn places_count_utf16_units_and_end_a_line_at_each_kind_of_ending() {
+    let text = "a\r\nб🙂\rc\nd";
+    let places = Places::of(text);
+    let byte = |found: &str| text.find(found).unwrap();
+    assert_eq!(places.at(byte("б")), (2, 1));
+    assert_eq!(places.at(byte("\r")), (1, 2));
+    assert_eq!(places.at(byte("c")), (3, 1));
+    assert_eq!(places.at(byte("d")), (4, 1));
+    assert_eq!(places.at(byte("\rc")), (2, 4), "б is one unit and 🙂 two");
+    assert_eq!(
+        places.span(jsonc_parser::common::Range {
+            start: byte("б"),
+            end: byte("c"),
+        }),
+        TextSpan { start: 3, end: 7 }
+    );
+}
+
+fn span(text: &str, found: &str) -> TextSpan {
+    let start = text.find(found).unwrap();
+    let units = |bytes: &str| u32::try_from(bytes.encode_utf16().count()).unwrap();
+    TextSpan {
+        start: units(&text[..start]),
+        end: units(&text[..start + found.len()]),
+    }
+}
+
+#[test]
+fn the_rules_come_in_the_file_s_order_with_their_places_in_utf16_units() {
+    let text = "// клавіші 🙂\n[\n  {\"key\": \"cmd+k\", \"command\": \"workbench.open\", \"when\": \"listFocus\", \"args\": {\"a\": [1]}},\n  {\"command\": \"-workbench.close\"},\n]";
+    let (rules, problems) = keybindings::read(text);
+    assert_eq!(problems, []);
+    assert_eq!(
+        rules,
+        [
+            UserRule {
+                span: span(
+                    text,
+                    "{\"key\": \"cmd+k\", \"command\": \"workbench.open\", \"when\": \"listFocus\", \"args\": {\"a\": [1]}}"
+                ),
+                key: Some(Placed {
+                    value: "cmd+k".to_owned(),
+                    span: span(text, "\"cmd+k\""),
+                }),
+                command: Placed {
+                    value: "workbench.open".to_owned(),
+                    span: span(text, "\"workbench.open\""),
+                },
+                when: Some(Placed {
+                    value: "listFocus".to_owned(),
+                    span: span(text, "\"listFocus\""),
+                }),
+                args: Some(serde_json::json!({"a": [1]})),
+            },
+            UserRule {
+                span: span(text, "{\"command\": \"-workbench.close\"}"),
+                key: None,
+                command: Placed {
+                    value: "-workbench.close".to_owned(),
+                    span: span(text, "\"-workbench.close\""),
+                },
+                when: None,
+                args: None,
+            },
+        ]
+    );
+    assert_ne!(
+        rules[0].span.start as usize,
+        text.find("{\"key\"").unwrap(),
+        "units, not bytes"
+    );
+}
+
+#[test]
+fn a_rule_rust_cannot_read_is_left_out_and_said_where() {
+    let text = r#"[1, {"key": "a"}, {"key": "a", "command": 2}, {"command": "x"}, {"key": "a", "command": "x", "with": 1}, {"key": "a", "command": "x", "when": true}, {"key": "b", "command": "y"}]"#;
+    let (rules, problems) = keybindings::read(text);
+    assert_eq!(
+        rules
+            .iter()
+            .map(|rule| rule.command.value.as_str())
+            .collect::<Vec<_>>(),
+        ["y"]
+    );
+    let places: Vec<_> = problems
+        .iter()
+        .map(|problem| (problem.code, problem.span))
+        .collect();
+    let invalid = |found| (ErrorCode::KeybindingsInvalid, span(text, found));
+    assert_eq!(
+        places,
+        [
+            invalid("1"),
+            invalid(r#"{"key": "a"}"#),
+            invalid("2"),
+            invalid(r#"{"command": "x"}"#),
+            invalid(r#""with""#),
+            invalid("true"),
+        ]
+    );
+}
+
+#[test]
+fn a_keybindings_file_that_does_not_parse_or_is_no_list_has_no_rules() {
+    let (rules, problems) = keybindings::read(r#"[{"key": 'a', "command": "x"}]"#);
+    assert!(rules.is_empty());
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ErrorCode::KeybindingsUnreadable);
+    assert_eq!(problems[0].span.start, 9);
+    let (rules, problems) = keybindings::read(r#"{"key": "a", "command": "x"}"#);
+    assert!(rules.is_empty());
+    assert_eq!(problems[0].code, ErrorCode::KeybindingsUnreadable);
+    assert_eq!(
+        keybindings::read(" // none yet\n"),
+        (Vec::new(), Vec::new())
+    );
+}
+
+fn write(dir: &Path, file: &str, text: &str) {
+    fs::write(dir.join(file), text).unwrap();
+}
+
+fn listed(code: ErrorCode) -> Option<String> {
+    problems::watch()
+        .borrow()
+        .iter()
+        .find(|problem| problem.code == code)
+        .map(|problem| problem.message.clone())
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_closed_and_says_where()
+{
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", "{\n  // broken\n  oops\n}");
+    let files = UserFiles::open(dir.path().to_owned());
+    let dev = || files.for_context("dev");
+    assert_eq!(
+        dev(),
+        ForContext {
+            settings: ContextSettings::default(),
+            unreadable: true,
+        },
+        "the defaults at start"
+    );
+    let words = listed(ErrorCode::SettingsUnreadable).unwrap();
+    assert!(
+        words.contains("does not parse at line 3, column 3"),
+        "{words}"
+    );
+    assert!(
+        !words.contains("oops") && !words.contains("broken"),
+        "{words}"
+    );
+
+    let take = |text: &str| {
+        write(dir.path(), "settings.json", text);
+        files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
+    };
+    take(r#"{"forwards.onStart": "stopped"}"#);
+    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
+    assert!(!dev().unreadable);
+    take(r#"{"forwards.onStart": "none""#);
+    assert_eq!(
+        dev(),
+        ForContext {
+            settings: ContextSettings {
+                terminal_use_policy_proxy: false,
+                forwards_on_start: ForwardsOnStart::Stopped,
+            },
+            unreadable: true,
+        },
+        "the last values read, with the proxy closed"
+    );
+    assert!(listed(ErrorCode::SettingsUnreadable).is_some());
+
+    take("{\"list.flash\": \"no\",\n \"mystery\": 1, \"a\": 1, \"b\": 1, \"c\": 1}");
+    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
+    let words = listed(ErrorCode::SettingsInvalid).unwrap();
+    assert_eq!(
+        words,
+        "settings.json has a value that does not fit its key at line 1, column 16, a key Twigo does not know at line 2, column 2, a key Twigo does not know at line 2, column 16, and 2 more, which Twigo leaves out."
+    );
+    assert!(!dev().unreadable);
+    take(r#"{"list.flash": false}"#);
+    assert_eq!(listed(ErrorCode::SettingsInvalid), None);
+
+    fs::remove_file(dir.path().join("settings.json")).unwrap();
+    fs::create_dir(dir.path().join("settings.json")).unwrap();
+    files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
+    let words = listed(ErrorCode::SettingsUnreadable).unwrap();
+    assert!(
+        words.starts_with("settings.json cannot be read ("),
+        "{words}"
+    );
+    assert!(dev().unreadable);
+    fs::remove_dir(dir.path().join("settings.json")).unwrap();
+    files.take(UserFile::Settings, load(&dir.path().join("settings.json")));
+    assert_eq!(listed(ErrorCode::SettingsUnreadable), None);
+    assert_eq!(
+        *files.layers.borrow(),
+        Layers::default(),
+        "a missing file sets nothing"
+    );
+}
+
+#[test]
+fn a_write_caught_halfway_is_taken_only_once_it_is_whole_or_reads_the_same_again() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "settings.json",
+        r#"{"forwards.onStart": "stopped"}"#,
+    );
+    write(dir.path(), "keybindings.json", "[]");
+    let files = UserFiles::open(dir.path().to_owned());
+    let mut settling = [Settling::default(), Settling::default()];
+    let stopped = |files: &UserFiles| {
+        files.for_context("dev").settings.forwards_on_start == ForwardsOnStart::Stopped
+    };
+
+    write(dir.path(), "settings.json", "");
+    write(dir.path(), "keybindings.json", r#"[{"key": "a", "#);
+    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert!(stopped(&files));
+    assert_eq!(files.keybindings.borrow().problems, []);
+
+    write(
+        dir.path(),
+        "settings.json",
+        r#"{"forwards.onStart": "none"}"#,
+    );
+    write(
+        dir.path(),
+        "keybindings.json",
+        r#"[{"key": "a", "command": "x"}]"#,
+    );
+    assert_eq!(files.read(&mut settling), Read::Taken);
+    assert_eq!(
+        files.for_context("dev").settings.forwards_on_start,
+        ForwardsOnStart::None
+    );
+    assert_eq!(files.keybindings.borrow().rules.len(), 1);
+
+    write(dir.path(), "keybindings.json", r#"[{"key": "a", "#);
+    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert_eq!(files.keybindings.borrow().rules.len(), 1);
+    assert_eq!(files.read(&mut settling), Read::Taken, "it stays as it is");
+    let keybindings = files.keybindings.borrow();
+    assert!(keybindings.rules.is_empty());
+    assert_eq!(
+        keybindings.problems[0].code,
+        ErrorCode::KeybindingsUnreadable
+    );
+}
+
+async fn until(what: &str, mut reached: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !reached() {
+        assert!(Instant::now() < deadline, "not within ten seconds: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_settings_watch_sees_a_rename_a_delete_a_re_create_and_a_link_to_dotfiles() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, dotfiles) = (root.path().join("config"), root.path().join("dotfiles"));
+    let files = UserFiles::open(config.clone());
+    let (reporter, _reports) = twigo_panic::reports();
+    files.watch(&reporter);
+    let on_start = |files: &UserFiles| files.for_context("dev").settings.forwards_on_start;
+    let set = |value: &str| format!(r#"{{"forwards.onStart": "{value}"}}"#);
+
+    fs::create_dir(&config).unwrap();
+    write(&config, "settings.json", &set("stopped"));
+    until("a file in a directory made later", || {
+        on_start(&files) == ForwardsOnStart::Stopped
+    })
+    .await;
+
+    write(&config, ".settings.json.tmp", &set("none"));
+    fs::rename(
+        config.join(".settings.json.tmp"),
+        config.join("settings.json"),
+    )
+    .unwrap();
+    until("a save by rename", || {
+        on_start(&files) == ForwardsOnStart::None
+    })
+    .await;
+
+    fs::remove_file(config.join("settings.json")).unwrap();
+    until("a delete", || on_start(&files) == ForwardsOnStart::Restore).await;
+    write(&config, "settings.json", &set("none"));
+    until("a re-create", || on_start(&files) == ForwardsOnStart::None).await;
+
+    fs::create_dir(&dotfiles).unwrap();
+    write(&dotfiles, "settings.json", &set("stopped"));
+    fs::remove_file(config.join("settings.json")).unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("settings.json"), config.join("settings.json"))
+        .unwrap();
+    until("the link", || on_start(&files) == ForwardsOnStart::Stopped).await;
+    write(&dotfiles, ".settings.json.tmp", &set("none"));
+    fs::rename(
+        dotfiles.join(".settings.json.tmp"),
+        dotfiles.join("settings.json"),
+    )
+    .unwrap();
+    until("a save at the link's end", || {
+        on_start(&files) == ForwardsOnStart::None
+    })
+    .await;
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_writes_through_a_link_to_its_end_and_is_refused_once_the_file_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let files = UserFiles::open(config.clone());
+    let save = |text: &str, base: Option<FileVersion>| {
+        files.save(SaveUserFile {
+            file: UserFile::Settings,
+            text: text.to_owned(),
+            base,
+        })
+    };
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let saved = save("{}", None).unwrap();
+    assert_eq!(saved.version, version(b"{}"));
+    assert_eq!(mode(&config.join("settings.json")), 0o600);
+    let refused = save("{\"list.flash\": false}", None).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::UserFileChanged);
+    assert_eq!(
+        fs::read_to_string(config.join("settings.json")).unwrap(),
+        "{}"
+    );
+    save("{\"list.flash\": false}", Some(saved.version)).unwrap();
+
+    let dotfiles = root.path().join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    write(&dotfiles, "settings.json", "{}");
+    fs::set_permissions(
+        dotfiles.join("settings.json"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    fs::remove_file(config.join("settings.json")).unwrap();
+    std::os::unix::fs::symlink("../dotfiles/settings.json", config.join("settings.json")).unwrap();
+    save("// linked\n{}", Some(version(b"{}"))).unwrap();
+    assert!(
+        fs::symlink_metadata(config.join("settings.json"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(dotfiles.join("settings.json")).unwrap(),
+        "// linked\n{}"
+    );
+    assert_eq!(mode(&dotfiles.join("settings.json")), 0o644);
+
+    fs::remove_file(config.join("settings.json")).unwrap();
+    std::os::unix::fs::symlink("../gone/settings.json", config.join("settings.json")).unwrap();
+    let unsaved = save("{}", None).unwrap_err();
+    assert_eq!(unsaved.code, ErrorCode::UserFileUnsaved);
+}
+
+#[test]
+fn reveal_shows_the_file_or_the_closest_directory_above_it() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("io.twigo.ide");
+    let files = UserFiles::open(config.clone());
+    assert_eq!(files.to_reveal(UserFile::Keybindings), root.path());
+    fs::create_dir(&config).unwrap();
+    assert_eq!(files.to_reveal(UserFile::Keybindings), config);
+    write(&config, "keybindings.json", "[]");
+    assert_eq!(
+        files.to_reveal(UserFile::Keybindings),
+        config.join("keybindings.json")
+    );
+}
+
+async fn next<T>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), sent.recv())
+        .await
+        .expect("sent within ten seconds")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_page_follows_the_text_the_settings_and_the_rules_from_their_first_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let test = TestCore::new(dir.path()).settings(r#"{"list.flash": false}"#);
+    let config = test.config_dir();
+    let (core, windows) = test.start();
+    let window = windows.open("main");
+    let (texts, mut text) = tokio::sync::mpsc::unbounded_channel();
+    let (key_texts, mut key_text) = tokio::sync::mpsc::unbounded_channel();
+    let (all, mut settings) = tokio::sync::mpsc::unbounded_channel();
+    let (keys, mut rules) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_user_file(&window, UserFile::Settings, move |sent| {
+        texts.send(sent).is_ok()
+    })
+    .await;
+    core.follow_user_file(&window, UserFile::Keybindings, move |sent| {
+        key_texts.send(sent).is_ok()
+    })
+    .await;
+    core.follow_settings(&window, move |sent| all.send(sent).is_ok())
+        .await;
+    core.follow_keybindings(&window, move |sent| keys.send(sent).is_ok())
+        .await;
+
+    let first = next(&mut text).await;
+    assert_eq!(first.text.as_deref(), Some(r#"{"list.flash": false}"#));
+    assert_eq!(first.version, Some(version(br#"{"list.flash": false}"#)));
+    assert_eq!(next(&mut key_text).await.text, None);
+    assert!(!next(&mut settings).await.list_flash);
+    assert_eq!(next(&mut rules).await.version, None);
+
+    write(
+        &config,
+        "settings.json",
+        r#"{"list.flash": false, "[context:a]": {}}"#,
+    );
+    let changed = next(&mut text).await.text.unwrap();
+    assert!(
+        changed.contains("[context:a]"),
+        "each file has its follower"
+    );
+    write(&config, "settings.json", r#"{"list.flash": true}"#);
+    assert!(
+        next(&mut settings).await.list_flash,
+        "a section alone sends no settings"
+    );
+    write(
+        &config,
+        "keybindings.json",
+        r#"[{"key": "a", "command": "x"}]"#,
+    );
+    assert_eq!(next(&mut rules).await.rules.len(), 1);
+    assert!(next(&mut key_text).await.text.is_some());
+}

@@ -82,6 +82,37 @@ async fn a_kubeconfig_watch_that_panics_is_followed_again() {
     until("the new watch", || listed(&core) == 3).await;
 }
 
+async fn next<T>(sent: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), sent.recv())
+        .await
+        .expect("sent within ten seconds")
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_watch_that_panics_is_followed_again() {
+    inject::arm("settings watch", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let test = TestCore::new(dir.path()).settings(r#"{"list.flash": false}"#);
+    let file = test.config_dir().join("settings.json");
+    let (core, windows) = test.start();
+    let window = windows.open("main");
+    let (sent, mut settings) = mpsc::unbounded_channel();
+    core.follow_settings(&window, move |read| sent.send(read).is_ok())
+        .await;
+    assert!(!next(&mut settings).await.list_flash);
+
+    std::fs::write(&file, r#"{"list.flash": true}"#).unwrap();
+    assert!(
+        next(&mut settings).await.list_flash,
+        "the watch started again reads the file"
+    );
+    assert_eq!(inject::armed("settings watch"), 0, "it panicked");
+
+    std::fs::write(&file, r#"{"list.flash": false}"#).unwrap();
+    assert!(!next(&mut settings).await.list_flash, "the new watch");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_state_writer_whose_write_panics_goes_on_and_writes_with_the_next_change() {
     inject::arm("state writer", 1);
