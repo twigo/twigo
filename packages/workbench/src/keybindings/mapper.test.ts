@@ -127,39 +127,33 @@ test("bare presses are the keys that type or move the caret, without Ctrl, Alt o
 });
 
 test.each([
-  ["mod+b", "mac", "Cmd+B"],
-  ["mod+b", "linux", "Ctrl+B"],
-  ["mod+shift+p", "mac", "Shift+Cmd+P"],
-  ["mod+alt+b", "mac", "Alt+Cmd+B"],
-  ["mod+1", "mac", "Cmd+1"],
-  ["mod+\\", "mac", "Cmd+\\"],
-  ["mod+?", "mac", "Shift+Cmd+/"],
-  ["mod++", "mac", "Shift+Cmd+="],
-  ["mod+=", "mac", "Cmd+="],
-  ["mod+enter", "mac", "Cmd+Enter"],
-  ["ctrl+f5", "linux", "Ctrl+F5"],
-  ["f24", "mac", "F24"],
-  ["meta+up", "linux", "Super+ArrowUp"],
-  ["mod+numpad0", "mac", "Cmd+Numpad0"],
-  ["mod+numpad9", "mac", "Cmd+Numpad9"],
-  ["mod+numpad_add", "mac", "Cmd+NumpadAdd"],
-  ["mod+numpad_subtract", "mac", "Cmd+NumpadSubtract"],
-  ["mod+numpad_multiply", "mac", "Cmd+NumpadMultiply"],
-  ["mod+numpad_divide", "mac", "Cmd+NumpadDivide"],
-  ["mod+numpad_decimal", "mac", "Cmd+NumpadDecimal"],
-  ["ctrl+[Backquote]", "mac", "Ctrl+Backquote"],
-  ["ctrl+shift+[Backquote]", "mac", "Ctrl+Shift+Backquote"],
-  ["mod+[KeyK]", "mac", "Cmd+KeyK"],
-  ["[Enter]", "mac", "Enter"],
-  ["mod+[IntlBackslash]", "mac", undefined],
-  ["mod+[NumLock]", "mac", undefined],
-  ["mod+[NumpadEnter]", "mac", undefined],
-  ["mod+é", "mac", undefined],
-] as const)(
-  "%s on %s is the accelerator %s on the US layout",
-  (keys, platform, expected) => {
-    const mapper = new KeyboardMapper(us, platform);
-    const [chord] = parseKeys(keys, platform);
-    expect(mapper.accelerator(chord)).toBe(expected);
-  },
-);
+  ["mod+b", "Cmd+B"],
+  ["mod+shift+p", "Shift+Cmd+P"],
+  ["mod+alt+b", "Alt+Cmd+B"],
+  ["mod+1", "Cmd+1"],
+  ["mod+\\", "Cmd+\\"],
+  ["mod+?", "Shift+Cmd+/"],
+  ["mod++", "Shift+Cmd+="],
+  ["mod+=", "Cmd+="],
+  ["mod+enter", "Cmd+Enter"],
+  ["f24", "F24"],
+  ["mod+numpad0", "Cmd+Numpad0"],
+  ["mod+numpad9", "Cmd+Numpad9"],
+  ["mod+numpad_add", "Cmd+NumpadAdd"],
+  ["mod+numpad_subtract", "Cmd+NumpadSubtract"],
+  ["mod+numpad_multiply", "Cmd+NumpadMultiply"],
+  ["mod+numpad_divide", "Cmd+NumpadDivide"],
+  ["mod+numpad_decimal", "Cmd+NumpadDecimal"],
+  ["ctrl+[Backquote]", "Ctrl+Backquote"],
+  ["ctrl+shift+[Backquote]", "Ctrl+Shift+Backquote"],
+  ["mod+[KeyK]", "Cmd+KeyK"],
+  ["[Enter]", "Enter"],
+  ["mod+[IntlBackslash]", undefined],
+  ["mod+[NumLock]", undefined],
+  ["mod+[NumpadEnter]", undefined],
+  ["mod+é", undefined],
+] as const)("%s is the accelerator %s on the US layout", (keys, expected) => {
+  const mapper = new KeyboardMapper(us, "mac");
+  const [chord] = parseKeys(keys, "mac");
+  expect(mapper.accelerator(chord)).toBe(expected);
+});

@@ -1,5 +1,5 @@
 {
-  "about": "What a key string of a binding says, as `parseKeys` reads it, and what each key does on the recorded keyboard layouts (crates/twigo-keyboard/layouts), as `KeyboardMapper` maps it. `parse` holds the string, the platform `mod` means, and either its chords or the kind of error it fails with; a chord is its modifiers, joined with `+` in the order ctrl, shift, alt, meta, and either the `character` it types or the `code` of the physical key. `layouts` holds, for a layout and a platform, rows of [key string, the press as `pressId` writes it, its label, its aria-keyshortcuts, its menu accelerator]; a null press is a character the layout cannot type, and a null shortcut or accelerator is none. A chord takes an accelerator only where the key its press lands on types, unshifted, the character a US keyboard types on the accelerator's key, as the layout types it with ⌘ held for a macOS press that holds ⌘ and plain for any other press.",
+  "about": "What a key string of a binding says, as `parseKeys` reads it, and what each key does on the recorded keyboard layouts (crates/twigo-keyboard/layouts), as `KeyboardMapper` maps it. `parse` holds the string, the platform `mod` means, and either its chords or the kind of error it fails with; a chord is its modifiers, joined with `+` in the order ctrl, shift, alt, meta, and either the `character` it types or the `code` of the physical key. `layouts` holds, for a layout and a platform, rows of [key string, the press as `pressId` writes it, its label, its aria-keyshortcuts and, for platform mac alone, its menu accelerator]; a null press is a character the layout cannot type, and a null shortcut or accelerator is none. A chord takes an accelerator only where the key its press lands on types, unshifted, the character a US keyboard types on the accelerator's key, as the layout types it with ⌘ held for a press that holds ⌘ and plain for any other press. Only macOS has a native menu, so the other platforms' rows hold no accelerator.",
   "parse": [
     {
       "key": "mod+k",
@@ -255,22 +255,10 @@
       "layout": "us",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", "Ctrl+K"],
-        [
-          "mod++",
-          "ctrl+shift+Equal",
-          "Ctrl+Shift+=",
-          "Control+Shift+=",
-          "Ctrl+Shift+="
-        ],
-        [
-          "ctrl+[Backquote]",
-          "ctrl+Backquote",
-          "Ctrl+`",
-          "Control+`",
-          "Ctrl+Backquote"
-        ],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\", "Ctrl+\\"]
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Equal", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+`", "Control+`"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
       ]
     },
     {
@@ -312,10 +300,10 @@
       "layout": "german",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", "Ctrl+K"],
-        ["mod++", "ctrl+BracketRight", "Ctrl++", "Control+Plus", null],
-        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+#", "Control+#", null]
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+BracketRight", "Ctrl++", "Control+Plus"],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+#", "Control+#"]
       ]
     },
     {
@@ -357,16 +345,10 @@
       "layout": "french",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", "Ctrl+K"],
-        [
-          "mod++",
-          "ctrl+shift+Slash",
-          "Ctrl+Shift+=",
-          "Control+Shift+=",
-          "Ctrl+Shift+="
-        ],
-        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+`", "Control+`", null]
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Slash", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+`", "Control+`"]
       ]
     },
     {
@@ -418,16 +400,10 @@
       "layout": "ukrainian",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K", null],
-        [
-          "mod++",
-          "ctrl+shift+Equal",
-          "Ctrl+Shift+=",
-          "Control+Shift+=",
-          "Ctrl+Shift+="
-        ],
-        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+'", "Control+'", null],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\", null]
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Equal", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+'", "Control+'"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
       ]
     },
     {
@@ -481,22 +457,10 @@
       "layout": "dvorak",
       "platform": "linux",
       "keys": [
-        ["mod+k", "ctrl+KeyV", "Ctrl+K", "Control+K", "Ctrl+K"],
-        [
-          "mod++",
-          "ctrl+shift+BracketRight",
-          "Ctrl+Shift+=",
-          "Control+Shift+=",
-          "Ctrl+Shift+="
-        ],
-        [
-          "ctrl+[Backquote]",
-          "ctrl+Backquote",
-          "Ctrl+`",
-          "Control+`",
-          "Ctrl+Backquote"
-        ],
-        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\", "Ctrl+\\"]
+        ["mod+k", "ctrl+KeyV", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+BracketRight", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+`", "Control+`"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
       ]
     }
   ]

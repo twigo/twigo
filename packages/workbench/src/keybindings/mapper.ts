@@ -222,14 +222,15 @@ export class KeyboardMapper {
   }
 
   /**
-   * The chord as a menu accelerator for Tauri 2.13 (its grammar is muda
-   * 0.22.2's `Accelerator`: modifiers, then the name of a physical key, which
-   * muda turns into the character that key types on a US keyboard, as the
-   * item's key equivalent). So the chord gets one only where the key its press
-   * lands on types that US character, in the layer the press is read in: with
-   * ⌘ held on macOS, plain elsewhere. The menu never names a key the binding
-   * does not fire on. None where muda has no name for the key, since a name
-   * macOS cannot turn into a key equivalent fails the whole menu.
+   * The chord as an accelerator of macOS's native menu, the only platform that
+   * builds one, for Tauri 2.13 (its grammar is muda 0.22.2's `Accelerator`:
+   * modifiers, then the name of a physical key, which muda turns into the
+   * character that key types on a US keyboard, as the item's key equivalent).
+   * So the chord gets one only where the key its press lands on types that US
+   * character, in the layer the press is read in: with ⌘ held, the ⌘ layer.
+   * The menu never names a key the binding does not fire on. None where muda
+   * has no name for the key, since a name that muda's `code_key_equivalent`
+   * has no key equivalent for fails the whole menu.
    */
   accelerator(chord: Chord): string | undefined {
     const press = this.press(chord);
@@ -250,7 +251,7 @@ export class KeyboardMapper {
       press.ctrl && "Ctrl",
       press.alt && "Alt",
       press.shift && "Shift",
-      press.meta && (this.platform === "mac" ? "Cmd" : "Super"),
+      press.meta && "Cmd",
       name,
     ]
       .filter(Boolean)
@@ -266,8 +267,7 @@ export class KeyboardMapper {
 
   /** Whether the key types `character`, unshifted, in the layer the press is read in. */
   #types(press: Press, character: string): boolean {
-    const layer =
-      this.platform === "mac" && press.meta ? this.#command : this.#plain;
+    const layer = press.meta ? this.#command : this.#plain;
     const us = US.find(([code]) => code === press.code);
     return (layer.get(press.code) ?? us?.[1]) === character;
   }

@@ -53,5 +53,7 @@ test.each(
   expect(found && pressId(found)).toBe(press ?? undefined);
   expect(found && mapper.label(found)).toBe(label ?? undefined);
   expect(found && mapper.shortcut(found)).toBe(shortcut ?? undefined);
-  expect(mapper.accelerator(chord)).toBe(accelerator ?? undefined);
+  if (platform === "mac") {
+    expect(mapper.accelerator(chord)).toBe(accelerator ?? undefined);
+  }
 });
