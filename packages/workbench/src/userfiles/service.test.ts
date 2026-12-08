@@ -346,21 +346,6 @@ test("a watch that fails is reported to the caller, and the next follow asks aga
   expect(fake.requests("user_file_watch")).toEqual(["settings", "settings"]);
 });
 
-test("the settings' schema is the core's, asked once and asked again after a failure", async () => {
-  const fake = createFake();
-  const { files } = await setup(fake);
-  fake.reply("settings_schema", () => {
-    throw new IpcError("internal.request", "no schema");
-  });
-  await expect(files.settingsSchema()).rejects.toMatchObject({
-    code: "internal.request",
-  });
-  fake.reply("settings_schema", '{"type":"object"}');
-  expect(await files.settingsSchema()).toEqual({ type: "object" });
-  expect(await files.settingsSchema()).toEqual({ type: "object" });
-  expect(fake.requests("settings_schema")).toEqual([null, null]);
-});
-
 test("a workbench has the two files", async () => {
   const workbench = await testWorkbench();
   expect(workbench.userFiles.loaded("keybindings")).toBe(false);

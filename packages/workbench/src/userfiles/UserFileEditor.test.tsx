@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { IpcError, type UserFile } from "@twigo/protocol";
+import { IpcError, SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { testWorkbench } from "../fake";
 import type { KeybindingsFile } from "@twigo/protocol";
@@ -125,8 +125,6 @@ afterEach(() => {
 const last = <T,>(items: readonly T[]): T | undefined =>
   items[items.length - 1];
 
-const SCHEMA = { type: "object", properties: { "list.flash": {} } };
-
 function scripted(
   file: UserFile,
   text: string | null,
@@ -137,7 +135,6 @@ function scripted(
     stream.push({ file, text, version: text === null ? null : version });
     return null;
   });
-  backend.reply("settings_schema", JSON.stringify(SCHEMA));
   return backend;
 }
 
@@ -164,7 +161,7 @@ const type = (model: FakeModel, text: string) => {
   });
 };
 
-test("the editor shows the file's text in a model of its own, checked against the core's schema for the settings and for the keybindings one built from the commands, again as they change", async () => {
+test("the editor shows the file's text in a model of its own, checked against Rust's schema for the settings and for the keybindings one built from the commands, again as they change", async () => {
   const { model } = await shown("settings", scripted("settings", '{"a": 1}'));
   expect(model.value).toBe('{"a": 1}');
   expect(model.uri).toBe("/settings.json");
@@ -173,7 +170,7 @@ test("the editor shows the file's text in a model of its own, checked against th
       {
         uri: "/settings.json",
         source: "twigo-schema:/settings",
-        schema: SCHEMA,
+        schema: SETTINGS_SCHEMA,
       },
     ]);
   });
@@ -206,7 +203,6 @@ test("the editor shows the file's text in a model of its own, checked against th
       '"-test.later"',
     );
   });
-  expect(rules.requests("settings_schema")).toEqual([]);
 });
 
 test("typing makes the toolbar offer Save, which sends the text with the version it was edited from", async () => {

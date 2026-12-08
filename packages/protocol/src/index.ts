@@ -208,6 +208,7 @@ export type {
   UserFileText,
   UserRule,
 } from "./generated";
+export { SETTINGS_SCHEMA } from "./generated";
 export { HELM_RELEASES, isHelmList } from "./helm";
 export {
   INITIAL_RELEASE,

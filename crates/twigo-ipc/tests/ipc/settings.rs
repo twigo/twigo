@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use twigo_ipc::{ContextSettings, Settings};
 
 struct Pinned {
@@ -90,4 +90,34 @@ fn a_context_section_may_set_the_keys_pinned_for_it_and_no_other() {
         .map(|pinned| pinned.key.to_owned())
         .collect();
     assert_eq!(keys(ContextSettings::default()), pinned);
+}
+
+#[test]
+fn the_schema_names_every_key_with_its_default_and_its_description() {
+    let schema = Settings::schema();
+
+    assert!(jsonschema::draft202012::meta::is_valid(&schema));
+    assert_eq!(schema["allowComments"], true);
+    assert_eq!(schema["allowTrailingCommas"], true);
+    let properties = schema["properties"].as_object().unwrap();
+    let defaults: Map<String, Value> = properties
+        .iter()
+        .map(|(key, property)| (key.clone(), property["default"].clone()))
+        .collect();
+    assert_eq!(
+        Value::Object(defaults),
+        json!({
+            "terminal.usePolicyProxy": false,
+            "forwards.onStart": "restore",
+            "workbench.colorTheme": "system",
+            "list.flash": true,
+        })
+    );
+    for (key, property) in properties {
+        let description = property["description"].as_str().unwrap_or_default();
+        assert!(
+            !description.is_empty() && !description.contains('\n'),
+            "{key}: {description:?}"
+        );
+    }
 }

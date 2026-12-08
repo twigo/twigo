@@ -2888,7 +2888,6 @@ export type Commands = {
   user_file_save: { request: SaveUserFile; response: UserFileSaved; message: null };
   user_file_reveal: { request: UserFile; response: null; message: null };
   settings_watch: { request: null; response: null; message: Settings };
-  settings_schema: { request: null; response: string; message: null };
   keybindings_watch: { request: null; response: null; message: KeybindingsFile };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
@@ -2921,3 +2920,89 @@ export const PAGE_ID_COMMAND = "page_id";
 export const PAGE_HEADER = "twigo-page";
 
 export const SEND_HEADER = "twigo-send";
+
+export const SETTINGS_SCHEMA: object = {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allowComments": true,
+  "allowTrailingCommas": true,
+  "patternProperties": {
+    "^\\[context:(.+)\\]$": {
+      "additionalProperties": false,
+      "description": "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
+      "properties": {
+        "forwards.onStart": {
+          "default": "restore",
+          "description": "What the saved forwards of a space do when Twigo starts.",
+          "oneOf": [
+            {
+              "const": "restore",
+              "description": "They come back as they were: running ones start again.",
+              "type": "string"
+            },
+            {
+              "const": "stopped",
+              "description": "They come back stopped.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "They are forgotten; the next forward still takes a new id.",
+              "type": "string"
+            }
+          ]
+        },
+        "terminal.usePolicyProxy": {
+          "default": false,
+          "description": "Terminals of read-write contexts go through Twigo's policy proxy too, so that what they send follows the context's mode. It only adds the proxy: the policy file and the other modes turn it on whatever this says.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "forwards.onStart": {
+      "default": "restore",
+      "description": "What the saved forwards of a space do when Twigo starts.",
+      "oneOf": [
+        {
+          "const": "restore",
+          "description": "They come back as they were: running ones start again.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "They come back stopped.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "They are forgotten; the next forward still takes a new id.",
+          "type": "string"
+        }
+      ]
+    },
+    "list.flash": {
+      "default": true,
+      "description": "A list's changed cells flash briefly as they change.",
+      "type": "boolean"
+    },
+    "terminal.usePolicyProxy": {
+      "default": false,
+      "description": "Terminals of read-write contexts go through Twigo's policy proxy too, so that what they send follows the context's mode. It only adds the proxy: the policy file and the other modes turn it on whatever this says.",
+      "type": "boolean"
+    },
+    "workbench.colorTheme": {
+      "default": "system",
+      "description": "The colors of Twigo's windows: light or dark as the system's appearance is, or always one of them.",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ],
+      "type": "string"
+    }
+  },
+  "type": "object"
+};

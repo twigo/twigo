@@ -126,7 +126,6 @@ macro_rules! commands {
             $crate::command::UserFileSave,
             $crate::command::UserFileReveal,
             $crate::command::SettingsWatch,
-            $crate::command::SettingsSchema,
             $crate::command::KeybindingsWatch,
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
@@ -648,17 +647,6 @@ impl Command for SettingsWatch {
     type Request = ();
     type Response = ();
     type Message = Settings;
-}
-
-/// The JSON Schema of `settings.json`, as the JSON text that Monaco's JSON
-/// language takes.
-pub struct SettingsSchema;
-
-impl Command for SettingsSchema {
-    const NAME: &'static str = "settings_schema";
-    type Request = ();
-    type Response = String;
-    type Message = NoChannel;
 }
 
 /// Follows the rules of `keybindings.json`: sends those Rust could read, with

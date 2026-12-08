@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { UserFile } from "@twigo/protocol";
+import { SETTINGS_SCHEMA, type UserFile } from "@twigo/protocol";
 import type { LocatedProblem } from "../keybindings/user";
 import { pageAddress } from "../editors/address";
 import {
@@ -59,28 +59,21 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
     workbench.commands.changes.subscribe,
     () => workbench.commands.all(),
   );
-  const rules = useMemo(
-    () => (file === "keybindings" ? keybindingsSchema(commands) : undefined),
+  const schema = useMemo(
+    () =>
+      file === "keybindings" ? keybindingsSchema(commands) : SETTINGS_SCHEMA,
     [file, commands],
   );
 
   useEffect(() => {
     const current = model.current;
     if (!current) return;
-    let stale = false;
     const source = `twigo-schema:/${file}`;
-    (rules ? Promise.resolve(rules) : userFiles.settingsSchema())
-      .then((schema) => {
-        if (!stale) setJsonSchema(current.uri, source, schema);
-      })
-      .catch((error: unknown) => {
-        workbench.report(error);
-      });
+    setJsonSchema(current.uri, source, schema);
     return () => {
-      stale = true;
       setJsonSchema(current.uri, source, undefined);
     };
-  }, [file, rules, userFiles, workbench, model]);
+  }, [file, schema, model]);
 
   useEffect(() => {
     const current = model.current;

@@ -18,7 +18,7 @@ use twigo_ipc::command::{
     McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
     ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
     ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
-    SchemaGet, SettingsSchema, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
+    SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
     ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
     SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen, UserFileReveal,
     UserFileSave, UserFileWatch,
@@ -230,14 +230,6 @@ impl Handler for SettingsWatch {
                 .await;
             Ok(())
         })
-    }
-}
-
-impl Handler for SettingsSchema {
-    type Page = ();
-
-    fn run(cx: &Cx<'_>, (): (), (): (), _: Sink<Self::Message>) -> Answer<Self::Response> {
-        Answer::Now(Ok(cx.core.settings_schema()))
     }
 }
 

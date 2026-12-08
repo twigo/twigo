@@ -57,7 +57,6 @@ export class UserFiles {
     ]),
   );
   readonly #saving = new Set<UserFile>();
-  #settingsSchema: Promise<object> | undefined;
   readonly #backups: Backups<Copy, "app">;
 
   constructor(
@@ -200,18 +199,6 @@ export class UserFiles {
     if (!copy || !disk) return;
     held.copy = { text: copy.text, base: disk.version };
     this.#changed(file);
-  }
-
-  /** The JSON Schema `settings.json` is edited against, the core's, asked once and again after a failure. */
-  settingsSchema(): Promise<object> {
-    this.#settingsSchema ??= this.backend.invoke("settings_schema", null).then(
-      (text) => JSON.parse(text) as object,
-      (error: unknown) => {
-        this.#settingsSchema = undefined;
-        throw error;
-      },
-    );
-    return this.#settingsSchema;
   }
 
   #take(file: UserFile, disk: Disk): void {

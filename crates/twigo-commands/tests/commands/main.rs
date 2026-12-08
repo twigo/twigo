@@ -13,7 +13,6 @@ use twigo_log::{Facts, Log};
 
 mod drafts;
 mod grants;
-mod settings;
 
 const KUBECONFIG: &str = "apiVersion: v1
 kind: Config

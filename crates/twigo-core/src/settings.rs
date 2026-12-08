@@ -489,9 +489,4 @@ impl Core {
     pub fn color_theme(&self) -> ColorTheme {
         self.user_files.layers.borrow().top.workbench_color_theme
     }
-
-    /// The JSON Schema of `settings.json`, as JSON text.
-    pub fn settings_schema(&self) -> String {
-        Settings::schema().to_string()
-    }
 }

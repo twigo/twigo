@@ -22,7 +22,6 @@ twigo-mcp.workspace = true
 twigo-panic.workspace = true
 
 [dev-dependencies]
-jsonschema.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 twigo-core = { workspace = true, features = ["test-util"] }

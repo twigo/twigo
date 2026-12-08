@@ -6092,7 +6092,6 @@ dependencies = [
 name = "twigo-commands"
 version = "0.1.0"
 dependencies = [
- "jsonschema",
  "serde",
  "serde_json",
  "tempfile",
@@ -6238,6 +6237,7 @@ dependencies = [
 name = "twigo-ipc"
 version = "0.1.0"
 dependencies = [
+ "jsonschema",
  "schemars 1.2.3",
  "serde",
  "serde_json",
