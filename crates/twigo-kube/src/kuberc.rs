@@ -8,16 +8,25 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
+use tokio::time::Instant;
 use twigo_env::ShellEnv;
 
-use crate::files::{self, Read, Settling, Watch};
+use crate::files::{self, Read, Watch};
 
 #[cfg(test)]
 mod tests;
 
 const GROUP: &str = "kubectl.config.k8s.io";
+/// How long after a read first found a looser policy a read that finds the
+/// same bytes again takes it.
+const SETTLE: Duration = Duration::from_millis(200);
+/// How long after a read found no file, or could not read it, a looser read
+/// is taken, so that a writer that deletes the file and writes it again,
+/// as `stow -D` and then `stow` do, loosens nothing meanwhile.
+const MISSING: Duration = Duration::from_secs(2);
 
 /// Where kubectl in the login shell reads its kuberc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,15 +480,21 @@ pub fn follow(
 
 /// What a follower of the kuberc makes of each read: a policy that lets no
 /// plugin run that the one it last published does not is published at once,
-/// and a looser one, or a first that lets any run, only once a read after the
-/// settling interval finds the same (`Settling`), since a write caught
-/// halfway may read as a looser policy than the file will hold, and a file
-/// deleted to be written again as none.
+/// and a looser one, or a first that lets any run, only once a read at least
+/// 200 ms after the first that found the same bytes finds them again, and no
+/// sooner than 2 s after a read found no file or could not read it, since a
+/// write caught halfway may read as a looser policy than the file will hold,
+/// and a file deleted to be written again as none.
 pub struct Follower {
     location: Location,
     file: PathBuf,
-    settling: Settling,
     held: Option<Policy>,
+    /// The bytes of the looser read that waits, none for no file, and when
+    /// a read first found them.
+    looser: Option<(Option<Vec<u8>>, Instant)>,
+    /// When a read first found no file, or could not read it, since a read
+    /// that found the file was published.
+    missing: Option<Instant>,
 }
 
 impl Follower {
@@ -488,29 +503,44 @@ impl Follower {
         Some(Self {
             location: location.clone(),
             file: location.file()?.to_owned(),
-            settling: Settling::default(),
             held: None,
+            looser: None,
+            missing: None,
         })
     }
 
     /// Reads the file and calls `publish` with its policy where it may.
     pub fn read(&mut self, publish: impl Fn(Policy)) -> Read {
+        let now = Instant::now();
         let read = load(&self.file);
-        let text = match &read {
-            Ok(Some(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
-            Ok(None) | Err(_) => None,
-        };
-        let unread = read.is_err();
-        let policy = Policy::of(&self.location, &self.file, read);
-        let settled = if unread {
-            self.settling.unread()
-        } else {
-            self.settling.read(text.as_deref(), false)
-        };
-        if settled == Read::Taken || !policy.loosens(self.held.as_ref()) {
-            self.held = Some(policy.clone());
-            publish(policy);
+        let bytes = read.as_ref().ok().cloned().flatten();
+        let found = bytes.is_some();
+        if !found {
+            self.missing.get_or_insert(now);
         }
-        settled
+        let policy = Policy::of(&self.location, &self.file, read);
+        if policy.loosens(self.held.as_ref()) {
+            let since = match &self.looser {
+                Some((looser, since)) if *looser == bytes => *since,
+                _ => {
+                    self.looser = Some((bytes, now));
+                    now
+                }
+            };
+            let due = self
+                .missing
+                .map_or(since, |missing| missing + MISSING)
+                .max(since + SETTLE);
+            if due > now {
+                return Read::Torn(due - now);
+            }
+        }
+        self.looser = None;
+        if found {
+            self.missing = None;
+        }
+        self.held = Some(policy.clone());
+        publish(policy);
+        Read::Taken
     }
 }

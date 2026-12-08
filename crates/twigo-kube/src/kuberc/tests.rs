@@ -349,6 +349,10 @@ impl Reads {
 
     fn read(&mut self, text: &str) -> Option<Policy> {
         std::fs::write(&self.file, text).unwrap();
+        self.again()
+    }
+
+    fn again(&mut self) -> Option<Policy> {
         let published = &self.published;
         self.follower
             .read(|policy| published.borrow_mut().push(policy));
@@ -356,8 +360,12 @@ impl Reads {
     }
 }
 
-#[test]
-fn a_read_that_loosens_the_policy_is_taken_only_once_it_reads_the_same_again() {
+async fn later(wait: Duration) {
+    tokio::time::advance(wait).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_loosens_the_policy_is_taken_only_once_it_reads_the_same_200_ms_later() {
     assert!(matches!(
         Policy::of(
             &Location::Default(PathBuf::from("kuberc")),
@@ -370,17 +378,25 @@ fn a_read_that_loosens_the_policy_is_taken_only_once_it_reads_the_same_again() {
     let mut reads = Reads::of(DENY_ALL);
     assert!(matches!(reads.read(DENY_ALL), Some(Policy::DenyAll { .. })));
     assert_eq!(reads.read(CUT), None, "a write caught halfway");
+    later(SETTLE).await;
     assert!(
         matches!(reads.read(DENY_ALL), Some(Policy::DenyAll { .. })),
         "the write done"
     );
     assert_eq!(reads.read(CUT), None);
+    later(Duration::from_millis(50)).await;
+    assert_eq!(reads.read(CUT), None, "a writer that stops 50 ms");
+    later(SETTLE - Duration::from_millis(51)).await;
+    assert_eq!(reads.read(CUT), None);
+    later(Duration::from_millis(1)).await;
     assert_eq!(reads.read(CUT), Some(Policy::AllowAll), "a file left so");
 
     let mut reads = Reads::of("");
     assert_eq!(reads.read(&allowlist(&["aws"])), None);
+    later(SETTLE).await;
     assert!(reads.read(&allowlist(&["aws"])).is_some());
     assert_eq!(reads.read(&allowlist(&["aws", "tsh"])), None);
+    later(SETTLE).await;
     assert!(matches!(
         reads.read(&allowlist(&["aws", "tsh"])),
         Some(Policy::Allowlist { .. })
@@ -393,13 +409,32 @@ fn a_read_that_loosens_the_policy_is_taken_only_once_it_reads_the_same_again() {
         "fewer commands"
     );
     assert_eq!(reads.read(""), None);
+    assert_eq!(reads.read(&allowlist(&["aws"])), None, "other bytes");
+    later(SETTLE).await;
+    assert_eq!(reads.read(""), None, "the first read of these again");
+    later(SETTLE).await;
     assert_eq!(reads.read(""), Some(Policy::AllowAll));
 }
 
-#[test]
-fn a_read_that_denies_more_or_cannot_be_used_is_taken_at_once() {
+#[tokio::test(start_paused = true)]
+async fn a_read_that_lets_run_what_an_unusable_file_denied_waits_to_be_read_again() {
+    let unusable = format!("{BETA}credentialPluginPolicy: Allo");
+    let mut reads = Reads::of(&unusable);
+    assert!(matches!(
+        reads.read(&unusable),
+        Some(Policy::Unreadable { .. })
+    ));
+    let allow = format!("{BETA}credentialPluginPolicy: AllowAll\n");
+    assert_eq!(reads.read(&allow), None);
+    later(SETTLE).await;
+    assert_eq!(reads.read(&allow), Some(Policy::AllowAll));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_denies_more_or_cannot_be_used_is_taken_at_once() {
     let mut reads = Reads::of("");
     assert_eq!(reads.read(""), None);
+    later(SETTLE).await;
     assert_eq!(reads.read(""), Some(Policy::AllowAll));
     for (text, denies) in [
         (&*allowlist(&["aws", "tsh"]), false),
@@ -421,11 +456,12 @@ fn a_read_that_denies_more_or_cannot_be_used_is_taken_at_once() {
     }
 }
 
-#[test]
-fn the_first_read_lets_a_plugin_run_only_once_it_reads_the_same_again() {
+#[tokio::test(start_paused = true)]
+async fn the_first_read_lets_a_plugin_run_only_once_it_reads_the_same_again() {
     for text in [CUT, BETA, &*allowlist(&["aws"])] {
         let mut reads = Reads::of(text);
         assert_eq!(reads.read(text), None, "{text:?}");
+        later(SETTLE).await;
         assert!(reads.read(text).is_some(), "{text:?}");
     }
     assert!(matches!(
@@ -438,10 +474,35 @@ fn the_first_read_lets_a_plugin_run_only_once_it_reads_the_same_again() {
     let published = std::cell::RefCell::new(Vec::new());
     let again = follower.read(|policy| published.borrow_mut().push(policy));
     assert!(published.borrow().is_empty());
-    assert!(
-        matches!(again, Read::Torn(wait) if wait > Duration::from_millis(1900)),
-        "{again:?}"
-    );
+    assert_eq!(again, Read::Torn(MISSING));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_deleted_allows_only_once_it_stays_away_2_s() {
+    let mut reads = Reads::of(&allowlist(&["aws"]));
+    assert_eq!(reads.again(), None);
+    later(SETTLE).await;
+    assert!(matches!(reads.again(), Some(Policy::Allowlist { .. })));
+
+    std::fs::remove_file(&reads.file).unwrap();
+    assert_eq!(reads.again(), None);
+    later(MISSING / 2).await;
+    assert_eq!(reads.read(""), None, "written again empty");
+    later(MISSING / 2 - SETTLE / 2).await;
+    assert_eq!(reads.again(), None, "2 s from the read that found no file");
+    later(SETTLE / 2).await;
+    assert_eq!(reads.again(), Some(Policy::AllowAll));
+
+    assert!(matches!(
+        reads.read(&allowlist(&["aws"])),
+        Some(Policy::Allowlist { .. })
+    ));
+    std::fs::remove_file(&reads.file).unwrap();
+    assert_eq!(reads.again(), None);
+    later(MISSING - Duration::from_millis(1)).await;
+    assert_eq!(reads.again(), None);
+    later(Duration::from_millis(1)).await;
+    assert_eq!(reads.again(), Some(Policy::AllowAll));
 }
 
 #[test]
