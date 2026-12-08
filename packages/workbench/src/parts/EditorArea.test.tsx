@@ -54,7 +54,6 @@ test("a saved layout that does not load is reported and leaves an empty area tha
   const workbench = await testWorkbench(createFake());
   const report = vi.spyOn(workbench, "report");
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -139,7 +138,6 @@ test.each([
     const workbench = await testWorkbench(fake);
     const report = vi.spyOn(workbench, "report");
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
@@ -188,7 +186,6 @@ test.each(["stale", "note://b"])(
     fake.reply("diagnostics_log", null);
     const workbench = await testWorkbench(fake);
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
@@ -233,14 +230,12 @@ test.each(["stale", "note://b"])(
 test("a tab whose title ends in what tells tabs apart cuts it in the middle past the floor, unless the middle measures 2em or less, and keeps the last part of its name, any other title is left whole for the end to cut", async () => {
   const workbench = await testWorkbench(createFake());
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     titleEndTells: true,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   workbench.editors.register({
-    id: "test.list",
     kind: "list",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -291,7 +286,6 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
   ]);
   const changes = new Changes();
   workbench.editors.register({
-    id: "test.job",
     kind: "job",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -349,7 +343,6 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
 test("an empty editor area shows the first watermark whose when holds, else its key hints", async () => {
   const workbench = await testWorkbench(createFake());
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -453,7 +446,6 @@ test("a group's actions get the strip's width less its tabs, the space before an
   try {
     const workbench = await testWorkbench(createFake());
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
@@ -506,7 +498,6 @@ test("a strip as wide as what it keeps besides its actions, and a stage of their
   try {
     const workbench = await testWorkbench(createFake());
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
@@ -532,7 +523,6 @@ function OwnState({ uri }: { uri: string }) {
 test("a group's actions belong to the editor they are for: another editor of the group gets them anew", async () => {
   const workbench = await testWorkbench(createFake());
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -580,7 +570,6 @@ test("each measure brings the active tab back into view by the tab list's own sc
   try {
     const workbench = await testWorkbench(createFake());
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
@@ -619,7 +608,6 @@ test("a tab's tooltip is what its editor says now, asked each time it opens, and
   try {
     let scope = "payments";
     workbench.editors.register({
-      id: "test.note",
       kind: "note",
       title: nameOf,
       tooltip: (uri) =>
@@ -679,7 +667,6 @@ async function tabWithTooltip() {
   const workbench = await testWorkbench(createFake());
   vi.useFakeTimers();
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     tooltip: () => "prod-eu › payments",

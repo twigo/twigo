@@ -172,7 +172,6 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   const asked = await started(plan({ kind: "confirm" }), []);
   const { workbench } = asked;
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,

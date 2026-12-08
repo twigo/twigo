@@ -116,7 +116,6 @@ function registerNote(
   provider: Partial<EditorProvider> = {},
 ) {
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -160,7 +159,6 @@ test("a crashed group's actions leave their tab, the editor and the next editor'
     },
   });
   workbench.editors.register({
-    id: "test.fine",
     kind: "fine",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,

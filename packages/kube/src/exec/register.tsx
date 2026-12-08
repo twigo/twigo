@@ -63,7 +63,6 @@ export function registerExec(
     tabs.closed(uri);
   });
   editors.register({
-    id: EXEC_KIND,
     kind: EXEC_KIND,
     area: "panel",
     title: (uri) => {

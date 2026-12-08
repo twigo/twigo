@@ -26,9 +26,7 @@ export interface SessionStates {
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
 export interface EditorProvider {
-  /** Also the `editor.type` context key. */
-  readonly id: string;
-  /** The `<kind>` of the addresses it opens; `share` is the workbench's own. */
+  /** The `<kind>` of the addresses it opens, which is also the `editor.type` context key; `share` is the workbench's own. */
   readonly kind: string;
   readonly priority?: number;
   /** Where its editors open; the editor area by default. */
@@ -170,10 +168,6 @@ export class Editors {
       this.#providers.delete(provider);
       this.changes.emit();
     };
-  }
-
-  providers(): readonly EditorProvider[] {
-    return [...this.#providers];
   }
 
   resolve(uri: string): EditorProvider | undefined {
@@ -776,7 +770,7 @@ export class Editors {
     this.keys.set("editor.open", uri !== undefined);
     this.keys.set(
       "editor.type",
-      uri === undefined ? undefined : this.resolve(uri)?.id,
+      uri === undefined ? undefined : this.resolve(uri)?.kind,
     );
     this.changes.emit();
   }

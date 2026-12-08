@@ -197,7 +197,7 @@ test("the palette's Agents opens twigo:///agents, which the editor service resol
   const open = vi
     .spyOn(workbench.editors, "open")
     .mockImplementation(() => undefined);
-  expect(workbench.editors.resolve("twigo:///agents")?.id).toBe("agents");
+  expect(workbench.editors.resolve("twigo:///agents")?.kind).toBe("agents");
   await workbench.commands.execute(OPEN_AGENTS, workbench.keys.lookup(null));
   expect(open).toHaveBeenCalledWith("twigo:///agents");
   expect(workbench.commands.get(OPEN_AGENTS)?.title).toBe("Agents");

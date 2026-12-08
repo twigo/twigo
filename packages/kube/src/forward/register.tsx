@@ -48,7 +48,6 @@ export function registerForwards(
   });
 
   editors.register({
-    id: FORWARD_KIND,
     kind: FORWARD_KIND,
     title: (uri) => {
       const input = parseForwardUri(uri.href);

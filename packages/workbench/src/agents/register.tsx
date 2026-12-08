@@ -48,7 +48,6 @@ export function registerAgents(workbench: Workbench): void {
   const { commands, menus, editors, agents, agentOpens, quickAccess, views } =
     workbench;
   editors.register({
-    id: "agents",
     kind: "agents",
     title: () => "Agents",
     icon: ({ className }) => <Bot className={className} />,

@@ -402,7 +402,6 @@ test("Toggle Terminal shows the panel with the terminal that was last in use, an
 
 function withNote(workbench: Workbench) {
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     area: "panel",
     title: nameOf,

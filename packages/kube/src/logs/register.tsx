@@ -35,7 +35,6 @@ export function registerLogs(
   });
 
   editors.register({
-    id: LOGS_KIND,
     kind: LOGS_KIND,
     area: "panel",
     title: (uri) => {

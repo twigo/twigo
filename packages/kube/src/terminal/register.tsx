@@ -65,7 +65,6 @@ export function registerTerminals(
     workbench.report(error);
   });
   editors.register({
-    id: TERMINAL_KIND,
     kind: TERMINAL_KIND,
     area: "panel",
     title: (uri) => {

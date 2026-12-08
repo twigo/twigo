@@ -10,7 +10,7 @@ paths:
 
 # Commands, context keys and keybindings
 
-- A command id and a context key are dotted camelCase (`k8s.resource.delete`, `resource.capability.patch`), an editor provider's id is its address kind and a view's id a lower-case name ([decision](../../docs/decisions/context-keys-and-commands.md)).
+- A command id and a context key are dotted camelCase (`k8s.resource.delete`, `resource.capability.patch`), an editor's `editor.type` is its address kind and a view's id a lower-case name ([decision](../../docs/decisions/context-keys-and-commands.md)).
   A person's `keybindings.json` names them, so a rename changes every use at once and keeps no alias.
 - A context key is a `ContextKeyDescriptor` (type, one line of description, `internal` where it is plumbing) registered where its feature registers its commands, never set or read unregistered; the workbench's are in `contextkey/keys.ts`, kube's beside their features.
   A family is one entry ending in `.*`.

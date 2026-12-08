@@ -211,7 +211,6 @@ test("a forward's tab tooltip is its target's path from the context down, then t
 test("the target and the pod are links to their objects, which open in tabs of their own beside the forward's, which they pin", async () => {
   const { workbench } = await mounted([forward()]);
   workbench.editors.register({
-    id: "test.object",
     kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     component: () => null,

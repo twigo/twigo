@@ -25,7 +25,6 @@ async function mounted() {
   const workbench = await testWorkbench(fake);
   const focused: string[] = [];
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => (
@@ -39,7 +38,6 @@ async function mounted() {
     },
   });
   workbench.editors.register({
-    id: "test.session",
     kind: "session",
     area: "panel",
     title: nameOf,

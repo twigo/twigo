@@ -309,7 +309,6 @@ test("@ lists the symbols the active editor publishes", async () => {
   expect(await provider.items("", NOWHERE)).toEqual([]);
   let revealed = "";
   workbench.editors.register({
-    id: "test",
     kind: "note",
     title: () => "note",
     component: () => null,

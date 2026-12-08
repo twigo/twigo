@@ -18,8 +18,8 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - **A context key has the same shape**, `listFocus`, `resource.capability.patch`, and a family is an entry whose last segment is `*`: `capability.*`.
   A flag is named for the state it is in, `edit.dirty`, with no `is` or `has` before it.
   A key that holds a value takes the kind's own word, `editor.type`, `helm.tab`.
-- **An editor provider's id is its address kind**, lower case with hyphens between words, `diff`, `list`, `helm-list`, so `editor.type == diff` is what a person writes (`docs/decisions/editor-addresses.md`).
-  A provider of an app page takes the page's name, `agents`.
+- **An editor provider has no id beside its address kind**, and `editor.type` is that kind, lower case with hyphens between words, `diff`, `list`, `helm-list`, so `editor.type == diff` is what a person writes (`docs/decisions/editor-addresses.md`).
+  An app page's kind is the page's name, `agents`.
   A view's id is a plain lower-case name, `resources`, `forwards`, which `view` holds.
 - **Every context key is registered**, in the workbench's registry, with its type, a line of description and whether it is internal.
   A key that is set, scoped or answered without being registered throws in tests and in the development build.
@@ -34,7 +34,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
   A rename keeps no alias for the old name.
 - **Before the first release** a rename changes every use of the name at once and writes no migration (`docs/decisions/kept-files.md`).
   From the first release on, a command id and a public key are what people's files name, so one is renamed or removed only on purpose and with the person's file in mind.
-- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id, provider id and view id has its shape, a provider's id is its kind, and ARCHITECTURE 5.1's list of public keys names every public key and no internal one.
+- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id and view id has its shape, and ARCHITECTURE 5.1's list of public keys names every public key and no internal one.
 
 ## Why
 
@@ -42,7 +42,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - A registry makes a key a thing that exists: the schema and completion have a list to offer, the docs have one to hold the page to, and a typo in a built-in `when` fails a test where it used to hold false in silence.
 - Throwing only where `strict` keeps the release build from failing in front of a person for a key a feature forgot, while every test and every run of the development build meets it.
 - An internal flag says once, on the command, what a hidden menu item said by a side effect, and the rest of the surfaces follow it without each adding its own hide.
-- Naming a provider by its kind removes a second vocabulary: the `editor.type` a person writes is the address's own kind.
+- A provider with no id of its own removes a second vocabulary: the `editor.type` a person writes is the address's own kind.
 
 ## Where it is implemented
 

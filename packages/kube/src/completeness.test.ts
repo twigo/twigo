@@ -13,7 +13,7 @@ import { rolloutKeys } from "./rollout/keys";
 import { ROW_STATE_KEYS } from "./rowState";
 
 const COMMAND = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
-const PROVIDER = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const VIEW = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 async function app(): Promise<Workbench> {
   const workbench = await testWorkbench(createFake());
@@ -99,15 +99,11 @@ test("every command id has the shape of a dotted camelCase name", async () => {
   ).toEqual([]);
 });
 
-test("every editor provider takes its address kind for its id, and ids are lower case with hyphens", async () => {
-  const { editors, views } = await app();
-  const providers = editors.providers();
-  expect(providers.length).toBeGreaterThan(8);
-  expect(providers.filter(({ id }) => !PROVIDER.test(id))).toEqual([]);
-  expect(providers.filter(({ id, kind }) => id !== kind)).toEqual([]);
+test("every view id is lower case with hyphens", async () => {
+  const { views } = await app();
   const ids = views.allViews().map(({ id }) => id);
   expect(ids.length).toBeGreaterThan(1);
-  expect(ids.filter((id) => !PROVIDER.test(id))).toEqual([]);
+  expect(ids.filter((id) => !VIEW.test(id))).toEqual([]);
 });
 
 function publicKeys(): string {

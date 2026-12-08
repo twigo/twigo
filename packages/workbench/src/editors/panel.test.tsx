@@ -29,26 +29,22 @@ function Shown({ uri }: { uri: string }) {
 async function mounted(fake: FakeBackend = threeSpaces()) {
   const workbench = await testWorkbench(fake);
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>note {uri}</p>,
   });
   workbench.editors.register({
-    id: "test.session",
     kind: "session",
     area: "panel",
     title: nameOf,
     component: ({ uri }) => <p>session {uri}</p>,
   });
   workbench.editors.register({
-    id: "test.shown",
     kind: "shown",
     title: nameOf,
     component: Shown,
   });
   workbench.editors.register({
-    id: "test.panelshown",
     kind: "panelshown",
     area: "panel",
     title: nameOf,
@@ -139,7 +135,6 @@ function withFields(
   workbench: Awaited<ReturnType<typeof mounted>>["workbench"],
 ) {
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
@@ -148,7 +143,6 @@ function withFields(
     },
   });
   workbench.editors.register({
-    id: "test.input",
     kind: "input",
     area: "panel",
     title: nameOf,
@@ -371,14 +365,12 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
     inertAtFocus.push(`${area}:${String(inert !== null)}`);
   };
   workbench.editors.register({
-    id: "test.focusing",
     kind: "focusing",
     title: nameOf,
     component: ({ uri }) => <p>focusing {uri}</p>,
     focus: focusing("editor"),
   });
   workbench.editors.register({
-    id: "test.shell",
     kind: "shell",
     area: "panel",
     title: nameOf,
@@ -530,7 +522,6 @@ test("closing a panel editor tells the close listeners, and its title can change
 test("closing the panel's last editor gives the focus to the editor area's active group", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.input",
     kind: "input",
     area: "panel",
     title: nameOf,
@@ -721,7 +712,6 @@ function withTerminal(
   workbench: Awaited<ReturnType<typeof mounted>>["workbench"],
 ) {
   workbench.editors.register({
-    id: "test.terminal",
     kind: "terminal",
     area: "panel",
     title: nameOf,
@@ -821,7 +811,6 @@ test("a hidden panel is not asked for the focus", async () => {
   const { workbench, editors, space } = await mounted();
   const focus = vi.fn();
   workbench.editors.register({
-    id: "test.terminal",
     kind: "terminal",
     area: "panel",
     title: nameOf,
@@ -1046,7 +1035,6 @@ test("Reopen Closed Editor brings back an editor of the editor area, closed by i
 test("Reopen Closed Editor brings back the active space's last closed editor, not the one closed last anywhere", async () => {
   const { workbench, editors, space } = await mounted();
   workbench.editors.register({
-    id: "test.tied",
     kind: "tied",
     area: "panel",
     title: nameOf,
@@ -1396,7 +1384,6 @@ test("a panel that never held an editor, and one restored empty, keep their stri
 test("an editor closed for a space whose dock is not shown closes when it mounts, and the panel stays", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.tied",
     kind: "tied",
     area: "panel",
     title: nameOf,

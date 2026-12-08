@@ -10,7 +10,6 @@ afterEach(cleanup);
 async function mounted(fake: FakeBackend = createFake()) {
   const workbench = await testWorkbench(fake);
   workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
