@@ -658,3 +658,27 @@ test.each([
     expect(contentOf(uri).contains(focused)).toBe(true);
   },
 );
+
+test("a release open in a Helm list's inspector leaves the list's focus on its grid when the list editor is activated", async () => {
+  const fake = createFake();
+  releasing(fake);
+  const { workbench } = await mounted(fake);
+  const uri = await opening(workbench, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(releaseList());
+  });
+  await settle(8);
+  await inDetails(contentOf(uri));
+  await settle(20);
+  within(contentOf(uri)).getByRole("region", { name: /^Helm release / });
+
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+  act(() => {
+    workbench.editors.activate(uri);
+  });
+  await settle(4);
+  expect(inRoot(uri), focusedNow()).toBe(true);
+  holds(workbench, { "list.uri": uri, listFocus: true });
+});
