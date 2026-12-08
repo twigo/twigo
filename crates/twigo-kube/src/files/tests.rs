@@ -140,6 +140,40 @@ fn a_torn_read_is_read_again_200_ms_later_with_no_event() {
 }
 
 #[test]
+fn a_follower_that_ends_at_its_first_read_or_later_is_read_no_more() {
+    for ends_at in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let (sender, reads) = mpsc::channel();
+        let _watch = Watch::start(
+            "test watch",
+            vec![file.clone()],
+            move |reading| {
+                sender.send(reading.first).unwrap();
+                if reading.first == ends_at {
+                    Read::Ended
+                } else {
+                    Read::Taken
+                }
+            },
+            || {},
+        )
+        .unwrap();
+        assert!(reads.recv().unwrap());
+        if !ends_at {
+            fs::write(&file, "{}").unwrap();
+            assert!(!reads.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        fs::write(&file, "[]").unwrap();
+        assert_eq!(
+            reads.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "the thread has gone, with its follower"
+        );
+    }
+}
+
+#[test]
 fn a_save_by_rename_is_seen_and_a_file_beside_it_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");

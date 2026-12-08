@@ -49,6 +49,9 @@ pub enum Read {
     /// Not whole yet, as a write in place caught halfway is: it reads again
     /// at the next event, or 200 ms later.
     Torn,
+    /// The follower wants no more reads: the watch's thread ends, and the
+    /// watch keeps its directories until it is dropped.
+    Ended,
 }
 
 /// Why a follower reads, and what of its files the watch cannot see.
@@ -92,9 +95,9 @@ struct Watched {
 impl Watch {
     /// Watches the directories `files` need, then calls `read` before it
     /// returns, and again on a thread of its own after each change to the
-    /// files, until the watch is dropped. A panic on that thread ends it,
-    /// and `on_panic` is called from it. `name` names the thread and the
-    /// seam that arms a panic of it.
+    /// files, until the watch is dropped or `read` ends. A panic on that
+    /// thread ends it, and `on_panic` is called from it. `name` names the
+    /// thread and the seam that arms a panic of it.
     pub fn start(
         name: &'static str,
         files: Vec<PathBuf>,
@@ -116,22 +119,24 @@ impl Watch {
         let unseen = watched.follow(&files);
         let shared = Arc::new(Mutex::new(watched));
         let weak = Arc::downgrade(&shared);
-        let mut torn = read(Reading {
+        let mut last = read(Reading {
             first: true,
             unseen: &unseen,
-        }) == Read::Torn;
+        });
         let scope = inject::Scope::current();
         #[expect(
             clippy::disallowed_methods,
-            reason = "a watch's thread, which ends with its `Watch`: the loop runs under catch_unwind and a panic calls `on_panic`, through which the kubeconfig and the settings watch tell the supervisor, which starts them again, while a terminal's watch is left to tokio (ARCHITECTURE 2.1), its offers end and only the log shows it"
+            reason = "left to tokio (ARCHITECTURE 2.1): a watch's thread, which ends with its `Watch` or its follower; the loop runs under catch_unwind and a panic calls `on_panic`, through which the kubeconfig and the settings watch tell the supervisor, which starts them again, while a terminal's kubeconfig watch, the one 2.1 leaves to tokio, then offers no more of its file, and only the log shows it"
         )]
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                // Ends once the watch is dropped: the debouncer goes with it,
-                // and so does the sending half of the channel.
+                // Ends once the follower has, or once the watch is dropped:
+                // the debouncer goes with it, and so does the sending half of
+                // the channel.
                 let followed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    loop {
+                    while last != Read::Ended {
+                        let torn = last == Read::Torn;
                         let result = if torn {
                             match received.recv_timeout(RETRY) {
                                 Ok(result) => Some(result),
@@ -156,10 +161,10 @@ impl Watch {
                         };
                         drop(shared);
                         scope.check(name);
-                        torn = read(Reading {
+                        last = read(Reading {
                             first: false,
                             unseen: &unseen,
-                        }) == Read::Torn;
+                        });
                     }
                 }));
                 if followed.is_err() {

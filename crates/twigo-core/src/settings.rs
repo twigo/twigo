@@ -105,7 +105,7 @@ impl UserFiles {
             FILES.map(|file| self.path(file)).to_vec(),
             move |reading| {
                 let Some(files) = this.upgrade() else {
-                    return Read::Taken;
+                    return Read::Ended;
                 };
                 files.unseen(reading.unseen);
                 files.read(&mut settling)
