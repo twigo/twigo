@@ -102,10 +102,12 @@ fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s() {
     assert_eq!(settling.read(None, false), Read::Torn(MISSING));
     assert_eq!(settling.read(Some(""), false), Read::Torn(RETRY));
     assert_eq!(settling.read(None, false), Read::Torn(MISSING));
+    let slept = Duration::from_millis(300);
+    std::thread::sleep(slept);
     let Read::Torn(left) = settling.read(None, false) else {
         panic!("taken as missing at its second read");
     };
-    assert!(left <= MISSING);
+    assert!(left <= MISSING - slept, "{left:?}");
     std::thread::sleep(left);
     assert_eq!(settling.read(None, false), Read::Taken);
     assert_eq!(settling.read(None, false), Read::Taken);
@@ -137,6 +139,56 @@ fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside
     fs::write(dir.join("state.json"), "{}").unwrap();
     let (again, _) = reads.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(again.duration_since(torn) >= wait, "{:?}", again - torn);
+}
+
+#[test]
+fn a_torn_read_is_read_again_at_once_at_a_change_of_its_file_or_of_another_it_watches() {
+    let (_tempdir, dir) = canonical_tempdir();
+    let files = [dir.join("settings.json"), dir.join("keybindings.json")];
+    fs::write(&files[0], "{}").unwrap();
+    let (sender, reads) = mpsc::channel();
+    let read = files.clone();
+    let mut settling = Settling::default();
+    let (_watch, _) = Watch::start(
+        "test watch",
+        files.to_vec(),
+        move |_| {
+            let [settings, keybindings] = read.each_ref().map(|file| fs::read_to_string(file).ok());
+            let settled = settling.read(settings.as_deref(), settings.is_some());
+            sender
+                .send((Instant::now(), settings, keybindings))
+                .unwrap();
+            settled
+        },
+        || {},
+    )
+    .unwrap();
+    while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
+    let next = |settings: Option<&str>, keybindings: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (at, found, other) = reads
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no read found {settings:?} and {keybindings:?}"));
+            if (found.as_deref(), other.as_deref()) == (settings, keybindings) {
+                return at;
+            }
+        }
+    };
+
+    fs::remove_file(&files[0]).unwrap();
+    let missing = next(None, None);
+    fs::write(&files[1], "[]").unwrap();
+    let other = next(None, Some("[]"));
+    assert!(other - missing < MISSING / 2, "{:?}", other - missing);
+
+    fs::write(&files[0], "{}").unwrap();
+    next(Some("{}"), Some("[]"));
+    fs::remove_file(&files[0]).unwrap();
+    let missing = next(None, Some("[]"));
+    fs::write(&files[0], "{}").unwrap();
+    let again = next(Some("{}"), Some("[]"));
+    assert!(again - missing < MISSING / 2, "{:?}", again - missing);
 }
 
 #[test]
