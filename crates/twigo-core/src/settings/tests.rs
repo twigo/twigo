@@ -865,6 +865,37 @@ fn a_panic_under_the_lock_a_save_takes_leaves_the_next_save_writing() {
         fs::read_to_string(dir.path().join("settings.json")).unwrap(),
         "{}"
     );
+    assert!(files.settling.is_poisoned(), "the next read settles afresh");
+}
+
+#[test]
+fn a_save_waits_for_a_read_that_holds_the_settling() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", "{}");
+    let files = UserFiles::open(dir.path().to_owned());
+    let base = Some(version(b"{}"));
+    let held = files.settling.lock().unwrap();
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| {
+            files.save(SaveUserFile {
+                file: UserFile::Settings,
+                text: "{ }".to_owned(),
+                base,
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!saving.is_finished());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+            "{}"
+        );
+        drop(held);
+        saving.join().unwrap().unwrap();
+    });
+    assert_eq!(
+        fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+        "{ }"
+    );
 }
 
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
