@@ -605,9 +605,6 @@ export function registerEdits(
           if (uri !== undefined) await run(uri);
         },
       });
-      if (enablement) {
-        menus.append("commandPalette", { command: id, when: enablement });
-      }
       for (const [menu, group, when] of placed) {
         menus.append(menu, {
           command: id,

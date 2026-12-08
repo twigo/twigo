@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import type { Plan } from "@twigo/protocol";
 import { context, createFake, plan } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
+import type { Lookup, Workbench } from "@twigo/workbench";
 import { diffUri } from "../uri";
 import { editLookup } from "./services";
 import {
@@ -13,6 +14,13 @@ import {
   ready,
 } from "../../test/edits";
 import { setupEdit, setupManifest } from "../../test/fake";
+
+async function palette(workbench: Workbench, lookup: Lookup) {
+  const items = await workbench.quickAccess
+    .resolve(">")
+    ?.provider.items("", { lookup });
+  return (items ?? []).map(({ id }) => id);
+}
 
 function editing(friction: Plan["friction"] = { kind: "atOnce" }) {
   const fake = createFake();
@@ -119,13 +127,13 @@ test("under a policy file's lock Apply is not offered, and the diff says why in 
   expect(keys("edit.ready")).toBe(true);
   expect(keys("edit.policyLocked")).toBe(true);
   expect(keys("edit.applicable")).toBe(false);
-  const offered = (menu: "edit/diff" | "commandPalette") =>
+  expect(
     workbench
-      .actions(menu, keys, { uri })
+      .actions("edit/diff", keys, { uri })
       .flat()
-      .map(({ id }) => id);
-  expect(offered("edit/diff")).not.toContain("k8s.edit.confirm");
-  expect(offered("commandPalette")).not.toContain("k8s.edit.confirm");
+      .map(({ id }) => id),
+  ).not.toContain("k8s.edit.confirm");
+  expect(await palette(workbench, keys)).not.toContain("k8s.edit.confirm");
   const operation = vi.spyOn(workbench.operations, "run");
   await run("k8s.edit.confirm");
   expect(operation).not.toHaveBeenCalled();
@@ -496,18 +504,13 @@ test("a new manifest has no object on the server to compare with, reload or keep
   const manifest = "twigo://dev/manifest/9";
   edits.copies.write(manifest, "dev", "kind: ConfigMap\n");
   const lookup = (editor: string) => editLookup(workbench.keys, edits, editor);
-  const offered = (editor: string) =>
-    workbench
-      .actions("commandPalette", lookup(editor))
-      .flat()
-      .map(({ id }) => id);
   for (const id of [
     "k8s.edit.compareServer",
     "k8s.edit.reload",
     "k8s.edit.keepMine",
   ]) {
-    expect(offered(manifest), id).not.toContain(id);
-    expect(offered(uri), id).toContain(id);
+    expect(await palette(workbench, lookup(manifest)), id).not.toContain(id);
+    expect(await palette(workbench, lookup(uri)), id).toContain(id);
     expect(
       await workbench.commands.execute(id, lookup(manifest), {
         uri: manifest,
@@ -564,12 +567,7 @@ test("an answer that comes after the person left the space stays with its editor
   const operation = vi.spyOn(workbench.operations, "run");
   await run("k8s.edit.confirm");
   expect(operation).not.toHaveBeenCalled();
-  expect(
-    workbench
-      .actions("commandPalette", keys)
-      .flat()
-      .map(({ id }) => id),
-  ).not.toContain("k8s.edit.confirm");
+  expect(await palette(workbench, keys)).not.toContain("k8s.edit.confirm");
   await run("k8s.edit.show");
   expect(open).toHaveBeenCalledWith(diff);
   expect(edits.previews.get(uri)).toMatchObject({ shown: true });
@@ -789,11 +787,7 @@ test("a diff tab acts on the edit it shows, ⌘S stays off it, and the palette's
   const lookup = workbench.keys.lookup(null);
   expect(lookup("edit.applicable")).toBe(true);
   expect(lookup("edit.dirty")).toBe(true);
-  const palette = workbench
-    .actions("commandPalette", lookup)
-    .flat()
-    .map(({ id }) => id);
-  expect(palette).toContain("k8s.edit.confirm");
+  expect(await palette(workbench, lookup)).toContain("k8s.edit.confirm");
 
   const operation = vi.spyOn(workbench.operations, "run");
   await workbench.commands.execute("k8s.edit.confirm", lookup);
