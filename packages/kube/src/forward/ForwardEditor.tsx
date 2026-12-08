@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { Hourglass, Info, Unplug } from "lucide-react";
 import { CLUSTER_SESSIONS, type Forward } from "@twigo/protocol";
 import {
@@ -18,6 +18,7 @@ import {
   isInternalError,
   ReportLink,
   useChanges,
+  useFocusTarget,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
@@ -89,7 +90,7 @@ export function ForwardEditor({
 
 function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
   const { editors, keys } = useWorkbench();
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const [root, setRoot] = useFocusTarget(uri);
   const scoped = JSON.stringify(forwardKeys(forward));
   useEffect(() => {
     if (!root) return;
@@ -102,10 +103,6 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
       scope.dispose();
     };
   }, [root, keys, scoped]);
-  useEffect(
-    () => (root ? editors.focus.register(uri, root) : undefined),
-    [root, editors, uri],
-  );
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;

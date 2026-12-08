@@ -24,6 +24,7 @@ import {
   type ErrorLike,
   useChanges,
   useEditorShown,
+  useFocusTarget,
   useWorkbench,
 } from "@twigo/workbench";
 import { useResources } from "../discovery";
@@ -272,7 +273,7 @@ export function ReleasePage({
     found: foundTone(snapshot.overview, "helm.diagnostics"),
     usage: undefined,
   });
-  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [element, setElement] = useFocusTarget(uri, editor);
   const wide = useHeld(useClientWidth(element), FULL_PAGE);
   const [text, setText] = useState<TextState>();
   const notes = shown.get(partKey({ kind: "notes" }));
@@ -326,13 +327,6 @@ export function ReleasePage({
     filterable,
     filtered,
   ]);
-  useEffect(
-    () =>
-      editor && element
-        ? workbench.editors.focus.register(uri, element)
-        : undefined,
-    [editor, element, workbench, uri],
-  );
   useEffect(() => {
     latest.current = { text, under, show, hide, epoch };
   });

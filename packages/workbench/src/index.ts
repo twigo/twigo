@@ -41,6 +41,7 @@ export {
   useActionRoom,
   useChanges,
   useEditorShown,
+  useFocusTarget,
   useWorkbench,
 } from "./react";
 export type {

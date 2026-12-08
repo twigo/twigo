@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { GitCompare } from "lucide-react";
 import { EmptyState, Banner, Skeleton } from "@twigo/ui";
 import {
   ReportButton,
   useChanges,
   useEditorShown,
+  useFocusTarget,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
@@ -29,15 +30,9 @@ import type { EditServices } from "./services";
 const DiffView = lazy(() => import("./DiffView"));
 
 export function DiffEditor(props: EditorProps & DiffServices) {
-  const { editors } = useWorkbench();
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const { uri } = props;
-  useEffect(
-    () => (root ? editors.focus.register(uri, root) : undefined),
-    [root, editors, uri],
-  );
+  const [, root] = useFocusTarget(props.uri);
   return (
-    <div ref={setRoot} tabIndex={-1} className="h-full min-h-0 outline-none">
+    <div ref={root} tabIndex={-1} className="h-full min-h-0 outline-none">
       <Comparison {...props} />
     </div>
   );

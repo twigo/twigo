@@ -3,7 +3,9 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import type { Changes } from "./changes";
@@ -26,6 +28,25 @@ export const EditorShownContext = createContext(true);
 
 export function useEditorShown(): boolean {
   return useContext(EditorShownContext);
+}
+
+/**
+ * What takes the keyboard focus of the editor at `uri` while `enabled`
+ * (ARCHITECTURE 4.3): the element the callback ref is given, which is also
+ * returned once it is drawn. It is the root the editor's scope sits on.
+ */
+export function useFocusTarget(
+  uri: string,
+  enabled = true,
+): readonly [HTMLElement | null, (element: HTMLElement | null) => void] {
+  const { editors } = useWorkbench();
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  useEffect(
+    () =>
+      enabled && element ? editors.focus.register(uri, element) : undefined,
+    [editors, uri, enabled, element],
+  );
+  return [element, setElement];
 }
 
 /**
