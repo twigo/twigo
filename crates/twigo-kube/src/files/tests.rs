@@ -255,7 +255,7 @@ fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
 
 #[cfg(unix)]
 #[test]
-fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_says_it_passes_one() {
+fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_their_entries() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -266,31 +266,28 @@ fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_says_it_p
     symlink("loop-b", root.join("loop-a")).unwrap();
     symlink("loop-a", root.join("loop-b")).unwrap();
     let walk = |file: &str| way(&root.join(file));
-    let ends = |entry: &str, linked| Way {
+    let ends = |entry: &str, links: &[&str]| Way {
         end: Some((root.join("real/twigo"), root.join(entry))),
-        linked,
+        links: links.iter().map(|link| root.join(link)).collect(),
     };
+    let links = ["home/.config/io.twigo.ide", "home/dotfiles"];
 
     assert_eq!(
         walk("home/.config/io.twigo.ide/settings.json"),
-        ends("real/twigo/settings.json", true)
+        ends("real/twigo/settings.json", &links)
     );
     assert_eq!(
         walk("home/.config/io.twigo.ide/later/settings.json"),
-        ends("real/twigo/later", true),
+        ends("real/twigo/later", &links),
         "a directory made later"
     );
     assert_eq!(
         walk("real/twigo/settings.json"),
-        ends("real/twigo/settings.json", false)
+        ends("real/twigo/settings.json", &[])
     );
-    assert_eq!(
-        walk("loop-a/settings.json"),
-        Way {
-            end: None,
-            linked: true,
-        }
-    );
+    let looped = walk("loop-a/settings.json");
+    assert_eq!(looped.end, None);
+    assert!(looped.links.contains(&root.join("loop-b")), "{looped:?}");
 }
 
 #[cfg(unix)]
@@ -337,6 +334,25 @@ fn a_linked_directory_pointed_elsewhere_is_followed_to_its_new_end() {
     while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
     fs::write(dir.path().join("b/settings.json"), "b2").unwrap();
     read_until(&reads, Some("b2"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_watched_directory_pointed_elsewhere_is_followed_at_its_next_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("config.prod"), "prod").unwrap();
+    fs::write(root.join("config.dev"), "dev").unwrap();
+    let config = root.join("config");
+    std::os::unix::fs::symlink("config.prod", &config).unwrap();
+    let (_watch, reads) = follow(&config);
+    while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
+
+    fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink("config.dev", &config).unwrap();
+    let pointed = Instant::now();
+    read_until(&reads, Some("dev"));
+    assert!(pointed.elapsed() < RECHECK / 2, "{:?}", pointed.elapsed());
 }
 
 #[cfg(unix)]

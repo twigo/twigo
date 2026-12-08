@@ -7,9 +7,10 @@
 //! land, or the closest directory that exists, where a write makes the file
 //! and a directory made later is seen. It walks the ways again every 2 s
 //! while one passes a link, so a link pointed elsewhere is followed, rather
-//! than watch a link's directory: on macOS that would bring every file event
-//! below it into the watch, as notify's FSEvents stream gets a directory's
-//! whole tree and drops what is not watched only in its callback.
+//! than watch a link's directory, unless it watches that directory for an
+//! end: on macOS that would bring every file event below it into the watch,
+//! as notify's FSEvents stream gets a directory's whole tree and drops what
+//! is not watched only in its callback.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -144,7 +145,9 @@ struct Watched {
     /// the files, and the cache would walk the watched directories.
     debouncer: Debouncer<RecommendedWatcher, NoCache>,
     dirs: HashSet<PathBuf>,
-    /// The entries of the watched directories that lead to a file.
+    /// The entries of the watched directories that lead to a file: where a
+    /// way ends, and the links on it, so a link in a directory watched for
+    /// its end is followed at its next change.
     targets: HashSet<PathBuf>,
     /// The ways to the files as last followed.
     ways: Vec<Way>,
@@ -284,7 +287,7 @@ impl Watched {
     /// Whether a way to a file passes a symbolic link, which only a walk sees
     /// pointed elsewhere.
     fn linked(&self) -> bool {
-        self.ways.iter().any(|way| way.linked)
+        self.ways.iter().any(|way| !way.links.is_empty())
     }
 
     /// The ways to `files` now, where they are no longer those last
@@ -324,8 +327,9 @@ impl Watched {
         }
         self.targets = ways
             .iter()
-            .filter_map(|way| way.end.as_ref())
-            .map(|(_, entry)| entry.clone())
+            .flat_map(|way| way.end.iter().map(|(_, entry)| entry).chain(&way.links))
+            .filter(|entry| entry.parent().is_some_and(|dir| self.dirs.contains(dir)))
+            .cloned()
             .collect();
         let unseen = files
             .iter()
@@ -376,7 +380,8 @@ struct Way {
     /// closest directory that exists and the first entry that does not; none
     /// for a loop of links.
     end: Option<(PathBuf, PathBuf)>,
-    linked: bool,
+    /// The entries of the symbolic links on it, canonical as its end.
+    links: Vec<PathBuf>,
 }
 
 fn walk(files: &[PathBuf]) -> Vec<Way> {
@@ -386,22 +391,27 @@ fn walk(files: &[PathBuf]) -> Vec<Way> {
 fn way(file: &Path) -> Way {
     let mut way = Way {
         end: None,
-        linked: false,
+        links: Vec::new(),
     };
     let Ok(mut path) = std::path::absolute(file) else {
         return way;
     };
     for _ in 0..=LINKS {
         match step(&path) {
-            Some(Step::Link(next)) => {
-                way.linked = true;
-                path = next;
+            Some(Step::Link { dir, name, to }) => {
+                let dir = canonical(dir);
+                let entry = dir.join(name);
+                way.links.push(entry.clone());
+                let Some(to) = to else {
+                    way.end = Some((dir, entry));
+                    break;
+                };
+                path = to;
             }
-            Some(Step::End { dir, name, linked }) => {
-                let dir = dir.canonicalize().unwrap_or(dir);
+            Some(Step::End { dir, name }) => {
+                let dir = canonical(dir);
                 let entry = dir.join(name);
                 way.end = Some((dir, entry));
-                way.linked |= linked;
                 break;
             }
             None => break,
@@ -410,18 +420,24 @@ fn way(file: &Path) -> Way {
     way
 }
 
-/// Where the way to a path first meets a symbolic link, or where it ends.
+/// `dir` as the OS reports the paths of events in it.
+fn canonical(dir: PathBuf) -> PathBuf {
+    dir.canonicalize().unwrap_or(dir)
+}
+
+/// Where the way to a path first meets a symbolic link, or where it ends:
+/// at `name` in `dir`.
 enum Step {
-    /// The way goes on at this path, past a link.
-    Link(PathBuf),
-    /// `name` in `dir` is the path's last part, or the first that does not
-    /// exist, or a link that could not be read, as one replaced since it was
-    /// seen is, which the next walk sees.
-    End {
+    /// A link, past which the way goes on at `to`, or ends where the link
+    /// could not be read, as one replaced since it was seen is, which the
+    /// next walk sees.
+    Link {
         dir: PathBuf,
         name: OsString,
-        linked: bool,
+        to: Option<PathBuf>,
     },
+    /// The path's last part, or the first that does not exist.
+    End { dir: PathBuf, name: OsString },
 }
 
 /// The first step of the way to an absolute `path`: its first link, or its
@@ -446,23 +462,13 @@ fn step(path: &Path) -> Option<Step> {
         let last = rest.as_path().as_os_str().is_empty();
         match fs::symlink_metadata(&entry) {
             Ok(found) if found.is_symlink() => {
-                let Ok(to) = fs::read_link(&entry) else {
-                    return Some(Step::End {
-                        dir,
-                        name,
-                        linked: true,
-                    });
-                };
-                return Some(Step::Link(dir.join(to).join(rest.as_path())));
+                let to = fs::read_link(&entry)
+                    .ok()
+                    .map(|to| dir.join(to).join(rest.as_path()));
+                return Some(Step::Link { dir, name, to });
             }
             Ok(_) if !last => dir = entry,
-            _ => {
-                return Some(Step::End {
-                    dir,
-                    name,
-                    linked: false,
-                });
-            }
+            _ => return Some(Step::End { dir, name }),
         }
     }
     None
