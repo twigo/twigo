@@ -17,6 +17,7 @@ paths:
   - "packages/kube/src/*/actions.ts"
   - "packages/kube/src/*/register.tsx"
   - "packages/kube/src/*/keys.ts"
+  - "packages/kube/src/edit/services.ts"
   - "packages/kube/src/xterm/picks.tsx"
   - "packages/kube/src/completeness.test.ts"
 ---
