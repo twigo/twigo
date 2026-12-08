@@ -656,7 +656,8 @@ export type FileProblem = { span: TextRange, code: ErrorCode, message: string, }
 
 /**
  * Names one content of a user file, so a save can say what it was edited
- * from. Opaque to the page; equal for equal bytes.
+ * from: the SHA-256 of its bytes, as 64 lowercase hexadecimal digits.
+ * Opaque to the page; equal for equal bytes.
  */
 export type FileVersion = string;
 

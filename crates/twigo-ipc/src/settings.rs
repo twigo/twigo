@@ -23,9 +23,20 @@ pub enum UserFile {
 }
 
 /// Names one content of a user file, so a save can say what it was edited
-/// from. Opaque to the page; equal for equal bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-pub struct FileVersion(pub String);
+/// from: the SHA-256 of its bytes, as 64 lowercase hexadecimal digits.
+/// Opaque to the page; equal for equal bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, TS)]
+#[ts(type = "string")]
+pub struct FileVersion([u8; 32]);
+
+impl FileVersion {
+    /// The version of the content whose SHA-256 is `digest`.
+    pub fn new(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+}
+
+crate::hex_text!(FileVersion);
 
 /// Something wrong at a place in `keybindings.json`, which the webview
 /// reports with its own findings. Its words name the place's kind, never the

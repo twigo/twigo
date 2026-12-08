@@ -456,7 +456,7 @@ fn a_save_sends_what_it_wrote_so_the_old_bytes_put_back_before_the_next_read_are
         texts
             .borrow_and_update()
             .as_ref()
-            .map(|content| (content.text.clone(), content.version.clone()))
+            .map(|content| (content.text.clone(), content.version))
     };
 
     let saved = files

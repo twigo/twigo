@@ -241,7 +241,7 @@ impl UserFiles {
 
     fn take_keybindings(&self, read: &Result<Option<Content>, Unread>) {
         let (version, (rules, problems, left_out)) = match read {
-            Ok(Some(Content { text, version })) => (Some(version.clone()), keybindings::read(text)),
+            Ok(Some(Content { text, version })) => (Some(*version), keybindings::read(text)),
             Ok(None) => (None, (Vec::new(), Vec::new(), 0)),
             Err(why) => (None, (Vec::new(), vec![keybindings::unread(why)], 0)),
         };
@@ -335,7 +335,7 @@ impl UserFiles {
         };
         files::replace(&target, &bytes).map_err(unsaved)?;
         let written = Content::of(bytes);
-        let version = written.version.clone();
+        let version = written.version;
         self.text(file)
             .send_if_modified(|held| replace(held, Some(written)));
         Ok(UserFileSaved { version })
@@ -403,12 +403,17 @@ fn dangles(path: &Path) -> bool {
 }
 
 fn version(bytes: &[u8]) -> FileVersion {
-    FileVersion(twigo_ipc::hex::encode(digest(&SHA256, bytes).as_ref()))
+    FileVersion::new(
+        digest(&SHA256, bytes)
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 is 32 bytes"),
+    )
 }
 
 fn text_of(content: &Option<Content>) -> UserFileText {
     let (text, version) = match content {
-        Some(Content { text, version }) => (Some(text.clone()), Some(version.clone())),
+        Some(Content { text, version }) => (Some(text.clone()), Some(*version)),
         None => (None, None),
     };
     UserFileText { text, version }
