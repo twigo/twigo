@@ -114,14 +114,35 @@ fn the_schema_names_every_key_with_its_default_and_its_description() {
         })
     );
     for (key, property) in properties {
-        let description = property
-            .get("description")
-            .or_else(|| property.get("markdownDescription"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        assert!(
-            !description.is_empty() && !description.contains('\n'),
-            "{key}: {description:?}"
+        let description = property["markdownDescription"].as_str().unwrap_or_default();
+        assert!(!description.is_empty(), "{key}");
+    }
+}
+
+fn places_of(value: &Value, keyword: &str, at: &str) -> Vec<String> {
+    match value {
+        Value::Object(object) => object
+            .iter()
+            .flat_map(|(key, inner)| places_of(inner, keyword, &format!("{at}/{key}")))
+            .chain(object.contains_key(keyword).then(|| at.to_owned()))
+            .collect(),
+        Value::Array(array) => array
+            .iter()
+            .enumerate()
+            .flat_map(|(index, inner)| places_of(inner, keyword, &format!("{at}/{index}")))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn every_description_in_the_schema_is_markdown() {
+    let schema = Settings::schema();
+    for plain in ["description", "enumDescriptions"] {
+        assert_eq!(
+            places_of(&schema, plain, ""),
+            Vec::<String>::new(),
+            "{plain}"
         );
     }
 }

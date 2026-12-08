@@ -165,35 +165,24 @@ impl Settings {
 /// show the key's description on the key and on its values, with a value's
 /// own after it. A choice of documented values goes as an `enum` beside their
 /// descriptions, not as schemars' `oneOf` of described constants, where the
-/// hover takes the matched constant's description for the key's. A text with
-/// a code span goes as Markdown, which the hover would otherwise escape.
+/// hover takes the matched constant's description for the key's. Every
+/// description goes as Markdown, which a doc is.
 fn for_monaco(schema: &mut Schema) {
     if let Some((values, descriptions)) = described_values(schema) {
         schema.remove("oneOf");
         schema.insert("type".to_owned(), "string".into());
         schema.insert("enum".to_owned(), values.into());
-        let key = if descriptions.iter().any(|text| markdown(text)) {
-            "markdownEnumDescriptions"
-        } else {
-            "enumDescriptions"
-        };
-        schema.insert(key.to_owned(), descriptions.into());
+        schema.insert("markdownEnumDescriptions".to_owned(), descriptions.into());
     }
-    if let Some(Value::String(description)) = schema.remove("description") {
-        let description = unwrapped(&description);
-        let key = if markdown(&description) {
-            "markdownDescription"
-        } else {
-            "description"
-        };
-        schema.insert(key.to_owned(), description.into());
+    if let Some(description) = schema.remove("description") {
+        schema.insert("markdownDescription".to_owned(), description);
     }
 }
 
 /// The constants and their descriptions of a `oneOf` that lists only
 /// described strings, as schemars gives an enum whose unit variants all have
 /// docs.
-fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<String>)> {
+fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<Value>)> {
     schema
         .get("oneOf")?
         .as_array()?
@@ -205,24 +194,11 @@ fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<String>)> {
             }
             Some((
                 choice.get("const")?.clone(),
-                unwrapped(choice.get("description")?.as_str()?),
+                choice.get("description")?.clone(),
             ))
         })
         .collect::<Option<Vec<_>>>()
         .map(|choices| choices.into_iter().unzip())
-}
-
-/// A doc's paragraphs, each on one line, which Monaco's hover would show line
-/// by line as paragraphs.
-fn unwrapped(doc: &str) -> String {
-    doc.split("\n\n")
-        .map(|paragraph| paragraph.replace('\n', " "))
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-fn markdown(text: &str) -> bool {
-    text.contains('`')
 }
 
 /// What the saved forwards of a space do when Twigo starts.

@@ -2929,17 +2929,17 @@ export const SETTINGS_SCHEMA: object = {
   "patternProperties": {
     "^\\[context:(.+)\\]$": {
       "additionalProperties": false,
-      "markdownDescription": "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
+      "markdownDescription": "The settings a `[context:<glob>]` section may set again for the contexts\nits glob matches.",
       "properties": {
         "forwards.onStart": {
           "default": "restore",
-          "description": "What the saved forwards of a space do when Twigo starts.",
           "enum": [
             "restore",
             "stopped",
             "none"
           ],
-          "enumDescriptions": [
+          "markdownDescription": "What the saved forwards of a space do when Twigo starts.",
+          "markdownEnumDescriptions": [
             "They come back as they were: running ones start again.",
             "They come back stopped.",
             "They are forgotten; the next forward still takes a new id."
@@ -2948,7 +2948,7 @@ export const SETTINGS_SCHEMA: object = {
         },
         "terminal.usePolicyProxy": {
           "default": false,
-          "description": "Terminals of read-write contexts go through Twigo's policy proxy too, so that what they send follows the context's mode. It only adds the proxy: the policy file and the other modes turn it on whatever this says.",
+          "markdownDescription": "Terminals of read-write contexts go through Twigo's policy proxy too,\nso that what they send follows the context's mode. It only adds the\nproxy: the policy file and the other modes turn it on whatever this\nsays.",
           "type": "boolean"
         }
       },
@@ -2958,13 +2958,13 @@ export const SETTINGS_SCHEMA: object = {
   "properties": {
     "forwards.onStart": {
       "default": "restore",
-      "description": "What the saved forwards of a space do when Twigo starts.",
       "enum": [
         "restore",
         "stopped",
         "none"
       ],
-      "enumDescriptions": [
+      "markdownDescription": "What the saved forwards of a space do when Twigo starts.",
+      "markdownEnumDescriptions": [
         "They come back as they were: running ones start again.",
         "They come back stopped.",
         "They are forgotten; the next forward still takes a new id."
@@ -2973,22 +2973,22 @@ export const SETTINGS_SCHEMA: object = {
     },
     "list.flash": {
       "default": true,
-      "description": "A list's changed cells flash briefly as they change.",
+      "markdownDescription": "A list's changed cells flash briefly as they change.",
       "type": "boolean"
     },
     "terminal.usePolicyProxy": {
       "default": false,
-      "description": "Terminals of read-write contexts go through Twigo's policy proxy too, so that what they send follows the context's mode. It only adds the proxy: the policy file and the other modes turn it on whatever this says.",
+      "markdownDescription": "Terminals of read-write contexts go through Twigo's policy proxy too,\nso that what they send follows the context's mode. It only adds the\nproxy: the policy file and the other modes turn it on whatever this\nsays.",
       "type": "boolean"
     },
     "workbench.colorTheme": {
       "default": "system",
-      "description": "The colors of Twigo's windows: light or dark as the system's appearance is, or always one of them.",
       "enum": [
         "system",
         "light",
         "dark"
       ],
+      "markdownDescription": "The colors of Twigo's windows: light or dark as the system's appearance\nis, or always one of them.",
       "type": "string"
     }
   },

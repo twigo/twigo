@@ -58,7 +58,7 @@ async function hoverOf(text: string, at: string): Promise<string | undefined> {
   return hover?.contents.join("\n\n");
 }
 
-const ON_START = "What the saved forwards of a space do when Twigo starts\\.";
+const ON_START = "What the saved forwards of a space do when Twigo starts.";
 
 test.each([
   ["", ""],
@@ -69,17 +69,23 @@ test.each([
     const text = (value: string) =>
       `{${open}"forwards.onStart": "${value}"${close}}`;
     expect(await hoverOf(text("paused"), '"paused"')).toBe(ON_START);
-    const stopped = `${ON_START}\n\n\`stopped\`: They come back stopped\\.`;
+    const stopped = `${ON_START}\n\n\`stopped\`: They come back stopped.`;
     expect(await hoverOf(text("stopped"), '"stopped"')).toBe(stopped);
     expect(await hoverOf(text("stopped"), '"forwards.onStart"')).toBe(stopped);
   },
 );
 
-test("a hover on any setting's key shows its description first, at the top and in a section, and on a section the section's, its code span kept", async () => {
-  type Properties = Record<string, { default: unknown; description: string }>;
+test("a hover on any setting's key shows its description first as Markdown, at the top and in a section, and on a section the section's", async () => {
+  type Properties = Record<
+    string,
+    { default: unknown; markdownDescription: string }
+  >;
   const schema = SETTINGS_SCHEMA as {
     properties: Properties;
-    patternProperties: Record<string, { properties: Properties }>;
+    patternProperties: Record<
+      string,
+      { markdownDescription: string; properties: Properties }
+    >;
   };
   const [section] = Object.values(schema.patternProperties);
   if (!section) throw new Error("no section");
@@ -88,19 +94,20 @@ test("a hover on any setting's key shows its description first, at the top and i
     [section.properties, (entry) => `{"[context:prod-*]": {${entry}}}`],
   ];
   for (const [properties, place] of places) {
-    for (const [key, { default: value, description }] of Object.entries(
+    for (const [key, { default: value, markdownDescription }] of Object.entries(
       properties,
     )) {
       const hover = await hoverOf(
         place(`"${key}": ${JSON.stringify(value)}`),
         `"${key}"`,
       );
-      const shown = hover?.replace(/\\(.)/g, "$1");
-      expect(shown?.slice(0, description.length), key).toBe(description);
+      expect(hover?.slice(0, markdownDescription.length), key).toBe(
+        markdownDescription,
+      );
     }
   }
   expect(await hoverOf('{"[context:prod-*]": {}}', '"[context')).toBe(
-    "The settings a `[context:<glob>]` section may set again for the contexts its glob matches.",
+    section.markdownDescription,
   );
 });
 
