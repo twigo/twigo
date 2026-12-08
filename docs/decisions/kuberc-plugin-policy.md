@@ -52,5 +52,6 @@ A Preference it reads is validated whichever file it came from, and an invalid p
 - An allowlist resolves its bare entries afresh at each check, where client-go keeps what one resolved for the authenticator's life: kubectl's process is short, and Twigo's runs for days.
 - A context whose plugin is missing or denied looks again every 2 s while a page follows it, since an allowlist's entries and the command resolve on programs that may be installed later, and nothing tells Twigo.
 - A login shell with no `HOME` has no kuberc, where kubectl would read `.kube/kuberc` below its working directory.
+- While the login shell's environment fails, Twigo follows the kuberc of its own environment, as it does for `PATH`, `HOME` and `KUBECONFIG`: a `KUBERC` set only in the shell's rc file is not seen until Retry succeeds, and trust still holds.
 - kubectl in a terminal reads kuberc itself, and the credential Twigo's policy proxy sends upstream comes through the same runner, so the policy holds there too.
 - Only Unix's `LookPath` is mirrored; Windows is not.
