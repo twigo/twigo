@@ -2,7 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import type { ObjectRef } from "@twigo/protocol";
 import { ActionRow, EmptyState, FullActionRow, IconButton } from "@twigo/ui";
-import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
+import {
+  useChanges,
+  useScopeKeys,
+  useWorkbench,
+  type EditorProps,
+} from "@twigo/workbench";
 import {
   CAPABILITY_PREFIXES,
   type Asked,
@@ -192,39 +197,29 @@ function ObjectPage({
     tab === "history"
       ? marks.listed(uri, snapshot.history?.revisions ?? []).length
       : 0;
-  const scoped = JSON.stringify({
-    ...capabilities.values(uri, referenced),
-    ...(known && { ...rowState(known, header && printed) }),
-    "resource.noContainerRuns": noContainerRuns(snapshot.overview),
-  });
-  useEffect(() => {
-    if (!element || !input) return;
-    const scope = keys.scope(element);
-    scope.set("pageFocus", page);
-    scope.set(OBJECT_URI, page ? uri : undefined);
-    scope.set(OBJECT_FILTERED, filtered);
-    scope.set(OBJECT_SUBJECT, named);
-    for (const [key, value] of Object.entries(markKeys(uri, held)))
-      scope.set(key, value);
-    scope.set("resource.selected", named !== undefined);
-    scope.set("resource.logs", logsKind(input.gvr) !== undefined);
-    scope.set("resource.shell", canShell(input.gvr));
-    scope.set("resource.forward", canForward(input.gvr));
-    scope.set("resource.group", input.gvr.group);
-    scope.set("resource.namespaced", known?.namespaced ?? false);
-    scope.set(
-      "resource.scalable",
-      known?.subresources.includes("scale") ?? false,
-    );
-    scope.set("resource.kind", known?.kind ?? "");
-    for (const [key, value] of Object.entries(
-      JSON.parse(scoped) as Record<string, boolean>,
-    ))
-      scope.set(key, value);
-    return () => {
-      scope.dispose();
-    };
-  }, [keys, element, input, known, page, filtered, uri, scoped, named, held]);
+  useScopeKeys(
+    element,
+    input
+      ? {
+          pageFocus: page,
+          [OBJECT_URI]: page ? uri : undefined,
+          [OBJECT_FILTERED]: filtered,
+          [OBJECT_SUBJECT]: named,
+          ...markKeys(uri, held),
+          "resource.selected": named !== undefined,
+          "resource.logs": logsKind(input.gvr) !== undefined,
+          "resource.shell": canShell(input.gvr),
+          "resource.forward": canForward(input.gvr),
+          "resource.group": input.gvr.group,
+          "resource.namespaced": known?.namespaced ?? false,
+          "resource.scalable": known?.subresources.includes("scale") ?? false,
+          "resource.kind": known?.kind ?? "",
+          ...capabilities.values(uri, referenced),
+          ...(known && rowState(known, header && printed)),
+          "resource.noContainerRuns": noContainerRuns(snapshot.overview),
+        }
+      : {},
+  );
   const statusLocked = hasStatusSubresource(resources, input?.gvr);
   const manifest = snapshot.manifest;
   useEffect(() => {

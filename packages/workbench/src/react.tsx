@@ -54,7 +54,7 @@ export function useFocusTarget(
 /**
  * `values` on the context key scope of `element`, which is made once for the
  * element and written on each render: a value that has not changed emits
- * nothing (ARCHITECTURE 5.1).
+ * nothing, and a key that `values` no longer has is unset (ARCHITECTURE 5.1).
  */
 export function useScopeKeys(
   element: Element | null,
@@ -62,6 +62,7 @@ export function useScopeKeys(
 ): void {
   const { keys } = useWorkbench();
   const scope = useRef<Scope>(undefined);
+  const written = useRef<readonly string[]>([]);
   useLayoutEffect(() => {
     if (!element) return;
     const made = keys.scope(element);
@@ -72,9 +73,13 @@ export function useScopeKeys(
     };
   }, [keys, element]);
   useLayoutEffect(() => {
+    for (const key of written.current) {
+      if (!(key in values)) scope.current?.set(key, undefined);
+    }
     for (const [key, value] of Object.entries(values)) {
       scope.current?.set(key, value);
     }
+    written.current = Object.keys(values);
   });
 }
 
