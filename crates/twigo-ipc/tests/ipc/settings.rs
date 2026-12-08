@@ -136,6 +136,14 @@ fn places_of(value: &Value, keyword: &str, at: &str) -> Vec<String> {
 }
 
 #[test]
+fn no_setting_gives_its_values_as_a_one_of() {
+    assert_eq!(
+        places_of(&Settings::schema(), "oneOf", ""),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn every_description_in_the_schema_is_markdown() {
     let schema = Settings::schema();
     for plain in ["description", "enumDescriptions"] {

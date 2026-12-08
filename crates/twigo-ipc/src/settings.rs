@@ -163,7 +163,7 @@ impl Settings {
 
 /// Gives the docs as VS Code's settings give theirs, for Monaco's hover to
 /// show the key's description on the key and on its values, with a value's
-/// own after it. A choice of documented values goes as an `enum` beside their
+/// own after it. A choice of values goes as an `enum` beside their
 /// descriptions, not as schemars' `oneOf` of described constants, where the
 /// hover takes the matched constant's description for the key's. Every
 /// description goes as Markdown, which a doc is.
@@ -179,26 +179,31 @@ fn for_monaco(schema: &mut Schema) {
     }
 }
 
-/// The constants and their descriptions of a `oneOf` that lists only
-/// described strings, as schemars gives an enum whose unit variants all have
-/// docs.
+/// The values and their descriptions of a `oneOf` that lists only strings,
+/// as schemars gives an enum of unit variants: a described constant for each
+/// variant with a doc, and one `enum` of those without, which get an empty
+/// description.
 fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<Value>)> {
-    schema
-        .get("oneOf")?
-        .as_array()?
-        .iter()
-        .map(|choice| {
-            let choice = choice.as_object()?;
-            if choice.len() != 3 || choice.get("type")? != "string" {
-                return None;
+    let mut values = Vec::new();
+    let mut descriptions = Vec::new();
+    for choice in schema.get("oneOf")?.as_array()? {
+        let choice = choice.as_object()?;
+        if choice.get("type")? != "string" {
+            return None;
+        }
+        match (choice.len(), choice.get("const"), choice.get("enum")) {
+            (3, Some(value), None) => {
+                values.push(value.clone());
+                descriptions.push(choice.get("description")?.clone());
             }
-            Some((
-                choice.get("const")?.clone(),
-                choice.get("description")?.clone(),
-            ))
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(|choices| choices.into_iter().unzip())
+            (2, None, Some(Value::Array(undocumented))) => {
+                values.extend(undocumented.iter().cloned());
+                descriptions.extend(undocumented.iter().map(|_| Value::from("")));
+            }
+            _ => return None,
+        }
+    }
+    Some((values, descriptions))
 }
 
 /// What the saved forwards of a space do when Twigo starts.
@@ -259,4 +264,39 @@ pub struct KeybindingsFile {
     /// How many rules Rust left out for their shape: a rule may have
     /// several of `problems`.
     pub left_out: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use schemars::transform::{RecursiveTransform, Transform};
+    use schemars::{JsonSchema, schema_for};
+    use serde::Serialize;
+    use serde_json::json;
+
+    use super::for_monaco;
+
+    #[derive(Serialize, JsonSchema)]
+    #[serde(rename_all = "camelCase")]
+    enum Mixed {
+        Plain,
+        /// Documented.
+        Documented,
+        Other,
+    }
+
+    #[test]
+    fn values_with_no_doc_join_those_with_one_in_the_enum_with_an_empty_description() {
+        let mut schema = schema_for!(Mixed);
+        schema.remove("$schema");
+        schema.remove("title");
+        RecursiveTransform(for_monaco).transform(&mut schema);
+        assert_eq!(
+            schema.to_value(),
+            json!({
+                "type": "string",
+                "enum": [Mixed::Plain, Mixed::Other, Mixed::Documented],
+                "markdownEnumDescriptions": ["", "", "Documented."],
+            })
+        );
+    }
 }
