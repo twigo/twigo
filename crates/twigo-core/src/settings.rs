@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex};
 use aws_lc_rs::digest::{SHA256, digest};
 use tokio::sync::watch;
 use twigo_ipc::{
-    ErrorCode, FileVersion, IpcError, KeybindingsFile, SaveUserFile, Settings, UserFile,
-    UserFileSaved, UserFileText,
+    ColorTheme, ErrorCode, FileVersion, IpcError, KeybindingsFile, SaveUserFile, Settings,
+    UserFile, UserFileSaved, UserFileText,
 };
 use twigo_kube::files::{self, Read, Settling, Watch};
 use twigo_log::problems;
@@ -480,6 +480,12 @@ impl Core {
             }
         };
         window.follow(Follows::Keybindings, Unfollow::spawn(turn, follower));
+    }
+
+    /// The theme `settings.json` sets, which the main window is built with so
+    /// that its first paint is in it.
+    pub fn color_theme(&self) -> ColorTheme {
+        self.user_files.layers.borrow().top.workbench_color_theme
     }
 
     /// The JSON Schema of `settings.json`, as JSON text.

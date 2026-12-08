@@ -786,6 +786,33 @@ fn reveal_shows_the_file_or_the_closest_directory_above_it() {
     );
 }
 
+#[test]
+fn the_window_is_built_in_the_theme_the_file_sets() {
+    let root = tempfile::tempdir().unwrap();
+    let theme = |settings: Option<&str>| {
+        let dir = tempfile::tempdir_in(root.path()).unwrap();
+        let test = TestCore::new(dir.path());
+        let test = match settings {
+            Some(text) => test.settings(text),
+            None => test,
+        };
+        test.core().0.color_theme()
+    };
+    assert_eq!(theme(None), ColorTheme::System);
+    assert_eq!(
+        theme(Some(r#"{"workbench.colorTheme": "light"}"#)),
+        ColorTheme::Light
+    );
+    assert_eq!(
+        theme(Some(r#"{"workbench.colorTheme": "dark"}"#)),
+        ColorTheme::Dark
+    );
+    assert_eq!(
+        theme(Some(r#"{"workbench.colorTheme": "blue"}"#)),
+        ColorTheme::System
+    );
+}
+
 async fn next<T>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> T {
     tokio::time::timeout(Duration::from_secs(10), sent.recv())
         .await

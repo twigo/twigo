@@ -15,17 +15,14 @@ import { StartupFailure } from "./App";
 import { installAgentAttention } from "./attention";
 import { logWebviewErrors } from "./diagnostics";
 import { installNativeMenu } from "./nativeMenu";
+import { startTheme } from "./theme";
 import { installZoom } from "./zoom";
 import "./index.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root");
 
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = () =>
-  document.documentElement.classList.toggle("dark", dark.matches);
-applyTheme();
-dark.addEventListener("change", applyTheme);
+const installTheme = startTheme();
 document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 
 const HOW_TO_START =
@@ -69,6 +66,7 @@ async function start(backend: Backend) {
     import.meta.env.DEV,
   );
   registerKube(workbench);
+  installTheme(workbench);
   await installZoom(workbench);
   if (isTauri()) installAgentAttention(workbench);
   if (isTauri() && workbench.platform === "mac") installNativeMenu(workbench);

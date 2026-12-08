@@ -1,7 +1,8 @@
 //! The main window: built in `setup` once the log is open and the app's state
 //! is managed, before the core's duties start, and kept on the app's own pages.
 
-use tauri::{App, Runtime, Url, WebviewWindowBuilder};
+use tauri::{App, Runtime, Theme, Url, WebviewWindowBuilder};
+use twigo_ipc::ColorTheme;
 
 /// Tauri's origin for the bundle: a custom scheme everywhere but Windows
 /// (tauri 2.12.7, `protocol::origin`).
@@ -13,15 +14,25 @@ const BUNDLE: &str = if cfg!(windows) {
 
 /// `windows[0]` of the config, which has `"create": false`, so that a window
 /// that cannot be built fails inside `setup` and the panic's record reaches
-/// the log.
-pub fn build<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
+/// the log. It is built in `theme`, so that its first paint is in the
+/// person's choice (tao 0.38.0 sets the app's appearance on macOS).
+pub fn build<R: Runtime>(app: &App<R>, theme: ColorTheme) -> tauri::Result<()> {
     let config = app.config();
     let dev_server = config.build.dev_url.as_ref().filter(|_| tauri::is_dev());
     let pages = pages(dev_server);
     WebviewWindowBuilder::from_config(app.handle(), &config.app.windows[0])?
+        .theme(window_theme(theme))
         .on_navigation(move |url| is_app_page(url, &pages))
         .build()?;
     Ok(())
+}
+
+fn window_theme(theme: ColorTheme) -> Option<Theme> {
+    match theme {
+        ColorTheme::System => None,
+        ColorTheme::Light => Some(Theme::Light),
+        ColorTheme::Dark => Some(Theme::Dark),
+    }
 }
 
 fn pages(dev_server: Option<&Url>) -> Vec<Url> {
@@ -71,8 +82,15 @@ mod tests {
             });
         let app = tauri::test::mock_builder().build(context).unwrap();
         assert!(app.get_webview_window("main").is_none());
-        build(&app).unwrap();
+        build(&app, ColorTheme::System).unwrap();
         assert!(app.get_webview_window("main").is_some());
+    }
+
+    #[test]
+    fn the_window_takes_the_theme_the_file_sets_and_the_system_s_for_none() {
+        assert_eq!(window_theme(ColorTheme::System), None);
+        assert_eq!(window_theme(ColorTheme::Light), Some(Theme::Light));
+        assert_eq!(window_theme(ColorTheme::Dark), Some(Theme::Dark));
     }
 
     fn refused(pages: &[Url], urls: &[&str]) {
