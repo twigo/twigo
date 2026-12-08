@@ -35,8 +35,10 @@ pub(crate) async fn diagnose(
 }
 
 /// The verb the person lacks: `get` on every release, and `create` where
-/// the release asks it too, none where both are allowed or where a review or
-/// the release cannot be read, since the refusal then came from elsewhere.
+/// the release asks it too. None where both are allowed or the release is
+/// before 1.35, since the refusal then came from elsewhere, and none where a
+/// review or the release cannot be read, since its cause is then unknown and
+/// stays the server's.
 async fn missing(
     clients: &Clients,
     namespace: &str,

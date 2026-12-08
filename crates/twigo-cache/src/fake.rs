@@ -37,10 +37,11 @@ use crate::view::labels::Selector;
 
 pub type Body = UnsyncBoxBody<Bytes, Infallible>;
 
-/// What an access review asks, and a rule that answers it yes as RBAC's does:
-/// by the namespace (none for every namespace), the verb, the resource and
-/// its subresource, and the name, where a rule without one covers every name
-/// and a resource's rule never covers its subresources.
+/// What an access review asks, and a rule that answers it yes. They match on
+/// the namespace, the verb, the resource and its subresource exactly, so a
+/// rule with no namespace answers only a review asked with none, where an
+/// RBAC cluster-wide grant answers a namespaced one too, and a resource's rule
+/// never covers its subresources; a rule with no name covers every name.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Rule {
     namespace: Option<String>,
