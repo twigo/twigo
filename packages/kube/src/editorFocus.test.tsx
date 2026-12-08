@@ -1,7 +1,13 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { UserFile } from "@twigo/protocol";
 import { context, createFake, type FakeBackend } from "@twigo/protocol/testing";
-import { PAGES, WorkbenchView, type Workbench } from "@twigo/workbench";
+import {
+  PAGES,
+  useWorkbench,
+  WorkbenchView,
+  type Workbench,
+} from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { tabOf } from "@twigo/workbench/testing";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -11,6 +17,7 @@ import { forward, forwarding, SERVICES } from "../test/forward";
 import { releaseList, releasing } from "../test/helm";
 import { shelling } from "../test/exec";
 import { terminals, withTerminalLayout } from "../test/terminal";
+import { TextStandIn, type StandInProps } from "../test/textStandIn";
 import { settle } from "../test/workbench";
 import {
   diffUri,
@@ -23,41 +30,20 @@ import {
 } from "./uri";
 import { registerKube } from "./register";
 
-vi.mock("./edit/YamlEditor", async () => {
-  const { useEffect, useRef } = await import("react");
-  function YamlStandIn({
-    uri,
-    buffers,
-  }: {
-    uri: string;
-    buffers?: {
-      buffer(
-        uri: string,
-        make: () => { model: unknown; view: null; focus?: () => void },
-      ): { focus?: () => void };
-      takeFocus(uri: string): boolean;
-    };
-  }) {
-    const field = useRef<HTMLTextAreaElement>(null);
-    useEffect(() => {
-      const buffer = buffers?.buffer(uri, () => ({
-        model: { dispose: () => undefined },
-        view: null,
-      }));
-      if (buffer) {
-        buffer.focus = () => {
-          field.current?.focus();
-        };
-      }
-      if (buffers?.takeFocus(uri)) field.current?.focus();
-      return () => {
-        if (buffer) buffer.focus = undefined;
-      };
-    }, [uri, buffers]);
-    return <textarea ref={field} aria-label="YAML" />;
-  }
-  return { default: YamlStandIn };
-});
+vi.mock("./edit/YamlEditor", () => ({
+  default: ({ uri, buffers }: Omit<StandInProps, "label">) => (
+    <TextStandIn uri={uri} buffers={buffers} label="YAML" />
+  ),
+}));
+
+vi.mock("../../workbench/src/userfiles/JsonEditor", () => ({
+  default: function JsonStandIn({ file }: { file: string }) {
+    const { buffers } = useWorkbench();
+    return (
+      <TextStandIn uri={`twigo:///${file}`} buffers={buffers} label="JSON" />
+    );
+  },
+}));
 
 vi.mock("./edit/DiffView", () => ({ default: () => <pre /> }));
 
@@ -90,6 +76,13 @@ async function opening(workbench: Workbench, uri: string): Promise<string> {
   });
   await settle(20);
   return uri;
+}
+
+function fileOnDisk(fake: FakeBackend, file: UserFile): void {
+  fake.reply("user_file_watch", (_request, stream) => {
+    stream.push({ file, text: "[]", version: "v1" });
+    return null;
+  });
 }
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {
@@ -248,6 +241,18 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
   },
   agents: {
     open: (workbench) => opening(workbench, "twigo:///agents"),
+  },
+  settings: {
+    script: (fake) => {
+      fileOnDisk(fake, "settings");
+    },
+    open: (workbench) => opening(workbench, "twigo:///settings"),
+  },
+  keybindings: {
+    script: (fake) => {
+      fileOnDisk(fake, "keybindings");
+    },
+    open: (workbench) => opening(workbench, "twigo:///keybindings"),
   },
 };
 
