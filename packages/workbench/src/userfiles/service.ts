@@ -145,7 +145,7 @@ export class UserFiles {
     held.copy =
       text === (disk.text ?? "")
         ? undefined
-        : { text, base: held.copy?.base ?? disk.version };
+        : { text, base: held.copy ? held.copy.base : disk.version };
     this.#changed(file);
   }
 

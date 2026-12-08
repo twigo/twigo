@@ -156,6 +156,20 @@ test("a save of a file that did not exist is made of no version", async () => {
   ]);
 });
 
+test("a copy made while the file did not exist stays a copy of no file: one created from outside is a change under it until the person chooses, however much is typed", async () => {
+  const { files, fake, read } = await followed(null);
+  fake.reply("user_file_save", { version: C });
+  files.edit("settings", "{ ");
+  read('{"outside": 1}', B);
+  expect(files.changed("settings")).toBe(true);
+  files.edit("settings", '{ "a"');
+  expect(files.changed("settings")).toBe(true);
+  await act(() => files.save("settings"));
+  expect(fake.requests("user_file_save")).toEqual([
+    { file: "settings", text: '{ "a"', base: null },
+  ]);
+});
+
 test("a save that the core refuses leaves the copy, and a change that arrives after it says the file changed", async () => {
   const { files, fake, read } = await followed();
   fake.reply("user_file_save", () => {
