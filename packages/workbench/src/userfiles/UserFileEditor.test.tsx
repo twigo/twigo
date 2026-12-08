@@ -18,6 +18,7 @@ import {
   DISCARD_USER_FILE,
   KEEP_MINE_USER_FILE,
   RELOAD_USER_FILE,
+  REVEAL_USER_FILE,
   SAVE_USER_FILE,
 } from "./ids";
 import { keybindingsSchema } from "./schemas";
@@ -336,6 +337,7 @@ test.each([
 test("the file's keys hold in its tab alone: a person's rule on its commands acts there and nowhere else, and so does Save on mod+s", async () => {
   const backend = scripted("settings", '{"a": 1}');
   backend.reply("user_file_save", { version: "v2" });
+  backend.reply("user_file_reveal", null);
   const { workbench, model } = await shown("settings", backend);
   const { keybindings, keys, quickAccess, userFiles, editors } = workbench;
   vi.spyOn(editors, "active", "get").mockReturnValue("twigo:///settings");
@@ -346,6 +348,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
     { key: "mod+alt+d", command: DISCARD_USER_FILE },
     { key: "mod+alt+r", command: RELOAD_USER_FILE },
     { key: "mod+alt+k", command: KEEP_MINE_USER_FILE },
+    { key: "mod+alt+v", command: REVEAL_USER_FILE },
   ]);
   keys.set("editorFocus", true);
   const dispatch = (event: KeyboardEvent) => {
@@ -376,9 +379,16 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
       .sort();
   };
 
+  expect(await palette(editor)).toEqual([REVEAL_USER_FILE]);
+  expect(await palette(sidebar)).toEqual([]);
+  await press(sidebar, "v");
+  expect(backend.requests("user_file_reveal")).toEqual([]);
+  await press(editor, "v");
+  expect(backend.requests("user_file_reveal")).toEqual(["settings"]);
+
   type(model, '{"a": 2}');
   expect(await palette(editor)).toEqual(
-    [SAVE_USER_FILE, DISCARD_USER_FILE].sort(),
+    [SAVE_USER_FILE, DISCARD_USER_FILE, REVEAL_USER_FILE].sort(),
   );
   expect(await palette(sidebar)).toEqual([]);
   await press(sidebar, "d");
@@ -399,6 +409,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
       DISCARD_USER_FILE,
       RELOAD_USER_FILE,
       KEEP_MINE_USER_FILE,
+      REVEAL_USER_FILE,
     ].sort(),
   );
   expect(await palette(sidebar)).toEqual([]);

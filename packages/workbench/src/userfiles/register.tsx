@@ -99,7 +99,6 @@ export function registerUserFiles(workbench: Workbench): void {
     title: string;
     icon: typeof Save;
     enablement?: string;
-    internal?: boolean;
     menu: readonly ["userFile/toolbar" | "userFile/changed", string, string?];
     run: (file: UserFile) => void | Promise<void>;
   }[] = [
@@ -145,27 +144,18 @@ export function registerUserFiles(workbench: Workbench): void {
       id: REVEAL_USER_FILE,
       title: "Reveal File",
       icon: FolderOpen,
-      internal: true,
+      enablement: "userFile.name",
       menu: ["userFile/toolbar", "navigation"],
       run: reveal,
     },
   ];
-  for (const {
-    id,
-    title,
-    icon,
-    enablement,
-    internal,
-    menu,
-    run,
-  } of definitions) {
+  for (const { id, title, icon, enablement, menu, run } of definitions) {
     commands.register({
       id,
       title,
       category: "Preferences",
       icon,
       ...(enablement && { enablement }),
-      ...(internal && { internal }),
       run: async (_args, lookup) => {
         const file = fileOf(lookup("userFile.name"));
         if (file === undefined) return;
