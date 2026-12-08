@@ -2,7 +2,8 @@
 //! started from the Dock gets launchd's minimal `PATH`, so Twigo asks the
 //! login shell to run Twigo again with `--dump-env`, reads the environment
 //! that copy was given, and hands it to every child process it starts.
-//! Twigo's own process environment is never changed.
+//! Twigo's own process environment changes only while it has one thread, for
+//! its web engine on Linux, which the login shell and those never get ([`hide`]).
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -25,6 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{ExitStatus, Stdio};
+use std::sync::OnceLock;
 
 #[cfg(unix)]
 use nix::errno::Errno;
@@ -49,6 +51,14 @@ use shell::Syntax;
 pub use terminal::Startup;
 
 type Vars = BTreeMap<OsString, OsString>;
+
+static HIDDEN: OnceLock<&'static str> = OnceLock::new();
+
+/// Keeps `name`, the one variable Twigo set in its own environment, from the
+/// login shell and every process that gets a [`ShellEnv`].
+pub fn hide(name: &'static str) {
+    let _ = HIDDEN.set(name);
+}
 
 /// The argument that makes Twigo print its environment and exit, followed
 /// by the two halves of the marker to frame it with; `main()` checks for it
@@ -84,7 +94,11 @@ impl std::fmt::Debug for ShellEnv {
 impl ShellEnv {
     /// Twigo's own environment, for when the login shell's is unknown.
     pub fn from_process() -> Self {
-        Self(std::env::vars_os().collect())
+        Self(
+            std::env::vars_os()
+                .filter(|(name, _)| HIDDEN.get().is_none_or(|hidden| name != hidden))
+                .collect(),
+        )
     }
 
     pub fn get(&self, name: impl AsRef<OsStr>) -> Option<&OsStr> {
@@ -351,6 +365,9 @@ fn spawn(shell: &Path, call: &[&OsStr]) -> io::Result<(tokio::process::Child, pi
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer);
+    if let Some(hidden) = HIDDEN.get() {
+        command.env_remove(hidden);
+    }
     // SAFETY: setsid is async-signal-safe.
     unsafe {
         command.pre_exec(|| {

@@ -200,10 +200,12 @@ fn stated(
         fact(
             FactId::Engine,
             "Engine",
-            match &facts.engine_version {
-                Some(version) => format!("{} {version}", facts.engine),
-                None => facts.engine.to_owned(),
-            },
+            [facts.engine]
+                .into_iter()
+                .chain(facts.engine_version.as_deref())
+                .chain(facts.rendering.iter().copied())
+                .collect::<Vec<_>>()
+                .join(" "),
             false,
         ),
     ];

@@ -22,6 +22,9 @@ pub struct Facts {
     pub engine: &'static str,
     /// The engine's version as Tauri reads it, none where it cannot.
     pub engine_version: Option<String>,
+    /// The names of the variables that change how WebKitGTK renders, whether
+    /// Twigo or the person set them; none elsewhere.
+    pub rendering: Vec<&'static str>,
 }
 
 impl Facts {
@@ -44,6 +47,7 @@ impl Facts {
                 "WebKitGTK"
             },
             engine_version,
+            rendering: Vec::new(),
         }
     }
 
@@ -56,6 +60,7 @@ impl Facts {
             arch = self.arch,
             engine = self.engine,
             engine_version = self.engine_version.as_deref(),
+            rendering = (!self.rendering.is_empty()).then(|| self.rendering.join(" ")),
             filter,
             "Twigo started"
         );

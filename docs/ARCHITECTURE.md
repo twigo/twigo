@@ -2285,7 +2285,7 @@ What a person needs when something goes wrong, and what a bug report holds, star
 - **What a line is.**
   JSON, one line per event: `timestamp`, `level`, `target` (the module path, so `TWIGO_LOG=warn,twigo=info,twigo_kube::credentials=debug` adds the debug lines of one module to the default) and `fields`, whose `message` is words.
   Identifying values travel as fields of fixed names, `context`, `space`, `cluster`, `server`, `user`, `namespace`, `object`, `path` and `url`, never inside the message, so a report can alias a value by the field that carries it.
-  The first line of each run holds its facts: Twigo's version, the commit (`local build` for a build that was not given one), the OS and its version, the architecture, the web engine and its version, and the filter in force.
+  The first line of each run holds its facts: Twigo's version, the commit (`local build` for a build that was not given one), the OS and its version, the architecture, the web engine, its version and, on Linux, the variables in force that change how it renders (6.7), and the filter in force.
   The `log` records of Tauri and the libraries arrive as events through `tracing-log`, and so do the `tracing` events of kube-client, hyper-util and h2, each once.
 - **Written when it happens.**
   Each line is one append under a lock, so a line is on disk when the call returns, and a panic's record is there before the hook returns.
@@ -2350,7 +2350,7 @@ What a bug report holds, and how it leaves the machine, is Rust's to decide, sin
 `report_problem`, `report_open_issue` and `report_save` are its commands, in `twigo-core`'s `report` module; Report a Problem… (Help) opens the dialog that calls them.
 
 - **What it holds.**
-  - Facts, each with an id, a label and a value: Twigo's version and commit, the OS and its version, the architecture, the web engine and its version, the Kubernetes versions of the clusters this run asked, without their names, and the place (`file:line`) of the newest panic of this run or the previous one.
+  - Facts, each with an id, a label and a value: Twigo's version and commit, the OS and its version, the architecture, the web engine, its version and its rendering variables, the Kubernetes versions of the clusters this run asked, without their names, and the place (`file:line`) of the newest panic of this run or the previous one.
     The person can untick the last two.
   - The log: the last 200 records or 32 KiB of `twigo.log` and `twigo.1.log`, whichever is less, as text lines of time, level, target, message and `field=value` pairs, with a field of several lines, such as a panic's backtrace, below its line.
     A record counts for at most 8 KiB of the window, so four fit however long they are, and its text is cut at that size, at a line and a panic's backtrace before its message, with the bytes it left out said, so one long record never leaves the log empty.
@@ -2839,7 +2839,8 @@ That is why `aws`, `gke-gcloud-auth-plugin` and `kubelogin` "are not found" in L
   - If the shell runs but the binary prints nothing, the shell runs `/bin/sh -c 'set +x; printf %s%s "$1" "$2"; /usr/bin/env -0; printf %s%s "$1" "$2"' sh <head> <tail>` instead, `set +x` because bash as `/bin/sh` traces when an exported `SHELLOPTS` holds `xtrace`.
     Both runs share the one 10 s timeout.
 - **The result** is an `Arc<ShellEnv>` applied to every child process: exec plugins, terminals, tier-3 processes, agents.
-  Twigo never calls `set_var` on its own process; that is unsafe once threads exist.
+  Twigo never calls `set_var` on its own process while it has other threads, which is unsafe.
+  Before that `main()` sets at most one variable, for WebKitGTK on Linux (6.7), which the login shell and these children never get (`twigo_env::hide`).
 - **The core reads `KUBECONFIG` and the proxy variables from `ShellEnv` explicitly**, in the catalog and in the connector, and `PATH`, `HOME`, `KUBERC` and `KUBECTL_KUBERC` for the exec plugins and kuberc's policy (6.2).
   kube-rs reads them from the process environment, which on a Dock launch is launchd's.
 - **`--dump-env` is handled in `main()` before the Tauri builder**, so the single-instance plugin does not swallow it; `twigo mcp` is handled there too, right after Tauri's generated context, which names the identifier its socket's place goes by (6.6).
@@ -3657,6 +3658,10 @@ Best effort:
   - Signed updater artifacts (minisign, new key).
   - macOS notarization; Linux AppImage, deb and rpm.
     Flatpak is excluded, since exec plugins are host binaries.
+  - WebKitGTK 2.50 is the oldest supported: the deb requires it, and an older one is a warning in the log.
+- **Rendering on Linux** ([decision](decisions/linux-rendering.md)).
+  - With NVIDIA's own driver WebKitGTK can show a blank window or die as it starts, and variables it reads once avoid that: `main()` sets the one that `webkit2gtk-nvidia-quirk` says the machine needs, while the process has one thread and only where the person set none.
+  - `twigo --safe-rendering` renders without the GPU for one run, whatever the machine and the environment say.
   - `cargo deny`, `pnpm audit`, an SBOM per release.
 
 ## 7. Scope and risks

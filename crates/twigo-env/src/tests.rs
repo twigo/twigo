@@ -283,3 +283,17 @@ async fn a_failure_s_debug_leaves_out_what_the_shell_printed() {
     let printed = format!("{failed:?} {status:?}");
     assert!(!printed.contains("hunter2"), "{printed}");
 }
+
+#[tokio::test]
+async fn a_variable_twigo_set_for_itself_reaches_no_child() {
+    const OWN: &str = "CARGO_PKG_DESCRIPTION";
+    assert!(std::env::var_os(OWN).is_some(), "cargo sets it");
+    hide(OWN);
+    let fakes = Fakes::new();
+    let shell = fakes.script("sh", r#"eval "$4""#);
+    let resolved = fakes.resolve(&shell).await.expect("an environment");
+    for env in [resolved, ShellEnv::from_process()] {
+        assert!(env.get("PATH").is_some());
+        assert_eq!(env.get(OWN), None);
+    }
+}

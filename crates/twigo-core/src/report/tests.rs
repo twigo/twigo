@@ -530,7 +530,10 @@ fn the_facts_state_this_run_and_the_ones_that_may_go_are_marked() {
     let directory = tempfile::tempdir().unwrap();
     let current = write(directory.path(), "twigo.log", [started()]);
     let versions = BTreeSet::from(["v1.37.2".to_owned(), "v1.33.4-eks-2d5f260".to_owned()]);
-    let detected = facts(Some("3f2a9c1d4e5b60718293a4b5c6d7e8f901234567"));
+    let detected = Facts {
+        rendering: vec!["WEBKIT_DISABLE_DMABUF_RENDERER"],
+        ..facts(Some("3f2a9c1d4e5b60718293a4b5c6d7e8f901234567"))
+    };
     let stated = stated(&detected, std::slice::from_ref(&current), &versions, &[]);
     let shown: Vec<(FactId, &str, &str, bool)> = stated
         .iter()
@@ -547,7 +550,10 @@ fn the_facts_state_this_run_and_the_ones_that_may_go_are_marked() {
         "{} {} ({})",
         detected.os, detected.os_version, detected.arch
     );
-    let engine = format!("{} 22625.2.8", detected.engine);
+    let engine = format!(
+        "{} 22625.2.8 WEBKIT_DISABLE_DMABUF_RENDERER",
+        detected.engine
+    );
     assert_eq!(
         shown,
         [
@@ -815,6 +821,7 @@ fn the_report_fixture_is_what_rust_renders() {
         arch: "aarch64",
         engine: "WebKit",
         engine_version: Some("22625.2.8.11.9".to_owned()),
+        rendering: Vec::new(),
     };
     let versions = BTreeSet::from(["v1.37.2".to_owned(), "v1.33.4-eks-2d5f260".to_owned()]);
     let report = assemble(&run, &[log], &versions, known());
