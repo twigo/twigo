@@ -387,10 +387,12 @@ async fn a_forward_says_which_verb_a_role_lacks_where_the_server_refuses() {
                 )
                 .await
                 .unwrap();
-            let _client = tokio::net::TcpStream::connect(("127.0.0.1", local))
-                .await
-                .unwrap();
+            let client = Mutex::new(None);
             eventually("the forward reconnects, saying what is missing", || async {
+                let connected = tokio::net::TcpStream::connect(("127.0.0.1", local))
+                    .await
+                    .unwrap();
+                *client.lock().unwrap() = Some(connected);
                 matches!(state(), ForwardState::Reconnecting { reason } if reason.code == code)
             })
             .await;
