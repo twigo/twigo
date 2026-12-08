@@ -26,7 +26,8 @@ fn follow(file: &Path) -> (Watch, Receiver<Option<String>>) {
         },
         || {},
     )
-    .unwrap();
+    .unwrap()
+    .0;
     (watch, reads)
 }
 
@@ -122,7 +123,7 @@ fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
 fn a_torn_read_is_read_again_200_ms_later_with_no_event() {
     let dir = tempfile::tempdir().unwrap();
     let (sender, reads) = mpsc::channel();
-    let _watch = Watch::start(
+    let (_watch, _) = Watch::start(
         "test watch",
         vec![dir.path().join("settings.json")],
         move |reading| {
@@ -149,7 +150,7 @@ fn a_follower_that_ends_at_its_first_read_or_later_is_read_no_more() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         let (sender, reads) = mpsc::channel();
-        let _watch = Watch::start(
+        let (_watch, _) = Watch::start(
             "test watch",
             vec![file.clone()],
             move |reading| {

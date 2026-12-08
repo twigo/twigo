@@ -37,7 +37,7 @@ const LINKS: usize = 40;
 
 type Shared = Arc<Mutex<Watched>>;
 
-/// Follows files until it is dropped.
+/// Follows files until it is dropped or its follower wants no more reads.
 pub struct Watch {
     _watched: Shared,
 }
@@ -98,13 +98,15 @@ impl Watch {
     /// returns, and again on a thread of its own after each change to the
     /// files, until the watch is dropped or `read` ends. A panic on that
     /// thread ends it, and `on_panic` is called from it. `name` names the
-    /// thread and the seam that arms a panic of it.
+    /// thread and the seam that arms a panic of it. Answers the watch with
+    /// the files it could not see as it started, as the first `read` got
+    /// them.
     pub fn start(
         name: &'static str,
         files: Vec<PathBuf>,
         mut read: impl FnMut(Reading<'_>) -> Read + Send + 'static,
         on_panic: impl FnOnce() + Send + 'static,
-    ) -> Result<Self, Error> {
+    ) -> Result<(Self, Vec<(PathBuf, String)>), Error> {
         let (events, received) = mpsc::channel::<DebounceEventResult>();
         let mut watched = Watched {
             debouncer: new_debouncer_opt(
@@ -172,7 +174,7 @@ impl Watch {
                     on_panic();
                 }
             })?;
-        Ok(Self { _watched: shared })
+        Ok((Self { _watched: shared }, unseen))
     }
 }
 

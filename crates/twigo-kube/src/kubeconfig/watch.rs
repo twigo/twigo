@@ -31,4 +31,5 @@ pub fn watch(
         },
         on_panic,
     )
+    .map(|(watch, _)| watch)
 }

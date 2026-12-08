@@ -6,9 +6,9 @@
 //! A proxy terminal's file is also read for contexts that reach their
 //! clusters past the proxy's entries.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use twigo_kube::files::{Error, Read, Reading, Settling, Watch};
+use twigo_kube::files::{Error, Read, Settling, Watch};
 use twigo_kube::kubeconfig::{Names, Reach};
 
 use super::offers::{Offers, Source};
@@ -37,21 +37,24 @@ pub(super) fn watch(
     proxied: Option<Reach>,
 ) -> Result<Watcher, Error> {
     let (told, followed) = (Arc::clone(&offers), Arc::clone(&source));
-    let unwatched = Arc::new(OnceLock::new());
     let mut follower = Follower {
         written,
         proxied,
         offered: Names::default(),
         settling: Settling::default(),
-        unwatched: Arc::clone(&unwatched),
     };
-    let watch = Watch::start(
+    let (watch, unseen) = Watch::start(
         "terminal kubeconfig watch",
         vec![source.file.clone()],
-        move |reading| follower.read(&reading, &told, &followed),
+        move |reading| {
+            if reading.first {
+                return Read::Taken;
+            }
+            follower.read(&told, &followed)
+        },
         || {},
     )?;
-    if let Some(why) = unwatched.get() {
+    if let Some((_, why)) = unseen.first() {
         return Err(Error::generic(why));
     }
     Ok(Watcher {
@@ -66,24 +69,12 @@ struct Follower {
     proxied: Option<Reach>,
     offered: Names,
     settling: Settling,
-    /// Why the OS would not watch a directory the file needs as the watch
-    /// started.
-    unwatched: Arc<OnceLock<String>>,
 }
 
 impl Follower {
-    /// Reads the file after a change; the file as Twigo wrote it, as the
-    /// watch starts, holds nothing to offer. Ends where the OS will not
-    /// watch the file's directory as the watch starts, and once the
-    /// terminal or its page has gone.
-    fn read(&mut self, reading: &Reading<'_>, offers: &Offers, source: &Arc<Source>) -> Read {
-        if reading.first {
-            let Some((_, why)) = reading.unseen.first() else {
-                return Read::Taken;
-            };
-            self.unwatched.get_or_init(|| why.clone());
-            return Read::Ended;
-        }
+    /// Reads the file after a change. Ends once the terminal or its page has
+    /// gone.
+    fn read(&mut self, offers: &Offers, source: &Arc<Source>) -> Read {
         let Ok(text) = std::fs::read_to_string(&source.file) else {
             return Read::Taken;
         };
@@ -115,6 +106,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::OnceLock;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -146,14 +138,8 @@ mod tests {
             proxied: None,
             offered: Names::default(),
             settling: Settling::default(),
-            unwatched: Arc::default(),
         }
     }
-
-    const CHANGED: Reading<'static> = Reading {
-        first: false,
-        unseen: &[],
-    };
 
     #[test]
     fn a_read_that_does_not_parse_waits_for_the_write_to_end() {
@@ -169,9 +155,9 @@ mod tests {
         let mut follower = follower();
 
         std::fs::write(&file, "users:\n- name: half\n  user: [").unwrap();
-        assert_eq!(follower.read(&CHANGED, &offers, &source), Read::Torn);
+        assert_eq!(follower.read(&offers, &source), Read::Torn);
         std::fs::write(&file, "users:\n- name: whole\n  user: {}\n").unwrap();
-        assert_eq!(follower.read(&CHANGED, &offers, &source), Read::Taken);
+        assert_eq!(follower.read(&offers, &source), Read::Taken);
         let KubeconfigOfferEvent::Offered { offer } =
             offered.recv_timeout(Duration::from_secs(2)).unwrap()
         else {
@@ -184,9 +170,9 @@ mod tests {
         );
 
         std::fs::write(&file, "users:\n- name: broken\n  user: [").unwrap();
-        assert_eq!(follower.read(&CHANGED, &offers, &source), Read::Torn);
+        assert_eq!(follower.read(&offers, &source), Read::Torn);
         assert_eq!(
-            follower.read(&CHANGED, &offers, &source),
+            follower.read(&offers, &source),
             Read::Taken,
             "a file that stays broken"
         );
@@ -194,31 +180,19 @@ mod tests {
     }
 
     #[test]
-    fn the_watch_ends_where_the_os_will_not_watch_the_file_and_once_its_terminal_is_gone() {
+    fn the_watch_ends_once_its_terminal_is_gone() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
         let source = source(dir.path(), &window);
         let offers = Offers::new();
 
-        let mut refused = follower();
-        let unseen = [(source.file.clone(), "no space left on device".to_owned())];
-        let first = Reading {
-            first: true,
-            unseen: &unseen,
-        };
-        assert_eq!(refused.read(&first, &offers, &source), Read::Ended);
-        assert_eq!(
-            refused.unwatched.get().map(String::as_str),
-            Some("no space left on device")
-        );
-
         let mut follower = follower();
         std::fs::write(&source.file, "users:\n- name: one\n  user: {}\n").unwrap();
-        assert_eq!(follower.read(&CHANGED, &offers, &source), Read::Taken);
+        assert_eq!(follower.read(&offers, &source), Read::Taken);
         offers.stop(&source);
         std::fs::write(&source.file, "users:\n- name: two\n  user: {}\n").unwrap();
         assert_eq!(
-            follower.read(&CHANGED, &offers, &source),
+            follower.read(&offers, &source),
             Read::Ended,
             "its terminal is gone"
         );

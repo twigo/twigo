@@ -113,6 +113,7 @@ impl UserFiles {
             move || reporter.panicked("settings watch"),
         );
         let watch = started
+            .map(|(watch, _)| watch)
             .inspect_err(|error| {
                 tracing::error!(path = %self.dir.display(), %error, "could not watch the settings files, so Twigo sees no change to them");
             })
