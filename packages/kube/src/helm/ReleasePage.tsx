@@ -25,6 +25,7 @@ import {
   useChanges,
   useEditorShown,
   useFocusTarget,
+  useScopeKeys,
   useWorkbench,
 } from "@twigo/workbench";
 import { useResources } from "../discovery";
@@ -289,44 +290,26 @@ export function ReleasePage({
   const under = text?.glyphs.find((each) => each.line === text.line);
   const latest = useRef({ text, under, show, hide, epoch });
   const subject = JSON.stringify(releaseSubject(release));
-  useEffect(() => {
-    if (!element) return;
-    const scope = keys.scope(element);
-    scope.set(OBJECT_SUBJECT, subject);
-    scope.set("resource.selected", true);
-    scope.set("resource.group", HELM_RELEASES.group);
-    scope.set("resource.kind", "HelmRelease");
-    scope.set("resource.namespaced", true);
-    scope.set(HELM_TAB, view);
-    scope.set(HELM_NO_COMMAND, !printsCommand(view));
-    scope.set(HELM_REVISION, revision === undefined ? "" : String(revision));
-    scope.set(HELM_PREVIOUS, previous === undefined ? "" : String(previous));
-    scope.set("helm.page", uri);
-    scope.set("helm.canReveal", under !== undefined && !under.revealed);
-    scope.set("helm.canHide", under?.revealed === true);
-    scope.set("helm.canRevealAll", text?.whole !== undefined);
-    scope.set("helm.canHideAll", (text?.revealed.length ?? 0) > 0);
-    scope.set("helm.marked", marked);
-    scope.set("pageFocus", filterable);
-    scope.set(OBJECT_URI, filterable ? uri : undefined);
-    scope.set(OBJECT_FILTERED, filtered);
-    return () => {
-      scope.dispose();
-    };
-  }, [
-    keys,
-    element,
-    subject,
-    view,
-    revision,
-    previous,
-    uri,
-    under,
-    text,
-    marked,
-    filterable,
-    filtered,
-  ]);
+  useScopeKeys(element, {
+    [OBJECT_SUBJECT]: subject,
+    "resource.selected": true,
+    "resource.group": HELM_RELEASES.group,
+    "resource.kind": "HelmRelease",
+    "resource.namespaced": true,
+    [HELM_TAB]: view,
+    [HELM_NO_COMMAND]: !printsCommand(view),
+    [HELM_REVISION]: revision === undefined ? "" : String(revision),
+    [HELM_PREVIOUS]: previous === undefined ? "" : String(previous),
+    "helm.page": uri,
+    "helm.canReveal": under !== undefined && !under.revealed,
+    "helm.canHide": under?.revealed === true,
+    "helm.canRevealAll": text?.whole !== undefined,
+    "helm.canHideAll": (text?.revealed.length ?? 0) > 0,
+    "helm.marked": marked,
+    pageFocus: filterable,
+    [OBJECT_URI]: filterable ? uri : undefined,
+    [OBJECT_FILTERED]: filtered,
+  });
   useEffect(() => {
     latest.current = { text, under, show, hide, epoch };
   });

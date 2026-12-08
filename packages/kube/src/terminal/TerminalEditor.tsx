@@ -1,8 +1,13 @@
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Terminal } from "lucide-react";
 import { EmptyState } from "@twigo/ui";
-import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
+import {
+  useChanges,
+  useScopeKeys,
+  useWorkbench,
+  type EditorProps,
+} from "@twigo/workbench";
 import { parseTerminalUri } from "../uri";
 import { InternalStop } from "../InternalStop";
 import { useTerminalHost } from "../xterm/useTerminalHost";
@@ -41,15 +46,10 @@ export function TerminalEditor({
     status?.state === "restored" ||
     words?.restartable === true;
 
-  useEffect(() => {
-    if (!root) return;
-    const scope = keys.scope(root);
-    scope.set("terminalFocus", true);
-    scope.set("terminal.restartable", restartable);
-    return () => {
-      scope.dispose();
-    };
-  }, [root, keys, restartable]);
+  useScopeKeys(root, {
+    terminalFocus: true,
+    "terminal.restartable": restartable,
+  });
 
   const restored = status?.state === "restored";
 

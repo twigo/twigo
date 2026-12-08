@@ -10,7 +10,7 @@ import {
 import { Copy, SquareArrowOutUpRight, X } from "lucide-react";
 import type { ObjectQuery, ObjectRef } from "@twigo/protocol";
 import { ActionRow, cn, IconButton, PropertyList } from "@twigo/ui";
-import { useChanges, useWorkbench } from "@twigo/workbench";
+import { useChanges, useScopeKeys, useWorkbench } from "@twigo/workbench";
 import { columnRule, rowFinished, rowTone, statusColumn } from "./columns";
 import { useResources } from "./discovery";
 import { decideRows } from "./list/alarm";
@@ -177,19 +177,13 @@ function Panel({
     tab === "history"
       ? marks.listed(uri, snapshot.history?.revisions ?? []).length
       : 0;
-  useEffect(() => {
-    if (!element) return;
-    const scope = keys.scope(element);
-    scope.set("resource.noContainerRuns", idle);
-    scope.set("pageFocus", page);
-    scope.set(OBJECT_URI, page ? uri : undefined);
-    scope.set(OBJECT_FILTERED, filtered);
-    for (const [key, value] of Object.entries(markKeys(uri, held)))
-      scope.set(key, value);
-    return () => {
-      scope.dispose();
-    };
-  }, [keys, element, idle, page, filtered, uri, held]);
+  useScopeKeys(element, {
+    "resource.noContainerRuns": idle,
+    pageFocus: page,
+    [OBJECT_URI]: page ? uri : undefined,
+    [OBJECT_FILTERED]: filtered,
+    ...markKeys(uri, held),
+  });
   const lookup = keys.lookup(element);
 
   return (
