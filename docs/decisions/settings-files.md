@@ -67,5 +67,6 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 - `crates/twigo-ipc/src/settings.rs` declares the keys, their defaults and the schema, and `crates/twigo-ipc/tests/ipc/settings.rs` pins them.
 - `crates/twigo-core/src/settings.rs` holds the files, their watch, their problems and the commands' methods; `settings/jsonc.rs` the reader, `settings/layers.rs` the layers and the closed key, and `settings/keybindings.rs` the rules' shape.
 - `crates/twigo-core/tests/cases/settings-cases.json` holds the reader and the schema to one set of texts.
+- `packages/workbench/src/userfiles` holds the two editors, `twigo:///settings` and `twigo:///keybindings`, over Monaco's JSON language and the copy a person has not saved, and `packages/workbench/src/keybindings/user.ts` the rules of `keybindings.json` and their problems.
 - `crates/twigo-kube/src/files.rs` holds the watch and the writer; `crates/twigo-policy/src/context_glob.rs` the glob.
 - `crates/twigo-core/src/terminal.rs` (`kind`) and `crates/twigo-core/src/forward.rs` (`restore_forwards`) read a context's settings.

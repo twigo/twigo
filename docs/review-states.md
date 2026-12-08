@@ -649,7 +649,7 @@ A file the host cannot read cannot be copied, so a recipe makes an unreadable fi
 Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
 The command runs in the shell that holds only `env.sh`, which has no `seed`, so a recipe's start line names the seed's path in full.
 The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.
-The two settings recipes were written on 2026-12-08 from the core's words and the page's, before the webview's settings editor, and were not run in the page.
+The four settings recipes, from the unreadable file to the editors, were run on 2026-12-08 the same way (kind 1.37.0, Chromium 159.0.8154.6, Playwright 1.65.2), with the page's zoom and its `dark` class read by the driver.
 
 ### The admin's policy file
 
@@ -770,7 +770,8 @@ The comma after `false` is missing.
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-unreadable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Reveal Log File` and `Report…`; it quotes no word of the file.
 Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read terminal.usePolicyProxy in your settings for kind-twigo-review (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
-Put the comma in `<the run's directory>/data/settings.json`: the notification goes, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
+Press `Open Settings (JSON)` in the notification: a `settings.json` tab opens with one red squiggle under `"terminal.usePolicyProxy"` on line 3, and hovering it says `Expected comma`.
+Put the comma in `<the run's directory>/data/settings.json`: the notification goes, the squiggle goes, the open tab shows the file's new text, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
 Undo: `rm -r $seed`.
 
 ### A setting whose value does not fit
@@ -784,6 +785,51 @@ printf '{\n  "forwards.onStart": "paused",\n  "terminal.usePolicyProxy": true\n}
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-invalid pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Reveal Log File` and `Report…`.
 `forwards.onStart` stays at its default, `restore`, and `terminal.usePolicyProxy` is read: set the type of `$base` to Development and open a terminal, whose chip says `Proxy · read-write` and whose tooltip says `terminal.usePolicyProxy in your settings sends kind-twigo-review through the proxy.`
+Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the key's description below.
+Undo: `rm -r $seed`.
+
+### A keybindings file with rules Twigo leaves out
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/keybindings-invalid
+mkdir -p $seed/data
+cat > $seed/data/keybindings.json <<'JSON'
+[
+  { "key": "mod+alt+k", "command": "no.such.command" },
+  { "key": "mod+alt+l", "command": "workbench.action.zoomIn", "when": "no.such.key" },
+  { "key": "mod+++", "command": "workbench.action.zoomIn" },
+  { "key": "mod+alt+j", "command": "workbench.action.zoomIn" }
+]
+JSON
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/keybindings-invalid pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `keybindings.json has 3 problems, and Twigo leaves out the rules they name: the others apply.`, `keybindings.invalid`, `Open Keyboard Shortcuts (JSON)`, `Reveal Log File` and `Report…`.
+`⌘⌥J` zooms the page in (its CSS `zoom` goes from 1 to 1.1), which the fourth rule binds.
+Press `Open Keyboard Shortcuts (JSON)`: a `keybindings.json` tab opens with three squiggles, and none under the fourth rule.
+Hovering them, from the top, says `Twigo has no command by this name.` under `"no.such.command"`, `The when expression reads a context key Twigo does not have.` under `"no.such.key"`, and `The key is not a character, a key name or a physical key such as [Backquote].` under `"mod+++"`, each with the field's description below.
+Type a character into the file: the squiggles go as the text is no longer the version Rust read, and come back when the text is saved (`⌘S`).
+Delete the last `]` in `<the run's directory>/data/keybindings.json`: a notification says `Twigo cannot read keybindings.json, so it keeps the rules it last read, or none, until it can.` with the code `keybindings.unreadable`, and `⌘⌥J` zooms in again, to 1.2.
+Undo: `rm -r $seed`.
+
+### The two settings editors
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/settings-editors
+mkdir -p $seed/data
+printf '{\n  // the look\n  "workbench.colorTheme": "dark",\n  "list.flash": false\n}\n' > $seed/data/settings.json
+printf '[\n  { "key": "mod+alt+j", "command": "workbench.action.zoomIn" }\n]\n' > $seed/data/keybindings.json
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-editors pnpm --filter @twigo/desktop browser`.
+The page opens dark, with no notification.
+Run `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` from the command palette (`⌘⇧P`): each opens a tab named for its file, with a line above the text that says when Twigo reads the file and `Reveal File` at its right; `Save` (`⌘S`) and `Discard Changes` join it once the text is not the file's.
+In `settings.json` put the caret on a new line inside the braces and type `"`: the completion lists `forwards.onStart` and `terminal.usePolicyProxy`, the keys the file does not set yet.
+After `"list.flash": ` press `⌃Space`: it lists `false` and `true`.
+In `keybindings.json` type `, "when": "edit` after the `command` and press `⌃Space`: the completion lists the public context keys that start so (`edit.answered`, `edit.applicable`, `edit.based`, …).
+Change `"dark"` to `"light"` in `settings.json` and press `⌘S`: the page turns light (`html` loses its `dark` class) and the file on disk holds the text as typed, comment and all; `"system"` follows the browser's colour scheme (`dark` under a dark one, not under a light one) and `"dark"` turns it dark again.
+Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: the text is there.
+Write the file from outside (`printf … > <the run's directory>/data/keybindings.json`) while the tab has unsaved text: the tab shows `Changed on disk` with `Reload`, which takes the file's text, and `Keep mine`, which keeps the typed text so that `⌘S` is accepted and the file holds it; with no unsaved text the tab takes the file's text at once.
 Undo: `rm -r $seed`.
 
 ## More lists than the watch budget
@@ -795,10 +841,11 @@ Undo: close the tabs.
 
 ## States no recipe reaches
 
-| State                    | Why, and what it would take                                                                                                                                                           |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the panic's dialog       | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                       |
-| a rollback's `unchanged` | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.       |
-| `relisting`              | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list. |
+| State                              | Why, and what it would take                                                                                                                                                                                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the panic's dialog                 | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                                                                                                                |
+| a rollback's `unchanged`           | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.                                                                                                |
+| `relisting`                        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list.                                                                                          |
+| a settings file with no space open | `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` warn that the file needs a space, since it opens as a tab, and offer to reveal it; the palette has no `Close Space` (2026-12-08) and no other way to leave every space was tried, so only the unit tests reach it. |
 
 Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.
