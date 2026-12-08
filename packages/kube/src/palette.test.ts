@@ -58,6 +58,7 @@ async function withEveryEnablement() {
     workbench.keys.set(key, true);
   for (const key of [
     "resource.forward",
+    "forwardsFocus",
     "forward.selected",
     "forward.running",
     "forward.startable",

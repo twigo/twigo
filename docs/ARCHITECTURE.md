@@ -2464,6 +2464,7 @@ interface Command extends CommandDescriptor {
 
 - **Commands on a forward**, `k8s.forward.openTab`, `openInBrowser`, `copyAddress`, `stop`, `start`, `changeLocal` and `remove`, take their forward from `forward.id`, which a forward's tab and the Port forwards view's selected row answer, as the commands on an object take `object.subject`.
   They are public, and each is enabled by the `forward.*` keys it needs, so the palette offers it only where a forward is in hand, and a forward's own keys (`forward.running`, `forward.startable`) say which of Stop and Start it is.
+  Open is enabled only from the Port forwards view (`forwardsFocus`), not in a forward's own tab, which is the forward it would open.
   `k8s.forward.open` takes the target to forward in its arguments and is internal.
 
 - **Context keys** are typed values scoped to the focused element.

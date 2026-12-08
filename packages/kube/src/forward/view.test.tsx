@@ -451,6 +451,21 @@ test("the first right click on a row opens its menu, which carries the tab's act
   ]);
 });
 
+test("Open in a row's menu opens the forward's tab, and is enabled there although no list has the focus", async () => {
+  const { workbench } = await mounted();
+  fireEvent.contextMenu(row(0));
+  await settle(4);
+  const open = within(screen.getByRole("menu")).getByRole("menuitem", {
+    name: "Open",
+  });
+  expect(open.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.click(open);
+  await settle(4);
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
+});
+
 const qa = () => forward({ id: 4, local: 8099, port: 80, portName: "http" });
 
 test("Stop all leaves the forwards of other spaces running", async () => {

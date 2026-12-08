@@ -78,6 +78,8 @@ export function registerForwardActions(
     icon: LucideIcon;
     /** What the forward must be, as when-expressions of `forwardKeys` say. */
     when: string;
+    /** Whether only the Port forwards view offers it, since a forward's tab is the forward it would open. */
+    inView?: true;
     /** The menus that place it, each with the group it stands in. */
     menus: readonly (readonly [MenuId, string])[];
     run: (forward: Forward) => void | Promise<void>;
@@ -87,6 +89,7 @@ export function registerForwardActions(
       title: "Open",
       icon: PanelRight,
       when: "forward.selected",
+      inView: true,
       menus: [["view/item", "1_open"]],
       run: ({ id, target }) => {
         editors.open(forwardUri({ space: target.space, id }));
@@ -179,27 +182,29 @@ export function registerForwardActions(
     },
   ];
 
-  actions.forEach(({ id, title, icon, when, menus: placed, run }, order) => {
-    commands.register({
-      id,
-      title,
-      category: "Port Forward",
-      icon,
-      enablement: when,
-      run: async (_args, lookup) => {
-        const forward = forwardOf(lookup);
-        if (forward) await run(forward);
-      },
-    });
-    for (const [menu, group] of placed) {
-      // An item that needs only a forward shows disabled while none is
-      // selected, so the first right click on a row has a menu to open, as
-      // the resource lists' has.
-      const shown =
-        menu === "view/item" && when === "forward.selected" ? {} : { when };
-      menus.append(menu, { command: id, group, order, ...shown });
-    }
-  });
+  actions.forEach(
+    ({ id, title, icon, when, inView, menus: placed, run }, order) => {
+      commands.register({
+        id,
+        title,
+        category: "Port Forward",
+        icon,
+        enablement: inView ? `${when} && forwardsFocus` : when,
+        run: async (_args, lookup) => {
+          const forward = forwardOf(lookup);
+          if (forward) await run(forward);
+        },
+      });
+      for (const [menu, group] of placed) {
+        // An item that needs only a forward shows disabled while none is
+        // selected, so the first right click on a row has a menu to open, as
+        // the resource lists' has.
+        const shown =
+          menu === "view/item" && when === "forward.selected" ? {} : { when };
+        menus.append(menu, { command: id, group, order, ...shown });
+      }
+    },
+  );
 
   commands.register({
     id: "k8s.forward.stopAll",

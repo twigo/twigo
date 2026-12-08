@@ -17,6 +17,7 @@ import {
   type Platform,
   type Workbench,
 } from "@twigo/workbench";
+import type { Forward } from "@twigo/protocol";
 import { forward, stopped } from "../test/forward";
 import { createEdits, editKeys } from "./edit/services";
 import { forwardKeys, withForward } from "./forward/keys";
@@ -101,7 +102,7 @@ test("every built-in binding and menu item names a registered command", async ()
   expect(named.filter((id) => !commands.get(id))).toEqual([]);
 });
 
-test("the forward commands are public, and the palette offers them only where a forward is in hand", async () => {
+test("the forward commands are public, and the palette offers them only where a forward is in hand, Open only from the Port forwards view", async () => {
   const workbench = await app();
   const own = [
     "k8s.forward.openTab",
@@ -120,18 +121,21 @@ test("the forward commands are public, and the palette offers them only where a 
       ?.map(({ id }) => id)
       .filter((id) => own.includes(id))
       .sort();
+  const without = (...ids: string[]) =>
+    own.filter((id) => !ids.includes(id)).sort();
+  const inView = (live: Forward) =>
+    workbench.keys.overlay(withForward(workbench.keys, live), {
+      forwardsFocus: true,
+    });
   expect(await offered(workbench.keys.lookup(null))).toEqual([]);
   expect(await offered(withForward(workbench.keys, forward()))).toEqual(
-    own.filter((id) => id !== "k8s.forward.start").sort(),
+    without("k8s.forward.start", "k8s.forward.openTab"),
   );
-  expect(
-    await offered(withForward(workbench.keys, stopped(forward()))),
-  ).toEqual(
-    own
-      .filter(
-        (id) => !["k8s.forward.stop", "k8s.forward.openInBrowser"].includes(id),
-      )
-      .sort(),
+  expect(await offered(inView(forward()))).toEqual(
+    without("k8s.forward.start"),
+  );
+  expect(await offered(inView(stopped(forward())))).toEqual(
+    without("k8s.forward.stop", "k8s.forward.openInBrowser"),
   );
 });
 

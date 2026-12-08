@@ -73,7 +73,9 @@ export function ForwardsView({
     };
   };
   const onRange = useCallback(() => undefined, []);
-  const lookup = selected && withForward(keys, selected);
+  const lookup =
+    selected &&
+    keys.overlay(withForward(keys, selected), { forwardsFocus: true });
 
   return (
     <DataGrid<Forward, never>
