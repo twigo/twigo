@@ -96,6 +96,8 @@ pub struct State {
     /// The most access reviews that waited at once.
     pub reviews_overlap: usize,
     reviews_waiting: usize,
+    /// The `gitVersion` `/version` answers, `v1.37.0` where none.
+    pub git_version: Option<String>,
     /// `/version` fails as over a dead connection.
     pub dead: bool,
     /// Every connection the clients dial is refused.
@@ -864,7 +866,8 @@ impl Fake {
                 state.silent.push(sender);
                 return stream(receiver, false);
             }
-            return full(StatusCode::OK, &json!({ "gitVersion": "v1.37.0" }), false);
+            let git_version = state.git_version.as_deref().unwrap_or("v1.37.0");
+            return full(StatusCode::OK, &json!({ "gitVersion": git_version }), false);
         }
         if state.unavailable > 0 {
             state.unavailable -= 1;

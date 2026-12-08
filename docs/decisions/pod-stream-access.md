@@ -10,10 +10,10 @@ Decided 2026-12-08.
   `create` is required only where `cluster.streamNeedsCreate` is true, which the webview sets on a list's and an object page's scope from the context's `cluster_version`.
   A release that is not known, or not read, requires `get` alone, and a refusal that may come says the rest.
   Forward asks across the row's namespace, as the other keys without a name do.
-- A `403` on the upgrade of a shell, an attach or a forward is diagnosed through the session's own clients: a SelfSubjectAccessReview for `get`, then for `create`, on `pods/<subresource>` of that pod.
-  The first refused ends the stream as `stream.get-refused` or `stream.create-refused`, kind Forbidden, whose words name the pod, the subresource and the verb.
-  Both allowed, or a review that fails, leave `server.forbidden`.
-  The diagnosis does not ask the release: a person who may `get` and not `create` is told so, and on 1.34 nothing refuses such a person.
+- A `403` on the upgrade of a shell, an attach or a forward is diagnosed through the session's own clients: a SelfSubjectAccessReview for `get` on `pods/<subresource>` of that pod, then, where the cluster's `/version` says 1.35 or later, for `create`.
+  The first refused ends the stream as `stream.get-refused` or `stream.create-refused`, kind Forbidden, whose words replace the API server's and name the pod, the subresource and the verb, and whose `server` keeps its reason and causes.
+  The words can be replaced because the review confirms that the person lacks the verb whatever admission, which runs before the check that refuses, said.
+  Both allowed, a release before 1.35 or one that cannot be read, or a review that fails, leave `server.forbidden`.
 - A forward stays transient on a `403`: a system's proof goes `Reconnecting` with the diagnosed words, and a person's start fails the forward with them.
 - A role that grants `create` on a subresource and no `get` stays unsupported, since kube-rs has no SPDY, which kubectl falls back to.
   TODO.md keeps the line for an SPDY fallback, should people meet it.
@@ -40,6 +40,5 @@ Decided 2026-12-08.
 ## Limits
 
 - Forward asks across the row's namespace, so a rule that lists `resourceNames` on `pods/portforward` disables it for every row there, although the server would let the named pod through (not verified on a cluster).
-- The diagnosis does not ask the release, so on a release before 1.35 a `403` from another authorizer, with `get` allowed and `create` not, is told as the missing `create`.
 - The extra reviews are not measured: Shell and Attach add four keys of the list's own resource, asked by the row's name, and Forward two, asked across the namespace.
 - Whether a managed cluster turns the gate off is not checked: where it does, Shell, Attach and Forward stay disabled until `create` is granted, though the server would open them.

@@ -20,7 +20,22 @@ pub(crate) async fn diagnose(
     if classify(error) != Class::Forbidden {
         return refused;
     }
-    for verb in ["get", "create"] {
+    match missing(clients, namespace, pod, subresource).await {
+        Some(verb) => lacking(verb, pod, subresource, refused),
+        None => refused,
+    }
+}
+
+/// The verb the person lacks: `get` on every release, and `create` where
+/// the release asks it too, none where both are allowed or where a review or
+/// the release cannot be read, since the refusal then came from elsewhere.
+async fn missing(
+    clients: &Clients,
+    namespace: &str,
+    pod: &str,
+    subresource: &str,
+) -> Option<&'static str> {
+    let may = |verb: &str| {
         let access = Access {
             verb: verb.to_owned(),
             group: String::new(),
@@ -28,13 +43,31 @@ pub(crate) async fn diagnose(
             subresource: Some(subresource.to_owned()),
             name: Some(pod.to_owned()),
         };
-        match allows(clients, Some(namespace), &access).await {
-            Ok(true) => {}
-            Ok(false) => return lacking(verb, pod, subresource, refused),
-            Err(_) => return refused,
-        }
+        async move { allows(clients, Some(namespace), &access).await.ok() }
+    };
+    if !may("get").await? {
+        return Some("get");
     }
-    refused
+    let release = clients.api.apiserver_version().await.ok()?;
+    if !needs_create(&release.git_version) {
+        return None;
+    }
+    (!may("create").await?).then_some("create")
+}
+
+fn needs_create(git_version: &str) -> bool {
+    let number = |part: Option<&str>| {
+        part?
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u32>()
+            .ok()
+    };
+    let mut parts = git_version.trim_start_matches('v').split('.');
+    matches!(
+        (number(parts.next()), number(parts.next())),
+        (Some(major), Some(minor)) if (major, minor) >= (1, 35)
+    )
 }
 
 fn lacking(verb: &str, pod: &str, subresource: &str, refused: IpcError) -> IpcError {
@@ -57,5 +90,24 @@ fn lacking(verb: &str, pod: &str, subresource: &str, refused: IpcError) -> IpcEr
     match refused.server {
         Some(server) => error.with_server(server),
         None => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_create;
+
+    #[test]
+    fn a_release_from_1_35_asks_create() {
+        for (git_version, asks) in [
+            ("v1.34.11", false),
+            ("v1.35.0", true),
+            ("v1.35.8-eks-1234", true),
+            ("v1.37.0+k3s1", true),
+            ("", false),
+            ("v1.x.0", false),
+        ] {
+            assert_eq!(needs_create(git_version), asks, "{git_version}");
+        }
     }
 }

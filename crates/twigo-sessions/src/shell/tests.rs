@@ -933,15 +933,7 @@ fn refusal(code: u16) -> kube::Error {
     )
 }
 
-async fn refused_as(
-    join: Join,
-    refusal: kube::Error,
-    grants: &[(&str, &str, &str)],
-) -> (twigo_ipc::IpcError, usize) {
-    let cluster = Cluster::default();
-    for (verb, subresource, pod) in grants {
-        cluster.allow_on(Some("ns"), verb, "pods", subresource, Some(pod));
-    }
+fn refused_on(cluster: &Cluster, join: Join, refusal: kube::Error) -> Harness {
     let harness = harness(
         Spec {
             join,
@@ -951,11 +943,30 @@ async fn refused_as(
         Box::new(Fake(Mutex::new(Some(Err(refusal))))),
     );
     harness.open(80, 24);
-    settle().await;
+    harness
+}
+
+fn failed(harness: &Harness) -> twigo_ipc::IpcError {
     let Some(ShellEnd::Failed { error }) = harness.ended() else {
         panic!("{:?}", harness.events());
     };
-    (error, cluster.count("selfsubjectaccessreviews"))
+    error
+}
+
+async fn refused_as(
+    join: Join,
+    refusal: kube::Error,
+    release: &str,
+    grants: &[(&str, &str, &str)],
+) -> (twigo_ipc::IpcError, usize) {
+    let cluster = Cluster::default();
+    cluster.state().git_version = Some(release.to_owned());
+    for (verb, subresource, pod) in grants {
+        cluster.allow_on(Some("ns"), verb, "pods", subresource, Some(pod));
+    }
+    let harness = refused_on(&cluster, join, refusal);
+    settle().await;
+    (failed(&harness), cluster.count("selfsubjectaccessreviews"))
 }
 
 #[tokio::test(start_paused = true)]
@@ -966,16 +977,22 @@ async fn a_403_says_which_verb_the_person_lacks_on_the_subresource_of_the_pod_it
     ] {
         let get = ("get", subresource, "web-1");
         let create = ("create", subresource, "web-1");
-        for (grants, code) in [
-            (vec![], ErrorCode::StreamGetRefused),
-            (vec![create], ErrorCode::StreamGetRefused),
-            (vec![get], ErrorCode::StreamCreateRefused),
-            (vec![get, create], ErrorCode::ServerForbidden),
+        for (release, grants, code) in [
+            ("v1.37.0", vec![], ErrorCode::StreamGetRefused),
+            ("v1.37.0", vec![create], ErrorCode::StreamGetRefused),
+            ("v1.37.0", vec![get], ErrorCode::StreamCreateRefused),
+            ("v1.35.0", vec![get], ErrorCode::StreamCreateRefused),
+            ("v1.37.0", vec![get, create], ErrorCode::ServerForbidden),
+            ("v1.34.11", vec![], ErrorCode::StreamGetRefused),
+            ("v1.34.11", vec![create], ErrorCode::StreamGetRefused),
+            ("v1.34.11", vec![get], ErrorCode::ServerForbidden),
             (
+                "v1.37.0",
                 vec![("get", other, "web-1"), ("create", other, "web-1")],
                 ErrorCode::StreamGetRefused,
             ),
             (
+                "v1.37.0",
                 vec![
                     ("get", subresource, "web-2"),
                     ("create", subresource, "web-2"),
@@ -983,13 +1000,14 @@ async fn a_403_says_which_verb_the_person_lacks_on_the_subresource_of_the_pod_it
                 ErrorCode::StreamGetRefused,
             ),
         ] {
-            let (error, _) = refused_as(join.clone(), refusal(403), &grants).await;
-            assert_eq!(error.code, code, "{join:?} {grants:?}");
-            assert_eq!(error.kind, ErrorKind::Forbidden, "{join:?} {grants:?}");
+            let (error, _) = refused_as(join.clone(), refusal(403), release, &grants).await;
+            let said = format!("{join:?} {release} {grants:?}");
+            assert_eq!(error.code, code, "{said}");
+            assert_eq!(error.kind, ErrorKind::Forbidden, "{said}");
             assert_eq!(
                 error.server.map(|server| server.reason).as_deref(),
                 Some("Forbidden"),
-                "{join:?} {grants:?}"
+                "{said}"
             );
         }
     }
@@ -1002,23 +1020,25 @@ async fn a_403_whose_review_fails_stays_the_servers() {
         Some("ns".to_owned()),
         http::StatusCode::INTERNAL_SERVER_ERROR,
     );
-    let harness = harness(
-        spec(true, true),
-        cluster.clients(Budgets::default()),
-        Box::new(Fake(Mutex::new(Some(Err(refusal(403)))))),
-    );
-    harness.open(80, 24);
+    let harness = refused_on(&cluster, Join::Attach, refusal(403));
     settle().await;
-    let Some(ShellEnd::Failed { error }) = harness.ended() else {
-        panic!("{:?}", harness.events());
-    };
-    assert_eq!(error.code, ErrorCode::ServerForbidden);
+    assert_eq!(failed(&harness).code, ErrorCode::ServerForbidden);
     assert_eq!(cluster.count("selfsubjectaccessreviews"), 1);
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_403_stays_the_servers_where_the_release_cannot_be_read() {
+    let cluster = Cluster::default();
+    cluster.allow_on(Some("ns"), "get", "pods", "attach", Some("web-1"));
+    cluster.state().dead = true;
+    let harness = refused_on(&cluster, Join::Attach, refusal(403));
+    settle().await;
+    assert_eq!(failed(&harness).code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refusal_that_is_no_403_asks_no_review() {
-    let (error, reviews) = refused_as(Join::Attach, refusal(404), &[]).await;
+    let (error, reviews) = refused_as(Join::Attach, refusal(404), "v1.37.0", &[]).await;
     assert_eq!(error.code, ErrorCode::ServerNotFound);
     assert_eq!(reviews, 0);
 }

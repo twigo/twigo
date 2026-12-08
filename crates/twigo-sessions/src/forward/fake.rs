@@ -214,6 +214,10 @@ impl Fake {
         }
     }
 
+    pub fn release(&self, git_version: &str) {
+        self.objects.state().git_version = Some(git_version.to_owned());
+    }
+
     pub fn allow(&self, verb: &str, subresource: &str, pod: &str) {
         self.objects
             .allow_on(Some(NAMESPACE), verb, "pods", subresource, Some(pod));
