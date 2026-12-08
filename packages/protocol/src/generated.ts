@@ -1006,7 +1006,7 @@ withAltGr: string, withShiftAltGr: string, };
 export type KeybindingsFile = { 
 /**
  * The content the rules and the problems are about; none while the
- * file does not exist.
+ * file does not exist or cannot be read.
  */
 version: FileVersion | null, rules: Array<UserRule>, problems: Array<FileProblem>, };
 

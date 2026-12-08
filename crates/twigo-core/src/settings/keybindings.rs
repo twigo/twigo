@@ -43,12 +43,12 @@ pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>) {
 }
 
 /// What a file that cannot be read gives the webview: no rules, and why.
-pub(super) fn unread(kind: std::io::ErrorKind) -> FileProblem {
+pub(super) fn unread(why: impl std::fmt::Display) -> FileProblem {
     FileProblem {
         span: TextSpan { start: 0, end: 0 },
         code: ErrorCode::KeybindingsUnreadable,
         message: format!(
-            "keybindings.json cannot be read ({kind}): Twigo reads none of its rules until it can."
+            "keybindings.json cannot be read ({why}): Twigo reads none of its rules until it can."
         ),
     }
 }

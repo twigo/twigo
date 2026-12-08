@@ -377,6 +377,98 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_behind_a_link_whose_end_is_missing_cannot_be_read_while_a_missing_one_holds_nothing() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let (config, dotfiles) = (root.path().join("config"), root.path().join("dotfiles"));
+    fs::create_dir(&config).unwrap();
+    fs::create_dir(&dotfiles).unwrap();
+    write(
+        &dotfiles,
+        "settings.json",
+        r#"{"terminal.usePolicyProxy": true, "forwards.onStart": "stopped"}"#,
+    );
+    write(
+        &dotfiles,
+        "keybindings.json",
+        r#"[{"key": "a", "command": "x"}]"#,
+    );
+    for file in FILES {
+        symlink(dotfiles.join(name(file)), config.join(name(file))).unwrap();
+    }
+    let files = UserFiles::open(config.clone());
+    let take = || {
+        for file in FILES {
+            files.take(file, load(&files.path(file)));
+        }
+    };
+    let set = ContextSettings {
+        terminal_use_policy_proxy: true,
+        forwards_on_start: ForwardsOnStart::Stopped,
+    };
+    let root_words = root.path().to_str().unwrap();
+    let unreadable = || {
+        let reported = files.reported.lock().unwrap();
+        let keybindings = files.keybindings.borrow();
+        let words: Vec<_> = reported
+            .unreadable
+            .iter()
+            .map(|problem| &problem.message)
+            .chain(keybindings.problems.iter().map(|problem| &problem.message))
+            .collect();
+        assert!(
+            words.iter().all(|words| !words.contains(root_words)),
+            "{words:?}"
+        );
+        (
+            files.for_context("dev"),
+            reported.unreadable.as_ref().map(|problem| problem.code),
+            keybindings.rules.len(),
+            keybindings
+                .problems
+                .iter()
+                .map(|problem| problem.code)
+                .collect::<Vec<_>>(),
+        )
+    };
+
+    fs::remove_dir_all(&dotfiles).unwrap();
+    take();
+    let closed = (
+        ForContext {
+            settings: set.clone(),
+            unreadable: true,
+        },
+        Some(ErrorCode::SettingsUnreadable),
+        0,
+        vec![ErrorCode::KeybindingsUnreadable],
+    );
+    assert_eq!(unreadable(), closed, "a link to a file");
+
+    fs::remove_dir_all(&config).unwrap();
+    symlink("dotfiles", &config).unwrap();
+    take();
+    assert_eq!(unreadable(), closed, "a link to a directory");
+
+    fs::remove_file(&config).unwrap();
+    take();
+    assert_eq!(
+        unreadable(),
+        (
+            ForContext {
+                settings: ContextSettings::default(),
+                unreadable: false,
+            },
+            None,
+            0,
+            Vec::new(),
+        ),
+        "no file at all"
+    );
+}
+
 #[test]
 fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_nothing() {
     let dir = tempfile::tempdir().unwrap();

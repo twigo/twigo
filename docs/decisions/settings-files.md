@@ -26,6 +26,7 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
   Each top-level key of `settings.json` is read into its type on its own: a value that does not fit leaves that key at its default, and a key Twigo does not know changes nothing else.
   A `[context:<glob>]` section sets the keys a context may, over the top-level values, for the contexts the policy file's glob matcher (`ContextGlob`) says it matches, every matching section in the file's order.
   A file that does not parse, whose top is not an object or that cannot be read keeps the values last read during the run, the defaults at start.
+  One behind a symbolic link whose end is missing, as dotfiles that are not mounted or are checked out halfway leave it, cannot be read, while a file that does not exist holds nothing.
   An empty file, or one of comments alone, sets nothing once it has settled, as VS Code reads it ([`doParseContent`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/configuration/common/configurationModels.ts#L361-L415)), so a person may empty the file to go back to the defaults; a write that stops after its truncate and stays so is read the same way, and such a `keybindings.json` binds nothing.
 - **The one key that reads closed.**
   `terminal.usePolicyProxy` reads `true` wherever its value cannot be read: everywhere while the file cannot be read, where a value of it does not fit, and everywhere when a section whose glob does not parse sets it to anything but `false`.

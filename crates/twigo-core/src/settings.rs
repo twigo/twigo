@@ -10,6 +10,7 @@ mod layers;
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -160,10 +161,8 @@ impl UserFiles {
 
     /// Takes what a read of `file` found: its bytes, none while it does not
     /// exist, or why it could not be read, which leaves its text as it was.
-    fn take(&self, file: UserFile, read: io::Result<Option<Vec<u8>>>) {
-        let read = read
-            .map(|bytes| bytes.map(Content::of))
-            .map_err(|error| error.kind());
+    fn take(&self, file: UserFile, read: Result<Option<Vec<u8>>, Unread>) {
+        let read = read.map(|bytes| bytes.map(Content::of));
         match file {
             UserFile::Settings => self.take_settings(&read),
             UserFile::Keybindings => self.take_keybindings(&read),
@@ -174,7 +173,7 @@ impl UserFiles {
         }
     }
 
-    fn take_settings(&self, read: &Result<Option<Content>, ErrorKind>) {
+    fn take_settings(&self, read: &Result<Option<Content>, Unread>) {
         let (layers, problems) = match read {
             Ok(Some(Content { text, .. })) => {
                 let places = jsonc::Places::of(text);
@@ -196,10 +195,10 @@ impl UserFiles {
                 }
             }
             Ok(None) => (Some(Layers::default()), Problems::default()),
-            Err(kind) => (
+            Err(why) => (
                 None,
                 Problems {
-                    unreadable: Some(layers::unreadable(&format!("cannot be read ({kind})"))),
+                    unreadable: Some(layers::unreadable(&format!("cannot be read ({why})"))),
                     invalid: None,
                 },
             ),
@@ -211,11 +210,11 @@ impl UserFiles {
         self.tell(problems);
     }
 
-    fn take_keybindings(&self, read: &Result<Option<Content>, ErrorKind>) {
+    fn take_keybindings(&self, read: &Result<Option<Content>, Unread>) {
         let (version, (rules, problems)) = match read {
             Ok(Some(Content { text, version })) => (Some(version.clone()), keybindings::read(text)),
             Ok(None) => (None, (Vec::new(), Vec::new())),
-            Err(kind) => (None, (Vec::new(), vec![keybindings::unread(*kind)])),
+            Err(why) => (None, (Vec::new(), vec![keybindings::unread(why)])),
         };
         let next = KeybindingsFile {
             version,
@@ -281,7 +280,7 @@ impl UserFiles {
         };
         fs::create_dir_all(&self.dir).map_err(unsaved)?;
         let target = files::linked_end(&self.path(file)).map_err(unsaved)?;
-        let on_disk = load(&target).map_err(unsaved)?;
+        let on_disk = bytes(&target).map_err(unsaved)?;
         if on_disk.as_deref().map(version) != base {
             return Err(IpcError::new(
                 ErrorCode::UserFileChanged,
@@ -315,12 +314,47 @@ fn name(file: UserFile) -> &'static str {
     }
 }
 
-fn load(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// Why a file that is there could not be read.
+#[derive(Debug)]
+enum Unread {
+    /// A symbolic link on the way to it names nothing, as dotfiles that are
+    /// not mounted or are checked out halfway leave it.
+    LinkEnd,
+    Io(ErrorKind),
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unread::LinkEnd => f.write_str("the end of a link to it is missing"),
+            Unread::Io(kind) => kind.fmt(f),
+        }
+    }
+}
+
+/// A user file's bytes, none where there is no file, or why it could not
+/// be read.
+fn load(path: &Path) -> Result<Option<Vec<u8>>, Unread> {
+    match bytes(path) {
+        Ok(None) if dangles(path) => Err(Unread::LinkEnd),
+        read => read.map_err(|error| Unread::Io(error.kind())),
+    }
+}
+
+fn bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Whether the closest entry on the way to `path` that exists is a link
+/// whose end does not.
+fn dangles(path: &Path) -> bool {
+    path.ancestors()
+        .find_map(|entry| Some((entry, fs::symlink_metadata(entry).ok()?)))
+        .is_some_and(|(entry, found)| found.is_symlink() && fs::metadata(entry).is_err())
 }
 
 fn version(bytes: &[u8]) -> FileVersion {

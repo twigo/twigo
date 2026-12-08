@@ -223,7 +223,7 @@ pub struct UserRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct KeybindingsFile {
     /// The content the rules and the problems are about; none while the
-    /// file does not exist.
+    /// file does not exist or cannot be read.
     pub version: Option<FileVersion>,
     pub rules: Vec<UserRule>,
     pub problems: Vec<FileProblem>,
