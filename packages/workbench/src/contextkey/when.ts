@@ -11,18 +11,36 @@ export type ContextValue = string | number | boolean | readonly string[];
 
 export type Lookup = (key: string) => ContextValue | undefined;
 
+interface Has {
+  readonly op: "has";
+  readonly key: string;
+}
+
+interface In {
+  readonly op: "in";
+  readonly key: string;
+  readonly list: string;
+}
+
+interface Matches {
+  readonly op: "=~";
+  readonly key: string;
+  readonly regex: RegExp;
+}
+
+/** A `!` stands only over what has no opposite of its own: the parser pushes the rest through, as VS Code's does. */
 export type When =
   | { readonly op: "true" | "false" }
-  | { readonly op: "has"; readonly key: string }
-  | { readonly op: "not"; readonly term: When }
+  | Has
+  | { readonly op: "not"; readonly term: Has | In | Matches }
   | { readonly op: "==" | "!="; readonly key: string; readonly value: string }
   | {
       readonly op: "<" | "<=" | ">" | ">=";
       readonly key: string;
       readonly value: number;
     }
-  | { readonly op: "=~"; readonly key: string; readonly regex: RegExp }
-  | { readonly op: "in"; readonly key: string; readonly list: string }
+  | Matches
+  | In
   | { readonly op: "&&" | "||"; readonly terms: readonly When[] };
 
 export class WhenSyntaxError extends Error {
@@ -168,12 +186,8 @@ export function parseWhen(source: string): When {
     if (!isOp("!")) return primary();
     take();
     const token = peek();
-    if (token?.kind === "word" || isOp("(")) {
-      return {
-        op: "not",
-        term: token?.kind === "word" ? constantOrKey() : primary(),
-      };
-    }
+    if (token?.kind === "word") return negate(constantOrKey());
+    if (isOp("(")) return negate(primary());
     return fail("expected a key, true, false or ( after !");
   };
 
@@ -210,7 +224,7 @@ export function parseWhen(source: string): When {
       }
       const list = take();
       if (list?.kind !== "word") return fail("expected a key after in");
-      return { op: "not", term: { op: "in", key, list: list.text } };
+      return negate({ op: "in", key, list: list.text });
     }
     if (token?.kind !== "op") return left;
     switch (token.text) {
@@ -225,7 +239,7 @@ export function parseWhen(source: string): When {
           value.kind === "word" && /^(true|false)$/.test(value.text);
         if (!boolean) return { op: token.text, key, value: value.text };
         const holds = (value.text === "true") === (token.text === "==");
-        return holds ? left : { op: "not", term: left };
+        return holds ? left : negate(left);
       }
       case "<":
       case "<=":
@@ -270,6 +284,43 @@ export function parseWhen(source: string): When {
   const expression = or();
   if (peek()?.kind !== "end") fail("unexpected token");
   return expression;
+}
+
+/**
+ * `!` of an expression, pushed through as VS Code's parser does with `negate`:
+ * `&&` and `||` swap over negated terms, and a comparison becomes its
+ * opposite, which is no logical not where the key holds no number, `!(a < 5)`
+ * being `a >= 5`, which an unset `a` does not satisfy either.
+ */
+function negate(when: When): When {
+  switch (when.op) {
+    case "true":
+      return { op: "false" };
+    case "false":
+      return { op: "true" };
+    case "has":
+    case "in":
+    case "=~":
+      return { op: "not", term: when };
+    case "not":
+      return when.term;
+    case "==":
+      return { op: "!=", key: when.key, value: when.value };
+    case "!=":
+      return { op: "==", key: when.key, value: when.value };
+    case "<":
+      return { op: ">=", key: when.key, value: when.value };
+    case "<=":
+      return { op: ">", key: when.key, value: when.value };
+    case ">":
+      return { op: "<=", key: when.key, value: when.value };
+    case ">=":
+      return { op: "<", key: when.key, value: when.value };
+    case "&&":
+      return { op: "||", terms: when.terms.map(negate) };
+    case "||":
+      return { op: "&&", terms: when.terms.map(negate) };
+  }
 }
 
 /** The keys an expression reads. */

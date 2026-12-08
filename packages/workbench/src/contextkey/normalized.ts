@@ -4,9 +4,9 @@ import type { When } from "./when";
  * VS Code's normalized `when` and the implication it proves between two of
  * them, which its keybinding resolver removes defaults by (`ContextKeyExpr`
  * and `implies` in contextkey.ts, `whenIsEntirelyIncluded` in
- * keybindingResolver.ts, both at 1.144.0). A negation is pushed into the
- * comparison it holds, so `a >= 5` and `!(a < 5)` are one expression, an `&&`
- * over an `||` is distributed into an `||` of `&&`s, and the terms of both are
+ * keybindingResolver.ts, both at 1.144.0). The parser has pushed each `!` into
+ * what it negates, so `a >= 5` and `!(a < 5)` are one expression, an `&&` over
+ * an `||` is distributed into an `||` of `&&`s, and the terms of both are
  * sorted and made unique. What a normalized form does not show is not proved.
  */
 type Expr =

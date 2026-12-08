@@ -1,5 +1,5 @@
 {
-  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. `included` holds two sources, either null for no `when`, and whether the first provably implies the second as VS Code's `whenIsEntirelyIncluded` has it, which a removal of a default binding goes by. A comparison reads its number as `parseFloat` does, so `1px` is 1 and `0x10` is 0, and a regex's character class may hold a `/`. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
+  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. `included` holds two sources, either null for no `when`, and whether the first provably implies the second as VS Code's `whenIsEntirelyIncluded` has it, which a removal of a default binding goes by. A `!` is pushed through at parse time, as VS Code's parser does, so `!(a < 5)` parses as `a >= 5`, which an unset or non-numeric `a` does not satisfy, and `!(!(x))` as `x`. A comparison reads its number as `parseFloat` does, so `1px` is 1 and `0x10` is 0, and a regex's character class may hold a `/`. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
   "context": {
     "listFocus": true,
     "inputFocus": false,
@@ -20,7 +20,8 @@
       "source": "!listFocus",
       "tree": { "op": "not", "term": { "op": "has", "key": "listFocus" } }
     },
-    { "source": "!true", "tree": { "op": "not", "term": { "op": "true" } } },
+    { "source": "!true", "tree": { "op": "false" } },
+    { "source": "!false", "tree": { "op": "true" } },
     {
       "source": "resource.kind == Pod",
       "tree": { "op": "==", "key": "resource.kind", "value": "Pod" }
@@ -292,14 +293,97 @@
     {
       "source": "!(a || b)",
       "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "not", "term": { "op": "has", "key": "a" } },
+          { "op": "not", "term": { "op": "has", "key": "b" } }
+        ]
+      }
+    },
+    {
+      "source": "!(a && b)",
+      "tree": {
+        "op": "||",
+        "terms": [
+          { "op": "not", "term": { "op": "has", "key": "a" } },
+          { "op": "not", "term": { "op": "has", "key": "b" } }
+        ]
+      }
+    },
+    {
+      "source": "!(a < 5)",
+      "tree": { "op": ">=", "key": "a", "value": 5 }
+    },
+    {
+      "source": "!(a <= 5)",
+      "tree": { "op": ">", "key": "a", "value": 5 }
+    },
+    {
+      "source": "!(a > 5)",
+      "tree": { "op": "<=", "key": "a", "value": 5 }
+    },
+    {
+      "source": "!(a >= 5)",
+      "tree": { "op": "<", "key": "a", "value": 5 }
+    },
+    {
+      "source": "!(a == b)",
+      "tree": { "op": "!=", "key": "a", "value": "b" }
+    },
+    {
+      "source": "!(a != b)",
+      "tree": { "op": "==", "key": "a", "value": "b" }
+    },
+    {
+      "source": "!(a in b)",
+      "tree": {
+        "op": "not",
+        "term": { "op": "in", "key": "a", "list": "b" }
+      }
+    },
+    {
+      "source": "!(a not in b)",
+      "tree": { "op": "in", "key": "a", "list": "b" }
+    },
+    {
+      "source": "!(a =~ /x/i)",
+      "tree": {
         "op": "not",
         "term": {
-          "op": "||",
-          "terms": [
-            { "op": "has", "key": "a" },
-            { "op": "has", "key": "b" }
-          ]
+          "op": "=~",
+          "key": "a",
+          "regex": { "source": "x", "flags": "i" }
         }
+      }
+    },
+    {
+      "source": "!(!a)",
+      "tree": { "op": "has", "key": "a" }
+    },
+    {
+      "source": "!(!(a < 5 || b))",
+      "tree": {
+        "op": "||",
+        "terms": [
+          { "op": "<", "key": "a", "value": 5 },
+          { "op": "has", "key": "b" }
+        ]
+      }
+    },
+    {
+      "source": "!(a < 5 && (b || !c))",
+      "tree": {
+        "op": "||",
+        "terms": [
+          { "op": ">=", "key": "a", "value": 5 },
+          {
+            "op": "&&",
+            "terms": [
+              { "op": "not", "term": { "op": "has", "key": "b" } },
+              { "op": "has", "key": "c" }
+            ]
+          }
+        ]
       }
     },
     {
@@ -398,6 +482,17 @@
     { "source": "missing >= 0", "holds": false },
     { "source": "missing < 0", "holds": false },
     { "source": "missing <= 0", "holds": false },
+    { "source": "!(missing > 0)", "holds": false },
+    { "source": "!(missing >= 0)", "holds": false },
+    { "source": "!(missing < 0)", "holds": false },
+    { "source": "!(missing <= 0)", "holds": false },
+    { "source": "!(resource.kind < 1)", "holds": false },
+    { "source": "!(resource.kind >= 1)", "holds": false },
+    { "source": "!(missing < 0 || missing >= 0)", "holds": false },
+    { "source": "!(missing < 0 && missing >= 0)", "holds": false },
+    { "source": "!(!(missing < 0))", "holds": false },
+    { "source": "!(selection.count < 2)", "holds": true },
+    { "source": "!(selection.count >= 2)", "holds": false },
     { "source": "zoom > 1", "holds": true },
     { "source": "zoom > 1px", "holds": true },
     { "source": "zoom < 1.5px", "holds": false },
@@ -501,6 +596,16 @@
     { "implying": "!(a && b)", "implied": "!a || !b", "holds": true },
     { "implying": "!a || !b", "implied": "!(a && b)", "holds": true },
     { "implying": "!(a || b)", "implied": "!a && !b", "holds": true },
+    {
+      "implying": "!(!(a || b && c))",
+      "implied": "a || b && c",
+      "holds": true
+    },
+    {
+      "implying": "a || b && c",
+      "implied": "!(!(a || b && c))",
+      "holds": true
+    },
     { "implying": "!a && !b", "implied": "!(a || b)", "holds": true },
     {
       "implying": "!(a || b && c)",
