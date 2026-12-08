@@ -6,6 +6,7 @@ import type {
   ContextAccess,
   Plan,
   Row,
+  Settings,
   Space,
 } from "../generated";
 import type { Pushed } from "./channel";
@@ -39,6 +40,17 @@ export const ACCESS = {
 
 export function unlocked(until: number): ContextAccess {
   return { ...ACCESS.production, mode: "guarded", unlockedUntil: until };
+}
+
+/** The settings the core sends while no file sets any, as the test that pins every key holds them. */
+export function settings(rest: Partial<Settings> = {}): Settings {
+  return {
+    "workbench.colorTheme": "system",
+    "list.flash": true,
+    "terminal.usePolicyProxy": false,
+    "forwards.onStart": "restore",
+    ...rest,
+  };
 }
 
 export function space(

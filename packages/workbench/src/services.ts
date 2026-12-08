@@ -26,6 +26,7 @@ import { Problems } from "./problems/service";
 import { ProblemReport } from "./report/service";
 import { spaceMark } from "./parts/spaceMark";
 import { QuickAccess } from "./quickaccess/registry";
+import { UserSettings } from "./settings/service";
 import { Catalog } from "./spaces/catalog";
 import { ContextColors } from "./spaces/colors";
 import { SpaceStatus } from "./spaces/status";
@@ -54,6 +55,7 @@ export class Workbench {
   readonly lists = new Lists();
   readonly spaceStatus = new SpaceStatus();
   readonly keybindings: Keybindings;
+  readonly settings: UserSettings;
   readonly catalog: Catalog;
   readonly colors: ContextColors;
   readonly spaces: Spaces;
@@ -122,6 +124,7 @@ export class Workbench {
       layout,
       platform,
     );
+    this.settings = new UserSettings(backend);
     this.catalog = new Catalog(
       backend,
       (failure) => {
@@ -252,7 +255,7 @@ export async function createWorkbench(
   workbench.catalog.watch().catch((error: unknown) => {
     workbench.report(error);
   });
-  await workbench.spaces.load();
+  await Promise.all([workbench.spaces.load(), workbench.settings.watch()]);
   workbench.credentials.start().catch((error: unknown) => {
     workbench.report(error);
   });
