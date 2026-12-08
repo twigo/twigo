@@ -140,16 +140,13 @@ test("ARCHITECTURE 5.1 lists every public context key", async () => {
   ).toEqual([]);
 });
 
-test("ARCHITECTURE 5.1's list of public keys names no internal key", async () => {
+test("ARCHITECTURE 5.1's list of public keys names no internal key, a member of an internal family included", async () => {
   const { keys } = await app();
-  const section = publicKeys();
-  const hidden = keys.registry.all().filter(({ internal }) => internal);
-  expect(hidden.length).toBeGreaterThan(8);
-  expect(
-    hidden
-      .map(({ key }) => key)
-      .filter((key) => section.includes(`\`${key}\``)),
-  ).toEqual([]);
+  const named = [...publicKeys().matchAll(/`([^`]+)`/g)].map(
+    (found) => found[1] ?? "",
+  );
+  expect(named.length).toBeGreaterThan(70);
+  expect(named.filter((name) => keys.registry.get(name)?.internal)).toEqual([]);
 });
 
 test.each<Platform>(["mac", "linux", "win"])(
