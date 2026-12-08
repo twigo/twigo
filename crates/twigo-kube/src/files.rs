@@ -155,9 +155,9 @@ struct Watched {
     /// the files, and the cache would walk the watched directories.
     debouncer: Debouncer<RecommendedWatcher, NoCache>,
     dirs: HashSet<PathBuf>,
-    /// The entries of the watched directories that lead to a file: where a
-    /// way ends, and the links on it, so a link in a directory watched for
-    /// its end is followed at its next change.
+    /// The entries that lead to a file: where each way ends, and the links
+    /// on it, so a link in a directory watched for an end is followed at
+    /// its next change.
     targets: HashSet<PathBuf>,
     /// The ways to the files as last followed.
     ways: Vec<Way>,
@@ -337,7 +337,6 @@ impl Watched {
         self.targets = ways
             .iter()
             .flat_map(|way| way.end.iter().map(|(_, entry)| entry).chain(&way.links))
-            .filter(|entry| entry.parent().is_some_and(|dir| self.dirs.contains(dir)))
             .cloned()
             .collect();
         let unseen = files
