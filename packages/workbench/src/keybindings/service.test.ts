@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { Commands } from "../commands/registry";
+import { ContextKeyRegistry } from "../contextkey/registry";
 import { ContextKeys } from "../contextkey/service";
 import { Keybindings } from "./service";
 
@@ -455,4 +456,27 @@ test("a user rule that reads a context key nobody registered is reported and lef
   expect(press("KeyJ", { metaKey: true })).toBe(true);
   await settle();
   expect(ran).toEqual(["palette", "logs"]);
+});
+
+test("a built-in rule that cannot be taken throws where the registry is strict, and a person's is only reported", () => {
+  const commands = new Commands(vi.fn());
+  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  const keybindings = new Keybindings(
+    commands,
+    keys,
+    { id: "us", keys: {} },
+    "mac",
+  );
+  const bad = [{ key: "mod+", command: "palette" }];
+  expect(() => keybindings.register("core", bad)).toThrow("key-invalid");
+  expect(() =>
+    keybindings.register("builtin", [
+      { key: "mod+k", command: "palette", when: "a &&" },
+    ]),
+  ).toThrow("when-invalid");
+  const source = keybindings.register("user", bad);
+  expect(keybindings.problems(source).map(({ code }) => code)).toEqual([
+    "keybindings.key-invalid",
+  ]);
+  keybindings.register("extension", bad);
 });

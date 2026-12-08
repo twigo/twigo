@@ -72,7 +72,7 @@ export class Keybindings {
         if (this.#sources.delete(source)) this.#changed();
       },
     };
-    this.#sources.set(source, this.#read(rules));
+    this.#sources.set(source, this.#read(weight, rules));
     this.#changed();
     return source;
   }
@@ -83,7 +83,7 @@ export class Keybindings {
     rules: readonly (KeybindingRule | KeybindingRemoval)[],
   ): void {
     if (!this.#sources.has(source)) throw new Error("the source is disposed");
-    this.#sources.set(source, this.#read(rules));
+    this.#sources.set(source, this.#read(source.weight, rules));
     this.#changed();
   }
 
@@ -231,8 +231,22 @@ export class Keybindings {
     return this.#resolver;
   }
 
-  #read(rules: readonly (KeybindingRule | KeybindingRemoval)[]): Read {
-    return readRules(rules, this.#mapper.platform);
+  /** Only a person's or an extension's rules are written by someone else: where `strict`, one of ours that cannot be taken is a programming error. */
+  #read(
+    weight: Weight,
+    rules: readonly (KeybindingRule | KeybindingRemoval)[],
+  ): Read {
+    const read = readRules(rules, this.#mapper.platform);
+    if (
+      this.keys.registry.strict &&
+      (weight === "core" || weight === "builtin") &&
+      read.problems.length > 0
+    ) {
+      throw new Error(
+        `a ${weight} keybinding cannot be taken: ${read.problems.map(({ code }) => code).join(", ")}`,
+      );
+    }
+    return read;
   }
 
   #readsUnknownKey({ when }: Rule | Removal): boolean {
