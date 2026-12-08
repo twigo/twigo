@@ -74,6 +74,24 @@
       "schema": true
     },
     {
+      "name": "a vertical tab between tokens is not JSONC",
+      "text": "{\u000b\"list.flash\": false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a no-break space between tokens is not JSONC",
+      "text": "{\"list.flash\":\u00a0false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a no-break space and a tab in a comment are",
+      "text": "// a\u00a0b\tc\n{\"list.flash\": false}\n/* d\u00a0e */",
+      "problems": [],
+      "schema": true
+    },
+    {
       "name": "a hexadecimal number is not JSONC",
       "text": "{\"list.flash\": 0x1}",
       "problems": ["settings.unreadable"],

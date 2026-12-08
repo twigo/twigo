@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use jsonc_parser::ast::{Object, ObjectProp, ObjectPropName, Value};
 use jsonc_parser::common::Range;
 use jsonc_parser::tokens::{Token, TokenAndRange};
-use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
+use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, parse_to_ast};
 use twigo_ipc::TextSpan;
 
 /// The text's one value, none for a text of whitespace and comments alone,
@@ -26,30 +26,56 @@ pub(super) fn parse(text: &str) -> Result<Option<Value<'_>>, Range> {
         allow_extended_string_escapes: false,
     };
     let collect = CollectOptions {
+        comments: CommentCollectionStrategy::AsTokens,
         tokens: true,
-        ..CollectOptions::default()
     };
     let parsed = parse_to_ast(text, &collect, &options).map_err(|error| error.range())?;
-    match control(text, parsed.tokens.as_deref().unwrap_or_default()) {
+    match looser(text, parsed.tokens.as_deref().unwrap_or_default()) {
         Some(at) => Err(at),
         None => Ok(parsed.value),
     }
 }
 
-/// The first raw control character, U+0000 to U+001F, in a string, which
-/// JSON and Monaco refuse and jsonc-parser takes, with no option against it.
-fn control(text: &str, tokens: &[TokenAndRange<'_>]) -> Option<Range> {
-    tokens
-        .iter()
-        .filter(|token| matches!(token.token, Token::String(_)))
-        .find_map(|token| {
-            let raw = &text.as_bytes()[token.range.start..token.range.end];
-            let start = token.range.start + raw.iter().position(|&byte| byte < 0x20)?;
-            Some(Range {
-                start,
-                end: start + 1,
-            })
-        })
+/// The first place where jsonc-parser takes more than JSONC, with no option
+/// against it, as JSON and Monaco do not: whitespace other than JSON's
+/// between the tokens and comments, as a vertical tab or a no-break space,
+/// or a raw control character, U+0000 to U+001F, in a string.
+fn looser(text: &str, tokens: &[TokenAndRange<'_>]) -> Option<Range> {
+    let mut from = 0;
+    for token in tokens {
+        if let Some(found) = spaced(text, from, token.range.start).or_else(|| raw(text, token)) {
+            return Some(found);
+        }
+        from = token.range.end;
+    }
+    spaced(text, from, text.len())
+}
+
+/// The first character from `from` to `to` that is no whitespace of JSON's.
+fn spaced(text: &str, from: usize, to: usize) -> Option<Range> {
+    let (at, found) = text[from..to]
+        .char_indices()
+        .find(|&(_, found)| !matches!(found, ' ' | '\t' | '\n' | '\r'))?;
+    Some(Range {
+        start: from + at,
+        end: from + at + found.len_utf8(),
+    })
+}
+
+/// The first raw control character in `token`, where it is a string.
+fn raw(text: &str, token: &TokenAndRange<'_>) -> Option<Range> {
+    let Token::String(_) = token.token else {
+        return None;
+    };
+    let range = token.range;
+    let start = range.start
+        + text.as_bytes()[range.start..range.end]
+            .iter()
+            .position(|&byte| byte < 0x20)?;
+    Some(Range {
+        start,
+        end: start + 1,
+    })
 }
 
 /// The properties of `object` in its order, each key's last only, as JSON
