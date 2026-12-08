@@ -5,11 +5,7 @@ export {
   type NativeMenu,
   type NativeMenuItem,
 } from "./commands/nativeMenu";
-export { flagKey } from "./contextkey/registry";
-export type {
-  ContextKeyDescriptor,
-  ContextKeyType,
-} from "./contextkey/registry";
+export type { ContextKeyDescriptor } from "./contextkey/registry";
 export type { ContextKeys, Scope } from "./contextkey/service";
 export { keysOf, parseWhen } from "./contextkey/when";
 export type { ContextValue, Lookup } from "./contextkey/when";

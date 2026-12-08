@@ -423,9 +423,7 @@ test("a context key that registers late tells what listens to the changes of the
   ]);
   const changed = vi.fn();
   keybindings.changes.subscribe(changed);
-  keys.registry.register([
-    { key: "later", type: "boolean", description: "Registers late." },
-  ]);
+  keys.registry.register([{ key: "later", description: "Registers late." }]);
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
@@ -505,9 +503,7 @@ test("a user rule that reads a context key nobody registered is reported and lef
     keybindings.dispatch(new KeyboardEvent("keydown", { code, ...init }));
   expect(press("KeyJ", { metaKey: true })).toBe(false);
   expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
-  keys.registry.register([
-    { key: "elsewhere", type: "boolean", description: "Elsewhere." },
-  ]);
+  keys.registry.register([{ key: "elsewhere", description: "Elsewhere." }]);
   keys.set("elsewhere", true);
   expect(keybindings.problems(source)).toEqual([]);
   expect(press("KeyJ", { metaKey: true })).toBe(true);

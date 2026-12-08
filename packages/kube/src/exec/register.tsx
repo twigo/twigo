@@ -2,7 +2,6 @@ import { RotateCcw, SquareTerminal } from "lucide-react";
 import * as v from "valibot";
 import type { ShellKind, ShellTarget } from "@twigo/protocol";
 import {
-  flagKey,
   useChanges,
   type ContextKeyDescriptor,
   type QuickPickItem,
@@ -47,8 +46,8 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * entry lists the open shells.
  */
 const EXEC_KEYS: readonly ContextKeyDescriptor[] = [
-  flagKey("exec.open", "A shell is open."),
-  flagKey("exec.ended", "The shell in the active tab has ended."),
+  { key: "exec.open", description: "A shell is open." },
+  { key: "exec.ended", description: "The shell in the active tab has ended." },
 ];
 
 export function registerExec(

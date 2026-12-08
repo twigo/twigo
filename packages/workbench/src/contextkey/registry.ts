@@ -1,23 +1,13 @@
 import { Changes } from "../changes";
 
-export type ContextKeyType = "boolean" | "string" | "number" | "string[]";
-
 /** A context key, or a family of them, as the registry knows it (ARCHITECTURE 5.1). */
 export interface ContextKeyDescriptor {
   /** `editor.type`, or a family as a prefix and `*`: `resource.capability.*`. */
   readonly key: string;
-  readonly type: ContextKeyType;
   /** One line, for completion and the docs. */
   readonly description: string;
   /** Plumbing that no person's rule is offered: addresses, a JSON string, the capability families. */
   readonly internal?: boolean;
-}
-
-export function flagKey(
-  key: string,
-  description: string,
-): ContextKeyDescriptor {
-  return { key, type: "boolean", description };
 }
 
 const SHAPE = /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*(?:\.\*)?$/;

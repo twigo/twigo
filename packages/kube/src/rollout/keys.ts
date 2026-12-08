@@ -1,5 +1,4 @@
 import {
-  flagKey,
   type ContextKeyDescriptor,
   type ContextKeys,
   type ContextValue,
@@ -15,12 +14,15 @@ export type RolloutServices = Pick<
 >;
 
 export const ROLLOUT_KEYS: readonly ContextKeyDescriptor[] = [
-  flagKey("rollout.ready", "The rollback preview is ready."),
-  flagKey(
-    "rollout.policyLocked",
-    "The policy locks the rollback, and no unlock lifts it.",
-  ),
-  flagKey("rollout.applicable", "The rollback preview can be applied."),
+  { key: "rollout.ready", description: "The rollback preview is ready." },
+  {
+    key: "rollout.policyLocked",
+    description: "The policy locks the rollback, and no unlock lifts it.",
+  },
+  {
+    key: "rollout.applicable",
+    description: "The rollback preview can be applied.",
+  },
 ];
 
 /**
@@ -68,21 +70,21 @@ export const ROLLOUT_OLDER = "rollout.older";
 export const MARK_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: ROLLOUT_PAGE,
-    type: "string",
     internal: true,
     description: "The page whose revisions are marked.",
   },
-  flagKey(ROLLOUT_MARKED, "The workload's revisions have marked rows."),
-  flagKey(ROLLOUT_PAIR, "Two revisions are marked."),
+  {
+    key: ROLLOUT_MARKED,
+    description: "The workload's revisions have marked rows.",
+  },
+  { key: ROLLOUT_PAIR, description: "Two revisions are marked." },
   {
     key: ROLLOUT_CURRENT,
-    type: "boolean",
     internal: true,
     description: "The row's revision is the one the workload runs.",
   },
   {
     key: ROLLOUT_OLDER,
-    type: "boolean",
     internal: true,
     description: "The workload lists an older revision than the row's.",
   },

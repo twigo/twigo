@@ -3,7 +3,6 @@ import { ContextKeyRegistry } from "./registry";
 
 const key = (name: string) => ({
   key: name,
-  type: "boolean" as const,
   description: name,
 });
 

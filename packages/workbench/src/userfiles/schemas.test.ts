@@ -198,18 +198,9 @@ test("nothing is offered anywhere else: in a command, in a key, in the first str
 test("only the public context keys are offered, and no family", () => {
   expect(
     whenSuggestions([
-      { key: "editor.type", type: "string", description: "The editor's kind." },
-      {
-        key: "edit.json",
-        type: "string",
-        description: "Plumbing.",
-        internal: true,
-      },
-      {
-        key: "resource.capability.*",
-        type: "boolean",
-        description: "A family.",
-      },
+      { key: "editor.type", description: "The editor's kind." },
+      { key: "edit.json", description: "Plumbing.", internal: true },
+      { key: "resource.capability.*", description: "A family." },
     ]),
   ).toEqual([{ label: "editor.type", detail: "The editor's kind." }]);
 });

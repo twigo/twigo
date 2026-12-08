@@ -1,7 +1,6 @@
 import { RotateCcw, Terminal } from "lucide-react";
 import * as v from "valibot";
 import {
-  flagKey,
   spaceMark,
   type ContextKeyDescriptor,
   type Workbench,
@@ -38,12 +37,12 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * space's context.
  */
 const TERMINAL_KEYS: readonly ContextKeyDescriptor[] = [
-  flagKey("terminalFocus", "The focus is in a terminal."),
-  flagKey("terminal.open", "A terminal is open."),
-  flagKey(
-    "terminal.restartable",
-    "The terminal in the active tab can start again.",
-  ),
+  { key: "terminalFocus", description: "The focus is in a terminal." },
+  { key: "terminal.open", description: "A terminal is open." },
+  {
+    key: "terminal.restartable",
+    description: "The terminal in the active tab can start again.",
+  },
 ];
 
 export function registerTerminals(

@@ -6,17 +6,9 @@ import { testWorkbench, threeSpaces } from "../fake";
 async function withScale() {
   const workbench = await testWorkbench(threeSpaces());
   workbench.keys.registry.register([
-    { key: "resource.kind", type: "string", description: "The kind." },
-    {
-      key: "resource.selected",
-      type: "boolean",
-      description: "A row is selected.",
-    },
-    {
-      key: "resource.capability.*",
-      type: "boolean",
-      description: "A capability.",
-    },
+    { key: "resource.kind", description: "The kind." },
+    { key: "resource.selected", description: "A row is selected." },
+    { key: "resource.capability.*", description: "A capability." },
   ]);
   const run = vi.fn();
   workbench.commands.register({

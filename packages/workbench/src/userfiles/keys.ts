@@ -6,25 +6,21 @@ import { USER_FILES, type UserFiles } from "./service";
 export const USER_FILE_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: "userFile.name",
-    type: "string",
     description: "The settings file a tab shows: `settings` or `keybindings`.",
     internal: true,
   },
   {
     key: "userFile.dirty",
-    type: "boolean",
     description: "The editor of a settings file holds text that is not saved.",
     internal: true,
   },
   {
     key: "userFile.changed",
-    type: "boolean",
     description: "The file changed on disk under the editor's unsaved text.",
     internal: true,
   },
   {
     key: "userFile.saving",
-    type: "boolean",
     description: "A save of the settings file is on its way.",
     internal: true,
   },

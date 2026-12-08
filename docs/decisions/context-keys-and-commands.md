@@ -21,7 +21,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - **An editor provider has no id beside its address kind**, and `editor.type` is that kind, lower case with hyphens between words, `diff`, `list`, `helm-list`, so `editor.type == diff` is what a person writes (`docs/decisions/editor-addresses.md`).
   An app page's kind is the page's name, `agents`.
   A view's id is a plain lower-case name, `resources`, `forwards`, which `view` holds.
-- **Every context key is registered**, in the workbench's registry, with its type, a line of description and whether it is internal.
+- **Every context key is registered**, in the workbench's registry, with a line of description and whether it is internal.
   A key that is set, scoped or answered without being registered throws in tests and in the development build.
   A key registered twice is refused.
 - **A key is public or internal.**

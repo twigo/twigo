@@ -1,7 +1,6 @@
 import type { Blocked, Forward } from "@twigo/protocol";
 import {
   canUnlock,
-  flagKey,
   type ContextKeyDescriptor,
   type ContextKeys,
   type Lookup,
@@ -18,23 +17,30 @@ function startMayPass(blocked: Blocked): boolean {
 }
 
 export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
-  flagKey("forwardsFocus", "The focus is in the Port forwards view."),
+  {
+    key: "forwardsFocus",
+    description: "The focus is in the Port forwards view.",
+  },
   {
     key: "forwards.runningCount",
-    type: "number",
     description: "How many forwards of the active space are running.",
   },
   {
     key: "forward.id",
-    type: "number",
     description: "The id of the forward a row or tab is.",
     internal: true,
   },
-  flagKey("forward.selected", "The row or tab is a forward."),
-  flagKey("forward.running", "That forward is not stopped."),
-  flagKey("forward.startable", "That forward can start again."),
-  flagKey("forward.movable", "That forward can move to another local port."),
-  flagKey("forward.web", "That forward serves a page that opens in a browser."),
+  { key: "forward.selected", description: "The row or tab is a forward." },
+  { key: "forward.running", description: "That forward is not stopped." },
+  { key: "forward.startable", description: "That forward can start again." },
+  {
+    key: "forward.movable",
+    description: "That forward can move to another local port.",
+  },
+  {
+    key: "forward.web",
+    description: "That forward serves a page that opens in a browser.",
+  },
 ];
 
 /**

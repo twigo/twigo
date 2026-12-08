@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ContextKeyRegistry, flagKey } from "../contextkey/registry";
+import { ContextKeyRegistry } from "../contextkey/registry";
 import { ContextKeys } from "../contextkey/service";
 import { QuickAccess, type QuickAccessProvider } from "./registry";
 
@@ -9,7 +9,7 @@ afterEach(() => {
 
 function strictKeys(): ContextKeys {
   const registry = new ContextKeyRegistry(true);
-  registry.register([flagKey("listFocus", "A list has focus.")]);
+  registry.register([{ key: "listFocus", description: "A list has focus." }]);
   return new ContextKeys(registry);
 }
 

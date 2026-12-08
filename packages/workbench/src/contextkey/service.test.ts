@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { ContextKeyRegistry, flagKey } from "./registry";
+import { ContextKeyRegistry } from "./registry";
 import { ContextKeys } from "./service";
 
 afterEach(() => {
@@ -8,7 +8,7 @@ afterEach(() => {
 
 function keysWith(...names: string[]): ContextKeys {
   const registry = new ContextKeyRegistry(true);
-  registry.register(names.map((name) => flagKey(name, "A key.")));
+  registry.register(names.map((key) => ({ key, description: "A key." })));
   return new ContextKeys(registry);
 }
 
@@ -107,9 +107,7 @@ test("changes notify subscribers and bump the version", () => {
 
 test("a strict registry refuses to set, scope or read a key nobody registered", () => {
   const registry = new ContextKeyRegistry(true);
-  registry.register([
-    { key: "listFocus", type: "boolean", description: "The list has focus." },
-  ]);
+  registry.register([{ key: "listFocus", description: "The list has focus." }]);
   const keys = new ContextKeys(registry);
   const { list } = tree();
   keys.set("listFocus", true);
@@ -127,7 +125,10 @@ test("a strict registry refuses to set, scope or read a key nobody registered", 
 test("an overlay answers its own keys, even with undefined, and passes the others on", () => {
   const registry = new ContextKeyRegistry(true);
   registry.register(
-    ["own", "nothing", "base", "other"].map((key) => flagKey(key, "A key.")),
+    ["own", "nothing", "base", "other"].map((key) => ({
+      key,
+      description: "A key.",
+    })),
   );
   const keys = new ContextKeys(registry);
   keys.set("base", true);
@@ -154,7 +155,7 @@ test.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
 
 test("a strict registry refuses an overlay that answers a key nobody registered, where the overlay is built", () => {
   const registry = new ContextKeyRegistry(true);
-  registry.register([flagKey("helm.revision", "A revision.")]);
+  registry.register([{ key: "helm.revision", description: "A revision." }]);
   const keys = new ContextKeys(registry);
   const base = keys.lookup(null);
   expect(() => keys.overlay(base, { "helm.revison": true })).toThrow(

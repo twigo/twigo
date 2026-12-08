@@ -1,6 +1,5 @@
 import {
   accessOfSpace,
-  flagKey,
   parseAddress,
   unchangeable,
   type ContextKeyDescriptor,
@@ -137,23 +136,38 @@ export function sourceOf(uri: string): string {
 }
 
 export const EDIT_KEYS: readonly ContextKeyDescriptor[] = [
-  flagKey("edit.object", "The editor is an object's."),
-  flagKey("edit.draft", "The editor is an agent's draft."),
-  flagKey("edit.new", "The editor is a new manifest."),
-  flagKey("edit.dirty", "The editor holds an edit."),
-  flagKey("edit.edited", "The text differs from what the editor opened with."),
-  flagKey("edit.based", "The edit has a base to compare against."),
-  flagKey("edit.answered", "The core has answered the edit's preview."),
-  flagKey("edit.conflicts", "The edit conflicts with the live object."),
-  flagKey("edit.keepable", "The edit can stay while its base is stale."),
-  flagKey("edit.ready", "The edit's preview is ready."),
-  flagKey("edit.unshown", "A ready preview has no tab yet."),
-  flagKey(
-    "edit.policyLocked",
-    "The policy locks the edit, and no unlock lifts it.",
-  ),
-  flagKey("edit.applicable", "The shown preview can be applied."),
-  flagKey("edit.recreate", "The edit can apply by recreating the object."),
+  { key: "edit.object", description: "The editor is an object's." },
+  { key: "edit.draft", description: "The editor is an agent's draft." },
+  { key: "edit.new", description: "The editor is a new manifest." },
+  { key: "edit.dirty", description: "The editor holds an edit." },
+  {
+    key: "edit.edited",
+    description: "The text differs from what the editor opened with.",
+  },
+  { key: "edit.based", description: "The edit has a base to compare against." },
+  {
+    key: "edit.answered",
+    description: "The core has answered the edit's preview.",
+  },
+  {
+    key: "edit.conflicts",
+    description: "The edit conflicts with the live object.",
+  },
+  {
+    key: "edit.keepable",
+    description: "The edit can stay while its base is stale.",
+  },
+  { key: "edit.ready", description: "The edit's preview is ready." },
+  { key: "edit.unshown", description: "A ready preview has no tab yet." },
+  {
+    key: "edit.policyLocked",
+    description: "The policy locks the edit, and no unlock lifts it.",
+  },
+  { key: "edit.applicable", description: "The shown preview can be applied." },
+  {
+    key: "edit.recreate",
+    description: "The edit can apply by recreating the object.",
+  },
 ];
 
 export function editLookup(
