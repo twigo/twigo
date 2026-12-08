@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
+import { WORKBENCH_KEYS } from "./contextkey/keys";
+import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
 import { ShellEnvironmentStatus } from "./environment";
 
@@ -13,7 +15,9 @@ test("a change that arrives before the answer is the newer state", async () => {
       },
     ),
   } as unknown as Backend;
-  const status = new ShellEnvironmentStatus(backend, new ContextKeys());
+  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  keys.registry.register(WORKBENCH_KEYS);
+  const status = new ShellEnvironmentStatus(backend, keys);
   await status.watch();
   expect(status.current).toEqual({ state: "resolved" });
 });

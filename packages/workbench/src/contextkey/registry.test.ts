@@ -8,7 +8,7 @@ const key = (name: string) => ({
 });
 
 test("a key is its own descriptor, and a family answers the keys under its prefix", () => {
-  const registry = new ContextKeyRegistry();
+  const registry = new ContextKeyRegistry(true);
   registry.register([key("a.b"), key("resource.capability.*")]);
   expect(registry.get("a.b")?.key).toBe("a.b");
   expect(registry.get("resource.capability.patch/scale")?.key).toBe(
@@ -23,7 +23,7 @@ test("a key is its own descriptor, and a family answers the keys under its prefi
 });
 
 test("names on Object's prototype are no keys", () => {
-  const registry = new ContextKeyRegistry();
+  const registry = new ContextKeyRegistry(true);
   registry.register([key("a")]);
   for (const name of ["constructor", "toString", "__proto__"]) {
     expect(registry.get(name)).toBeUndefined();
@@ -31,7 +31,7 @@ test("names on Object's prototype are no keys", () => {
 });
 
 test("a key registered twice, or under a family, or with no shape, is refused", () => {
-  const registry = new ContextKeyRegistry();
+  const registry = new ContextKeyRegistry(true);
   registry.register([key("a.b"), key("fam.*")]);
   expect(() => {
     registry.register([key("a.b")]);
@@ -50,7 +50,7 @@ test("a key registered twice, or under a family, or with no shape, is refused", 
 });
 
 test("only a strict registry throws on a key nobody registered", () => {
-  const lax = new ContextKeyRegistry();
+  const lax = new ContextKeyRegistry(false);
   const strict = new ContextKeyRegistry(true);
   for (const registry of [lax, strict]) registry.register([key("a")]);
   expect(() => {

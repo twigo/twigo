@@ -32,7 +32,7 @@ export class ContextKeyRegistry {
   readonly #families = new Map<string, ContextKeyDescriptor>();
   readonly changes = new Changes();
 
-  constructor(readonly strict = false) {}
+  constructor(readonly strict: boolean) {}
 
   register(descriptors: readonly ContextKeyDescriptor[]): void {
     for (const descriptor of descriptors) {

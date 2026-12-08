@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { Commands } from "../commands/registry";
 import { ContextKeyRegistry } from "../contextkey/registry";
+import { WORKBENCH_KEYS } from "../contextkey/keys";
 import { ContextKeys } from "../contextkey/service";
 import { Keybindings } from "./service";
 
@@ -12,7 +13,8 @@ afterEach(() => {
 function setup() {
   const onError = vi.fn();
   const commands = new Commands(onError);
-  const keys = new ContextKeys();
+  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  keys.registry.register(WORKBENCH_KEYS);
   const keybindings = new Keybindings(
     commands,
     keys,
@@ -478,7 +480,6 @@ test("a user rule that reads a context key nobody registered is reported and lef
   expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
   keys.registry.register([
     { key: "elsewhere", type: "boolean", description: "Elsewhere." },
-    { key: "listFocus", type: "boolean", description: "A list." },
   ]);
   keys.set("elsewhere", true);
   expect(keybindings.problems(source)).toEqual([]);

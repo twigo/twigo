@@ -18,7 +18,7 @@ export class ContextKeys {
   readonly #scopes = new WeakMap<Element, Map<string, ContextValue>>();
   readonly changes = new Changes();
 
-  constructor(readonly registry = new ContextKeyRegistry()) {}
+  constructor(readonly registry: ContextKeyRegistry) {}
 
   set(key: string, value: ContextValue | undefined): void {
     this.#write(this.#global, key, value);

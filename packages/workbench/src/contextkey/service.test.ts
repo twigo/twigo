@@ -6,6 +6,12 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+function keysWith(...names: string[]): ContextKeys {
+  const registry = new ContextKeyRegistry(true);
+  registry.register(names.map((name) => flagKey(name, "A key.")));
+  return new ContextKeys(registry);
+}
+
 function tree() {
   document.body.innerHTML = `
     <div id="list"><button id="row"></button><input id="filter" /></div>
@@ -25,7 +31,7 @@ function tree() {
 }
 
 test("a scoped key holds only from inside its element", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("listFocus");
   const { list, row, tab } = tree();
   keys.scope(list).set("listFocus", true);
   expect(keys.lookup(row)("listFocus")).toBe(true);
@@ -35,7 +41,7 @@ test("a scoped key holds only from inside its element", () => {
 });
 
 test("the innermost scope wins over outer scopes and global keys", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("resource.kind");
   const { list, row, tab } = tree();
   keys.set("resource.kind", "Node");
   keys.scope(document.body).set("resource.kind", "Deployment");
@@ -46,7 +52,7 @@ test("the innermost scope wins over outer scopes and global keys", () => {
 });
 
 test("unsetting a scoped key reveals the outer value", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("selection.count");
   const { list, row } = tree();
   keys.set("selection.count", 0);
   const scope = keys.scope(list);
@@ -57,7 +63,7 @@ test("unsetting a scoped key reveals the outer value", () => {
 });
 
 test("a disposed scope stops holding", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("listFocus");
   const { list, row } = tree();
   const scope = keys.scope(list);
   scope.set("listFocus", true);
@@ -67,14 +73,14 @@ test("a disposed scope stops holding", () => {
 });
 
 test("an element takes one scope", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith();
   const { list } = tree();
   keys.scope(list);
   expect(() => keys.scope(list)).toThrow();
 });
 
 test("inputFocus follows the element, whatever the scopes say", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("inputFocus");
   const { list, row, filter } = tree();
   keys.scope(list).set("inputFocus", true);
   expect(keys.lookup(filter)("inputFocus")).toBe(true);
@@ -82,7 +88,7 @@ test("inputFocus follows the element, whatever the scopes say", () => {
 });
 
 test("changes notify subscribers and bump the version", () => {
-  const keys = new ContextKeys();
+  const keys = keysWith("platform", "listFocus");
   const { list } = tree();
   let calls = 0;
   const unsubscribe = keys.changes.subscribe(() => calls++);
