@@ -110,21 +110,37 @@ test("every editor provider takes its address kind for its id, and ids are lower
   expect(ids.filter((id) => !PROVIDER.test(id))).toEqual([]);
 });
 
-test("ARCHITECTURE 5.1 lists every public context key", async () => {
-  const { keys } = await app();
+function publicKeys(): string {
   const architecture = readFileSync(
     join(import.meta.dirname, "../../../docs/ARCHITECTURE.md"),
     "utf8",
   );
-  const section = architecture.slice(
-    architecture.indexOf("- **Context keys** are typed values"),
+  return architecture.slice(
+    architecture.indexOf("The public keys:"),
     architecture.indexOf("### 5.2 Keybindings"),
   );
+}
+
+test("ARCHITECTURE 5.1 lists every public context key", async () => {
+  const { keys } = await app();
+  const section = publicKeys();
   const shown = keys.registry.all().filter(({ internal }) => !internal);
   expect(shown.length).toBeGreaterThan(70);
   expect(
     shown
       .map(({ key }) => key)
       .filter((key) => !section.includes(`\`${key}\``)),
+  ).toEqual([]);
+});
+
+test("ARCHITECTURE 5.1's list of public keys names no internal key", async () => {
+  const { keys } = await app();
+  const section = publicKeys();
+  const hidden = keys.registry.all().filter(({ internal }) => internal);
+  expect(hidden.length).toBeGreaterThan(8);
+  expect(
+    hidden
+      .map(({ key }) => key)
+      .filter((key) => section.includes(`\`${key}\``)),
   ).toEqual([]);
 });

@@ -4,7 +4,7 @@ Decided 2026-12-08 (ARCHITECTURE 5.1, 5.2).
 
 ## Context
 
-A person's `keybindings.json` names a command by its id and reads context keys in a `when`: `editor.type == diff`, `view == forwards`, `k8s.helm.revision.open`.
+A person's `keybindings.json` names a command by its id and reads context keys in a `when`: `editor.type == diff`, `forwardsFocus`, `resource.kind == Pod`.
 Each of those names is typed once in a file Twigo does not own, so a name that changes later orphans a rule with no error.
 Until now each feature named its commands and keys as it liked: `helm.list.open` beside `k8s.resource.delete`, `execOpen` and `logLines` where the other keys had dots, a provider id `workbench.agents` for the kind `agents`, and nothing said which keys exist.
 A key a `when` read but nobody set held false for ever, and a key set but read by nothing stayed unseen.
@@ -26,7 +26,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
   An extension registers its keys under its own prefix, and a key outside it, or one registered twice, is refused.
 - **A key is public or internal.**
   A public key is what a person writes: completion and the schema of `keybindings.json` offer it and ARCHITECTURE 5.1 lists it, which a test holds.
-  An internal key is plumbing, an address, a JSON string or a family answered from a request, and a `when` may still read it.
+  An internal key is plumbing, an address, a JSON string, a family answered from a request or a key that only a menu's lookup answers, which no keybinding's lookup holds, and a `when` may still read it.
 - **A command is internal** where it acts on what its caller names and no person can run it from a list: the palette, completion and the schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands do.
   It is a flag on the command, never a menu item hidden by a `when` that is `false`.
 - **A `when` in a person's rule that reads a key nobody registered** leaves the rule out and is reported as `keybindings.unknown-context-key`, as a command that does not exist is as `keybindings.unknown-command`.
@@ -34,7 +34,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
   A rename keeps no alias for the old name.
 - **Before the first release** a rename changes every use of the name at once and writes no migration (`docs/decisions/kept-files.md`).
   From the first release on, a command id and a public key are what people's files name, so one is renamed or removed only on purpose and with the person's file in mind.
-- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id, provider id and view id has its shape, a provider's id is its kind, and ARCHITECTURE 5.1 names every public key.
+- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id, provider id and view id has its shape, a provider's id is its kind, and ARCHITECTURE 5.1's list of public keys names every public key and no internal one.
 
 ## Why
 

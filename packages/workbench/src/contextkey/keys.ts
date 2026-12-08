@@ -134,6 +134,7 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: "view",
     type: "string",
+    internal: true,
     description: "The id of the view whose title menu is built.",
   },
 ];

@@ -74,11 +74,18 @@ export const MARK_KEYS: readonly ContextKeyDescriptor[] = [
   },
   flagKey(ROLLOUT_MARKED, "The workload's revisions have marked rows."),
   flagKey(ROLLOUT_PAIR, "Two revisions are marked."),
-  flagKey(ROLLOUT_CURRENT, "The row's revision is the one the workload runs."),
-  flagKey(
-    ROLLOUT_OLDER,
-    "The workload lists an older revision than the row's.",
-  ),
+  {
+    key: ROLLOUT_CURRENT,
+    type: "boolean",
+    internal: true,
+    description: "The row's revision is the one the workload runs.",
+  },
+  {
+    key: ROLLOUT_OLDER,
+    type: "boolean",
+    internal: true,
+    description: "The workload lists an older revision than the row's.",
+  },
 ];
 
 /**

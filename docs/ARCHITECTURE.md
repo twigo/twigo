@@ -2443,35 +2443,16 @@ interface Command extends CommandDescriptor {
   **Setting, scoping or answering a key nobody registered is a programming error**: it throws in tests and in the development build, while the release build sets and reads it anyway, since nothing in front of a person may throw.
   Every answer goes through `ContextKeys`: `lookup` checks the key a `when` asks for, and `overlay(base, values)`, which a menu built for a row or an editor answers its own keys with, checks each key of `values` where it is built, so a misspelt one throws although no `when` would ever ask for it.
   **A public key is the person's**: completion and the schema of `keybindings.json` offer it and this section lists it.
-  An internal key is plumbing, an address, a JSON string or a family answered from a request, and is named here only where a design rests on it; a rule may still read it.
+  An internal key is plumbing, an address, a JSON string, a family answered from a request or a key that only a menu's lookup answers, which no keybinding's lookup holds, and is named here only where a design rests on it, in the first list below; a rule may still read it.
   **A rule's `when` that reads a key nobody registered** is left out of the keybindings and reported (5.2), so a typo in a key is a finding and not a rule that never holds.
-  The public keys:
-  - `space.id`, `space.contexts`, `space.multiContext`, `space.count`
-  - `context.name`, `context.readOnly`, `context.mode`, `context.unlocked`
-  - `listFocus`, `treeFocus` (a tree, which is also a list: left and right close and open), `editorFocus`, `inputFocus`
-  - `pageFocus`: the focus is in the details or an object editor while their Overview view is shown, which the bare keys of 5.2 and the filter's `/` and Escape read
+  The internal keys a design rests on:
   - `object.uri`: the URI of the editor whose Overview holds the focus, the list editor's for the details, which the page's own commands act on, and unset while another view is shown
-  - `object.filtered`: that page's filter holds text
   - `object.subject`: the object an object editor shows, as `resource/details` names it, once discovery has named its resource; the commands of a resource take it as their subject where they are given none, and the details set none, their verbs acting on the list's selected row
-  - `inQuickOpen`, `quickOpenToSide` (the open provider opens rows to the side), `quickOpenCanPickMany` (it takes ticked rows)
-  - `resource.group`, `resource.kind`, `resource.namespaced`, `resource.scalable` (discovery lists its `scale` subresource), `resource.logs`, `resource.shell`, `resource.forward` (its kind has logs, a shell or ports to forward)
-  - `resource.selected`: a command of a resource has an object to act on, the list's selected row, or an object editor's once discovery names its resource, and false in a list inside an Overview
-  - `resource.cordoned`, `resource.suspended`, `resource.ended`: what the selected row's cells say, or an object editor's printed cells (`header.printed`) once its Overview has come, so a menu offers Uncordon only on a cordoned node, Resume only on a suspended Job or CronJob, and neither Suspend nor Resume on a Job that ended
-  - `resource.noContainerRuns`: on the scope of the details and of an object editor, true only while the object's Overview lists containers and none of them runs, on every view (4.6)
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
-  - `editor.open`, `editor.type`: an editor is open, and the kind of the active editor's address, which is its provider's id (`list`, `object`, `diff`, `logs`, …)
-  - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
-  - `logsFocus`, `logs.lines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
-  - `panelFocus`: the focus is in the panel
-  - `view`: the id of the view whose title menu is built, `resources` or `forwards`
-  - `exec.open`, `exec.ended`, `terminal.open`, `terminal.restartable`: a shell or a terminal is open, and the active tab's has ended or can start again
-  - `forwards.runningCount`: how many forwards of the active space run
-  - `forward.selected`, `forward.running`, `forward.startable`, `forward.movable`, `forward.web`: the row or tab is a forward, and whether it is not stopped, can start again, can move to another local port and serves a page that opens in a browser
-  - `edit.object`, `edit.new`, `edit.draft`, `edit.edited`, `edit.based`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
-  - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.page`, `rollout.marked`, `rollout.pair`: the marks' holder and the marks, which the page's or the inspector's scope holds while the History view is shown; `rollout.current` and `rollout.older`, which its row menu reads for the row it is built for (4.3)
-  - `helm.page`, `helm.tab`, `helm.revision`, `helm.previous`, `helm.marked`, `helm.noCommand`, `helm.canReveal`, `helm.canHide`, `helm.canRevealAll` and `helm.canHideAll`: a release page's view, its revisions and marked rows, and what it can reveal or hide (4.3)
-  - `panelHasEditor`: the panel holds an editor, which Maximize Panel Size needs (4.1)
-  - `logsReopenable`: the active space has a closed logs tab to bring back, for Reopen Logs (4.3)
+  - `view`: the id of the view whose title menu is built, `resources` or `forwards`, answered for that menu alone
+  - `rollout.page`: the page whose History revisions are marked; `rollout.current` and `rollout.older` are answered for the row a History menu is built for and no keybinding's lookup holds them (4.3)
+  - `helm.page`, `helm.revision`, `helm.previous`: the release page a command was run from, the revision it shows and the highest one below it that Helm keeps (4.3)
+  - `operationUndo`: the spaces whose last action an undo puts back now
   - `capability.<verb>.<resource>[/<subresource>]`, the resource by kubectl's name (`capability.create.jobs.batch`), and `resource.capability.<verb>[/<subresource>]` for the list's own resource, which a command of every resource, as delete, cannot name.
     A list asks `access_review` for the keys some command's enablement or requirements read, in the selected row's namespace and, for the list's own resource, by the row's name, which a rule that lists `resourceNames` needs, and so for a hovered row while its icons show (4.4), until they go; Rust answers each with a SelfSubjectAccessReview kept with the context's clients, for the whole resource first and by name only when that says no, and asks about a namespace in that namespace, as kube-apiserver authorizes it.
     The Delete of the marked rows reads `marked.capability.delete` instead, the list's delete asked for each marked row, and true only where every answer is.
@@ -2480,7 +2461,30 @@ interface Command extends CommandDescriptor {
     A refusal is asked again every 30 s while its row is still asked about, and an access review that fails drops its answers and keeps the time of its ask, so the next ask sends it again and the rest counts from the failed one.
     Until a hovered row's own answers come, its icons read the last answers in its namespace of the keys asked without a name, `capability.*`, which hold for every object there; an answer by name, `resource.capability.*`, never stands in for another object, and a key nobody has answered holds.
     A review of the selected or the hovered row that fails drops, with that object's own answers, its namespace's answers of the keys they held, so the row's icons, and those of its namespace's rows with no answers of their own, read those keys as held again, as the details do.
-  - `operationUndo`: the spaces whose last action an undo puts back now
+
+  The public keys:
+  - `space.id`, `space.contexts`, `space.multiContext`, `space.count`
+  - `context.name`, `context.readOnly`, `context.mode`, `context.unlocked`
+  - `listFocus`, `treeFocus` (a tree, which is also a list: left and right close and open), `editorFocus`, `inputFocus`
+  - `pageFocus`: the focus is in the details or an object editor while their Overview view is shown, which the bare keys of 5.2 and the filter's `/` and Escape read
+  - `object.filtered`: that page's filter holds text
+  - `inQuickOpen`, `quickOpenToSide` (the open provider opens rows to the side), `quickOpenCanPickMany` (it takes ticked rows)
+  - `resource.group`, `resource.kind`, `resource.namespaced`, `resource.scalable` (discovery lists its `scale` subresource), `resource.logs`, `resource.shell`, `resource.forward` (its kind has logs, a shell or ports to forward)
+  - `resource.selected`: a command of a resource has an object to act on, the list's selected row, or an object editor's once discovery names its resource, and false in a list inside an Overview
+  - `resource.cordoned`, `resource.suspended`, `resource.ended`: what the selected row's cells say, or an object editor's printed cells (`header.printed`) once its Overview has come, so a menu offers Uncordon only on a cordoned node, Resume only on a suspended Job or CronJob, and neither Suspend nor Resume on a Job that ended
+  - `resource.noContainerRuns`: on the scope of the details and of an object editor, true only while the object's Overview lists containers and none of them runs, on every view (4.6)
+  - `editor.open`, `editor.type`: an editor is open, and the kind of the active editor's address, which is its provider's id (`list`, `object`, `diff`, `logs`, …)
+  - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
+  - `logsFocus`, `logs.lines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
+  - `panelFocus`: the focus is in the panel
+  - `exec.open`, `exec.ended`, `terminal.open`, `terminal.restartable`: a shell or a terminal is open, and the active tab's has ended or can start again
+  - `forwards.runningCount`: how many forwards of the active space run
+  - `forward.selected`, `forward.running`, `forward.startable`, `forward.movable`, `forward.web`: the row or tab is a forward, and whether it is not stopped, can start again, can move to another local port and serves a page that opens in a browser
+  - `edit.object`, `edit.new`, `edit.draft`, `edit.edited`, `edit.based`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
+  - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.marked`, `rollout.pair`: the revisions marked in the History view, which the page's or the inspector's scope holds while that view is shown (4.3)
+  - `helm.tab`, `helm.marked`, `helm.noCommand`, `helm.canReveal`, `helm.canHide`, `helm.canRevealAll` and `helm.canHideAll`: a release page's view and marked revisions, and what it can reveal or hide (4.3)
+  - `panelHasEditor`: the panel holds an editor, which Maximize Panel Size needs (4.1)
+  - `logsReopenable`: the active space has a closed logs tab to bring back, for Reopen Logs (4.3)
   - `platform`
 
 ### 5.2 Keybindings
