@@ -2472,6 +2472,9 @@ interface Command extends CommandDescriptor {
   A parse gives the form VS Code's parser gives, which its `ContextKeyAndExpr.create`, `ContextKeyOrExpr.create` and `negate` make: the terms of an `&&` and an `||` are flat, sorted and unique, an `||` among the terms of an `&&` is distributed where the sort puts it last, `x || !x` is `true` and `x && !x` is `false`, and a `!` is pushed through `&&` and `||`, over another `!` and into a comparison.
   So `!(a < 5)` is `a >= 5`, which a key that is unset or holds no number does not satisfy either, and `a < 5 || a >= 5` is `true` for any key.
   The evaluation, the hint's truth table and the implication of 5.2 all read that one form (`packages/workbench/src/contextkey/form.ts`), so they agree on every expression.
+  A form has a size limit, which VS Code's parser has not: `(a || b) && (c || d) && …` doubles its form with each pair, so twelve pairs, 168 characters, make 53,249 terms, and fifteen, 216 characters, 524,289, which took 10.2 s to parse here and 2.3 s in VS Code's parser (`parseWhen` and `Parser` of 1.144.0 in Vitest, 2026-12-08).
+  Building counts each term that `&&`, `||` and a negation make, the ones it drops included, and stops past 10,000 (`MAX_TERMS`): that `when` is too large, and a rule of a person's with one is a `keybindings.when-invalid` problem (5.2) and one of ours throws where the registry is strict.
+  The bound holds a rule's own text to a few alternatives, six pairs of the one and seven of the negated `!(a && b || …)`, and the largest built-in rule counts 54; the slowest rule below it, a flat `||` of 5,000 comparisons, takes 165 ms to parse, and a rule past it is refused in 2 ms or less (the same probe).
   A comparison reads its number as `parseFloat` does, so `1px` is 1 and `0x10` is 0, and a value with no number in it is a `WhenSyntaxError`: VS Code keeps the text, and such a comparison never holds there, whatever the key's value, so Twigo refuses it, a typo being a finding and not a rule that never holds.
   The parse also gives the keys an expression reads.
   **Every key is registered**, in `ContextKeyRegistry` (`packages/workbench/src/contextkey/registry.ts`), with its type (`boolean`, `string`, `number` or `string[]`), a line of description and whether it is internal.
@@ -2558,7 +2561,7 @@ interface Command extends CommandDescriptor {
     A rule that does not parse is left out, and one whose command, context key or key is not there is kept, to apply once it is; `problems(source)` answers for each with the place its writer gave the rule, a code and words that name no text of it:
     - `keybindings.key-invalid`: the key does not parse;
     - `keybindings.key-unmapped`: the layout has no key that types it, so the rule holds again on a layout that has;
-    - `keybindings.when-invalid`: the `when` does not parse, its words naming the offset;
+    - `keybindings.when-invalid`: the `when` does not parse, its words naming the offset, or is too large (5.1);
     - `keybindings.unknown-command`: a user rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
     - `keybindings.unknown-context-key`: a user rule's `when` reads a key nobody registered (5.1).
 - **Dispatch** happens on `KeyboardEvent.code`, mapped through the active keyboard layout.

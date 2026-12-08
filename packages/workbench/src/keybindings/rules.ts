@@ -1,3 +1,4 @@
+import { MAX_TERMS, WhenTooLarge } from "../contextkey/form";
 import { parseWhen, WhenSyntaxError, type When } from "../contextkey/when";
 import { KeySyntaxError, parseKeys, type Chord, type Platform } from "./chord";
 import type { KeybindingProblem } from "./problems";
@@ -105,6 +106,13 @@ function readWhen(source: string, place: unknown): When | KeybindingProblem {
   try {
     return parseWhen(source);
   } catch (error) {
+    if (error instanceof WhenTooLarge) {
+      return {
+        place,
+        code: "keybindings.when-invalid",
+        message: `The when expression is too large: its form takes more than ${String(MAX_TERMS)} terms.`,
+      };
+    }
     if (!(error instanceof WhenSyntaxError)) throw error;
     return {
       place,

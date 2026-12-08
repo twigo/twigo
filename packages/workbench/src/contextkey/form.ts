@@ -13,6 +13,27 @@ import type { When } from "./when";
 const TRUE: When = { op: "true" };
 const FALSE: When = { op: "false" };
 
+/** The terms one parse may make before its `when` is too large. */
+export const MAX_TERMS = 10000;
+
+/** A `when` whose form would take more than {@link MAX_TERMS} terms to build. */
+export class WhenTooLarge extends Error {
+  constructor() {
+    super(`the when's form takes more than ${String(MAX_TERMS)} terms`);
+    this.name = "WhenTooLarge";
+  }
+}
+
+/** What one parse has left to build with: every term that `and`, `or` and `negate` make counts, the ones the form drops too, since distributing an `||` doubles a form with each pair of alternatives. */
+export class Budget {
+  #left = MAX_TERMS;
+
+  spend(terms: number): void {
+    this.#left -= terms;
+    if (this.#left < 0) throw new WhenTooLarge();
+  }
+}
+
 /**
  * The negation of each `&&` and `||` that `negate` made, and of the one it
  * made it of, as VS Code's `negated` field holds them: the negation of a
@@ -22,7 +43,11 @@ const FALSE: When = { op: "false" };
 const negations = new WeakMap<When, When>();
 
 /** `a && b` of terms in this form. `contradictions` is VS Code's `extraRedundantCheck`: whether `a && !a` is false. */
-export function and(items: readonly When[], contradictions: boolean): When {
+export function and(
+  items: readonly When[],
+  contradictions: boolean,
+  budget: Budget,
+): When {
   let terms: When[] = [];
   for (const item of items) {
     if (item.op === "true") continue;
@@ -30,6 +55,7 @@ export function and(items: readonly When[], contradictions: boolean): When {
     if (item.op === "&&") terms.push(...item.terms);
     else terms.push(item);
   }
+  budget.spend(terms.length);
   if (terms.length === 0) return TRUE;
   if (terms.length === 1) return terms[0] ?? TRUE;
   terms = unique(terms.sort(compare));
@@ -39,15 +65,16 @@ export function and(items: readonly When[], contradictions: boolean): When {
     terms.splice(-2);
     const distributed = or(
       last.terms.map((alternative) =>
-        and([alternative, second], contradictions),
+        and([alternative, second], contradictions, budget),
       ),
       terms.length === 0,
+      budget,
     );
     terms.push(distributed);
     terms.sort(compare);
   }
   if (terms.length === 1) return terms[0] ?? TRUE;
-  if (contradictions && hasNegated(terms)) return FALSE;
+  if (contradictions && hasNegated(terms, budget)) return FALSE;
   return { op: "&&", terms };
 }
 
@@ -55,6 +82,7 @@ export function and(items: readonly When[], contradictions: boolean): When {
 export function or(
   items: readonly When[],
   tautologies: boolean,
+  budget: Budget,
   negated?: When,
 ): When {
   let terms: When[] = [];
@@ -64,10 +92,11 @@ export function or(
     if (item.op === "||") terms.push(...item.terms);
     else terms.push(item);
   }
+  budget.spend(terms.length);
   if (terms.length === 0) return FALSE;
   terms = unique(terms.sort(compare));
   if (terms.length === 1) return terms[0] ?? FALSE;
-  if (tautologies && hasNegated(terms)) return TRUE;
+  if (tautologies && hasNegated(terms, budget)) return TRUE;
   const made: When = { op: "||", terms };
   if (negated) negations.set(made, negated);
   return made;
@@ -79,7 +108,8 @@ export function or(
  * is no logical not where the key holds no number, `!(a < 5)` being `a >= 5`,
  * which an unset `a` does not satisfy either.
  */
-export function negate(when: When): When {
+export function negate(when: When, budget: Budget): When {
+  if (when.op !== "&&" && when.op !== "||") budget.spend(1);
   switch (when.op) {
     case "true":
       return FALSE;
@@ -104,20 +134,30 @@ export function negate(when: When): When {
     case ">=":
       return { op: "<", key: when.key, value: when.value };
     case "&&":
-      return remembered(when, () => or(when.terms.map(negate), true, when));
+      return remembered(when, () =>
+        or(
+          when.terms.map((term) => negate(term, budget)),
+          true,
+          budget,
+          when,
+        ),
+      );
     case "||":
       return remembered(when, () => {
         // `!(a || b)` is `!a && !b`, and there are no parentheses to keep an
         // `||` inside an `&&`, so each pair of negated terms is distributed.
-        const combined = when.terms.map(negate).reduce((left, right) =>
-          or(
-            alternatives(left).flatMap((l) =>
-              alternatives(right).map((r) => and([l, r], false)),
+        const combined = when.terms
+          .map((term) => negate(term, budget))
+          .reduce((left, right) =>
+            or(
+              alternatives(left).flatMap((l) =>
+                alternatives(right).map((r) => and([l, r], false, budget)),
+              ),
+              false,
+              budget,
             ),
-            false,
-          ),
-        );
-        return or([combined], true, when);
+          );
+        return or([combined], true, budget, when);
       });
   }
 }
@@ -136,9 +176,10 @@ function alternatives(when: When): readonly When[] {
 }
 
 /** Whether a term is the negation of a later one, as `a && !a` and `a || !a` are. */
-function hasNegated(terms: readonly When[]): boolean {
-  return terms.some((term, at) =>
-    terms.slice(at + 1).some((later) => compare(negate(term), later) === 0),
+function hasNegated(terms: readonly When[], budget: Budget): boolean {
+  const negations = terms.map((term) => negate(term, budget));
+  return negations.some((negation, at) =>
+    terms.slice(at + 1).some((later) => compare(negation, later) === 0),
   );
 }
 

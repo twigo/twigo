@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import cases from "./when-cases.json";
+import { MAX_TERMS, WhenTooLarge } from "./form";
 import { evaluate, parseWhen, WhenSyntaxError, type When } from "./when";
 
 const lookup = (key: string) => {
@@ -35,5 +36,32 @@ describe("evaluate", () => {
     const when = parseWhen(source);
     expect(evaluate(when, lookup)).toBe(holds);
     expect(evaluate(when, lookup)).toBe(holds);
+  });
+});
+
+describe("size", () => {
+  const keys = (count: number) =>
+    Array.from({ length: count }, (_, at) => `k${String(at)}`);
+  const pairs = (count: number) =>
+    keys(count).map((key) => `(${key}a || ${key}b)`);
+
+  test.each([
+    ["alternatives that all hold together", pairs(12).join(" && ")],
+    [
+      "a negated disjunction of conjunctions",
+      `!(${keys(12)
+        .map((key) => `${key}a && ${key}b`)
+        .join(" || ")})`,
+    ],
+  ])("%s, whose form doubles with each pair, is too large", (_, source) => {
+    expect(() => parseWhen(source)).toThrow(WhenTooLarge);
+  });
+
+  test("a few alternatives are no problem, nor are a thousand keys", () => {
+    expect(() => parseWhen(pairs(4).join(" && "))).not.toThrow();
+    expect(() => parseWhen(keys(1000).join(" || "))).not.toThrow();
+    expect(() => parseWhen(keys(MAX_TERMS + 1).join(" && "))).toThrow(
+      WhenTooLarge,
+    );
   });
 });

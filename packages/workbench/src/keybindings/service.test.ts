@@ -515,6 +515,28 @@ test("a user rule that reads a context key nobody registered is reported and lef
   expect(ran).toEqual(["palette", "logs"]);
 });
 
+test("a rule whose when is too large is a problem of its own, and a built-in one throws", () => {
+  const { keybindings } = setup();
+  const large = Array.from(
+    { length: 12 },
+    (_, at) => `(k${String(at)}a || k${String(at)}b)`,
+  ).join(" && ");
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "logs", when: large, place: "wide" },
+  ]);
+  const [problem] = keybindings.problems(source);
+  expect(problem).toMatchObject({
+    place: "wide",
+    code: "keybindings.when-invalid",
+  });
+  expect(problem?.message).toContain("too large");
+  expect(() =>
+    keybindings.register("builtin", [
+      { key: "mod+j", command: "logs", when: large },
+    ]),
+  ).toThrow("when-invalid");
+});
+
 test("a built-in rule that cannot be taken throws where the registry is strict, and a person's is only reported", () => {
   const commands = new Commands(vi.fn());
   const keys = new ContextKeys(new ContextKeyRegistry(true));

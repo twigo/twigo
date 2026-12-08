@@ -1,4 +1,4 @@
-import { and, negate, or } from "./form";
+import { and, Budget, negate, or } from "./form";
 
 /**
  * When-expressions over context keys (ARCHITECTURE 5.1): the subset `==`,
@@ -153,6 +153,7 @@ function regexAfter(source: string, from: number, tokens: Token[]): number {
 
 export function parseWhen(source: string): When {
   const tokens = tokenize(source);
+  const budget = new Budget();
   let next = 0;
   const peek = () => tokens[next] ?? tokens[tokens.length - 1];
   const fail = (reason: string, at = peek()?.at ?? source.length): never => {
@@ -172,7 +173,7 @@ export function parseWhen(source: string): When {
       take();
       terms.push(conjunction());
     }
-    return or(terms, true);
+    return or(terms, true, budget);
   };
 
   const conjunction = (): When => {
@@ -183,15 +184,15 @@ export function parseWhen(source: string): When {
       take();
       terms.push(term());
     }
-    return and(terms, true);
+    return and(terms, true, budget);
   };
 
   const term = (): When => {
     if (!isOp("!")) return primary();
     take();
     const token = peek();
-    if (token?.kind === "word") return negate(constantOrKey());
-    if (isOp("(")) return negate(primary());
+    if (token?.kind === "word") return negate(constantOrKey(), budget);
+    if (isOp("(")) return negate(primary(), budget);
     return fail("expected a key, true, false or ( after !");
   };
 
@@ -228,7 +229,7 @@ export function parseWhen(source: string): When {
       }
       const list = take();
       if (list?.kind !== "word") return fail("expected a key after in");
-      return negate({ op: "in", key, list: list.text });
+      return negate({ op: "in", key, list: list.text }, budget);
     }
     if (token?.kind !== "op") return left;
     switch (token.text) {
@@ -243,7 +244,7 @@ export function parseWhen(source: string): When {
           value.kind === "word" && /^(true|false)$/.test(value.text);
         if (!boolean) return { op: token.text, key, value: value.text };
         const holds = (value.text === "true") === (token.text === "==");
-        return holds ? left : negate(left);
+        return holds ? left : negate(left, budget);
       }
       case "<":
       case "<=":
