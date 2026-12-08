@@ -185,8 +185,13 @@ fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside
     .unwrap();
     while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
 
-    fs::write(&file, "torn").unwrap();
-    let (torn, _) = reads.recv_timeout(Duration::from_secs(5)).unwrap();
+    replace(&file, b"torn").unwrap();
+    let torn = loop {
+        let (at, text) = reads.recv_timeout(Duration::from_secs(5)).unwrap();
+        if text.as_deref() == Some("torn") {
+            break at;
+        }
+    };
     fs::write(dir.join("state.json"), "{}").unwrap();
     let (again, _) = reads.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(again.duration_since(torn) >= wait, "{:?}", again - torn);
@@ -229,15 +234,15 @@ fn a_torn_read_is_read_again_at_once_at_a_change_of_its_file_or_of_another_it_wa
 
     fs::remove_file(&files[0]).unwrap();
     let missing = next(None, None);
-    fs::write(&files[1], "[]").unwrap();
+    replace(&files[1], b"[]").unwrap();
     let other = next(None, Some("[]"));
     assert!(other - missing < MISSING / 2, "{:?}", other - missing);
 
-    fs::write(&files[0], "{}").unwrap();
+    replace(&files[0], b"{}").unwrap();
     next(Some("{}"), Some("[]"));
     fs::remove_file(&files[0]).unwrap();
     let missing = next(None, Some("[]"));
-    fs::write(&files[0], "{}").unwrap();
+    replace(&files[0], b"{}").unwrap();
     let again = next(Some("{}"), Some("[]"));
     assert!(again - missing < MISSING / 2, "{:?}", again - missing);
 }
