@@ -142,6 +142,22 @@ fn a_text_that_is_not_whole_after_a_missing_file_is_torn_until_the_same_2_s_have
 }
 
 #[test]
+fn a_read_that_cannot_read_the_file_is_taken_and_starts_the_2_s_count_or_runs_one_on() {
+    let mut settling = Settling::taken(Some(""));
+    assert_eq!(settling.unread(), Read::Taken);
+    assert!(torn(settling.read(Some(""), false)) > RETRY);
+    assert!(matches!(settling.read(Some(""), false), Read::Torn(_)));
+
+    let mut settling = Settling::default();
+    assert_eq!(settling.read(None, false), Read::Torn(MISSING));
+    let slept = Duration::from_millis(300);
+    std::thread::sleep(slept);
+    assert_eq!(settling.unread(), Read::Taken);
+    let left = torn(settling.read(Some(""), false));
+    assert!(left <= MISSING - slept, "{left:?}");
+}
+
+#[test]
 fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside_it() {
     let (_tempdir, dir) = canonical_tempdir();
     let file = dir.join("settings.json");

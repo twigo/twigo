@@ -81,7 +81,11 @@ impl UserFiles {
         let reads = FILES.map(|file| load(&dir.join(name(file))));
         let settling = reads.each_ref().map(|read| match read {
             Ok(found) => Settling::taken(found.as_deref().map(jsonc::text).as_deref()),
-            Err(_) => Settling::default(),
+            Err(_) => {
+                let mut settling = Settling::default();
+                settling.unread();
+                settling
+            }
         });
         let files = Arc::new(Self {
             dir,
@@ -132,14 +136,15 @@ impl UserFiles {
         *self.watch.lock().expect("settings watch lock") = watch;
     }
 
-    /// Reads both files after a change, and takes each read that parses to a
-    /// value: one that does not, as a write in place caught halfway may be
-    /// empty, cut after a leading comment or cut anywhere else, waits for
-    /// the next read and is taken once it reads the same again, and a file
-    /// that is not there, as a writer that deletes it and writes it again
-    /// leaves it between the two, and such a text after it, no sooner than
-    /// 2 s after a read first found it missing; either is taken at once
-    /// where it reads as last taken.
+    /// Reads both files after a change, and takes at once each read that
+    /// parses to a value or cannot read its file: one that does not parse to
+    /// a value, as a write in place caught halfway may be empty, cut after a
+    /// leading comment or cut anywhere else, waits for the next read and is
+    /// taken once it reads the same again, and a file that is not there, as
+    /// a writer that deletes it and writes it again leaves it between the
+    /// two, and such a text after it, no sooner than 2 s after a read first
+    /// found it missing or could not read it; either is taken at once where
+    /// it reads as last taken.
     fn read(&self) -> Read {
         let mut settling = self.settling.lock().unwrap_or_else(|poisoned| {
             self.settling.clear_poison();
@@ -157,10 +162,7 @@ impl UserFiles {
                     settling.read(Some(&text), whole)
                 }
                 Ok(None) => settling.read(None, false),
-                Err(_) => {
-                    *settling = Settling::default();
-                    Read::Taken
-                }
+                Err(_) => settling.unread(),
             };
             if let Read::Torn(wait) = settled {
                 torn = Some(torn.map_or(wait, |held| held.min(wait)));

@@ -36,14 +36,15 @@ pub use notify_debouncer_full::notify::Error;
 /// change.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// How long a torn read that differs from the last waits for the next change
-/// before it reads again, or the rest of a missing file's 2 s where that is
-/// longer.
+/// before it reads again, or the rest of the 2 s after a read that found the
+/// file missing or could not read it, where that is longer.
 const RETRY: Duration = Duration::from_millis(200);
-/// How long after a read first found a file missing a read takes it as
-/// missing, or as a text that is not whole that followed, so that a writer
-/// that deletes it and writes it again within that time, as `stow -D` and
-/// then `stow` or a sync client's delete and download may, loosens nothing,
-/// even where it makes the file empty first and fills it later.
+/// How long after a read first found a file missing, or could not read it,
+/// a read takes it as missing, or as a text that is not whole that
+/// followed, so that a writer that deletes it and writes it again within
+/// that time, as `stow -D` and then `stow` or a sync client's delete and
+/// download may, or a link to it whose end goes and comes back, loosens
+/// nothing, even where it makes the file empty first and fills it later.
 const MISSING: Duration = Duration::from_secs(2);
 /// How often a watch walks the ways to its files again while one may move
 /// with no event it gets.
@@ -88,17 +89,20 @@ pub struct Reading<'a> {
 /// Tells a write caught halfway from a file left as it is: a read that is
 /// not whole is torn the first time it is read, and taken once it reads the
 /// same again, as a writer that is done leaves it, but where a read since
-/// the last taken found no file, no sooner than 2 s after the first such
-/// read; then again at once while it reads the same.
+/// one last took what the file holds found no file or could not read it, no
+/// sooner than 2 s after the first such read; then again at once while it
+/// reads the same.
 #[derive(Debug, Default)]
 pub struct Settling {
     /// The read last taken that was not whole, or the follower's own read
     /// before its watch started, whole or not, which a read that finds the
-    /// same takes at once; none once a whole read is taken.
+    /// same takes at once; none once a whole read, or one that could not
+    /// read the file, is taken.
     taken: Option<Found>,
     /// The last read, where it was torn.
     torn: Option<Found>,
-    /// When a read since the last taken first found no file.
+    /// When a read first found no file, or could not read it, since one
+    /// last took what the file holds.
     missing: Option<Instant>,
 }
 
@@ -149,6 +153,18 @@ impl Settling {
             return Read::Torn(left);
         }
         *self = Self::taken(text);
+        Read::Taken
+    }
+
+    /// What a follower makes of a read that could not read the file, which
+    /// it takes at once, keeping the values it last took: as those are not
+    /// what the file holds, the 2 s count starts here where none runs, and
+    /// runs on where one does.
+    pub fn unread(&mut self) -> Read {
+        *self = Self {
+            missing: Some(self.missing.unwrap_or_else(Instant::now)),
+            ..Self::default()
+        };
         Read::Taken
     }
 }

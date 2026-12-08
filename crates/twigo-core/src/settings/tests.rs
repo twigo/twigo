@@ -676,6 +676,47 @@ fn a_file_that_goes_missing_is_torn_for_2_s_through_a_text_with_no_value_and_the
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_whose_end_is_gone_keeps_the_proxy_closed_through_an_empty_end_until_2_s_have_passed() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, dotfiles) = (root.path().join("config"), root.path().join("dotfiles"));
+    fs::create_dir(&config).unwrap();
+    fs::create_dir(&dotfiles).unwrap();
+    let end = dotfiles.join("settings.json");
+    std::os::unix::fs::symlink(&end, config.join("settings.json")).unwrap();
+    let files = UserFiles::open(config);
+    let closed = || {
+        let dev = files.for_context("dev");
+        dev.settings.terminal_use_policy_proxy || dev.unreadable
+    };
+    let settings = r#"{"terminal.usePolicyProxy": true}"#;
+
+    assert!(closed(), "the end missing at start");
+    fs::write(&end, "").unwrap();
+    assert!(matches!(files.read(), Read::Torn(_)));
+    assert!(
+        matches!(files.read(), Read::Torn(_)),
+        "made empty after the start, at a second read"
+    );
+    assert!(closed());
+    fs::write(&end, settings).unwrap();
+    assert_eq!(files.read(), Read::Taken);
+
+    fs::remove_file(&end).unwrap();
+    assert_eq!(files.read(), Read::Taken);
+    assert!(files.for_context("dev").unreadable);
+    fs::write(&end, "").unwrap();
+    assert!(matches!(files.read(), Read::Torn(_)));
+    let Read::Torn(left) = files.read() else {
+        panic!("made empty again, taken at a second read");
+    };
+    assert!(closed());
+    std::thread::sleep(left);
+    assert_eq!(files.read(), Read::Taken);
+    assert!(!closed());
+}
+
 #[test]
 fn a_file_missing_or_empty_as_last_taken_is_taken_at_once_at_each_change_of_the_other() {
     let dir = tempfile::tempdir().unwrap();
