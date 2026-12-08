@@ -3,7 +3,7 @@
 
 use jsonc_parser::ast::{ObjectProp, Value as Node};
 use jsonc_parser::common::Ranged;
-use twigo_ipc::{ErrorCode, FileProblem, Placed, TextSpan, UserRule};
+use twigo_ipc::{ErrorCode, FileProblem, Placed, TextRange, UserRule};
 
 use super::jsonc::{self, Places, last_of_each, name, value};
 
@@ -44,7 +44,7 @@ pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>, u32) {
 /// What a file that cannot be read gives the webview: no rules, and why.
 pub(super) fn unread(why: impl std::fmt::Display) -> FileProblem {
     FileProblem {
-        span: TextSpan { start: 0, end: 0 },
+        span: TextRange { start: 0, end: 0 },
         code: ErrorCode::KeybindingsUnreadable,
         message: format!("keybindings.json cannot be read ({why})."),
     }

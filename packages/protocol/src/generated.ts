@@ -649,9 +649,10 @@ default: boolean, };
 /**
  * Something wrong at a place in `keybindings.json`, which the webview
  * reports with its own findings. Its words name the place's kind, never the
- * person's text.
+ * person's text. A problem of `settings.json` says its line and column in
+ * its words instead, through `problems_watch`.
  */
-export type FileProblem = { span: TextSpan, code: ErrorCode, message: string, };
+export type FileProblem = { span: TextRange, code: ErrorCode, message: string, };
 
 /**
  * Names one content of a user file, so a save can say what it was edited
@@ -1868,7 +1869,7 @@ omitted: number, };
 /**
  * A string of a rule with the place it was written.
  */
-export type Placed<T> = { value: T, span: TextSpan, };
+export type Placed<T> = { value: T, span: TextRange, };
 
 /**
  * What a command will do, for the person to confirm. It runs only by its
@@ -2652,17 +2653,10 @@ shell: string,
 kubeconfigKept: boolean, };
 
 /**
- * Indexes a line's text in UTF-16 units; `end` is exclusive.
+ * Indexes a text in UTF-16 code units from its start, as the editor's
+ * model counts (`getPositionAt`); `end` is exclusive.
  */
 export type TextRange = { start: number, end: number, };
-
-/**
- * A span of `keybindings.json`'s text, in UTF-16 code units from its
- * start, as the editor's model counts (`getPositionAt`). A problem of
- * `settings.json` says its line and column in its words instead, through
- * `problems_watch`.
- */
-export type TextSpan = { start: number, end: number, };
 
 /**
  * A run of text an ANSI escape styled; 256 and true colours come as the
@@ -2766,7 +2760,7 @@ export type UserRule = {
 /**
  * The whole rule.
  */
-span: TextSpan, 
+span: TextRange, 
 /**
  * None only for a removal, which then removes every built-in binding
  * of its command.

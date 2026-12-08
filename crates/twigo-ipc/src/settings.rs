@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::ErrorCode;
+use crate::{ErrorCode, TextRange};
 
 /// One of the two files a person writes beside Twigo's own. The page never
 /// names a path.
@@ -27,22 +27,13 @@ pub enum UserFile {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct FileVersion(pub String);
 
-/// A span of `keybindings.json`'s text, in UTF-16 code units from its
-/// start, as the editor's model counts (`getPositionAt`). A problem of
-/// `settings.json` says its line and column in its words instead, through
-/// `problems_watch`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct TextSpan {
-    pub start: u32,
-    pub end: u32,
-}
-
 /// Something wrong at a place in `keybindings.json`, which the webview
 /// reports with its own findings. Its words name the place's kind, never the
-/// person's text.
+/// person's text. A problem of `settings.json` says its line and column in
+/// its words instead, through `problems_watch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FileProblem {
-    pub span: TextSpan,
+    pub span: TextRange,
     pub code: ErrorCode,
     pub message: String,
 }
@@ -231,7 +222,7 @@ pub enum ColorTheme {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Placed<T> {
     pub value: T,
-    pub span: TextSpan,
+    pub span: TextRange,
 }
 
 /// A rule of `keybindings.json` whose shape Rust could read. The webview
@@ -239,7 +230,7 @@ pub struct Placed<T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct UserRule {
     /// The whole rule.
-    pub span: TextSpan,
+    pub span: TextRange,
     /// None only for a removal, which then removes every built-in binding
     /// of its command.
     pub key: Option<Placed<String>>,

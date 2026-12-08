@@ -3,7 +3,7 @@ import type {
   ErrorCode,
   FileVersion,
   KeybindingsFile,
-  TextSpan,
+  TextRange,
   UserRule,
 } from "@twigo/protocol";
 import { Changes } from "../changes";
@@ -16,7 +16,7 @@ import type { Keybindings, KeybindingSource } from "./service";
 
 /** Something wrong in the text of `keybindings.json`, at the span it is about. */
 export interface LocatedProblem {
-  readonly span: TextSpan;
+  readonly span: TextRange;
   readonly code: ErrorCode;
   readonly message: string;
 }
@@ -131,7 +131,7 @@ function written(
   };
 }
 
-function spanOf(rule: UserRule, code: KeybindingProblemCode): TextSpan {
+function spanOf(rule: UserRule, code: KeybindingProblemCode): TextRange {
   switch (code) {
     case "keybindings.key-invalid":
     case "keybindings.key-unmapped":

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use twigo_ipc::{ColorTheme, ContextSettings, ForwardsOnStart, Placed, TextSpan, UserRule};
+use twigo_ipc::{ColorTheme, ContextSettings, ForwardsOnStart, Placed, TextRange, UserRule};
 
 use super::jsonc::Places;
 use super::layers::{CLOSED, Fault, Place};
@@ -185,14 +185,14 @@ fn places_count_utf16_units_and_end_a_line_at_each_kind_of_ending() {
             start: byte("б"),
             end: byte("c"),
         }),
-        TextSpan { start: 3, end: 7 }
+        TextRange { start: 3, end: 7 }
     );
 }
 
-fn span(text: &str, found: &str) -> TextSpan {
+fn span(text: &str, found: &str) -> TextRange {
     let start = text.find(found).unwrap();
     let units = |bytes: &str| u32::try_from(bytes.encode_utf16().count()).unwrap();
-    TextSpan {
+    TextRange {
         start: units(&text[..start]),
         end: units(&text[..start + found.len()]),
     }
@@ -301,7 +301,7 @@ fn a_keybindings_file_that_does_not_parse_or_is_no_list_has_no_rules() {
             .collect::<Vec<_>>(),
         [(
             ErrorCode::KeybindingsUnreadable,
-            TextSpan { start: 18, end: 19 }
+            TextRange { start: 18, end: 19 }
         )],
         "a raw tab in a string, not in a comment"
     );

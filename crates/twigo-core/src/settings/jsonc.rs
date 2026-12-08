@@ -8,7 +8,7 @@ use jsonc_parser::ast::{Object, ObjectProp, ObjectPropName, Value};
 use jsonc_parser::common::Range;
 use jsonc_parser::tokens::{Token, TokenAndRange};
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, parse_to_ast};
-use twigo_ipc::TextSpan;
+use twigo_ipc::TextRange;
 
 pub(super) const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 
@@ -145,8 +145,8 @@ impl Places {
         Self { offsets, lines }
     }
 
-    pub(super) fn span(&self, range: Range) -> TextSpan {
-        TextSpan {
+    pub(super) fn span(&self, range: Range) -> TextRange {
+        TextRange {
             start: self.offsets[range.start],
             end: self.offsets[range.end],
         }

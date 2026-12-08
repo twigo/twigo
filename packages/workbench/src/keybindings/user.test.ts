@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { KeybindingsFile, TextSpan, UserRule } from "@twigo/protocol";
+import type { KeybindingsFile, TextRange, UserRule } from "@twigo/protocol";
 import { createFake } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { testWorkbench } from "../fake";
@@ -9,7 +9,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const span = (start: number, end: number): TextSpan => ({ start, end });
+const span = (start: number, end: number): TextRange => ({ start, end });
 
 function rule(
   command: string,

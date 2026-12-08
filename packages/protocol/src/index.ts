@@ -202,7 +202,6 @@ export type {
   Placed,
   SaveUserFile,
   Settings,
-  TextSpan,
   UserFile,
   UserFileSaved,
   UserFileText,
