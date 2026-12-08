@@ -378,47 +378,63 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
 }
 
 #[test]
-fn a_write_caught_halfway_is_taken_only_once_it_is_whole_or_reads_the_same_again() {
+fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "settings.json",
-        r#"{"forwards.onStart": "stopped"}"#,
-    );
-    write(dir.path(), "keybindings.json", "[]");
+    let settings =
+        "// mine\n{\"terminal.usePolicyProxy\": true, \"forwards.onStart\": \"stopped\"}";
+    let keybindings = "// mine\n[{\"key\": \"a\", \"command\": \"x\"}]";
+    write(dir.path(), "settings.json", settings);
+    write(dir.path(), "keybindings.json", keybindings);
     let files = UserFiles::open(dir.path().to_owned());
     let mut settling = [Settling::default(), Settling::default()];
-    let stopped = |files: &UserFiles| {
-        files.for_context("dev").settings.forwards_on_start == ForwardsOnStart::Stopped
+    let mut read = |settings: &str, keybindings: &str| {
+        write(dir.path(), "settings.json", settings);
+        write(dir.path(), "keybindings.json", keybindings);
+        files.read(&mut settling)
     };
+    let dev = || files.for_context("dev");
+    let rules = || files.keybindings.borrow().rules.len();
 
-    write(dir.path(), "settings.json", "");
-    write(dir.path(), "keybindings.json", r#"[{"key": "a", "#);
-    assert_eq!(files.read(&mut settling), Read::Torn);
-    assert!(stopped(&files));
-    assert_eq!(files.keybindings.borrow().problems, []);
+    for cut in ["", "// mine\n", "// mine\n{\"terminal.usePolicyProxy\": tr"] {
+        assert_eq!(read(cut, cut), Read::Torn, "{cut:?}");
+        assert!(dev().settings.terminal_use_policy_proxy, "{cut:?}");
+        assert_eq!(
+            dev().settings.forwards_on_start,
+            ForwardsOnStart::Stopped,
+            "{cut:?}"
+        );
+        assert_eq!(rules(), 1, "{cut:?}");
+        assert_eq!(read(settings, keybindings), Read::Taken);
+    }
 
-    write(
-        dir.path(),
-        "settings.json",
-        r#"{"forwards.onStart": "none"}"#,
-    );
-    write(
-        dir.path(),
-        "keybindings.json",
-        r#"[{"key": "a", "command": "x"}]"#,
-    );
-    assert_eq!(files.read(&mut settling), Read::Taken);
+    assert_eq!(read("// mine\n", "// mine\n"), Read::Torn);
     assert_eq!(
-        files.for_context("dev").settings.forwards_on_start,
-        ForwardsOnStart::None
+        read("// mine\n", "// mine\n"),
+        Read::Taken,
+        "a write that stops after its truncate"
     );
-    assert_eq!(files.keybindings.borrow().rules.len(), 1);
+    assert_eq!(
+        dev(),
+        ForContext {
+            settings: ContextSettings::default(),
+            unreadable: false,
+        }
+    );
+    assert_eq!(*files.reported.lock().unwrap(), Problems::default());
+    assert_eq!(
+        *files.keybindings.borrow(),
+        KeybindingsFile {
+            version: Some(version(b"// mine\n")),
+            rules: Vec::new(),
+            problems: Vec::new(),
+        }
+    );
 
-    write(dir.path(), "keybindings.json", r#"[{"key": "a", "#);
-    assert_eq!(files.read(&mut settling), Read::Torn);
-    assert_eq!(files.keybindings.borrow().rules.len(), 1);
-    assert_eq!(files.read(&mut settling), Read::Taken, "it stays as it is");
+    let cut = r#"[{"key": "a", "#;
+    assert_eq!(read(settings, keybindings), Read::Taken);
+    assert_eq!(read(settings, cut), Read::Torn);
+    assert_eq!(rules(), 1);
+    assert_eq!(read(settings, cut), Read::Taken, "it stays as it is");
     let keybindings = files.keybindings.borrow();
     assert!(keybindings.rules.is_empty());
     assert_eq!(

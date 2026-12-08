@@ -119,10 +119,10 @@ impl UserFiles {
         *self.watch.lock().expect("settings watch lock") = watch;
     }
 
-    /// Reads both files after a change, and takes each read that is whole:
-    /// one that does not parse, or is empty, as a write in place caught
-    /// halfway is, waits for the next read, and is taken once it reads the
-    /// same again.
+    /// Reads both files after a change, and takes each read that parses to a
+    /// value: one that does not, as a write in place caught halfway may be
+    /// empty, cut after a leading comment or cut anywhere else, waits for
+    /// the next read, and is taken once it reads the same again.
     fn read(&self, settling: &mut [Settling; 2]) -> Read {
         let mut torn = false;
         for (file, settling) in FILES.into_iter().zip(settling) {
@@ -130,7 +130,7 @@ impl UserFiles {
             match &read {
                 Ok(Some(bytes)) => {
                     let text = String::from_utf8_lossy(bytes);
-                    let whole = !text.trim().is_empty() && jsonc::parse(&text).is_ok();
+                    let whole = matches!(jsonc::parse(&text), Ok(Some(_)));
                     if settling.read(&text, whole) == Read::Torn {
                         torn = true;
                         continue;

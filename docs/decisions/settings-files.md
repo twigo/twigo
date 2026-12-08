@@ -19,12 +19,14 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 - **One reader.**
   Both are JSONC, read by one reader (`jsonc-parser`) that allows comments and trailing commas and nothing looser, and keeps the file's order and the place of each value, which reach the webview in UTF-16 code units, as the editor counts them.
 - **One watch.**
-  The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, sees a save by rename, a delete and a re-create, and takes a read that does not parse, or is empty, only once it is whole or reads the same twice, so a write in place caught halfway is not taken.
+  The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, sees a save by rename, a delete and a re-create, and takes a read that parses to no value, as a text that is empty, cut after a leading comment or cut anywhere else, only once it reads the same twice.
+  So an editor that truncates the file and then writes it is waited out, and its write is taken once it is done.
   It is a duty thread under the supervisor, `settings watch`.
 - **Key by key.**
   Each top-level key of `settings.json` is read into its type on its own: a value that does not fit leaves that key at its default, and a key Twigo does not know changes nothing else.
   A `[context:<glob>]` section sets the keys a context may, over the top-level values, for the contexts the policy file's glob matcher (`ContextGlob`) says it matches, every matching section in the file's order.
   A file that does not parse, whose top is not an object or that cannot be read keeps the values last read during the run, the defaults at start.
+  An empty file, or one of comments alone, sets nothing once it has settled, as VS Code reads it ([`doParseContent`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/configuration/common/configurationModels.ts#L361-L415)), so a person may empty the file to go back to the defaults; a write that stops after its truncate and stays so is read the same way, and such a `keybindings.json` binds nothing.
 - **The one key that reads closed.**
   `terminal.usePolicyProxy` reads `true` wherever its value cannot be read: everywhere while the file cannot be read, where a value of it does not fit, and everywhere when a section whose glob does not parse sets it to anything but `false`.
   A terminal says why it got the proxy (`SettingsUnreadable`).
