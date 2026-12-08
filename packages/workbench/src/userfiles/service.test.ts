@@ -4,7 +4,6 @@ import { IpcError } from "@twigo/protocol";
 import { afterEach, expect, test, vi } from "vitest";
 import { stored, testWorkbench } from "../fake";
 import { StateStore } from "../state/store";
-import { KEYBINDINGS_SCHEMA } from "./schemas";
 import { UserFiles } from "./service";
 
 const A = "version-a";
@@ -347,20 +346,19 @@ test("a watch that fails is reported to the caller, and the next follow asks aga
   expect(fake.requests("user_file_watch")).toEqual(["settings", "settings"]);
 });
 
-test("the settings' schema is the core's, asked once and asked again after a failure, and the keybindings' is the rules' shape", async () => {
+test("the settings' schema is the core's, asked once and asked again after a failure", async () => {
   const fake = createFake();
   const { files } = await setup(fake);
   fake.reply("settings_schema", () => {
     throw new IpcError("internal.request", "no schema");
   });
-  await expect(files.schema("settings")).rejects.toMatchObject({
+  await expect(files.settingsSchema()).rejects.toMatchObject({
     code: "internal.request",
   });
   fake.reply("settings_schema", '{"type":"object"}');
-  expect(await files.schema("settings")).toEqual({ type: "object" });
-  expect(await files.schema("settings")).toEqual({ type: "object" });
+  expect(await files.settingsSchema()).toEqual({ type: "object" });
+  expect(await files.settingsSchema()).toEqual({ type: "object" });
   expect(fake.requests("settings_schema")).toEqual([null, null]);
-  expect(await files.schema("keybindings")).toBe(KEYBINDINGS_SCHEMA);
 });
 
 test("a workbench has the two files", async () => {

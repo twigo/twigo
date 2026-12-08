@@ -1,49 +1,90 @@
+import { Uri } from "monaco-editor/editor";
+import { JSONWorker } from "monaco-editor/languages/features/json/jsonWorker";
+import { jsonDefaults } from "monaco-editor/languages/features/json/register";
 import { expect, test } from "vitest";
-import { commandSuggestions, completionAt, whenSuggestions } from "./schemas";
+import { setJsonSchema } from "../monaco/json";
+import { keybindingsSchema, whenSuggestions, whenWordAt } from "./schemas";
 
-test("the cursor in the value of a command or a when is told, and the characters a suggestion replaces", () => {
-  expect(completionAt('  { "key": "mod+j", "command": "')).toEqual({
-    property: "command",
-    replaces: 0,
-  });
-  expect(completionAt('{ "command": "k8s.res')).toEqual({
-    property: "command",
-    replaces: 7,
-  });
-  expect(completionAt('  "when": "editorFocus && res')).toEqual({
-    property: "when",
-    replaces: 3,
-  });
-  expect(completionAt('  "when": "editorFocus && ')).toEqual({
-    property: "when",
-    replaces: 0,
-  });
-  expect(completionAt('"when":"!res.cap')).toEqual({
-    property: "when",
-    replaces: 7,
-  });
+const COMMANDS = [
+  { id: "a.open", title: "Open", category: "File" },
+  { id: "a.close", title: "Close", category: "File", internal: true },
+];
+
+async function problemsOf(text: string): Promise<string[]> {
+  const model = Uri.from({ scheme: "twigo-edit", path: "/keybindings.json" });
+  setJsonSchema(
+    model,
+    "twigo-schema:/keybindings",
+    keybindingsSchema(COMMANDS),
+  );
+  const worker = new JSONWorker(
+    {
+      getMirrorModels: () => [{ uri: model, version: 1, getValue: () => text }],
+    },
+    {
+      languageId: "json",
+      languageSettings: jsonDefaults.diagnosticsOptions,
+      enableSchemaRequest: false,
+    },
+  );
+  const found = await worker.doValidation(model.toString());
+  setJsonSchema(model, "twigo-schema:/keybindings", undefined);
+  return found.map(({ message }) => message);
+}
+
+test.each([
+  [
+    '[{"key": "mod+k", "comand": "x"}]',
+    ["Property comand is not allowed.", 'Missing property "command".'],
+  ],
+  ['[{"command": "x"}]', ['Missing property "key".']],
+  ["[{}]", ['Missing property "command".']],
+  ["[1]", ['Incorrect type. Expected "object".']],
+])(
+  "a rule the core's reader refuses is marked as it is typed: %s",
+  async (text, problems) => {
+    expect((await problemsOf(text)).sort()).toEqual([...problems].sort());
+  },
+);
+
+test.each([
+  "[]",
+  '// mine\n[{"key": "mod+k", "command": "a.open", "when": "editorFocus", "args": {"to": 1},},]',
+  '[{"command": "-a.open"}]',
+  '[{"key": "mod+k", "command": "-a.open"}]',
+  '[{"key": "mod+k", "command": "registered.later"}]',
+])("a rule the core's reader takes is not marked: %s", async (text) => {
+  expect(await problemsOf(text)).toEqual([]);
 });
 
-test("nothing is completed anywhere else: in a key, in the first string, after a closed string or outside one", () => {
-  expect(completionAt('  "com')).toBeUndefined();
-  expect(completionAt('  "key": "mod+')).toBeUndefined();
-  expect(completionAt('  "command": "a.b", ')).toBeUndefined();
-  expect(completionAt('  "command": ')).toBeUndefined();
-  expect(
-    completionAt('  "args": { "command": "x" }, "key": "'),
-  ).toBeUndefined();
+test("the public commands are offered for a command, each also as the removal of its bindings, with the words the palette shows", () => {
+  const schema = keybindingsSchema(COMMANDS) as {
+    items: { properties: { command: { anyOf: object[] } } };
+  };
+  expect(schema.items.properties.command.anyOf).toEqual([
+    { type: "string", enum: ["a.open"], enumDescriptions: ["File: Open"] },
+    { type: "string", enum: ["-a.open"], enumDescriptions: ["File: Open"] },
+    { type: "string" },
+  ]);
 });
 
-test("only the public commands are suggested, each also as the removal of its bindings", () => {
-  expect(
-    commandSuggestions([
-      { id: "a.open", title: "Open", category: "File" },
-      { id: "a.close", title: "Close", category: "File", internal: true },
-    ]).map(({ label }) => label),
-  ).toEqual(["a.open", "-a.open"]);
+test("the cursor in the value of a when is told, with the characters a context key offered there replaces", () => {
+  expect(whenWordAt('  "when": "editorFocus && res')).toBe(3);
+  expect(whenWordAt('  "when": "editorFocus && ')).toBe(0);
+  expect(whenWordAt('"when":"!res.cap')).toBe(7);
+  expect(whenWordAt('  "when": "')).toBe(0);
 });
 
-test("only the public context keys are suggested, and no family", () => {
+test("nothing is offered anywhere else: in a command, in a key, in the first string, after a closed string or outside one", () => {
+  expect(whenWordAt('  { "key": "mod+j", "command": "')).toBeUndefined();
+  expect(whenWordAt('  "whe')).toBeUndefined();
+  expect(whenWordAt('  "key": "mod+')).toBeUndefined();
+  expect(whenWordAt('  "when": "a.b", ')).toBeUndefined();
+  expect(whenWordAt('  "when": ')).toBeUndefined();
+  expect(whenWordAt('  "args": { "when": "x" }, "key": "')).toBeUndefined();
+});
+
+test("only the public context keys are offered, and no family", () => {
   expect(
     whenSuggestions([
       { key: "editor.type", type: "string", description: "The editor's kind." },

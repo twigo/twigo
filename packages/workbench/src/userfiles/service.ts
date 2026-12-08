@@ -5,7 +5,6 @@ import { Backups } from "../state/backups";
 import { appKeys } from "../state/keys";
 import type { StateStore } from "../state/store";
 import { Watch } from "../watch";
-import { KEYBINDINGS_SCHEMA } from "./schemas";
 
 export const USER_FILES: readonly UserFile[] = ["settings", "keybindings"];
 
@@ -31,7 +30,6 @@ interface Held {
   disk: Disk | undefined;
   copy: Copy | undefined;
   following: boolean;
-  schema: Promise<object> | undefined;
 }
 
 /**
@@ -55,11 +53,11 @@ export class UserFiles {
         disk: undefined,
         copy: undefined,
         following: false,
-        schema: undefined,
       },
     ]),
   );
   readonly #saving = new Set<UserFile>();
+  #settingsSchema: Promise<object> | undefined;
   readonly #backups: Backups<Copy, "app">;
 
   constructor(
@@ -204,20 +202,16 @@ export class UserFiles {
     this.#changed(file);
   }
 
-  /** The JSON Schema the file is edited against: the core's for the settings, the rules' shape for the keybindings. */
-  schema(file: UserFile): Promise<object> {
-    const held = this.#of(file);
-    held.schema ??=
-      file === "settings"
-        ? this.backend.invoke("settings_schema", null).then(
-            (text) => JSON.parse(text) as object,
-            (error: unknown) => {
-              held.schema = undefined;
-              throw error;
-            },
-          )
-        : Promise.resolve(KEYBINDINGS_SCHEMA);
-    return held.schema;
+  /** The JSON Schema `settings.json` is edited against, the core's, asked once and again after a failure. */
+  settingsSchema(): Promise<object> {
+    this.#settingsSchema ??= this.backend.invoke("settings_schema", null).then(
+      (text) => JSON.parse(text) as object,
+      (error: unknown) => {
+        this.#settingsSchema = undefined;
+        throw error;
+      },
+    );
+    return this.#settingsSchema;
   }
 
   #take(file: UserFile, disk: Disk): void {

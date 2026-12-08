@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { UserFile } from "@twigo/protocol";
 import type { LocatedProblem } from "../keybindings/user";
 import { pageAddress } from "../editors/address";
@@ -11,12 +11,7 @@ import {
 } from "../monaco";
 import { useTextView } from "../monaco/view";
 import { useEditorShown, useWorkbench } from "../react";
-import {
-  commandSuggestions,
-  completionAt,
-  whenSuggestions,
-  type Suggestion,
-} from "./schemas";
+import { keybindingsSchema, whenSuggestions, whenWordAt } from "./schemas";
 
 const MARKER_OWNER = "twigo";
 
@@ -59,13 +54,21 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
     },
   });
 
+  const commands = useSyncExternalStore(
+    workbench.commands.changes.subscribe,
+    () => workbench.commands.all(),
+  );
+  const rules = useMemo(
+    () => (file === "keybindings" ? keybindingsSchema(commands) : undefined),
+    [file, commands],
+  );
+
   useEffect(() => {
     const current = model.current;
     if (!current) return;
     let stale = false;
     const source = `twigo-schema:/${file}`;
-    userFiles
-      .schema(file)
+    (rules ? Promise.resolve(rules) : userFiles.settingsSchema())
       .then((schema) => {
         if (!stale) setJsonSchema(current.uri, source, schema);
       })
@@ -76,7 +79,7 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
       stale = true;
       setJsonSchema(current.uri, source, undefined);
     };
-  }, [file, userFiles, workbench, model]);
+  }, [file, rules, userFiles, workbench, model]);
 
   useEffect(() => {
     const current = model.current;
@@ -102,12 +105,11 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
   useEffect(() => {
     const current = model.current;
     if (!current || file !== "keybindings") return;
-    const kinds = languages.CompletionItemKind;
     const provider = languages.registerCompletionItemProvider("json", {
       triggerCharacters: ['"', ".", " ", "!", "&", "|", "("],
       provideCompletionItems: (asked, position) => {
         if (asked !== current) return { suggestions: [] };
-        const found = completionAt(
+        const replaces = whenWordAt(
           asked.getValueInRange({
             startLineNumber: position.lineNumber,
             startColumn: 1,
@@ -115,28 +117,23 @@ function ShownJsonEditor({ file, text, problems }: JsonEditorProps) {
             endColumn: position.column,
           }),
         );
-        if (!found) return { suggestions: [] };
+        if (replaces === undefined) return { suggestions: [] };
         const range = {
           startLineNumber: position.lineNumber,
-          startColumn: position.column - found.replaces,
+          startColumn: position.column - replaces,
           endLineNumber: position.lineNumber,
           endColumn: position.column,
         };
-        const [offered, kind]: [
-          readonly Suggestion[],
-          languages.CompletionItemKind,
-        ] =
-          found.property === "command"
-            ? [commandSuggestions(workbench.commands.all()), kinds.Function]
-            : [whenSuggestions(workbench.keys.registry.all()), kinds.Variable];
         return {
-          suggestions: offered.map(({ label, detail }) => ({
-            label,
-            detail,
-            kind,
-            insertText: label,
-            range,
-          })),
+          suggestions: whenSuggestions(workbench.keys.registry.all()).map(
+            ({ label, detail }) => ({
+              label,
+              detail,
+              kind: languages.CompletionItemKind.Variable,
+              insertText: label,
+              range,
+            }),
+          ),
         };
       },
     });

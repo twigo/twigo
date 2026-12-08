@@ -20,7 +20,7 @@ import {
   RELOAD_USER_FILE,
   SAVE_USER_FILE,
 } from "./ids";
-import { KEYBINDINGS_SCHEMA } from "./schemas";
+import { keybindingsSchema } from "./schemas";
 import { UserFileEditor } from "./UserFileEditor";
 
 interface FakeModel {
@@ -164,7 +164,7 @@ const type = (model: FakeModel, text: string) => {
   });
 };
 
-test("the editor shows the file's text in a model of its own, checked against the core's schema for the settings and the rules' shape for the keybindings", async () => {
+test("the editor shows the file's text in a model of its own, checked against the core's schema for the settings and for the keybindings one built from the commands, again as they change", async () => {
   const { model } = await shown("settings", scripted("settings", '{"a": 1}'));
   expect(model.value).toBe('{"a": 1}');
   expect(model.uri).toBe("/settings.json");
@@ -186,9 +186,25 @@ test("the editor shows the file's text in a model of its own, checked against th
   fake.schemas.length = 0;
 
   const rules = scripted("keybindings", "[]");
-  await shown("keybindings", rules);
+  const { workbench } = await shown("keybindings", rules);
   await vi.waitFor(() => {
-    expect(last(fake.schemas)?.schema).toEqual(KEYBINDINGS_SCHEMA);
+    expect(last(fake.schemas)?.schema).toEqual(
+      keybindingsSchema(workbench.commands.all()),
+    );
+  });
+  expect(JSON.stringify(last(fake.schemas))).not.toContain("test.later");
+  act(() => {
+    workbench.commands.register({
+      id: "test.later",
+      title: "Later",
+      category: "Test",
+      run: () => undefined,
+    });
+  });
+  await vi.waitFor(() => {
+    expect(JSON.stringify(last(fake.schemas)?.schema)).toContain(
+      '"-test.later"',
+    );
   });
   expect(rules.requests("settings_schema")).toEqual([]);
 });
@@ -403,22 +419,9 @@ test("the markers of the keybindings are those of the version on screen, placed 
   expect(last(fake.markers)?.markers).toEqual([]);
 });
 
-test("the keybindings editor completes the public commands and removals in a command, the context keys in a when, and nothing in another model", async () => {
+test("the keybindings editor completes the public context keys in a when, nothing in a command, which its schema offers, and nothing in another model", async () => {
   const backend = scripted("keybindings", "[]");
-  const { workbench, model } = await shown("keybindings", backend);
-  workbench.commands.register({
-    id: "test.public",
-    title: "Public",
-    category: "Test",
-    run: () => undefined,
-  });
-  workbench.commands.register({
-    id: "test.private",
-    title: "Private",
-    category: "Test",
-    internal: true,
-    run: () => undefined,
-  });
+  const { model } = await shown("keybindings", backend);
   const provider = fake.providers[0];
   if (!provider) throw new Error("no provider");
   const at = (text: string) => {
@@ -430,23 +433,18 @@ test("the keybindings editor completes the public commands and removals in a com
       column: text.length + 1,
     }).suggestions;
   };
-  const commands = at('{ "command": "test.p').map(({ label }) => label);
-  expect(commands).toContain("test.public");
-  expect(commands).toContain("-test.public");
-  expect(commands).not.toContain("test.private");
-  expect(at('{ "command": "test.p')[0]?.range).toMatchObject({
-    startColumn: 15,
-    endColumn: 21,
-  });
-
   const keys = at('{ "when": "editorF').map(({ label }) => label);
   expect(keys).toContain("editorFocus");
   expect(keys).not.toContain("userFile.dirty");
+  expect(at('{ "when": "editorF')[0]?.range).toMatchObject({
+    startColumn: 12,
+    endColumn: 19,
+  });
   expect(at('{ "key": "mod+')).toEqual([]);
-  expect(at('{ "command": "test.p')).not.toEqual([]);
+  expect(at('{ "command": "work')).toEqual([]);
   const other: FakeModel = { ...model, uri: "/other.json" };
   expect(
-    provider.provideCompletionItems(other, { lineNumber: 1, column: 21 })
+    provider.provideCompletionItems(other, { lineNumber: 1, column: 19 })
       .suggestions,
   ).toEqual([]);
 

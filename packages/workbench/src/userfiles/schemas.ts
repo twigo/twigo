@@ -2,78 +2,80 @@ import type { CommandDescriptor } from "../commands/registry";
 import type { ContextKeyDescriptor } from "../contextkey/registry";
 
 /**
- * The JSON Schema `keybindings.json` is checked against while it is edited:
- * the shape of a rule, as the settings file's is, with the words that tell
- * what each part means. Whether a command exists, and whether a key and a
- * `when` read, is the keybinding service's to say, and what it says reaches
- * the editor as markers.
+ * The JSON Schema `keybindings.json` is checked against while it is edited,
+ * built from the commands as VS Code 1.144.0 builds its own: a rule takes
+ * only a key, a command, a when and args, needs a command, and a key unless
+ * its command starts with `-`, as the core's reader holds. The public
+ * commands, and each as the removal of its bindings, are the values it
+ * offers for `command`, while any string passes, since a command may be
+ * registered after the rule is written. Whether a command exists, and whether
+ * a key and a `when` read, is the keybinding service's to say, and what it
+ * says reaches the editor as markers.
  */
-export const KEYBINDINGS_SCHEMA = {
-  type: "array",
-  description:
-    "The rules that bind keys to commands over Twigo's own, in the order they are written: the last rule that matches wins.",
-  items: {
-    type: "object",
-    properties: {
-      key: {
-        type: "string",
-        description:
-          "The chords of the key, separated by spaces: `mod+k mod+s`. `mod` is ⌘ on macOS and Ctrl elsewhere.",
+export function keybindingsSchema(
+  commands: readonly CommandDescriptor[],
+): object {
+  const offered = commands.filter(({ internal }) => internal !== true);
+  const ids = offered.map(({ id }) => id);
+  const titles = offered.map(({ category, title }) => `${category}: ${title}`);
+  return {
+    type: "array",
+    description:
+      "The rules that bind keys to commands over Twigo's own, in the order they are written: the last rule that matches wins.",
+    items: {
+      type: "object",
+      required: ["command"],
+      if: {
+        required: ["command"],
+        properties: { command: { type: "string", not: { pattern: "^-" } } },
       },
-      command: {
-        type: "string",
-        description:
-          "The command the key runs. A command with a leading `-` removes the bindings of that command, those of `key` alone when it is given.",
+      then: { required: ["key"] },
+      additionalProperties: false,
+      properties: {
+        key: {
+          type: "string",
+          description:
+            "The chords of the key, separated by spaces: `mod+k mod+s`. `mod` is ⌘ on macOS and Ctrl elsewhere.",
+        },
+        command: {
+          description:
+            "The command the key runs. A command with a leading `-` removes the bindings of that command, those of `key` alone when it is given.",
+          anyOf: [
+            { type: "string", enum: ids, enumDescriptions: titles },
+            {
+              type: "string",
+              enum: ids.map((id) => `-${id}`),
+              enumDescriptions: titles,
+            },
+            { type: "string" },
+          ],
+        },
+        when: {
+          type: "string",
+          description: "The context in which the rule holds, as an expression.",
+        },
+        args: { description: "What the command is given." },
       },
-      when: {
-        type: "string",
-        description: "The context in which the rule holds, as an expression.",
-      },
-      args: { description: "What the command is given." },
     },
-  },
-} as const;
-
-/** What an editor completes inside the string of a rule's `command` or `when`. */
-export interface Completion {
-  readonly property: "command" | "when";
-  /** How many characters before the cursor the suggestion replaces. */
-  readonly replaces: number;
+  };
 }
 
-const STRING_OF = /"(command|when)"\s*:\s*"([^"\\]*)$/;
+const WHEN = /"when"\s*:\s*"([^"\\]*)$/;
 const WORD = /[A-Za-z0-9_.]*$/;
 
 /**
- * Where in a line of `keybindings.json` the cursor is in the value of a
- * `command` or a `when`, which `before`, the line up to it, tells: the
- * string cannot continue over a line.
+ * How many characters before the cursor a context key offered there
+ * replaces, where the cursor is in the value of a `when`, which `before`, the
+ * line up to it, tells: the string cannot continue over a line.
  */
-export function completionAt(before: string): Completion | undefined {
-  const found = STRING_OF.exec(before);
-  const [, property, typed = ""] = found ?? [];
-  if (property === "command") return { property, replaces: typed.length };
-  if (property === "when") {
-    return { property, replaces: WORD.exec(typed)?.[0].length ?? 0 };
-  }
-  return undefined;
+export function whenWordAt(before: string): number | undefined {
+  const typed = WHEN.exec(before)?.[1];
+  return typed === undefined ? undefined : (WORD.exec(typed)?.[0].length ?? 0);
 }
 
 export interface Suggestion {
   readonly label: string;
   readonly detail: string;
-}
-
-/** The commands a person's rule may name: the public ones, and each as the removal of its bindings. */
-export function commandSuggestions(
-  commands: readonly CommandDescriptor[],
-): readonly Suggestion[] {
-  return commands
-    .filter(({ internal }) => internal !== true)
-    .flatMap(({ id, title }) => [
-      { label: id, detail: title },
-      { label: `-${id}`, detail: `Removes the bindings of ${title}` },
-    ]);
 }
 
 /** The context keys a `when` may name: the public ones, with no family, which has no key of its own. */
