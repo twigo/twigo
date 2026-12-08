@@ -698,6 +698,26 @@ fn a_file_missing_or_empty_as_last_taken_is_taken_at_once_at_each_change_of_the_
     assert!(files.layers.borrow().top.list_flash);
 }
 
+#[test]
+fn a_panic_under_the_settling_lock_leaves_the_next_read_settling_afresh() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", r#"{"list.flash": false}"#);
+    write(dir.path(), "keybindings.json", "[]");
+    let files = UserFiles::open(dir.path().to_owned());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = files.settling.lock().unwrap();
+        panic!("a panic under the settling lock");
+    }));
+    assert!(poisoned.is_err());
+
+    write(dir.path(), "settings.json", r#"{"list.flash": true}"#);
+    assert_eq!(files.read(), Read::Taken);
+    assert!(files.layers.borrow().top.list_flash);
+    write(dir.path(), "settings.json", "");
+    assert!(matches!(files.read(), Read::Torn(_)));
+    assert_eq!(files.read(), Read::Taken, "and settles on");
+}
+
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !reached() {

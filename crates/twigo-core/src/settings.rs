@@ -45,7 +45,9 @@ pub(crate) struct UserFiles {
     /// The files the watch could not see, as last logged.
     unseen: Mutex<Vec<(PathBuf, String)>>,
     watch: Mutex<Option<Watch>>,
-    /// How the watch's reads of each file settle, from what `open` took.
+    /// How the watch's reads of each file settle, from what `open` took, and
+    /// afresh after a panic under its lock, which may have left it half
+    /// changed.
     settling: Mutex<[Settling; 2]>,
     /// One save at a time, so that the version a save checks is the one it
     /// replaces.
@@ -139,7 +141,12 @@ impl UserFiles {
     /// 2 s after a read first found it missing; either is taken at once
     /// where it reads as last taken.
     fn read(&self) -> Read {
-        let mut settling = self.settling.lock().expect("settings settling lock");
+        let mut settling = self.settling.lock().unwrap_or_else(|poisoned| {
+            self.settling.clear_poison();
+            let mut settling = poisoned.into_inner();
+            *settling = Default::default();
+            settling
+        });
         let mut torn: Option<Duration> = None;
         for (file, settling) in FILES.into_iter().zip(settling.iter_mut()) {
             let read = load(&self.path(file));
