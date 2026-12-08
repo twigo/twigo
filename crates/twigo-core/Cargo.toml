@@ -104,3 +104,8 @@ required-features = ["live"]
 # meanwhile still holds.
 [[test]]
 name = "forward_release"
+
+# It reads the settings problems on the process's list, which every core of the process puts
+# there at each read of its settings files.
+[[test]]
+name = "settings_problems"

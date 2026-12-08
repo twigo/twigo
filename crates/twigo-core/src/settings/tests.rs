@@ -759,6 +759,38 @@ fn a_panic_under_the_settling_lock_leaves_the_next_read_settling_afresh() {
     assert_eq!(files.read(), Read::Taken, "and settles on");
 }
 
+#[test]
+fn a_panic_under_the_problems_locks_leaves_the_next_read_reporting_what_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "settings.json", "{");
+    write(dir.path(), "keybindings.json", "[]");
+    let files = UserFiles::open(dir.path().to_owned());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _unseen = files.unseen.lock().unwrap();
+        let mut reported = files.reported.lock().unwrap();
+        *reported = Problems::default();
+        panic!("a panic under the problems locks");
+    }));
+    assert!(poisoned.is_err());
+    let read = || {
+        files.unseen(&[]);
+        files.read()
+    };
+    let reported = || {
+        let reported = files
+            .reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (reported.unreadable.is_some(), reported.invalid.is_some())
+    };
+
+    assert_eq!(read(), Read::Taken);
+    assert_eq!(reported(), (true, false));
+    write(dir.path(), "settings.json", "{}");
+    assert_eq!(read(), Read::Taken);
+    assert_eq!(reported(), (false, false));
+}
+
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !reached() {

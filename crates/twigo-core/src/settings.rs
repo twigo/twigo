@@ -14,7 +14,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -40,7 +40,7 @@ pub(crate) struct UserFiles {
     keybindings_text: watch::Sender<Option<Content>>,
     layers: watch::Sender<Layers>,
     keybindings: watch::Sender<KeybindingsFile>,
-    /// The problems it last reported, which only it clears.
+    /// The problems it last reported, so that it logs each change once.
     reported: Mutex<Problems>,
     /// The files the watch could not see, as last logged.
     unseen: Mutex<Vec<(PathBuf, String)>>,
@@ -255,10 +255,12 @@ impl UserFiles {
             .send_if_modified(|held| replace(held, next));
     }
 
-    /// Reports what changed of the problems, and clears what no longer
-    /// holds.
+    /// Puts the problems on the run's list and takes off what no longer
+    /// holds, at every take, which changes nothing where the list already
+    /// agrees, so that a panic between the list and `reported` leaves the
+    /// list wrong only until the next take; logs only what changed.
     fn tell(&self, next: Problems) {
-        let mut reported = self.reported.lock().expect("settings problems lock");
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
         let path = self.path(UserFile::Settings);
         for (code, held, told) in [
             (
@@ -268,16 +270,18 @@ impl UserFiles {
             ),
             (ErrorCode::SettingsInvalid, &reported.invalid, &next.invalid),
         ] {
-            if held == told {
-                continue;
-            }
+            let changed = held != told;
             match told {
                 Some(problem) => {
-                    tracing::warn!(path = %path.display(), "{}", problem.message);
+                    if changed {
+                        tracing::warn!(path = %path.display(), "{}", problem.message);
+                    }
                     problems::report(problem.clone());
                 }
                 None => {
-                    tracing::info!(path = %path.display(), %code, "a problem of settings.json no longer holds");
+                    if changed {
+                        tracing::info!(path = %path.display(), %code, "a problem of settings.json no longer holds");
+                    }
                     problems::clear(code);
                 }
             }
@@ -286,7 +290,7 @@ impl UserFiles {
     }
 
     fn unseen(&self, unseen: &[(PathBuf, String)]) {
-        let mut held = self.unseen.lock().expect("unseen settings lock");
+        let mut held = self.unseen.lock().unwrap_or_else(PoisonError::into_inner);
         if *held == unseen {
             return;
         }
