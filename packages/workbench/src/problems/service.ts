@@ -5,11 +5,11 @@ import { newest, Watch } from "../watch";
 /**
  * What Twigo's own files could not do (ARCHITECTURE 4.10): as Rust lists it,
  * which changes as a report of a code replaces its last, and as the webview
- * finds it in what only it can read, each source's list as a whole.
+ * finds it in what only it can read, as a whole.
  */
 export class Problems {
   #remote: readonly ErrorLike[] = [];
-  readonly #local = new Map<string, readonly ErrorLike[]>();
+  #local: readonly ErrorLike[] = [];
   #list: readonly ErrorLike[] = [];
 
   /** `announce` is told of each problem whose code the list did not hold before, `cleared` of each code it holds no more, so a problem that returns is told again. */
@@ -35,20 +35,18 @@ export class Problems {
     this.#update();
   }
 
-  /** Replaces what the webview's source of this name found with `list`. */
-  setLocal(source: string, list: readonly ErrorLike[]): void {
-    this.#local.set(source, list);
+  /** Replaces what the webview found with `list`. */
+  setLocal(list: readonly ErrorLike[]): void {
+    this.#local = list;
     this.#update();
   }
 
   #update(): void {
     const before = new Set(this.#list.map(({ code }) => code));
-    const list = [this.#remote, ...this.#local.values()].flat();
-    const now = new Set<string>();
+    const list = [...this.#remote, ...this.#local];
+    const now = new Set(list.map(({ code }) => code));
     this.#list = list;
     for (const problem of list) {
-      if (now.has(problem.code)) continue;
-      now.add(problem.code);
       if (!before.has(problem.code)) this.announce(problem);
     }
     for (const code of before) {

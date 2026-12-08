@@ -14,8 +14,6 @@ import type { KeybindingProblem, KeybindingProblemCode } from "./problems";
 import type { KeybindingRule, KeybindingRemoval } from "./rules";
 import type { Keybindings, KeybindingSource } from "./service";
 
-const PROBLEMS = "keybindings.json";
-
 /**
  * The person's `keybindings.json` as a source of rules at the user's weight
  * (ARCHITECTURE 5.2). Rust sends the rules whose shape it could read, each
@@ -84,7 +82,6 @@ export class UserKeybindings {
   #publish(): void {
     const file = this.#file;
     this.problems.setLocal(
-      PROBLEMS,
       file ? notice(file, this.keybindings.problems(this.#source)) : [],
     );
     this.changes.emit();

@@ -48,7 +48,7 @@ test("a change that arrives before the answer is the newer list", async () => {
   expect(problems.list.map(({ code }) => code)).toEqual(["audit.off"]);
 });
 
-test("a source of the webview's own lists beside Rust's, and a code both hold is announced once and cleared with the last that holds it", async () => {
+test("the webview's own list sits beside Rust's, its code announced as it comes and cleared as it goes", async () => {
   let send: (next: IpcError[]) => void = () => undefined;
   const backend = {
     invoke: vi.fn(),
@@ -62,7 +62,7 @@ test("a source of the webview's own lists beside Rust's, and a code both hold is
   const problems = new Problems(backend, announce, cleared);
   await problems.watch();
 
-  problems.setLocal("keys", [problem("keybindings.invalid")]);
+  problems.setLocal([problem("keybindings.invalid")]);
   expect(announce.mock.calls).toEqual([
     [problem("audit.off")],
     [problem("keybindings.invalid")],
@@ -72,16 +72,10 @@ test("a source of the webview's own lists beside Rust's, and a code both hold is
     "keybindings.invalid",
   ]);
 
-  problems.setLocal("other", [problem("audit.off")]);
-  expect(announce).toHaveBeenCalledTimes(2);
-
   send([]);
-  expect(cleared).not.toHaveBeenCalled();
-
-  problems.setLocal("other", []);
   expect(cleared.mock.calls).toEqual([["audit.off"]]);
 
-  problems.setLocal("keys", []);
+  problems.setLocal([]);
   expect(cleared.mock.calls).toEqual([["audit.off"], ["keybindings.invalid"]]);
   expect(problems.list).toEqual([]);
 });
