@@ -44,4 +44,10 @@ pub enum Discovered {
 pub struct ClusterVersion {
     /// Such as `v1.33.4`.
     pub git_version: String,
+    /// Whether kube-apiserver authorizes the WebSocket upgrade of an exec, an
+    /// attach and a port-forward as `create` as well as `get`, which it does
+    /// from 1.35 by the release whose features it runs, not its binary's
+    /// (ARCHITECTURE 6.3); absent where false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stream_needs_create: bool,
 }

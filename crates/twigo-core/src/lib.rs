@@ -703,11 +703,10 @@ impl Core {
             .apiserver_version()
             .await
             .map_err(|e| twigo_kube::errors::request(&e))?;
+        let version = twigo_kube::release::cluster_version(info);
         self.connections
-            .note_version(context, &clients, &info.git_version);
-        Ok(ClusterVersion {
-            git_version: info.git_version,
-        })
+            .note_version(context, &clients, &version.git_version);
+        Ok(version)
     }
 
     /// The JSON Schema of a kind in a space's cluster, from the OpenAPI

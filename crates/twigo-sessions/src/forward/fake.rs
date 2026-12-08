@@ -214,6 +214,19 @@ impl Fake {
         }
     }
 
+    pub fn release(&self, git_version: &str) {
+        self.objects.state().git_version = Some(git_version.to_owned());
+    }
+
+    pub fn emulate(&self, major: u32, minor: u32) {
+        self.objects.state().emulating = Some((major, minor));
+    }
+
+    pub fn allow(&self, verb: &str, subresource: &str, pod: &str) {
+        self.objects
+            .allow_on(Some(NAMESPACE), verb, "pods", subresource, Some(pod));
+    }
+
     pub fn end_watches(&self) {
         self.objects.end_watches();
     }
@@ -248,7 +261,7 @@ impl Fake {
             return Err("connection refused".into());
         }
         let path = request.uri().path().to_owned();
-        if path == "/version" {
+        if path == "/version" || path.ends_with("selfsubjectaccessreviews") {
             return self.objects.answer(request).await;
         }
         let segments: Vec<&str> = path.trim_matches('/').split('/').collect();

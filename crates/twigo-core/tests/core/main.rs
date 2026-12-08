@@ -5,3 +5,4 @@ mod drafts;
 mod panics;
 mod proxy;
 mod rollback;
+mod version;

@@ -33,6 +33,7 @@ import type {
   MenuId,
   Workbench,
 } from "@twigo/workbench";
+import { streamRequires } from "./exec/streamVerbs";
 import { singularTitle } from "./kinds";
 import type { ListServices } from "./services";
 import {
@@ -278,7 +279,14 @@ export function registerResourceActions(
       icon: SquareTerminal,
       key: "s",
       when: "resource.shell",
-      requires: [RUNS],
+      requires: [
+        RUNS,
+        ...streamRequires(
+          (verb) => `resource.capability.${verb}/exec`,
+          "exec",
+          "a shell",
+        ),
+      ],
       sends: "exec",
       menus: [
         ["resource/context", "navigation"],
@@ -291,7 +299,14 @@ export function registerResourceActions(
       title: "Attach",
       icon: Cable,
       when: "resource.shell",
-      requires: [RUNS],
+      requires: [
+        RUNS,
+        ...streamRequires(
+          (verb) => `resource.capability.${verb}/attach`,
+          "attach",
+          "an attach",
+        ),
+      ],
       sends: "exec",
       menus: [
         ["resource/context", "navigation"],
@@ -305,6 +320,11 @@ export function registerResourceActions(
       icon: ArrowLeftRight,
       key: "f",
       when: "resource.forward",
+      requires: streamRequires(
+        (verb) => `capability.${verb}.pods/portforward`,
+        "portforward",
+        "a forward",
+      ),
       menus: [
         ["resource/context", "navigation"],
         ["resource/details", "navigation", `!(${RESTARTS})`],
@@ -743,6 +763,8 @@ export function registerResourceActions(
       // why; the other menus leave it out.
       const runs = [when, ...requires.map((needed) => needed.when)]
         .filter((part) => part !== undefined)
+        // A requirement may hold an `||`, which `&&` would bind tighter.
+        .map((part) => `(${part})`)
         .join(" && ");
       for (const [menu, group, pin] of placed) {
         const shown = menu === "resource/details" ? when : runs;

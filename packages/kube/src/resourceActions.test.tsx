@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AccessQuery, ResourceRef } from "@twigo/protocol";
+import type { AccessQuery, ClusterVersion, ResourceRef } from "@twigo/protocol";
 import {
   ACCESS,
   context,
@@ -237,6 +237,93 @@ test("a person RBAC lets only read sees the writes disabled", async () => {
       );
     }
     expect(workbench.commands.enabled("k8s.resource.yaml", lookup)).toBe(true);
+    cleanup();
+  }
+});
+
+const STREAMS = [
+  {
+    command: "k8s.resource.shell",
+    subresource: "exec",
+    noun: "a shell",
+  },
+  {
+    command: "k8s.resource.attach",
+    subresource: "attach",
+    noun: "an attach",
+  },
+  {
+    command: "k8s.resource.forward",
+    subresource: "portforward",
+    noun: "a forward",
+  },
+] as const;
+
+const ASKS: ClusterVersion = { gitVersion: "v1.37.3", streamNeedsCreate: true };
+const NOT: ClusterVersion = { gitVersion: "v1.34.2" };
+
+test.each(STREAMS)(
+  "$command needs get, and create where the server asks it, as RBAC says",
+  async ({ command, subresource, noun }) => {
+    const get = `You may not get pods/${subresource}; Twigo needs get, kubectl's SPDY only create`;
+    const create = `From Kubernetes 1.35 ${noun} also needs create on pods/${subresource}`;
+    const cases: [ClusterVersion | Error, string[], string | undefined][] = [
+      [ASKS, [], undefined],
+      [ASKS, ["get"], get],
+      [ASKS, ["create"], create],
+      [ASKS, ["get", "create"], get],
+      [NOT, ["create"], undefined],
+      [NOT, ["get"], get],
+      [new Error("no answer"), ["create"], undefined],
+    ];
+    for (const [version, refused, reason] of cases) {
+      const fake = cluster();
+      if (version instanceof Error) fake.reject("cluster_version", version);
+      else fake.reply("cluster_version", version);
+      reviews(fake, ({ checks }) =>
+        checks.map(
+          ({ resource, subresource: asked, verb }) =>
+            !(
+              resource === "pods" &&
+              asked === subresource &&
+              refused.includes(verb)
+            ),
+        ),
+      );
+      const workbench = await openInStaging(
+        fake,
+        "twigo://staging/list/v1/pods",
+      );
+      const lookup = workbench.keys.lookup(await selectFirst());
+      const said = `${JSON.stringify(version instanceof Error ? version.message : version)} refusing ${refused.join(" and ")}`;
+      expect(workbench.commands.enabled(command, lookup), said).toBe(
+        reason === undefined,
+      );
+      expect(workbench.commands.reason(command, lookup), said).toBe(reason);
+      cleanup();
+    }
+  },
+);
+
+test("a pod's page draws Shell disabled, saying why, where the server asks create of a stream and RBAC refuses it", async () => {
+  for (const [version, enabled] of [
+    [ASKS, false],
+    [NOT, true],
+  ] as const) {
+    const fake = cluster();
+    fake.reply("cluster_version", version);
+    reviews(fake, ({ checks }) => checks.map(({ verb }) => verb !== "create"));
+    await openInStaging(
+      fake,
+      "twigo://staging/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+    );
+    const shell = within(
+      screen.getByRole("toolbar", { name: "Pod actions" }),
+    ).getByRole("button", { name: "Shell" });
+    expect(
+      shell.getAttribute("aria-disabled") === "true",
+      version.gitVersion,
+    ).toBe(!enabled);
     cleanup();
   }
 });

@@ -23,6 +23,7 @@ use super::{
     CANDIDATE_WAIT, CONNECT_TIMEOUT, Kind, Open, PLACE_WAIT, PROBE_WINDOW, QUIET, Report, Shared,
     at,
 };
+use crate::refused;
 use crate::shell::abandoned;
 
 const CHUNK: usize = 16 * 1024;
@@ -311,7 +312,17 @@ async fn connect(
                 return Err(Over::Fault(Fault::Left { error, alone }));
             }
         }
-        Ok(Err(error)) => fault(twigo_kube::errors::request(&error), classify(&error)),
+        Ok(Err(error)) => {
+            let refused = refused::diagnose(
+                clients,
+                &target.namespace,
+                &candidate.name,
+                "portforward",
+                &error,
+            )
+            .await;
+            fault(refused, classify(&error))
+        }
         Err(_) => Fault::Transient(
             IpcError::new(
                 ErrorCode::ConnectTimeout,

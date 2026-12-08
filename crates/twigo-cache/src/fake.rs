@@ -37,6 +37,20 @@ use crate::view::labels::Selector;
 
 pub type Body = UnsyncBoxBody<Bytes, Infallible>;
 
+/// What an access review asks, and a rule that answers it yes. They match on
+/// the namespace, the verb, the resource and its subresource exactly, so a
+/// rule with no namespace answers only a review asked with none, where an
+/// RBAC cluster-wide grant answers a namespaced one too, and a resource's rule
+/// never covers its subresources; a rule with no name covers every name.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Rule {
+    namespace: Option<String>,
+    verb: String,
+    resource: String,
+    subresource: Option<String>,
+    name: Option<String>,
+}
+
 /// What the aggregator answers a list of an API whose server is down, recorded by `record_metrics`.
 pub const NO_ENDPOINTS: (&str, &str) = ("text/plain; charset=utf-8", "service unavailable\n");
 
@@ -73,10 +87,8 @@ pub struct State {
     pub no_endpoints: HashSet<String>,
     /// Resources the server cannot watch, as ComponentStatus.
     pub unwatchable: HashSet<String>,
-    /// What access reviews are answered yes to, by the namespace (none for
-    /// every namespace), the verb and the resource they ask; any other is
-    /// answered no.
-    allowed: HashSet<(Option<String>, String, String)>,
+    /// What access reviews are answered yes to; any other is answered no.
+    allowed: HashSet<Rule>,
     /// The namespaces, none for every namespace, whose access reviews get
     /// this status instead of an answer.
     pub reviews_fail: HashMap<Option<String>, StatusCode>,
@@ -85,6 +97,11 @@ pub struct State {
     /// The most access reviews that waited at once.
     pub reviews_overlap: usize,
     reviews_waiting: usize,
+    /// The `gitVersion` `/version` answers, `v1.37.0` where none.
+    pub git_version: Option<String>,
+    /// The release `/version` says the server emulates, as `emulationMajor`
+    /// and `emulationMinor`, none where it says none.
+    pub emulating: Option<(u32, u32)>,
     /// `/version` fails as over a dead connection.
     pub dead: bool,
     /// Every connection the clients dial is refused.
@@ -554,31 +571,55 @@ impl Fake {
         state.change(group, resource, namespace, "DELETED", None, object);
     }
 
-    /// Answers the reviews of `verb` on `resource` in `namespace` yes, or in
-    /// every namespace with none.
+    /// Answers the reviews of `verb` on `resource` in `namespace` yes, for
+    /// every name and no subresource; with no namespace, only the review asked
+    /// with none, as a list across every namespace is, never a namespaced one.
     pub fn allow(&self, namespace: Option<&str>, verb: &str, resource: &str) {
         self.state()
             .allowed
-            .insert(Self::review_key(namespace, verb, resource));
+            .insert(Self::rule(namespace, verb, resource, None, None));
+    }
+
+    /// Answers the reviews of `verb` on a `subresource` of `resource`, and
+    /// where `name` is some on that name alone, yes.
+    pub fn allow_on(
+        &self,
+        namespace: Option<&str>,
+        verb: &str,
+        resource: &str,
+        subresource: &str,
+        name: Option<&str>,
+    ) {
+        self.state().allowed.insert(Self::rule(
+            namespace,
+            verb,
+            resource,
+            Some(subresource),
+            name,
+        ));
     }
 
     /// Answers them no again.
     pub fn deny(&self, namespace: Option<&str>, verb: &str, resource: &str) {
         self.state()
             .allowed
-            .remove(&Self::review_key(namespace, verb, resource));
+            .remove(&Self::rule(namespace, verb, resource, None, None));
     }
 
-    fn review_key(
+    fn rule(
         namespace: Option<&str>,
         verb: &str,
         resource: &str,
-    ) -> (Option<String>, String, String) {
-        (
-            namespace.map(str::to_owned),
-            verb.to_owned(),
-            resource.to_owned(),
-        )
+        subresource: Option<&str>,
+        name: Option<&str>,
+    ) -> Rule {
+        Rule {
+            namespace: namespace.map(str::to_owned),
+            verb: verb.to_owned(),
+            resource: resource.to_owned(),
+            subresource: subresource.map(str::to_owned),
+            name: name.map(str::to_owned),
+        }
     }
 
     pub fn streams(&self, group: &str, answer: Streams) {
@@ -763,17 +804,19 @@ impl Fake {
             .expect("a review's body")
             .to_bytes();
         let review: Value = serde_json::from_slice(&body).expect("a review");
-        let asks = &review["spec"]["resourceAttributes"];
-        let asked = |field: &str| asks[field].as_str().map(str::to_owned);
-        let key = (
-            asked("namespace"),
-            asked("verb").expect("a verb"),
-            asked("resource").expect("a resource"),
-        );
+        let attributes = &review["spec"]["resourceAttributes"];
+        let asked = |field: &str| attributes[field].as_str().map(str::to_owned);
+        let asks = Rule {
+            namespace: asked("namespace"),
+            verb: asked("verb").expect("a verb"),
+            resource: asked("resource").expect("a resource"),
+            subresource: asked("subresource"),
+            name: asked("name"),
+        };
         let takes = {
             let mut state = self.state();
             state.requests.push((Instant::now(), uri));
-            if let Some(&code) = state.reviews_fail.get(&key.0) {
+            if let Some(&code) = state.reviews_fail.get(&asks.namespace) {
                 return status(code, code.canonical_reason().unwrap_or("Failure"));
             }
             state.reviews_take
@@ -782,7 +825,14 @@ impl Fake {
             let _waiting = Waiting::start(self, Wait::Review);
             tokio::time::sleep(takes).await;
         }
-        let allowed = self.state().allowed.contains(&key);
+        let allowed = {
+            let state = self.state();
+            let any_name = Rule {
+                name: None,
+                ..asks.clone()
+            };
+            state.allowed.contains(&asks) || state.allowed.contains(&any_name)
+        };
         full(
             StatusCode::CREATED,
             &json!({
@@ -821,7 +871,13 @@ impl Fake {
                 state.silent.push(sender);
                 return stream(receiver, false);
             }
-            return full(StatusCode::OK, &json!({ "gitVersion": "v1.37.0" }), false);
+            let git_version = state.git_version.as_deref().unwrap_or("v1.37.0");
+            let mut version = json!({ "gitVersion": git_version });
+            if let Some((major, minor)) = state.emulating {
+                version["emulationMajor"] = json!(major.to_string());
+                version["emulationMinor"] = json!(minor.to_string());
+            }
+            return full(StatusCode::OK, &version, false);
         }
         if state.unavailable > 0 {
             state.unavailable -= 1;

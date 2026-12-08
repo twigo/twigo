@@ -329,7 +329,7 @@ function registerSpaceStatus(
       asked.add(space.id);
       discovery.version(only).then(
         (version) => {
-          versions.set(space.id, version);
+          versions.set(space.id, version.gitVersion);
           changes.emit();
         },
         () => {

@@ -10,6 +10,7 @@ mod deletes;
 mod helm;
 mod rollback;
 mod shell;
+mod streams;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -18,10 +19,15 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
-use kube::Api;
+use k8s_openapi::api::authorization::v1::{
+    ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
+};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, ServiceAccount};
+use k8s_openapi::api::rbac::v1::{ClusterRole, PolicyRule, Role, RoleBinding};
 use kube::api::{DeleteParams, PostParams};
-use serde_json::json;
+use kube::config::{AuthInfo, KubeConfigOptions, Kubeconfig, NamedAuthInfo};
+use kube::{Api, Config};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started, Window, Windows};
@@ -271,4 +277,168 @@ pub fn audit(dir: &Path) -> Vec<serde_json::Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+pub async fn create<K>(api: &Api<K>, value: Value) -> K
+where
+    K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug,
+{
+    api.create(
+        &PostParams::default(),
+        &serde_json::from_value(value).unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+/// A review of the first resource `role` grants, and a panic where it grants
+/// none: the account answers as it does without the binding, so nothing tells
+/// that the binding is seen.
+async fn granted(cluster: &Cluster, namespace: Option<&str>, role: &Value) -> ResourceAttributes {
+    let name = role["name"].as_str().expect("the role's name");
+    let rules = match role["kind"].as_str() {
+        Some("Role") => {
+            Api::<Role>::namespaced(
+                cluster.admin.clone(),
+                namespace.expect("a Role's namespace"),
+            )
+            .get(name)
+            .await
+            .unwrap()
+            .rules
+        }
+        Some("ClusterRole") => {
+            Api::<ClusterRole>::all(cluster.admin.clone())
+                .get(name)
+                .await
+                .unwrap()
+                .rules
+        }
+        kind => panic!("a binding to {kind:?} {name}"),
+    };
+    let rule = rules.into_iter().flatten().find_map(
+        |PolicyRule {
+             api_groups,
+             resources,
+             resource_names,
+             verbs,
+             ..
+         }| {
+            let resource = resources?.into_iter().next()?;
+            let (resource, subresource) = match resource.split_once('/') {
+                Some((resource, subresource)) => {
+                    (resource.to_owned(), Some(subresource.to_owned()))
+                }
+                None => (resource, None),
+            };
+            Some(ResourceAttributes {
+                namespace: namespace.map(str::to_owned),
+                verb: verbs.into_iter().next(),
+                group: api_groups?.into_iter().next(),
+                resource: Some(resource),
+                subresource,
+                name: resource_names.and_then(|names| names.into_iter().next()),
+                ..ResourceAttributes::default()
+            })
+        },
+    );
+    rule.unwrap_or_else(|| panic!("the role {name} grants no resource a review can ask for"))
+}
+
+/// Returns once the API server allows `account` what `role` grants: until its
+/// RBAC has seen the binding, the test's first request would be refused.
+pub async fn bound(
+    cluster: &Cluster,
+    namespace: Option<&str>,
+    role: &Value,
+    account: kube::Client,
+) {
+    let asked = granted(cluster, namespace, role).await;
+    let reviews = Api::<SelfSubjectAccessReview>::all(account);
+    eventually("the API server's RBAC has seen the binding", || async {
+        let review = SelfSubjectAccessReview {
+            spec: SelfSubjectAccessReviewSpec {
+                resource_attributes: Some(asked.clone()),
+                non_resource_attributes: None,
+            },
+            ..SelfSubjectAccessReview::default()
+        };
+        let answered = reviews
+            .create(&PostParams::default(), &review)
+            .await
+            .unwrap();
+        answered.status.is_some_and(|status| status.allowed)
+    })
+    .await;
+}
+
+/// A core signed in as a new ServiceAccount bound to `role`, started once
+/// `bound` says the binding is seen.
+pub async fn as_account(
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    role: Value,
+) -> (tempfile::TempDir, Started, Windows, String) {
+    let accounts = Api::<ServiceAccount>::namespaced(cluster.admin.clone(), namespace);
+    create(&accounts, json!({ "metadata": { "name": name } })).await;
+    let mut role_ref = role;
+    role_ref["apiGroup"] = json!("rbac.authorization.k8s.io");
+    create(
+        &Api::<RoleBinding>::namespaced(cluster.admin.clone(), namespace),
+        json!({
+            "metadata": { "name": name },
+            "roleRef": role_ref,
+            "subjects": [{ "kind": "ServiceAccount", "name": name, "namespace": namespace }],
+        }),
+    )
+    .await;
+    let token = accounts
+        .create_token_request(
+            name,
+            &PostParams::default(),
+            &serde_json::from_value(json!({ "spec": { "expirationSeconds": 600 } })).unwrap(),
+        )
+        .await
+        .unwrap()
+        .status
+        .and_then(|status| status.token)
+        .expect("a token for the ServiceAccount");
+    let mut kubeconfig = Kubeconfig::read_from(&cluster.path).unwrap();
+    let context = format!("{}-{name}", cluster.context);
+    let mut named = kubeconfig
+        .contexts
+        .iter()
+        .find(|named| named.name == cluster.context)
+        .unwrap()
+        .clone();
+    named.name = context.clone();
+    if let Some(entry) = named.context.as_mut() {
+        entry.user = Some(name.to_owned());
+    }
+    kubeconfig.contexts = vec![named];
+    kubeconfig.auth_infos = vec![NamedAuthInfo {
+        name: name.to_owned(),
+        auth_info: Some(AuthInfo {
+            token: Some(token.into()),
+            ..AuthInfo::default()
+        }),
+        ..NamedAuthInfo::default()
+    }];
+    kubeconfig.current_context = Some(context.clone());
+    let config = Config::from_custom_kubeconfig(kubeconfig.clone(), &KubeConfigOptions::default())
+        .await
+        .unwrap();
+    bound(
+        cluster,
+        Some(namespace),
+        &role_ref,
+        kube::Client::try_from(config).unwrap(),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(&path, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
+    let (core, windows) = core_over(dir.path(), &path, &context).await;
+    (dir, core, windows, context)
 }

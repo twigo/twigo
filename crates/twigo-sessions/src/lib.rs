@@ -8,6 +8,7 @@ mod flow;
 pub mod forward;
 pub mod logs;
 mod pods;
+mod refused;
 pub mod shell;
 #[cfg(unix)]
 pub mod terminal;

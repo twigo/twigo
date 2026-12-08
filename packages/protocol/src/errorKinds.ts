@@ -146,6 +146,8 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "session.busy": "timeout",
   "shell.no-container": "notFound",
   "shell.pod-not-running": "conflict",
+  "stream.get-refused": "forbidden",
+  "stream.create-refused": "forbidden",
   "terminal.start-failed": "unavailable",
   "terminal.wait-failed": "internal",
   "terminal.kubeconfig-path": "invalidInput",
