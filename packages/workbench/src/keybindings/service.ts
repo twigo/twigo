@@ -87,6 +87,13 @@ export class Keybindings {
     this.#changed();
   }
 
+  /** The rules and removals of the sources of a weight, as they parsed. */
+  rules(weight: Weight): readonly (Rule | Removal)[] {
+    return [...this.#sources]
+      .filter(([source]) => source.weight === weight)
+      .flatMap(([, { rules, removals }]) => [...rules, ...removals]);
+  }
+
   /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a user rule, a command that does not exist or a context key nobody registered. */
   problems(source: KeybindingSource): readonly KeybindingProblem[] {
     const read = this.#sources.get(source);

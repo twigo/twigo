@@ -172,6 +172,10 @@ export class Editors {
     };
   }
 
+  providers(): readonly EditorProvider[] {
+    return [...this.#providers];
+  }
+
   resolve(uri: string): EditorProvider | undefined {
     const address = parseAddress(uri);
     if (!address || address.shared) return undefined;

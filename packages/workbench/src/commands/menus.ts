@@ -93,6 +93,11 @@ export class Menus {
     };
   }
 
+  /** The menus that have items. */
+  ids(): MenuId[] {
+    return [...this.#menus.keys()];
+  }
+
   /**
    * The items whose `when` holds, in groups, each group sorted by order.
    * Without a lookup every item counts, for the native menu, which cannot

@@ -12,6 +12,7 @@ export type {
   ContextKeyType,
 } from "./contextkey/registry";
 export type { Scope } from "./contextkey/service";
+export { keysOf, parseWhen } from "./contextkey/when";
 export type { ContextValue, Lookup } from "./contextkey/when";
 export {
   formatAddress,

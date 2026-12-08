@@ -144,6 +144,15 @@ export class Views {
     return [...this.#views.values()].map(({ item }) => item);
   }
 
+  /** Every `when` of a view, a status-bar item or a watermark. */
+  whens(): string[] {
+    return [
+      ...this.#views.values(),
+      ...this.#items.values(),
+      ...this.#watermarks.values(),
+    ].flatMap(({ item }) => (item.when === undefined ? [] : [item.when]));
+  }
+
   /**
    * The views shown in a container: those placed there by the user, else by
    * their descriptor, whose `when` holds.

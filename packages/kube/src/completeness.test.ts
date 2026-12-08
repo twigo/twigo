@@ -1,0 +1,106 @@
+import { expect, test } from "vitest";
+import { createFake } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { markKeys } from "./rollout/keys";
+import { parseWhen, keysOf, type Workbench } from "@twigo/workbench";
+import { forward } from "../test/forward";
+import { createEdits, editKeys } from "./edit/services";
+import { forwardKeys } from "./forward/keys";
+import { registerKube } from "./register";
+import { rolloutKeys } from "./rollout/keys";
+import { ROW_STATE_KEYS } from "./rowState";
+
+const COMMAND = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
+const PROVIDER = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+async function app(): Promise<Workbench> {
+  const workbench = await testWorkbench(createFake());
+  registerKube(workbench);
+  return workbench;
+}
+
+function readBy(workbench: Workbench): string[] {
+  const { commands, menus, views, keybindings } = workbench;
+  const whens = [
+    ...commands
+      .all()
+      .flatMap(({ enablement, requires }) => [
+        ...(enablement === undefined ? [] : [enablement]),
+        ...(requires ?? []).map(({ when }) => when),
+      ]),
+    ...menus
+      .ids()
+      .flatMap((menu) => menus.groups(menu).flat())
+      .flatMap(({ when, pin }) => [
+        ...(when === undefined ? [] : [when]),
+        ...(pin === undefined ? [] : [pin]),
+      ]),
+    ...views.whens(),
+  ];
+  return [
+    ...whens.flatMap((when) => keysOf(parseWhen(when))),
+    ...(["core", "builtin", "extension"] as const).flatMap((weight) =>
+      keybindings
+        .rules(weight)
+        .flatMap(({ when }) => (when === undefined ? [] : keysOf(when))),
+    ),
+  ];
+}
+
+test("every context key a built-in when reads is registered", async () => {
+  const workbench = await app();
+  const read = [...new Set(readBy(workbench))];
+  expect(read.length).toBeGreaterThan(60);
+  expect(read.filter((key) => !workbench.keys.registry.get(key))).toEqual([]);
+});
+
+test("every context key that a family answers is registered", async () => {
+  const workbench = await app();
+  const edits = createEdits(workbench);
+  const uri = "twigo://dev/object//v1/configmaps/default/settings";
+  const answered = [
+    ...Object.keys(editKeys(edits, uri)),
+    ...Object.keys(rolloutKeys(edits, uri)),
+    ...Object.keys(markKeys("page", 1)),
+    ...Object.keys(forwardKeys(forward())),
+    ...ROW_STATE_KEYS,
+  ];
+  expect(answered.length).toBeGreaterThan(25);
+  expect(answered.filter((key) => !workbench.keys.registry.get(key))).toEqual(
+    [],
+  );
+});
+
+test("every built-in binding and menu item names a registered command", async () => {
+  const workbench = await app();
+  const { commands, menus, keybindings } = workbench;
+  const named = [
+    ...(["core", "builtin", "extension"] as const).flatMap((weight) =>
+      keybindings.rules(weight).map(({ command }) => command),
+    ),
+    ...menus
+      .ids()
+      .flatMap((menu) => menus.groups(menu).flat())
+      .map(({ command }) => command),
+  ];
+  expect(named.length).toBeGreaterThan(150);
+  expect(named.filter((id) => !commands.get(id))).toEqual([]);
+});
+
+test("every command id has the shape of a dotted camelCase name", async () => {
+  const { commands } = await app();
+  expect(
+    commands
+      .all()
+      .map(({ id }) => id)
+      .filter((id) => !COMMAND.test(id)),
+  ).toEqual([]);
+});
+
+test("every editor provider takes its address kind for its id, and it is lower case with hyphens", async () => {
+  const { editors } = await app();
+  const providers = editors.providers();
+  expect(providers.length).toBeGreaterThan(8);
+  expect(providers.filter(({ id }) => !PROVIDER.test(id))).toEqual([]);
+  expect(providers.filter(({ id, kind }) => id !== kind)).toEqual([]);
+});
