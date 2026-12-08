@@ -2433,7 +2433,8 @@ interface Command extends CommandDescriptor {
 
 - **Context keys** are typed values scoped to the focused element.
   A `when` expression evaluates them, with the subset of VS Code's grammar and its precedence and coercions ([`contextkey.ts` at 1.144.0](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/contextkey/common/contextkey.ts)): `==`, `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>` and `>=`.
-  A regex keeps its flags but `g` and `y`, which would make one test depend on the one before it, and one that does not compile, like any other mistake in an expression, is a `WhenSyntaxError` that names its offset.
+  A regex ends at the first `/` that no backslash escapes and no character class holds, as `/a[/]b/` has it, and its flags are the letters `i`, `g`, `s`, `m`, `y` and `u` that follow it, any other letter being a token of its own; it keeps its flags but `g` and `y`, which would make one test depend on the one before it, and one that does not compile, like any other mistake in an expression, is a `WhenSyntaxError` that names its offset.
+  A comparison reads its number as `parseFloat` does, so `1px` is 1 and `0x10` is 0, and a value with no number in it is a `WhenSyntaxError`, where VS Code keeps the text and compares by JavaScript's coercion.
   The parse also gives the keys an expression reads.
   **Every key is registered**, in `ContextKeyRegistry` (`packages/workbench/src/contextkey/registry.ts`), with its type (`boolean`, `string`, `number` or `string[]`), a line of description and whether it is internal.
   A family is one entry ending in `.*`: `capability.*` and `resource.capability.*`.

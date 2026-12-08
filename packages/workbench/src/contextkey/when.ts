@@ -3,8 +3,8 @@
  * `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>`, `>=` of VS
  * Code's grammar, with its precedence and coercions
  * (src/vs/platform/contextkey/common/contextkey.ts at 1.144.0): `==` is
- * JavaScript's, the comparisons parseFloat the key's value, and `=~` tests
- * it as a string.
+ * JavaScript's, the comparisons parseFloat the key's value and the number it
+ * is compared with, and `=~` tests it as a string.
  */
 
 export type ContextValue = string | number | boolean | readonly string[];
@@ -94,7 +94,12 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
-/** A regex literal `/…/`, with flags or without, follows `=~`; `\/` escapes a slash. */
+/**
+ * A regex literal `/…/` follows `=~`, scanned as VS Code's scanner does: a `/`
+ * ends it unless a backslash escapes it or it stands in a character class
+ * `[…]`, and the flags are the run of `i`, `g`, `s`, `m`, `y` and `u` that
+ * follows, so any other letter after it is a token of its own.
+ */
 function regexAfter(source: string, from: number, tokens: Token[]): number {
   let at = from;
   while (/\s/.test(source.charAt(at))) at++;
@@ -102,13 +107,20 @@ function regexAfter(source: string, from: number, tokens: Token[]): number {
     throw new WhenSyntaxError(source, at, "expected a regex after =~");
   }
   let end = at + 1;
-  while (end < source.length && source.charAt(end) !== "/") {
-    end += source.charAt(end) === "\\" ? 2 : 1;
+  let escaped = false;
+  let inClass = false;
+  for (; ; end++) {
+    if (end >= source.length) {
+      throw new WhenSyntaxError(source, at, "unclosed regex");
+    }
+    const char = source.charAt(end);
+    if (escaped) escaped = false;
+    else if (char === "/" && !inClass) break;
+    else if (char === "[") inClass = true;
+    else if (char === "\\") escaped = true;
+    else if (char === "]") inClass = false;
   }
-  if (end >= source.length) {
-    throw new WhenSyntaxError(source, at, "unclosed regex");
-  }
-  const flags = /^[a-z]*/.exec(source.slice(end + 1))?.[0] ?? "";
+  const flags = /^[igsmyu]*/.exec(source.slice(end + 1))?.[0] ?? "";
   tokens.push({
     kind: "regex",
     text: source.slice(at, end + 1 + flags.length),
@@ -221,7 +233,10 @@ export function parseWhen(source: string): When {
       case ">=": {
         take();
         const value = take();
-        const number = value?.kind === "word" ? Number(value.text) : NaN;
+        const number =
+          value?.kind === "word" || value?.kind === "quoted"
+            ? Number.parseFloat(value.text)
+            : NaN;
         if (Number.isNaN(number)) {
           return fail(`expected a number after ${token.text}`, value?.at);
         }

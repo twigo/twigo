@@ -1,5 +1,5 @@
 {
-  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. `included` holds two sources, either null for no `when`, and whether the first provably implies the second as VS Code's `whenIsEntirelyIncluded` has it, which a removal of a default binding goes by. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
+  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. `included` holds two sources, either null for no `when`, and whether the first provably implies the second as VS Code's `whenIsEntirelyIncluded` has it, which a removal of a default binding goes by. A comparison reads its number as `parseFloat` does, so `1px` is 1 and `0x10` is 0, and a regex's character class may hold a `/`. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
   "context": {
     "listFocus": true,
     "inputFocus": false,
@@ -9,7 +9,8 @@
     "zoom": "1.5",
     "context.name": "prod-eu",
     "space.contexts": ["prod-eu", "staging"],
-    "empty": ""
+    "empty": "",
+    "path": "a/b"
   },
   "parse": [
     { "source": "true", "tree": { "op": "true" } },
@@ -131,6 +132,72 @@
         "key": "a",
         "regex": { "source": "(a|b)&&c", "flags": "" }
       }
+    },
+    {
+      "source": "a =~ /[/]/",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "[/]", "flags": "" }
+      }
+    },
+    {
+      "source": "a =~ /^a[^/]b$/i && c",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          {
+            "op": "=~",
+            "key": "a",
+            "regex": { "source": "^a[^/]b$", "flags": "i" }
+          },
+          { "op": "has", "key": "c" }
+        ]
+      }
+    },
+    {
+      "source": "a =~ /[\\]/]/",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "[\\]/]", "flags": "" }
+      }
+    },
+    {
+      "source": "a =~ /x/mu",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "x", "flags": "mu" }
+      }
+    },
+    {
+      "source": "a =~ /x/sgy",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "x", "flags": "s" }
+      }
+    },
+    {
+      "source": "selection.count < 1px",
+      "tree": { "op": "<", "key": "selection.count", "value": 1 }
+    },
+    {
+      "source": "selection.count >= 0x10",
+      "tree": { "op": ">=", "key": "selection.count", "value": 0 }
+    },
+    {
+      "source": "selection.count > '2.5em'",
+      "tree": { "op": ">", "key": "selection.count", "value": 2.5 }
+    },
+    {
+      "source": "selection.count <= 1e2",
+      "tree": { "op": "<=", "key": "selection.count", "value": 100 }
+    },
+    {
+      "source": "selection.count > -.5",
+      "tree": { "op": ">", "key": "selection.count", "value": -0.5 }
     },
     {
       "source": "context.name in space.contexts",
@@ -279,7 +346,15 @@
     { "source": "a =~ kube", "offset": 5 },
     { "source": "a =~ /kube", "offset": 5 },
     { "source": "a =~ /(/", "offset": 5 },
-    { "source": "a =~ /x/q", "offset": 5 },
+    { "source": "a =~ /x/q", "offset": 8 },
+    { "source": "a =~ /x/d", "offset": 8 },
+    { "source": "a =~ /x/v", "offset": 8 },
+    { "source": "a =~ /x/gd", "offset": 9 },
+    { "source": "a =~ /[/]", "offset": 5 },
+    { "source": "a =~ /[\\]/", "offset": 5 },
+    { "source": "a < px", "offset": 4 },
+    { "source": "a < ''", "offset": 4 },
+    { "source": "a >= .", "offset": 5 },
     { "source": "a =~ /x/ii", "offset": 5 },
     { "source": "a =~ /[/g", "offset": 5 },
     { "source": "a == 'Pod", "offset": 5 },
@@ -324,6 +399,11 @@
     { "source": "missing < 0", "holds": false },
     { "source": "missing <= 0", "holds": false },
     { "source": "zoom > 1", "holds": true },
+    { "source": "zoom > 1px", "holds": true },
+    { "source": "zoom < 1.5px", "holds": false },
+    { "source": "zoom <= '1.5em'", "holds": true },
+    { "source": "selection.count >= 0x10", "holds": true },
+    { "source": "selection.count < 1e1", "holds": true },
     { "source": "zoom < 1", "holds": false },
     { "source": "zoom >= 1.5", "holds": true },
     { "source": "zoom <= 1.4", "holds": false },
@@ -342,6 +422,9 @@
     { "source": "resource.namespace =~ /^KUBE-/gi", "holds": true },
     { "source": "resource.namespace =~ /^kube-/g", "holds": true },
     { "source": "resource.namespace =~ /^kube-/y", "holds": true },
+    { "source": "path =~ /^a[/]b$/", "holds": true },
+    { "source": "path =~ /^a[^/]b$/", "holds": false },
+    { "source": "path =~ /^a\\/b$/", "holds": true },
     { "source": "missing =~ /^undefined$/", "holds": true },
     { "source": "context.name =~ /^prod\\/eu$/", "holds": false },
     { "source": "context.name in space.contexts", "holds": true },
