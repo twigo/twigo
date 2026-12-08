@@ -175,6 +175,9 @@ struct Watched<W: Watcher = RecommendedWatcher> {
     /// No file id cache: renames need no tracking, as every change rereads
     /// the files, and the cache would walk the watched directories.
     debouncer: Debouncer<W, NoCache>,
+    /// The directories notify may hold a watch for: those it watches, and
+    /// those whose watch it refused again or would not stop, which it may
+    /// still hold, so that a later follow stops them once they leave the ways.
     dirs: HashSet<PathBuf>,
     /// The entries that lead to a file: where each way ends, and the links
     /// on it, so a link in a directory watched for an end is followed at
@@ -340,6 +343,7 @@ impl<W: Watcher> Watched<W> {
     /// name its paths.
     fn follow(&mut self, files: &[PathBuf], ways: Vec<Way>) -> Vec<(PathBuf, String)> {
         let mut failed = HashMap::new();
+        let mut held = HashSet::new();
         let mut dirs = HashSet::new();
         for (dir, _) in ways.iter().filter_map(|way| way.end.as_ref()) {
             if dir.parent().is_none() {
@@ -359,10 +363,14 @@ impl<W: Watcher> Watched<W> {
             match failure.origin {
                 Some(PathOp::Watch(dir, _)) => {
                     tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
+                    if self.dirs.contains(&dir) {
+                        held.insert(dir.clone());
+                    }
                     failed.insert(dir, error.set_paths(Vec::new()).to_string());
                 }
                 Some(PathOp::Unwatch(dir)) if !matches!(error.kind, ErrorKind::WatchNotFound) => {
                     tracing::warn!(path = %dir.display(), %error, "could not stop watching a directory");
+                    held.insert(dir);
                 }
                 Some(_) => {}
                 None => {
@@ -371,12 +379,14 @@ impl<W: Watcher> Watched<W> {
                     for dir in &dirs {
                         failed.entry(dir.clone()).or_insert_with(|| why.clone());
                     }
+                    held.extend(self.dirs.iter().chain(&dirs).cloned());
                     break;
                 }
             }
             ops = failure.remaining;
         }
         dirs.retain(|dir| !failed.contains_key(dir));
+        dirs.extend(held);
         self.dirs = dirs;
         self.targets = ways
             .iter()

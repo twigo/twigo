@@ -475,6 +475,7 @@ fn the_root_directory_is_never_watched() {
 
 thread_local! {
     static ASKED: RefCell<Vec<Asked>> = const { RefCell::new(Vec::new()) };
+    static REFUSED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -491,7 +492,9 @@ impl Watcher for Asking {
     }
 
     fn watch(&mut self, path: &Path, _: RecursiveMode) -> Result<(), Error> {
-        if path.ends_with("refused") {
+        if path.ends_with("refused")
+            || REFUSED.with_borrow(|refused| refused.contains(&path.to_owned()))
+        {
             return Err(Error::new(ErrorKind::MaxFilesWatch).add_path(path.to_owned()));
         }
         ASKED.with_borrow_mut(|asked| asked.push(Asked::Watch(path.to_owned())));
@@ -585,6 +588,33 @@ fn a_directory_the_os_will_not_watch_leaves_its_files_unseen_and_the_others_watc
         watched.dirs,
         HashSet::from([root.join("a"), root.join("b")])
     );
+}
+
+#[test]
+fn a_directory_whose_watch_the_os_refuses_again_is_stopped_once_it_leaves_the_ways() {
+    let (_tempdir, root) = canonical_tempdir();
+    for dir in ["a", "b"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let files = [root.join("a/settings.json"), root.join("b/settings.json")];
+    let mut watched = asking();
+    watched.follow(&files, walk(&files));
+    asked();
+
+    REFUSED.set(vec![root.join("b")]);
+    let unseen = watched.follow(&files, walk(&files));
+    assert_eq!(
+        unseen,
+        [(files[1].clone(), "OS file watch limit reached.".to_owned())]
+    );
+    asked();
+
+    watched.follow(&files[..1], walk(&files[..1]));
+    assert_eq!(
+        asked(),
+        [Asked::Watch(root.join("a")), Asked::Unwatch(root.join("b"))]
+    );
+    assert_eq!(watched.dirs, HashSet::from([root.join("a")]));
 }
 
 #[cfg(unix)]
