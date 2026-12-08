@@ -5993,6 +5993,7 @@ dependencies = [
  "twigo-netmon",
  "twigo-panic",
  "twigo-policy",
+ "webkit2gtk-nvidia-quirk",
 ]
 
 [[package]]
@@ -6893,6 +6894,12 @@ dependencies = [
  "soup3",
  "webkit2gtk-sys",
 ]
+
+[[package]]
+name = "webkit2gtk-nvidia-quirk"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f825e744183ae3171ad2f02f3148398cf2ca02ea6bbb25b51bd5fa2fabdc1e5"
 
 [[package]]
 name = "webkit2gtk-sys"

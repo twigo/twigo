@@ -21,7 +21,8 @@ Working on them does too: edits applied through a dry-run diff; delete, scale, r
 AI agents such as Claude Code, Codex and Cursor read through Twigo's MCP server only the contexts and namespaces you grant them, never a Secret's values, and change nothing.
 Next come drafts of a change that an agent proposes and you apply, a settings UI, a keybindings editor, and signed releases that update themselves.
 The first beta ships for macOS and Linux, and Windows follows right after.
-It supports Kubernetes 1.33 and later.
+It supports Kubernetes 1.33 and later, and on Linux WebKitGTK 2.50 and later.
+If its window stays blank on Linux, quit it and run `twigo --safe-rendering`, which renders without the GPU.
 
 ## Build from source
 

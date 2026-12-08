@@ -136,6 +136,7 @@ walkdir = "2.5.0"
 wayland-client = "0.31.15"
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-sys = { version = "0.31.11", features = ["client"] }
+webkit2gtk-nvidia-quirk = "2.3.0"
 # The major Tauri's plugins require, so the tree carries one D-Bus stack.
 zbus = "5.19.0"
 windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_TextServices", "Win32_UI_WindowsAndMessaging"] }

@@ -48,5 +48,8 @@ twigo-core = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk-nvidia-quirk.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }

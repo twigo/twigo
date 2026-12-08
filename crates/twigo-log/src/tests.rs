@@ -99,7 +99,13 @@ fn rmcp_logs_from_info_up_whatever_the_filter_says() {
 fn the_first_line_of_a_run_holds_its_facts() {
     let directory = tempfile::tempdir().unwrap();
     let (dispatch, log) = open(directory.path(), DEFAULT_FILTER);
-    let facts = Facts::detect("0.1.0", Some("caa6c91c"), Some("22625.2.8".to_owned()));
+    let facts = Facts {
+        rendering: vec![
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "__NV_DISABLE_EXPLICIT_SYNC",
+        ],
+        ..Facts::detect("0.1.0", Some("caa6c91c"), Some("22625.2.8".to_owned()))
+    };
     with_default(&dispatch, || facts.log(DEFAULT_FILTER));
     let [line] = &lines(&log)[..] else {
         panic!("one line");
@@ -112,6 +118,10 @@ fn the_first_line_of_a_run_holds_its_facts() {
     assert_eq!(fields["arch"], std::env::consts::ARCH);
     assert_eq!(fields["engine"], facts.engine);
     assert_eq!(fields["engine_version"], "22625.2.8");
+    assert_eq!(
+        fields["rendering"],
+        "WEBKIT_DISABLE_DMABUF_RENDERER __NV_DISABLE_EXPLICIT_SYNC"
+    );
     assert_eq!(fields["filter"], DEFAULT_FILTER);
 }
 

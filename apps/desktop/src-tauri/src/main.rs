@@ -7,6 +7,8 @@ mod fatal;
 mod host;
 mod ipc;
 mod main_window;
+#[cfg(target_os = "linux")]
+mod rendering;
 
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -143,6 +145,12 @@ fn main() {
         )));
     }
 
+    // SAFETY: no other thread runs: the one that made the context is joined.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        rendering::apply(&args);
+    }
+
     // After the `--dump-env` copy has returned, which never opens the log.
     twigo_log::install_hook(env!("CARGO_PKG_VERSION"));
     #[cfg(feature = "inject")]
@@ -182,7 +190,14 @@ fn main() {
                     option_env!("TWIGO_COMMIT"),
                     tauri::webview_version().ok(),
                 );
+                #[cfg(target_os = "linux")]
+                let facts = Facts {
+                    rendering: rendering::in_force(),
+                    ..facts
+                };
                 let log = Arc::new(Log::start(&app.path().app_log_dir()?, &facts));
+                #[cfg(target_os = "linux")]
+                rendering::check(facts.engine_version.as_deref());
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
                 let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
