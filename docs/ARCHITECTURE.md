@@ -2865,6 +2865,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A `PATH` the entry's `env` sets is never searched.
     The program runs with the command, cleaned as Go cleans a path, as its `argv[0]`, which is client-go's argv.
     A bare command that does not resolve is `credentials.plugin-missing`, with the kubeconfig's install hint, before trust is asked, and its context looks again every 2 s, since nothing tells Twigo when a program is installed.
+    kuberc's policy comes first: under an `Allowlist` that does not list the command as written, client-go's check cannot resolve it either, so it is `credentials.plugin-denied`, in client-go's words (`plugin path "aws" cannot be resolved for credential plugin allowlist check`), with no install hint.
   - Uses `tokio::process` with the shell environment, then the entry's `env`, then `KUBERNETES_EXEC_INFO`; null stdin, its own process group, killed whole on a timeout, a cancel or the app's quit, and stdout capped at 1 MiB.
     It waits for stdout to close but not stderr, which a helper the plugin left running may hold, and reads stderr to its end in the background so that helper never meets a broken pipe; client-go hands stderr to the terminal.
     The panel gets the first and the last 8 KiB of stderr: device codes and URLs come first, errors last.

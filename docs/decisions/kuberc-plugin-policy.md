@@ -31,6 +31,7 @@ A Preference it reads is validated whichever file it came from, and an invalid p
 - **A bare command resolves on the login shell's `PATH` by Go's `LookPath` rules**, ignoring a `PATH` in the entry's `env`, as client-go resolves it on kubectl's: an empty element is the current directory, a program found through a relative one is refused, and the file must be executable.
   The runner spawns the resolved program with the command as its `argv[0]`, which is client-go's argv, so the program the allowlist checked is the one that runs.
   A bare command that does not resolve says `credentials.plugin-missing`, with the kubeconfig's install hint, before trust is asked.
+  kuberc's policy comes first: under an `Allowlist` that does not list the command as written, client-go's check cannot resolve it either, so it says `credentials.plugin-denied`, in client-go's words (`plugin path "aws" cannot be resolved for credential plugin allowlist check`), with no install hint.
 - **Trust covers the command as written and the program it resolves to**, with its arguments and environment.
   A change of the login shell's `PATH` that resolves the command elsewhere asks again.
   `trust.json`'s format stays, and the digests of the trust it held before stop matching once, which no release has shipped.
