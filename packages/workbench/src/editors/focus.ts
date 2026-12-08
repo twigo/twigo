@@ -1,6 +1,8 @@
 /** What takes an editor's keyboard focus: an element, or the view of a text editor or a terminal. */
 export interface FocusTarget {
   focus(): void;
+  /** False while the target cannot take the focus yet, as a terminal that is not on the page: a request then waits for the next registration that can. */
+  readonly ready?: boolean;
 }
 
 /**
@@ -12,7 +14,7 @@ export interface FocusTarget {
  */
 export class EditorFocus {
   readonly #targets = new Map<string, FocusTarget>();
-  /** The editors asked for the focus before they had a target, with what held it then. */
+  /** The editors asked for the focus before they had a target that could take it, with what held it then. */
   readonly #waiting = new Map<string, Element | null>();
 
   /**
@@ -23,21 +25,24 @@ export class EditorFocus {
    */
   register(uri: string, target: FocusTarget): () => void {
     this.#targets.set(uri, target);
-    if (this.#waiting.has(uri)) {
-      const held = this.#waiting.get(uri);
-      this.#waiting.delete(uri);
-      if (document.activeElement === held) target.focus();
-    }
+    this.#serve(uri);
     return () => {
       if (this.#targets.get(uri) === target) this.#targets.delete(uri);
     };
   }
 
-  /** Gives the editor the focus, or does when it has a target. */
+  /** Gives the editor the focus, or does when it has a target that can take it. */
   request(uri: string): void {
+    this.#waiting.set(uri, document.activeElement);
+    this.#serve(uri);
+  }
+
+  #serve(uri: string): void {
     const target = this.#targets.get(uri);
-    if (target) target.focus();
-    else this.#waiting.set(uri, document.activeElement);
+    if (!this.#waiting.has(uri) || !target || target.ready === false) return;
+    const held = this.#waiting.get(uri);
+    this.#waiting.delete(uri);
+    if (document.activeElement === held) target.focus();
   }
 
   /** The editor closed: its target and a request for it go, so the next editor at its URI starts clean. */

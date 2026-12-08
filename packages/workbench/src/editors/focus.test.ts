@@ -87,3 +87,22 @@ test("a closed editor's target is not asked for the focus, and the editor that t
   focus.register(URI, target);
   expect(document.activeElement).toBe(target);
 });
+
+test("a request that finds a target unable to take the focus waits for the next registration that can", () => {
+  const focus = new EditorFocus();
+  element().focus();
+  let ready = true;
+  const stale = {
+    focus: vi.fn(),
+    get ready() {
+      return ready;
+    },
+  };
+  focus.register(URI, stale);
+  ready = false;
+  focus.request(URI);
+  expect(stale.focus).not.toHaveBeenCalled();
+  const target = element();
+  focus.register(URI, target);
+  expect(document.activeElement).toBe(target);
+});

@@ -591,3 +591,70 @@ test.each([
     );
   },
 );
+
+test.each([
+  [
+    "exec",
+    "Start",
+    false,
+    (fake: FakeBackend) => {
+      shelling(fake, { containers: ["api"] });
+    },
+    () =>
+      execUri({
+        space: "prod-eu",
+        namespace: "payments",
+        pod: POD,
+        container: "api",
+      }),
+  ],
+  [
+    "terminal",
+    "Restart",
+    false,
+    (fake: FakeBackend) => {
+      terminals(fake);
+    },
+    () => terminalUri({ space: "prod-eu", n: 1 }),
+  ],
+  [
+    "terminal whose fonts load late",
+    "Restart",
+    true,
+    (fake: FakeBackend) => {
+      terminals(fake);
+    },
+    () => terminalUri({ space: "prod-eu", n: 1 }),
+  ],
+])(
+  "a restored %s that its button starts takes the focus in the terminal once it is on the page",
+  async (_kind, button, late, script, address) => {
+    const check = vi.spyOn(document.fonts, "check");
+    let arrive = () => undefined;
+    if (late) {
+      check.mockReturnValue(false);
+      vi.spyOn(document.fonts, "load").mockReturnValue(
+        new Promise((resolve) => {
+          arrive = () => {
+            check.mockReturnValue(true);
+            resolve([]);
+          };
+        }),
+      );
+    }
+    const fake = createFake();
+    script(fake);
+    const { workbench } = await mounted(fake);
+    const uri = address();
+    await opening(workbench, uri);
+    expect(inRoot(uri), focusedNow()).toBe(true);
+
+    click(within(contentOf(uri)).getByRole("button", { name: button }));
+    await settle(20);
+    arrive();
+    await settle(20);
+    const focused = document.activeElement;
+    expect(focused?.className, focusedNow()).toBe("xterm-helper-textarea");
+    expect(contentOf(uri).contains(focused)).toBe(true);
+  },
+);

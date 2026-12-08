@@ -42,12 +42,21 @@ export function useTerminalHost(
     };
   }, [tab, container, shown]);
 
-  const restored = tab?.getStatus().state === "restored";
   const opened = tab?.opened === true;
+  // Registered again as the terminal opens, which serves a request that waited for it.
   useEffect(() => {
-    const target = restored ? root : opened && container ? tab : undefined;
-    return target ? editors.focus.register(uri, target) : undefined;
-  }, [editors, uri, tab, root, container, restored, opened]);
+    if (!tab || !root) return;
+    const restored = () => tab.getStatus().state === "restored";
+    return editors.focus.register(uri, {
+      get ready() {
+        return restored() || (tab.opened && container !== null);
+      },
+      focus: () => {
+        if (restored()) root.focus();
+        else tab.focus();
+      },
+    });
+  }, [editors, uri, tab, root, container, opened]);
 
   const wasVisible = useRef(panelVisible);
   useEffect(() => {
