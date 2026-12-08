@@ -509,7 +509,7 @@ describe("shadowing", () => {
     expect(target.bindingsOf("open")).toEqual([]);
   });
 
-  test("a later rule of more than twelve different comparisons is not weighed, and the command keeps its key", () => {
+  test("a later rule of more than twelve different comparisons takes the key alone where its when includes the binding's", () => {
     const many = Array.from({ length: 13 }, (_, at) => `k${String(at)}`);
     const target = resolver(
       core(
@@ -518,6 +518,22 @@ describe("shadowing", () => {
           key: "mod+o",
           command: "second",
           when: `listFocus || ${many.join(" && ")}`,
+        },
+      ),
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test("later rules that take the key only together, with more than twelve different comparisons between them, are not weighed, and the command keeps its key", () => {
+    const many = Array.from({ length: 13 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        { key: "mod+o", command: "second", when: "listFocus && inputFocus" },
+        {
+          key: "mod+o",
+          command: "third",
+          when: `listFocus && !inputFocus || ${many.join(" && ")}`,
         },
       ),
     );

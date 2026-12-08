@@ -139,7 +139,15 @@ export class Resolver {
       .reverse();
   }
 
-  /** Whether later rules of other commands, on the same presses or on chords that start or continue the binding's, win wherever the binding's `when` holds, one of them alone or all between them; whether those commands are enabled is not weighed. */
+  /**
+   * Whether later rules of other commands, on the same presses or on chords
+   * that start or continue the binding's, win wherever the binding's `when`
+   * holds. A rule alone takes the key where the binding's `when` implies its
+   * own, as VS Code's `_addKeyPress` weighs each, structural and of any size;
+   * rules take it together where their `when`s cover the binding's, which the
+   * truth table shows only up to its limit, and past it the binding stays.
+   * Whether those commands are enabled is not weighed.
+   */
   #shadowed(binding: Binding): boolean {
     const sharing = this.#byFirst.get(pressId(binding.presses[0])) ?? [];
     const taking = sharing
@@ -151,7 +159,7 @@ export class Resolver {
     const whens = taking.map(({ when }) => when);
     return (
       whens.length > 0 &&
-      (whens.some((when) => covers(binding.when, [when])) ||
+      (whens.some((when) => whenIsEntirelyIncluded(binding.when, when)) ||
         covers(binding.when, whens))
     );
   }
