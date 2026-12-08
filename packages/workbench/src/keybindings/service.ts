@@ -26,6 +26,10 @@ export interface Keys {
   readonly shortcut: string | undefined;
 }
 
+/** Rules that someone other than Twigo wrote: a person's or an extension's. Where `strict`, one of ours that cannot be taken is a programming error, and theirs is left out and reported. */
+const foreign = (weight: Weight): boolean =>
+  weight === "user" || weight === "extension";
+
 /** A list of rules that came from one place, which replaces or withdraws them as a whole. */
 export interface KeybindingSource {
   readonly weight: Weight;
@@ -40,7 +44,7 @@ export interface KeybindingSource {
 export class Keybindings {
   readonly #sources = new Map<KeybindingSource, Read>();
   readonly changes = new Changes();
-  /** Moves when what `problems` answers may have: a source, the layout or, for a user rule, the commands changed. */
+  /** Moves when what `problems` answers may have: a source, the layout or, for a rule someone else wrote, the commands changed. */
   readonly problemsChanged = new Changes();
   #mapper: KeyboardMapper;
   #resolver: Resolver | undefined;
@@ -53,12 +57,11 @@ export class Keybindings {
     platform: Platform,
   ) {
     this.#mapper = new KeyboardMapper(layout, platform);
-    commands.changes.subscribe(() => {
-      if (this.#hasUserRules()) this.#changed();
-    });
-    keys.registry.changes.subscribe(() => {
-      if (this.#hasUserRules()) this.#changed();
-    });
+    const recheck = () => {
+      if (this.#hasForeignRules()) this.#changed();
+    };
+    commands.changes.subscribe(recheck);
+    keys.registry.changes.subscribe(recheck);
   }
 
   register(
@@ -93,11 +96,12 @@ export class Keybindings {
       .flatMap(([, { rules, removals }]) => [...rules, ...removals]);
   }
 
-  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a user rule, a command that does not exist or a context key nobody registered. */
+  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a rule someone else wrote, a command that does not exist or a context key nobody registered. */
   problems(source: KeybindingSource): readonly KeybindingProblem[] {
     const read = this.#sources.get(source);
     if (!read) return [];
     const taken = [...read.rules, ...read.removals];
+    const userTaken = foreign(source.weight) ? taken : [];
     const { unmapped } = this.#resolve();
     return [
       ...read.problems,
@@ -108,14 +112,14 @@ export class Keybindings {
           code: "keybindings.key-unmapped",
           message: "The keyboard layout has no key that types this key.",
         })),
-      ...(source.weight === "user" ? taken : [])
+      ...userTaken
         .filter(({ command }) => !this.commands.get(command))
         .map(({ place }): KeybindingProblem => ({
           place,
           code: "keybindings.unknown-command",
           message: "Twigo has no command by this name.",
         })),
-      ...(source.weight === "user" ? taken : [])
+      ...userTaken
         .filter((rule) => this.#readsUnknownKey(rule))
         .map(({ place }): KeybindingProblem => ({
           place,
@@ -221,15 +225,14 @@ export class Keybindings {
     this.#resolver ??= new Resolver(
       [...this.#sources].map(([{ weight }, { rules, removals }]) => ({
         weight,
-        rules: weight === "user" ? rules.filter(this.#isKnown) : rules,
-        removals: weight === "user" ? removals.filter(this.#isKnown) : removals,
+        rules: foreign(weight) ? rules.filter(this.#isKnown) : rules,
+        removals: foreign(weight) ? removals.filter(this.#isKnown) : removals,
       })),
       this.#mapper,
     );
     return this.#resolver;
   }
 
-  /** Only a person's or an extension's rules are written by someone else: where `strict`, one of ours that cannot be taken is a programming error. */
   #read(
     weight: Weight,
     rules: readonly (KeybindingRule | KeybindingRemoval)[],
@@ -237,7 +240,7 @@ export class Keybindings {
     const read = readRules(rules, this.#mapper.platform);
     if (
       this.keys.registry.strict &&
-      (weight === "core" || weight === "builtin") &&
+      !foreign(weight) &&
       read.problems.length > 0
     ) {
       throw new Error(
@@ -255,10 +258,10 @@ export class Keybindings {
     this.commands.get(rule.command) !== undefined &&
     !this.#readsUnknownKey(rule);
 
-  #hasUserRules(): boolean {
+  #hasForeignRules(): boolean {
     return [...this.#sources].some(
       ([{ weight }, { rules, removals }]) =>
-        weight === "user" && rules.length + removals.length > 0,
+        foreign(weight) && rules.length + removals.length > 0,
     );
   }
 

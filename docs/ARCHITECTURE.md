@@ -2581,8 +2581,8 @@ interface Command extends CommandDescriptor {
     - `keybindings.key-invalid`: the key does not parse;
     - `keybindings.key-unmapped`: the layout has no key that types it, so the rule holds again on a layout that has;
     - `keybindings.when-invalid`: the `when` does not parse, its words naming the offset, or is too large (5.1);
-    - `keybindings.unknown-command`: a user rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
-    - `keybindings.unknown-context-key`: a user rule's `when` reads a key nobody registered (5.1).
+    - `keybindings.unknown-command`: a person's or an extension's rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
+    - `keybindings.unknown-context-key`: the `when` of a person's or an extension's rule reads a key nobody registered (5.1).
 - **Dispatch** happens on `KeyboardEvent.code`, mapped through the active keyboard layout.
   - WebKit has no Keyboard Map API, so `twigo-keyboard` supplies what each writing-system key types, plain, with Shift, AltGr (Option on macOS) and both, and on macOS with ⌘ held, and `keyboard_layout_watch` sends every change.
     - macOS: TIS names the layout and `UCKeyTranslate` reads its keys; the distributed notification `kTISNotifySelectedKeyboardInputSourceChanged` reports a switch.

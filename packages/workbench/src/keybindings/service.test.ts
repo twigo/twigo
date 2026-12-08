@@ -373,6 +373,28 @@ test("a user rule that names no command is reported until the command exists, an
   expect(unknown()).toEqual([]);
 });
 
+test("an extension's rule that names no command is reported and takes nothing from the rules under it, until the command exists", () => {
+  const { keybindings, commands } = setup();
+  const extension = keybindings.register("extension", [
+    { key: "mod+shift+p", command: "later", place: "a" },
+  ]);
+  const unknown = () =>
+    keybindings.problems(extension).map(({ place, code }) => [place, code]);
+  expect(unknown()).toEqual([["a", "keybindings.unknown-command"]]);
+  expect(keybindings.keysOf("palette")?.label).toBe("⇧⌘P");
+  const changed = vi.fn();
+  keybindings.problemsChanged.subscribe(changed);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => undefined,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(unknown()).toEqual([]);
+  expect(keybindings.keysOf("palette")).toBeUndefined();
+});
+
 test("a user rule that names no command takes nothing from the rules under it, until the command exists", async () => {
   const { keybindings, commands, ran } = setup();
   const press = () =>
