@@ -16,7 +16,7 @@ use twigo_ipc::{
 };
 use twigo_kube::testing::unique;
 
-use super::{Cluster, core, core_over, eventually, kubectl, line, reference, run};
+use super::{Cluster, bound, core, core_over, eventually, kubectl, line, reference, run};
 
 const FLOW_SCHEMAS: &str = "/apis/flowcontrol.apiserver.k8s.io/v1/flowschemas";
 const STAGES: &str = "/apis/kwok.x-k8s.io/v1alpha1/stages";
@@ -1115,7 +1115,13 @@ async fn count_requests(cluster: &Cluster, user: &str, rule: Value) {
     .await;
 }
 
-async fn acting_as(cluster: &Cluster, dir: &Path, user: &str) -> (Started, Windows, kube::Client) {
+async fn acting_as(
+    cluster: &Cluster,
+    dir: &Path,
+    user: &str,
+    namespace: Option<&str>,
+    role: &Value,
+) -> (Started, Windows, kube::Client) {
     let mut kubeconfig = Kubeconfig::read_from(&cluster.path).unwrap();
     for named in &mut kubeconfig.auth_infos {
         if let Some(info) = &mut named.auth_info {
@@ -1124,11 +1130,13 @@ async fn acting_as(cluster: &Cluster, dir: &Path, user: &str) -> (Started, Windo
     }
     let config = dir.join("config");
     std::fs::write(&config, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
-    let (core, windows) = core_over(dir, &config, &cluster.context).await;
     let as_user = Config::from_custom_kubeconfig(kubeconfig, &Default::default())
         .await
         .unwrap();
-    (core, windows, kube::Client::try_from(as_user).unwrap())
+    let as_user = kube::Client::try_from(as_user).unwrap();
+    bound(cluster, namespace, role, as_user.clone()).await;
+    let (core, windows) = core_over(dir, &config, &cluster.context).await;
+    (core, windows, as_user)
 }
 
 #[tokio::test]
@@ -1155,7 +1163,14 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     });
     count_requests(&cluster, &user, rule).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, windows, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let (core, windows, as_user) = acting_as(
+        &cluster,
+        dir.path(),
+        &user,
+        Some(&namespace),
+        &json!({ "kind": "ClusterRole", "name": "edit" }),
+    )
+    .await;
     let window = windows.open("main");
     eventually("the API server takes up the FlowSchema", || {
         let (admin, as_user, user) = (cluster.admin.clone(), as_user.clone(), user.clone());
@@ -1319,7 +1334,14 @@ async fn read_only_previews_no_edit_of_a_group_whose_api_service_it_cannot_read(
     });
     count_requests(&cluster, &user, rule).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, windows, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let (core, windows, as_user) = acting_as(
+        &cluster,
+        dir.path(),
+        &user,
+        None,
+        &json!({ "kind": "ClusterRole", "name": user }),
+    )
+    .await;
     let window = windows.open("main");
     let path = format!("{STAGES}/pod-ready");
     eventually("the API server takes up the FlowSchema", || {

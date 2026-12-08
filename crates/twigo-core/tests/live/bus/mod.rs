@@ -294,15 +294,18 @@ where
 /// A review of the first resource `role` grants, and a panic where it grants
 /// none: the account answers as it does without the binding, so nothing tells
 /// that the binding is seen.
-async fn granted(cluster: &Cluster, namespace: &str, role: &Value) -> ResourceAttributes {
+async fn granted(cluster: &Cluster, namespace: Option<&str>, role: &Value) -> ResourceAttributes {
     let name = role["name"].as_str().expect("the role's name");
     let rules = match role["kind"].as_str() {
         Some("Role") => {
-            Api::<Role>::namespaced(cluster.admin.clone(), namespace)
-                .get(name)
-                .await
-                .unwrap()
-                .rules
+            Api::<Role>::namespaced(
+                cluster.admin.clone(),
+                namespace.expect("a Role's namespace"),
+            )
+            .get(name)
+            .await
+            .unwrap()
+            .rules
         }
         Some("ClusterRole") => {
             Api::<ClusterRole>::all(cluster.admin.clone())
@@ -329,7 +332,7 @@ async fn granted(cluster: &Cluster, namespace: &str, role: &Value) -> ResourceAt
                 None => (resource, None),
             };
             Some(ResourceAttributes {
-                namespace: Some(namespace.to_owned()),
+                namespace: namespace.map(str::to_owned),
                 verb: verbs.into_iter().next(),
                 group: api_groups?.into_iter().next(),
                 resource: Some(resource),
@@ -342,15 +345,41 @@ async fn granted(cluster: &Cluster, namespace: &str, role: &Value) -> ResourceAt
     rule.unwrap_or_else(|| panic!("the role {name} grants no resource a review can ask for"))
 }
 
-/// Returns once the API server allows the account what `role` grants: until
-/// its RBAC has seen the binding, the test's first request would be refused.
+/// Returns once the API server allows `account` what `role` grants: until its
+/// RBAC has seen the binding, the test's first request would be refused.
+pub async fn bound(
+    cluster: &Cluster,
+    namespace: Option<&str>,
+    role: &Value,
+    account: kube::Client,
+) {
+    let asked = granted(cluster, namespace, role).await;
+    let reviews = Api::<SelfSubjectAccessReview>::all(account);
+    eventually("the API server's RBAC has seen the binding", || async {
+        let review = SelfSubjectAccessReview {
+            spec: SelfSubjectAccessReviewSpec {
+                resource_attributes: Some(asked.clone()),
+                non_resource_attributes: None,
+            },
+            ..SelfSubjectAccessReview::default()
+        };
+        let answered = reviews
+            .create(&PostParams::default(), &review)
+            .await
+            .unwrap();
+        answered.status.is_some_and(|status| status.allowed)
+    })
+    .await;
+}
+
+/// A core signed in as a new ServiceAccount bound to `role`, started once
+/// `bound` says the binding is seen.
 pub async fn as_account(
     cluster: &Cluster,
     namespace: &str,
     name: &str,
     role: Value,
 ) -> (tempfile::TempDir, Started, Windows, String) {
-    let asked = granted(cluster, namespace, &role).await;
     let accounts = Api::<ServiceAccount>::namespaced(cluster.admin.clone(), namespace);
     create(&accounts, json!({ "metadata": { "name": name } })).await;
     let mut role_ref = role;
@@ -400,21 +429,12 @@ pub async fn as_account(
     let config = Config::from_custom_kubeconfig(kubeconfig.clone(), &KubeConfigOptions::default())
         .await
         .unwrap();
-    let reviews = Api::<SelfSubjectAccessReview>::all(kube::Client::try_from(config).unwrap());
-    eventually("the API server's RBAC has seen the binding", || async {
-        let review = SelfSubjectAccessReview {
-            spec: SelfSubjectAccessReviewSpec {
-                resource_attributes: Some(asked.clone()),
-                non_resource_attributes: None,
-            },
-            ..SelfSubjectAccessReview::default()
-        };
-        let answered = reviews
-            .create(&PostParams::default(), &review)
-            .await
-            .unwrap();
-        answered.status.is_some_and(|status| status.allowed)
-    })
+    bound(
+        cluster,
+        Some(namespace),
+        &role_ref,
+        kube::Client::try_from(config).unwrap(),
+    )
     .await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
