@@ -302,31 +302,159 @@ fn the_documents_are_split_as_kubectl_splits_them() {
     }
 }
 
-#[test]
-fn a_read_is_whole_only_where_it_holds_a_valid_preference() {
-    let file = Path::new("/home/me/.kube/kuberc");
-    let whole = |read: io::Result<Option<&str>>| {
-        Policy::of(
-            &Location::Default(file.to_owned()),
+const DENY_ALL: &str = "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\naliases:\n- name: getn\n  command: get\n  prependArgs: [node]\ncredentialPluginPolicy: DenyAll\n";
+const CUT: &str =
+    "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\naliases:\n- name: ge";
+
+fn allowlist(commands: &[&str]) -> String {
+    format!(
+        "{BETA}credentialPluginPolicy: Allowlist\ncredentialPluginAllowlist: [{}]\n",
+        commands
+            .iter()
+            .map(|command| format!("{{command: {command}}}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+struct Reads {
+    _dir: tempfile::TempDir,
+    file: PathBuf,
+    follower: Follower,
+    published: std::cell::RefCell<Vec<Policy>>,
+}
+
+impl Reads {
+    fn of(text: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("kuberc");
+        std::fs::write(&file, text).unwrap();
+        let follower = Follower::of(&Location::Default(file.clone())).unwrap();
+        Self {
+            _dir: dir,
             file,
-            read.map(|text| text.map(|text| text.as_bytes().to_vec())),
-        )
-        .1
-    };
-    assert!(whole(Ok(Some(BETA))));
-    assert!(whole(Ok(Some(&format!(
-        "{BETA}credentialPluginPolicy: DenyAll\n"
-    )))));
-    assert!(!whole(Ok(Some(""))));
-    assert!(!whole(Ok(Some("---\n"))));
-    assert!(!whole(Ok(Some(&format!(
-        "{BETA}credentialPluginPolicy: Allo"
-    )))));
-    assert!(!whole(Ok(Some(
-        "apiVersion: kubectl.config.k8s.io/v1beta1\nki"
-    ))));
-    assert!(!whole(Ok(None)));
-    assert!(!whole(Err(io::ErrorKind::PermissionDenied.into())));
+            follower,
+            published: Default::default(),
+        }
+    }
+
+    fn read(&mut self, text: &str) -> Option<Policy> {
+        std::fs::write(&self.file, text).unwrap();
+        let published = &self.published;
+        self.follower
+            .read(|policy| published.borrow_mut().push(policy));
+        self.published.borrow_mut().pop()
+    }
+}
+
+#[test]
+fn a_read_that_loosens_the_policy_is_taken_only_once_it_reads_the_same_again() {
+    assert!(matches!(
+        Policy::of(
+            &Location::Default(PathBuf::from("kuberc")),
+            Path::new("kuberc"),
+            Ok(Some(CUT.as_bytes().to_vec()))
+        ),
+        Policy::AllowAll
+    ));
+
+    let mut reads = Reads::of(DENY_ALL);
+    assert!(matches!(reads.read(DENY_ALL), Some(Policy::DenyAll { .. })));
+    assert_eq!(reads.read(CUT), None, "a write caught halfway");
+    assert!(
+        matches!(reads.read(DENY_ALL), Some(Policy::DenyAll { .. })),
+        "the write done"
+    );
+    assert_eq!(reads.read(CUT), None);
+    assert_eq!(reads.read(CUT), Some(Policy::AllowAll), "a file left so");
+
+    let mut reads = Reads::of("");
+    assert_eq!(reads.read(&allowlist(&["aws"])), None);
+    assert!(reads.read(&allowlist(&["aws"])).is_some());
+    assert_eq!(reads.read(&allowlist(&["aws", "tsh"])), None);
+    assert!(matches!(
+        reads.read(&allowlist(&["aws", "tsh"])),
+        Some(Policy::Allowlist { .. })
+    ));
+    assert!(
+        matches!(
+            reads.read(&allowlist(&["tsh"])),
+            Some(Policy::Allowlist { .. })
+        ),
+        "fewer commands"
+    );
+    assert_eq!(reads.read(""), None);
+    assert_eq!(reads.read(""), Some(Policy::AllowAll));
+}
+
+#[test]
+fn a_read_that_denies_more_or_cannot_be_used_is_taken_at_once() {
+    let mut reads = Reads::of("");
+    assert_eq!(reads.read(""), None);
+    assert_eq!(reads.read(""), Some(Policy::AllowAll));
+    for (text, denies) in [
+        (&*allowlist(&["aws", "tsh"]), false),
+        (&*allowlist(&["aws"]), false),
+        (&*format!("{BETA}credentialPluginPolicy: Allo"), true),
+        (DENY_ALL, true),
+        (&*format!("{BETA}credentialPluginPolicy: Deny"), true),
+    ] {
+        let published = reads.read(text);
+        assert!(published.is_some(), "{text:?}");
+        assert_eq!(
+            matches!(
+                published,
+                Some(Policy::DenyAll { .. } | Policy::Unreadable { .. })
+            ),
+            denies,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_first_read_lets_a_plugin_run_only_once_it_reads_the_same_again() {
+    for text in [CUT, BETA, &*allowlist(&["aws"])] {
+        let mut reads = Reads::of(text);
+        assert_eq!(reads.read(text), None, "{text:?}");
+        assert!(reads.read(text).is_some(), "{text:?}");
+    }
+    assert!(matches!(
+        Reads::of(DENY_ALL).read(DENY_ALL),
+        Some(Policy::DenyAll { .. })
+    ));
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut follower = Follower::of(&Location::Default(dir.path().join("kuberc"))).unwrap();
+    let published = std::cell::RefCell::new(Vec::new());
+    let again = follower.read(|policy| published.borrow_mut().push(policy));
+    assert!(published.borrow().is_empty());
+    assert!(
+        matches!(again, Read::Torn(wait) if wait > Duration::from_millis(1900)),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn a_write_caught_halfway_as_the_watch_starts_publishes_nothing_before_the_whole_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("kuberc");
+    std::fs::write(&file, CUT).unwrap();
+    let (sent, policies) = mpsc::channel();
+    let _watch = follow(
+        &Location::Default(file.clone()),
+        move |policy| sent.send(policy).unwrap(),
+        || {},
+    )
+    .unwrap()
+    .unwrap();
+    assert!(policies.try_recv().is_err());
+
+    std::fs::write(&file, DENY_ALL).unwrap();
+    assert_eq!(
+        policies.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Policy::DenyAll { file }
+    );
 }
 
 #[test]

@@ -120,15 +120,13 @@ impl Policy {
     /// The policy of the kuberc at `location` as it is now.
     pub fn read(location: &Location) -> Self {
         match location.file() {
-            Some(file) => Self::of(location, file, load(file)).0,
+            Some(file) => Self::of(location, file, load(file)),
             None => Self::AllowAll,
         }
     }
 
-    /// The policy of what a read of `file` found, and whether it is a valid
-    /// Preference's, which a write caught halfway is not, unless it is cut
-    /// where the rest says nothing of the policy.
-    fn of(location: &Location, file: &Path, read: io::Result<Option<Vec<u8>>>) -> (Self, bool) {
+    /// The policy of what a read of `file` found.
+    fn of(location: &Location, file: &Path, read: io::Result<Option<Vec<u8>>>) -> Self {
         let unreadable = |error| Self::Unreadable {
             file: file.to_owned(),
             error,
@@ -136,16 +134,30 @@ impl Policy {
         let bytes = match read {
             Ok(Some(bytes)) => bytes,
             Ok(None) if matches!(location, Location::Explicit(_)) => {
-                return (unreadable(Unusable::Missing), false);
+                return unreadable(Unusable::Missing);
             }
-            Ok(None) => return (Self::AllowAll, false),
-            Err(error) => return (unreadable(Unusable::Unread(error.kind())), false),
+            Ok(None) => return Self::AllowAll,
+            Err(error) => return unreadable(Unusable::Unread(error.kind())),
         };
         match preference(&bytes).and_then(|found| found.map(|found| found.policy(file)).transpose())
         {
-            Ok(None) => (Self::AllowAll, false),
-            Ok(Some(policy)) => (policy, true),
-            Err(error) => (unreadable(error), false),
+            Ok(None) => Self::AllowAll,
+            Ok(Some(policy)) => policy,
+            Err(error) => unreadable(error),
+        }
+    }
+
+    /// Whether it lets a plugin run that `held` does not, or any plugin
+    /// where none is held.
+    fn loosens(&self, held: Option<&Self>) -> bool {
+        match (self, held) {
+            (Self::DenyAll { .. } | Self::Unreadable { .. }, _) => false,
+            (_, None | Some(Self::DenyAll { .. } | Self::Unreadable { .. })) => true,
+            (_, Some(Self::AllowAll)) => false,
+            (Self::AllowAll, Some(Self::Allowlist { .. })) => true,
+            (Self::Allowlist { commands, .. }, Some(Self::Allowlist { commands: held, .. })) => {
+                commands.iter().any(|command| !held.contains(command))
+            }
         }
     }
 }
@@ -432,26 +444,22 @@ mod v1alpha1 {
     }
 }
 
-/// Follows the kuberc at `location`: calls `publish` with its policy before
-/// it returns, and again after each change that settles (`Settling`), so a
-/// write caught halfway, or a file deleted to be written again, loosens
-/// nothing; none where kuberc is off. `on_panic` is called from the watch's
-/// thread if it panics.
+/// Follows the kuberc at `location`: calls `publish` with its policy as it
+/// reads it, and again after each change, none where kuberc is off.
+/// `on_panic` is called from the watch's thread if it panics.
 pub fn follow(
     location: &Location,
     publish: impl Fn(Policy) + Send + 'static,
     on_panic: impl FnOnce() + Send + 'static,
 ) -> Result<Option<Watch>, files::Error> {
-    let Some(file) = location.file().map(Path::to_owned) else {
+    let Some(mut follower) = Follower::of(location) else {
         publish(Policy::AllowAll);
         return Ok(None);
     };
-    let location = location.clone();
-    let mut settling = Settling::default();
     let mut unseen: Vec<(PathBuf, String)> = Vec::new();
     let (watch, _) = Watch::start(
         "kuberc watch",
-        vec![file.clone()],
+        vec![follower.file.clone()],
         move |reading| {
             if reading.unseen != unseen {
                 for (path, why) in reading.unseen {
@@ -459,31 +467,55 @@ pub fn follow(
                 }
                 unseen = reading.unseen.to_vec();
             }
-            let read = load(&file);
-            let text = match &read {
-                Ok(Some(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
-                Ok(None) | Err(_) => None,
-            };
-            let unread = read.is_err();
-            let (policy, whole) = Policy::of(&location, &file, read);
-            let settled = if reading.first {
-                settling = Settling::taken(text.as_deref());
-                if unread {
-                    settling = Settling::default();
-                    settling.unread();
-                }
-                Read::Taken
-            } else if unread {
-                settling.unread()
-            } else {
-                settling.read(text.as_deref(), whole)
-            };
-            if settled == Read::Taken {
-                publish(policy);
-            }
-            settled
+            follower.read(&publish)
         },
         on_panic,
     )?;
     Ok(Some(watch))
+}
+
+/// What a follower of the kuberc makes of each read: a policy that lets no
+/// plugin run that the one it last published does not is published at once,
+/// and a looser one, or a first that lets any run, only once a read after the
+/// settling interval finds the same (`Settling`), since a write caught
+/// halfway may read as a looser policy than the file will hold, and a file
+/// deleted to be written again as none.
+struct Follower {
+    location: Location,
+    file: PathBuf,
+    settling: Settling,
+    held: Option<Policy>,
+}
+
+impl Follower {
+    /// None where kuberc is off, which has no file to read.
+    fn of(location: &Location) -> Option<Self> {
+        Some(Self {
+            location: location.clone(),
+            file: location.file()?.to_owned(),
+            settling: Settling::default(),
+            held: None,
+        })
+    }
+
+    /// Reads the file and calls `publish` with its policy where it may.
+    fn read(&mut self, publish: impl Fn(Policy)) -> Read {
+        let read = load(&self.file);
+        let text = match &read {
+            Ok(Some(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            Ok(None) | Err(_) => None,
+        };
+        let unread = read.is_err();
+        let policy = Policy::of(&self.location, &self.file, read);
+        let settled = if unread {
+            self.settling.unread()
+        } else {
+            self.settling.read(text.as_deref(), false)
+        };
+        if settled == Read::Taken || !policy.loosens(self.held.as_ref()) {
+            self.held = Some(policy.clone());
+            publish(policy);
+        }
+        settled
+    }
 }
