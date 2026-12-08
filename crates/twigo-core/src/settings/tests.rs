@@ -419,6 +419,24 @@ fn a_leading_byte_order_mark_is_dropped_and_places_count_from_after_it() {
     );
 }
 
+#[test]
+fn a_save_writes_back_the_byte_order_mark_the_file_began_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = "\u{feff}{}";
+    write(dir.path(), "settings.json", marked);
+    let files = UserFiles::open(dir.path().to_owned());
+    let saved = files
+        .save(SaveUserFile {
+            file: UserFile::Settings,
+            text: r#"{"list.flash": false}"#.to_owned(),
+            base: Some(version(marked.as_bytes())),
+        })
+        .unwrap();
+    let on_disk = fs::read(dir.path().join("settings.json")).unwrap();
+    assert_eq!(on_disk, "\u{feff}{\"list.flash\": false}".as_bytes());
+    assert_eq!(saved.version, version(&on_disk));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_behind_a_link_whose_end_is_missing_cannot_be_read_while_a_missing_one_holds_nothing() {

@@ -277,6 +277,8 @@ impl UserFiles {
         *held = unseen.to_vec();
     }
 
+    /// Writes the editor's text, after the byte order mark the file began
+    /// with, which the editor's text never has.
     fn save(&self, request: SaveUserFile) -> Result<UserFileSaved, IpcError> {
         let SaveUserFile { file, text, base } = request;
         let _saving = self.saving.lock().expect("settings save lock");
@@ -298,9 +300,15 @@ impl UserFiles {
                 ),
             ));
         }
-        files::replace(&target, text.as_bytes()).map_err(unsaved)?;
+        let bytes = match on_disk {
+            Some(on_disk) if on_disk.starts_with(jsonc::BYTE_ORDER_MARK) => {
+                [jsonc::BYTE_ORDER_MARK, text.as_bytes()].concat()
+            }
+            _ => text.into_bytes(),
+        };
+        files::replace(&target, &bytes).map_err(unsaved)?;
         Ok(UserFileSaved {
-            version: version(text.as_bytes()),
+            version: version(&bytes),
         })
     }
 

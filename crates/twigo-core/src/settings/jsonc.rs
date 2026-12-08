@@ -10,11 +10,13 @@ use jsonc_parser::tokens::{Token, TokenAndRange};
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, parse_to_ast};
 use twigo_ipc::TextSpan;
 
+pub(super) const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
+
 /// A file's text as the editor's model holds it: its bytes as UTF-8, read
 /// lossily, without a leading byte order mark, which Monaco's model drops,
 /// so places count from after it, as the model's do.
 pub(super) fn text(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    let bytes = bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
 }
 
