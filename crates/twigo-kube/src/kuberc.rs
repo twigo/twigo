@@ -88,8 +88,10 @@ pub enum Unusable {
     /// `KUBERC` names a file that is not there.
     Missing,
     Unread(io::ErrorKind),
-    /// A line that starts with `---` and goes on with more than a comment,
-    /// which kubectl refuses for the whole file.
+    /// A line anywhere in the file that starts with `---` and goes on with
+    /// more than a comment. kubectl reads the documents one by one and stops
+    /// at the first usable Preference, so only such a line before it stops
+    /// kubectl's read; Twigo denies wherever it is.
     Separator {
         line: usize,
     },

@@ -21,8 +21,9 @@ kubectl reads a kuberc leniently: a default file that cannot be read or holds no
   It reads the first document that is a Preference of `v1alpha1` or `v1beta1` and decodes, as kubectl does, and only the policy's fields: the others count only for their types, which decide whether a document is one.
   A `v1alpha1` Preference has no policy and allows every plugin, as in kubectl.
   `v1` is not read until a Kubernetes release tags it.
-- **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a link whose end is missing, a file whose documents kubectl cannot split, one with no usable Preference, a `v1` one among them, an invalid policy, or a file `KUBERC` names that is not there.
+- **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a link whose end is missing, a file with a document separator that apimachinery's [`YAMLReader`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/yaml/decoder.go#L403-L439) refuses anywhere in it, one with no usable Preference, a `v1` one among them, an invalid policy, or a file `KUBERC` names that is not there.
   No file at the default place allows, as in kubectl.
+  kubectl reads the documents one by one and stops at the first usable Preference, so it never reads a separator it would refuse after that Preference, where Twigo denies.
   This is stricter than kubectl for a default file, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.
 - **A policy that starts denying drops the credentials its plugins keep at once**, and a denied plugin is shown apart in the first start's review, with kuberc's reason and nothing to trust.
   A denial is `credentials.plugin-denied`, which no request retries.
