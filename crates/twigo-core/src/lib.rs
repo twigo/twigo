@@ -1139,7 +1139,10 @@ impl Core {
             core.follow_forward_modes().await;
         });
         self.duty(&mut supervisor, "kuberc", |core| async move {
-            core.follow_kuberc().await;
+            let shell = core.shell_env.subscribe();
+            core.kuberc
+                .follow_shell(shell, || core.credentials.enforce())
+                .await;
         });
         if let Some(watch) = network {
             self.duty(&mut supervisor, "network", move |core| async move {

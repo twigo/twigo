@@ -119,14 +119,6 @@ impl fmt::Display for Unusable {
 }
 
 impl Policy {
-    /// The policy of the kuberc at `location` as it is now.
-    pub fn read(location: &Location) -> Self {
-        match location.file() {
-            Some(file) => Self::of(location, file, load(file)),
-            None => Self::AllowAll,
-        }
-    }
-
     /// The policy of what a read of `file` found.
     fn of(location: &Location, file: &Path, read: io::Result<Option<Vec<u8>>>) -> Self {
         let unreadable = |error| Self::Unreadable {
@@ -482,7 +474,7 @@ pub fn follow(
 /// settling interval finds the same (`Settling`), since a write caught
 /// halfway may read as a looser policy than the file will hold, and a file
 /// deleted to be written again as none.
-struct Follower {
+pub struct Follower {
     location: Location,
     file: PathBuf,
     settling: Settling,
@@ -491,7 +483,7 @@ struct Follower {
 
 impl Follower {
     /// None where kuberc is off, which has no file to read.
-    fn of(location: &Location) -> Option<Self> {
+    pub fn of(location: &Location) -> Option<Self> {
         Some(Self {
             location: location.clone(),
             file: location.file()?.to_owned(),
@@ -501,7 +493,7 @@ impl Follower {
     }
 
     /// Reads the file and calls `publish` with its policy where it may.
-    fn read(&mut self, publish: impl Fn(Policy)) -> Read {
+    pub fn read(&mut self, publish: impl Fn(Policy)) -> Read {
         let read = load(&self.file);
         let text = match &read {
             Ok(Some(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),

@@ -8,6 +8,15 @@ use super::*;
 
 const BETA: &str = "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n";
 
+impl Policy {
+    pub(crate) fn read(location: &Location) -> Self {
+        match location.file() {
+            Some(file) => Self::of(location, file, load(file)),
+            None => Self::AllowAll,
+        }
+    }
+}
+
 fn shell(vars: &[(&str, &str)]) -> ShellEnv {
     vars.iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
