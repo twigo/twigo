@@ -10,7 +10,6 @@ import { Commands } from "./commands/registry";
 import { WORKBENCH_KEYS } from "./contextkey/keys";
 import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
-import { pageAddress } from "./editors/address";
 import { EditorBuffers } from "./editors/buffers";
 import { RecentEditors } from "./editors/recent";
 import { Editors } from "./editors/registry";
@@ -135,7 +134,7 @@ export class Workbench {
       platform,
     );
     this.settings = new UserSettings(backend);
-    this.userFiles = new UserFiles(backend, state, this.editors, pageAddress);
+    this.userFiles = new UserFiles(backend, state, this.editors);
     this.catalog = new Catalog(
       backend,
       (failure) => {

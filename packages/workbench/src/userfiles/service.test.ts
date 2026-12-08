@@ -26,12 +26,9 @@ async function setup(
   fake.reply("state_load", () => stored(before));
   const state = await StateStore.load(fake, () => undefined);
   const dirty: boolean[] = [];
-  const files = new UserFiles(
-    fake,
-    state,
-    { setDirty: (_uri, now) => dirty.push(now) },
-    (file) => `twigo:///${file}`,
-  );
+  const files = new UserFiles(fake, state, {
+    setDirty: (_uri, now) => dirty.push(now),
+  });
   const read = (text: string | null, version: string | null) =>
     act(() => {
       fake.stream("user_file_watch").push({ text, version });

@@ -8,6 +8,7 @@ import {
   type UserFileText,
 } from "@twigo/protocol";
 import { Changes } from "../changes";
+import { pageAddress } from "../editors/address";
 import { Backups } from "../state/backups";
 import { appKeys } from "../state/keys";
 import type { StateStore } from "../state/store";
@@ -83,11 +84,10 @@ export class UserFiles {
     private readonly editors: {
       setDirty(uri: string, dirty: boolean): void;
     },
-    private readonly addressOf: (file: UserFile) => string,
   ) {
     this.#backups = new Backups(state, EDITS);
     for (const [address, copy] of this.#backups.stored(null)) {
-      const file = USER_FILES.find((each) => addressOf(each) === address);
+      const file = USER_FILES.find((each) => pageAddress(each) === address);
       if (file === undefined) continue;
       this.#held[file].copy = copy;
       editors.setDirty(address, true);
@@ -258,7 +258,7 @@ export class UserFiles {
   }
 
   #changed(file: UserFile): void {
-    const address = this.addressOf(file);
+    const address = pageAddress(file);
     this.editors.setDirty(address, this.dirty(file));
     this.#backups.changed(null, address, () => this.#held[file].copy);
     this.changes.emit();
