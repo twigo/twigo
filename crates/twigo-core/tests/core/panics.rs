@@ -10,21 +10,10 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use twigo_core::Core;
-use twigo_core::testing::TestCore;
+use twigo_core::testing::{TestCore, next, until};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{Environment, StateEntry};
 use twigo_panic::inject;
-
-async fn until(what: &str, reached: impl Fn() -> bool) {
-    let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while !reached() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    waited
-        .await
-        .unwrap_or_else(|_| panic!("not within ten seconds: {what}"));
-}
 
 const ONE: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -80,13 +69,6 @@ async fn a_kubeconfig_watch_that_panics_is_followed_again() {
 
     write(dir.path(), THREE);
     until("the new watch", || listed(&core) == 3).await;
-}
-
-async fn next<T>(sent: &mut mpsc::UnboundedReceiver<T>) -> T {
-    tokio::time::timeout(Duration::from_secs(10), sent.recv())
-        .await
-        .expect("sent within ten seconds")
-        .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]

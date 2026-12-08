@@ -6,9 +6,7 @@
 //!
 //! cargo test -p twigo-core --test settings_problems
 
-use std::time::{Duration, Instant};
-
-use twigo_core::testing::TestCore;
+use twigo_core::testing::{TestCore, until};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_log::problems;
 
@@ -18,14 +16,6 @@ fn listed(code: ErrorCode) -> Option<String> {
         .iter()
         .find(|problem| problem.code == code)
         .map(|problem| problem.message.clone())
-}
-
-async fn until(what: &str, mut reached: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !reached() {
-        assert!(Instant::now() < deadline, "not within ten seconds: {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

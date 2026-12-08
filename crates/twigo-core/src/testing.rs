@@ -4,12 +4,14 @@
 //! [`typed`], which reads what an agent's call answered as its type, and the
 //! arguments of an agent's `diff` and the apply of its draft, [`update`],
 //! [`create`] and [`applying`], with [`proposed`], which reads the drafts the
-//! audit log says a person applied.
+//! audit log says a person applied, and [`until`] and [`next`], which wait
+//! for what a test follows.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
@@ -17,7 +19,7 @@ use http_body_util::{BodyExt, Full};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::mcp::{DiffAction, DiffArgs};
@@ -667,6 +669,27 @@ pub async fn digest(core: &Core, context: &str) -> ClusterDigest {
         .remove(&context.name)
         .flatten()
         .expect("the context's entries are read")
+}
+
+/// Waits until `reached` holds, for up to ten seconds, and fails the test
+/// naming `what` when it does not.
+pub async fn until(what: &str, mut reached: impl FnMut() -> bool) {
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while !reached() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| panic!("not within ten seconds: {what}"));
+}
+
+/// The next message of `sent`, within ten seconds.
+pub async fn next<T>(sent: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), sent.recv())
+        .await
+        .expect("sent within ten seconds")
+        .unwrap()
 }
 
 /// The lines of the audit log in `dir` whose `event` is `event`.

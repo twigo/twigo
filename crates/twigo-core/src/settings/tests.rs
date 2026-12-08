@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use twigo_ipc::{ColorTheme, ContextSettings, ForwardsOnStart, Placed, TextRange, UserRule};
@@ -6,7 +6,7 @@ use twigo_ipc::{ColorTheme, ContextSettings, ForwardsOnStart, Placed, TextRange,
 use super::jsonc::Places;
 use super::layers::{CLOSED, Fault, Place};
 use super::*;
-use crate::testing::TestCore;
+use crate::testing::{TestCore, next, until};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -898,14 +898,6 @@ fn a_save_waits_for_a_read_that_holds_the_settling() {
     );
 }
 
-async fn until(what: &str, mut reached: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !reached() {
-        assert!(Instant::now() < deadline, "not within ten seconds: {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 #[tokio::test]
 async fn the_settings_watch_sees_a_rename_a_delete_a_re_create_and_a_link_to_dotfiles() {
     let root = tempfile::tempdir().unwrap();
@@ -1052,13 +1044,6 @@ fn the_window_is_built_in_the_theme_the_file_sets() {
         theme(Some(r#"{"workbench.colorTheme": "blue"}"#)),
         ColorTheme::System
     );
-}
-
-async fn next<T>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> T {
-    tokio::time::timeout(Duration::from_secs(10), sent.recv())
-        .await
-        .expect("sent within ten seconds")
-        .unwrap()
 }
 
 #[tokio::test]
