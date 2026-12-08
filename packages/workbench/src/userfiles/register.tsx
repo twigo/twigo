@@ -98,7 +98,7 @@ export function registerUserFiles(workbench: Workbench): void {
     id: string;
     title: string;
     icon: typeof Save;
-    enablement?: string;
+    enablement: string;
     menu: readonly ["userFile/toolbar" | "userFile/changed", string, string?];
     run: (file: UserFile) => void | Promise<void>;
   }[] = [
@@ -155,7 +155,7 @@ export function registerUserFiles(workbench: Workbench): void {
       title,
       category: "Preferences",
       icon,
-      ...(enablement && { enablement }),
+      enablement,
       run: async (_args, lookup) => {
         const file = fileOf(lookup("userFile.name"));
         if (file === undefined) return;
