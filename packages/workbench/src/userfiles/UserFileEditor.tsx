@@ -37,17 +37,21 @@ export function UserFileEditor({ file }: { file: UserFile }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const dirty = userFiles.dirty(file);
   const changed = userFiles.changed(file);
+  const saving = userFiles.saving(file);
   useEffect(() => {
     if (!root) return;
     const scope = workbench.keys.scope(root);
     for (const [key, value] of Object.entries(
-      userFileKeys({ dirty: () => dirty, changed: () => changed }, file),
+      userFileKeys(
+        { dirty: () => dirty, changed: () => changed, saving: () => saving },
+        file,
+      ),
     ))
       scope.set(key, value);
     return () => {
       scope.dispose();
     };
-  }, [root, workbench, file, dirty, changed]);
+  }, [root, workbench, file, dirty, changed, saving]);
   const lookup = workbench.keys.overlay(
     workbench.keys.lookup(null),
     userFileKeys(userFiles, file),

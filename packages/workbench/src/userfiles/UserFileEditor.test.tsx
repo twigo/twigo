@@ -286,6 +286,53 @@ test("Keep mine keeps the text and takes the file's version as the base of the n
   ]);
 });
 
+test.each([
+  [DISCARD_USER_FILE, "Discard Changes"],
+  [RELOAD_USER_FILE, "Reload"],
+  [KEEP_MINE_USER_FILE, "Keep mine"],
+])(
+  "%s is not offered while a save is on its way, by its button or from the tab, so the saved text and the version the watch brought meanwhile stand when the answer comes",
+  async (command, label) => {
+    const backend = scripted("settings", '{"a": 1}');
+    const held = backend.hold("user_file_save");
+    const { workbench, model } = await shown("settings", backend);
+    type(model, '{"a": 5}');
+    act(() => {
+      screen.getByRole("button", { name: /Save/ }).click();
+    });
+    act(() => {
+      backend
+        .stream("user_file_watch")
+        .push({ file: "settings", text: '{"outside": 1}', version: "v2" });
+    });
+    expect(screen.getByText("Changed on disk")).toBeDefined();
+
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: label,
+    });
+    expect(button.disabled).toBe(true);
+    act(() => {
+      button.click();
+    });
+    const editor = document.querySelector("textarea");
+    expect(
+      await act(() =>
+        workbench.commands.execute(command, workbench.keys.lookup(editor)),
+      ),
+    ).toBe(false);
+    expect(model.value).toBe('{"a": 5}');
+    expect(screen.getByText("Changed on disk")).toBeDefined();
+
+    await act(async () => {
+      held.release({ version: "v-saved" });
+      await Promise.resolve();
+    });
+    expect(model.value).toBe('{"outside": 1}');
+    expect(workbench.editors.isDirty("twigo:///settings")).toBe(false);
+    expect(screen.queryByText("Changed on disk")).toBeNull();
+  },
+);
+
 test("the file's keys hold in its tab alone: a person's rule on its commands acts there and nowhere else, and so does Save on mod+s", async () => {
   const backend = scripted("settings", '{"a": 1}');
   backend.reply("user_file_save", { version: "v2" });

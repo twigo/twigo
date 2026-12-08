@@ -115,7 +115,7 @@ export function registerUserFiles(workbench: Workbench): void {
       id: DISCARD_USER_FILE,
       title: "Discard Changes",
       icon: Undo2,
-      enablement: "userFile.dirty",
+      enablement: "userFile.dirty && !userFile.saving",
       menu: ["userFile/toolbar", "navigation", "userFile.dirty"],
       run: (file) => {
         userFiles.reload(file);
@@ -125,7 +125,7 @@ export function registerUserFiles(workbench: Workbench): void {
       id: RELOAD_USER_FILE,
       title: "Reload",
       icon: RefreshCw,
-      enablement: "userFile.changed",
+      enablement: "userFile.changed && !userFile.saving",
       menu: ["userFile/changed", "navigation"],
       run: (file) => {
         userFiles.reload(file);
@@ -135,7 +135,7 @@ export function registerUserFiles(workbench: Workbench): void {
       id: KEEP_MINE_USER_FILE,
       title: "Keep mine",
       icon: GitMerge,
-      enablement: "userFile.changed",
+      enablement: "userFile.changed && !userFile.saving",
       menu: ["userFile/changed", "navigation"],
       run: (file) => {
         userFiles.keepMine(file);

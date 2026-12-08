@@ -2075,6 +2075,7 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
     The text a person types is a copy that the webview keeps, with the version it was made from, none for a file that did not exist: closing the tab keeps it, and so does a quit, since it is backed up as a YAML copy is (4.3), in the app's state as the files belong to no space, one key `edits/<URI>` for each, and a text that is the file's again ends it.
     An unsaved copy marks the tab as a YAML editor's does, and Save (⌘S, only where the editor has the focus and the text is unsaved) sends it with that version.
     A file that changes on disk under a copy shows `Changed on disk` with Reload, which takes the file's text, and Keep mine, which keeps the copy and takes the file's version as its base, so that the next save is not refused; a file that changes under no copy replaces the text at once.
+    Discard Changes, Reload and Keep mine are disabled while a save is on its way (`userFile.saving`), until its answer says what was written.
     A save's answer is the file's text only while the version the watch last brought is the one the save was made of, so a version written from outside meanwhile stays the file's whichever comes first, and text typed while the save was on its way is a copy of the version written, which such a version changes under.
     The markers of `keybindings.json` are those of the version Rust read, so they leave as the text is typed and come back as it is saved.
   - **The window's theme**: `workbench.colorTheme`, `system`, `light` or `dark`, sets the page's theme (`system` follows the OS) and the window's, which `twigo-core` hands the main window's builder as it starts (`Core::color_theme`, Tauri's `WebviewWindowBuilder::theme`) and the webview then follows with `setTheme` (`core:window:allow-set-theme`), so that the window's own chrome changes with it.
@@ -2497,7 +2498,7 @@ interface Command extends CommandDescriptor {
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
   - `view`: the id of the view whose title menu is built, `resources` or `forwards`, answered for that menu alone
   - `forward.id`: the forward a Port forwards row or a forward's tab is, on the list's scope and the tab's, which the forward commands act on
-  - `userFile.name`: the settings file a tab shows, on the tab's scope beside `userFile.dirty` and `userFile.changed`, which the file's commands act on, so a rule on Save, Discard Changes, Reload or Keep mine acts only from its tab (4.8)
+  - `userFile.name`: the settings file a tab shows, on the tab's scope beside `userFile.dirty`, `userFile.changed` and `userFile.saving`, which the file's commands act on, so a rule on Save, Discard Changes, Reload or Keep mine acts only from its tab (4.8)
   - `rollout.page`: the page whose History revisions are marked; `rollout.current` and `rollout.older` are answered for the row a History menu is built for and no keybinding's lookup holds them (4.3)
   - `helm.page`, `helm.revision`, `helm.previous`: the release page a command was run from, the revision it shows and the highest one below it that Helm keeps (4.3)
   - `operationUndo`: the spaces whose last action an undo puts back now

@@ -22,17 +22,24 @@ export const USER_FILE_KEYS: readonly ContextKeyDescriptor[] = [
     description: "The file changed on disk under the editor's unsaved text.",
     internal: true,
   },
+  {
+    key: "userFile.saving",
+    type: "boolean",
+    description: "A save of the settings file is on its way.",
+    internal: true,
+  },
 ];
 
 /** What a settings file's tab holds on its scope, and its menus answer: which file it is, and how its text stands. */
 export function userFileKeys(
-  files: Pick<UserFiles, "dirty" | "changed">,
+  files: Pick<UserFiles, "dirty" | "changed" | "saving">,
   file: UserFile,
 ): Readonly<Record<string, ContextValue>> {
   return {
     "userFile.name": file,
     "userFile.dirty": files.dirty(file),
     "userFile.changed": files.changed(file),
+    "userFile.saving": files.saving(file),
   };
 }
 
