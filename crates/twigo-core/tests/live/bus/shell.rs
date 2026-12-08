@@ -12,7 +12,7 @@ use twigo_ipc::{Friction, PlanRequest, ShellKind, ShellTarget};
 
 use super::{Cluster, WAIT, core, kubectl, kubectl_fed, line, plan};
 
-fn helper(node: &Node) -> String {
+pub(super) fn helper(node: &Node) -> String {
     node.status
         .as_ref()
         .and_then(|status| status.images.as_ref())
@@ -24,7 +24,7 @@ fn helper(node: &Node) -> String {
         .clone()
 }
 
-async fn running(pods: &Api<Pod>, name: &str, node: &str, image: &str, script: &str) {
+pub(super) async fn running(pods: &Api<Pod>, name: &str, node: &str, image: &str, script: &str) {
     let pod: Value = json!({
         "metadata": { "name": name },
         "spec": {

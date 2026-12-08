@@ -13,6 +13,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
+use twigo_cache::fake::Fake as Cluster;
 use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::{Budgets, Clients, Pipe};
 
@@ -922,6 +923,79 @@ async fn a_refusal_from_the_connection_reads_as_its_error() {
     };
     assert_eq!(error.code, ErrorCode::ServerForbidden);
     assert_eq!(harness.held(), 0);
+}
+
+fn refusal(code: u16) -> kube::Error {
+    kube::Error::Api(
+        kube::core::Status::failure("pods \"web-1\" is forbidden: ", "Forbidden")
+            .with_code(code)
+            .boxed(),
+    )
+}
+
+async fn refused_as(refusal: kube::Error, allowed: &[&str]) -> (twigo_ipc::IpcError, usize) {
+    let cluster = Cluster::default();
+    for verb in allowed {
+        cluster.allow(Some("ns"), verb, "pods");
+    }
+    let harness = harness(
+        spec(true, true),
+        cluster.clients(Budgets::default()),
+        Box::new(Fake(Mutex::new(Some(Err(refusal))))),
+    );
+    harness.open(80, 24);
+    settle().await;
+    let Some(ShellEnd::Failed { error }) = harness.ended() else {
+        panic!("{:?}", harness.events());
+    };
+    (error, cluster.count("selfsubjectaccessreviews"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_says_which_verb_the_person_lacks() {
+    for (allowed, code) in [
+        (&[][..], ErrorCode::StreamGetRefused),
+        (&["create"], ErrorCode::StreamGetRefused),
+        (&["get"], ErrorCode::StreamCreateRefused),
+        (&["get", "create"], ErrorCode::ServerForbidden),
+    ] {
+        let (error, _) = refused_as(refusal(403), allowed).await;
+        assert_eq!(error.code, code, "{allowed:?}");
+        assert_eq!(error.kind, ErrorKind::Forbidden, "{allowed:?}");
+        assert_eq!(
+            error.server.map(|server| server.reason).as_deref(),
+            Some("Forbidden"),
+            "{allowed:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_whose_review_fails_stays_the_servers() {
+    let cluster = Cluster::default();
+    cluster.state().reviews_fail.insert(
+        Some("ns".to_owned()),
+        http::StatusCode::INTERNAL_SERVER_ERROR,
+    );
+    let harness = harness(
+        spec(true, true),
+        cluster.clients(Budgets::default()),
+        Box::new(Fake(Mutex::new(Some(Err(refusal(403)))))),
+    );
+    harness.open(80, 24);
+    settle().await;
+    let Some(ShellEnd::Failed { error }) = harness.ended() else {
+        panic!("{:?}", harness.events());
+    };
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+    assert_eq!(cluster.count("selfsubjectaccessreviews"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_that_is_no_403_asks_no_review() {
+    let (error, reviews) = refused_as(refusal(404), &[]).await;
+    assert_eq!(error.code, ErrorCode::ServerNotFound);
+    assert_eq!(reviews, 0);
 }
 
 #[tokio::test(start_paused = true)]

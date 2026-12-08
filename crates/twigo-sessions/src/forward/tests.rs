@@ -1392,6 +1392,8 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
     forward.pods.allow("web-1");
     wakes_and_serves(&mut forward, b"again").await;
 
+    fake.allow("get");
+    fake.allow("create");
     forward.pods.refuse("web-1", 403);
     let mut client = forward.client();
     let status = forward.state("the forward waits", is_reconnecting).await;
@@ -1402,6 +1404,28 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
         .unwrap();
     forward.pods.allow("web-1");
     wakes_and_serves(&mut forward, b"after").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_on_the_upgrade_makes_a_forward_reconnect_saying_which_verb_the_person_lacks() {
+    for (allowed, code) in [
+        (&[][..], ErrorCode::StreamGetRefused),
+        (&["create"], ErrorCode::StreamGetRefused),
+        (&["get"], ErrorCode::StreamCreateRefused),
+        (&["get", "create"], ErrorCode::ServerForbidden),
+    ] {
+        let fake = Fake::default();
+        fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+        for verb in allowed {
+            fake.allow(verb);
+        }
+        let mut forward = start(&fake, pod_target("web-1"), false, Budgets::default());
+        forward.ready().await;
+        forward.pods.refuse("web-1", 403);
+        let _client = forward.client();
+        let status = forward.state("the forward waits", is_reconnecting).await;
+        assert_eq!(reason(&status.state), code, "{allowed:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

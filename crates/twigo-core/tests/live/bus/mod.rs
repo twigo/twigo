@@ -10,6 +10,7 @@ mod deletes;
 mod helm;
 mod rollback;
 mod shell;
+mod streams;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -18,10 +19,12 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, ServiceAccount};
+use k8s_openapi::api::rbac::v1::RoleBinding;
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use serde_json::json;
+use kube::config::{AuthInfo, Kubeconfig, NamedAuthInfo};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started, Window, Windows};
@@ -271,4 +274,75 @@ pub fn audit(dir: &Path) -> Vec<serde_json::Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+pub async fn create<K>(api: &Api<K>, value: Value) -> K
+where
+    K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug,
+{
+    api.create(
+        &PostParams::default(),
+        &serde_json::from_value(value).unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+pub async fn as_account(
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    role: Value,
+) -> (tempfile::TempDir, Started, Windows, String) {
+    let accounts = Api::<ServiceAccount>::namespaced(cluster.admin.clone(), namespace);
+    create(&accounts, json!({ "metadata": { "name": name } })).await;
+    let mut role_ref = role;
+    role_ref["apiGroup"] = json!("rbac.authorization.k8s.io");
+    create(
+        &Api::<RoleBinding>::namespaced(cluster.admin.clone(), namespace),
+        json!({
+            "metadata": { "name": name },
+            "roleRef": role_ref,
+            "subjects": [{ "kind": "ServiceAccount", "name": name, "namespace": namespace }],
+        }),
+    )
+    .await;
+    let token = accounts
+        .create_token_request(
+            name,
+            &PostParams::default(),
+            &serde_json::from_value(json!({ "spec": { "expirationSeconds": 600 } })).unwrap(),
+        )
+        .await
+        .unwrap()
+        .status
+        .and_then(|status| status.token)
+        .expect("a token for the ServiceAccount");
+    let mut kubeconfig = Kubeconfig::read_from(&cluster.path).unwrap();
+    let context = format!("{}-{name}", cluster.context);
+    let mut named = kubeconfig
+        .contexts
+        .iter()
+        .find(|named| named.name == cluster.context)
+        .unwrap()
+        .clone();
+    named.name = context.clone();
+    if let Some(entry) = named.context.as_mut() {
+        entry.user = Some(name.to_owned());
+    }
+    kubeconfig.contexts = vec![named];
+    kubeconfig.auth_infos = vec![NamedAuthInfo {
+        name: name.to_owned(),
+        auth_info: Some(AuthInfo {
+            token: Some(token.into()),
+            ..AuthInfo::default()
+        }),
+        ..NamedAuthInfo::default()
+    }];
+    kubeconfig.current_context = Some(context.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(&path, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
+    let (core, windows) = core_over(dir.path(), &path, &context).await;
+    (dir, core, windows, context)
 }

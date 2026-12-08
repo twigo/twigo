@@ -214,6 +214,10 @@ impl Fake {
         }
     }
 
+    pub fn allow(&self, verb: &str) {
+        self.objects.allow(Some(NAMESPACE), verb, "pods");
+    }
+
     pub fn end_watches(&self) {
         self.objects.end_watches();
     }
@@ -248,7 +252,7 @@ impl Fake {
             return Err("connection refused".into());
         }
         let path = request.uri().path().to_owned();
-        if path == "/version" {
+        if path == "/version" || path.ends_with("selfsubjectaccessreviews") {
             return self.objects.answer(request).await;
         }
         let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
