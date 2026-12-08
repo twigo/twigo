@@ -48,6 +48,9 @@ export function registerLogs(
     session: tabs,
     icon: ({ className }) => <ScrollText className={className} />,
     component: ({ uri }) => <LogsEditor uri={uri} tabs={tabs} />,
+    focus: (uri) => {
+      editors.roots.focusOnceDrawn(uri);
+    },
     keep: (uri) => {
       const tab = tabs.get(uri);
       return () => {

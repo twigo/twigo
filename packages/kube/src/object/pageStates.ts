@@ -60,8 +60,6 @@ const INITIAL: State = {
 export class PageStates {
   readonly changes = new Changes();
   readonly #pages = new Map<string, State>();
-  readonly #elements = new Map<string, HTMLElement>();
-  readonly #focusing = new Set<string>();
 
   #get(uri: string): State {
     return this.#pages.get(uri) ?? INITIAL;
@@ -148,28 +146,7 @@ export class PageStates {
     this.#pages.set(uri, { ...this.#get(uri), place });
   }
 
-  attach(uri: string, element: HTMLElement): () => void {
-    this.#elements.set(uri, element);
-    if (this.#focusing.delete(uri)) element.focus();
-    return () => {
-      if (this.#elements.get(uri) === element) this.#elements.delete(uri);
-    };
-  }
-
-  /** Gives the page the keyboard focus if it is drawn. */
-  focusPage(uri: string): void {
-    this.#elements.get(uri)?.focus();
-  }
-
-  /** Gives the page the keyboard focus as an editor that has just come takes it: now if the page is drawn, else once it is. */
-  focusPageOnceDrawn(uri: string): void {
-    const element = this.#elements.get(uri);
-    if (element) element.focus();
-    else this.#focusing.add(uri);
-  }
-
   closed(uri: string): void {
-    this.#focusing.delete(uri);
     if (this.#pages.delete(uri)) this.changes.emit();
   }
 }

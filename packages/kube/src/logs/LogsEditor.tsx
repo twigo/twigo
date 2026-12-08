@@ -43,7 +43,7 @@ import type { LogsTabs } from "./state";
  * filters and searches; the tab shows a window of them.
  */
 export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
-  const { keys, lists, platform } = useWorkbench();
+  const { editors, keys, lists, platform } = useWorkbench();
   useChanges(tabs.changes);
   const input = useMemo(() => parseLogsUri(uri), [uri]);
   const session = input ? tabs.session(uri, input) : undefined;
@@ -73,6 +73,10 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
       scope.dispose();
     };
   }, [element, keys, lists, tabs, uri]);
+  useEffect(
+    () => (element ? editors.roots.attach(uri, element) : undefined),
+    [element, editors, uri],
+  );
 
   const onWindow = useCallback(
     (window: LineWindow) => {
@@ -153,7 +157,11 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
       : undefined;
 
   return (
-    <div ref={setElement} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setElement}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       <LogsToolbar
         uri={uri}
         input={input}

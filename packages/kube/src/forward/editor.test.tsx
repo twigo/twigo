@@ -526,14 +526,22 @@ test("a rule on the forward keys holds in a forward's tab and runs on that tab's
   ]);
   forwards.select("qa", 3);
   const uri = await open(forward());
+  const second = forwardUri({ space: "qa", id: 2 });
+  const activate = async (tab: string) => {
+    act(() => {
+      workbench.editors.activate(tab);
+    });
+    await settle(4);
+  };
   const press = (code: string) => {
-    fireEvent.keyDown(screen.getByText("Connections"), {
+    fireEvent.keyDown(document.activeElement ?? document.body, {
       code,
       key: code.slice(3).toLowerCase(),
       metaKey: true,
       altKey: true,
     });
   };
+  await activate(uri);
   press("KeyS");
   await settle(4);
   expect(fake.requests("forward_stop")).toEqual([1]);
@@ -542,9 +550,10 @@ test("a rule on the forward keys holds in a forward's tab and runs on that tab's
   expect(fake.requests("forward_resume")).toEqual([]);
   expect(workbench.editors.active).toBe(uri);
   act(() => {
-    workbench.editors.open(forwardUri({ space: "qa", id: 2 }));
+    workbench.editors.open(second);
   });
   await settle(6);
+  await activate(second);
   press("KeyS");
   press("KeyR");
   await settle(4);

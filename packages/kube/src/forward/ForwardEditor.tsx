@@ -102,6 +102,10 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
       scope.dispose();
     };
   }, [root, keys, scoped]);
+  useEffect(
+    () => (root ? editors.roots.attach(uri, root) : undefined),
+    [root, editors, uri],
+  );
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;
@@ -227,7 +231,11 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
     },
   ];
   return (
-    <div ref={setRoot} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       <Notices forward={forward} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex max-w-3xl flex-col gap-4 px-3.5 pt-3 pb-4 text-body">

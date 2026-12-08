@@ -323,6 +323,10 @@ export function ReleasePage({
     filterable,
     filtered,
   ]);
+  useEffect(
+    () => (element ? workbench.editors.roots.attach(uri, element) : undefined),
+    [element, workbench, uri],
+  );
   useEffect(() => {
     latest.current = { text, under, show, hide, epoch };
   });
@@ -427,7 +431,8 @@ export function ReleasePage({
       ref={setElement}
       role="region"
       aria-label={`${KIND} ${release.name}`}
-      className="flex h-full min-h-0 flex-col bg-editor"
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
     >
       <ObjectHeader
         object={uri}
@@ -472,6 +477,7 @@ export function ReleasePage({
             states.setTab(uri, next);
           }}
           pages={services.pages}
+          roots={workbench.editors.roots}
           uri={uri}
           kind={KIND}
         />

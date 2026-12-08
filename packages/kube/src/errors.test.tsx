@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { INITIAL_OBJECT, type ViewState } from "@twigo/protocol";
 import { createFake, wire } from "@twigo/protocol/testing";
+import { EditorRoots } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { FailedBar } from "./edit/answers";
@@ -77,6 +78,7 @@ test("an object that cannot be read says its code under the message too", () => 
   render(
     <ObjectContent
       pages={new PageStates()}
+      roots={new EditorRoots()}
       uri="twigo://test/object"
       object="a"
       tab="yaml"

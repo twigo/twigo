@@ -1,11 +1,13 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { INITIAL_OBJECT, type ObjectSnapshot } from "@twigo/protocol";
+import { EditorRoots } from "@twigo/workbench";
 import { ObjectContent, RelatedView } from "./ObjectContent";
 import { PageStates } from "./pageStates";
 
 const PAGE = {
   pages: new PageStates(),
+  roots: new EditorRoots(),
   uri: "twigo://test/object",
   object: "a",
 };

@@ -29,6 +29,7 @@ export type {
   SessionState,
 } from "./editors/registry";
 export type { RecentEditor, RecentEditors } from "./editors/recent";
+export { EditorRoots } from "./editors/roots";
 export type { ListTarget } from "./lists/service";
 export { useListRegistration } from "./lists/react";
 export type { Platform } from "./keybindings/chord";

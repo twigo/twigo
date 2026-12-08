@@ -152,6 +152,9 @@ export function registerKube(workbench: Workbench): void {
     tooltip: (uri) => paths.release(uri.href),
     icon: ({ className }) => <ShipWheel className={className} />,
     component: ({ uri }) => <ReleaseEditor uri={uri} services={services} />,
+    focus: (uri) => {
+      editors.roots.focusOnceDrawn(uri);
+    },
   });
 
   const objectTabs = new ObjectTabs();
@@ -178,7 +181,7 @@ export function registerKube(workbench: Workbench): void {
     focus: (uri) => {
       const tab = objectTabs.get(uri);
       if (tab === "yaml") services.edits.copies.focus(uri);
-      else if (tab === "overview") services.pages.focusPageOnceDrawn(uri);
+      else if (tab === "overview") editors.roots.focusOnceDrawn(uri);
     },
   });
 
@@ -245,6 +248,9 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
+    focus: (uri) => {
+      editors.roots.focusOnceDrawn(uri);
+    },
   });
 
   editors.register({

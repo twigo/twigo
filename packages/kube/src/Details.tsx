@@ -252,6 +252,7 @@ function Panel({
           states.setDetailsTab(uri, next);
         }}
         pages={services.pages}
+        roots={workbench.editors.roots}
         uri={uri}
         kind={kind}
       />
@@ -264,6 +265,7 @@ function Panel({
             states={services.overviews}
             kind={`${group}/${resource}`}
             pages={services.pages}
+            roots={workbench.editors.roots}
             uri={uri}
             object={`${namespace ?? ""}/${name}`}
             snapshot={snapshot}

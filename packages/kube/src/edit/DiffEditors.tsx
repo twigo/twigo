@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { GitCompare } from "lucide-react";
 import { EmptyState, Banner, Skeleton } from "@twigo/ui";
 import {
@@ -28,11 +28,27 @@ import type { EditServices } from "./services";
 
 const DiffView = lazy(() => import("./DiffView"));
 
-export function DiffEditor({
-  uri,
-  edits,
-  discovery,
-}: EditorProps & { edits: EditServices; discovery: Discovery }) {
+export function DiffEditor(props: EditorProps & DiffServices) {
+  const { editors } = useWorkbench();
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const { uri } = props;
+  useEffect(
+    () => (root ? editors.roots.attach(uri, root) : undefined),
+    [root, editors, uri],
+  );
+  return (
+    <div ref={setRoot} tabIndex={-1} className="h-full min-h-0 outline-none">
+      <Comparison {...props} />
+    </div>
+  );
+}
+
+interface DiffServices {
+  readonly edits: EditServices;
+  readonly discovery: Discovery;
+}
+
+function Comparison({ uri, edits, discovery }: EditorProps & DiffServices) {
   const [attempt, reopen] = useReopen();
   const input = useMemo(() => parseDiffUri(uri), [uri]);
   if (!input) {

@@ -1,12 +1,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { INITIAL_OBJECT, type Overview } from "@twigo/protocol";
+import { EditorRoots } from "@twigo/workbench";
 import { ObjectContent } from "./ObjectContent";
 import { OverviewStates } from "./overviewStates";
 import { PageStates } from "./pageStates";
 import { NO_HEADER } from "../../test/object";
 
 const URI = "twigo://dev/list/v1/pods";
+const roots = new EditorRoots();
 const STARTS: Record<string, number> = { a: 16, b: 140, c: 464 };
 
 const scrolled = new WeakMap<Element, number>();
@@ -75,6 +77,7 @@ function shown(pages: PageStates, object: string, ids = ["a", "b", "c"]) {
       states={new OverviewStates()}
       kind="/pods"
       pages={pages}
+      roots={roots}
       uri={URI}
       object={object}
       snapshot={{

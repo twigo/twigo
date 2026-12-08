@@ -39,7 +39,9 @@ async function shown(
   fake: FakeBackend = createFake(),
 ) {
   const mounted = await withAgents(clients, fake);
-  render(<AgentsPage />, { wrapper: inWorkbench(mounted.workbench) });
+  render(<AgentsPage uri="twigo:///agents" />, {
+    wrapper: inWorkbench(mounted.workbench),
+  });
   return mounted;
 }
 

@@ -1328,7 +1328,9 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   Where the editor of that group already held the focus, the focus stays; where it was elsewhere, it comes to the editor of the group pressed.
   A press on a button, such as a tab's X or an action, and one of another mouse button take none of this, and a preview tab stays a preview.
   Dockview activates a tab a frame after the press, and the press left the focus on the tab, so the keys of a terminal or a shell went nowhere (the mock in Chromium and Playwright's WebKit, 2026-11-11).
-  An editor with no `focus` of its own leaves it on its group.
+  Every editor's `focus` puts the focus inside the editor's own root, since the keys of the scope on its root hold only while the focus is inside it, and an editor with no `focus` would leave it on dockview's container around the editor.
+  A text editor or a terminal takes it in its view; any other editor draws a root with `tabIndex={-1}`, gives it to `Editors.roots` as it is drawn, and its `focus` asks `roots` for it, now if the root is drawn and else once it is.
+  `packages/kube/src/editorFocus.test.tsx` opens and clicks the tab of each editor that kube and the workbench register and holds that the focus is inside its root, so an editor added without one fails it.
 - **A tab's tooltip.**
   An editor's descriptor gives its tab a `tooltip`: where the editor's subject is, in one order, context › namespace › kind › object, as `prod-eu › payments › Pod › auth-api-7f9c8d6b5-h8lbx`.
   A list's reads its context, its namespaces or `All namespaces` unless its kind is cluster-scoped, then its title; an object's, a logs tab's and a shell's their object's path, a shell's then its container; a forward's its target's path, then its port; a draft's the path of the object the agent proposes to change or to make; a diff's the path of its object, manifest or draft, or both sides of a comparison with `↔` between; a terminal's and a new manifest's their space's context.

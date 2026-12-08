@@ -304,6 +304,36 @@ test("the Manifest's bar counts every hidden place, an unread document too, and 
   expect(page("alpha").textContent).toContain("4 values hidden");
 });
 
+test("a rule on the release's keys runs from where the focus lands when its tab opens and when it is clicked", async () => {
+  const workbench = await open(release("alpha"));
+  const ran = vi.fn();
+  workbench.commands.register({
+    id: "test.helm",
+    title: "Test",
+    category: "Test",
+    run: ran,
+  });
+  workbench.keybindings.register("user", [
+    { key: "mod+alt+t", command: "test.helm", when: "helm.tab == overview" },
+  ]);
+  const press = () => {
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      code: "KeyT",
+      key: "t",
+      metaKey: true,
+      altKey: true,
+    });
+  };
+  press();
+  expect(ran).toHaveBeenCalledTimes(1);
+  act(() => {
+    workbench.editors.activate(release("alpha"));
+  });
+  await settle(4);
+  press();
+  expect(ran).toHaveBeenCalledTimes(2);
+});
+
 const NO_PARTS = {
   overview: null,
   notes: null,

@@ -71,6 +71,9 @@ export function registerForwards(
     icon: ({ className }) => <ArrowLeftRight className={className} />,
     component: ({ uri }) => <ForwardEditor uri={uri} forwards={forwards} />,
     actions: ({ uri }) => <ForwardActions uri={uri} forwards={forwards} />,
+    focus: (uri) => {
+      editors.roots.focusOnceDrawn(uri);
+    },
   });
   registerForwardActions(workbench, forwards);
 

@@ -3,6 +3,7 @@ import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
 import { KIND, parseAddress, SHARE } from "./address";
+import { EditorRoots } from "./roots";
 
 export interface EditorProps {
   readonly uri: string;
@@ -41,7 +42,7 @@ export interface EditorProvider {
   /** The tab's icon, which may depend on the URI (the kind of a list). */
   readonly icon?: ComponentType<{ uri: string; className?: string }>;
   readonly component: ComponentType<EditorProps>;
-  /** Gives the editor the keyboard focus, if it has something of its own to hold it, such as a text editor. */
+  /** Gives the editor the keyboard focus, inside its own root: the one `Editors.roots` holds for it, or what it holds itself, such as a text editor's view. */
   readonly focus?: (uri: string) => void;
   /** What the editor shows at the right of its group's tab strip while it is the group's active one. */
   readonly actions?: ComponentType<EditorProps>;
@@ -110,6 +111,8 @@ interface Closed {
  */
 export class Editors {
   readonly changes = new Changes();
+  /** Where each drawn editor takes the focus, for its provider's `focus`. */
+  readonly roots = new EditorRoots();
   readonly #providers = new Set<EditorProvider>();
   readonly #symbols = new Map<string, readonly EditorSymbol[]>();
   readonly #closed = new Set<(uri: string) => void>();
@@ -762,6 +765,7 @@ export class Editors {
 
   #notifyClosed(uri: string): void {
     this.#titles.delete(uri);
+    this.roots.closed(uri);
     for (const closed of this.#closed) closed(uri);
   }
 

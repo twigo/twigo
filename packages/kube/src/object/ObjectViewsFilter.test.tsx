@@ -12,6 +12,7 @@ import {
   type ShownUsage,
 } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
+import { EditorRoots } from "@twigo/workbench";
 import { ObjectViews } from "./ObjectViews";
 import { PODS } from "../kinds";
 import { objectTabs } from "./tabs";
@@ -71,6 +72,7 @@ function shown(
       snapshot={of}
       onChange={() => undefined}
       pages={pages}
+      roots={new EditorRoots()}
       uri={URI}
       kind={kind}
     />

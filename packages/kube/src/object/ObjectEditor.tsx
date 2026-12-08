@@ -308,6 +308,7 @@ function ObjectPage({
             tabs.set(uri, next);
           }}
           pages={pages}
+          roots={workbench.editors.roots}
           uri={uri}
           kind={known?.kind ?? "object"}
         />
@@ -320,6 +321,7 @@ function ObjectPage({
               states={states}
               kind={resource}
               pages={pages}
+              roots={workbench.editors.roots}
               uri={uri}
               object={`${input.namespace ?? ""}/${input.name}`}
               snapshot={snapshot}
