@@ -38,7 +38,8 @@ interface Held {
  * as it follows it, and the person's unsaved text over it, if there is any.
  * A copy lives in memory and, as a YAML editor's does, in a backup in the
  * app's state, so closing the editor keeps it and so does a quit. A text that
- * is the file again ends the copy, and so does a save.
+ * is the file again ends the copy, and so does a save, whose answer alone ends
+ * it while the save is on its way.
  *
  * A file that changes while the person has no copy is taken at once. One that
  * changes under a copy is `changed`: the editor says so and offers Reload and
@@ -141,24 +142,26 @@ export class UserFiles {
     return this.#saving.has(file);
   }
 
-  /** The editor's text changed: a text that is the file again is no copy. */
+  /** The editor's text changed: a text that is the file again is no copy, unless a save is on its way. */
   edit(file: UserFile, text: string): void {
     const held = this.#of(file);
     const { disk } = held;
     if (!disk || text === this.text(file)) return;
     held.copy =
-      text === (disk.text ?? "")
+      text === (disk.text ?? "") && !this.#saving.has(file)
         ? undefined
         : { text, base: held.copy ? held.copy.base : disk.version };
     this.#changed(file);
   }
 
   /**
-   * Sends the text with the version it was made of. What was written is the
-   * file unless the watch has brought a version since; what was typed
-   * meanwhile is made of the version written, so a newer one is a change
-   * under it. A version the watch brings with the text sent is the save's
-   * own, which what was typed is made of at once.
+   * Sends the text with the version it was made of. Until the answer the
+   * text stays the person's copy, whatever the watch brings and whatever is
+   * typed, as VS Code never takes the disk's text while it saves. What was
+   * written is the file unless the watch has brought a version since; what
+   * was typed meanwhile is made of the version written, so a newer one is a
+   * change under it. A version the watch brings with the text sent is the
+   * save's own, which the copy is made of at once.
    */
   async save(file: UserFile): Promise<void> {
     const held = this.#of(file);
@@ -206,9 +209,11 @@ export class UserFiles {
   #take(file: UserFile, disk: Disk): void {
     const held = this.#of(file);
     const { copy } = held;
+    const sent = this.#saving.get(file);
     held.disk = disk;
-    if (copy?.text === (disk.text ?? "")) held.copy = undefined;
-    else if (copy && disk.text === this.#saving.get(file))
+    if (sent === undefined && copy?.text === (disk.text ?? ""))
+      held.copy = undefined;
+    else if (copy && disk.text === sent)
       held.copy = { text: copy.text, base: disk.version };
     this.#changed(file);
   }

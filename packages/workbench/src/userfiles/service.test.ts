@@ -212,7 +212,7 @@ test.each([
   },
 );
 
-test("the saved version the watch brings before the save's answer makes text typed meanwhile a copy of it at once, and so does text typed back to what the file was", async () => {
+test("the saved version the watch brings before the save's answer makes text typed meanwhile a copy of it at once", async () => {
   const { files, fake, read } = await followed('{"a": 1}');
   const held = fake.hold("user_file_save");
   files.edit("settings", '{"a": 5}');
@@ -226,14 +226,58 @@ test("the saved version the watch brings before the save's answer makes text typ
   await act(() => saving);
   expect(files.text("settings")).toBe('{"a": 6}');
   expect(files.changed("settings")).toBe(false);
+});
 
-  fake.reply("user_file_save", { version: C });
-  const again = files.save("settings");
+test.each([
+  ["the watch brings the saved version before the save's answer", true],
+  ["the save's answer comes before the watch brings the saved version", false],
+])(
+  "text typed back to what the file was while a save is on its way stays a copy, made of the version written, %s",
+  async (_, watchFirst) => {
+    const { files, fake, read } = await followed('{"a": 1}');
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const saving = files.save("settings");
+    files.edit("settings", '{"a": 1}');
+    expect(files.dirty("settings")).toBe(true);
+    if (watchFirst) {
+      read('{"a": 5}', B);
+      expect(files.text("settings")).toBe('{"a": 1}');
+      expect(files.dirty("settings")).toBe(true);
+      expect(files.changed("settings")).toBe(false);
+    }
+    held.release({ version: B });
+    await act(() => saving);
+    if (!watchFirst) read('{"a": 5}', B);
+    expect(files.text("settings")).toBe('{"a": 1}');
+    expect(files.dirty("settings")).toBe(true);
+    expect(files.changed("settings")).toBe(false);
+
+    fake.reply("user_file_save", { version: C });
+    await act(() => files.save("settings"));
+    expect(fake.requests("user_file_save")[1]).toEqual({
+      file: "settings",
+      text: '{"a": 1}',
+      base: B,
+    });
+  },
+);
+
+test("while a save is on its way the text stays the person's though the watch brings the save's own write and then a version written from outside, which the answer leaves the file's", async () => {
+  const { files, fake, read } = await followed('{"a": 1}');
+  const held = fake.hold("user_file_save");
   files.edit("settings", '{"a": 5}');
-  await act(() => again);
-  expect(files.text("settings")).toBe('{"a": 5}');
+  const saving = files.save("settings");
+  read('{"a": 5}', B);
   expect(files.dirty("settings")).toBe(true);
-  expect(files.changed("settings")).toBe(false);
+  read('{"outside": 1}', C);
+  expect(files.text("settings")).toBe('{"a": 5}');
+  expect(files.changed("settings")).toBe(true);
+  held.release({ version: B });
+  await act(() => saving);
+  expect(files.text("settings")).toBe('{"outside": 1}');
+  expect(files.versionOfText("settings")).toBe(C);
+  expect(files.dirty("settings")).toBe(false);
 });
 
 test("a save of a file that did not exist is made of no version", async () => {
