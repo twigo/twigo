@@ -122,22 +122,29 @@ impl UserFiles {
 
     /// Reads both files after a change, and takes each read that parses to a
     /// value: one that does not, as a write in place caught halfway may be
-    /// empty, cut after a leading comment or cut anywhere else, waits for
-    /// the next read, and is taken once it reads the same again.
+    /// empty, cut after a leading comment or cut anywhere else, and a file
+    /// that is not there, as a writer that deletes it and writes it again
+    /// leaves it between the two, waits for the next read, and is taken
+    /// once it reads the same again.
     fn read(&self, settling: &mut [Settling; 2]) -> Read {
         let mut torn = false;
         for (file, settling) in FILES.into_iter().zip(settling) {
             let read = load(&self.path(file));
-            match &read {
+            let settled = match &read {
                 Ok(Some(bytes)) => {
                     let text = jsonc::text(bytes);
                     let whole = matches!(jsonc::parse(&text), Ok(Some(_)));
-                    if settling.read(&text, whole) == Read::Torn {
-                        torn = true;
-                        continue;
-                    }
+                    settling.read(Some(&text), whole)
                 }
-                Ok(None) | Err(_) => *settling = Settling::default(),
+                Ok(None) => settling.read(None, false),
+                Err(_) => {
+                    *settling = Settling::default();
+                    Read::Taken
+                }
+            };
+            if settled == Read::Torn {
+                torn = true;
+                continue;
             }
             self.take(file, read);
         }

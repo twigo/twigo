@@ -63,22 +63,23 @@ pub struct Reading<'a> {
     pub unseen: &'a [(PathBuf, String)],
 }
 
-/// Tells a write caught halfway from a file left as it is: a text that is
+/// Tells a write caught halfway from a file left as it is: a read that is
 /// not whole is torn the first time it is read, and taken once it reads the
 /// same again, as a writer that is done leaves it.
 #[derive(Debug, Default)]
 pub struct Settling {
-    torn: Option<String>,
+    torn: Option<Option<String>>,
 }
 
 impl Settling {
-    /// What a follower makes of `text`, which is `whole` or not.
-    pub fn read(&mut self, text: &str, whole: bool) -> Read {
-        if whole || self.torn.as_deref() == Some(text) {
+    /// What a follower makes of a read that found `text`, or no file, which
+    /// is `whole` or not.
+    pub fn read(&mut self, text: Option<&str>, whole: bool) -> Read {
+        if whole || self.torn.as_ref().map(Option::as_deref) == Some(text) {
             self.torn = None;
             return Read::Taken;
         }
-        self.torn = Some(text.to_owned());
+        self.torn = Some(text.map(str::to_owned));
         Read::Torn
     }
 }

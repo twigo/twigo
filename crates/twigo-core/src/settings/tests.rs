@@ -577,6 +577,68 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
     );
 }
 
+#[test]
+fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{"terminal.usePolicyProxy": true, "forwards.onStart": "stopped"}"#;
+    let keybindings = r#"[{"key": "a", "command": "x"}]"#;
+    write(dir.path(), "settings.json", settings);
+    write(dir.path(), "keybindings.json", keybindings);
+    let files = UserFiles::open(dir.path().to_owned());
+    let mut settling = [Settling::default(), Settling::default()];
+    let remove = || {
+        for file in FILES {
+            fs::remove_file(files.path(file)).unwrap();
+        }
+    };
+    let held = || {
+        (
+            files.for_context("dev"),
+            files.keybindings.borrow().rules.len(),
+            files.settings_text.borrow().is_some(),
+        )
+    };
+    let set = (
+        ForContext {
+            settings: ContextSettings {
+                terminal_use_policy_proxy: true,
+                forwards_on_start: ForwardsOnStart::Stopped,
+            },
+            unreadable: false,
+        },
+        1,
+        true,
+    );
+
+    remove();
+    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert_eq!(held(), set);
+    write(dir.path(), "settings.json", settings);
+    write(dir.path(), "keybindings.json", keybindings);
+    assert_eq!(
+        files.read(&mut settling),
+        Read::Taken,
+        "a writer that deletes and writes again"
+    );
+    assert_eq!(held(), set);
+
+    remove();
+    assert_eq!(files.read(&mut settling), Read::Torn);
+    assert_eq!(held(), set);
+    assert_eq!(files.read(&mut settling), Read::Taken);
+    assert_eq!(
+        held(),
+        (
+            ForContext {
+                settings: ContextSettings::default(),
+                unreadable: false,
+            },
+            0,
+            false,
+        )
+    );
+}
+
 async fn until(what: &str, mut reached: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !reached() {

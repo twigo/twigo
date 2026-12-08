@@ -88,7 +88,7 @@ impl Follower {
             return Read::Taken;
         };
         let parsed = Names::of(&text);
-        if self.settling.read(&text, parsed.is_ok()) == Read::Torn {
+        if self.settling.read(Some(&text), parsed.is_ok()) == Read::Torn {
             return Read::Torn;
         }
         let Ok(names) = parsed else {

@@ -105,13 +105,17 @@ fn only_changes_of_a_file_or_a_watched_directory_count() {
 }
 
 #[test]
-fn a_text_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
+fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
     let mut settling = Settling::default();
-    assert_eq!(settling.read("{\"a\": ", false), Read::Torn);
-    assert_eq!(settling.read("{\"a\": 1", false), Read::Torn);
-    assert_eq!(settling.read("{\"a\": 1", false), Read::Taken);
-    assert_eq!(settling.read("{\"a\": 1}", true), Read::Taken);
-    assert_eq!(settling.read("{\"a\": 1", false), Read::Torn);
+    assert_eq!(settling.read(Some("{\"a\": "), false), Read::Torn);
+    assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Torn);
+    assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Taken);
+    assert_eq!(settling.read(Some("{\"a\": 1}"), true), Read::Taken);
+    assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Torn);
+    assert_eq!(settling.read(None, false), Read::Torn);
+    assert_eq!(settling.read(Some(""), false), Read::Torn);
+    assert_eq!(settling.read(None, false), Read::Torn);
+    assert_eq!(settling.read(None, false), Read::Taken);
 }
 
 #[test]
