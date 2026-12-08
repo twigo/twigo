@@ -25,8 +25,14 @@ export function causeWords({ code, server }: Failure): string {
   return CAUSES[code] ?? reasonOf(server) ?? code;
 }
 
-/** The status bar's word for a list that failed: by the code's family, as kubectl names what refused. */
+/**
+ * The status bar's word for a list that failed: by the code's family, as kubectl names what refused,
+ * but for a plugin kuberc denies, which no sign-in was tried for.
+ */
 export function statusWord(error: Failure): string {
+  if (error.code === "credentials.plugin-denied") {
+    return "Denied by kuberc";
+  }
   switch (error.code.slice(0, error.code.indexOf("."))) {
     case "connect":
       return "Unreachable";
