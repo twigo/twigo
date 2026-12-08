@@ -93,9 +93,9 @@ export function readRules(
   return { rules, removals, problems };
 }
 
-function isRemoval(
-  rule: KeybindingRule | KeybindingRemoval,
-): rule is KeybindingRemoval {
+export function isRemoval<T extends { readonly command: string }>(
+  rule: T,
+): rule is T & { readonly command: `-${string}` } {
   return rule.command.startsWith("-");
 }
 

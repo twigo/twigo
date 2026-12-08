@@ -11,7 +11,11 @@ import type { ErrorLike } from "../errors";
 import type { Problems } from "../problems/service";
 import { newest, Watch } from "../watch";
 import type { KeybindingProblem, KeybindingProblemCode } from "./problems";
-import type { KeybindingRule, KeybindingRemoval } from "./rules";
+import {
+  isRemoval,
+  type KeybindingRule,
+  type KeybindingRemoval,
+} from "./rules";
 import type { Keybindings, KeybindingSource } from "./service";
 
 /**
@@ -92,30 +96,20 @@ function unreadable({ problems }: KeybindingsFile): boolean {
   return problems.some(({ code }) => code === "keybindings.unreadable");
 }
 
-function isRemoval(command: string): command is `-${string}` {
-  return command.startsWith("-");
-}
-
 /** A rule as the keybinding service takes it, with its index in the file's list as the place its problems name. */
 function written(
   { command, key, when, args }: UserRule,
   place: number,
 ): KeybindingRule | KeybindingRemoval {
-  const common = { place, ...(when && { when: when.value }) };
-  if (isRemoval(command.value)) {
-    return {
-      ...common,
-      command: command.value,
-      ...(key && { key: key.value }),
-    };
-  }
-  if (!key) throw new Error("Rust sent a rule that binds no key");
-  return {
-    ...common,
+  const common = {
+    place,
     command: command.value,
-    key: key.value,
-    ...(args !== null && { args }),
+    ...(when && { when: when.value }),
+    ...(key && { key: key.value }),
   };
+  if (isRemoval(common)) return common;
+  if (!key) throw new Error("Rust sent a rule that binds no key");
+  return { ...common, key: key.value, ...(args !== null && { args }) };
 }
 
 function spanOf(rule: UserRule, code: KeybindingProblemCode): TextRange {
