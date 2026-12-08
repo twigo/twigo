@@ -23,6 +23,7 @@ import { registerSpaceColor } from "./spaces/colorCommand";
 import { registerContextModes } from "./spaces/modeCommands";
 import { registerQuickInputCommands } from "./quickaccess/commands";
 import { registerReportCommands } from "./report/commands";
+import { registerUserFiles } from "./userfiles/register";
 import {
   CANCEL_COUNTDOWN,
   COUNTING_DOWN,
@@ -353,6 +354,7 @@ export function registerCore(workbench: Workbench): void {
   registerQuickInputCommands(workbench, rules);
   registerReportCommands(workbench);
   registerAgents(workbench);
+  registerUserFiles(workbench);
   keybindings.register("core", rules);
 
   const menubar: readonly [MenuId, string, readonly string[]][] = [

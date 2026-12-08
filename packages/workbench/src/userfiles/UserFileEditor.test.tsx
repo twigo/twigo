@@ -1,0 +1,402 @@
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { IpcError, type UserFile } from "@twigo/protocol";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import { testWorkbench } from "../fake";
+import type { KeybindingsFile } from "@twigo/protocol";
+import { inWorkbench } from "../testing";
+import { KEYBINDINGS_SCHEMA } from "./schemas";
+import { UserFileEditor } from "./UserFileEditor";
+
+interface FakeModel {
+  value: string;
+  readonly uri: string;
+  listeners: Set<() => void>;
+  edit(text: string): void;
+}
+
+const fake = vi.hoisted(() => ({
+  models: [] as FakeModel[],
+  markers: [] as { model: FakeModel; owner: string; markers: object[] }[],
+  schemas: [] as { uri: string; source: string; schema: object | undefined }[],
+  providers: [] as {
+    provideCompletionItems(
+      model: FakeModel,
+      position: { lineNumber: number; column: number },
+    ): { suggestions: { label: string; range: object }[] };
+  }[],
+}));
+
+vi.mock("../monaco", () => ({
+  MarkerSeverity: { Error: 8 },
+  KeyCode: {},
+  Uri: { from: ({ path }: { path: string }) => path },
+  textOptions: () => ({}),
+  setJsonSchema: (model: string, source: string, schema: object | undefined) =>
+    fake.schemas.push({ uri: model, source, schema }),
+  languages: {
+    CompletionItemKind: { Function: 1, Variable: 2 },
+    registerCompletionItemProvider: (
+      _language: string,
+      provider: (typeof fake.providers)[number],
+    ) => {
+      fake.providers.push(provider);
+      return {
+        dispose: () =>
+          fake.providers.splice(fake.providers.indexOf(provider), 1),
+      };
+    },
+  },
+  editor: {
+    setModelMarkers: (model: FakeModel, owner: string, markers: object[]) =>
+      fake.markers.push({ model, owner, markers }),
+    createModel: (value: string, _language: string, uri: string) => {
+      const model: FakeModel & Record<string, unknown> = {
+        value,
+        uri,
+        listeners: new Set(),
+        edit(text: string) {
+          this.value = text;
+          for (const listener of [...this.listeners]) listener();
+        },
+        getValue() {
+          return this.value;
+        },
+        setValue(text: string) {
+          this.edit(text);
+        },
+        getPositionAt(offset: number) {
+          const before = this.value.slice(0, offset).split("\n");
+          return {
+            lineNumber: before.length,
+            column: (before[before.length - 1]?.length ?? 0) + 1,
+          };
+        },
+        getValueInRange(range: { endColumn: number; startLineNumber: number }) {
+          const line = this.value.split("\n")[range.startLineNumber - 1] ?? "";
+          return line.slice(0, range.endColumn - 1);
+        },
+        onDidChangeContent(listener: () => void) {
+          this.listeners.add(listener);
+          return { dispose: () => this.listeners.delete(listener) };
+        },
+      };
+      fake.models.push(model);
+      return model;
+    },
+    create: (host: HTMLElement) => {
+      const input = document.createElement("textarea");
+      host.append(input);
+      return {
+        saveViewState: () => ({}),
+        restoreViewState: () => undefined,
+        focus: () => input.focus(),
+        dispose: () => undefined,
+      };
+    },
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  fake.models.length = 0;
+  fake.markers.length = 0;
+  fake.schemas.length = 0;
+  fake.providers.length = 0;
+});
+
+const last = <T,>(items: readonly T[]): T | undefined =>
+  items[items.length - 1];
+
+const SCHEMA = { type: "object", properties: { "list.flash": {} } };
+
+function scripted(
+  file: UserFile,
+  text: string | null,
+  version = "v1",
+): FakeBackend {
+  const backend = createFake();
+  backend.reply("user_file_watch", (_request, stream) => {
+    stream.push({ file, text, version: text === null ? null : version });
+    return null;
+  });
+  backend.reply("settings_schema", JSON.stringify(SCHEMA));
+  return backend;
+}
+
+async function shown(file: UserFile, backend: FakeBackend) {
+  await import("./JsonEditor");
+  const workbench = await testWorkbench(backend);
+  const Wrapper = inWorkbench(workbench);
+  render(
+    <Wrapper>
+      <UserFileEditor file={file} />
+    </Wrapper>,
+  );
+  await waitFor(() => {
+    expect(fake.models).toHaveLength(1);
+  });
+  const model = fake.models[0];
+  if (!model) throw new Error("no model");
+  return { workbench, model };
+}
+
+const type = (model: FakeModel, text: string) => {
+  act(() => {
+    model.edit(text);
+  });
+};
+
+test("the editor shows the file's text in a model of its own, checked against the core's schema for the settings and the rules' shape for the keybindings", async () => {
+  const { model } = await shown("settings", scripted("settings", '{"a": 1}'));
+  expect(model.value).toBe('{"a": 1}');
+  expect(model.uri).toBe("/settings.json");
+  await waitFor(() => {
+    expect(fake.schemas).toEqual([
+      {
+        uri: "/settings.json",
+        source: "twigo-schema:/settings",
+        schema: SCHEMA,
+      },
+    ]);
+  });
+  cleanup();
+  expect(last(fake.schemas)).toEqual({
+    uri: "/settings.json",
+    source: "twigo-schema:/settings",
+    schema: undefined,
+  });
+  fake.schemas.length = 0;
+
+  const rules = scripted("keybindings", "[]");
+  await shown("keybindings", rules);
+  await vi.waitFor(() => {
+    expect(last(fake.schemas)?.schema).toEqual(KEYBINDINGS_SCHEMA);
+  });
+  expect(rules.requests("settings_schema")).toEqual([]);
+});
+
+test("typing makes the toolbar offer Save, which sends the text with the version it was edited from", async () => {
+  const backend = scripted("settings", '{"a": 1}');
+  backend.reply("user_file_save", { version: "v2" });
+  const { workbench, model } = await shown("settings", backend);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(workbench.editors.isDirty("twigo:///settings")).toBe(false);
+
+  type(model, '{"a": 2}');
+  expect(workbench.editors.isDirty("twigo:///settings")).toBe(true);
+  await act(async () => {
+    screen.getByRole("button", { name: /Save/ }).click();
+    await Promise.resolve();
+  });
+  expect(backend.requests("user_file_save")).toEqual([
+    { file: "settings", text: '{"a": 2}', base: "v1" },
+  ]);
+  expect(workbench.editors.isDirty("twigo:///settings")).toBe(false);
+  expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+});
+
+test("a change on disk while the text is clean replaces the text, and one under unsaved text says so with Reload and Keep mine", async () => {
+  const backend = scripted("settings", '{"a": 1}');
+  const { model } = await shown("settings", backend);
+  const push = (text: string, version: string) => {
+    act(() => {
+      backend
+        .stream("user_file_watch")
+        .push({ file: "settings", text, version });
+    });
+  };
+  push('{"a": 2}', "v2");
+  expect(model.value).toBe('{"a": 2}');
+  expect(screen.queryByText("Changed on disk")).toBeNull();
+
+  type(model, '{"a": 5}');
+  push('{"a": 3}', "v3");
+  expect(model.value).toBe('{"a": 5}');
+  expect(screen.getByText("Changed on disk")).toBeDefined();
+  act(() => {
+    screen.getByRole("button", { name: "Reload" }).click();
+  });
+  expect(model.value).toBe('{"a": 3}');
+  expect(screen.queryByText("Changed on disk")).toBeNull();
+});
+
+test("Keep mine keeps the text and takes the file's version as the base of the next save", async () => {
+  const backend = scripted("settings", '{"a": 1}');
+  backend.reply("user_file_save", { version: "v4" });
+  const { model } = await shown("settings", backend);
+  type(model, '{"a": 5}');
+  act(() => {
+    backend
+      .stream("user_file_watch")
+      .push({ file: "settings", text: '{"a": 3}', version: "v3" });
+  });
+  act(() => {
+    screen.getByRole("button", { name: "Keep mine" }).click();
+  });
+  expect(screen.queryByText("Changed on disk")).toBeNull();
+  await act(async () => {
+    screen.getByRole("button", { name: /Save/ }).click();
+    await Promise.resolve();
+  });
+  expect(backend.requests("user_file_save")).toEqual([
+    { file: "settings", text: '{"a": 5}', base: "v3" },
+  ]);
+});
+
+const RULE_FILE = '[\n  { "key": "mod+k", "command": "no.such" }\n]';
+
+function problemsOf(version: string): KeybindingsFile {
+  return {
+    version,
+    rules: [
+      {
+        span: { start: 4, end: 40 },
+        key: { value: "mod+k", span: { start: 13, end: 20 } },
+        command: {
+          value: "no.such",
+          span: {
+            start: RULE_FILE.indexOf('"no.such"'),
+            end: RULE_FILE.indexOf('"no.such"') + '"no.such"'.length,
+          },
+        },
+        when: null,
+        args: null,
+      },
+    ],
+    problems: [],
+  };
+}
+
+test("the markers of the keybindings are those of the version on screen, placed by the spans, and none for text the person changed", async () => {
+  const backend = scripted("keybindings", RULE_FILE, "v1");
+  backend.reply("keybindings_watch", (_request, stream) => {
+    stream.push(problemsOf("v1"));
+    return null;
+  });
+  const { model } = await shown("keybindings", backend);
+  await waitFor(() => {
+    expect(last(fake.markers)?.markers).toHaveLength(1);
+  });
+  expect(last(fake.markers)).toMatchObject({
+    owner: "twigo",
+    markers: [
+      {
+        startLineNumber: 2,
+        startColumn: 32,
+        endLineNumber: 2,
+        endColumn: 41,
+      },
+    ],
+  });
+
+  type(model, `${RULE_FILE}\n`);
+  expect(last(fake.markers)?.markers).toEqual([]);
+});
+
+test("the keybindings editor completes the public commands and removals in a command, the context keys in a when, and nothing in another model", async () => {
+  const backend = scripted("keybindings", "[]");
+  const { workbench, model } = await shown("keybindings", backend);
+  workbench.commands.register({
+    id: "test.public",
+    title: "Public",
+    category: "Test",
+    run: () => undefined,
+  });
+  workbench.commands.register({
+    id: "test.private",
+    title: "Private",
+    category: "Test",
+    internal: true,
+    run: () => undefined,
+  });
+  const provider = fake.providers[0];
+  if (!provider) throw new Error("no provider");
+  const at = (text: string) => {
+    act(() => {
+      model.edit(text);
+    });
+    return provider.provideCompletionItems(model, {
+      lineNumber: 1,
+      column: text.length + 1,
+    }).suggestions;
+  };
+  const commands = at('{ "command": "test.p').map(({ label }) => label);
+  expect(commands).toContain("test.public");
+  expect(commands).toContain("-test.public");
+  expect(commands).not.toContain("test.private");
+  expect(at('{ "command": "test.p')[0]?.range).toMatchObject({
+    startColumn: 15,
+    endColumn: 21,
+  });
+
+  const keys = at('{ "when": "editorF').map(({ label }) => label);
+  expect(keys).toContain("editorFocus");
+  expect(keys).not.toContain("userFile.dirty");
+  expect(at('{ "key": "mod+')).toEqual([]);
+  expect(at('{ "command": "test.p')).not.toEqual([]);
+  const other: FakeModel = { ...model, uri: "/other.json" };
+  expect(
+    provider.provideCompletionItems(other, { lineNumber: 1, column: 21 })
+      .suggestions,
+  ).toEqual([]);
+
+  cleanup();
+  expect(fake.providers).toEqual([]);
+});
+
+test("a file that cannot be followed is reported, and the editor stays a skeleton", async () => {
+  const backend = createFake();
+  backend.reply("user_file_watch", () => {
+    throw new IpcError("internal.request", "no watch");
+  });
+  const workbench = await testWorkbench(backend);
+  const report = vi.spyOn(workbench, "report");
+  const Wrapper = inWorkbench(workbench);
+  render(
+    <Wrapper>
+      <UserFileEditor file="settings" />
+    </Wrapper>,
+  );
+  await waitFor(() => {
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+  expect(report.mock.calls[0]?.[0]).toMatchObject({ code: "internal.request" });
+  expect(fake.models).toEqual([]);
+});
+
+test("a focus asked for before the editor is on screen goes to it once it is, and one asked for later goes to it at once", async () => {
+  const backend = scripted("settings", "{}");
+  const workbench = await testWorkbench(backend);
+  workbench.userFiles.focus("settings");
+  const Wrapper = inWorkbench(workbench);
+  render(
+    <Wrapper>
+      <UserFileEditor file="settings" />
+    </Wrapper>,
+  );
+  await waitFor(() => {
+    expect(document.activeElement?.tagName).toBe("TEXTAREA");
+  });
+  (document.activeElement as HTMLElement).blur();
+  expect(document.activeElement?.tagName).toBe("BODY");
+  act(() => {
+    workbench.userFiles.focus("settings");
+  });
+  expect(document.activeElement?.tagName).toBe("TEXTAREA");
+});
+
+test("the settings editor completes nothing of its own", async () => {
+  await shown("settings", scripted("settings", "{}"));
+  expect(fake.providers).toEqual([]);
+  expect(
+    within(document.body).queryByRole("button", { name: /Save/ }),
+  ).toBeNull();
+});

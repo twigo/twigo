@@ -39,6 +39,8 @@ async function withEveryEnablement() {
   workbench.keys.set("quickOpenToSide", true);
   workbench.keys.set("quickOpenCanPickMany", true);
   workbench.keys.set("operationCountingDown", true);
+  workbench.keys.set("userFile.dirty", true);
+  workbench.keys.set("userFile.changed", true);
   workbench.keys.set("space.id", "dev");
   workbench.keys.set("operationUndo", ["dev"]);
   workbench.keys.set("resource.scalable", true);

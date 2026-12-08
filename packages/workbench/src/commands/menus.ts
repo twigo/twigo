@@ -33,6 +33,8 @@ export type MenuId =
   | "edit/diff"
   | "edit/preview"
   | "edit/answer"
+  | "userFile/toolbar"
+  | "userFile/changed"
   | "space/context"
   | "agents/page"
   | "agents/client"
