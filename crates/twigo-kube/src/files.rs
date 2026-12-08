@@ -41,10 +41,11 @@ const DEBOUNCE: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_millis(200);
 /// How long after a read first found a file missing, or could not read it,
 /// a read takes it as missing, or as a text that is not whole that
-/// followed, so that a writer that deletes it and writes it again within
-/// that time, as `stow -D` and then `stow` or a sync client's delete and
-/// download may, or a link to it whose end goes and comes back, loosens
-/// nothing, even where it makes the file empty first and fills it later.
+/// followed, whatever was read between, so that a writer that deletes it
+/// and writes it again within that time, as `stow -D` and then `stow` or a
+/// sync client's delete and download may, or a link to it whose end goes
+/// and comes back, loosens nothing, even where it makes the file empty
+/// first and fills it later.
 const MISSING: Duration = Duration::from_secs(2);
 /// How often a watch walks the ways to its files again while one may move
 /// with no event it gets.
