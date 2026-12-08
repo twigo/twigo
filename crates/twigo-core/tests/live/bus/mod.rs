@@ -19,11 +19,14 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8s_openapi::api::authorization::v1::{
+    ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
+};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, ServiceAccount};
-use k8s_openapi::api::rbac::v1::RoleBinding;
-use kube::Api;
+use k8s_openapi::api::rbac::v1::{ClusterRole, PolicyRule, Role, RoleBinding};
 use kube::api::{DeleteParams, PostParams};
-use kube::config::{AuthInfo, Kubeconfig, NamedAuthInfo};
+use kube::config::{AuthInfo, KubeConfigOptions, Kubeconfig, NamedAuthInfo};
+use kube::{Api, Config};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
@@ -288,12 +291,66 @@ where
     .unwrap()
 }
 
+/// A review of the first resource `role` grants, and a panic where it grants
+/// none: the account answers as it does without the binding, so nothing tells
+/// that the binding is seen.
+async fn granted(cluster: &Cluster, namespace: &str, role: &Value) -> ResourceAttributes {
+    let name = role["name"].as_str().expect("the role's name");
+    let rules = match role["kind"].as_str() {
+        Some("Role") => {
+            Api::<Role>::namespaced(cluster.admin.clone(), namespace)
+                .get(name)
+                .await
+                .unwrap()
+                .rules
+        }
+        Some("ClusterRole") => {
+            Api::<ClusterRole>::all(cluster.admin.clone())
+                .get(name)
+                .await
+                .unwrap()
+                .rules
+        }
+        kind => panic!("a binding to {kind:?} {name}"),
+    };
+    let rule = rules.into_iter().flatten().find_map(
+        |PolicyRule {
+             api_groups,
+             resources,
+             resource_names,
+             verbs,
+             ..
+         }| {
+            let resource = resources?.into_iter().next()?;
+            let (resource, subresource) = match resource.split_once('/') {
+                Some((resource, subresource)) => {
+                    (resource.to_owned(), Some(subresource.to_owned()))
+                }
+                None => (resource, None),
+            };
+            Some(ResourceAttributes {
+                namespace: Some(namespace.to_owned()),
+                verb: verbs.into_iter().next(),
+                group: api_groups?.into_iter().next(),
+                resource: Some(resource),
+                subresource,
+                name: resource_names.and_then(|names| names.into_iter().next()),
+                ..ResourceAttributes::default()
+            })
+        },
+    );
+    rule.unwrap_or_else(|| panic!("the role {name} grants no resource a review can ask for"))
+}
+
+/// Returns once the API server allows the account what `role` grants: until
+/// its RBAC has seen the binding, the test's first request would be refused.
 pub async fn as_account(
     cluster: &Cluster,
     namespace: &str,
     name: &str,
     role: Value,
 ) -> (tempfile::TempDir, Started, Windows, String) {
+    let asked = granted(cluster, namespace, &role).await;
     let accounts = Api::<ServiceAccount>::namespaced(cluster.admin.clone(), namespace);
     create(&accounts, json!({ "metadata": { "name": name } })).await;
     let mut role_ref = role;
@@ -340,6 +397,25 @@ pub async fn as_account(
         ..NamedAuthInfo::default()
     }];
     kubeconfig.current_context = Some(context.clone());
+    let config = Config::from_custom_kubeconfig(kubeconfig.clone(), &KubeConfigOptions::default())
+        .await
+        .unwrap();
+    let reviews = Api::<SelfSubjectAccessReview>::all(kube::Client::try_from(config).unwrap());
+    eventually("the API server's RBAC has seen the binding", || async {
+        let review = SelfSubjectAccessReview {
+            spec: SelfSubjectAccessReviewSpec {
+                resource_attributes: Some(asked.clone()),
+                non_resource_attributes: None,
+            },
+            ..SelfSubjectAccessReview::default()
+        };
+        let answered = reviews
+            .create(&PostParams::default(), &review)
+            .await
+            .unwrap();
+        answered.status.is_some_and(|status| status.allowed)
+    })
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
     std::fs::write(&path, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
