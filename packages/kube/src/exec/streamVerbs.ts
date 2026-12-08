@@ -35,7 +35,7 @@ export function streamRequires(
   return [
     {
       when: key("get"),
-      reason: `You may not get pods/${subresource}`,
+      reason: `You may not get pods/${subresource}; Twigo needs get, kubectl's SPDY only create`,
     },
     {
       when: `!${STREAM_NEEDS_CREATE} || ${key("create")}`,

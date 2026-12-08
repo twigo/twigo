@@ -262,7 +262,7 @@ const STREAMS = [
 test.each(STREAMS)(
   "$command needs get, and create from Kubernetes 1.35, as RBAC and the release say",
   async ({ command, subresource, noun }) => {
-    const get = `You may not get pods/${subresource}`;
+    const get = `You may not get pods/${subresource}; Twigo needs get, kubectl's SPDY only create`;
     const create = `From Kubernetes 1.35 ${noun} also needs create on pods/${subresource}`;
     const cases: [string | Error, string[], string | undefined][] = [
       ["v1.37.3", [], undefined],

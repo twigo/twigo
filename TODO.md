@@ -11,7 +11,7 @@ Findings that belong to no step yet.
   - An http API server goes through an HTTP proxy's CONNECT tunnel, where Go sends the proxy the request in absolute form.
   - No test reaches a cluster through an https proxy, whose certificate would have to be in the OS trust store.
   - hyper-util 0.1.21's tunnel keeps no status but 407, so an HTTP proxy's 403 and 502 read alike.
-- Exec, attach and port-forward open only WebSockets, which the API server authorizes as `get`, and from 1.35 as `create` too, while kubectl falls back to SPDY, which needs `create` alone: a role that grants `create` and no `get` opens no stream in Twigo that kubectl opens, and the refusal says so (ARCHITECTURE 6.3, [decision](docs/decisions/pod-stream-access.md)).
+- Exec, attach and port-forward open only WebSockets, which the API server authorizes as `get`, and from 1.35 as `create` too, while kubectl falls back to SPDY, which needs `create` alone: a role that grants `create` and no `get` opens no stream in Twigo that kubectl opens, and the disabled verb's reason and the refusal say so (ARCHITECTURE 6.3, [decision](docs/decisions/pod-stream-access.md)).
   An SPDY fallback in `twigo-sessions` waits for people who meet it; kube-rs has none.
 - `twigo-netmon` on macOS is tested only for registering its listeners: no test provokes a wake or a network change there, while on Linux a private bus and a dummy link do.
 - After a GOAWAY that came between requests, hyper-util 0.1.21 sends the requests it hands back unsent again by itself, dialling a connection for each, below the gate of `crates/twigo-kube/src/client/connections.rs`; its public API tells such a retry from a failed request in no way (`retry_canceled_requests`).

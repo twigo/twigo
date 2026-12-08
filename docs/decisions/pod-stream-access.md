@@ -6,7 +6,7 @@ Decided 2026-12-08.
 
 - Shell, Attach and Forward need `get` on `pods/exec`, `pods/attach` and `pods/portforward` on Kubernetes 1.33 and 1.34, and `get` and `create` from 1.35.
   Twigo opens each over a WebSocket, which the API server authorizes as `get`, and from 1.35 as `create` too.
-- Their commands require both through `access_review`, disabled with the missing verb as the reason.
+- Their commands require both through `access_review`, disabled with the missing verb as the reason; the reason for `get` adds that Twigo needs it where kubectl's SPDY needs only `create`, as the refusal's words do.
   `create` is required only where `cluster.streamNeedsCreate` is true, which the webview sets on a list's and an object page's scope from the context's `cluster_version`.
   A release that is not known, or not read, requires `get` alone, and a refusal that may come says the rest.
   Forward asks across the row's namespace, as the other keys without a name do.
@@ -21,7 +21,7 @@ Decided 2026-12-08.
 ## Why
 
 - Twigo cannot open a stream kubectl opens: kubectl's WebSocket upgrade fails with `get` refused, its handshake error is an upgrade failure, and it opens the same stream over SPDY's `POST`, which needs `create` alone ([`exec.go`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/staging/src/k8s.io/kubectl/pkg/cmd/exec/exec.go#L158-L160), [`roundtripper.go`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/staging/src/k8s.io/client-go/transport/websocket/roundtripper.go#L128-L156)).
-  A person with such a role sees `403` in Twigo and a working shell in kubectl, and the API server's words do not say why.
+  A person with such a role sees `403` in Twigo and a working shell in kubectl, and the API server's words do not say why, so the disabled verb's reason, which the person meets first, and the refusal that follows say it.
 - The second check's refusal carries RBAC's reason, which is empty, so the message is `pods "web-0" is forbidden: ` and says no verb ([`ensureAuthorizedForVerb`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/pkg/registry/core/pod/rest/authorize.go#L31-L63), [`rbac.go`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/plugin/pkg/auth/authorizer/rbac/rbac.go#L121-L126)).
   The check is in each subresource's `Connect` behind `AuthorizePodWebsocketUpgradeCreatePermission`, Beta and on by default from 1.35 ([`ExecREST.Connect`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/pkg/registry/core/pod/rest/subresources.go#L180-L186), [the gate](https://github.com/kubernetes/kubernetes/blob/v1.35.0/pkg/features/kube_features.go#L1152-L1154)), and v1.37.0 holds it the same ([`kube_features.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/features/kube_features.go#L1370-L1372)).
 - A review before the upgrade turns a `403` into a disabled verb with its reason, and the review after it names what a role lacks where the offer could not know: a cluster whose release is unread, and a rule that lists `resourceNames`, which Forward's offer cannot see.
