@@ -345,7 +345,7 @@ impl Watched {
     }
 
     /// Watches `dir`, never the root directory, or says why not, in words
-    /// that name no path: a notify error's name its paths.
+    /// that name no path: a notify error's words name its paths.
     fn watch(&mut self, dir: &Path) -> Result<(), String> {
         if dir.parent().is_none() {
             return Err(ROOT.to_owned());
