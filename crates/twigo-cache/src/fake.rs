@@ -571,8 +571,9 @@ impl Fake {
         state.change(group, resource, namespace, "DELETED", None, object);
     }
 
-    /// Answers the reviews of `verb` on `resource` in `namespace` yes, or in
-    /// every namespace with none, for every name and no subresource.
+    /// Answers the reviews of `verb` on `resource` in `namespace` yes, for
+    /// every name and no subresource; with no namespace, only the review asked
+    /// with none, as a list across every namespace is, never a namespaced one.
     pub fn allow(&self, namespace: Option<&str>, verb: &str, resource: &str) {
         self.state()
             .allowed
