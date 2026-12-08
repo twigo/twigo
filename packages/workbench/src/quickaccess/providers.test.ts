@@ -66,19 +66,6 @@ test("> lists enabled commands with their keys and filters them", async () => {
   expect(labels(some)).not.toContain("Go: Show All Commands");
 });
 
-test("> hides what a commandPalette item hides", async () => {
-  const workbench = await testWorkbench(createFake());
-  workbench.menus.append("commandPalette", {
-    command: "workbench.action.togglePanel",
-    when: "false",
-  });
-  const resolved = workbench.quickAccess.resolve(">");
-  const found = (await resolved?.provider.items("", NOWHERE)) ?? [];
-  expect(found.some((item) => item.id === "workbench.action.togglePanel")).toBe(
-    false,
-  );
-});
-
 test("> leaves out an internal command", async () => {
   const workbench = await testWorkbench(createFake());
   workbench.commands.register({

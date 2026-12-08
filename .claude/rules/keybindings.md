@@ -29,7 +29,7 @@ paths:
 - A context key is a `ContextKeyDescriptor` (type, one line of description, `internal` where it is plumbing or only a menu's lookup answers it) registered where its feature registers its commands, never set or read unregistered; the workbench's are in `contextkey/keys.ts`, kube's beside their features.
   A family is one entry ending in `.*`.
 - A new public key is named in ARCHITECTURE 5.1, which `packages/kube/src/completeness.test.ts` holds; an internal one is named in the list before it, never in the public one.
-- A command that acts on what its caller names in its arguments is `internal: true`, never hidden by a menu item whose `when` is `false`; one that acts on what is in hand (`object.subject`, `forward.id`) is public, enabled by the keys that say one is in hand.
+- A command that acts on what its caller names in its arguments is `internal: true`; one that acts on what is in hand (`object.subject`, `forward.id`) is public, enabled by the keys that say one is in hand, which is all the palette offers it by.
 - An editor registers what takes its focus while it draws it (`Editors.focus`, ARCHITECTURE 4.3), and the element its scope sits on has `tabIndex={-1}`, so a press inside the editor keeps the scope's keys; `packages/kube/src/editorFocus.test.tsx` holds each editor to both, with a fixture for a new one.
 - A rule of `keybindings.json` is read on its own: one that does not parse or names something that does not exist is left out and reported with its place, and the others apply.
   A core or built-in rule that cannot be taken throws where the registry is strict.

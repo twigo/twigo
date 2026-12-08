@@ -34,9 +34,9 @@ const HISTORY = appKey("quickaccess/history", {
 });
 const HISTORY_SIZE = 20;
 
-/** `>`: every command that is not internal and its `commandPalette` item lets show, recently used first (legacy commandHistory). */
+/** `>`: every command that is not internal and is enabled where the palette was opened, recently used first (legacy commandHistory). */
 export function commandsProvider(workbench: Workbench): QuickAccessProvider {
-  const { commands, menus, keybindings, state } = workbench;
+  const { commands, keybindings, state } = workbench;
   const history = () => state.get(null, HISTORY);
   return {
     prefix: ">",
@@ -53,7 +53,6 @@ export function commandsProvider(workbench: Workbench): QuickAccessProvider {
       const items = commands
         .all()
         .filter((command) => !command.internal)
-        .filter((command) => menus.shows("commandPalette", command.id, lookup))
         .filter((command) => commands.enabled(command.id, lookup))
         .map((command) => {
           const keybinding = keybindings.keysOf(command.id);

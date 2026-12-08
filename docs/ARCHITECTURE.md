@@ -1557,7 +1557,7 @@ One input, with providers registered by prefix (VS Code `QuickAccessRegistry` me
 | Prefix        | Provider                                                                                                                                                                                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(none)_ ⌘P   | Go to resource: names from the space's live upstreams, recently opened objects, and a metadata search per kind when asked                                                                                                                                     |
-| `>` ⌘⇧P       | Commands. Shows only commands that are not internal and whose `commandPalette` menu `when` holds; recently used first (legacy `commandHistory`)                                                                                                               |
+| `>` ⌘⇧P       | Commands. Shows only commands that are not internal and are enabled where it was opened; recently used first (legacy `commandHistory`)                                                                                                                        |
 | `:`           | k9s grammar: `:deploy`, `:po payments /api app=web @prod-eu`, a kind by its plural, singular, kind or short name, matched fuzzily while it is the only word; user-defined aliases (`fred: pod fred app=blee`) are not built. Opens or focuses a `list` editor |
 | `@`           | Symbols of the current editor: the documents of a Helm release's Manifest view, the only editor that publishes them (4.3)                                                                                                                                     |
 | `ctx `, `ns ` | Switch or create a space; set the namespace scope                                                                                                                                                                                                             |
@@ -2442,7 +2442,6 @@ interface Command extends CommandDescriptor {
 
 - **Menus are data that point at commands**, with `group`, `order` and `when`, as VS Code's MenuRegistry, and `pin`, a when-expression where the item keeps its place on a row of actions, before More (4.3).
   The menu IDs:
-  - `commandPalette`
   - `resource/context` (row context menu)
   - `resource/details` (the row of actions in the header of the details and of an object editor, 4.3, whose first two pinned verbs a hovered row shows, 4.4)
   - `resource/marked` (marked rows' bar, 4.4)
