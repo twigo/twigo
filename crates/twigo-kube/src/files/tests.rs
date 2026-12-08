@@ -318,6 +318,21 @@ fn a_link_in_the_root_directory_is_followed_and_taken_to_stay_as_it_is() {
 
 #[cfg(unix)]
 #[test]
+fn a_way_is_walked_while_it_passes_a_link_or_ends_in_the_root_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir(root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+    let top = PathBuf::from(format!("/twigo-no-such-{}", std::process::id()));
+
+    assert!(!way(&root.join("real/settings.json")).walked());
+    assert!(way(&root.join("link/settings.json")).walked());
+    assert!(way(&top.join("settings.json")).walked());
+    assert!(way(&top.join("twigo/settings.json")).walked());
+}
+
+#[cfg(unix)]
+#[test]
 fn the_root_directory_is_never_watched() {
     let dir = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/", dir.path().join("to-root")).unwrap();

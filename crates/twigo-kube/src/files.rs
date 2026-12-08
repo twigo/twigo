@@ -10,7 +10,9 @@
 //! than watch a link's directory, unless it watches that directory for an
 //! end: on macOS that would bring every file event below it into the watch,
 //! as notify's FSEvents stream gets a directory's whole tree and drops what
-//! is not watched only in its callback.
+//! is not watched only in its callback. For that reason it never watches the
+//! root directory, and walks a way that ends there, so a top-level directory
+//! made later is seen too.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -40,8 +42,8 @@ const RETRY: Duration = Duration::from_millis(200);
 /// `stow -D` and then `stow` or a sync client's delete and download may,
 /// loosens nothing.
 const MISSING: Duration = Duration::from_secs(2);
-/// How often a watch walks the ways to its files again while one passes a
-/// symbolic link.
+/// How often a watch walks the ways to its files again while one may move
+/// with no event it gets.
 const RECHECK: Duration = Duration::from_secs(2);
 
 /// Why a file whose way ends in the root directory goes unseen: on macOS a
@@ -181,7 +183,7 @@ impl Watch {
             ways: Vec::new(),
         };
         let unseen = watched.follow(&files, walk(&files));
-        let (mut linked, mut walked) = (watched.linked(), Instant::now());
+        let (mut walks, mut walked) = (watched.walks(), Instant::now());
         let shared = Arc::new(Mutex::new(watched));
         let weak = Arc::downgrade(&shared);
         let mut last = read(Reading {
@@ -204,7 +206,7 @@ impl Watch {
                     while last != Read::Ended {
                         let wake = again
                             .into_iter()
-                            .chain(linked.then(|| walked + RECHECK))
+                            .chain(walks.then(|| walked + RECHECK))
                             .min();
                         let result = match wake {
                             Some(wake) => match received
@@ -226,7 +228,7 @@ impl Watch {
                             let ways =
                                 if changed || again.is_some_and(|again| again <= Instant::now()) {
                                     walk(&files)
-                                } else if linked && walked.elapsed() >= RECHECK {
+                                } else if walks && walked.elapsed() >= RECHECK {
                                     walked = Instant::now();
                                     match watched.moved(&files) {
                                         Some(ways) => ways,
@@ -238,7 +240,7 @@ impl Watch {
                             // Before the read, so that a file written meanwhile
                             // in a directory that has just appeared is seen.
                             let unseen = watched.follow(&files, ways);
-                            (linked, walked) = (watched.linked(), Instant::now());
+                            (walks, walked) = (watched.walks(), Instant::now());
                             unseen
                         };
                         drop(shared);
@@ -284,10 +286,9 @@ impl Watched {
         }
     }
 
-    /// Whether a way to a file passes a symbolic link, which only a walk sees
-    /// pointed elsewhere.
-    fn linked(&self) -> bool {
-        self.ways.iter().any(|way| !way.links.is_empty())
+    /// Whether a way to a file may move with no event the watch gets.
+    fn walks(&self) -> bool {
+        self.ways.iter().any(Way::walked)
     }
 
     /// The ways to `files` now, where they are no longer those last
@@ -385,6 +386,19 @@ struct Way {
     /// or Fedora Atomic's `/home`, which it follows and takes to stay as
     /// they are.
     links: Vec<PathBuf>,
+}
+
+impl Way {
+    /// Whether only a walk sees it move: it passes a symbolic link, which
+    /// may be pointed elsewhere, or ends in the root directory, which the
+    /// watch does not watch for the top-level directory it needs.
+    fn walked(&self) -> bool {
+        !self.links.is_empty()
+            || self
+                .end
+                .as_ref()
+                .is_some_and(|(dir, _)| dir.parent().is_none())
+    }
 }
 
 fn walk(files: &[PathBuf]) -> Vec<Way> {
