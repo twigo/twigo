@@ -50,8 +50,8 @@ interface Saving {
  * as it follows it, and the person's unsaved text over it, if there is any.
  * A copy lives in memory and, as a YAML editor's does, in a backup in the
  * app's state, so closing the editor keeps it and so does a quit. A text that
- * is the file again ends the copy, and so does a save, whose answer alone ends
- * it while the save is on its way.
+ * is the file again ends the copy, but never while a save is on its way: the
+ * save's end, answered or refused, ends it then.
  *
  * A file that changes while the person has no copy is taken at once. One that
  * changes under a copy is `changed`: the editor says so and offers Reload and
@@ -166,8 +166,8 @@ export class UserFiles {
   }
 
   /**
-   * Sends the text with the version it was made of. Until the answer the
-   * text stays the person's copy, whatever the watch brings and whatever is
+   * Sends the text with the version it was made of. Until the save ends
+   * the text stays the person's copy, whatever the watch brings and whatever is
    * typed, as VS Code never takes the disk's text while it saves. What was
    * written is the file unless the watch has brought a version since; what
    * was typed meanwhile is made of the version written, so a newer one is a
@@ -209,11 +209,10 @@ export class UserFiles {
         held.disk = { text: copy.text, version };
       }
       held.copy =
-        shown === copy.text || shown === (held.disk?.text ?? "")
-          ? undefined
-          : { text: shown, base: version };
+        shown === copy.text ? undefined : { text: shown, base: version };
     } finally {
       this.#saving.delete(file);
+      if (held.copy?.text === (held.disk?.text ?? "")) held.copy = undefined;
       this.#changed(file);
     }
   }

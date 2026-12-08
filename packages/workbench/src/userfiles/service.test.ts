@@ -297,6 +297,67 @@ test.each([
   },
 );
 
+const ENDS: readonly {
+  name: string;
+  typed: string | undefined;
+  watch: readonly [string, string] | undefined;
+  answered: boolean;
+  text: string;
+  version: string;
+}[] = [
+  {
+    name: "text typed back to the file's, then the core refuses",
+    typed: '{"a": 1}',
+    watch: undefined,
+    answered: false,
+    text: '{"a": 1}',
+    version: A,
+  },
+  {
+    name: "the watch bringing the text typed, then the core refuses",
+    typed: '{"x": 9}',
+    watch: ['{"x": 9}', C],
+    answered: false,
+    text: '{"x": 9}',
+    version: C,
+  },
+  {
+    name: "the watch bringing the text typed, then the save is answered",
+    typed: '{"x": 9}',
+    watch: ['{"x": 9}', C],
+    answered: true,
+    text: '{"x": 9}',
+    version: C,
+  },
+  {
+    name: "the watch bringing the save's own write, then the save fails",
+    typed: undefined,
+    watch: ['{"a": 5}', B],
+    answered: false,
+    text: '{"a": 5}',
+    version: B,
+  },
+];
+
+test.each(ENDS)(
+  "a copy whose text is the file's when a save ends is no copy: $name",
+  async ({ typed, watch, answered, text, version }) => {
+    const { files, fake, read } = await followed('{"a": 1}');
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const saving = files.save("settings");
+    if (typed !== undefined) files.edit("settings", typed);
+    if (watch) read(...watch);
+    if (answered) held.release({ version: B });
+    else held.refuse("user-file.unsaved", "write failed");
+    await act(() => saving.catch(() => undefined));
+    expect(files.text("settings")).toBe(text);
+    expect(files.versionOfText("settings")).toBe(version);
+    expect(files.dirty("settings")).toBe(false);
+    expect(files.changed("settings")).toBe(false);
+  },
+);
+
 test("while a save is on its way the text stays the person's though the watch brings the save's own write and then a version written from outside, which the answer leaves the file's", async () => {
   const { files, fake, read } = await followed('{"a": 1}');
   const held = fake.hold("user_file_save");
