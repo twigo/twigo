@@ -30,8 +30,9 @@ function file(
   version: string,
   rules: readonly UserRule[],
   problems: KeybindingsFile["problems"] = [],
+  leftOut = 0,
 ): KeybindingsFile {
-  return { version, rules: [...rules], problems: [...problems] };
+  return { version, rules: [...rules], problems: [...problems], leftOut };
 }
 
 const UNREADABLE: KeybindingsFile["problems"] = [
@@ -176,11 +177,65 @@ test("the rules Rust finds wrong in their shape stay Rust's, with the rest of th
       message: "A rule needs a command.",
     },
   ];
-  send(file("v1", [rule("test.run", "mod+k")], shape));
+  send(file("v1", [rule("test.run", "mod+k")], shape, 1));
   expect(workbench.keybindings.primary("test.run")?.weight).toBe("user");
   expect(workbench.userKeybindings.located("v1")).toEqual(shape);
   expect(workbench.problems.list.map(({ code }) => code)).toEqual([
     "keybindings.invalid",
+  ]);
+});
+
+const SHAPE: KeybindingsFile["problems"] = [
+  {
+    span: span(60, 68),
+    code: "keybindings.invalid",
+    message: "A rule takes only key, command, when and args.",
+  },
+  {
+    span: span(52, 80),
+    code: "keybindings.invalid",
+    message: "A rule needs a command.",
+  },
+];
+
+test.each([
+  [
+    "a rule of two problems Rust leaves out is one rule left out",
+    file("v1", [rule("test.run", "mod+k")], SHAPE, 1),
+    "keybindings.json has 1 rule that Twigo leaves out: the others apply.",
+  ],
+  [
+    "a rule kept for a late command, with a context key nobody registered, is one rule kept and none left out",
+    file("v1", [rule("test.later", "mod+k", { when: "nope.one && nope.two" })]),
+    "keybindings.json has 1 rule that names a command or a context key Twigo does not have, or a key the keyboard layout cannot type: Twigo keeps it to apply once what it names is there, and the others apply.",
+  ],
+  [
+    "the rules Rust and the service leave out are counted apart from those the service keeps",
+    file(
+      "v1",
+      [
+        rule("test.later", "mod+k", { when: "nope.one" }),
+        rule("test.run", "mod+++"),
+        rule("test.nothing", "mod+l"),
+        rule("test.run", "mod+j"),
+      ],
+      [
+        ...SHAPE,
+        {
+          span: span(90, 99),
+          code: "keybindings.invalid",
+          message: "A rule needs a command.",
+        },
+      ],
+      2,
+    ),
+    "keybindings.json has 3 rules that Twigo leaves out, and 2 that name a command or a context key Twigo does not have, or a key the keyboard layout cannot type, which it keeps to apply once what they name is there: the others apply.",
+  ],
+])("the notice counts rules: %s", async (_, sent, message) => {
+  const { workbench, send } = await setup();
+  send(sent);
+  expect(workbench.problems.list).toEqual([
+    { code: "keybindings.invalid", message },
   ]);
 });
 

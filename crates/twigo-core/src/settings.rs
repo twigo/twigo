@@ -82,6 +82,7 @@ impl UserFiles {
                 version: None,
                 rules: Vec::new(),
                 problems: Vec::new(),
+                left_out: 0,
             }),
             reported: Mutex::default(),
             unseen: Mutex::default(),
@@ -219,15 +220,16 @@ impl UserFiles {
     }
 
     fn take_keybindings(&self, read: &Result<Option<Content>, Unread>) {
-        let (version, (rules, problems)) = match read {
+        let (version, (rules, problems, left_out)) = match read {
             Ok(Some(Content { text, version })) => (Some(version.clone()), keybindings::read(text)),
-            Ok(None) => (None, (Vec::new(), Vec::new())),
-            Err(why) => (None, (Vec::new(), vec![keybindings::unread(why)])),
+            Ok(None) => (None, (Vec::new(), Vec::new(), 0)),
+            Err(why) => (None, (Vec::new(), vec![keybindings::unread(why)], 0)),
         };
         let next = KeybindingsFile {
             version,
             rules,
             problems,
+            left_out,
         };
         self.keybindings
             .send_if_modified(|held| replace(held, next));

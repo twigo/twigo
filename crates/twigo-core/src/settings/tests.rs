@@ -201,8 +201,9 @@ fn span(text: &str, found: &str) -> TextSpan {
 #[test]
 fn the_rules_come_in_the_file_s_order_with_their_places_in_utf16_units() {
     let text = "// клавіші 🙂\n[\n  {\"key\": \"cmd+k\", \"command\": \"workbench.open\", \"when\": \"listFocus\", \"args\": {\"a\": [1]}},\n  {\"command\": \"-workbench.close\"},\n]";
-    let (rules, problems) = keybindings::read(text);
+    let (rules, problems, left_out) = keybindings::read(text);
     assert_eq!(problems, []);
+    assert_eq!(left_out, 0);
     assert_eq!(
         rules,
         [
@@ -246,8 +247,9 @@ fn the_rules_come_in_the_file_s_order_with_their_places_in_utf16_units() {
 
 #[test]
 fn a_rule_rust_cannot_read_is_left_out_and_said_where() {
-    let text = r#"[1, {"key": "a"}, {"key": "a", "command": 2}, {"command": "x"}, {"key": "a", "command": "x", "with": 1}, {"key": "a", "command": "x", "when": true}, {"key": "b", "command": "y"}]"#;
-    let (rules, problems) = keybindings::read(text);
+    let text = r#"[1, {"key": "a"}, {"key": "a", "command": 2}, {"command": "x"}, {"key": "a", "command": "x", "with": 1}, {"key": "a", "command": "x", "when": true}, {"key": "a", "comand": "x"}, {"key": "b", "command": "y"}]"#;
+    let (rules, problems, left_out) = keybindings::read(text);
+    assert_eq!(left_out, 7, "rules, not problems");
     assert_eq!(
         rules
             .iter()
@@ -269,26 +271,28 @@ fn a_rule_rust_cannot_read_is_left_out_and_said_where() {
             invalid(r#"{"command": "x"}"#),
             invalid(r#""with""#),
             invalid("true"),
+            invalid(r#""comand""#),
+            invalid(r#"{"key": "a", "comand": "x"}"#),
         ]
     );
 }
 
 #[test]
 fn a_keybindings_file_that_does_not_parse_or_is_no_list_has_no_rules() {
-    let (rules, problems) = keybindings::read(r#"[{"key": 'a', "command": "x"}]"#);
+    let (rules, problems, _) = keybindings::read(r#"[{"key": 'a', "command": "x"}]"#);
     assert!(rules.is_empty());
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].code, ErrorCode::KeybindingsUnreadable);
     assert_eq!(problems[0].span.start, 9);
-    let (rules, problems) = keybindings::read(r#"{"key": "a", "command": "x"}"#);
+    let (rules, problems, _) = keybindings::read(r#"{"key": "a", "command": "x"}"#);
     assert!(rules.is_empty());
     assert_eq!(problems[0].code, ErrorCode::KeybindingsUnreadable);
     assert_eq!(
         keybindings::read(" // none yet\n"),
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), 0)
     );
     let text = "// a\tb\n[{\"key\": \"a\tb\", \"command\": \"x\"}]";
-    let (rules, problems) = keybindings::read(text);
+    let (rules, problems, _) = keybindings::read(text);
     assert!(rules.is_empty());
     assert_eq!(
         problems
@@ -579,6 +583,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
             version: Some(version(b"// mine\n")),
             rules: Vec::new(),
             problems: Vec::new(),
+            left_out: 0,
         }
     );
 

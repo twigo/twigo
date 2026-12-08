@@ -390,6 +390,7 @@ function problemsOf(version: string): KeybindingsFile {
       },
     ],
     problems: [],
+    leftOut: 0,
   };
 }
 

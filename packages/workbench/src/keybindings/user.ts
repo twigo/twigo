@@ -10,7 +10,7 @@ import { Changes } from "../changes";
 import type { ErrorLike } from "../errors";
 import type { Problems } from "../problems/service";
 import { Watch } from "../watch";
-import type { KeybindingProblemCode } from "./problems";
+import type { KeybindingProblem, KeybindingProblemCode } from "./problems";
 import type { KeybindingRule, KeybindingRemoval } from "./rules";
 import type { Keybindings, KeybindingSource } from "./service";
 
@@ -97,7 +97,7 @@ export class UserKeybindings {
     const file = this.#file;
     this.problems.setLocal(
       PROBLEMS,
-      file ? notice(file, this.#located(file)) : [],
+      file ? notice(file, this.keybindings.problems(this.#source)) : [],
     );
     this.changes.emit();
   }
@@ -146,10 +146,29 @@ function spanOf(rule: UserRule, code: KeybindingProblemCode): TextSpan {
   }
 }
 
-/** The file's problems as the one notice they come to: that it cannot be read, or how many of its rules are left out. */
+/** The problems of a rule the service keeps, to apply once what it names is there. */
+const KEPT: readonly KeybindingProblemCode[] = [
+  "keybindings.key-unmapped",
+  "keybindings.unknown-command",
+  "keybindings.unknown-context-key",
+];
+
+const NAMES =
+  "a command or a context key Twigo does not have, or a key the keyboard layout cannot type";
+
+const rules = (count: number) =>
+  `${String(count)} ${count === 1 ? "rule" : "rules"}`;
+
+/**
+ * The file's problems as the one notice they come to: that it cannot be
+ * read, or how many of its rules are left out, Rust's for their shape and
+ * the service's that do not parse, and how many the service keeps while
+ * what they name is not there. It counts rules, as a rule may have several
+ * problems.
+ */
 function notice(
   file: KeybindingsFile,
-  located: readonly LocatedProblem[],
+  found: readonly KeybindingProblem[],
 ): readonly ErrorLike[] {
   if (unreadable(file)) {
     return [
@@ -160,12 +179,23 @@ function notice(
       },
     ];
   }
-  const count = located.length;
-  if (count === 0) return [];
-  return [
-    {
-      code: "keybindings.invalid",
-      message: `keybindings.json has ${String(count)} ${count === 1 ? "problem" : "problems"}, and Twigo leaves out the ${count === 1 ? "rule" : "rules"} they name: the others apply.`,
-    },
-  ];
+  const places = (kept: boolean) =>
+    new Set(
+      found
+        .filter(({ code }) => KEPT.includes(code) === kept)
+        .map(({ place }) => place),
+    ).size;
+  const left = file.leftOut + places(false);
+  const kept = places(true);
+  if (left + kept === 0) return [];
+  const one = kept === 1;
+  const keeps = `${one ? "names" : "name"} ${NAMES}`;
+  const then = `once what ${one ? "it names" : "they name"} is there`;
+  const message =
+    kept === 0
+      ? `keybindings.json has ${rules(left)} that Twigo leaves out: the others apply.`
+      : left === 0
+        ? `keybindings.json has ${rules(kept)} that ${keeps}: Twigo keeps ${one ? "it" : "them"} to apply ${then}, and the others apply.`
+        : `keybindings.json has ${rules(left)} that Twigo leaves out, and ${String(kept)} that ${keeps}, which it keeps to apply ${then}: the others apply.`;
+  return [{ code: "keybindings.invalid", message }];
 }

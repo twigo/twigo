@@ -221,10 +221,14 @@ pub struct UserRule {
 /// The rules of `keybindings.json`, in the file's order, and what Rust could
 /// not read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct KeybindingsFile {
     /// The content the rules and the problems are about; none while the
     /// file does not exist or cannot be read.
     pub version: Option<FileVersion>,
     pub rules: Vec<UserRule>,
     pub problems: Vec<FileProblem>,
+    /// How many rules Rust left out for their shape: a rule may have
+    /// several of `problems`.
+    pub left_out: u32,
 }

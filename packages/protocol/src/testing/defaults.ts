@@ -89,7 +89,7 @@ export function startup(contexts: () => readonly Context[]): Replies {
       return null;
     },
     keybindings_watch: (_request, stream) => {
-      stream.push({ version: null, rules: [], problems: [] });
+      stream.push({ version: null, rules: [], problems: [], leftOut: 0 });
       return null;
     },
     approvals_watch: null,

@@ -1012,7 +1012,12 @@ export type KeybindingsFile = {
  * The content the rules and the problems are about; none while the
  * file does not exist or cannot be read.
  */
-version: FileVersion | null, rules: Array<UserRule>, problems: Array<FileProblem>, };
+version: FileVersion | null, rules: Array<UserRule>, problems: Array<FileProblem>, 
+/**
+ * How many rules Rust left out for their shape: a rule may have
+ * several of `problems`.
+ */
+leftOut: number, };
 
 /**
  * What each key of the active keyboard layout types (ARCHITECTURE 5.2).

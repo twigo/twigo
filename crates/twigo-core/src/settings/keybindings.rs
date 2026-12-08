@@ -7,17 +7,18 @@ use twigo_ipc::{ErrorCode, FileProblem, Placed, TextSpan, UserRule};
 
 use super::jsonc::{self, Places, last_of_each, name, value};
 
-/// The rules of `text` in its order, and the places it could not read: a
-/// text that does not parse, or is not a list, has none.
-pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>) {
+/// The rules of `text` in its order, the places it could not read, and how
+/// many rules it left out: a text that does not parse, or is not a list, has
+/// no rules.
+pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>, u32) {
     let places = Places::of(text);
     let unreadable = |node: &dyn Ranged, why: &str| {
         let problem = problem(&places, node, ErrorCode::KeybindingsUnreadable, why);
-        (Vec::new(), vec![problem])
+        (Vec::new(), vec![problem], 0)
     };
     let root = match jsonc::parse(text) {
         Ok(Some(root)) => root,
-        Ok(None) => return (Vec::new(), Vec::new()),
+        Ok(None) => return (Vec::new(), Vec::new(), 0),
         Err(range) => {
             return unreadable(&range, "keybindings.json does not parse here.");
         }
@@ -33,10 +34,13 @@ pub(super) fn read(text: &str) -> (Vec<UserRule>, Vec<FileProblem>) {
         rules: Vec::new(),
         problems: Vec::new(),
     };
+    let mut left_out = 0;
     for rule in &rules.elements {
-        read.rule(rule);
+        if !read.rule(rule) {
+            left_out += 1;
+        }
     }
-    (read.rules, read.problems)
+    (read.rules, read.problems, left_out)
 }
 
 /// What a file that cannot be read gives the webview: no rules, and why.
@@ -55,10 +59,12 @@ struct Reader<'p> {
 }
 
 impl Reader<'_> {
-    /// Keeps `node` as a rule where its shape is one, else says why not.
-    fn rule(&mut self, node: &Node<'_>) {
+    /// Keeps `node` as a rule where its shape is one, else says why not;
+    /// whether it kept it.
+    fn rule(&mut self, node: &Node<'_>) -> bool {
         let Node::Object(object) = node else {
-            return self.invalid(node, "A rule is an object, with a key and a command.");
+            self.invalid(node, "A rule is an object, with a key and a command.");
+            return false;
         };
         let before = self.problems.len();
         let props = last_of_each(object);
@@ -85,17 +91,20 @@ impl Reader<'_> {
                 "A rule needs a key, unless its command starts with - to remove the command's bindings.",
             );
         }
-        if let Some(command) = command
-            && self.problems.len() == before
-        {
-            self.rules.push(UserRule {
-                span: self.places.span(node.range()),
-                key,
-                command,
-                when,
-                args,
-            });
+        let Some(command) = command else {
+            return false;
+        };
+        if self.problems.len() != before {
+            return false;
         }
+        self.rules.push(UserRule {
+            span: self.places.span(node.range()),
+            key,
+            command,
+            when,
+            args,
+        });
+        true
     }
 
     fn string(&mut self, prop: &ObjectProp<'_>, why: &str) -> Option<Placed<String>> {
