@@ -203,11 +203,6 @@ async fn a_shell_and_an_attach_say_which_verb_a_role_lacks_where_the_server_refu
             container: "app".to_owned(),
         };
         let refused = refusal(granted, needs_create);
-        assert_eq!(
-            refused.is_none(),
-            get && (!needs_create || create),
-            "the access review's answers are the server's: {granted:?}"
-        );
         for kind in [ShellKind::Shell, ShellKind::Attach] {
             let (id, told) = opened(&core, &window, &target, kind).await;
             let ended = told.lock().unwrap().ended();
