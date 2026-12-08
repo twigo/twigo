@@ -41,6 +41,17 @@ const WITH_ALT_GR: &[(&str, &str, &str, &str)] = &[
     ("french", "Digit0", "@", "°"),
 ];
 
+/// (layout, code, with Command): only macOS has the layer.
+#[cfg(target_os = "macos")]
+const WITH_COMMAND: &[(&str, &str, &str)] = &[
+    ("us", "KeyK", "k"),
+    ("ukrainian", "KeyK", "k"),
+    ("ukrainian", "Backslash", "\\"),
+    ("german", "KeyY", "z"),
+    ("french", "KeyQ", "a"),
+    ("dvorak", "KeyK", "t"),
+];
+
 #[cfg(target_os = "macos")]
 fn read(name: &str) -> KeyboardLayout {
     let id = match name {
@@ -104,6 +115,15 @@ fn main() {
                 ),
                 (alt_gr, shift_alt_gr),
                 "{name} {code} with AltGr"
+            );
+            checked += 1;
+        }
+        #[cfg(target_os = "macos")]
+        for &(_, code, command) in WITH_COMMAND.iter().filter(|case| case.0 == name) {
+            assert_eq!(
+                key(code).with_command.as_deref(),
+                Some(command),
+                "{name} {code} with Command"
             );
             checked += 1;
         }

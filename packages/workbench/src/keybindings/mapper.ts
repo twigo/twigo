@@ -120,6 +120,7 @@ export class KeyboardMapper {
   readonly #byChar = new Map<string, { code: string; shift: boolean }>();
   readonly #labels = new Map<string, string>();
   readonly #plain = new Map<string, string>();
+  readonly #command = new Map<string, string>();
 
   constructor(
     layout: KeyboardLayout,
@@ -139,6 +140,7 @@ export class KeyboardMapper {
         typed.set(mapping.value, { code, shift: false });
         this.#plain.set(code, mapping.value);
       }
+      if (mapping.withCommand) this.#command.set(code, mapping.withCommand);
       if (isAscii(mapping.value) && !code.startsWith("Digit")) {
         this.#labels.set(code, mapping.value.toUpperCase());
       }
@@ -222,11 +224,12 @@ export class KeyboardMapper {
   /**
    * The chord as a menu accelerator for Tauri 2.13 (its grammar is muda
    * 0.22.2's `Accelerator`: modifiers, then the name of a physical key, which
-   * macOS turns into the character that key types on a US keyboard, as the
+   * muda turns into the character that key types on a US keyboard, as the
    * item's key equivalent). So the chord gets one only where the key its press
-   * lands on types that US character on the layout: the menu never names a key
-   * the binding does not fire on. None where muda has no name for the key,
-   * since a name macOS cannot turn into a key equivalent fails the whole menu.
+   * lands on types that US character, in the layer the press is read in: with
+   * ⌘ held on macOS, plain elsewhere. The menu never names a key the binding
+   * does not fire on. None where muda has no name for the key, since a name
+   * macOS cannot turn into a key equivalent fails the whole menu.
    */
   accelerator(chord: Chord): string | undefined {
     const press = this.press(chord);
@@ -234,13 +237,13 @@ export class KeyboardMapper {
     const { key } = chord;
     let name: string | undefined;
     if ("code" in key) {
-      name = this.#acceleratorName(key.code);
+      name = this.#acceleratorName(press);
     } else {
       const row = US.find(
         ([, plain, shifted]) =>
           key.character === plain || key.character === shifted,
       );
-      if (row && this.#types(press.code, row[1])) name = row[1].toUpperCase();
+      if (row && this.#types(press, row[1])) name = row[1].toUpperCase();
     }
     if (name === undefined) return undefined;
     return [
@@ -254,16 +257,19 @@ export class KeyboardMapper {
       .join("+");
   }
 
-  #acceleratorName(code: string): string | undefined {
+  #acceleratorName(press: Press): string | undefined {
+    const { code } = press;
     if (ACCELERATOR_CODES.has(code)) return code;
     const row = US.find(([us]) => us === code);
-    return row && this.#types(code, row[1]) ? code : undefined;
+    return row && this.#types(press, row[1]) ? code : undefined;
   }
 
-  /** Whether the layout types `character`, unshifted, on the key. */
-  #types(code: string, character: string): boolean {
-    const us = US.find(([usCode]) => usCode === code);
-    return (this.#plain.get(code) ?? us?.[1]) === character;
+  /** Whether the key types `character`, unshifted, in the layer the press is read in. */
+  #types(press: Press, character: string): boolean {
+    const layer =
+      this.platform === "mac" && press.meta ? this.#command : this.#plain;
+    const us = US.find(([code]) => code === press.code);
+    return (layer.get(press.code) ?? us?.[1]) === character;
   }
 
   #namedLabel(code: string): string {

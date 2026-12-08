@@ -2521,7 +2521,7 @@ interface Command extends CommandDescriptor {
     - `keybindings.unknown-command`: a user rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
     - `keybindings.unknown-context-key`: a user rule's `when` reads a key nobody registered (5.1).
 - **Dispatch** happens on `KeyboardEvent.code`, mapped through the active keyboard layout.
-  - WebKit has no Keyboard Map API, so `twigo-keyboard` supplies what each writing-system key types, plain, with Shift, AltGr (Option on macOS) and both, and `keyboard_layout_watch` sends every change.
+  - WebKit has no Keyboard Map API, so `twigo-keyboard` supplies what each writing-system key types, plain, with Shift, AltGr (Option on macOS) and both, and on macOS with ⌘ held, and `keyboard_layout_watch` sends every change.
     - macOS: TIS names the layout and `UCKeyTranslate` reads its keys; the distributed notification `kTISNotifySelectedKeyboardInputSourceChanged` reports a switch.
     - Linux: xkbcommon reads the keys of the active layout, the XKB group.
       GDK 3 shows the group only on key events, and on X11 signals nothing when only the group changes.
@@ -2543,7 +2543,9 @@ interface Command extends CommandDescriptor {
 - **macOS native menu accelerators** come from the same table.
   The OS consumes them before the webview does, as legacy's menu already relied on.
   An accelerator names a key, and muda 0.22.2 turns the name into the character a US keyboard types there (`code_key_equivalent`) for the menu item's key equivalent.
-  So a chord gets one only where the key its press lands on types that character, unshifted, on the layout, whether the chord names a character or a physical key: ⌘+ on a German layout fires on the key that types `+`, where a US keyboard has `]`, and has none, and the key still runs the command.
+  So a chord gets one only where the key its press lands on types that character, unshifted, whether the chord names a character or a physical key, in the layer the press is read in: with ⌘ held on macOS when the press holds ⌘, plain for any other press.
+  ⌘+ on a German layout fires on the key that types `+`, where a US keyboard has `]`, and has none, and the key still runs the command; ⌘K on a Ukrainian layout keeps its accelerator, since the key that types `л` types `k` with ⌘ held.
+  Not verified on a real press: that AppKit matches a menu item in the ⌘ layer.
 - **Shortcuts the webview reserves** (for example ⌘Q, ⌘H, ⌘M, and some ⌘⌥ combinations on WebKitGTK) are documented and refused in the editor.
 
 ### 5.3 Extension runtime (D3, D4)

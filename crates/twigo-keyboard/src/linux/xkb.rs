@@ -64,6 +64,7 @@ impl Reader {
                 with_shift,
                 with_alt_gr,
                 with_shift_alt_gr,
+                with_command: None,
             };
             keys.insert(code.to_owned(), mapping);
         }

@@ -5,301 +5,351 @@
       "value": "<",
       "withShift": ">",
       "withAltGr": "≤",
-      "withShiftAltGr": "≥"
+      "withShiftAltGr": "≥",
+      "withCommand": "<"
     },
     "Backslash": {
       "value": "#",
       "withShift": "'",
       "withAltGr": "‘",
-      "withShiftAltGr": "’"
+      "withShiftAltGr": "’",
+      "withCommand": "#"
     },
     "BracketLeft": {
       "value": "ü",
       "withShift": "Ü",
       "withAltGr": "•",
-      "withShiftAltGr": "°"
+      "withShiftAltGr": "°",
+      "withCommand": "ü"
     },
     "BracketRight": {
       "value": "+",
       "withShift": "*",
       "withAltGr": "±",
-      "withShiftAltGr": ""
+      "withShiftAltGr": "",
+      "withCommand": "+"
     },
     "Comma": {
       "value": ",",
       "withShift": ";",
       "withAltGr": "∞",
-      "withShiftAltGr": "˛"
+      "withShiftAltGr": "˛",
+      "withCommand": ","
     },
     "Digit0": {
       "value": "0",
       "withShift": "=",
       "withAltGr": "≠",
-      "withShiftAltGr": "¯"
+      "withShiftAltGr": "¯",
+      "withCommand": "0"
     },
     "Digit1": {
       "value": "1",
       "withShift": "!",
       "withAltGr": "¡",
-      "withShiftAltGr": "¬"
+      "withShiftAltGr": "¬",
+      "withCommand": "1"
     },
     "Digit2": {
       "value": "2",
       "withShift": "\"",
       "withAltGr": "“",
-      "withShiftAltGr": "”"
+      "withShiftAltGr": "”",
+      "withCommand": "2"
     },
     "Digit3": {
       "value": "3",
       "withShift": "§",
       "withAltGr": "¶",
-      "withShiftAltGr": "#"
+      "withShiftAltGr": "#",
+      "withCommand": "3"
     },
     "Digit4": {
       "value": "4",
       "withShift": "$",
       "withAltGr": "¢",
-      "withShiftAltGr": "£"
+      "withShiftAltGr": "£",
+      "withCommand": "4"
     },
     "Digit5": {
       "value": "5",
       "withShift": "%",
       "withAltGr": "[",
-      "withShiftAltGr": "ﬁ"
+      "withShiftAltGr": "ﬁ",
+      "withCommand": "5"
     },
     "Digit6": {
       "value": "6",
       "withShift": "&",
       "withAltGr": "]",
-      "withShiftAltGr": "^"
+      "withShiftAltGr": "^",
+      "withCommand": "6"
     },
     "Digit7": {
       "value": "7",
       "withShift": "/",
       "withAltGr": "|",
-      "withShiftAltGr": "\\"
+      "withShiftAltGr": "\\",
+      "withCommand": "7"
     },
     "Digit8": {
       "value": "8",
       "withShift": "(",
       "withAltGr": "{",
-      "withShiftAltGr": "˜"
+      "withShiftAltGr": "˜",
+      "withCommand": "8"
     },
     "Digit9": {
       "value": "9",
       "withShift": ")",
       "withAltGr": "}",
-      "withShiftAltGr": "·"
+      "withShiftAltGr": "·",
+      "withCommand": "9"
     },
     "Equal": {
       "value": "´",
       "withShift": "`",
       "withAltGr": "'",
-      "withShiftAltGr": "˚"
+      "withShiftAltGr": "˚",
+      "withCommand": "´"
     },
     "IntlBackslash": {
       "value": "^",
       "withShift": "°",
       "withAltGr": "„",
-      "withShiftAltGr": "“"
+      "withShiftAltGr": "“",
+      "withCommand": "^"
     },
     "IntlRo": {
       "value": "<",
       "withShift": ">",
       "withAltGr": "≤",
-      "withShiftAltGr": "≥"
+      "withShiftAltGr": "≥",
+      "withCommand": "<"
     },
     "IntlYen": {
       "value": "^",
       "withShift": "°",
       "withAltGr": "„",
-      "withShiftAltGr": "“"
+      "withShiftAltGr": "“",
+      "withCommand": "^"
     },
     "KeyA": {
       "value": "a",
       "withShift": "A",
       "withAltGr": "å",
-      "withShiftAltGr": "Å"
+      "withShiftAltGr": "Å",
+      "withCommand": "a"
     },
     "KeyB": {
       "value": "b",
       "withShift": "B",
       "withAltGr": "∫",
-      "withShiftAltGr": "‹"
+      "withShiftAltGr": "‹",
+      "withCommand": "b"
     },
     "KeyC": {
       "value": "c",
       "withShift": "C",
       "withAltGr": "ç",
-      "withShiftAltGr": "Ç"
+      "withShiftAltGr": "Ç",
+      "withCommand": "c"
     },
     "KeyD": {
       "value": "d",
       "withShift": "D",
       "withAltGr": "∂",
-      "withShiftAltGr": "™"
+      "withShiftAltGr": "™",
+      "withCommand": "d"
     },
     "KeyE": {
       "value": "e",
       "withShift": "E",
       "withAltGr": "€",
-      "withShiftAltGr": "‰"
+      "withShiftAltGr": "‰",
+      "withCommand": "e"
     },
     "KeyF": {
       "value": "f",
       "withShift": "F",
       "withAltGr": "ƒ",
-      "withShiftAltGr": "Ï"
+      "withShiftAltGr": "Ï",
+      "withCommand": "f"
     },
     "KeyG": {
       "value": "g",
       "withShift": "G",
       "withAltGr": "©",
-      "withShiftAltGr": "Ì"
+      "withShiftAltGr": "Ì",
+      "withCommand": "g"
     },
     "KeyH": {
       "value": "h",
       "withShift": "H",
       "withAltGr": "ª",
-      "withShiftAltGr": "Ó"
+      "withShiftAltGr": "Ó",
+      "withCommand": "h"
     },
     "KeyI": {
       "value": "i",
       "withShift": "I",
       "withAltGr": "⁄",
-      "withShiftAltGr": "Û"
+      "withShiftAltGr": "Û",
+      "withCommand": "i"
     },
     "KeyJ": {
       "value": "j",
       "withShift": "J",
       "withAltGr": "º",
-      "withShiftAltGr": "ı"
+      "withShiftAltGr": "ı",
+      "withCommand": "j"
     },
     "KeyK": {
       "value": "k",
       "withShift": "K",
       "withAltGr": "∆",
-      "withShiftAltGr": "ˆ"
+      "withShiftAltGr": "ˆ",
+      "withCommand": "k"
     },
     "KeyL": {
       "value": "l",
       "withShift": "L",
       "withAltGr": "@",
-      "withShiftAltGr": "ﬂ"
+      "withShiftAltGr": "ﬂ",
+      "withCommand": "l"
     },
     "KeyM": {
       "value": "m",
       "withShift": "M",
       "withAltGr": "µ",
-      "withShiftAltGr": "˘"
+      "withShiftAltGr": "˘",
+      "withCommand": "m"
     },
     "KeyN": {
       "value": "n",
       "withShift": "N",
       "withAltGr": "~",
-      "withShiftAltGr": "›"
+      "withShiftAltGr": "›",
+      "withCommand": "n"
     },
     "KeyO": {
       "value": "o",
       "withShift": "O",
       "withAltGr": "ø",
-      "withShiftAltGr": "Ø"
+      "withShiftAltGr": "Ø",
+      "withCommand": "o"
     },
     "KeyP": {
       "value": "p",
       "withShift": "P",
       "withAltGr": "π",
-      "withShiftAltGr": "∏"
+      "withShiftAltGr": "∏",
+      "withCommand": "p"
     },
     "KeyQ": {
       "value": "q",
       "withShift": "Q",
       "withAltGr": "«",
-      "withShiftAltGr": "»"
+      "withShiftAltGr": "»",
+      "withCommand": "q"
     },
     "KeyR": {
       "value": "r",
       "withShift": "R",
       "withAltGr": "®",
-      "withShiftAltGr": "¸"
+      "withShiftAltGr": "¸",
+      "withCommand": "r"
     },
     "KeyS": {
       "value": "s",
       "withShift": "S",
       "withAltGr": "‚",
-      "withShiftAltGr": "Í"
+      "withShiftAltGr": "Í",
+      "withCommand": "s"
     },
     "KeyT": {
       "value": "t",
       "withShift": "T",
       "withAltGr": "†",
-      "withShiftAltGr": "˝"
+      "withShiftAltGr": "˝",
+      "withCommand": "t"
     },
     "KeyU": {
       "value": "u",
       "withShift": "U",
       "withAltGr": "¨",
-      "withShiftAltGr": "Á"
+      "withShiftAltGr": "Á",
+      "withCommand": "u"
     },
     "KeyV": {
       "value": "v",
       "withShift": "V",
       "withAltGr": "√",
-      "withShiftAltGr": "◊"
+      "withShiftAltGr": "◊",
+      "withCommand": "v"
     },
     "KeyW": {
       "value": "w",
       "withShift": "W",
       "withAltGr": "∑",
-      "withShiftAltGr": "„"
+      "withShiftAltGr": "„",
+      "withCommand": "w"
     },
     "KeyX": {
       "value": "x",
       "withShift": "X",
       "withAltGr": "≈",
-      "withShiftAltGr": "Ù"
+      "withShiftAltGr": "Ù",
+      "withCommand": "x"
     },
     "KeyY": {
       "value": "z",
       "withShift": "Z",
       "withAltGr": "Ω",
-      "withShiftAltGr": "ˇ"
+      "withShiftAltGr": "ˇ",
+      "withCommand": "z"
     },
     "KeyZ": {
       "value": "y",
       "withShift": "Y",
       "withAltGr": "¥",
-      "withShiftAltGr": "‡"
+      "withShiftAltGr": "‡",
+      "withCommand": "y"
     },
     "Minus": {
       "value": "ß",
       "withShift": "?",
       "withAltGr": "¿",
-      "withShiftAltGr": "˙"
+      "withShiftAltGr": "˙",
+      "withCommand": "ß"
     },
     "Period": {
       "value": ".",
       "withShift": ":",
       "withAltGr": "…",
-      "withShiftAltGr": "÷"
+      "withShiftAltGr": "÷",
+      "withCommand": "."
     },
     "Quote": {
       "value": "ä",
       "withShift": "Ä",
       "withAltGr": "æ",
-      "withShiftAltGr": "Æ"
+      "withShiftAltGr": "Æ",
+      "withCommand": "ä"
     },
     "Semicolon": {
       "value": "ö",
       "withShift": "Ö",
       "withAltGr": "œ",
-      "withShiftAltGr": "Œ"
+      "withShiftAltGr": "Œ",
+      "withCommand": "ö"
     },
     "Slash": {
       "value": "-",
       "withShift": "_",
       "withAltGr": "–",
-      "withShiftAltGr": "—"
+      "withShiftAltGr": "—",
+      "withCommand": "-"
     }
   }
 }

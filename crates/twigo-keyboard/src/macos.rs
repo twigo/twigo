@@ -52,8 +52,9 @@ unsafe extern "C" {
 
 const K_UC_KEY_ACTION_DOWN: u16 = 0;
 const K_UC_KEY_TRANSLATE_NO_DEAD_KEYS_MASK: u32 = 1;
-// `shiftKey` and `optionKey` of `Events.h`, shifted right by 8 as
+// `cmdKey`, `shiftKey` and `optionKey` of `Events.h`, shifted right by 8 as
 // UCKeyTranslate takes them.
+const COMMAND: u32 = 0x01;
 const SHIFT: u32 = 0x02;
 const OPTION: u32 = 0x08;
 
@@ -157,6 +158,7 @@ fn read(_main: MainThread, source: &CFType) -> Result<KeyboardLayout, Error> {
             with_shift: typed(key, SHIFT)?,
             with_alt_gr: typed(key, OPTION)?,
             with_shift_alt_gr: typed(key, SHIFT | OPTION)?,
+            with_command: Some(typed(key, COMMAND)?),
         };
         keys.insert(code.to_owned(), mapping);
     }

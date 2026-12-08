@@ -997,7 +997,11 @@ export type KeyMapping = { value: string, withShift: string,
 /**
  * With Option on macOS.
  */
-withAltGr: string, withShiftAltGr: string, };
+withAltGr: string, withShiftAltGr: string, 
+/**
+ * With Command held, recorded on macOS only.
+ */
+withCommand?: string, };
 
 /**
  * The rules of `keybindings.json`, in the file's order, and what Rust could

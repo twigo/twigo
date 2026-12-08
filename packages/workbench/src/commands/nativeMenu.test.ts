@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
+import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import { testWorkbench } from "../fake";
 import { nativeMenus } from "./nativeMenu";
 
@@ -88,5 +89,20 @@ test("an item keeps no accelerator where the layout types another character on t
   );
   expect(workbench.keybindings.keysOf("workbench.action.zoomIn")?.label).toBe(
     "⌘+",
+  );
+});
+
+test("an item keeps its accelerator where the layout types its character with ⌘ held", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.setLayout(ukrainian);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(
+    view?.groups.flat().map((item) => [item.title, item.accelerator]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["Toggle Primary Side Bar", "Cmd+B"],
+      ["Toggle Panel", "Cmd+J"],
+      ["Move Editor into New Group to the Right", "Cmd+\\"],
+    ]),
   );
 });
