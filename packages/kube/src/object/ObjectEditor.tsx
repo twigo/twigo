@@ -25,6 +25,7 @@ import { RevisionHistory } from "../rollout/RevisionHistory";
 import type { RevisionMarks } from "../rollout/marks";
 import { YamlTab } from "../edit/YamlTab";
 import { canShell } from "../exec/kinds";
+import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
 import { canForward } from "../forward/kinds";
 import { logsKind } from "../logs/entries";
 import { replicasOf } from "../resourceActions";
@@ -170,6 +171,7 @@ function ObjectPage({
   });
   const keysAsked = JSON.stringify(referenced);
   const contexts = catalog.list;
+  const streamNeedsCreate = useStreamNeedsCreate(discovery, input?.space);
   useEffect(() => {
     if (input)
       capabilities.ask(
@@ -210,6 +212,7 @@ function ObjectPage({
           "resource.logs": logsKind(input.gvr) !== undefined,
           "resource.shell": canShell(input.gvr),
           "resource.forward": canForward(input.gvr),
+          [STREAM_NEEDS_CREATE]: streamNeedsCreate,
           "resource.group": input.gvr.group,
           "resource.namespaced": known?.namespaced ?? false,
           "resource.scalable": known?.subresources.includes("scale") ?? false,

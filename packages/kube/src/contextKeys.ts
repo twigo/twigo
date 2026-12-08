@@ -71,6 +71,10 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
     "What the person may do with any resource, by kubectl's name: `capability.create.jobs.batch`.",
   ),
   internal(
+    "cluster.streamNeedsCreate",
+    "The space's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
+  ),
+  internal(
     "marked.capability.delete",
     "The person may delete the list's marked rows.",
   ),
