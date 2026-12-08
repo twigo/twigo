@@ -1,5 +1,5 @@
 //! The files a person writes beside Twigo's own (ARCHITECTURE 4.8, 5.2):
-//! `settings.json` and `keybindings.json` in the app's configuration
+//! `settings.json` and `keybindings.json` in the person's configuration
 //! directory, which the core reads as it starts and follows after, and
 //! saves only as the app's editor asks; and the schema the editor checks
 //! `settings.json` against.
@@ -10,6 +10,7 @@ mod layers;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -350,6 +351,22 @@ impl UserFiles {
             .unwrap_or(&path)
             .to_owned()
     }
+}
+
+/// Where the settings files live: `twigo` in the person's configuration
+/// directory, `$XDG_CONFIG_HOME` where it is an absolute path and `~/.config`
+/// otherwise, on macOS as on Linux, so one dotfiles tree serves both. None
+/// where no home is known.
+pub fn config_dir() -> Option<PathBuf> {
+    config_dir_of(std::env::var_os("XDG_CONFIG_HOME"), std::env::home_dir())
+}
+
+fn config_dir_of(xdg: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let base = match xdg.map(PathBuf::from) {
+        Some(xdg) if xdg.is_absolute() => xdg,
+        _ => home?.join(".config"),
+    };
+    Some(base.join("twigo"))
 }
 
 fn name(file: UserFile) -> &'static str {

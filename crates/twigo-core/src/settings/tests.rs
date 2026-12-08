@@ -1007,7 +1007,7 @@ fn a_save_writes_through_a_link_to_its_end_and_is_refused_once_the_file_changed(
 #[test]
 fn reveal_shows_the_file_or_the_closest_directory_above_it() {
     let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("io.twigo.ide");
+    let config = root.path().join("twigo");
     let files = UserFiles::open(config.clone());
     assert_eq!(files.to_reveal(UserFile::Keybindings), root.path());
     fs::create_dir(&config).unwrap();
@@ -1102,4 +1102,21 @@ async fn a_page_follows_the_text_the_settings_and_the_rules_from_their_first_rea
     );
     assert_eq!(next(&mut rules).await.rules.len(), 1);
     assert!(next(&mut key_text).await.text.is_some());
+}
+
+#[test]
+fn the_settings_live_in_twigo_under_an_absolute_xdg_config_home_else_under_dot_config() {
+    let home = || Some(PathBuf::from("/home/person"));
+    let of = |xdg: Option<&str>| config_dir_of(xdg.map(OsString::from), home());
+    assert_eq!(
+        of(Some("/dotfiles/config")),
+        Some(PathBuf::from("/dotfiles/config/twigo"))
+    );
+    for ignored in [None, Some(""), Some("dotfiles/config")] {
+        assert_eq!(
+            of(ignored),
+            Some(PathBuf::from("/home/person/.config/twigo"))
+        );
+    }
+    assert_eq!(config_dir_of(None, None), None);
 }

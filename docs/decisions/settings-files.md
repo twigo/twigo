@@ -14,7 +14,8 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 ## Decision
 
 - **Where.**
-  Both files live in the configuration directory, Tauri's `app_config_dir`: on macOS the app-data directory, and on Linux `$XDG_CONFIG_HOME/io.twigo.ide/`, else `~/.config/io.twigo.ide/`, where dotfiles keep such files.
+  Both files live in `twigo/` in the person's configuration directory, the same on macOS as on Linux: `$XDG_CONFIG_HOME/twigo/` where that variable is an absolute path, else `~/.config/twigo/` ([XDG base directory specification 0.8](https://specifications.freedesktop.org/basedir/0.8/#variables)).
+  Nothing of Twigo's own goes there: its state, trust, protection, grants and audit stay in the app-data directory.
   `Core::new` takes it beside the data and the cache directories.
 - **One reader.**
   Both are JSONC, read by one reader (`jsonc-parser`) that allows comments and trailing commas and nothing looser, and keeps the file's order and the place of each value, which reach the webview in UTF-16 code units, as the editor counts them.
@@ -48,6 +49,8 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 
 ## Why
 
+- One place on both systems lets one dotfiles tree carry the files to a Mac and a Linux machine alike, as [Zed](https://zed.dev/faq) and [Ghostty](https://ghostty.org/docs/config) read theirs from `~/.config` on macOS too; a directory that holds only the person's files can be linked whole, which `~/Library/Application Support/io.twigo.ide/` cannot, since Twigo's own files, the audit and the agents' grants among them, live there.
+  The name is one a person types, not the bundle identifier, as the admin's policy file is `Twigo/policy.json`.
 - Read whole, one value that does not fit would throw away every other setting until the next save, and a half-written file would flip them all for a moment; read key by key, a mistake costs the key it is in.
 - Kept from the last read, a file broken halfway through a save, or deleted, or behind a link whose end goes, and made whole again within 2 s of the first read that found it missing or could not read it, leaves what the person set in force; at start there is nothing earlier to keep, so the defaults hold, and `terminal.usePolicyProxy` reads closed.
 - A missing file holds nothing, no sooner than 2 s after the first read that found it missing or could not read it, whatever was read between: taking a deleted file as missing late only loosens what it tightened late, which is safe, and a wait of 2 s rather than a torn text's 200 ms covers a writer that deletes the file and writes it again in two steps within it, as `stow -D` and then `stow` or a sync client's delete and download may, and runs on through a text with no value that follows the missing file, so one that makes the file again empty first and fills it later is covered too.
