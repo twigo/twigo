@@ -37,11 +37,17 @@ interface Held {
   following: boolean;
 }
 
-/** A save on its way: the text it sent, its end, and the one save more asked for meanwhile. */
+/**
+ * A save on its way: the text it sent, its end, the one save more asked for
+ * meanwhile, and whether the watch has brought a text but the one sent since
+ * it was sent, which a version cannot tell, since bytes put back bring their
+ * version back.
+ */
 interface Saving {
   readonly text: string;
   readonly done: Promise<void>;
   next?: Promise<void>;
+  overtaken: boolean;
 }
 
 /**
@@ -169,9 +175,10 @@ export class UserFiles {
    * Sends the text with the version it was made of. Until the save ends
    * the text stays the person's copy, whatever the watch brings and whatever is
    * typed, as VS Code never takes the disk's text while it saves. What was
-   * written is the file unless the watch has brought a version since; what
-   * was typed meanwhile is made of the version written, so a newer one is a
-   * change under it. A version the watch brings with the text sent is the
+   * written is the file unless the watch has brought another text since it
+   * was sent, the one it replaced included; what was typed meanwhile is made
+   * of the version written, so a text the watch brings after it is a change
+   * under it. A version the watch brings with the text sent is the
    * save's own, which the copy is made of at once. A save asked for while
    * one is on its way joins it when its text is the one sent, as VS Code
    * joins a save of the same version; one with newer text runs once that
@@ -194,7 +201,7 @@ export class UserFiles {
       copy,
       this.backend.invoke("user_file_save", { file, text, base }),
     );
-    this.#saving.set(file, { text, done });
+    this.#saving.set(file, { text, done, overtaken: false });
     this.changes.emit();
     return done;
   }
@@ -208,7 +215,7 @@ export class UserFiles {
     try {
       const { version } = await answer;
       const shown = this.text(file);
-      if (held.disk?.version === copy.base) {
+      if (!this.#saving.get(file)?.overtaken) {
         held.disk = { text: copy.text, version };
       }
       held.copy =
@@ -240,7 +247,9 @@ export class UserFiles {
   #take(file: UserFile, disk: Disk): void {
     const held = this.#of(file);
     const { copy } = held;
-    const sent = this.#saving.get(file)?.text;
+    const saving = this.#saving.get(file);
+    const sent = saving?.text;
+    if (saving && disk.text !== sent) saving.overtaken = true;
     held.disk = disk;
     if (sent === undefined && copy?.text === (disk.text ?? ""))
       held.copy = undefined;

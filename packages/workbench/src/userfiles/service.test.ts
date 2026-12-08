@@ -402,6 +402,41 @@ test("while a save is on its way the text stays the person's though the watch br
   expect(files.dirty("settings")).toBe(false);
 });
 
+test.each([
+  [
+    "the save's own write and then the old bytes",
+    [
+      ['{"a": 5}', B],
+      ['{"a": 1}', A],
+    ] as const,
+  ],
+  ["the old bytes alone", [['{"a": 1}', A]] as const],
+])(
+  "a save's answer is not the file once the watch brings back the bytes it replaced, whose version is the one the save was made of: %s",
+  async (_, brought) => {
+    const { files, fake, read } = await followed('{"a": 1}');
+    const held = fake.hold("user_file_save");
+    files.edit("settings", '{"a": 5}');
+    const saving = files.save("settings");
+    for (const [text, version] of brought) read(text, version);
+    held.release({ version: B });
+    await act(() => saving);
+    expect(files.text("settings")).toBe('{"a": 1}');
+    expect(files.versionOfText("settings")).toBe(A);
+    expect(files.dirty("settings")).toBe(false);
+    expect(files.changed("settings")).toBe(false);
+
+    fake.reply("user_file_save", { version: C });
+    files.edit("settings", '{"a": 6}');
+    await act(() => files.save("settings"));
+    expect(fake.requests("user_file_save")[1]).toEqual({
+      file: "settings",
+      text: '{"a": 6}',
+      base: A,
+    });
+  },
+);
+
 test("a save of a file that did not exist is made of no version", async () => {
   const { files, fake } = await followed(null);
   fake.reply("user_file_save", { version: A });
