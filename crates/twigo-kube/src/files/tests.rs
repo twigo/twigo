@@ -31,6 +31,12 @@ fn follow(file: &Path) -> (Watch, Receiver<Option<String>>) {
     (watch, reads)
 }
 
+fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let canonical = dir.path().canonicalize().unwrap();
+    (dir, canonical)
+}
+
 /// The next read that finds `text`, within 5 s.
 fn read_until(reads: &Receiver<Option<String>>, text: Option<&str>) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -107,8 +113,8 @@ fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s() {
 
 #[test]
 fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("settings.json");
+    let (_tempdir, dir) = canonical_tempdir();
+    let file = dir.join("settings.json");
     let wait = Duration::from_secs(1);
     let (sender, reads) = mpsc::channel();
     let read = file.clone();
@@ -128,7 +134,7 @@ fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside
 
     fs::write(&file, "torn").unwrap();
     let (torn, _) = reads.recv_timeout(Duration::from_secs(5)).unwrap();
-    fs::write(dir.path().join("state.json"), "{}").unwrap();
+    fs::write(dir.join("state.json"), "{}").unwrap();
     let (again, _) = reads.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(again.duration_since(torn) >= wait, "{:?}", again - torn);
 }
@@ -136,8 +142,8 @@ fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside
 #[test]
 fn a_follower_that_ends_at_its_first_read_or_later_is_read_no_more() {
     for ends_at in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("settings.json");
+        let (_tempdir, dir) = canonical_tempdir();
+        let file = dir.join("settings.json");
         let (sender, reads) = mpsc::channel();
         let (_watch, _) = Watch::start(
             "test watch",
@@ -169,18 +175,18 @@ fn a_follower_that_ends_at_its_first_read_or_later_is_read_no_more() {
 
 #[test]
 fn a_save_by_rename_is_seen_and_a_file_beside_it_is_not() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("settings.json");
+    let (_tempdir, dir) = canonical_tempdir();
+    let file = dir.join("settings.json");
     fs::write(&file, "{}").unwrap();
     let (_watch, reads) = follow(&file);
 
-    let temporary = dir.path().join(".settings.json.tmp");
+    let temporary = dir.join(".settings.json.tmp");
     fs::write(&temporary, "{\"a\": 1}").unwrap();
     fs::rename(&temporary, &file).unwrap();
     read_until(&reads, Some("{\"a\": 1}"));
     while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
 
-    fs::write(dir.path().join("state.json"), "{}").unwrap();
+    fs::write(dir.join("state.json"), "{}").unwrap();
     assert!(
         reads.recv_timeout(Duration::from_secs(1)).is_err(),
         "a file beside it"
@@ -189,8 +195,8 @@ fn a_save_by_rename_is_seen_and_a_file_beside_it_is_not() {
 
 #[test]
 fn a_file_deleted_and_made_again_is_seen_each_time() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("settings.json");
+    let (_tempdir, dir) = canonical_tempdir();
+    let file = dir.join("settings.json");
     fs::write(&file, "{}").unwrap();
     let (_watch, reads) = follow(&file);
 
@@ -202,11 +208,11 @@ fn a_file_deleted_and_made_again_is_seen_each_time() {
 
 #[test]
 fn a_directory_created_later_is_watched() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("io.twigo.ide").join("settings.json");
+    let (_tempdir, dir) = canonical_tempdir();
+    let file = dir.join("io.twigo.ide").join("settings.json");
     let (_watch, reads) = follow(&file);
 
-    fs::create_dir(dir.path().join("io.twigo.ide")).unwrap();
+    fs::create_dir(dir.join("io.twigo.ide")).unwrap();
     read_until(&reads, None);
     while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
     fs::write(&file, "{}").unwrap();
@@ -215,8 +221,8 @@ fn a_directory_created_later_is_watched() {
 
 #[test]
 fn a_watched_directory_deleted_and_made_again_is_watched_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("io.twigo.ide");
+    let (_tempdir, dir) = canonical_tempdir();
+    let config = dir.join("io.twigo.ide");
     fs::create_dir(&config).unwrap();
     let file = config.join("settings.json");
     fs::write(&file, "{}").unwrap();
@@ -234,9 +240,9 @@ fn a_watched_directory_deleted_and_made_again_is_watched_again() {
 #[cfg(unix)]
 #[test]
 fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
-    let dir = tempfile::tempdir().unwrap();
-    let dotfiles = dir.path().join("dotfiles");
-    let config = dir.path().join("io.twigo.ide");
+    let (_tempdir, dir) = canonical_tempdir();
+    let dotfiles = dir.join("dotfiles");
+    let config = dir.join("io.twigo.ide");
     fs::create_dir(&dotfiles).unwrap();
     fs::create_dir(&config).unwrap();
     let target = dotfiles.join("settings.json");
@@ -257,8 +263,7 @@ fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
 #[test]
 fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_their_entries() {
     use std::os::unix::fs::symlink;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_tempdir, root) = canonical_tempdir();
     fs::create_dir_all(root.join("real/twigo")).unwrap();
     fs::create_dir_all(root.join("home/.config")).unwrap();
     symlink("../real", root.join("home/dotfiles")).unwrap();
@@ -319,8 +324,7 @@ fn a_link_in_the_root_directory_is_followed_and_taken_to_stay_as_it_is() {
 #[cfg(unix)]
 #[test]
 fn a_way_is_walked_while_it_passes_a_link_or_ends_in_the_root_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_tempdir, root) = canonical_tempdir();
     fs::create_dir(root.join("real")).unwrap();
     std::os::unix::fs::symlink("real", root.join("link")).unwrap();
     let top = PathBuf::from(format!("/twigo-no-such-{}", std::process::id()));
@@ -334,10 +338,10 @@ fn a_way_is_walked_while_it_passes_a_link_or_ends_in_the_root_directory() {
 #[cfg(unix)]
 #[test]
 fn the_root_directory_is_never_watched() {
-    let dir = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink("/", dir.path().join("to-root")).unwrap();
+    let (_tempdir, dir) = canonical_tempdir();
+    std::os::unix::fs::symlink("/", dir.join("to-root")).unwrap();
     let files = vec![
-        dir.path().join("to-root/settings.json"),
+        dir.join("to-root/settings.json"),
         PathBuf::from(format!(
             "/twigo-no-such-{}/settings.json",
             std::process::id()
@@ -360,11 +364,11 @@ fn the_root_directory_is_never_watched() {
 #[cfg(unix)]
 #[test]
 fn a_linked_directory_pointed_elsewhere_is_followed_to_its_new_end() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("io.twigo.ide");
+    let (_tempdir, dir) = canonical_tempdir();
+    let config = dir.join("io.twigo.ide");
     for (name, text) in [("a", "a"), ("b", "b")] {
-        fs::create_dir(dir.path().join(name)).unwrap();
-        fs::write(dir.path().join(name).join("settings.json"), text).unwrap();
+        fs::create_dir(dir.join(name)).unwrap();
+        fs::write(dir.join(name).join("settings.json"), text).unwrap();
     }
     std::os::unix::fs::symlink("a", &config).unwrap();
     let (_watch, reads) = follow(&config.join("settings.json"));
@@ -373,15 +377,14 @@ fn a_linked_directory_pointed_elsewhere_is_followed_to_its_new_end() {
     std::os::unix::fs::symlink("b", &config).unwrap();
     read_until(&reads, Some("b"));
     while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
-    fs::write(dir.path().join("b/settings.json"), "b2").unwrap();
+    fs::write(dir.join("b/settings.json"), "b2").unwrap();
     read_until(&reads, Some("b2"));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_link_in_a_watched_directory_pointed_elsewhere_is_followed_at_its_next_change() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_tempdir, root) = canonical_tempdir();
     fs::write(root.join("config.prod"), "prod").unwrap();
     fs::write(root.join("config.dev"), "dev").unwrap();
     let config = root.join("config");
@@ -398,10 +401,44 @@ fn a_link_in_a_watched_directory_pointed_elsewhere_is_followed_at_its_next_chang
 
 #[cfg(unix)]
 #[test]
+fn a_walk_that_finds_every_way_as_it_was_reads_nothing() {
+    let (_tempdir, root) = canonical_tempdir();
+    fs::create_dir(root.join("dotfiles")).unwrap();
+    fs::write(root.join("dotfiles/settings.json"), "{}").unwrap();
+    std::os::unix::fs::symlink("dotfiles", root.join("io.twigo.ide")).unwrap();
+    let (_watch, reads) = follow(&root.join("io.twigo.ide/settings.json"));
+    while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
+
+    assert!(reads.recv_timeout(RECHECK * 2).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_way_that_gains_its_first_link_is_walked_from_then_on() {
+    let (_tempdir, root) = canonical_tempdir();
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("settings.json"), name).unwrap();
+    }
+    let config = root.join("io.twigo.ide");
+    fs::create_dir(&config).unwrap();
+    let (_watch, reads) = follow(&config.join("settings.json"));
+
+    fs::remove_dir(&config).unwrap();
+    std::os::unix::fs::symlink("a", &config).unwrap();
+    read_until(&reads, Some("a"));
+    while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink("b", &config).unwrap();
+    read_until(&reads, Some("b"));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_file_keeps_its_mode_and_its_group_and_a_new_one_only_its_user_reads() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("config");
+    let (_tempdir, dir) = canonical_tempdir();
+    let target = dir.join("config");
     fs::write(&target, "apiVersion: v1\n").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
     let made = fs::metadata(&target).unwrap().gid();
@@ -426,7 +463,7 @@ fn a_file_keeps_its_mode_and_its_group_and_a_new_one_only_its_user_reads() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     assert_eq!(metadata.gid(), group);
 
-    let new = dir.path().join("settings.json");
+    let new = dir.join("settings.json");
     replace(&new, b"{}").unwrap();
     assert_eq!(
         fs::metadata(&new).unwrap().permissions().mode() & 0o777,
