@@ -600,7 +600,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
 }
 
 #[test]
-fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s_and_then_holds_nothing() {
+fn a_file_that_goes_missing_is_torn_for_2_s_through_a_text_with_no_value_and_then_holds_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let settings = r#"{"terminal.usePolicyProxy": true, "forwards.onStart": "stopped"}"#;
     let keybindings = r#"[{"key": "a", "command": "x"}]"#;
@@ -636,6 +636,14 @@ fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s_and_then
     assert!(
         matches!(files.read(), Read::Torn(_)),
         "missing at a second read"
+    );
+    assert_eq!(held(), set);
+    write(dir.path(), "settings.json", "// mine\n");
+    write(dir.path(), "keybindings.json", "// mine\n");
+    assert!(matches!(files.read(), Read::Torn(_)));
+    assert!(
+        matches!(files.read(), Read::Torn(_)),
+        "made again with comments alone, at a second read"
     );
     assert_eq!(held(), set);
     write(dir.path(), "settings.json", settings);

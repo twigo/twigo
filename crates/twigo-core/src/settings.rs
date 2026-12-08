@@ -135,8 +135,9 @@ impl UserFiles {
     /// empty, cut after a leading comment or cut anywhere else, waits for
     /// the next read and is taken once it reads the same again, and a file
     /// that is not there, as a writer that deletes it and writes it again
-    /// leaves it between the two, once it has stayed missing for 2 s; either
-    /// is taken at once where it reads as last taken.
+    /// leaves it between the two, and such a text after it, no sooner than
+    /// 2 s after a read first found it missing; either is taken at once
+    /// where it reads as last taken.
     fn read(&self) -> Read {
         let mut settling = self.settling.lock().expect("settings settling lock");
         let mut torn: Option<Duration> = None;

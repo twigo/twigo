@@ -37,10 +37,11 @@ pub use notify_debouncer_full::notify::Error;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// How long a torn text waits for the next change before it reads again.
 const RETRY: Duration = Duration::from_millis(200);
-/// How long a file must stay missing before a read takes it as missing, so
-/// that a writer that deletes it and writes it again within that time, as
-/// `stow -D` and then `stow` or a sync client's delete and download may,
-/// loosens nothing.
+/// How long after a read first found a file missing a read takes it as
+/// missing, or as a text that is not whole that followed, so that a writer
+/// that deletes it and writes it again within that time, as `stow -D` and
+/// then `stow` or a sync client's delete and download may, loosens nothing,
+/// even where it makes the file empty first and fills it later.
 const MISSING: Duration = Duration::from_secs(2);
 /// How often a watch walks the ways to its files again while one may move
 /// with no event it gets.
@@ -84,16 +85,18 @@ pub struct Reading<'a> {
 
 /// Tells a write caught halfway from a file left as it is: a read that is
 /// not whole is torn the first time it is read, and taken once it reads the
-/// same again, as a writer that is done leaves it, or, where it found no
-/// file, once that has stayed missing for 2 s; then again at once while it
-/// reads the same.
+/// same again, as a writer that is done leaves it, but where a read since
+/// the last taken found no file, no sooner than 2 s after the first such
+/// read; then again at once while it reads the same.
 #[derive(Debug, Default)]
 pub struct Settling {
     /// The read last taken, which a read that finds the same takes at once;
     /// none once a whole read is taken.
     taken: Option<Found>,
-    /// The last read, where it was torn, and when it was first read.
-    torn: Option<(Found, Instant)>,
+    /// The last read, where it was torn.
+    torn: Option<Found>,
+    /// When a read since the last taken first found no file.
+    missing: Option<Instant>,
 }
 
 /// What a read found: a text, or no file.
@@ -105,7 +108,7 @@ impl Settling {
     pub fn taken(text: Option<&str>) -> Self {
         Self {
             taken: Some(text.map(str::to_owned)),
-            torn: None,
+            ..Self::default()
         }
     }
 
@@ -124,16 +127,21 @@ impl Settling {
             *self = Self::taken(text);
             return Read::Taken;
         }
-        let left = match &self.torn {
-            Some((torn, since)) if torn.as_deref() == text => match text {
-                Some(_) => Duration::ZERO,
-                None => MISSING.saturating_sub(since.elapsed()),
-            },
-            _ => {
-                self.torn = Some((text.map(str::to_owned), Instant::now()));
-                return Read::Torn(if text.is_some() { RETRY } else { MISSING });
-            }
-        };
+        let now = Instant::now();
+        if text.is_none() {
+            self.missing.get_or_insert(now);
+        }
+        let left = self.missing.map_or(Duration::ZERO, |since| {
+            MISSING.saturating_sub(now.saturating_duration_since(since))
+        });
+        if self
+            .torn
+            .as_ref()
+            .is_none_or(|torn| torn.as_deref() != text)
+        {
+            self.torn = Some(text.map(str::to_owned));
+            return Read::Torn(left.max(RETRY));
+        }
         if !left.is_zero() {
             return Read::Torn(left);
         }

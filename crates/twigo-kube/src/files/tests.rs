@@ -96,21 +96,49 @@ fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again_and_then_stays
     assert_eq!(settling.read(Some(""), false), torn);
 }
 
+fn torn(read: Read) -> Duration {
+    match read {
+        Read::Torn(wait) => wait,
+        Read::Taken | Read::Ended => panic!("{read:?}"),
+    }
+}
+
 #[test]
-fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s() {
+fn a_file_that_goes_missing_is_torn_until_2_s_after_a_read_first_found_it_missing() {
     let mut settling = Settling::default();
-    assert_eq!(settling.read(None, false), Read::Torn(MISSING));
-    assert_eq!(settling.read(Some(""), false), Read::Torn(RETRY));
     assert_eq!(settling.read(None, false), Read::Torn(MISSING));
     let slept = Duration::from_millis(300);
     std::thread::sleep(slept);
-    let Read::Torn(left) = settling.read(None, false) else {
-        panic!("taken as missing at its second read");
-    };
-    assert!(left <= MISSING - slept, "{left:?}");
-    std::thread::sleep(left);
+    let left = MISSING - slept;
+    assert!(torn(settling.read(None, false)) <= left);
+    assert!(torn(settling.read(Some(""), false)) <= left);
+    let rest = torn(settling.read(None, false));
+    assert!(rest <= left, "{rest:?}");
+    std::thread::sleep(rest);
     assert_eq!(settling.read(None, false), Read::Taken);
     assert_eq!(settling.read(None, false), Read::Taken);
+}
+
+#[test]
+fn a_text_that_is_not_whole_after_a_missing_file_is_torn_until_the_same_2_s_have_passed() {
+    let mut settling = Settling::default();
+    assert_eq!(settling.read(None, false), Read::Torn(MISSING));
+    assert_eq!(settling.read(Some("{}"), true), Read::Taken);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        settling.read(None, false),
+        Read::Torn(MISSING),
+        "a whole read ends the count"
+    );
+    assert!(torn(settling.read(Some(""), false)) > RETRY);
+    let rest = torn(settling.read(Some(""), false));
+    std::thread::sleep(rest);
+    assert_eq!(settling.read(Some(""), false), Read::Taken);
+    assert_eq!(
+        settling.read(None, false),
+        Read::Torn(MISSING),
+        "a take ends it"
+    );
 }
 
 #[test]
