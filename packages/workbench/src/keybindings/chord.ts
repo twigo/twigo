@@ -12,7 +12,7 @@ export interface Chord {
   readonly key: Key;
 }
 
-export type KeySyntaxKind = "no-key" | "unknown-key";
+type KeySyntaxKind = "no-key" | "unknown-key";
 
 export class KeySyntaxError extends Error {
   constructor(
