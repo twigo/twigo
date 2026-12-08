@@ -33,6 +33,12 @@ interface Held {
   following: boolean;
 }
 
+const fresh = (): Held => ({
+  disk: undefined,
+  copy: undefined,
+  following: false,
+});
+
 /**
  * A save on its way: the text it sent, its end, the one save more asked for
  * meanwhile, and whether the watch has brought a text since it was sent,
@@ -64,16 +70,10 @@ interface Saving {
  */
 export class UserFiles {
   readonly changes = new Changes();
-  readonly #held = new Map<UserFile, Held>(
-    USER_FILES.map((file) => [
-      file,
-      {
-        disk: undefined,
-        copy: undefined,
-        following: false,
-      },
-    ]),
-  );
+  readonly #held: Record<UserFile, Held> = {
+    settings: fresh(),
+    keybindings: fresh(),
+  };
   readonly #saving = new Map<UserFile, Saving>();
   readonly #backups: Backups<Copy, "app">;
 
@@ -89,20 +89,14 @@ export class UserFiles {
     for (const [address, copy] of this.#backups.stored(null)) {
       const file = USER_FILES.find((each) => addressOf(each) === address);
       if (file === undefined) continue;
-      this.#of(file).copy = copy;
+      this.#held[file].copy = copy;
       editors.setDirty(address, true);
     }
   }
 
-  #of(file: UserFile): Held {
-    const held = this.#held.get(file);
-    if (!held) throw new Error(`no user file ${file}`);
-    return held;
-  }
-
   /** Follows the file, once: its text is here when the first reading has come. */
   follow(file: UserFile): Promise<void> {
-    const held = this.#of(file);
+    const held = this.#held[file];
     if (held.following) return Promise.resolve();
     held.following = true;
     const watch = new Watch<UserFileText>(
@@ -123,28 +117,28 @@ export class UserFiles {
   }
 
   loaded(file: UserFile): boolean {
-    return this.#of(file).disk !== undefined;
+    return this.#held[file].disk !== undefined;
   }
 
   /** The text the editor shows: the person's, else the file's, which is empty while it does not exist. */
   text(file: UserFile): string {
-    const { copy, disk } = this.#of(file);
+    const { copy, disk } = this.#held[file];
     return copy?.text ?? disk?.text ?? "";
   }
 
   /** The version of the file the text is, which none but the file's own text is; undefined for a text the person changed. */
   versionOfText(file: UserFile): FileVersion | null | undefined {
-    const { copy, disk } = this.#of(file);
+    const { copy, disk } = this.#held[file];
     return copy === undefined ? disk?.version : undefined;
   }
 
   dirty(file: UserFile): boolean {
-    return this.#of(file).copy !== undefined;
+    return this.#held[file].copy !== undefined;
   }
 
   /** The file changed on disk after the person's text was made of it. */
   changed(file: UserFile): boolean {
-    const { copy, disk } = this.#of(file);
+    const { copy, disk } = this.#held[file];
     return (
       copy !== undefined && disk !== undefined && disk.version !== copy.base
     );
@@ -156,7 +150,7 @@ export class UserFiles {
 
   /** The editor's text changed: a text that is the file again is no copy, unless a save is on its way. */
   edit(file: UserFile, text: string): void {
-    const held = this.#of(file);
+    const held = this.#held[file];
     const { disk } = held;
     if (!disk || text === this.text(file)) return;
     held.copy =
@@ -185,12 +179,12 @@ export class UserFiles {
   save(file: UserFile): Promise<void> {
     const saving = this.#saving.get(file);
     if (saving) {
-      if (this.#of(file).copy?.text === saving.text) return saving.done;
+      if (this.#held[file].copy?.text === saving.text) return saving.done;
       const again = () => this.save(file);
       saving.next ??= saving.done.then(again, again);
       return saving.next;
     }
-    const { copy } = this.#of(file);
+    const { copy } = this.#held[file];
     if (!copy) return Promise.resolve();
     const { text, base } = copy;
     const done = this.#written(
@@ -208,7 +202,7 @@ export class UserFiles {
     copy: Copy,
     answer: Promise<UserFileSaved>,
   ): Promise<void> {
-    const held = this.#of(file);
+    const held = this.#held[file];
     let current = true;
     try {
       const { version } = await answer;
@@ -234,7 +228,7 @@ export class UserFiles {
 
   /** Takes the file's text over the person's. */
   reload(file: UserFile): void {
-    const held = this.#of(file);
+    const held = this.#held[file];
     if (held.copy === undefined) return;
     held.copy = undefined;
     this.#changed(file);
@@ -242,7 +236,7 @@ export class UserFiles {
 
   /** Keeps the person's text over a change of the file: its next save is made of the file as it is now. */
   keepMine(file: UserFile): void {
-    const held = this.#of(file);
+    const held = this.#held[file];
     const { copy, disk } = held;
     if (!copy || !disk) return;
     held.copy = { text: copy.text, base: disk.version };
@@ -250,7 +244,7 @@ export class UserFiles {
   }
 
   #take(file: UserFile, disk: UserFileText): void {
-    const held = this.#of(file);
+    const held = this.#held[file];
     const { copy } = held;
     const saving = this.#saving.get(file);
     const sent = saving?.text;
@@ -266,7 +260,7 @@ export class UserFiles {
   #changed(file: UserFile): void {
     const address = this.addressOf(file);
     this.editors.setDirty(address, this.dirty(file));
-    this.#backups.changed(null, address, () => this.#of(file).copy);
+    this.#backups.changed(null, address, () => this.#held[file].copy);
     this.changes.emit();
   }
 }
