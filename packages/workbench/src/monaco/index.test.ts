@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { textOptions } from "./monaco";
+import { textOptions } from ".";
 
 const fake = vi.hoisted(() => ({ remeasured: 0 }));
 
@@ -14,7 +14,6 @@ vi.mock("monaco-editor/editor", () => ({
   MarkerSeverity: {},
   Uri: {},
 }));
-vi.mock("monaco-editor/languages/definitions/yaml/register", () => ({}));
 vi.mock("monaco-editor/features/clipboard/register", () => ({}));
 vi.mock("monaco-editor/features/codeAction/register", () => ({}));
 vi.mock("monaco-editor/features/comment/register", () => ({}));
@@ -36,10 +35,7 @@ vi.mock("monaco-editor/features/wordOperations/register", () => ({}));
 vi.mock("monaco-editor/editor/editor.worker?worker", () => ({
   default: vi.fn(),
 }));
-vi.mock("monaco-yaml/yaml.worker?worker", () => ({ default: vi.fn() }));
-vi.mock("monaco-yaml", () => ({ configureMonacoYaml: () => ({}) }));
 vi.mock("./theme", () => ({ followTheme: () => undefined }));
-vi.mock("./monaco.css", () => ({}));
 
 const FAMILY = '"JetBrains Mono", monospace';
 const REGULAR = `13px ${FAMILY}`;

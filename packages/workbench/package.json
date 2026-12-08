@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
     "./fake": "./src/fake.tsx",
-    "./testing": "./src/testing.tsx"
+    "./testing": "./src/testing.tsx",
+    "./monaco": "./src/monaco/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -21,6 +22,7 @@
     "allotment": "^1.20.6",
     "dockview-react": "^8.11.1",
     "lucide-react": "^1.86.0",
+    "monaco-editor": "^0.58.0",
     "valibot": "^1.5.0"
   },
   "peerDependencies": {
