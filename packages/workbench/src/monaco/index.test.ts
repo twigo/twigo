@@ -98,6 +98,14 @@ test("the text is the app's monospace at 13 / 20 without ligatures, and an edito
     fontSize: 13,
     lineHeight: 20,
     fontLigatures: false,
+    stickyScroll: { enabled: false },
+    links: false,
+    unicodeHighlight: {
+      ambiguousCharacters: false,
+      invisibleCharacters: false,
+      nonBasicASCII: false,
+    },
+    unusualLineTerminators: "off",
   });
 
   await settled();

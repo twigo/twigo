@@ -45,12 +45,15 @@ export { editor, KeyCode, languages, MarkerSeverity, setJsonSchema, Uri };
 const FONT_SIZE = 13;
 
 /**
- * What every editor draws its text with: the app's monospace at 13 / 20, no
- * ligatures. Monaco measures the face when an editor is created and keeps the
- * widths, so an editor made before the face has loaded would put its cursor
- * on the fallback's grid; `remeasureFonts` is Monaco's way to measure again,
- * and it comes once the regular and the bold face (which it measures too)
- * have loaded or failed.
+ * What every editor takes: its text drawn in the app's monospace at 13 / 20,
+ * no ligatures, and none of what the contributions the JSON mode loads switch
+ * on in every editor (sticky scroll, links, Unicode highlights, the prompt
+ * for unusual line terminators), which the YAML and diff editors never had.
+ * Monaco measures the face when an editor is created and keeps the widths, so
+ * an editor made before the face has loaded would put its cursor on the
+ * fallback's grid; `remeasureFonts` is Monaco's way to measure again, and it
+ * comes once the regular and the bold face (which it measures too) have
+ * loaded or failed.
  */
 export function textOptions(): editor.IEditorOptions {
   const fontFamily = getComputedStyle(document.documentElement)
@@ -72,6 +75,14 @@ export function textOptions(): editor.IEditorOptions {
     fontSize: FONT_SIZE,
     lineHeight: 20,
     fontLigatures: false,
+    stickyScroll: { enabled: false },
+    links: false,
+    unicodeHighlight: {
+      ambiguousCharacters: false,
+      invisibleCharacters: false,
+      nonBasicASCII: false,
+    },
+    unusualLineTerminators: "off",
   };
 }
 
