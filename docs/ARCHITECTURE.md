@@ -2919,9 +2919,10 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - The core follows the file as a duty (2.1), and follows its place with the login shell's environment.
     It reads the file at each change that `twigo_kube::files`' watch sees and at a tick every 2 s, whether the watch runs or not, so a change the watch misses still reaches the policy within 2 s.
     While the watch cannot start, or the OS will not watch a directory on the file's way, each tick also tries it again; the log says so once, as a warning, and how many tries failed once one starts or the follow ends.
-    A read whose policy lets no plugin run that the policy in force does not is taken at once; one that lets more run, or a first read that lets any run, is taken only once a read at least 200 ms after the first that found the same bytes finds them again, and no sooner than 2 s after a read that found no file or could not read it.
+    A read whose policy lets no plugin run that the policy in force does not is taken at once; one that lets more run, or lets any run while none is in force, is taken only once a read at least 200 ms after the first that found the same bytes finds them again, and no sooner than 2 s after a read that found no file or could not read it.
+    The policy in force is the one a follow of a new place, after a change of the login shell's environment, loosens from too.
     So a write caught halfway, which may cut a file before its policy line and read as no policy at all, or a file deleted to be written again loosens nothing, unless the writer stops longer than that midway.
-    A person with no kuberc waits those 2 s once the login shell's environment is known, before the first plugin runs.
+    Only the first read while no policy is in force takes a file that is not there at once, so a person with no kuberc does not wait for the first plugin.
   - `twigo_kube::credentials` checks the policy right before each run of a plugin and before it hands out a kept credential, with the allowlist matched as client-go matches it: the cleaned command or the program it runs as listed, else an entry of the program's name that the login shell's `PATH` resolves to the same program.
     client-go keeps what an entry resolved to for the authenticator's life; Twigo resolves the entries again at each check, since it runs for days.
   - A denial is `credentials.plugin-denied`, in client-go's words with the kuberc's path, and no request retries it; a policy that starts denying drops the credentials its plugins keep at once.

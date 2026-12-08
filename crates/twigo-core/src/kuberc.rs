@@ -11,7 +11,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use twigo_env::ShellEnv;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::files::{self, Read, Watch};
-use twigo_kube::kuberc::{Follower, Location, Policy};
+use twigo_kube::kuberc::{self, Follower, Location, Policy};
 use twigo_log::{Repeats, problems};
 use twigo_panic::Reporter;
 
@@ -238,10 +238,13 @@ impl Kuberc {
     }
 
     fn read_file(&self, file: &mut File) {
-        let read = file.follower.read(|policy| self.publish(policy));
-        file.again = match read {
-            Read::Torn(wait) => Some(Instant::now() + wait),
-            Read::Taken | Read::Ended => None,
+        let in_force = self.current();
+        file.again = match file.follower.read(in_force.as_deref()) {
+            kuberc::Read::Taken(policy) => {
+                self.publish(policy);
+                None
+            }
+            kuberc::Read::Again(again) => Some(again),
         };
     }
 
@@ -604,6 +607,50 @@ mod tests {
         duty.fake.tell(true);
         assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
         assert_eq!(written.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_no_kuberc_the_first_plugin_does_not_wait_for_a_tick() {
+        let started = Instant::now();
+        let mut duty = Duty::start(Starts::Running, None);
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_kuberc_the_shell_moves_is_read_against_the_policy_in_force() {
+        let mut duty = Duty::start(Starts::Running, None);
+        assert_eq!(*duty.next().await, Policy::AllowAll);
+        let (listed, denied) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = listed.path().join(".kube").join("kuberc");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ncredentialPluginPolicy: Allowlist\ncredentialPluginAllowlist: [{command: aws}]\n",
+        )
+        .unwrap();
+        let allowlist = Policy::Allowlist {
+            file,
+            commands: vec!["aws".to_owned()],
+        };
+
+        let moved = Instant::now();
+        duty.shell.send_replace(Some(at(listed.path())));
+        assert_eq!(*duty.next().await, allowlist);
+        assert_eq!(moved.elapsed(), Duration::ZERO, "tighter than AllowAll");
+
+        write(denied.path(), "DenyAll");
+        duty.shell.send_replace(Some(at(denied.path())));
+        assert!(matches!(*duty.next().await, Policy::DenyAll { .. }));
+        let moved = Instant::now();
+        duty.shell.send_replace(Some(at(listed.path())));
+        tokio::time::sleep(SETTLE - Duration::from_millis(1)).await;
+        assert!(matches!(
+            *duty.policy.borrow_and_update().clone().unwrap(),
+            Policy::DenyAll { .. }
+        ));
+        assert_eq!(*duty.next().await, allowlist);
+        assert_eq!(moved.elapsed(), SETTLE, "looser than DenyAll");
     }
 
     #[tokio::test(start_paused = true)]

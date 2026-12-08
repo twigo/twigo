@@ -329,20 +329,25 @@ struct Reads {
     _dir: tempfile::TempDir,
     file: PathBuf,
     follower: Follower,
-    published: std::cell::RefCell<Vec<Policy>>,
+    in_force: Option<Policy>,
 }
 
 impl Reads {
     fn of(text: &str) -> Self {
+        let reads = Self::none();
+        std::fs::write(&reads.file, text).unwrap();
+        reads
+    }
+
+    fn none() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("kuberc");
-        std::fs::write(&file, text).unwrap();
         let follower = Follower::of(&Location::Default(file.clone())).unwrap();
         Self {
             _dir: dir,
             file,
             follower,
-            published: Default::default(),
+            in_force: None,
         }
     }
 
@@ -352,10 +357,13 @@ impl Reads {
     }
 
     fn again(&mut self) -> Option<Policy> {
-        let published = &self.published;
-        self.follower
-            .read(|policy| published.borrow_mut().push(policy));
-        self.published.borrow_mut().pop()
+        match self.follower.read(self.in_force.as_ref()) {
+            Read::Taken(policy) => {
+                self.in_force = Some(policy.clone());
+                Some(policy)
+            }
+            Read::Again(_) => None,
+        }
     }
 }
 
@@ -467,13 +475,44 @@ async fn the_first_read_lets_a_plugin_run_only_once_it_reads_the_same_again() {
         Reads::of(DENY_ALL).read(DENY_ALL),
         Some(Policy::DenyAll { .. })
     ));
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let mut follower = Follower::of(&Location::Default(dir.path().join("kuberc"))).unwrap();
-    let published = std::cell::RefCell::new(Vec::new());
-    let again = follower.read(|policy| published.borrow_mut().push(policy));
-    assert!(published.borrow().is_empty());
-    assert_eq!(again, Read::Torn(MISSING));
+#[tokio::test(start_paused = true)]
+async fn only_a_first_read_while_no_policy_is_in_force_takes_a_file_that_is_not_there_at_once() {
+    assert_eq!(Reads::none().again(), Some(Policy::AllowAll));
+
+    let mut reads = Reads::of(BETA);
+    assert_eq!(reads.again(), None);
+    std::fs::remove_file(&reads.file).unwrap();
+    later(SETTLE).await;
+    assert_eq!(reads.again(), None, "a second read");
+
+    let mut reads = Reads::none();
+    reads.in_force = Some(Policy::DenyAll {
+        file: reads.file.clone(),
+    });
+    let started = tokio::time::Instant::now();
+    assert_eq!(
+        reads.follower.read(reads.in_force.as_ref()),
+        Read::Again(started + MISSING),
+        "a first read where a policy is in force"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_read_loosens_from_the_policy_in_force() {
+    let aws = allowlist(&["aws"]);
+    let mut reads = Reads::of(&aws);
+    reads.in_force = Some(Policy::AllowAll);
+    assert!(matches!(reads.again(), Some(Policy::Allowlist { .. })));
+
+    let mut reads = Reads::of(&aws);
+    reads.in_force = Some(Policy::DenyAll {
+        file: reads.file.clone(),
+    });
+    assert_eq!(reads.again(), None);
+    later(SETTLE).await;
+    assert!(matches!(reads.again(), Some(Policy::Allowlist { .. })));
 }
 
 #[tokio::test(start_paused = true)]

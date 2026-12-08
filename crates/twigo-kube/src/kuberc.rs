@@ -14,8 +14,6 @@ use serde::Deserialize;
 use tokio::time::Instant;
 use twigo_env::ShellEnv;
 
-use crate::files::Read;
-
 #[cfg(test)]
 mod tests;
 
@@ -448,23 +446,34 @@ mod v1alpha1 {
     }
 }
 
-/// What a follower of the kuberc makes of each read: a policy that lets no
-/// plugin run that the one it last published does not is published at once,
-/// and a looser one, or a first that lets any run, only once a read at least
-/// 200 ms after the first that found the same bytes finds them again, and no
-/// sooner than 2 s after a read found no file or could not read it, since a
-/// write caught halfway may read as a looser policy than the file will hold,
-/// and a file deleted to be written again as none.
+/// What a follower of the kuberc makes of each read, against the policy in
+/// force: a policy that lets no plugin run that the one in force does not is
+/// taken at once, and a looser one only once a read at least 200 ms after the
+/// first that found the same bytes finds them again, and no sooner than 2 s
+/// after a read found no file or could not read it, since a write caught
+/// halfway may read as a looser policy than the file will hold, and a file
+/// deleted to be written again as none. Only a first read while no policy is
+/// in force takes a file that is not there at once.
 pub struct Follower {
     location: Location,
     file: PathBuf,
-    held: Option<Policy>,
+    /// Whether it has not read the file yet.
+    first: bool,
     /// The bytes of the looser read that waits, none for no file, and when
     /// a read first found them.
     looser: Option<(Option<Vec<u8>>, Instant)>,
     /// When a read first found no file, or could not read it, since a read
-    /// that found the file was published.
+    /// that found the file was taken.
     missing: Option<Instant>,
+}
+
+/// What a follower makes of a read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read {
+    /// The policy to put in force.
+    Taken(Policy),
+    /// A looser policy, which it takes if a read then finds the same.
+    Again(Instant),
 }
 
 impl Follower {
@@ -473,7 +482,7 @@ impl Follower {
         Some(Self {
             location: location.clone(),
             file: location.file()?.to_owned(),
-            held: None,
+            first: true,
             looser: None,
             missing: None,
         })
@@ -483,17 +492,20 @@ impl Follower {
         &self.file
     }
 
-    /// Reads the file and calls `publish` with its policy where it may.
-    pub fn read(&mut self, publish: impl Fn(Policy)) -> Read {
+    /// Reads the file, while `in_force` is the policy in force.
+    pub fn read(&mut self, in_force: Option<&Policy>) -> Read {
         let now = Instant::now();
+        let first = std::mem::replace(&mut self.first, false);
         let read = load(&self.file);
+        let none = matches!(read, Ok(None));
         let bytes = read.as_ref().ok().cloned().flatten();
         let found = bytes.is_some();
         if !found {
             self.missing.get_or_insert(now);
         }
         let policy = Policy::of(&self.location, &self.file, read);
-        if policy.loosens(self.held.as_ref()) {
+        let started = first && none && in_force.is_none();
+        if !started && policy.loosens(in_force) {
             let since = match &self.looser {
                 Some((looser, since)) if *looser == bytes => *since,
                 _ => {
@@ -506,15 +518,13 @@ impl Follower {
                 .map_or(since, |missing| missing + MISSING)
                 .max(since + SETTLE);
             if due > now {
-                return Read::Torn(due - now);
+                return Read::Again(due);
             }
         }
         self.looser = None;
         if found {
             self.missing = None;
         }
-        self.held = Some(policy.clone());
-        publish(policy);
-        Read::Taken
+        Read::Taken(policy)
     }
 }
