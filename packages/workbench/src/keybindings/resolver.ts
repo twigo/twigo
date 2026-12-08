@@ -1,5 +1,5 @@
 import { covers } from "../contextkey/implication";
-import { whenIsEntirelyIncluded } from "../contextkey/normalized";
+import { whenIsEntirelyIncluded } from "../contextkey/included";
 import {
   evaluate,
   parseWhen,

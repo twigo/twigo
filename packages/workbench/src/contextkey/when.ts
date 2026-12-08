@@ -1,10 +1,14 @@
+import { and, negate, or } from "./form";
+
 /**
  * When-expressions over context keys (ARCHITECTURE 5.1): the subset `==`,
  * `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>`, `>=` of VS
  * Code's grammar, with its precedence and coercions
  * (src/vs/platform/contextkey/common/contextkey.ts at 1.144.0): `==` is
  * JavaScript's, the comparisons parseFloat the key's value and the number it
- * is compared with, and `=~` tests it as a string.
+ * is compared with, and `=~` tests it as a string. A parse gives the form
+ * VS Code's parser gives ({@link and}, {@link or}, {@link negate}), and
+ * everything that reads a `when` reads that form.
  */
 
 export type ContextValue = string | number | boolean | readonly string[];
@@ -160,18 +164,18 @@ export function parseWhen(source: string): When {
   };
   const take = () => tokens[next++];
 
-  const or = (): When => {
-    const first = and();
+  const disjunction = (): When => {
+    const first = conjunction();
     if (!isOp("||")) return first;
     const terms = [first];
     while (isOp("||")) {
       take();
-      terms.push(and());
+      terms.push(conjunction());
     }
-    return { op: "||", terms };
+    return or(terms, true);
   };
 
-  const and = (): When => {
+  const conjunction = (): When => {
     const first = term();
     if (!isOp("&&")) return first;
     const terms = [first];
@@ -179,7 +183,7 @@ export function parseWhen(source: string): When {
       take();
       terms.push(term());
     }
-    return { op: "&&", terms };
+    return and(terms, true);
   };
 
   const term = (): When => {
@@ -201,7 +205,7 @@ export function parseWhen(source: string): When {
   const primary = (): When => {
     if (isOp("(")) {
       take();
-      const inner = or();
+      const inner = disjunction();
       if (!isOp(")")) fail("expected )");
       take();
       return inner;
@@ -281,46 +285,9 @@ export function parseWhen(source: string): When {
     }
   };
 
-  const expression = or();
+  const expression = disjunction();
   if (peek()?.kind !== "end") fail("unexpected token");
   return expression;
-}
-
-/**
- * `!` of an expression, pushed through as VS Code's parser does with `negate`:
- * `&&` and `||` swap over negated terms, and a comparison becomes its
- * opposite, which is no logical not where the key holds no number, `!(a < 5)`
- * being `a >= 5`, which an unset `a` does not satisfy either.
- */
-function negate(when: When): When {
-  switch (when.op) {
-    case "true":
-      return { op: "false" };
-    case "false":
-      return { op: "true" };
-    case "has":
-    case "in":
-    case "=~":
-      return { op: "not", term: when };
-    case "not":
-      return when.term;
-    case "==":
-      return { op: "!=", key: when.key, value: when.value };
-    case "!=":
-      return { op: "==", key: when.key, value: when.value };
-    case "<":
-      return { op: ">=", key: when.key, value: when.value };
-    case "<=":
-      return { op: ">", key: when.key, value: when.value };
-    case ">":
-      return { op: "<=", key: when.key, value: when.value };
-    case ">=":
-      return { op: "<", key: when.key, value: when.value };
-    case "&&":
-      return { op: "||", terms: when.terms.map(negate) };
-    case "||":
-      return { op: "&&", terms: when.terms.map(negate) };
-  }
 }
 
 /** The keys an expression reads. */
