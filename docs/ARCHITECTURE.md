@@ -2439,8 +2439,7 @@ interface Command extends CommandDescriptor {
   **Every key is registered**, in `ContextKeyRegistry` (`packages/workbench/src/contextkey/registry.ts`), with its type (`boolean`, `string`, `number` or `string[]`), a line of description and whether it is internal.
   A family is one entry ending in `.*`: `capability.*` and `resource.capability.*`.
   The workbench registers its own keys when it is built, and each part of `packages/kube` registers its own beside the commands that read them, so a feature's keys sit with the feature.
-  An extension registers its keys under its own prefix, and a key outside it is refused.
-  A key registered twice is refused too.
+  A key registered twice is refused.
   **Setting, scoping or answering a key nobody registered is a programming error**: it throws in tests and in the development build, while the release build sets and reads it anyway, since nothing in front of a person may throw.
   Every answer goes through `ContextKeys`: `lookup` checks the key a `when` asks for, and `overlay(base, values)`, which a menu built for a row or an editor answers its own keys with, checks each key of `values` where it is built, so a misspelt one throws although no `when` would ever ask for it.
   **A public key is the person's**: completion and the schema of `keybindings.json` offer it and this section lists it.

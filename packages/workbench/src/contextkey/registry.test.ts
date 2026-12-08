@@ -49,17 +49,6 @@ test("a key registered twice, or under a family, or with no shape, is refused", 
   }
 });
 
-test("an extension's keys sit under its own prefix", () => {
-  const registry = new ContextKeyRegistry();
-  registry.register([key("acme.flag")], "acme");
-  expect(() => {
-    registry.register([key("other.flag")], "acme");
-  }).toThrow("not under acme");
-  expect(() => {
-    registry.register([key("acmeflag")], "acme");
-  }).toThrow("not under acme");
-});
-
 test("only a strict registry throws on a key nobody registered", () => {
   const lax = new ContextKeyRegistry();
   const strict = new ContextKeyRegistry(true);

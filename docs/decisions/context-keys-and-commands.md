@@ -14,7 +14,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 
 - **A command id is dotted camelCase** of at least two segments, `workbench.action.quickOpen`, `k8s.resource.delete`: each segment starts with a lower-case letter and holds letters and digits.
   The first segment says who owns it, `workbench` for the workbench's own, `k8s` for kube's, and `list` and `quickInput` for the list's and quick access's, named as VS Code names its own.
-  An extension's commands are to sit under its own prefix, as its keys do; nothing checks that yet.
+  An extension's commands and keys will sit under its own prefix, which comes with extensions; nothing checks one yet.
 - **A context key has the same shape**, `listFocus`, `resource.capability.patch`, and a family is an entry whose last segment is `*`: `capability.*`.
   A flag is named for the state it is in, `edit.dirty`, with no `is` or `has` before it.
   A key that holds a value takes the kind's own word, `editor.type`, `helm.tab`.
@@ -23,7 +23,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
   A view's id is a plain lower-case name, `resources`, `forwards`, which `view` holds.
 - **Every context key is registered**, in the workbench's registry, with its type, a line of description and whether it is internal.
   A key that is set, scoped or answered without being registered throws in tests and in the development build.
-  An extension registers its keys under its own prefix, and a key outside it, or one registered twice, is refused.
+  A key registered twice is refused.
 - **A key is public or internal.**
   A public key is what a person writes: completion and the schema of `keybindings.json` offer it and ARCHITECTURE 5.1 lists it, which a test holds.
   An internal key is plumbing, an address, a JSON string, a family answered from a request or a key that only a menu's lookup answers, which no keybinding's lookup holds, and a `when` may still read it.

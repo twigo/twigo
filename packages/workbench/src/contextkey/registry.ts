@@ -34,17 +34,10 @@ export class ContextKeyRegistry {
 
   constructor(readonly strict = false) {}
 
-  /** `prefix` is an extension's own: every key it registers sits under it. */
-  register(
-    descriptors: readonly ContextKeyDescriptor[],
-    prefix?: string,
-  ): void {
+  register(descriptors: readonly ContextKeyDescriptor[]): void {
     for (const descriptor of descriptors) {
       const { key } = descriptor;
       if (!SHAPE.test(key)) throw new Error(`context key ${key} has no shape`);
-      if (prefix !== undefined && !key.startsWith(`${prefix}.`)) {
-        throw new Error(`context key ${key} is not under ${prefix}`);
-      }
       if (this.get(key)) {
         throw new Error(`context key ${key} is already registered`);
       }
