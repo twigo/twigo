@@ -1078,8 +1078,8 @@ async fn whole(headers: &HeaderMap, body: Body) -> Result<Bytes, kube::Error> {
 }
 
 /// Whether the watch connection still answers, any status included: a quiet
-/// watch on a live one opens again alone, and a dead one is retired for the
-/// upstreams on it.
+/// watch on a live one opens again alone, and a dead one is retired as
+/// [`WatchConnection::retire`] says.
 async fn answers(clients: &Clients, connection: &WatchConnection) -> bool {
     let mut version = Request::new(Vec::new());
     *version.uri_mut() = http::Uri::from_static("/version");

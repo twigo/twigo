@@ -785,6 +785,26 @@ async fn a_failed_probe_retires_only_its_connection() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn over_http1_probes_that_fail_together_retire_every_connection_once() {
+    let fake = Fake::default();
+    fake.state().http1 = true;
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut a = hub.rows(query(&["a"])).await.unwrap();
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    ready(&mut a).await;
+    ready(&mut b).await;
+    let retired = clients.connections().retired();
+    let network = clients.connections().network();
+
+    fake.state().dead = true;
+    sleep(IDLE + Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(fake.count("/version"), 2, "both went quiet");
+    assert_eq!(*retired.borrow(), 1, "retired once, for both");
+    assert!(!network.has_changed().unwrap(), "no change of the network");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_probe_whose_body_never_comes_is_no_answer_at_15_s() {
     let fake = Fake::default();
     let (hub, _clients) = fake.hub(Budgets::default());

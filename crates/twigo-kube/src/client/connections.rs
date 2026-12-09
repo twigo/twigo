@@ -1,7 +1,8 @@
 //! The connections of a context's clients (ARCHITECTURE 3.2), of two kinds:
 //! the api client's, in hyper-util's pool, and the watch connections. All
-//! are counted and retired together on wake, on a network change or on a
-//! new certificate; a watch connection also alone, after a failed probe.
+//! are counted and retired together on wake, on a network change, on a new
+//! certificate or after a failed probe over HTTP/1.1; a watch connection
+//! also alone, after a failed probe over HTTP/2.
 //! The api client's are warmed by one request whenever none is usable. A
 //! wake and a moved route also count as a change of the network, for the
 //! sockets that retiring does not reach.
@@ -174,11 +175,22 @@ impl Connections {
         self.0.network.send_modify(|changes| *changes += 1);
     }
 
+    /// Retires every connection unless a retirement came after `seen`, a
+    /// value of [`Connections::retired`]: several probes that fail at once
+    /// retire them once.
+    pub(super) fn retire_after(&self, seen: u64) {
+        let state = self.state();
+        if *self.0.retired.borrow() == seen {
+            self.retire_locked(state);
+        }
+    }
+
     fn retire_locked(&self, mut state: std::sync::MutexGuard<'_, State>) {
         state.floor = state.next;
         for open in state.open.values_mut() {
             open.retire();
         }
+        // Under the lock, so that a concurrent `retire_after` sees it.
         self.0.retired.send_modify(|generation| *generation += 1);
     }
 

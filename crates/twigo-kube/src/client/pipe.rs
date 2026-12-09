@@ -86,7 +86,8 @@ impl<S> Pipe<S> {
         self
     }
 
-    pub(super) fn http1(mut self) -> Self {
+    /// The server speaks HTTP/1.1 alone, as some proxies do.
+    pub fn http1(mut self) -> Self {
         self.h2 = false;
         self
     }

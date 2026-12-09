@@ -109,6 +109,8 @@ pub struct State {
     /// How many streams the server allows on a connection, hyper's default
     /// where none; read as the clients are made.
     pub allows: Option<u32>,
+    /// The server speaks HTTP/1.1 alone; read as the clients are made.
+    pub http1: bool,
     /// Every connection the clients dial is refused.
     pub refused: bool,
     /// `/version` sends its headers and never its body, as over a connection
@@ -472,6 +474,9 @@ impl Fake {
         let mut pipe = Pipe::new(service).dialling(move || fake.dial());
         if let Some(allows) = self.state().allows {
             pipe = pipe.streams(allows);
+        }
+        if self.state().http1 {
+            pipe = pipe.http1();
         }
         Clients::over(pipe, budgets)
     }

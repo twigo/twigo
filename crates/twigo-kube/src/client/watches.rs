@@ -77,9 +77,9 @@ pub(super) fn watched<B>(request: &Request<B>) -> bool {
 
 /// A watch's response's extension: the connection it came over, which says
 /// when it is retired, carries the probe of its quiet watches over HTTP/2,
-/// and is retired alone when a probe gets no answer (ARCHITECTURE 3.2). It
-/// keeps the connection's stream counted until the response and every copy
-/// of it are dropped.
+/// and is retired when a probe gets no answer (ARCHITECTURE 3.2). It keeps
+/// the connection's stream counted until the response and every copy of it
+/// are dropped.
 #[derive(Clone)]
 pub struct WatchConnection(Arc<Held>);
 
@@ -93,9 +93,16 @@ impl WatchConnection {
         }
     }
 
-    /// Retires this connection and no other.
+    /// Retires this connection and no other over HTTP/2. Over HTTP/1.1,
+    /// where its probe went over the api client, retires every connection of
+    /// the context, unless a retirement came since its watch was sent.
     pub fn retire(&self) {
-        self.0.pool.connections.retire_watch(self.0.id);
+        let connections = &self.0.pool.connections;
+        if self.0.h2 {
+            connections.retire_watch(self.0.id);
+        } else {
+            connections.retire_after(self.0.seen);
+        }
     }
 }
 
@@ -105,6 +112,9 @@ struct Held {
     id: u64,
     retired: watch::Receiver<bool>,
     h2: bool,
+    /// The context's retirements when it was sent, a value of
+    /// [`Connections::retired`].
+    seen: u64,
 }
 
 impl Drop for Held {
@@ -436,6 +446,7 @@ impl Pool {
                             id,
                             retired: line.retired.clone(),
                             h2: matches!(taken, Taken::H2(_)),
+                            seen: *self.connections.retired().borrow(),
                         };
                         Ok((held, taken))
                     }
