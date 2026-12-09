@@ -218,7 +218,7 @@ A cold `api` client opens one TCP and TLS connection per concurrent first reques
 The live tests run on every supported release:
 
 - `the_api_client_speaks_http2`: `api` answers HTTP/2, `sessions` HTTP/1.1.
-- `requests_wait_for_a_free_stream`: 100 watches hold one connection, and a GET waits until one of them closes.
+- `watches_past_a_connections_streams_take_another_and_a_request_answers` (`crates/twigo-cache/tests/streams_live.rs`): 100 watches take a watch connection of 99 and another of 1 beside the api connection, a GET answers meanwhile, and the connection of 1 closes once its watch ends.
   `lsof` counts the whole process, so this test has a binary of its own.
 - `logs_follow_over_http2`: a followed log answers HTTP/2 over `api`.
 - `exec_needs_the_sessions_client`: exec works through `sessions` and fails with a 400 upgrade through `api`.

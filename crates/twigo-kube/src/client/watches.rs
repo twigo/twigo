@@ -709,7 +709,7 @@ fn drive<C>(
 {
     #[expect(
         clippy::disallowed_methods,
-        reason = "left to tokio (ARCHITECTURE 2.1): a panic drops this watch connection, whose watches end with an error and open again on another; the log shows it"
+        reason = "left to tokio (ARCHITECTURE 2.1): nothing joins this connection's dispatch; a panic drops it alone, while hyper's own tasks carry the watches open on it until they end, fail the one waiting there for a stream, and hand back unsent the next sent on it, which goes on another; the log shows the panic"
     )]
     tokio::spawn(async move {
         let mut connection = pin!(connection);
