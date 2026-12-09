@@ -1164,6 +1164,33 @@ mod tests {
         assert_eq!(clients.connections().dialled(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_handed_back_unsent_goes_on_another_connection_with_room() {
+        let pipe = Pipe::new(server())
+            .streams(3)
+            .ending_on(1, Ending::GoAwayNamingSecond);
+        let clients = Clients::over(pipe, Budgets::default());
+        let mut answered = watches(&clients, 2).await;
+        let named: Vec<_> = (0..2)
+            .map(|_| {
+                let clients = clients.clone();
+                tokio::spawn(async move { watch(&clients).await })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(clients.connections().dialled(), 2);
+        answered.pop();
+
+        let next = tokio::time::timeout(Duration::from_secs(1), watch(&clients))
+            .await
+            .expect("it goes round once")
+            .expect("the first connection has room");
+        assert_eq!(on(&next), on(&answered[0]));
+        for watch in named {
+            watch.abort();
+        }
+    }
+
     #[tokio::test]
     async fn a_connection_that_answers_and_ends_is_no_failed_dial() {
         let clients = Clients::over(

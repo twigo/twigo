@@ -18,7 +18,7 @@ use kube::Config;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use twigo_kube::client::{Clients, Gate, Options};
 
@@ -68,6 +68,8 @@ pub struct Server {
     pub answered: Arc<Mutex<Vec<(usize, u32)>>>,
     /// The pings answered, of every connection.
     pub pings: Arc<AtomicUsize>,
+    /// The connections it holds before TLS, until a test drops them.
+    pub held: Arc<Mutex<Vec<TcpStream>>>,
 }
 
 pub async fn serve(refusal: Option<Refusal>) -> Server {
@@ -83,6 +85,42 @@ pub async fn serve_each(refusal: Refusal) -> Server {
 /// `streams` on each connection, or any number.
 pub async fn holding(streams: Option<u32>) -> Server {
     serving(None, false, streams, true).await
+}
+
+/// A server whose first connection keeps every stream open, as a watch's,
+/// and allows `streams`, and that holds every later one before TLS in
+/// [`Server::held`].
+pub async fn holding_first(streams: u32) -> Server {
+    let (acceptor, ca) = tls(b"h2");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = Server {
+        addr: listener.local_addr().unwrap(),
+        ca,
+        answered: Arc::default(),
+        pings: Arc::default(),
+        held: Arc::default(),
+    };
+    let (log, pinged, held) = (
+        Arc::clone(&server.answered),
+        Arc::clone(&server.pings),
+        Arc::clone(&server.held),
+    );
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let stream = acceptor.accept(tcp).await.unwrap();
+        let answering = Answering {
+            connection: 0,
+            refusal: None,
+            streams: Some(streams),
+            hold: true,
+        };
+        tokio::spawn(answer(stream, answering, log, pinged));
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            held.lock().unwrap().push(tcp);
+        }
+    });
+    server
 }
 
 /// The acceptor of a server whose certificate is for `localhost`, which
@@ -143,6 +181,7 @@ async fn serving(refusal: Option<Refusal>, each: bool, streams: Option<u32>, hol
         ca,
         answered,
         pings,
+        held: Arc::default(),
     }
 }
 
@@ -175,6 +214,7 @@ pub async fn closing(status: StatusCode) -> Server {
         ca,
         answered: Arc::default(),
         pings: Arc::default(),
+        held: Arc::default(),
     }
 }
 

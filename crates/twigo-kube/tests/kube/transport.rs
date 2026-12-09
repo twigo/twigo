@@ -15,8 +15,8 @@ use tokio::time::Instant;
 use twigo_kube::client::Clients;
 
 use crate::frames::{
-    ENHANCE_YOUR_CALM, NO_ERROR, Refusal, Server, clients, closing, get, holding, serve,
-    serve_each, watch,
+    ENHANCE_YOUR_CALM, NO_ERROR, Refusal, Server, clients, closing, get, holding, holding_first,
+    serve, serve_each, watch,
 };
 
 async fn watching(clients: &Clients) -> Result<Response<Body>, kube::Error> {
@@ -71,6 +71,45 @@ async fn a_watch_refused_by_a_goaway_goes_on_a_new_connection() {
     held.extend(watches(&clients, 1).await);
     assert_eq!(*server.answered.lock().unwrap(), [(0, 1), (1, 1), (1, 3)]);
     assert_eq!(clients.connections().dialled(), 2);
+}
+
+#[tokio::test]
+async fn a_watch_that_waited_for_a_dial_looks_for_room_before_the_dials_window() {
+    let server = holding_first(2).await;
+    let clients = clients(&server);
+    let first = watching(&clients).await.unwrap();
+    let dialling = tokio::spawn({
+        let clients = clients.clone();
+        async move { watching(&clients).await }
+    });
+    let reached = async {
+        while server.held.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), reached)
+        .await
+        .expect("the dial reaches the server");
+    let waiting = tokio::spawn({
+        let clients = clients.clone();
+        async move { watching(&clients).await }
+    });
+    let mut usage = clients.usage();
+    let admitted = usage.wait_for(|usage| usage.watches.held == 3);
+    tokio::time::timeout(Duration::from_secs(5), admitted)
+        .await
+        .expect("the next watch waits for the dial")
+        .unwrap();
+
+    drop(first);
+    server.held.lock().unwrap().clear();
+    let both = async { (dialling.await.unwrap(), waiting.await.unwrap()) };
+    let (dialled, waited) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("both come back");
+    dialled.expect_err("its dial fails");
+    waited.expect("the first connection has room again");
+    assert_eq!(*server.answered.lock().unwrap(), [(0, 1), (0, 3)]);
 }
 
 async fn watchers_for_3s(clients: &Clients, apart: Duration) -> u64 {

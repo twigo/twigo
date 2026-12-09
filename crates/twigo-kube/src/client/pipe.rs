@@ -69,6 +69,10 @@ pub enum Ending {
     /// Once it has read the first request's HEADERS, a GOAWAY that names its
     /// stream, which it answers this much later and holds open.
     GoAwayNamingFirst(Duration),
+    /// Once it has read the second request's HEADERS, a GOAWAY that names
+    /// its stream, with neither request answered and the connection left
+    /// open.
+    GoAwayNamingSecond,
 }
 
 impl<S> Pipe<S> {
@@ -235,6 +239,11 @@ async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
             tokio::time::sleep(after).await;
             write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
             write(&mut io, DATA, 0, stream, b"{}").await?;
+        }
+        Ending::GoAwayNamingSecond => {
+            headers(&mut io).await?;
+            let second = headers(&mut io).await?;
+            write(&mut io, GOAWAY, 0, 0, &go_away(second)).await?;
         }
     }
     io.read_to_end(&mut Vec::new()).await?;
