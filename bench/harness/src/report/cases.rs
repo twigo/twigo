@@ -193,10 +193,16 @@ fn listed(apiserver: &(String, String), scope: &str) -> String {
     )
 }
 
-fn events(apiserver: &(String, String)) -> (f64, f64) {
+/// The pod events sent and their bytes. Where the series name pods by `kind`, the size is of
+/// another thing: v0.33.12 observes an object's bytes once for each serialization that the
+/// watchers share (`endpoints/handlers/response.go`, `storage/cacher/caching_object.go`), where
+/// v0.34.11 and later observe each event's bytes for each watcher (`watchEventMetricsRecorder`,
+/// `endpoints/handlers/watch.go`), so there is none to set beside the count.
+fn events(apiserver: &(String, String)) -> (f64, Option<f64>) {
+    const SIZES: &str = "apiserver_watch_events_sizes_sum";
     (
         grew(apiserver, "apiserver_watch_events_total", &[]),
-        grew(apiserver, "apiserver_watch_events_sizes_sum", &[]),
+        (grew(apiserver, SIZES, &[("kind", "Pod")]) == 0.0).then(|| grew(apiserver, SIZES, &[])),
     )
 }
 
@@ -204,11 +210,11 @@ fn events(apiserver: &(String, String)) -> (f64, f64) {
 /// counted after, so the two never stand together unsaid.
 fn sent(apiserver: &(String, String)) -> String {
     let (events, bytes) = events(apiserver);
-    format!(
-        "{} events, {} before compression",
-        super::thousands(events.round() as u32),
-        megabytes(bytes)
-    )
+    let events = super::thousands(events.round() as u32);
+    match bytes {
+        Some(bytes) => format!("{events} events, {} before compression", megabytes(bytes)),
+        None => format!("{events} events; this server does not count their bytes for each watcher"),
+    }
 }
 
 /// A reader's list has a part for each namespace it may read, as many as the reader's name says
@@ -426,7 +432,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
         };
         assert_eq!(counted("namespace"), (24.0, 6.0, 5_000_000.0));
         assert_eq!(counted("cluster"), (1.0, 1.0, 215_500_000.0));
-        assert_eq!(events(&apiserver), (50_134.0, 151_218_790.0));
+        assert_eq!(events(&apiserver), (50_134.0, Some(151_218_790.0)));
     }
 
     #[test]
@@ -446,8 +452,12 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
     fn the_pod_events_of_both_forms_of_their_series_are_counted() {
         let resource = snapshots();
         let kind = (BEFORE_133.to_owned(), AFTER_133.to_owned());
-        assert_eq!(events(&resource), (50_134.0, 151_218_790.0));
-        assert_eq!(events(&kind), events(&resource));
+        assert_eq!(events(&resource), (50_134.0, Some(151_218_790.0)));
+        assert_eq!(events(&kind), (50_134.0, None));
+        assert_eq!(
+            sent(&kind),
+            "50,134 events; this server does not count their bytes for each watcher"
+        );
     }
 
     #[test]
