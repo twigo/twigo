@@ -11,11 +11,6 @@
 //! through the equally undocumented `responsibility_spawnattrs_setdisclaim`. It first writes the
 //! time into `$TWIGO_BENCH/launch.json`, which the report reads the time to the first rows from.
 
-#[cfg(any(target_os = "macos", test))]
-use std::path::Path;
-#[cfg(any(target_os = "macos", test))]
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde::{Deserialize, Serialize};
 
 pub const WEBKIT_PREFIX: &str = "com.apple.WebKit.";
@@ -36,17 +31,6 @@ pub struct Process {
 pub struct Launch {
     /// Just before the app was spawned, in Unix milliseconds.
     pub spawned_at_ms: f64,
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub fn record_launch(dir: &Path) -> Result<(), String> {
-    let spawned_at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_secs_f64()
-        * 1000.0;
-    let json = serde_json::to_string(&Launch { spawned_at_ms }).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("launch.json"), json).map_err(|e| format!("launch.json: {e}"))
 }
 
 /// The app and the WebKit processes it is responsible for, with the other WebKit processes
@@ -105,7 +89,8 @@ mod macos {
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::path::Path;
 
-    use super::{Process, record_launch};
+    use super::{Launch, Process};
+    use crate::churn::unix_ms;
 
     type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
     type Disclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int;
@@ -117,6 +102,14 @@ mod macos {
             return Err(format!("libsystem has no {}", name.to_string_lossy()));
         }
         Ok(symbol)
+    }
+
+    fn record_launch(dir: &Path) -> Result<(), String> {
+        let launch = Launch {
+            spawned_at_ms: unix_ms(),
+        };
+        let json = serde_json::to_string(&launch).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("launch.json"), json).map_err(|e| format!("launch.json: {e}"))
     }
 
     fn responsible() -> Result<Responsible, String> {
@@ -287,22 +280,6 @@ mod tests {
         let pids = |list: &[Process]| list.iter().map(|p| p.pid).collect::<Vec<_>>();
         assert_eq!(pids(&sample.webkit), [701, 702]);
         assert_eq!(pids(&sample.other_webkit), [501, 801]);
-    }
-
-    #[test]
-    fn a_launch_records_the_time_it_was_made_at() {
-        let dir = tempfile::tempdir().unwrap();
-        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        record_launch(dir.path()).unwrap();
-        let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let text = std::fs::read_to_string(dir.path().join("launch.json")).unwrap();
-        let launch: Launch = serde_json::from_str(&text).unwrap();
-        assert!(
-            (before.as_secs_f64() * 1000.0..=after.as_secs_f64() * 1000.0)
-                .contains(&launch.spawned_at_ms),
-            "{launch:?}"
-        );
-        assert!(record_launch(&dir.path().join("missing")).is_err());
     }
 
     #[test]

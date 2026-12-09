@@ -131,18 +131,11 @@ fn churn(args: &[String]) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn sample(args: &[String]) -> Result<(), String> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     let [pid] = args else {
         return Err(USAGE.to_owned());
     };
     let pid: i32 = pid.parse().map_err(|_| USAGE)?;
-    let at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("a clock after 1970")
-        .as_secs_f64()
-        * 1000.0;
-    let sample = process::attribute(process::processes()?, pid, at_ms)?;
+    let sample = process::attribute(process::processes()?, pid, churn::unix_ms())?;
     println!(
         "{}",
         serde_json::to_string(&sample).map_err(|e| e.to_string())?

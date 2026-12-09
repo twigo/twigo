@@ -92,7 +92,7 @@ pub fn restart_patch(restarts: i32, finished: Option<Timestamp>) -> json_patch::
     serde_json::from_value(serde_json::Value::Array(ops)).expect("a valid JSON patch")
 }
 
-fn unix_ms() -> f64 {
+pub(crate) fn unix_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("a clock after 1970")
