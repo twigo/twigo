@@ -262,18 +262,10 @@ struct Line {
     /// Its connection closed, or a request found it closed: hyper hands back
     /// unsent what a GOAWAY left it.
     ended: bool,
-    heard: Heard,
-}
-
-/// What the watches sent on a connection came back as, which their own
-/// tasks record.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Heard {
-    Nothing,
-    /// One failed with the connection's error, or came back unsent, before
-    /// any was answered: a failed dial.
-    Failed,
-    Answered,
+    /// A watch sent on it was answered, or, before any was, failed with the
+    /// connection's error or came back unsent, which made it a failed dial;
+    /// the watches' own tasks record it.
+    decided: bool,
 }
 
 enum Sender {
@@ -300,7 +292,7 @@ impl Line {
     /// what came back, which decides whether a dial now is a failed dial;
     /// with its connection closed, that comes at once.
     fn undecided(&self) -> bool {
-        self.ended && self.heard == Heard::Nothing && self.streams > 0
+        self.ended && !self.decided && self.streams > 0
     }
 
     /// The watches it takes besides those it carries: until its server's
@@ -639,7 +631,7 @@ impl Pool {
             streams: 0,
             retired,
             ended: false,
-            heard: Heard::Nothing,
+            decided: false,
         };
         lines.open.insert(id, line);
         self.counter.watch_connections(lines.open.len());
@@ -703,7 +695,7 @@ impl Pool {
         let mut lines = self.lines();
         let mut ended = false;
         if let Some(line) = lines.open.get_mut(&id) {
-            line.heard = Heard::Answered;
+            line.decided = true;
             ended = line.ended;
         }
         if lines
@@ -727,8 +719,8 @@ impl Pool {
         let mut lines = self.lines();
         if let Some(line) = lines.open.get_mut(&id) {
             line.ended |= unsent;
-            if line.heard == Heard::Nothing {
-                line.heard = Heard::Failed;
+            if !line.decided {
+                line.decided = true;
                 lines.failed = Some(Failed {
                     at: Instant::now(),
                     cause: Arc::new(cause()),
