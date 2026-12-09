@@ -134,6 +134,20 @@ impl Usage {
 #[derive(Clone)]
 pub struct Waiting(pub Arc<dyn Fn(bool) + Send + Sync>);
 
+/// A request's extension: a watch that sends its initial events, which also
+/// takes a [`Class::Request`] slot once admitted, told its wait through this
+/// [`Waiting`], since the server holds a seat for it until they are sent
+/// (ARCHITECTURE 3.2).
+#[derive(Clone)]
+pub struct InitialEvents(pub Waiting);
+
+/// A response's extension: the request slot of [`InitialEvents`], held until
+/// it is taken out and dropped, as its initial events end.
+#[derive(Clone)]
+pub struct InitialSlot {
+    _permit: Arc<Permit>,
+}
+
 /// A request's extension: a stream of the policy proxy (ARCHITECTURE 3.2,
 /// 6.4), which takes a permit of [`Class::Proxied`] for its response's life,
 /// whatever its URI, or fails at once with [`OverBudget`].
@@ -421,7 +435,19 @@ where
                 }
                 permit
             };
-            let response = inner.oneshot(request).await.map_err(Into::into)?;
+            let slot = match request.extensions_mut().remove::<InitialEvents>() {
+                Some(InitialEvents(waiting)) if permit.class == Class::Watch => {
+                    let slot = counter.admit(Class::Request, party, Some(&waiting)).await;
+                    Some(InitialSlot {
+                        _permit: Arc::new(slot),
+                    })
+                }
+                _ => None,
+            };
+            let mut response = inner.oneshot(request).await.map_err(Into::into)?;
+            if let Some(slot) = slot {
+                response.extensions_mut().insert(slot);
+            }
             Ok(response.map(|body| Permitted {
                 body,
                 permit: Some(permit),

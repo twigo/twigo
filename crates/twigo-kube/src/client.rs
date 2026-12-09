@@ -37,7 +37,10 @@ use tower::timeout::TimeoutLayer;
 use twigo_policy::{Attributes, ClusterDigest, Steward};
 
 pub use connections::Connections;
-pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
+pub use counter::{
+    Budgets, Class, InitialEvents, InitialSlot, OverBudget, Party, Permit, Proxied, Slots, Usage,
+    Waiting,
+};
 #[cfg(any(test, feature = "test-util"))]
 pub use pipe::{Over, Pipe, Piped};
 pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};

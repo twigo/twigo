@@ -24,7 +24,7 @@ use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
-use twigo_kube::client::{Build, Clients, Waiting, WatchConnection};
+use twigo_kube::client::{Build, Clients, InitialEvents, InitialSlot, Waiting, WatchConnection};
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
@@ -651,7 +651,11 @@ where
             }
         };
         request.extensions_mut().insert(self.watch_waiting.clone());
-        let (parts, body) = tokio::select! {
+        if listing.is_some() {
+            let waiting = self.list_waiting.clone();
+            request.extensions_mut().insert(InitialEvents(waiting));
+        }
+        let (mut parts, body) = tokio::select! {
             opened = open(clients, request) => match opened {
                 Ok(opened) => opened,
                 Err(kube::Error::Api(status))
@@ -677,6 +681,7 @@ where
             .get::<WatchConnection>()
             .cloned()
             .expect("a watch comes over a watch connection");
+        let mut slot = parts.extensions.remove::<InitialSlot>();
         let mut lines: Lines = Box::pin(encoding::lines(&parts.headers, body));
         let _watching = Watching::new(&self.upstream.watching);
         if listing.is_none() {
@@ -700,6 +705,8 @@ where
             match read {
                 Err(_) if listing.is_some() => {
                     // A server that answers and sends nothing does not stream.
+                    // The probe may wait for the request slot this list holds.
+                    slot.take();
                     return if answers(clients, &connection).await {
                         Outcome::NotStreamed
                     } else {
@@ -760,6 +767,7 @@ where
                     }
                     from = resource_version;
                     if let Some(done) = listing.take() {
+                        slot.take();
                         self.listed(done);
                     }
                 }

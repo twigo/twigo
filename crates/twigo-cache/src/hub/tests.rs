@@ -838,6 +838,86 @@ async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_streaming_list_holds_a_request_slot_until_its_initial_events_end() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().hold_initial = true;
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    settle().await;
+    let mut get = http::Request::new(Vec::new());
+    *get.uri_mut() = http::Uri::from_static("/api/v1/namespaces/a/pods/p1");
+    let mut get = std::pin::pin!(clients.api.request_text(get));
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(20), &mut get)
+            .await
+            .is_err(),
+        "the list holds the only request slot"
+    );
+    fake.stream_initial();
+    settle().await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(20), &mut get)
+            .await
+            .is_err(),
+        "until its initial events end"
+    );
+
+    fake.release_initial();
+    let answered = tokio::time::timeout(Duration::from_secs(1), get).await;
+    assert!(matches!(answered, Ok(Ok(_))), "{answered:?}");
+    ready(&mut pods).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_streaming_list_gives_its_request_slot_to_its_probe() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().hold_initial = true;
+    let (hub, _clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(INITIAL_IDLE + Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(fake.count("/version"), 1, "its probe went out");
+    ready(&mut pods).await;
+    assert_eq!(names(&pods), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_waits_for_a_request_slot_is_queued_and_evicts_no_watch() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut a = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut a).await;
+    drop(a);
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    until(&mut b, |state| *state == ViewState::Queued).await;
+    settle().await;
+    assert_eq!(
+        hub.scopes(),
+        [namespace("a"), namespace("b")],
+        "evicting a frees no request slot"
+    );
+
+    drop(slot);
+    ready(&mut b).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_watch_resumed_from_a_compacted_version_relists_with_its_rows() {
     let fake = Fake::default();
     fake.add("pods", Some("a"), "p1");
