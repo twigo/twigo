@@ -29,8 +29,8 @@ const LABELS: [&str; 16] = [
     "Core footprint",
     "Core CPU at rest, window on screen",
     "Idle CPU, window hidden",
-    "Lists of pods, namespace scope",
-    "Lists of pods, cluster scope",
+    "Pod lists, namespace scope: streaming lists; paged LIST requests, one a page",
+    "Pod lists, cluster scope: streaming lists; paged LIST requests, one a page",
     "Pod events sent, to every watcher of pods; the churn is stopped, so they are the app's",
     "Filter → painted",
     "Filter cleared → painted",
@@ -174,6 +174,22 @@ fn lists(apiserver: &(String, String), scope: &str) -> Lists {
     }
 }
 
+/// A paged list is one LIST request for each page, so the two are told apart and never added.
+fn listed(apiserver: &(String, String), scope: &str) -> String {
+    let lists = lists(apiserver, scope);
+    format!(
+        "{:.0} streaming; {:.0} paged LIST {}, {}",
+        lists.streaming,
+        lists.paged,
+        if lists.paged == 1.0 {
+            "request"
+        } else {
+            "requests"
+        },
+        megabytes(lists.paged_bytes),
+    )
+}
+
 fn events(apiserver: &(String, String)) -> (f64, f64) {
     (
         grew(apiserver, "apiserver_watch_events_total", &[]),
@@ -256,16 +272,6 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
             value
         }
     };
-    let listed = |scope: &str| {
-        let lists = lists(apiserver, scope);
-        format!(
-            "{:.0} ({:.0} streaming, {:.0} paged: {})",
-            lists.streaming + lists.paged,
-            lists.streaming,
-            lists.paged,
-            megabytes(lists.paged_bytes),
-        )
-    };
     let (sent, sent_bytes) = events(apiserver);
     let filter = |pick: fn(&Filters) -> (&[f64], &Option<String>)| {
         results.filter.as_ref().map_or("-".into(), |filter| {
@@ -285,8 +291,8 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
         format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
         format!("{:.2} %", core_percent(&visible.0, &visible.1)),
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
-        counted(listed("namespace")),
-        counted(listed("cluster")),
+        counted(listed(apiserver, "namespace")),
+        counted(listed(apiserver, "cluster")),
         counted(format!(
             "{} events, {}",
             super::thousands(sent.round() as u32),
@@ -402,6 +408,19 @@ apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.027703
         assert_eq!(counted("namespace"), (24.0, 6.0, 5_000_000.0));
         assert_eq!(counted("cluster"), (1.0, 1.0, 215_500_000.0));
         assert_eq!(events(&apiserver), (50_134.0, 151_218_790.0));
+    }
+
+    #[test]
+    fn streaming_lists_and_paged_requests_are_told_apart_and_never_added() {
+        let apiserver = snapshots();
+        assert_eq!(
+            listed(&apiserver, "namespace"),
+            "24 streaming; 6 paged LIST requests, 5.0 MB"
+        );
+        assert_eq!(
+            listed(&apiserver, "cluster"),
+            "1 streaming; 1 paged LIST request, 215.5 MB"
+        );
     }
 
     fn parts(held: u32, queued: u32) -> Parts {

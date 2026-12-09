@@ -1946,7 +1946,7 @@ mod tests {
         };
         for label in [
             "Pod WATCHes held, namespace scope",
-            "Lists of pods, cluster scope",
+            "Pod lists, cluster scope: streaming lists; paged LIST requests, one a page",
         ] {
             assert!(
                 line(label).contains("not comparable: the API server restarted"),
@@ -2002,14 +2002,23 @@ mod tests {
             line("Pod WATCHes held, namespace scope"),
             "| Pod WATCHes held, namespace scope | - | 24 | 24 |"
         );
-        assert_eq!(
-            line("Lists of pods, namespace scope"),
-            "| Lists of pods, namespace scope | - | 24 (24 streaming, 0 paged: 0.0 MB) | 24 (24 streaming, 0 paged: 0.0 MB) |"
-        );
-        assert_eq!(
-            line("Lists of pods, cluster scope"),
-            "| Lists of pods, cluster scope | - | 0 (0 streaming, 0 paged: 0.0 MB) | 0 (0 streaming, 0 paged: 0.0 MB) |"
-        );
+        for scope in ["namespace", "cluster"] {
+            let lists = cases
+                .lines()
+                .find(|line| line.starts_with(&format!("| Pod lists, {scope} scope")))
+                .unwrap_or_else(|| panic!("no row of {scope} lists in {cases}"));
+            let streaming = if scope == "namespace" { 24 } else { 0 };
+            assert!(
+                lists.contains("streaming lists; paged LIST requests"),
+                "{lists}"
+            );
+            assert!(
+                lists.ends_with(&format!(
+                    "| - | {streaming} streaming; 0 paged LIST requests, 0.0 MB | {streaming} streaming; 0 paged LIST requests, 0.0 MB |"
+                )),
+                "{lists}"
+            );
+        }
         let events = cases
             .lines()
             .find(|line| line.starts_with("| Pod events sent"))
