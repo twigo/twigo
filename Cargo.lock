@@ -6021,6 +6021,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tower",
  "twigo-cache",
  "twigo-ipc",
  "twigo-kinds",

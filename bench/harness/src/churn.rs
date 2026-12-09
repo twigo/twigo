@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use k8s_openapi::api::core::v1::{ContainerState, ContainerStateTerminated, Pod};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::Timestamp;
-use kube::Api;
 use kube::api::{ListParams, Patch, PatchParams};
+use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -148,20 +148,22 @@ pub async fn run(options: Options) -> Result<Summary, String> {
         let _ = tokio::signal::ctrl_c().await;
     };
     let bare = options.bare;
-    let patch = move |target: Target, restarts: i32| {
-        let api: Api<Pod> = Api::namespaced(client.clone(), &target.namespace);
-        async move {
-            let finished = (!bare).then(Timestamp::now);
-            let patch = Patch::Json::<()>(restart_patch(restarts, finished));
-            api.patch_status(&target.name, &PatchParams::default(), &patch)
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string())
-        }
-    };
+    let patch =
+        move |target: Target, restarts: i32| restart(client.clone(), target, restarts, bare);
     let summary = churn(pods, options.rate, options.seconds, stop, patch, &mut log).await?;
     log.flush().map_err(|e| e.to_string())?;
     Ok(summary)
+}
+
+/// Sets a pod's restart count through its status, in the pod's own namespace.
+async fn restart(client: Client, target: Target, restarts: i32, bare: bool) -> Result<(), String> {
+    let api: Api<Pod> = Api::namespaced(client, &target.namespace);
+    let finished = (!bare).then(Timestamp::now);
+    let patch = Patch::Json::<()>(restart_patch(restarts, finished));
+    api.patch_status(&target.name, &PatchParams::default(), &patch)
+        .await
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 /// Patches random pods at `rate` a second, at most `IN_FLIGHT` at once and never two for one
@@ -385,40 +387,82 @@ users:
             .collect()
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_pod_is_patched_in_its_own_namespace() {
-        let patched = Arc::new(Mutex::new(HashSet::new()));
-        let patch = {
-            let patched = patched.clone();
-            move |target: Target, _| {
-                patched
+    type Requests = Arc<Mutex<Vec<(http::Method, String)>>>;
+
+    /// A client of a server that answers every GET with `list` and every other request with a
+    /// pod, and records each request's method and path.
+    fn scripted(list: serde_json::Value) -> (Client, Requests) {
+        let requests = Requests::default();
+        let service = tower::service_fn({
+            let requests = requests.clone();
+            move |request: http::Request<kube::client::Body>| {
+                let method = request.method().clone();
+                requests
                     .lock()
                     .unwrap()
-                    .insert((target.namespace, target.name));
-                async { Ok(()) }
+                    .push((method.clone(), request.uri().path().to_owned()));
+                let answer = if method == http::Method::GET {
+                    list.clone()
+                } else {
+                    json!({ "apiVersion": "v1", "kind": "Pod", "metadata": { "name": "any" } })
+                };
+                async move {
+                    Ok::<_, std::convert::Infallible>(http::Response::new(
+                        kube::client::Body::from(answer.to_string().into_bytes()),
+                    ))
+                }
             }
-        };
+        });
+        (Client::new(service, "default"), requests)
+    }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_is_patched_in_its_own_namespace() {
+        let pod = |namespace: &str, name: &str| {
+            json!({
+                "metadata": { "namespace": namespace, "name": name },
+                "status": { "containerStatuses": [{ "name": "app", "restartCount": 0 }] },
+            })
+        };
+        let listed = [
+            ("north", "a-1"),
+            ("north", "a-2"),
+            ("south", "b-1"),
+            ("east", "c-1"),
+        ];
+        let (client, requests) = scripted(json!({
+            "apiVersion": "v1",
+            "kind": "PodList",
+            "metadata": {},
+            "items": listed.map(|(namespace, name)| pod(namespace, name)),
+        }));
+
+        let found = pods(&Api::all(client.clone()), "bench.twigo.io/churn=true")
+            .await
+            .unwrap();
         churn(
-            names(6),
+            found,
             1000.0,
             Some(1.0),
             std::future::pending(),
-            patch,
+            |target, restarts| restart(client.clone(), target, restarts, false),
             &mut Vec::new(),
         )
         .await
         .unwrap();
 
-        let patched = patched.lock().unwrap();
-        assert_eq!(patched.len(), 6);
-        for i in 0..6 {
-            let own = (
-                Arc::from(format!("ns-{}", i % 3)),
-                Arc::from(format!("pod-{i}")),
-            );
-            assert!(patched.contains(&own), "{own:?}");
-        }
+        let patched: HashSet<String> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == http::Method::PATCH)
+            .map(|(_, path)| path.clone())
+            .collect();
+        let own: HashSet<String> = listed
+            .iter()
+            .map(|(namespace, name)| format!("/api/v1/namespaces/{namespace}/pods/{name}/status"))
+            .collect();
+        assert_eq!(patched, own);
     }
 
     #[derive(Default)]
