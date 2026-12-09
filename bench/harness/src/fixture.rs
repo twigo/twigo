@@ -695,10 +695,10 @@ async fn print_storage(client: &Client) {
     match client.request_text(request).await {
         Ok(text) => {
             let value = |series| {
-                sample(&text, series).map_or("not reported".to_owned(), |v| format!("{v:.0}"))
+                sample(&text, series).map_or("not reported".to_owned(), |v| format!("{v:.0} bytes"))
             };
             eprintln!(
-                "apiserver_storage_size_bytes {}, the pods' size estimate {} bytes",
+                "apiserver_storage_size_bytes {}, the pods' size estimate {}",
                 value("apiserver_storage_size_bytes{"),
                 value(r#"apiserver_resource_size_estimate_bytes{group="",resource="pods"}"#),
             );
