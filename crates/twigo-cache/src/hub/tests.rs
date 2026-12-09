@@ -1037,6 +1037,47 @@ async fn a_first_list_whose_retry_waits_for_a_request_slot_is_connecting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_first_list_failing_while_each_retry_waits_for_a_request_slot_is_given_up() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let held = Arc::new(Mutex::new(Duration::ZERO));
+    let holder = tokio::spawn({
+        let (clients, held) = (Arc::clone(&clients), Arc::clone(&held));
+        async move {
+            loop {
+                let slot = clients
+                    .try_admit(Class::Request)
+                    .expect("free while the list backs off");
+                requests_queued(&clients, 1).await;
+                sleep(Duration::from_secs(3)).await;
+                *held.lock().unwrap() += Duration::from_secs(3);
+                drop(slot);
+                settle().await;
+            }
+        }
+    });
+
+    let started = Instant::now();
+    let given_up = tokio::time::timeout(Duration::from_secs(300), pods.whole())
+        .await
+        .expect("still waiting after 300 s")
+        .expect_err("it never lists");
+    holder.abort();
+    assert!(matches!(given_up, ViewState::Stale { .. }), "{given_up:?}");
+    let failing = started.elapsed() - *held.lock().unwrap();
+    assert!(failing >= STALE_FOR, "gave up after {failing:?} of failing");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_that_waits_for_a_request_slot_takes_no_freed_watch() {
     let fake = Fake::default();
     let (hub, clients) = fake.hub(Budgets {

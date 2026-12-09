@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
 use tokio::sync::watch;
+use tokio::time::Instant;
 use twigo_ipc::{self as ipc, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::Scope;
 
@@ -182,26 +184,30 @@ impl<T: Item> Subscription<T> {
     }
 
     /// Its rows once every part has listed them, if maybe stale since; or
-    /// the state that refuses them, or `stale` when a first list has
-    /// failed for two of the longest backoffs.
+    /// the state that refuses them, or `stale` once a first list has been
+    /// `stale`, a try out or backing off, for two of the longest backoffs in
+    /// all since it last got anywhere. A wait for a request slot, `connecting`
+    /// with the failure, or for the watch budget, `queued`, pauses that
+    /// count; any other state starts it again.
     pub async fn whole(&mut self) -> Result<Vec<Arc<T>>, ViewState> {
+        let mut failing = Duration::ZERO;
         loop {
             match self.state() {
                 state if failed(&state) => return Err(state),
                 _ if self.listed() => return Ok(self.items()),
+                stale @ ViewState::Stale { .. } if failing >= STALE_FOR => return Err(stale),
                 ViewState::Stale { .. } => {
-                    let tried = tokio::time::timeout(STALE_FOR, async {
-                        while matches!(self.state(), ViewState::Stale { .. }) {
-                            self.changed().await;
-                        }
-                    });
-                    if tried.await.is_err()
-                        && let stale @ ViewState::Stale { .. } = self.state()
-                    {
-                        return Err(stale);
-                    }
+                    let since = Instant::now();
+                    let _ = tokio::time::timeout(STALE_FOR - failing, self.changed()).await;
+                    failing += since.elapsed();
                 }
-                _ => self.changed().await,
+                ViewState::Connecting { cause: Some(_) } | ViewState::Queued => {
+                    self.changed().await;
+                }
+                _ => {
+                    failing = Duration::ZERO;
+                    self.changed().await;
+                }
             }
         }
     }
