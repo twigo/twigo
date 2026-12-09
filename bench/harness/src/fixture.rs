@@ -70,6 +70,8 @@ struct Nodes {
 struct Seen {
     replicas: i32,
     available: i32,
+    /// Whether it carries the fixture's label, which `apply` puts on every Deployment it makes.
+    fixture: bool,
 }
 
 /// What a cluster holds, as far as the shape is concerned.
@@ -87,11 +89,25 @@ struct Observed {
 struct Mismatch {
     line: String,
     off: u64,
+    /// Waiting does not change it and `apply` does not: only a person can.
+    by_hand: bool,
 }
 
 impl Mismatch {
     fn new(line: String, off: u64) -> Self {
-        Self { line, off }
+        Self {
+            line,
+            off,
+            by_hand: false,
+        }
+    }
+
+    fn by_hand(line: String) -> Self {
+        Self {
+            line,
+            off: 1,
+            by_hand: true,
+        }
     }
 }
 
@@ -104,7 +120,7 @@ pub async fn apply(options: &Options) -> Result<Summary, String> {
     let started = std::time::Instant::now();
 
     let deployments = deployments(&client).await?;
-    let gone = strays(&shape, &deployments);
+    let gone = removable(&shape, &deployments);
     eprintln!(
         "removing {} Deployments that this size does not have",
         gone.len()
@@ -195,11 +211,15 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
             Some(_) => {}
         }
     }
-    for (namespace, name) in strays(shape, &seen.deployments) {
-        found.push(Mismatch::new(
-            format!("{namespace}/{name}: a Deployment the shape does not have"),
-            1,
-        ));
+    for (namespace, name, stray) in strays(shape, &seen.deployments) {
+        let line = format!("{namespace}/{name}: a Deployment the shape does not have");
+        found.push(if stray.fixture {
+            Mismatch::new(line, 1)
+        } else {
+            Mismatch::by_hand(format!(
+                "{line}, and not the fixture's (it lacks the label {FIXTURE_LABEL}=true): remove it by hand"
+            ))
+        });
     }
     if seen.running != shape.pods as usize {
         found.push(Mismatch::new(
@@ -231,19 +251,32 @@ fn short_of_room(nodes: &Nodes, pods: u32) -> Option<String> {
     })
 }
 
+/// The Deployments of the fixture's namespaces that the shape does not have.
 fn strays<'a>(
     shape: &Shape,
     deployments: &'a BTreeMap<(String, String), Seen>,
-) -> Vec<(&'a str, &'a str)> {
+) -> Vec<(&'a str, &'a str, &'a Seen)> {
     let known: HashSet<(String, String)> = shape
         .workloads
         .iter()
         .map(|workload| (namespace_name(workload.namespace), workload.name.clone()))
         .collect();
     deployments
-        .keys()
-        .filter(|key| !known.contains(*key))
-        .map(|(namespace, name)| (namespace.as_str(), name.as_str()))
+        .iter()
+        .filter(|(key, _)| !known.contains(*key))
+        .map(|((namespace, name), seen)| (namespace.as_str(), name.as_str(), seen))
+        .collect()
+}
+
+/// What `apply` deletes: the strays that are the fixture's own.
+fn removable<'a>(
+    shape: &Shape,
+    deployments: &'a BTreeMap<(String, String), Seen>,
+) -> Vec<(&'a str, &'a str)> {
+    strays(shape, deployments)
+        .into_iter()
+        .filter(|(_, _, stray)| stray.fixture)
+        .map(|(namespace, name, _)| (namespace, name))
         .collect()
 }
 
@@ -292,6 +325,10 @@ async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>
                 return;
             };
             if fixture.contains(&namespace) {
+                let ours = deployment
+                    .metadata
+                    .labels
+                    .is_some_and(|labels| labels.get(FIXTURE_LABEL).is_some_and(|v| v == "true"));
                 let replicas = deployment.spec.replicas.unwrap_or(1);
                 let available = deployment
                     .status
@@ -302,6 +339,7 @@ async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>
                     Seen {
                         replicas,
                         available,
+                        fixture: ours,
                     },
                 );
             }
@@ -370,6 +408,7 @@ async fn apply_stage(client: &Client, objects: &[Object]) -> Result<(), String> 
 
 /// Polls `observe` until the cluster is the shape, and fails when it has come no closer to it for
 /// `STALL`: by pods running, or by Deployments whose replicas become available, whichever way.
+/// It fails at once on what only a person can change.
 async fn settle(
     shape: &Shape,
     mut observe: impl AsyncFnMut() -> Result<Observed, String>,
@@ -381,6 +420,15 @@ async fn settle(
         let found = mismatches(shape, &seen);
         if found.is_empty() {
             return Ok(seen);
+        }
+        let (by_hand, found): (Vec<Mismatch>, Vec<Mismatch>) =
+            found.into_iter().partition(|mismatch| mismatch.by_hand);
+        if !by_hand.is_empty() {
+            return Err(format!(
+                "the cluster cannot become the shape for {} pods until this is changed by hand:\n{}",
+                shape.pods,
+                listed(&by_hand)
+            ));
         }
         eprintln!(
             "{} of {} pods run; differences from the shape: {}",
@@ -451,6 +499,7 @@ mod tests {
                     let seen = Seen {
                         replicas,
                         available: replicas,
+                        fixture: true,
                     };
                     ((namespace_name(w.namespace), w.name.clone()), seen)
                 })
@@ -526,35 +575,73 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_stray_deployment_is_named_and_apply_would_remove_it() {
-        let shape = Shape::new(5_000).unwrap();
-        let mut seen = exact(&shape);
-        let stray = (namespace_name(200), "left-over".to_owned());
+    fn with_stray(seen: &mut Observed, fixture: bool) {
         seen.deployments.insert(
-            stray.clone(),
+            (namespace_name(200), "left-over".to_owned()),
             Seen {
                 replicas: 1,
                 available: 1,
+                fixture,
             },
         );
+    }
+
+    #[test]
+    fn a_stray_deployment_of_the_fixture_is_named_and_apply_removes_it() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        with_stray(&mut seen, true);
         assert_eq!(
             lines(&mismatches(&shape, &seen)),
             ["scale-200/left-over: a Deployment the shape does not have"]
         );
         assert_eq!(
-            strays(&shape, &seen.deployments),
+            removable(&shape, &seen.deployments),
             [("scale-200", "left-over")]
         );
     }
 
     #[test]
-    fn the_cold_deployments_of_a_larger_size_are_strays_at_5000() {
+    fn a_deployment_that_is_not_the_fixtures_is_named_and_never_removed() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        with_stray(&mut seen, false);
+        let found = mismatches(&shape, &seen);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].by_hand);
+        assert!(
+            found[0]
+                .line
+                .starts_with("scale-200/left-over: a Deployment the shape does not have"),
+            "{:?}",
+            lines(&found)
+        );
+        assert!(removable(&shape, &seen.deployments).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_stops_at_once_on_a_deployment_that_is_not_the_fixtures() {
+        let shape = Shape::new(5_000).unwrap();
+        let started = Instant::now();
+        let error = settle(&shape, async || {
+            let mut seen = exact(&shape);
+            with_stray(&mut seen, false);
+            Ok(seen)
+        })
+        .await
+        .err()
+        .unwrap();
+        assert!(error.contains("scale-200/left-over"), "{error}");
+        assert!(started.elapsed() < POLL);
+    }
+
+    #[test]
+    fn the_cold_deployments_of_a_larger_size_are_removed_at_5000() {
         let (large, small) = (Shape::new(20_000).unwrap(), Shape::new(5_000).unwrap());
         let seen = exact(&large);
         let cold = large.workloads.iter().filter(|w| !w.hot).count();
         assert!(cold > 0);
-        assert_eq!(strays(&small, &seen.deployments).len(), cold);
+        assert_eq!(removable(&small, &seen.deployments).len(), cold);
     }
 
     #[test]
