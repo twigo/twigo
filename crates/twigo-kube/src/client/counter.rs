@@ -893,9 +893,10 @@ mod tests {
 
         counter.room(1);
         let mut usage = counter.usage();
-        usage
-            .wait_for(|usage| usage.watches.queued == 1)
+        let queued = usage.wait_for(|usage| usage.watches.queued == 1);
+        tokio::time::timeout(Duration::from_secs(5), queued)
             .await
+            .expect("queued once the limit is known")
             .unwrap();
         assert_eq!(*told.lock().unwrap(), [true]);
         counter.room(99);

@@ -821,6 +821,46 @@ mod tests {
         assert_eq!(clients.connections().open(), 3);
     }
 
+    fn on(watch: &Response<Body>) -> u64 {
+        watch.extensions().get::<WatchConnection>().unwrap().0.id
+    }
+
+    async fn on_two(clients: &Clients) -> (Vec<Response<Body>>, Vec<Response<Body>>) {
+        let held = watches(clients, 15).await;
+        let first = on(&held[0]);
+        let (full, other): (Vec<_>, Vec<_>) =
+            held.into_iter().partition(|watch| on(watch) == first);
+        let (full, other) = if full.len() == 9 {
+            (full, other)
+        } else {
+            (other, full)
+        };
+        assert_eq!((full.len(), other.len()), (9, 6));
+        (full, other)
+    }
+
+    #[tokio::test]
+    async fn a_watch_goes_on_the_fullest_connection_with_room() {
+        let clients = Clients::over(Pipe::new(server()).streams(10), Budgets::default());
+        let (mut full, other) = on_two(&clients).await;
+        full.truncate(4);
+        let next = watch(&clients).await.unwrap();
+        assert_eq!(on(&next), on(&other[0]), "6 there, 4 on the other");
+    }
+
+    #[tokio::test]
+    async fn an_empty_connection_closes_but_the_last_usable_one_stays() {
+        let clients = Clients::over(Pipe::new(server()).streams(10), Budgets::default());
+        let (full, other) = on_two(&clients).await;
+        assert_eq!(usage(&clients).watch_connections, 2);
+        drop(other);
+        assert_eq!(usage(&clients).watch_connections, 1, "the empty one closes");
+        drop(full);
+        assert_eq!(usage(&clients).watch_connections, 1, "the last one stays");
+        let _next = watch(&clients).await.unwrap();
+        assert_eq!(clients.connections().dialled(), 2, "and takes the next");
+    }
+
     #[tokio::test]
     async fn a_connection_takes_what_its_server_advertises() {
         for (pipe, connections, room) in [

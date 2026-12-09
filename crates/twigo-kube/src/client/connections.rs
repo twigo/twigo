@@ -598,9 +598,12 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use hyper_util::client::legacy::connect::HttpConnector;
 
     use super::*;
+    use crate::client::watches::ForWatches;
 
     fn served(connections: &Connections, id: u64) {
         match &mut connections.state().open.get_mut(&id).unwrap().of {
@@ -763,6 +766,27 @@ mod tests {
             .opened(id, route, true, Kind::Watch)
             .expect("a watch connection is followed");
         (id, retired)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_does_not_wait_for_a_watch_whose_connection_opens() {
+        let inner = tower::service_fn(|request: Request<()>| async move {
+            if request.extensions().get::<ForWatches>().is_some() {
+                std::future::pending::<()>().await;
+            }
+            Ok::<_, std::convert::Infallible>(Response::new(()))
+        });
+        let layered = ConnectionsLayer(Connections::default()).layer(inner);
+        let mut watch = Request::new(());
+        watch.extensions_mut().insert(ForWatches);
+        let opening = tokio::spawn(layered.clone().oneshot(watch));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        tokio::time::timeout(Duration::from_secs(1), layered.oneshot(Request::new(())))
+            .await
+            .expect("not held by the watch")
+            .unwrap();
+        opening.abort();
     }
 
     #[test]

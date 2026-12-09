@@ -769,6 +769,7 @@ async fn a_failed_probe_retires_only_its_connection() {
         fake.count(&format!("namespaces/{namespace}/pods?watch=true&allowWatchBookmarks=true&timeoutSeconds=290&resourceVersion="))
     };
 
+    let network = clients.connections().network();
     fake.state().dead_over = Some(over("a")[0]);
     sleep(IDLE / 2 + Duration::from_secs(1)).await;
     settle().await;
@@ -779,6 +780,7 @@ async fn a_failed_probe_retires_only_its_connection() {
         "a and c watch again, b keeps its watch"
     );
     assert_eq!(*clients.connections().retired().borrow(), 0);
+    assert!(!network.has_changed().unwrap(), "no change of the network");
     for list in [&a, &b, &c] {
         assert_eq!(list.state(), ViewState::Ready);
     }
@@ -1292,7 +1294,10 @@ async fn refused_stream(refusal: Streams) {
     fake.add("pods", Some("a"), "p2");
     fake.add("pods", Some("b"), "p3");
     fake.add_to("example.io", "widgets", Some("a"), "w1");
-    let (hub, _clients) = fake.hub(Budgets::default());
+    let (hub, _clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
     let started = Instant::now();
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
