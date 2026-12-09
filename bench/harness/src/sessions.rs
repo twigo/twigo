@@ -9,7 +9,9 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::process::Sample;
-use crate::report::{Hidden, Row, Status, budgeted, cpu_percent, median_mb, read, read_optional};
+use crate::report::{
+    Hidden, Row, Status, budgeted, cpu_percent, median_mb, read, read_optional, stopped, text,
+};
 
 /// How often the app polls the metrics API, which the API server does not count
 /// (`twigo_cache::metrics::INTERVAL`).
@@ -150,12 +152,6 @@ pub struct GateInputs {
     pub cost: GateCost,
 }
 
-/// Why the sessions stopped (`sessions-failure.json`), written by the driver or the harness.
-#[derive(Deserialize)]
-struct Failure {
-    message: String,
-}
-
 /// `<prefix>1.json`, `<prefix>2.json` and on, as many as the harness took.
 fn numbered<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<Vec<T>, String> {
     let mut all = Vec::new();
@@ -165,15 +161,9 @@ fn numbered<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<Ve
     Ok(all)
 }
 
-fn text(dir: &Path, name: &str) -> Result<String, String> {
-    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
-}
-
 impl Inputs {
     pub fn read(dir: &Path) -> Self {
-        let stopped = read_optional::<Failure>(dir, "sessions-failure.json")
-            .map(|failure| failure.map(|failure| failure.message))
-            .unwrap_or_else(Some);
+        let stopped = stopped(dir, "sessions-failure.json");
         Inputs {
             sessions: Sessions::read(dir).map_err(|missing| {
                 stopped.map_or(missing, |message| format!("the run stopped: {message}"))

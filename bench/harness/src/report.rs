@@ -285,6 +285,10 @@ struct Failure {
     message: String,
 }
 
+pub(crate) fn text(dir: &Path, name: &str) -> Result<String, String> {
+    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
+}
+
 /// The message of `name`, a file of a failure, where it is there; an unreadable one is a reason too.
 pub(crate) fn stopped(dir: &Path, name: &str) -> Option<String> {
     match read_optional::<Failure>(dir, name) {

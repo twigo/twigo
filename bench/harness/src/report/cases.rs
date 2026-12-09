@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Filters, cpu_percent, median_mb, read, read_memory, stopped};
+use super::{Filters, cpu_percent, median_mb, read, read_memory, stopped, text};
 use crate::process::{Launch, Sample};
 use crate::sessions::{core_percent, series};
 use crate::stats::Spread;
@@ -76,10 +76,6 @@ pub struct Measured {
 pub struct Case {
     pub name: &'static str,
     pub measured: Result<Measured, String>,
-}
-
-fn text(dir: &Path, name: &str) -> Result<String, String> {
-    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
 }
 
 impl Measured {
