@@ -21,14 +21,14 @@ The same runs showed two things that a series has to allow for:
 - **A run counts** only when it ended with its report and its row of the change window's frames shows no half-speed second, no gap of 100 ms or more, and a page WebKit never held visually idle ([WebKit's record of the page](../bench.md#webkits-record-of-the-page)).
   A run that does not count is run again, and both are named.
 - **Whether the Mac was left alone is read, not assumed.**
-  After a series the window server's log is read for pointer and key events over its span, and a run or a case launch that has one is named and left out.
+  After a series the window server's log is read for a person's input over its span, the trackpad's and the keyboard's, and a run or a case launch that has any is named and left out.
 - **A difference is two ranges that do not overlap.**
   A row differs between the sides when every value of one side lies beyond every value of the other, and for a row that moves in steps, by more than a step: first paint moves in the batcher's 50 ms.
   Anything less is reported as no difference seen, with both ranges.
 - **A result is reported as its range**, with the command, the cluster and fixture, the commits and the date.
 - **Sizes are measured in rising order on a fresh cluster**, 5,000, then 20,000, then 50,000, and a cluster is never resized down for a measurement.
 - **A target is set from five runs of one commit**: a round number with room above the largest value read, about 10 to 20 %, more where the round number below would leave too little.
-  The five include the first run after `fixture apply`: it read the lowest first paint of its five, so it sets no target, and it is left out only of a comparison.
+  The five include the first run after `fixture apply`, which is left out only of a comparison: no target of 2026-12-09 would move without it, since it read the lowest first paint of its five and, in the other rows, no value above the other four's.
   It is written down with the runs it came from and with a regression it still catches.
   A row that does not grow with the pod count keeps one target at every size.
 
