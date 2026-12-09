@@ -240,6 +240,8 @@ struct Lines {
     open: HashMap<u64, Line>,
     /// The watches each connection takes, by the latest limit read.
     room: Option<usize>,
+    /// The latest connection opened speaks HTTP/1.1.
+    http1: bool,
     failed: Option<(Instant, Arc<BoxError>)>,
 }
 
@@ -572,10 +574,7 @@ impl Pool {
         } else {
             let (send, connection) = http1::Builder::new().handshake::<_, Body>(io).await?;
             self.opened(id, Sender::H1(Some(send)), retired.clone());
-            tracing::info!(
-                url = self.url,
-                "opened a watch connection over HTTP/1.1, one watch each"
-            );
+            tracing::trace!(url = self.url, "opened a watch connection over HTTP/1.1");
             drive(pool, id, connection, retired, |_| 0);
         }
         Ok(())
@@ -583,7 +582,15 @@ impl Pool {
 
     fn opened(&self, id: u64, sender: Sender, retired: watch::Receiver<bool>) {
         let mut lines = self.lines();
-        if matches!(sender, Sender::H1(_)) && lines.room != Some(1) {
+        let http1 = matches!(sender, Sender::H1(_));
+        if http1 && !lines.http1 {
+            tracing::info!(
+                url = self.url,
+                "watch connections turned to HTTP/1.1, one watch each"
+            );
+        }
+        lines.http1 = http1;
+        if http1 && lines.room != Some(1) {
             lines.room = Some(1);
             self.counter.room(1);
         }
