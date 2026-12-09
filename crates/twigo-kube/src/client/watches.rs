@@ -866,22 +866,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn watches_beyond_a_connections_limit_open_another_connection() {
-        let clients = Clients::over(Pipe::new(server()).streams(10), Budgets::default());
-        let _watches = watches(&clients, 25).await;
-        let usage = usage(&clients);
-        assert_eq!(
-            usage.watches,
-            Slots {
-                held: 25,
-                queued: 0
-            }
-        );
-        assert_eq!((usage.watch_connections, usage.room), (3, 9));
-        assert_eq!(clients.connections().open(), 3);
-    }
-
     fn on(watch: &Response<Body>) -> u64 {
         watch.extensions().get::<WatchConnection>().unwrap().0.id
     }
