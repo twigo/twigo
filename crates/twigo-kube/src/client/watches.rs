@@ -697,11 +697,14 @@ impl Pool {
     }
 
     /// A watch on connection `id` was answered: a window that connection
-    /// opened ends.
+    /// opened ends, and if it has ended, those that wait for it to be
+    /// decided look again.
     fn answered(&self, id: u64) {
         let mut lines = self.lines();
+        let mut ended = false;
         if let Some(line) = lines.open.get_mut(&id) {
             line.heard = Heard::Answered;
+            ended = line.ended;
         }
         if lines
             .failed
@@ -711,7 +714,9 @@ impl Pool {
             lines.failed = None;
         }
         drop(lines);
-        self.changed.notify_waiters();
+        if ended {
+            self.changed.notify_waiters();
+        }
     }
 
     /// A watch on connection `id` failed with the connection's error, or
