@@ -7,7 +7,7 @@ At 20,000 and 50,000 pods it runs four cases of a list's reach in place of the s
 - Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked, Low Power Mode off and `kubectl` on `PATH`.
   It reads WebKit's record of the page with `log show`, as an account in the `admin` group in every run so far; whether an account outside it may read those entries was not tried ([the window](#the-window)).
   `--pods` is 5,000 where it is left out; any other count exits 2.
-  The app asks for no focus and its window stays behind others, so the desktop stays in use; the bench app was in front within about a second of each launch all the same, and WebKit counts the window active at the start, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
+  The app asks for no focus and its window stays behind others, so the desktop stays in use; the bench app came to the front at each launch all the same, and WebKit counts the window active at the start, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
   Without a kubeconfig the harness builds `twigo-bench`, creates a kind 1.37 cluster with kwok (`bench/cluster.sh up bench 1.37`), makes [the fixture](#the-fixture) on it (`twigo-bench fixture apply --pods N`) and deletes the cluster at the end.
   `bench/cluster.sh` gives each kwok node room for 1,000 pods, and the harness asks for a fifth more nodes than the pods need, never fewer than 10: 10, 24 and 60 nodes at 5,000, 20,000 and 50,000 pods (`nodes=$(((12 * pods + 9999) / 10000))` in `bench/harness.sh`).
   Given a kubeconfig it uses that cluster and makes nothing in it but the churn's patches and, at 5,000 pods, the namespace `bench-sessions`.
@@ -284,7 +284,7 @@ What they read on 2026-12-09 is in [the results](#the-cases-at-20000-and-50000-p
 - **kwok reads every pod again every few minutes.**
   kwok's controller opens its watch of the pods of every namespace at resource version 0, and when the watch's timeout ends it opens the next one at 0 again, so the API server sends it every pod once more: `GET /api/v1/pods?allowWatchBookmarks=true&fieldSelector=spec.nodeName!=&resourceVersion=0&watch=true` from `kwok/v0.8.0`, with timeouts of 435, 309 and 397 s in the three seen.
   The API server counts those pods as events and the watch as one more streaming list at cluster scope.
-  Seen on 2026-12-09 on kind 1.37.0 with 50,131 pods, with an audit policy that logs every list and watch of pods: across two reads of `/metrics` 10 s apart the pod events grew by 50,135 and the cluster-scope streaming lists by one, and kwok's request, at 12:51:32 UTC, was the only request for pods between them.
+  Seen on 2026-12-09 on kind 1.37.0 with 50,131 pods, with an audit policy that logs every list and watch of pods: across two reads of `/metrics` 10 s apart the pod events grew by 50,135 and the cluster-scope streaming lists by one, and kwok's request, at 12:51:32 UTC, was the only request for the pods of every namespace between them; requests for one namespace's pods were not read from that record.
   So a case whose two snapshots have such a watch between them reads about as many events more as the cluster has pods, and one more streaming list at cluster scope, which no reader can make and `five` makes once.
   The report marks such a case's events cell after its numbers, where its snapshots show more streaming lists at cluster scope than watches of pods held there: `five` holds one cluster-wide watch and lists once, a reader holds none and lists none, so a list more is a mark.
   The mark says that many cluster-wide lists are not watches the case holds, so the events are not the case's alone, and names no client, since an app that listed twice reads the same.
@@ -333,7 +333,7 @@ A run leaves the desktop alone, and its numbers do not depend on what the deskto
 
 - The window has 40 pt on screen, at the screen's left edge, behind other windows: `x` and `focus` in `src-tauri/tauri.bench.conf.json`.
 - The app asks for no focus: `activate_ignoring_other_apps(false)` and the `Accessory` activation policy, so it has no Dock icon either.
-  In the runs [below](#webkits-record-of-the-page) WebKit counted the window active within about a second of each launch all the same, and in the attended one the bench app was the front app by then; why is not known.
+  In the runs [below](#webkits-record-of-the-page) WebKit counted the window active as soon as the view had one, 30 to 94 ms later at every launch, all the same, and in the attended one the bench app was the front app by then; why is not known.
 - WebKit pauses a page in a window it counts as covered, so the bench turns that off with `_setWindowOcclusionDetectionEnabled:` ([WKWebViewPrivate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h#L876)).
   That setter only stores its flag ([WebViewImpl.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/mac/WebViewImpl.h#L438)), and the page stayed `hidden` until the view was hidden and shown once, as the page starts.
 - A process activity keeps App Nap away from the app's process only.
@@ -397,23 +397,26 @@ The two numbers are the state before and after, bits of `ActivityState` ([Activi
 Measured in one run of the harness at 50,000 pods on kind 1.37.0 on 2026-12-09, with a person at the Mac, whose five launches were the full run's and the four cases':
 
 - The window was active within about a second of each launch: the bench app was the front app within about a second of its spawn, and WebKit's state held `WindowIsActive` about 80 ms after the view was in a window.
-  The person switched to another app after each launch, to Terminal four times and to another app once, and `WindowIsActive` cleared 1.3 to 12.1 s after it was set.
+  The person switched to another app after each launch, to Terminal four times and to another app once, and `WindowIsActive` cleared 1.2 to 12.1 s after it was set.
 - `IsVisuallyIdle` was set 34.9, 37.1, 22.4 and 52.5 s after the window stopped being active in four of the launches, each time at second 18 or 48 of a minute.
   In the other, the case `five`, the window was hidden 57.1 s after it stopped being active, before the flag was set.
 - In the full run `IsVisuallyIdle` was set in second 26 of the change window, and half speed began in the same second: seconds 0 to 25 drew 59 to 61 frames with a 17 ms median, seconds 26 to 59 drew 28 to 35 frames with a 33 ms median, 34 of 60 s at half speed.
 - When the full run's window was hidden the state went from 62 to 50, and when it was shown again from 50 to 28, the flag clear.
 
-In the fifteen runs of the same day with nobody at the Mac ([the results](#results-on-the-fixture)), read from each run's `activity.ndjson`:
+In the fifteen runs of the same day, with nobody at the Mac during any of them ([the results](#results-on-the-fixture)), read from each run's `activity.ndjson`:
 
 - The full run's window was active 0.9 to 1.0 s after the launch, and 3.8 s after it in the one run whose launch was slow, and stayed active until the window was hidden for the idle sample, 100.3 to 103.4 s later.
   The change window lies inside that time, and the page was never visually idle in it.
-- Shown again 45 s later, the window was not active: the state went from 50 to 28, in nine of the runs through 60 in the same instant.
+- Shown again 45 s later, the window was not active: the state went from 50 to 28, in nine of the runs through 60 for 6 to 44 ms.
   In the five runs at 5,000 pods it then stayed on screen and not active for 242 s, through the sessions' part, and `IsVisuallyIdle` was not set again until the window was hidden.
 
-In all 55 launches of those runs, the cases' among them, read from the same log for each bench app, the window was active 30 to 94 ms after the view was in a window, stayed active for 58 to 175 s, and the page was visually idle on screen only for 6 to 44 ms as the window was shown again.
+In all 55 launches of those runs, the cases' among them, read from the same log for each bench app, the window was active 30 to 94 ms after the view was in a window, and the page was visually idle on screen only for 6 to 44 ms as the window was shown again.
+In 54 of them the window stayed active for 58 to 175 s, until it was hidden.
+In the other, the `reader-100` case of the fifth run at 20,000 pods, a person clicked into Terminal and 2.7 s later into the bench window (the window server's log, 11:02:33.6 and 11:02:36.3 UTC): the window was active for 86.4 s, not active for 2.75 s, and active again for 86.1 s.
+That log holds no other pointer or key event from 08:59 to 12:35 UTC.
 
 So a window that is not active does not make its page visually idle by itself, and no page turned visually idle in a window that stayed active, for as long as 175 s.
-In the attended run the flag came 22 to 53 s after the person switched to another app, and in the unattended runs no other app was switched to.
+In the attended run the flag came 22 to 53 s after the person switched to another app; in the unattended ones no other app was switched to but for those 2.75 s, and the flag did not come.
 Not known: what sets the flag after such a switch, and whether anything but a switch does.
 
 ## How each metric is measured
@@ -570,7 +573,8 @@ Measured on 2026-11-01 on an Apple M4 Max (16 cores, 48 GB), macOS 27.0, Docker 
 ## Results on the fixture
 
 `bench/harness.sh --pods N <kubeconfig>` five times in turn at 5,000 pods, then at 20,000, then at 50,000, on 2026-12-09 from 08:59 to 12:34 UTC, on commit 7ddee85c with nothing uncommitted.
-The cluster was one kind 1.37 cluster with 60 kwok nodes that `bench/cluster.sh up` made and `twigo-bench fixture apply` brought to each size in turn ([the fixture](#the-fixture)), on an Apple M4 Max (48 GB, macOS 27.2.1) with the screen unlocked and nobody at the Mac.
+The cluster was one kind 1.37 cluster with 60 kwok nodes that `bench/cluster.sh up` made and `twigo-bench fixture apply` brought to each size in turn ([the fixture](#the-fixture)), on an Apple M4 Max (48 GB, macOS 27.2.1) with the screen unlocked.
+Nobody was at the Mac during a full run; a person clicked twice within 3 s during one case launch ([the cases](#the-cases-at-20000-and-50000-pods)).
 
 All fifteen ended with their report.
 Judged again by `twigo-bench report` over the fifteen directories with [the targets](#the-targets) below, which these runs set for 20,000 and 50,000 pods, every judged row of every run passes.
@@ -626,6 +630,7 @@ The column of 50,000 pods that 3.8 carried before was never measured, and these 
 | Sort, p95      | < 70 ms     | 15 % | < 150 ms    | 18 % | A sort a fifth slower; one that built a view's rows twice read 44 to 52 ms against 22 to 30 ms at 5,000 pods ([what moved them](#what-moved-them))                            |
 | Core footprint | < 140 MB    | 18 % | < 270 MB    | 17 % | 1 KB more for each pod at 20,000 pods, or 0.8 KB at 50,000, where a cold pod costs the core 3.5 to 3.8 KB (the difference of the two sizes over the 30,000 pods between them) |
 
+First paint at 50,000 pods has more room than the others because 3 s, the round number below, would leave 5 %.
 Change → painted cell, scroll, webview memory and idle CPU did not grow with the pod count, so each keeps the one target it had.
 The hot set is 5,000 pods and the churn 100 changes/s whatever the size, and the webview is sent the rows of its window, not of the list ([ARCHITECTURE 3.4](ARCHITECTURE.md#34-query-views-rust-sorts-filters-and-windows)).
 
@@ -648,8 +653,8 @@ At 20,000 pods:
 | Pod WATCHes held, cluster scope    | 1                 | 0                      | 0                       | 0                        |
 | Connections to the API server      | 1                 | 1                      | 1                       | 1                        |
 | Core footprint                     | 83–84 MB          | 43–45 MB               | 51–53 MB                | 79–84 MB                 |
-| Core CPU at rest, window on screen | 0.20–0.47 %       | 0.28–0.39 %            | 0.33–0.45 %             | 0.46–0.52 %              |
-| Idle CPU, window hidden            | 0.13–0.20 %       | 0.17–0.22 %            | 0.24–0.32 %             | 0.38–0.42 %              |
+| Core CPU at rest, window on screen | 0.20–0.47 %       | 0.28–0.39 %            | 0.33–0.35 %             | 0.46–0.52 %              |
+| Idle CPU, window hidden            | 0.13–0.20 %       | 0.17–0.22 %            | 0.24–0.26 %             | 0.38–0.42 %              |
 | Streaming lists of pods            | 1 cluster-wide    | 24 in namespaces       | 24 in namespaces        | 24 in namespaces         |
 | Pod events sent                    | 20,133–20,136     | 2,226–2,232            | 4,399–4,419             | 11,597–11,621            |
 | Their bytes before compression     | 61.4 MB           | 6.6 MB                 | 13.3 MB                 | 35.3–35.4 MB             |
@@ -679,8 +684,10 @@ At 50,000 pods:
 
 "No" under All parts ready is the report's `not within 120 s`.
 No case sent a paged LIST request: 1.37 streams its lists.
-The streaming lists, the events and their bytes are those of the launches whose snapshots had no watch of kwok's between them ([the limits](#the-limits-of-the-cases)): 14 of the 40 launches had one, 12 of the 30 readers' and 2 of the 10 of `five`, and each read one more list at cluster scope and 20,108 to 20,159 or 50,114 to 50,163 events more than the launches without one.
-One more, the first `five` after the resize to 20,000 pods, read 9,955 events more with no list more; what sent them is not known.
+The streaming lists, the events and their bytes are those of the launches whose snapshots show no list at cluster scope beyond the case's own: 14 of the 40 launches had one more, 12 of the 30 readers' and 2 of the 10 of `five`, and each read 20,108 to 20,159 or 50,114 to 50,163 events more than the launches without one.
+That is what a watch of kwok's adds ([the limits](#the-limits-of-the-cases)); the runs did not record who made each list.
+The first `five` after the resize to 20,000 pods is left out of the same cells too: it read 30,089 events, 9,955 more than the other four, and 96.0 MB, with no list more, and what sent them is not known.
+The two CPU cells of `reader-100` at 20,000 pods are those of four launches: a person clicked into the bench window 61 s before the fifth's sample of the core's CPU began, and it read 0.45 % and 0.32 %; whether the click raised them is not known.
 
 - **A reader's list stops at the budget.**
   At both sizes and for each reader the app held 24 watches of pods on one connection, the budget of a context ([the cases](#the-cases)), and the other parts were still queued when the wait ended: 6, 76 and 276 of them.

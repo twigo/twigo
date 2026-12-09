@@ -20,12 +20,15 @@ The same runs showed two things that a series has to allow for:
   The first run after `twigo-bench fixture apply` is not counted, since it reads apart from the rest.
 - **A run counts** only when it ended with its report and its row of the change window's frames shows no half-speed second, no gap of 100 ms or more, and a page WebKit never held visually idle ([WebKit's record of the page](../bench.md#webkits-record-of-the-page)).
   A run that does not count is run again, and both are named.
+- **Whether the Mac was left alone is read, not assumed.**
+  After a series the window server's log is read for pointer and key events over its span, and a run or a case launch that has one is named and left out.
 - **A difference is two ranges that do not overlap.**
   A row differs between the sides when every value of one side lies beyond every value of the other, and for a row that moves in steps, by more than a step: first paint moves in the batcher's 50 ms.
   Anything less is reported as no difference seen, with both ranges.
 - **A result is reported as its range**, with the command, the cluster and fixture, the commits and the date.
 - **Sizes are measured in rising order on a fresh cluster**, 5,000, then 20,000, then 50,000, and a cluster is never resized down for a measurement.
-- **A target is set from five runs of one commit**: a round number with room above the largest value read, about 10 to 20 %, more where the next round number is close.
+- **A target is set from five runs of one commit**: a round number with room above the largest value read, about 10 to 20 %, more where the round number below would leave too little.
+  The five include the first run after `fixture apply`: it read the lowest first paint of its five, so it sets no target, and it is left out only of a comparison.
   It is written down with the runs it came from and with a regression it still catches.
   A row that does not grow with the pod count keeps one target at every size.
 
@@ -36,6 +39,7 @@ The same runs showed two things that a series has to allow for:
 - Alternating puts whatever drifts over a series, the cluster's state or the machine's, on both sides alike.
 - A target fitted to the spread fails on noise, and a run that fails for no reason teaches people to run it again; room above the worst run keeps a failure meaning a regression.
 - The frames row is how a run says that WebKit, not the app, slowed the page: a page WebKit holds visually idle draws at half speed, and the change row reads its frames ([the window](../bench.md#the-window)).
+- The fifteen runs were taken as unattended, and the window server's log showed a person clicking into Terminal and then into the bench window during one case launch ([the cases](../bench.md#the-cases-at-20000-and-50000-pods)): its two CPU cells read the highest of their five.
 
 ## Consequences
 
