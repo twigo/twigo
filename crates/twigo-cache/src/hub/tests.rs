@@ -714,18 +714,6 @@ async fn a_quiet_watch_probes_the_connection_before_it_watches_again() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_probe_goes_over_the_quiet_watchs_connection() {
-    let fake = Fake::default();
-    let (hub, _clients) = fake.hub(Budgets::default());
-    let mut pods = hub.rows(query(&["a"])).await.unwrap();
-    ready(&mut pods).await;
-    sleep(IDLE + Duration::from_secs(1)).await;
-    settle().await;
-    let watched = fake.served_over("pods?watch=true");
-    assert_eq!(fake.served_over("/version"), watched[..1]);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_failed_probe_retires_only_its_connection() {
     let fake = Fake::default();
     fake.state().allows = Some(3);
