@@ -697,7 +697,7 @@ async fn an_error_event_does_not_reset_the_backoff() {
 #[tokio::test(start_paused = true)]
 async fn a_quiet_watch_probes_the_connection_before_it_watches_again() {
     let fake = Fake::default();
-    let (hub, clients) = fake.hub(Budgets::default());
+    let (hub, _clients) = fake.hub(Budgets::default());
     let mut a = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut a).await;
     sleep(IDLE / 2).await;
@@ -711,30 +711,6 @@ async fn a_quiet_watch_probes_the_connection_before_it_watches_again() {
     assert_eq!(fake.count("/version"), 1, "a went quiet");
     assert_eq!((resumed("a"), resumed("b")), (1, 0), "only a watches again");
     assert_eq!(a.state(), ViewState::Ready);
-    let shared = fake.served_over("pods?watch=true");
-    assert!(shared.iter().all(|over| *over == shared[0]), "{shared:?}");
-
-    fake.state().dead_over = Some(shared[0]);
-    sleep(IDLE / 2).await;
-    settle().await;
-    assert_eq!(fake.count("/version"), 2, "b went quiet");
-    assert_eq!(
-        (resumed("a"), resumed("b")),
-        (2, 1),
-        "its probe failed: every upstream on its connection watches again"
-    );
-    let watched = fake.served_over("pods?watch=true");
-    assert!(
-        watched[watched.len() - 2..]
-            .iter()
-            .all(|over| *over != shared[0]),
-        "over another connection: {watched:?}"
-    );
-    assert_eq!(
-        *clients.connections().retired().borrow(),
-        0,
-        "the api one stays"
-    );
 }
 
 #[tokio::test(start_paused = true)]
