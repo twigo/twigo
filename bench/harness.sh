@@ -328,6 +328,28 @@ take() {
   "$tool" sample "$app" >"$work/$1" || fail "the app could not be sampled for $1, it has quit"
 }
 
+# Five samples of the app once it has settled, into $1-1.json to $1-5.json. The steps of this
+# function and of cpu_sample end in `|| return 1` since bash runs a function that an `||` list
+# calls with errexit off.
+memory_samples() {
+  local n
+  sleep "$SETTLE"
+  for n in $(seq 1 "$MEMORY_SAMPLES"); do
+    [ "$n" -eq 1 ] || sleep "$MEMORY_EVERY"
+    no_failure || return 1
+    take "$1-$n.json" || return 1
+  done
+}
+
+# Two samples of the app, the first $1 s after the call and the second $2 s later: $3-start.json
+# and $3-end.json.
+cpu_sample() {
+  sleep "$1"
+  take "$3-start.json" || return 1
+  sleep "$2"
+  take "$3-end.json" || return 1
+}
+
 echo "app running, its window at the screen's left edge; keep the screen unlocked" >&2
 # What the API server has counted, for the gate's share of the core's CPU over the steady phase,
 # which only a run of 5,000 pods has.
@@ -338,27 +360,13 @@ snapshot() {
 }
 wait_for steady.json 180
 snapshot start
-sleep "$SETTLE"
-for n in $(seq 1 "$MEMORY_SAMPLES"); do
-  [ "$n" -eq 1 ] || sleep "$MEMORY_EVERY"
-  no_failure
-  "$tool" sample "$app" >"$out/memory-$n.json"
-done
+memory_samples memory
 wait_for visible.json 120
 snapshot end
-sleep "$VISIBLE_SETTLE"
-"$tool" sample "$app" >"$out/visible-start.json"
-sleep "$VISIBLE_SAMPLE"
-"$tool" sample "$app" >"$out/visible-end.json"
-if [ -e "$out/idle.json" ]; then
-  echo "the window hid before the visible sample ended" >&2
-  exit 1
-fi
+cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" visible
+[ ! -e "$out/idle.json" ] || fail "the window hid before the visible sample ended"
 wait_for idle.json 180
-sleep "$IDLE_SETTLE"
-"$tool" sample "$app" >"$out/idle-start.json"
-sleep "$IDLE_SAMPLE"
-"$tool" sample "$app" >"$out/idle-end.json"
+cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle
 churn_alive
 # A page that never turned hidden is reported 90 s after the hide, and that stops the run.
 wait_for hidden.json 120
@@ -385,10 +393,7 @@ sessions_phase() {
     '{status: $status, bytes: $bytes}' >"$out/forward-read.json" || return 1
   for n in $(seq 1 "$WINDOWS"); do
     wait_for "watch-$n.json" 120 || return 1
-    sleep "$VISIBLE_SETTLE"
-    take "window-$n-start.json" || return 1
-    sleep "$VISIBLE_SAMPLE"
-    take "window-$n-end.json" || return 1
+    cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" "window-$n" || return 1
     if [ -e "$out/watched-$n.json" ]; then
       fail "watch window $n ended before its sample did" || return 1
     fi
@@ -396,24 +401,12 @@ sessions_phase() {
   # The sessions' rows are sampled once the driver has stopped the watch and the shell is back at
   # its prompt: nothing runs in them.
   wait_for stopped.json 60 || return 1
-  sleep "$SETTLE"
-  for n in $(seq 1 "$MEMORY_SAMPLES"); do
-    [ "$n" -eq 1 ] || sleep "$MEMORY_EVERY"
-    no_failure || return 1
-    take "sessions-memory-$n.json" || return 1
-  done
-  sleep "$VISIBLE_SETTLE"
-  take sessions-visible-start.json || return 1
-  sleep "$VISIBLE_SAMPLE"
-  take sessions-visible-end.json || return 1
-  if [ -e "$out/idle-sessions.json" ]; then
+  memory_samples sessions-memory || return 1
+  cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" sessions-visible || return 1
+  [ ! -e "$out/idle-sessions.json" ] ||
     fail "the window hid before the sessions' visible sample ended" || return 1
-  fi
   wait_for idle-sessions.json 180 || return 1
-  sleep "$IDLE_SETTLE"
-  take idle-sessions-start.json || return 1
-  sleep "$IDLE_SAMPLE"
-  take idle-sessions-end.json || return 1
+  cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle-sessions || return 1
 }
 
 if [ "$pods" = 5000 ]; then
@@ -470,7 +463,7 @@ reader_kubeconfig() {
 # around it and the connections the app held once it settled. A step that fails ends the case,
 # and the next one runs.
 case_phase() {
-  local kubeconfig_of_case=$kubeconfig n
+  local kubeconfig_of_case=$kubeconfig
   work=$out/cases/$1
   mkdir -p "$work" || return 1
   echo "case $1" >&2
@@ -487,27 +480,15 @@ case_phase() {
   wait_for steady.json 240 || return 1
   jq -n --argjson established "$(connections "$port")" '{established: $established}' \
     >"$work/connections.json" || return 1
-  sleep "$SETTLE"
-  for n in $(seq 1 "$MEMORY_SAMPLES"); do
-    [ "$n" -eq 1 ] || sleep "$MEMORY_EVERY"
-    no_failure || return 1
-    take "memory-$n.json" || return 1
-  done
+  memory_samples memory || return 1
   wait_for visible.json 120 || return 1
   k get --raw /metrics >"$work/apiserver-after.txt" ||
     { fail "the API server's metrics could not be read" || return 1; }
-  sleep "$VISIBLE_SETTLE"
-  take visible-start.json || return 1
-  sleep "$VISIBLE_SAMPLE"
-  take visible-end.json || return 1
-  if [ -e "$work/idle.json" ]; then
+  cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" visible || return 1
+  [ ! -e "$work/idle.json" ] ||
     fail "the window hid before the visible sample ended" || return 1
-  fi
   wait_for idle.json 180 || return 1
-  sleep "$IDLE_SETTLE"
-  take idle-start.json || return 1
-  sleep "$IDLE_SAMPLE"
-  take idle-end.json || return 1
+  cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle || return 1
   wait_for hidden.json 120 || return 1
   wait "$app" || { fail "the app failed after its last sample" || return 1; }
 }
