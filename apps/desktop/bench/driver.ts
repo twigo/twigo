@@ -7,7 +7,7 @@ const SCROLL_SECONDS = 5;
 const SCROLL_PX_PER_SECOND = 4000;
 /**
  * Clicked in this order, from the default order by Name, so that every click
- * changes the first rows of the pods of `bench/pods.sh` on kwok, besides the
+ * changes the first rows of the fixture's pods on kwok, besides the
  * cluster's own; each column's second click descends. They all run, so a
  * Status sort would leave them in the order of their ids either way. The
  * last, Restarts descending, leaves pods the churn changes on screen.
