@@ -35,7 +35,7 @@ use tower::{BoxError, Service, ServiceExt};
 use super::connections::{Connections, Tracked};
 use super::counter::Counter;
 use super::{MAX_WINDOW, PING_INTERVAL, PING_TIMEOUT, STREAM_WINDOW};
-use crate::errors::{find, innermost};
+use crate::errors::innermost;
 
 /// The most watch connections a context keeps in use (D2), and so over
 /// HTTP/1.1 the most watches.
@@ -44,9 +44,9 @@ pub(super) const CONNECTIONS: usize = 24;
 /// The most streams whose windows one connection's window covers.
 const MOST_STREAMS: usize = (MAX_WINDOW / STREAM_WINDOW) as usize;
 
-/// How long a failed dial, or a connection whose own error failed a watch
-/// before it answered one, is the answer of every watch that would dial:
-/// the upstreams' shortest backoff.
+/// How long a failed dial, or a connection that failed a watch before it
+/// answered one, is the answer of every watch that would dial: the
+/// upstreams' shortest backoff.
 const REDIAL: Duration = Duration::from_millis(500);
 
 /// The window of a watch connection, set before its server tells how many
@@ -246,9 +246,8 @@ struct Lines {
     failed: Option<Failed>,
 }
 
-/// A dial that failed, or a connection whose own error failed a watch, or
-/// that handed one back unsent, or that ended after a watch's reset, before
-/// it answered any.
+/// A dial that failed, or a connection that failed a watch, or handed one
+/// back unsent, before it answered any.
 struct Failed {
     at: Instant,
     cause: Arc<BoxError>,
@@ -263,14 +262,10 @@ struct Line {
     /// Its connection closed, or a request found it closed: hyper hands back
     /// unsent what a GOAWAY left it.
     ended: bool,
-    /// A watch sent on it was answered, or, before any was, failed with the
-    /// connection's error or came back unsent, or the connection ended with
-    /// a watch reset, which made it a failed dial; the watches' own tasks
-    /// record it, and the end where a reset came first.
+    /// A watch sent on it was answered, or, before any was, failed or came
+    /// back unsent, which made it a failed dial; the watches' own tasks
+    /// record it.
     decided: bool,
-    /// A watch sent on it was reset, which makes it a failed dial if it
-    /// ends before it answers.
-    reset: bool,
 }
 
 enum Sender {
@@ -369,20 +364,6 @@ impl Lines {
             self.open.remove(&id);
         }
     }
-
-    /// Connection `id`, unless decided, was a failed dial, for `cause`.
-    fn fail(&mut self, id: u64, cause: impl FnOnce() -> BoxError) {
-        if let Some(line) = self.open.get_mut(&id)
-            && !line.decided
-        {
-            line.decided = true;
-            self.failed = Some(Failed {
-                at: Instant::now(),
-                cause: Arc::new(cause()),
-                by: Some(id),
-            });
-        }
-    }
 }
 
 /// What a request sent on a connection came back as.
@@ -413,12 +394,6 @@ impl Taken {
             },
         }
     }
-}
-
-/// A stream's reset, by its server or by h2 on an answer it cannot read,
-/// which alone says nothing of its connection.
-fn reset(error: &hyper::Error) -> bool {
-    find::<h2::Error>(error).is_some_and(h2::Error::is_reset)
 }
 
 /// What hyper-util makes of a request to an HTTP/1.1 connection that is no
@@ -526,11 +501,7 @@ impl Pool {
                     request = unsent;
                 }
                 Sent::Failed(error) => {
-                    if reset(&error) {
-                        self.stream_reset(id, || innermost(&error).into());
-                    } else {
-                        self.failed(id, false, || innermost(&error).into());
-                    }
+                    self.failed(id, false, || innermost(&error).into());
                     return Err(error.into());
                 }
             }
@@ -653,7 +624,6 @@ impl Pool {
             retired,
             ended: false,
             decided: false,
-            reset: false,
         };
         lines.open.insert(id, line);
         self.counter.watch_connections(lines.open.len());
@@ -733,43 +703,31 @@ impl Pool {
         }
     }
 
-    /// A watch on connection `id` failed with the connection's error, or
-    /// came back `unsent`, which says the connection ended. Before it has
-    /// answered a watch that is a failed dial, for `cause`, unless it
-    /// already was one.
+    /// A watch on connection `id` failed, whatever the failure, a reset of
+    /// its stream included, or came back `unsent`, which says the connection
+    /// ended. Before it has answered a watch that is a failed dial, for
+    /// `cause`, unless it already was one.
     fn failed(&self, id: u64, unsent: bool, cause: impl FnOnce() -> BoxError) {
         let mut lines = self.lines();
         if let Some(line) = lines.open.get_mut(&id) {
             line.ended |= unsent;
-        }
-        lines.fail(id, cause);
-        self.settled(lines, id);
-    }
-
-    /// A watch on connection `id` was reset. If the connection has ended
-    /// before it answered a watch, that is a failed dial, for `cause`.
-    fn stream_reset(&self, id: u64, cause: impl FnOnce() -> BoxError) {
-        let mut lines = self.lines();
-        if let Some(line) = lines.open.get_mut(&id) {
-            line.reset = true;
-            if line.ended {
-                lines.fail(id, cause);
+            if !line.decided {
+                line.decided = true;
+                lines.failed = Some(Failed {
+                    at: Instant::now(),
+                    cause: Arc::new(cause()),
+                    by: Some(id),
+                });
             }
         }
         self.settled(lines, id);
     }
 
-    /// A connection closed. If a watch on it was reset before it answered
-    /// one, that is a failed dial.
+    /// A connection closed.
     fn ended(&self, id: u64) {
         let mut lines = self.lines();
         if let Some(line) = lines.open.get_mut(&id) {
             line.ended = true;
-            if line.reset {
-                lines.fail(id, || {
-                    "the server reset a watch's stream and ended the connection".into()
-                });
-            }
         }
         self.settled(lines, id);
     }
@@ -843,6 +801,7 @@ mod tests {
 
     use super::*;
     use crate::client::{Budgets, Clients, Ending, Pipe, Slots, Usage};
+    use crate::errors::find;
 
     type Answer =
         Either<StreamBody<futures::stream::Pending<Result<Frame<Bytes>, Infallible>>>, Full<Bytes>>;
@@ -1082,6 +1041,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn watchers_beside_a_full_connection_dial_a_resetting_server_once_a_window() {
+        let pipe = Pipe::new(server())
+            .streams(2)
+            .ending_from(1, Ending::ResetFirstThenClose(REDIAL / 5))
+            .dialling(spaced("beside a full connection".into()));
+        let clients = Clients::over(pipe, Budgets::default());
+        let _full = watch(&clients).await.expect("the first connection answers");
+        tokio::time::sleep(REDIAL).await;
+        watchers_for_3s(&clients).await;
+        assert_eq!(clients.connections().dialled(), 7);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn over_http1_a_server_that_closes_every_connection_is_dialled_once_a_window() {
         let closing = tower::service_fn(|_: Request<Body>| async {
             Err::<Response<Full<Bytes>>, _>("closes the connection unanswered")
@@ -1136,8 +1108,40 @@ mod tests {
         assert_eq!(clients.connections().dialled(), 2);
     }
 
-    #[tokio::test]
-    async fn a_stream_its_server_resets_is_no_failed_dial() {
+    #[tokio::test(start_paused = true)]
+    async fn a_reset_before_any_answer_is_a_failed_dial() {
+        let closed_after = REDIAL / 5;
+        let pipe = Pipe::new(server()).ending(Ending::ResetFirstThenClose(closed_after));
+        let clients = Clients::over(pipe, Budgets::default());
+        let reset = watch(&clients).await.expect_err("its stream is reset");
+        assert!(
+            find::<h2::Error>(&reset).is_some_and(h2::Error::is_reset),
+            "{reset}"
+        );
+        tokio::time::sleep(closed_after * 2).await;
+        let error = watch(&clients)
+            .await
+            .expect_err("it must dial while the reset's window is open");
+        assert!(dial_failed(&error), "{error}");
+        assert_eq!(clients.connections().dialled(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_answers_a_watch_ends_the_window_it_opened() {
+        let answered_after = REDIAL / 5;
+        let pipe = Pipe::new(server()).ending_on(0, Ending::GoAwayNamingFirst(answered_after));
+        let goaway = Clients::over(pipe, Budgets::default());
+        let first = tokio::spawn({
+            let clients = goaway.clone();
+            async move { watch(&clients).await }
+        });
+        tokio::time::sleep(answered_after / 2).await;
+        let unsent = watch(&goaway)
+            .await
+            .expect_err("handed back unsent, it fails as a failed dial's do");
+        assert!(dial_failed(&unsent), "{unsent}");
+        let _first = first.await.unwrap().expect("the GOAWAY named its stream");
+
         let calls = Arc::new(AtomicUsize::new(0));
         let first_reset = tower::service_fn(move |_: Request<Body>| {
             let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
@@ -1150,78 +1154,47 @@ mod tests {
                 >())))
             }
         });
-        let clients = Clients::over(Pipe::new(first_reset).streams(2), Budgets::default());
-        watch(&clients).await.expect_err("its stream is reset");
-        for watch in join_all((0..2).map(|_| watch(&clients))).await {
-            watch.expect("one goes on the connection, the other dials");
-        }
-        assert_eq!(clients.connections().dialled(), 2);
-    }
+        let reset = Clients::over(Pipe::new(first_reset).streams(2), Budgets::default());
+        watch(&reset).await.expect_err("its stream is reset");
+        let _second = watch(&reset).await.expect("the same connection answers");
 
-    #[tokio::test(start_paused = true)]
-    async fn a_connection_that_resets_a_watch_and_ends_before_any_answer_is_a_failed_dial() {
-        let closed_after = REDIAL / 5;
-        for ending in [
-            Ending::ResetFirst,
-            Ending::ResetFirstThenClose(closed_after),
-        ] {
-            let clients = Clients::over(Pipe::new(server()).ending(ending), Budgets::default());
-            let reset = watch(&clients).await.expect_err("its stream is reset");
-            assert!(!dial_failed(&reset), "{ending:?}: {reset}");
-            tokio::time::sleep(closed_after * 2).await;
-            let error = watch(&clients).await.expect_err("nothing answers");
-            assert!(dial_failed(&error), "{ending:?}: {error}");
-            assert_eq!(clients.connections().dialled(), 1, "{ending:?}");
+        for clients in [goaway, reset] {
+            watch(&clients)
+                .await
+                .expect("the third dials, the window ended");
+            assert_eq!(clients.connections().dialled(), 2);
         }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_connection_that_answers_a_watch_ends_the_window_it_opened() {
-        let answered_after = REDIAL / 5;
-        let pipe = Pipe::new(server()).ending_on(0, Ending::GoAwayNamingFirst(answered_after));
-        let clients = Clients::over(pipe, Budgets::default());
-        let first = tokio::spawn({
-            let clients = clients.clone();
-            async move { watch(&clients).await }
-        });
-        tokio::time::sleep(answered_after / 2).await;
-        let unsent = watch(&clients)
-            .await
-            .expect_err("handed back unsent, it fails as a failed dial's do");
-        assert!(dial_failed(&unsent), "{unsent}");
-        let _first = first.await.unwrap().expect("the GOAWAY named its stream");
-        watch(&clients)
-            .await
-            .expect("the third dials, the window ended");
-        assert_eq!(clients.connections().dialled(), 2);
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_answer_ends_only_the_window_its_own_connection_opened() {
-        let dials = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&dials);
-        let pipe = Pipe::new(server()).streams(2).dialling(move || {
-            match counted.fetch_add(1, Ordering::SeqCst) {
+        let dials = AtomicUsize::new(0);
+        let failed_dial = Pipe::new(server()).streams(2).dialling(move || {
+            match dials.fetch_add(1, Ordering::SeqCst) {
                 1 => Err("refused".into()),
                 _ => Ok(()),
             }
         });
-        let clients = Clients::over(pipe, Budgets::default());
-        let first = watch(&clients).await.expect("the first connection answers");
-        let refused = watch(&clients)
-            .await
-            .expect_err("the first connection is full and the dial fails");
-        assert!(dial_failed(&refused), "{refused}");
+        let failed_watch = Pipe::new(server())
+            .streams(2)
+            .ending_on(1, Ending::ResetFirst);
+        for pipe in [failed_dial, failed_watch] {
+            let clients = Clients::over(pipe, Budgets::default());
+            let first = watch(&clients).await.expect("the first connection answers");
+            watch(&clients)
+                .await
+                .expect_err("the first connection is full and the second fails");
 
-        drop(first);
-        let _again = watch(&clients)
-            .await
-            .expect("the first connection answers again");
-        let error = watch(&clients)
-            .await
-            .expect_err("it must dial while the failed dial's window is open");
-        assert!(dial_failed(&error), "{error}");
-        assert_eq!(dials.load(Ordering::SeqCst), 2);
+            drop(first);
+            let _again = watch(&clients)
+                .await
+                .expect("the first connection answers again");
+            let error = watch(&clients)
+                .await
+                .expect_err("it must dial while the second's window is open");
+            assert!(dial_failed(&error), "{error}");
+            assert_eq!(clients.connections().dialled(), 2);
+        }
     }
 
     #[tokio::test(start_paused = true)]

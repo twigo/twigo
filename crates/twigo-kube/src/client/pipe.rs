@@ -7,6 +7,7 @@
 
 use std::future::{Ready, ready};
 use std::io;
+use std::ops::RangeInclusive;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,8 +48,8 @@ pub struct Pipe<S> {
     h2: bool,
     streams: Option<u32>,
     ending: Option<Ending>,
-    /// The one connection `ending` is for, else every one.
-    ending_on: Option<usize>,
+    /// The connections `ending` is for, by their numbers.
+    ending_on: RangeInclusive<usize>,
     dialled: Arc<AtomicUsize>,
 }
 
@@ -93,7 +94,7 @@ impl<S> Pipe<S> {
             h2: true,
             streams: None,
             ending: None,
-            ending_on: None,
+            ending_on: 0..=usize::MAX,
             dialled: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -132,7 +133,14 @@ impl<S> Pipe<S> {
     /// The server ends the connection numbered `connection` as `ending`
     /// says, counting from 0 as they are dialled, and serves the others.
     pub fn ending_on(mut self, connection: usize, ending: Ending) -> Self {
-        self.ending_on = Some(connection);
+        self.ending_on = connection..=connection;
+        self.ending(ending)
+    }
+
+    /// The server serves the connections dialled before the one numbered
+    /// `connection`, and ends that one and every later one as `ending` says.
+    pub fn ending_from(mut self, connection: usize, ending: Ending) -> Self {
+        self.ending_on = connection..=usize::MAX;
         self.ending(ending)
     }
 }
@@ -193,9 +201,7 @@ where
                     .map_err(Into::into)
             }
         });
-        let ending = self
-            .ending
-            .filter(|_| self.ending_on.is_none_or(|on| on == over.0));
+        let ending = self.ending.filter(|_| self.ending_on.contains(&over.0));
         if let Some(ending) = ending {
             tokio::spawn(end(server, ending));
         } else if self.h2 {
