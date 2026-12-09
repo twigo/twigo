@@ -192,8 +192,9 @@ fn events(apiserver: &(String, String)) -> (f64, f64) {
 }
 
 /// A reader's list has a part for each namespace it may read, as many as the reader's name says
-/// (`fixture::shape`). Another number means that the cluster grants it something else, which
-/// `fixture check` cannot see in every form: the case then measured another list.
+/// (`fixture::shape`). With another number the case measured another list: the cluster grants the
+/// reader something else, which `fixture check` cannot see in every form, or an access review
+/// failed and the hub kept its namespace as a part.
 fn listed_parts(case: &str, parts: &Parts) -> String {
     let shown = format!(
         "{} {}, {} omitted",
