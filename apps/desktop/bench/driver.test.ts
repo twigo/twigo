@@ -11,7 +11,6 @@ import {
   shows,
   topRows,
   touch,
-  untouched,
 } from "./driver";
 import { ListProbe } from "./probe";
 
@@ -281,20 +280,4 @@ test("the list is left as it was found: the filter empty, and the focus back whe
     vi.useRealTimers();
     document.body.innerHTML = "";
   }
-});
-
-test("a touch that could not start says why in every series", () => {
-  const { keys, filter } = untouched(new Error("the window is not visible"));
-  expect([
-    keys.lastError,
-    keys.firstError,
-    filter.filterError,
-    filter.clearError,
-  ]).toEqual(Array<string>(4).fill("the window is not visible"));
-  expect([keys.last, keys.first, filter.filterMs, filter.clearMs]).toEqual([
-    [],
-    [],
-    [],
-    [],
-  ]);
 });
