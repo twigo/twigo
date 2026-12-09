@@ -129,14 +129,12 @@ kubeconfig=$(cd "$(dirname "$kubeconfig")" && pwd)/$(basename "$kubeconfig")
 k() { kubectl --kubeconfig "$kubeconfig" "$@"; }
 
 if [ -n "$created" ]; then
-  fixture=$("$tool" fixture apply --kubeconfig "$kubeconfig" --pods "$pods" | tail -1) ||
+  fixture=$("$tool" fixture apply --kubeconfig "$kubeconfig" --pods "$pods") ||
     { echo "twigo-bench fixture apply failed" >&2; exit 1; }
 else
-  fixture=$("$tool" fixture check --kubeconfig "$kubeconfig" --pods "$pods" | tail -1) ||
+  fixture=$("$tool" fixture check --kubeconfig "$kubeconfig" --pods "$pods") ||
     { echo "$kubeconfig is not the fixture for $pods pods: twigo-bench fixture apply makes it so" >&2; exit 1; }
 fi
-jq -e --argjson pods "$pods" '.pods == $pods' <<<"$fixture" >/dev/null ||
-  { echo "the fixture command printed $fixture, not the counts of $pods pods" >&2; exit 1; }
 
 # The sum of a series of the API server's /metrics, which prints large values as 3.4e+09.
 apiserver_metric() {

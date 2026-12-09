@@ -219,7 +219,6 @@ pub struct Away {
 /// What `twigo-bench fixture` printed of the cluster the run measured.
 #[derive(Deserialize, Serialize)]
 pub struct Fixture {
-    pub pods: u32,
     pub hot: u32,
     pub namespaces: u32,
     pub deployments: u32,
@@ -1068,7 +1067,6 @@ mod tests {
                 kubectl: Some("v1.34.1".into()),
                 pods: Pods::K5,
                 fixture: Fixture {
-                    pods: 5000,
                     hot: 5000,
                     namespaces: 400,
                     deployments: 8,
@@ -1631,7 +1629,7 @@ mod tests {
                 "date": "2026-11-01", "machine": "Apple M4 Max", "os": "macOS 27.0",
                 "commit": "abc", "build": "release", "pods": pods,
                 "fixture": {
-                    "pods": pods, "hot": 5000, "namespaces": 400, "deployments": 8, "nodes": 10,
+                    "hot": 5000, "namespaces": 400, "deployments": 8, "nodes": 10,
                 },
                 "apiserver_storage_size_bytes": 600_000_000,
                 "apiserver_resident_memory_bytes": 3_400_000_000_u64,

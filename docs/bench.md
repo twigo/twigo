@@ -174,9 +174,9 @@ The pods are counted from their metadata by `status.phase=Running`, so a pod tha
 A person must remove by hand a Deployment of 5 that lacks the fixture label, the RoleBinding of 10, and the pods of 8 and 9, and the message of each says `remove it by hand` or `remove them by hand`; `apply` stops at once on them.
 Nodes are 1's: `apply` refuses to start on it, and only a cluster made with more of them helps.
 
-On success `check` prints one JSON line, `{"pods":…,"hot":…,"namespaces":…,"deployments":…,"nodes":…}`: the size, the hot set (always 5,000), how many of the 400 namespaces exist, how many Deployments the shape has and how many kwok nodes the cluster has.
+On success `check` prints one JSON line, `{"pods":…,"hot":…,"namespaces":…,"deployments":…,"nodes":…}`: the size, the hot set (always 5,000), the namespaces (always 400), how many Deployments the shape has and how many kwok nodes the cluster has.
 At 50,000 pods on 60 nodes the shape's arithmetic gives `{"pods":50000,"hot":5000,"namespaces":400,"deployments":5688,"nodes":60}`; the line is not copied from a run.
-The harness refuses a line whose `pods` is not the size it asked for, writes it into `run.json` as `fixture`, and the report prints its counts on the table's second line.
+The harness writes it into `run.json` as `fixture`, and the report prints its counts on the table's second line.
 
 A cluster that `bench/pods.sh` scaled fails it on 2, 3, 4, 6 and 7, and on 8: its pods carry the churn label and not the fixture's, so the churn would restart them too, which only a person removes.
 That is why the harness refuses it.

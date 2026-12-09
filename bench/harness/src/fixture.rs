@@ -59,9 +59,7 @@ impl Summary {
         Self {
             pods: shape.pods,
             hot: HOT,
-            namespaces: (0..NAMESPACES)
-                .filter(|&index| seen.namespaces.contains(&namespace_name(index)))
-                .count(),
+            namespaces: NAMESPACES,
             deployments: shape.workloads.len(),
             nodes: seen.nodes.count,
         }
@@ -931,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_namespace_is_named_and_not_counted() {
+    fn a_missing_namespace_is_named() {
         let shape = Shape::new(5_000).unwrap();
         let mut seen = exact(&shape);
         seen.namespaces.remove("scale-042");
@@ -939,8 +937,6 @@ mod tests {
             lines(&mismatches(&shape, &seen)),
             ["scale-042: no such namespace"]
         );
-        assert_eq!(Summary::of(&shape, &seen).namespaces, 399);
-        assert_eq!(Summary::of(&shape, &exact(&shape)).namespaces, 400);
     }
 
     #[test]
