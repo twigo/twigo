@@ -49,7 +49,7 @@ export interface CaseResults {
   firstPaintMs: number;
   /** In Unix milliseconds, for the report to read the time since the app was started. */
   firstRowsAt: number;
-  /** From the click until no part was unready, or null when `READY_CAP_MS` passed first. */
+  /** From the click until the list was ready with every part, or null when `READY_CAP_MS` passed first. */
   readyMs: number | null;
   parts: Settled;
   filter: Filters | null;
@@ -64,8 +64,9 @@ export function settled({ count, omitted, unready }: Parts): Settled {
 }
 
 /**
- * Resolves with the arrival time of the first batch after which no part of
- * the list was unready, or with null once `ms` has passed.
+ * Resolves with the arrival time of the first batch that says the list is
+ * ready with every part (`ListProbe.readyAt`), or with null once `ms` has
+ * passed.
  */
 export function allReady(list: ListProbe, ms: number): Promise<number | null> {
   if (list.readyAt !== undefined) return Promise.resolve(list.readyAt);

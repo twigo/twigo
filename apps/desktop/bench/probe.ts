@@ -38,7 +38,12 @@ export class ListProbe {
   view = 0;
   /** The parts as the latest batch that named them said. */
   parts: Parts | undefined;
-  /** When the first batch came after which no part was unready, in `performance.now()` milliseconds. */
+  /**
+   * When the first batch came that says the list is ready with at least one
+   * part and none unready, in `performance.now()` milliseconds. While the
+   * parts are not settled, the core names one placeholder part and no unready
+   * one, with the status `connecting`.
+   */
   readyAt: number | undefined;
   readonly #cells = new Map<RowId, readonly Cell[]>();
   readonly #listeners = new Set<BatchListener>();
@@ -80,7 +85,13 @@ export class ListProbe {
     if (batch.columns) this.columns = batch.columns;
     if (batch.parts) {
       this.parts = batch.parts;
-      if (batch.parts.unready.length === 0) this.readyAt ??= at;
+      if (
+        batch.status.state === "ready" &&
+        batch.parts.count > 0 &&
+        batch.parts.unready.length === 0
+      ) {
+        this.readyAt ??= at;
+      }
     }
     if (batch.window) {
       this.start = batch.window.start;
