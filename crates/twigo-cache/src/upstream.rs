@@ -222,8 +222,8 @@ impl<T: Item> Upstream<T> {
         });
     }
 
-    /// While a request waits for its class's budget, the upstream is
-    /// `queued`.
+    /// While its watch waits for the budget, the upstream is `queued`; a
+    /// list that waits for a request slot keeps the state of its phase.
     pub fn set_queued(&self, queued: bool) {
         self.update(|status| status.queued = queued);
     }
@@ -267,9 +267,19 @@ pub(crate) struct Env {
     pub connect: Connect,
     pub clock: Clock,
     pub cluster: Arc<Cluster>,
-    /// Told when a watch waits for the budget, and when it stops waiting,
-    /// so the hub can evict an idle upstream.
-    pub waiting: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Told what the upstream waits for in the context's stream counter,
+    /// and none once it stops waiting, so the hub can drop it while nobody
+    /// shows it, or evict an idle upstream for its watch.
+    pub waiting: Arc<dyn Fn(Option<Wait>) + Send + Sync>,
+}
+
+/// What an upstream's request waits for in the context's stream counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// A watch of the budget, which shows as `queued`.
+    Watch,
+    /// A request slot for its list, which no evicted watch frees.
+    Request,
 }
 
 /// Runs the upstream until the server rejects its credentials; the hub
@@ -310,8 +320,8 @@ async fn start<D: Decode>(
 {
     upstream.restart();
     let mut run = Run {
-        watch_waiting: waiting(&upstream, Some(Arc::clone(&env.waiting))),
-        list_waiting: waiting(&upstream, None),
+        watch_waiting: waiting(&upstream, &env.waiting, Wait::Watch),
+        list_waiting: waiting(&upstream, &env.waiting, Wait::Request),
         env,
         spec,
         decoder,
@@ -362,18 +372,22 @@ fn paced(min: Duration, max: Duration) -> ExponentialBackoff {
         .build()
 }
 
+/// Tells the hub when a request of the upstream waits for `wait` and when
+/// it stops, and the upstream too when that is a watch.
 fn waiting<T: Item>(
     upstream: &Arc<Upstream<T>>,
-    hub: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    hub: &Arc<dyn Fn(Option<Wait>) + Send + Sync>,
+    wait: Wait,
 ) -> Waiting {
     let upstream = Arc::downgrade(upstream);
-    Waiting(Arc::new(move |queued| {
-        if let Some(upstream) = upstream.upgrade() {
-            upstream.set_queued(queued);
+    let hub = Arc::clone(hub);
+    Waiting(Arc::new(move |waits| {
+        if wait == Wait::Watch
+            && let Some(upstream) = upstream.upgrade()
+        {
+            upstream.set_queued(waits);
         }
-        if let Some(hub) = &hub {
-            hub(queued);
-        }
+        hub(waits.then_some(wait));
     }))
 }
 

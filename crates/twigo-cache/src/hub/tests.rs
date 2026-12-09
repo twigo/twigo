@@ -3,7 +3,7 @@ use std::time::Duration;
 use http::StatusCode;
 use tokio::time::{Instant, sleep};
 use twigo_ipc::{ErrorCode, ViewState};
-use twigo_kube::client::{Budgets, Class};
+use twigo_kube::client::{Budgets, Class, Clients};
 
 use super::access::list_access;
 use super::*;
@@ -910,8 +910,78 @@ async fn a_silent_streaming_list_gives_its_request_slot_to_its_probe() {
     assert_eq!(names(&pods), ["p1"]);
 }
 
+pub(super) async fn requests_queued(clients: &Clients, queued: usize) {
+    let mut usage = clients.usage();
+    let reached = usage.wait_for(|usage| usage.requests.queued == queued);
+    tokio::time::timeout(Duration::from_secs(600), reached)
+        .await
+        .expect("not within ten minutes")
+        .expect("the counter lives");
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_list_that_waits_for_a_request_slot_is_queued_and_evicts_no_watch() {
+async fn a_list_that_waits_for_a_request_slot_keeps_its_state_and_evicts_no_watch() {
+    for streams in [true, false] {
+        let fake = Fake::default();
+        if !streams {
+            fake.streams("", Streams::NoWatchList);
+        }
+        let (hub, clients) = fake.hub(Budgets {
+            requests: 1,
+            ..Budgets::default()
+        });
+        let mut a = hub.rows(query(&["a"])).await.unwrap();
+        ready(&mut a).await;
+        drop(a);
+        let slot = clients
+            .try_admit(Class::Request)
+            .expect("the only request slot is free");
+
+        let mut b = hub.rows(query(&["b"])).await.unwrap();
+        requests_queued(&clients, 1).await;
+        settle().await;
+        assert!(
+            matches!(b.state(), ViewState::Connecting { .. }),
+            "{:?}, streams {streams}",
+            b.state()
+        );
+        assert_eq!(
+            hub.scopes(),
+            [namespace("a"), namespace("b")],
+            "evicting a frees no request slot"
+        );
+
+        drop(slot);
+        ready(&mut b).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_closed_while_it_waits_for_a_request_slot_goes_at_once() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    let b = hub.rows(query(&["b"])).await.unwrap();
+    requests_queued(&clients, 1).await;
+
+    drop(b);
+    settle().await;
+    assert_eq!(hub.scopes(), [], "gone at once, not lingering");
+    let usage = *clients.usage().borrow();
+    assert_eq!((usage.requests.queued, usage.watches.held), (0, 0));
+
+    drop(slot);
+    settle().await;
+    assert_eq!(fake.count("sendInitialEvents"), 0, "nothing streams for it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unshown_upstream_whose_relist_waits_for_a_request_slot_goes_at_once() {
     let fake = Fake::default();
     let (hub, clients) = fake.hub(Budgets {
         requests: 1,
@@ -920,21 +990,21 @@ async fn a_list_that_waits_for_a_request_slot_is_queued_and_evicts_no_watch() {
     let mut a = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut a).await;
     drop(a);
+    settle().await;
+    assert_eq!(hub.scopes(), [namespace("a")], "it lingers");
     let slot = clients
         .try_admit(Class::Request)
         .expect("the only request slot is free");
 
-    let mut b = hub.rows(query(&["b"])).await.unwrap();
-    until(&mut b, |state| *state == ViewState::Queued).await;
+    fake.state().compacted = u64::MAX;
+    fake.end_watches();
     settle().await;
-    assert_eq!(
-        hub.scopes(),
-        [namespace("a"), namespace("b")],
-        "evicting a frees no request slot"
-    );
+    assert_eq!(hub.scopes(), [], "gone once its relist waits");
+    assert_eq!(clients.usage().borrow().requests.queued, 0);
 
     drop(slot);
-    ready(&mut b).await;
+    settle().await;
+    assert_eq!(fake.count("sendInitialEvents"), 1, "nothing relists for it");
 }
 
 #[tokio::test(start_paused = true)]

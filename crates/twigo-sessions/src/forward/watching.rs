@@ -228,10 +228,9 @@ fn rejects(state: &ViewState) -> bool {
     }
 }
 
-/// Why nothing is listed yet, when it is known: a subscription is queued for
-/// a stream slot of the context, which a watch waits for while all its
-/// watches are taken and a paged list while all its requests are, and the
-/// cluster does not answer when one that has listed nothing yet is
+/// Why nothing is listed yet, when it is known: a subscription is queued
+/// while its watch waits for one of the context's watches, all taken, and
+/// the cluster does not answer when one that has listed nothing yet is
 /// reconnecting.
 fn unanswered(states: &[ViewState]) -> Option<IpcError> {
     if states.contains(&ViewState::Queued) {

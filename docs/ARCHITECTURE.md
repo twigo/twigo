@@ -535,11 +535,12 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     - A connection that a GOAWAY or its server's close ends takes no new watch: hyper hands back unsent the watches it had not sent ([`Envelope`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/dispatch.rs#L213-L224)), and they go on another once it has answered a watch, or fail as a failed dial's do before that.
       The first watch on a new connection, whose stream waits for the server's first SETTINGS, fails with the connection's error when the GOAWAY or the close comes before its stream opens, since hyper answers it with no request to send again ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)), and it is sent on no other new connection, as hyper-util sends no request again that a new connection handed back ([`send_request`](https://github.com/hyperium/hyper-util/blob/v0.1.21/src/client/legacy/client.rs#L241-L272)).
     - Each logs at info, with the cluster's `url`, its protocol, the limit its server advertises and the watches it takes, and logs again when its server changes the limit; `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests and the bench read.
-  - A watch, log or request over its budget waits in the counter and shows `queued`.
+  - A watch, log or request over its budget waits in the counter.
+    A watch, log or session that waits shows `queued`; a list that waits for a request slot keeps the state of its phase, `connecting`, `syncing` or `relisting`, so a list is `queued` only while the context holds every watch it may.
     The proxy's class refuses instead, with the `429` of 6.4.
   - A streaming list also takes a request slot once its watch is admitted, and gives it back at the end bookmark of its initial events.
     kube-apiserver holds a watch's APF seat until its watch cache has pushed every initial event and the end bookmark to the watch, which waits on the client reading them ([priority-and-fairness.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/server/filters/priority-and-fairness.go#L171-L219), [cache_watcher.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L435-L541)), so a context starts at most 28 lists at once, as paged lists on 1.34 to 1.36, not 1,000.
-    Its wait for the slot shows `queued` and evicts nothing, since evicting a watch frees no request slot.
+    Its wait for the slot, as a paged list's for each page's, keeps the list's state and evicts nothing, since evicting a watch frees no request slot.
     A list that goes silent gives the slot back before its probe, which would otherwise wait for it.
   - A request the policy proxy sends carries a marker, `Proxied`, that makes the counter take a stream of the proxy's class whatever its URI, a watch or a followed log included, so it never waits among the hub's, and fail at once with `OverBudget` when they are all taken.
   - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/kube/credentials.rs`).
@@ -561,7 +562,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     Benchmarks tune each of them.
   - When the context holds every watch it may, the least recently used idle upstreams are evicted.
     The counter tells a watch that it waits, through an extension of its request, and that is when the hub evicts one: an idle upstream with a watch open, since evicting one in its backoff or in a paged list frees none.
-    The freed watch goes to the one that has waited longest, as the counter admits them in order, and an upstream whose watch waits while nobody shows it goes at once, so it takes none from one that is shown.
+    The freed watch goes to the one that has waited longest, as the counter admits them in order, and an upstream whose watch, or whose list's request, waits while nobody shows it goes at once, both when its last subscriber leaves and when the wait starts, so it takes no slot from one that is shown.
+    A list's wait for a request slot evicts nothing and never takes a freed watch's turn.
     When nothing is idle, the new subscription waits in the state `queued` and its view says why, until an upstream of the context lingers and makes way at once, or a watch ends.
   - A watch ends after its `timeoutSeconds` and asks the counter again, behind the one that waits, since the counter's semaphore is fair (tokio's `Semaphore` hands permits out in the order they were asked for).
     So over the budget, once the watches end, the one that waits takes a watch and a part that had one waits in its place as `queued`, keeping its rows as `stale` (3.7), until the next watches end.
@@ -996,7 +998,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
 
 Each upstream reports one of:
 
-- `queued` (waiting for a stream slot, 3.2)
+- `queued` (its watch waits for a stream slot, 3.2)
 - `connecting`
 - `syncing` (with a progress count)
 - `ready`
@@ -1831,7 +1833,7 @@ Extensions add commands, not prefixes.
       `Ready` once a proof worked, and, while the forward watches, only if a pod can still be reached when it does.
       A connection's first bytes from its pod prove a forward that is neither `Ready` nor `Failed`, whether a proof is under way or not, and bytes during a probe prove it too.
       A cluster that does not answer is said so: `the cluster does not answer` once the hub is stale and `the cluster has not answered yet` while it connects, in the forward's reason and in the failure of a connection that waited 20 s for a pod.
-      A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued for a watch while all the context's watches are taken and for a paged list while all its requests are, and either is a slot.
+      A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued while its watch waits for one of the context's watches, all taken; one whose list waits for a request slot is connecting.
       A failed forward ends its connections, keeps listening and closes what it accepts at once, but for one whose target is gone, until a start or a resume, a lifted refusal, or, after a credential failure, its space connecting or a sign-in.
       A connection that ended before or as the forward failed changes neither its state nor its reason with what it reports later, and its `failure` follows its own rule.
       One whose target is gone looks at it again at its next connection, a system's proof, so a pod made again under its name goes on, and one that is still Pending or refuses makes it `Reconnecting` with the reason.

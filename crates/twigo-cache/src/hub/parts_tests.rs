@@ -9,7 +9,9 @@ use twigo_kube::client::Budgets;
 use twigo_kube::errors::Class;
 
 use super::subscription::status;
-use super::tests::{budget, forbidden, names, pods, query, reach, ready, settle, until, waits_on};
+use super::tests::{
+    budget, forbidden, names, pods, query, reach, ready, requests_queued, settle, until, waits_on,
+};
 use super::*;
 use crate::cluster::{REFUSED_FOR, RESOLVED_FOR};
 use crate::fake::Fake;
@@ -473,6 +475,37 @@ async fn thirty_namespaces_at_all_namespaces_hold_a_watch_each_with_none_queued(
     assert_eq!(mirror.unready(), [], "no part queued");
     let usage = *clients.usage().borrow();
     assert_eq!((usage.watches.held, usage.watches.queued), (30, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn parts_that_wait_for_a_request_slot_show_no_queued() {
+    let fake = Fake::default();
+    let names = forty_namespaces(&fake);
+    for name in &names[..30] {
+        fake.allow(Some(name), "list", "pods");
+    }
+    fake.state().hold_initial = true;
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+
+    requests_queued(&clients, 2).await;
+    settle().await;
+    mirror.read(&list);
+    assert_eq!(clients.usage().borrow().requests.held, 28);
+    assert_ne!(mirror.status, Some(ViewState::Queued));
+    assert!(
+        mirror
+            .unready()
+            .iter()
+            .all(|part| part.state != ViewState::Queued),
+        "{:?}",
+        mirror.unready()
+    );
+
+    fake.release_initial();
+    until_shown(&mut list, &mut mirror, |m| m.names().len() == 30).await;
+    assert_eq!(mirror.status, Some(ViewState::Ready));
 }
 
 #[tokio::test(start_paused = true)]

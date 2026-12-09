@@ -130,7 +130,8 @@ impl Usage {
 
 /// A request's extension, told `true` when the request starts waiting for
 /// its class's budget and `false` once the counter admits it or it is given
-/// up: how a watch learns that it is `queued` (ARCHITECTURE 3.7).
+/// up: how a watch learns that it is `queued` (ARCHITECTURE 3.7), and the
+/// hub that a list waits for a request slot.
 #[derive(Clone)]
 pub struct Waiting(pub Arc<dyn Fn(bool) + Send + Sync>);
 

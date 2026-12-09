@@ -1,5 +1,6 @@
-//! The registry of upstreams: which are running and who holds them, how they linger, and which
-//! is evicted for a watch that waits for the budget.
+//! The registry of upstreams: which are running and who holds them, how they linger, which goes
+//! at once while nobody shows it and its request waits for the stream counter, and which is
+//! evicted for a watch that waits for the budget.
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -20,7 +21,7 @@ use crate::object::{Object, ObjectDecoder};
 use crate::request::Format;
 use crate::store::Item;
 use crate::table::{Row, TableDecoder};
-use crate::upstream::{self, Env, Upstream};
+use crate::upstream::{self, Env, Upstream, Wait};
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -54,10 +55,16 @@ pub(super) struct Entry {
     linger: u64,
     /// It has lingered out while subscriptions borrowed it.
     expired: bool,
-    /// Since when its watch waits for the budget, and whether an eviction
-    /// was made for it.
-    queued: Option<Instant>,
-    served: bool,
+    /// What its run waits for in the context's stream counter.
+    waits: Option<Waits>,
+}
+
+enum Waits {
+    /// A watch of the budget, since `since`; `served` once an eviction was
+    /// made for it.
+    Watch { since: Instant, served: bool },
+    /// A request slot for its list, which no eviction frees.
+    Request,
 }
 
 impl Entry {
@@ -185,8 +192,7 @@ impl Hub {
                         idle_since: None,
                         linger: 0,
                         expired: false,
-                        queued: None,
-                        served: false,
+                        waits: None,
                     };
                     registry.entries.insert(key.clone(), entry);
                     upstream
@@ -326,9 +332,9 @@ impl Hub {
             connect: Arc::clone(&self.inner.connect),
             clock: Arc::clone(&self.inner.clock),
             cluster: self.inner.cluster(&key.context),
-            waiting: Arc::new(move |queued| {
+            waiting: Arc::new(move |wait| {
                 if let Some(hub) = hub.upgrade() {
-                    hub.waiting(&waiting, run, queued);
+                    hub.waiting(&waiting, run, wait);
                 }
             }),
         };
@@ -348,8 +354,9 @@ impl Inner {
             .is_some_and(|entry| entry.expired)
     }
 
-    /// A watch of `key`'s `run` waits for the budget, or stops waiting.
-    fn waiting(&self, key: &Key, run: u64, queued: bool) {
+    /// A request of `key`'s `run` waits for `wait`, or none once it stops
+    /// waiting.
+    fn waiting(&self, key: &Key, run: u64, wait: Option<Wait>) {
         let mut registry = self.registry();
         let Some(entry) = registry
             .entries
@@ -358,15 +365,20 @@ impl Inner {
         else {
             return;
         };
-        entry.queued = queued.then(Instant::now);
-        entry.served = false;
-        if !queued {
+        entry.waits = wait.map(|wait| match wait {
+            Wait::Watch => Waits::Watch {
+                since: Instant::now(),
+                served: false,
+            },
+            Wait::Request => Waits::Request,
+        });
+        if wait.is_none() {
             return;
         }
         if entry.idle() {
-            // Nobody shows it: it would take a watch from one that is shown.
+            // Nobody shows it: it would take a slot from one that is shown.
             registry.take(key);
-        } else {
+        } else if wait == Some(Wait::Watch) {
             evict(&mut registry, &key.context);
         }
     }
@@ -382,9 +394,9 @@ impl Inner {
         if entry.subscribers > 0 {
             return;
         }
-        if entry.borrowers.is_empty() && entry.queued.is_some() {
-            // Nobody shows it, and it would take the next free watch from
-            // one that is shown.
+        if entry.borrowers.is_empty() && entry.waits.is_some() {
+            // Nobody shows it, and it would take the next free slot from one
+            // that is shown.
             registry.take(key);
             return;
         }
@@ -431,7 +443,7 @@ impl Inner {
             return;
         };
         entry.borrowers.remove(&id);
-        if entry.idle() && (entry.expired || entry.queued.is_some()) {
+        if entry.idle() && (entry.expired || entry.waits.is_some()) {
             serve(&mut registry, &key.context, key);
             registry.take(key);
         } else {
@@ -479,11 +491,18 @@ fn serve(registry: &mut Registry, context: &ContextName, freed: &Key) -> bool {
     let first = registry
         .entries
         .iter_mut()
-        .filter(|(key, entry)| key.context == *context && entry.queued.is_some() && !entry.served)
-        .min_by_key(|(_, entry)| entry.queued);
+        .filter(|(key, _)| key.context == *context)
+        .filter_map(|(_, entry)| match &mut entry.waits {
+            Some(Waits::Watch {
+                since,
+                served: served @ false,
+            }) => Some((*since, served)),
+            _ => None,
+        })
+        .min_by_key(|(since, _)| *since);
     match first {
-        Some((_, entry)) => {
-            entry.served = true;
+        Some((_, served)) => {
+            *served = true;
             true
         }
         None => false,
