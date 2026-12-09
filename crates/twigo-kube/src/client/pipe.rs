@@ -48,13 +48,21 @@ pub struct Pipe<S> {
     dialled: Arc<AtomicUsize>,
 }
 
-/// How a server ends each HTTP/2 connection right after its preface, the
-/// SETTINGS frame that starts its side.
+/// How a server ends each HTTP/2 connection after its preface, the SETTINGS
+/// frame that starts its side.
 #[derive(Debug, Clone, Copy)]
 pub enum Ending {
-    /// A GOAWAY that names no stream, with the connection left open.
+    /// Right after its preface, a GOAWAY that names no stream, with the
+    /// connection left open.
     GoAway,
+    /// Right after its preface.
     Close,
+    /// Once it has read the first request's HEADERS, a GOAWAY that names no
+    /// stream, with the connection left open.
+    GoAwayOnHeaders,
+    /// It answers the first request whole, sends a GOAWAY that names its
+    /// stream, and closes.
+    Answered,
 }
 
 impl<S> Pipe<S> {
@@ -92,7 +100,8 @@ impl<S> Pipe<S> {
         self
     }
 
-    /// The server answers nothing, and ends each connection as `ending` says.
+    /// The server ends each connection as `ending` says, and answers
+    /// nothing else.
     pub fn ending(mut self, ending: Ending) -> Self {
         self.ending = Some(ending);
         self
@@ -177,17 +186,64 @@ where
     }
 }
 
+const DATA: u8 = 0x0;
+const HEADERS: u8 = 0x1;
+const SETTINGS: u8 = 0x4;
+const GOAWAY: u8 = 0x7;
+const END_STREAM: u8 = 0x1;
+const END_HEADERS: u8 = 0x4;
+
 async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
-    const SETTINGS: [u8; 9] = [0, 0, 0, 0x4, 0, 0, 0, 0, 0];
-    const GOAWAY: [u8; 17] = [0, 0, 8, 0x7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let go_away = |last: u32| [last.to_be_bytes(), [0; 4]].concat();
     let mut preface = [0; 24];
     io.read_exact(&mut preface).await?;
-    io.write_all(&SETTINGS).await?;
-    if let Ending::GoAway = ending {
-        io.write_all(&GOAWAY).await?;
-        io.read_to_end(&mut Vec::new()).await?;
+    write(&mut io, SETTINGS, 0, 0, &[]).await?;
+    match ending {
+        Ending::GoAway => write(&mut io, GOAWAY, 0, 0, &go_away(0)).await?,
+        Ending::Close => return Ok(()),
+        Ending::GoAwayOnHeaders => {
+            headers(&mut io).await?;
+            write(&mut io, GOAWAY, 0, 0, &go_away(0)).await?;
+        }
+        Ending::Answered => {
+            let stream = headers(&mut io).await?;
+            // `:status: 200`, entry 8 of HPACK's static table.
+            write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
+            write(&mut io, DATA, END_STREAM, stream, b"{}").await?;
+            return write(&mut io, GOAWAY, 0, 0, &go_away(stream)).await;
+        }
     }
+    io.read_to_end(&mut Vec::new()).await?;
     Ok(())
+}
+
+/// Reads up to the first request's HEADERS, and gives its stream.
+async fn headers(io: &mut DuplexStream) -> io::Result<u32> {
+    loop {
+        let mut header = [0; 9];
+        io.read_exact(&mut header).await?;
+        let length = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+        io.read_exact(&mut vec![0; length as usize]).await?;
+        if header[3] == HEADERS {
+            return Ok(
+                u32::from_be_bytes([header[5], header[6], header[7], header[8]]) & 0x7fff_ffff,
+            );
+        }
+    }
+}
+
+async fn write(
+    io: &mut DuplexStream,
+    kind: u8,
+    flags: u8,
+    stream: u32,
+    payload: &[u8],
+) -> io::Result<()> {
+    let mut frame = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+    frame.extend([kind, flags]);
+    frame.extend(stream.to_be_bytes());
+    frame.extend(payload);
+    io.write_all(&frame).await
 }
 
 /// The clients' end of a pipe.

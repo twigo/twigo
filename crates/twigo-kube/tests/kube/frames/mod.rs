@@ -1,13 +1,19 @@
 //! An HTTP/2 server written frame by frame over TLS, for the client's
 //! tests: h2's own server names in its GOAWAY every stream it has read, so it
-//! cannot leave one unprocessed.
+//! cannot leave one unprocessed. Beside it, an HTTP/1.1 server of hyper's.
 
+use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use http::Request;
+use bytes::Bytes;
+use http::header::CONNECTION;
+use http::{Request, Response, StatusCode};
+use http_body_util::Full;
+use hyper::body::Incoming;
+use hyper_util::rt::TokioIo;
 use kube::Config;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -30,9 +36,15 @@ pub const NO_ERROR: u32 = 0x0;
 pub const REFUSED_STREAM: u32 = 0x7;
 pub const ENHANCE_YOUR_CALM: u32 = 0xb;
 
-/// What the first connection does with the streams after its first.
+/// How the first connection refuses streams, or every connection with
+/// [`serve_each`].
 #[derive(Clone, Copy)]
 pub enum Refusal {
+    /// It closes right after its SETTINGS.
+    Close,
+    /// A GOAWAY that names no stream once it has read the first's HEADERS,
+    /// with the connection left open: no stream is processed.
+    Unprocessed,
     /// Once it has read this many, a GOAWAY whose last stream is the first;
     /// when `watch`, the first stream stays open, as a watch's would.
     GoAway {
@@ -59,16 +71,23 @@ pub struct Server {
 }
 
 pub async fn serve(refusal: Option<Refusal>) -> Server {
-    serving(refusal, None, false).await
+    serving(refusal, false, None, false).await
+}
+
+/// A server whose every connection refuses as `refusal` says.
+pub async fn serve_each(refusal: Refusal) -> Server {
+    serving(Some(refusal), true, None, false).await
 }
 
 /// A server that keeps every stream open, as a watch's, and allows
 /// `streams` on each connection, or any number.
 pub async fn holding(streams: Option<u32>) -> Server {
-    serving(None, streams, true).await
+    serving(None, false, streams, true).await
 }
 
-async fn serving(refusal: Option<Refusal>, streams: Option<u32>, hold: bool) -> Server {
+/// The acceptor of a server whose certificate is for `localhost`, which
+/// offers `alpn`, and the certificate of its authority.
+fn tls(alpn: &[u8]) -> (TlsAcceptor, CertificateDer<'static>) {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_params = CertificateParams::new(Vec::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -89,9 +108,12 @@ async fn serving(refusal: Option<Refusal>, streams: Option<u32>, hold: bool) -> 
         PrivateKeyDer::Pkcs8(key.serialize_der().into()),
     )
     .unwrap();
-    tls.alpn_protocols = vec![b"h2".to_vec()];
-    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    tls.alpn_protocols = vec![alpn.to_vec()];
+    (TlsAcceptor::from(Arc::new(tls)), ca.der().clone())
+}
 
+async fn serving(refusal: Option<Refusal>, each: bool, streams: Option<u32>, hold: bool) -> Server {
+    let (acceptor, ca) = tls(b"h2");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let answered = Arc::new(Mutex::new(Vec::new()));
@@ -102,7 +124,7 @@ async fn serving(refusal: Option<Refusal>, streams: Option<u32>, hold: bool) -> 
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
             let stream = acceptor.accept(tcp).await.unwrap();
-            let refusal = refusal.filter(|_| connection == 0);
+            let refusal = refusal.filter(|_| each || connection == 0);
             // Its error goes unread: the client may close a connection
             // mid-frame.
             let (log, pinged) = (Arc::clone(&log), Arc::clone(&pinged));
@@ -118,9 +140,41 @@ async fn serving(refusal: Option<Refusal>, streams: Option<u32>, hold: bool) -> 
     });
     Server {
         addr,
-        ca: ca.der().clone(),
+        ca,
         answered,
         pings,
+    }
+}
+
+/// A server over HTTP/1.1 that answers every request with `status` and
+/// `Connection: close`, and so closes each connection once it has answered.
+pub async fn closing(status: StatusCode) -> Server {
+    let (acceptor, ca) = tls(b"http/1.1");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let stream = acceptor.accept(tcp).await.unwrap();
+            let answer = hyper::service::service_fn(move |_: Request<Incoming>| async move {
+                let answer = Response::builder()
+                    .status(status)
+                    .header(CONNECTION, "close")
+                    .body(Full::new(Bytes::from_static(b"{}")))
+                    .unwrap();
+                Ok::<_, Infallible>(answer)
+            });
+            tokio::spawn(
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), answer),
+            );
+        }
+    });
+    Server {
+        addr,
+        ca,
+        answered: Arc::default(),
+        pings: Arc::default(),
     }
 }
 
@@ -154,6 +208,9 @@ async fn answer(
         None => Vec::new(),
     };
     write(&mut io, SETTINGS, 0, 0, &settings).await?;
+    if let Some(Refusal::Close) = refusal {
+        return Ok(());
+    }
     let mut requests = 0;
     let mut first = 0;
     while let Some((kind, flags, stream, payload)) = read(&mut io).await? {
@@ -166,6 +223,13 @@ async fn answer(
             HEADERS => {
                 requests += 1;
                 match (requests, refusal) {
+                    (1, Some(Refusal::Unprocessed)) => {
+                        let mut payload = 0u32.to_be_bytes().to_vec();
+                        payload.extend(NO_ERROR.to_be_bytes());
+                        write(&mut io, GOAWAY, 0, 0, &payload).await?;
+                        continue;
+                    }
+                    (_, Some(Refusal::Unprocessed)) => continue,
                     (1, Some(Refusal::GoAway { watch: true, .. })) => {
                         first = stream;
                         write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
