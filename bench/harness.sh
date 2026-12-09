@@ -522,9 +522,10 @@ fi
 
 # WebKit's own record of the full run's page, which the report reads how long the page was visually
 # idle in the change window from (docs/bench.md, the window). It is taken here, after every wait and
-# sample, since the unified log keeps its entries for hours. `log show` needs an account in the
-# admin group; where it fails or prints nothing the report says the record was not read, and a
-# failed one leaves no file, as its lines may stop in the middle of the window.
+# sample, since the unified log keeps its entries for hours. `log show` ran only as an account in
+# the admin group, and was not tried outside it; where it fails or prints nothing the report says
+# the record was not read, and a failed one leaves no file, as its lines may stop in the middle of
+# the window.
 record_activity() {
   local from
   from=$(jq -er '.spawnedAtMs / 1000 | floor' "$out/launch.json") || return 1
