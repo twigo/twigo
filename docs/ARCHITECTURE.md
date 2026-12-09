@@ -199,7 +199,7 @@ The hook of `twigo-log` records every panic first (4.10).
   A logs tab's download asked of a session that panicked answers `internal.panic`.
   A Helm revision's decode runs on the blocking pool as an item of its own, so a release Secret that panics it marks its own row or revision with `internal.panic`, and the list or the release goes on.
   A hub upstream that panicked ends `Failed`, so the next list that holds it starts it, and a store a panic poisoned is emptied before that.
-  A list of all namespaces, or of more than four, settles what it reads as an item too: a panic ends it, and the list says `internal.panic`.
+  A list of all namespaces, or of several, settles what it reads as an item too: a panic ends it, and the list says `internal.panic`.
   The renewal of the namespaces that all of them come to, which runs in the background after a list reads the kept set past its time, is an item too: a panic leaves the set unsettled, so the next list renews it.
   An exec or a port-forward through the policy proxy ends when its context relocks, and when the wait for that relock panics.
   An agent's connection to the MCP socket ends where its service panicked, which the agent sees as the end of its server, while an agent's call that panics answers `internal.panic` and its connection goes on (6.6).
@@ -466,13 +466,18 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - A session holds the upstreams it reads while it runs, shown or not: a logs tab its target's pods, and a port-forward its pod, Service and EndpointSlices or workload while it has a connection or checks its target, in any space and after its window closed (4.6).
 - **Scope follows the namespace selection.**
   - One upstream per selected namespace, so looking at 200 pods in one namespace never watches the cluster's 50k.
-  - More than a few selected namespaces (default 4) switch to one cluster-wide upstream, if the person may list the kind cluster-wide.
+  - A selection of two or more namespaces takes an upstream for each while it names no more than its **share**: a quarter of the watches its context may hold when the list settles, rounded down.
+    What the context may hold is the counter's watch capacity (`Usage.capacity`, from `Clients::usage`): the bound, 1,000 by default, or fewer where the servers allow fewer (Watch connections below), and 24 until the first watch connection has read what its server allows and over HTTP/1.1.
+    So the share is 250 on a server that allows 43 streams or more, and 6 before that is known and over HTTP/1.1.
+    The list reads it once, when it settles, and it never moves an open list.
+    A list within its share is placed as soon as the context's clients are there, which is at once where they are kept, and sends no review.
+  - A selection wider than its share switches to one cluster-wide upstream, if the person may list the kind cluster-wide.
     Rust then filters by namespace.
-    The hub settles which, as it settles what "all" reads below, apart from the list's subscription, which returns at once: the subscription has no part and says `connecting` until the review has answered.
-    A review that fails leaves the namespaces to upstreams of their own.
+    The hub settles which, as it settles what "all" reads below, apart from the list's subscription, which returns at once: the subscription has no part and says `connecting` until the context's clients have come and, past its share, the review has answered.
+    A review that fails, or clients that cannot be had, leave the namespaces to upstreams of their own.
   - **"All namespaces" lists the namespaces where the person may list the kind.**
     - One SelfSubjectAccessReview asks whether they may list it cluster-wide, and the clients keep its answer: a yes for their life, a no for 30 s.
-      A yes keeps one cluster-wide upstream, as for any selection of more than four.
+      A yes keeps one cluster-wide upstream, as for any selection wider than its share.
     - A no resolves the set: the names of the namespaces, a review of each, at most 8 at a time, and an upstream per namespace that a review allows.
       The names come from one list request of the namespaces' metadata, in pages as the hub lists, which takes a request slot and never waits for a watch; the picker's `namespaces_list` reads them the same way, once per opening, and tries a transient failure again with the backoff for 10 s before it answers `stale`, while a refusal answers at once.
       A review that another asker has under way is not sent again, so lists opened together ask each question once.
@@ -494,7 +499,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A review that the server refuses itself, which waiting does not change, leaves all namespaces to the cluster part, which says the server's own answer; it is kept 30 s, as a review's no.
     - On kind 1.37.0 (2026-11-21, a scratch probe that opens the list through the hub, with a delay added before each request as an assumed round trip, not a remote cluster's), a person allowed 3 of 46 namespaces had rows 32–34 ms after the list opened and 517–524 ms with 50 ms added; allowed 3 of 206, 71–162 and 1670–1718 ms; a cluster admin's first rows come 52–67 ms later than they did with 50 ms added, for the review that asks first (three runs each at 46 and at 206 namespaces, 58 and 60 ms on average), and on loopback within the runs' spread (21–23 ms before and 23–27 ms after at 46, 35–56 and 32–40 at 206).
     - The 8 reviews at a time leave the context's request slots (28) to the rest of the UI: at 206 namespaces and 50 ms added, the home page's three namespaced kinds, 621 reviews, had rows at 1779 ms with 8, 1521–1571 ms with 16 and 1462–1520 ms with 28, and an unrelated request took 55, 81 and 219 ms meanwhile.
-  - Hysteresis: while a cluster-wide upstream runs or lingers, it serves narrower selections too, without holding it, so toggling back and forth costs nothing.
+  - Hysteresis: while a cluster-wide upstream runs or lingers, it serves selections within their share too, without holding it, so toggling back and forth costs nothing.
     Once it has lingered out, those selections move to upstreams per namespace, and keep its rows until theirs are listed.
     A person refused cluster-wide never has one.
   - A new space starts on the namespace its kubeconfig context names (`Context.namespace`), else on all namespaces.
@@ -552,7 +557,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       Holding the dials until then would let a server that never answers hold them for the watch's own timeout.
     - Each over HTTP/2 logs at info, with the cluster's `url`, the limit its server advertises and the watches it takes, and logs again when its server changes the limit.
       Over HTTP/1.1, where each watch opens one, a context logs at info only when its watch connections turn to HTTP/1.1, and each connection at trace.
-      `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests read.
+      `Usage` counts the watch connections, the watches each takes and the watches they take in all (`watch_connections`, `room`, `capacity`), which the tests read, and the hub, for a list's share (Scope follows the namespace selection above).
   - A watch, log or request over its budget waits in the counter.
     The proxy's class refuses instead, with the `429` of 6.4.
     A watch, log or session that waits shows `queued`.
@@ -736,7 +741,7 @@ A caller that needs the first rows of a query once, with no list to keep, sends 
 A `groupBy` orders the rows by group, as a list does, and leaves out those of its collapsed groups.
 The core subscribes through the hub, so a warm upstream answers at once and a cold one lingers for the list the person opens next, and puts the rows through the query view a list's batcher uses, which reads them in order for a range (`QueryView::ordered`), so the rules of filtering and sorting stay in one place.
 It waits until every part has listed or been refused, 3 s at most from the call, its clients and the review of the person's access included, answers with what it holds then, and ends its subscription with the answer.
-A list that has not connected when the 3 s run out, as when the review of more than four namespaces is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.
+A list that has not connected when the 3 s run out, as when the review of a selection wider than its share is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.
 A refused list is the answer's status, as it is a batch's; a command error, a text that is no regex or a space that is not known, is the command's.
 It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name.
 Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscribes.
@@ -1053,7 +1058,7 @@ A list reads its upstreams as parts, one per namespace or one for the cluster (`
   So `ready`, `relisting` and `stale` say that some part's rows are shown, and a refusal that no part is on its way.
 - `parts` has `count`, the parts the list reads, `unready`, each part that is not `ready` with its own state and whether its rows are shown (`shown`), and `omitted`, for all namespaces settled on parts per namespace, the namespaces of the cluster that those parts leave out because the person may not list the kind there (3.2), and 0 for any other list, the cluster part included.
   It goes in the first batch and whenever it changes, and a change of `parts` alone is a batch.
-- While the hub settles what all namespaces read, or whether more than four have one cluster-wide upstream (3.2), the list has no part: it says what the hub waits on, `connecting`, or for all namespaces the clients' error while they fail, with `count` 1 and nothing unready, and the parts come when it has.
+- While the hub settles what all namespaces read, or whether a selection of namespaces has an upstream for each or one cluster-wide (3.2), the list has no part: it says what the hub waits on, `connecting`, or for all namespaces the clients' error while they fail, with `count` 1 and nothing unready, and the parts come when it has.
 - A cluster-wide upstream that serves a narrower selection without being held is the part `Cluster`.
 - A part that starts or stops showing sends every row of the parts shown again (3.4).
 
