@@ -17,7 +17,7 @@ pub const NAMES: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
 /// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
 const READY_CAP_SECONDS: u32 = 120;
 
-const LABELS: [&str; 15] = [
+const LABELS: [&str; 16] = [
     "Rows",
     "Parts",
     "Launch → first rows",
@@ -29,8 +29,9 @@ const LABELS: [&str; 15] = [
     "Core footprint",
     "Core CPU at rest, window on screen",
     "Idle CPU, window hidden",
-    "LIST pods, namespace scope",
-    "LIST pods, cluster scope",
+    "Lists of pods, namespace scope",
+    "Lists of pods, cluster scope",
+    "Pod events sent, to every watcher of pods; the churn is stopped, so they are the app's",
     "Filter → painted",
     "Filter cleared → painted",
 ];
@@ -127,30 +128,55 @@ pub fn read_all(dir: &Path) -> Vec<Case> {
         .collect()
 }
 
-fn pods(metrics: &str, name: &str, verb: &str, scope: &str) -> f64 {
-    series(metrics, name, |labels| {
-        labels.get("group") == Some(&"")
-            && labels.get("resource") == Some(&"pods")
-            && labels.get("verb") == Some(&verb)
-            && labels.get("scope") == Some(&scope)
-    })
-}
-
-/// What the API server counted for the pods' `verb` in a scope between the two snapshots.
-fn grew(apiserver: &(String, String), name: &str, verb: &str, scope: &str) -> f64 {
-    pods(&apiserver.1, name, verb, scope) - pods(&apiserver.0, name, verb, scope)
+fn grew(apiserver: &(String, String), name: &str, wanted: &[(&str, &str)]) -> f64 {
+    let pods = |metrics: &str| {
+        series(metrics, name, |labels| {
+            labels.get("group") == Some(&"")
+                && labels.get("resource") == Some(&"pods")
+                && wanted
+                    .iter()
+                    .all(|(key, value)| labels.get(key) == Some(value))
+        })
+    };
+    pods(&apiserver.1) - pods(&apiserver.0)
 }
 
 /// Pod WATCHes that `apiserver_longrunning_requests` held in a scope while the case ran.
 pub fn watches(apiserver: &(String, String), scope: &str) -> f64 {
-    grew(apiserver, "apiserver_longrunning_requests", "WATCH", scope)
+    grew(
+        apiserver,
+        "apiserver_longrunning_requests",
+        &[("verb", "WATCH"), ("scope", scope)],
+    )
 }
 
-/// LIST requests for pods in a scope, and the bytes the API server answered them with.
-pub fn lists(apiserver: &(String, String), scope: &str) -> (f64, f64) {
+struct Lists {
+    streaming: f64,
+    paged: f64,
+    paged_bytes: f64,
+}
+
+/// On a server that streams lists, which the app asks for, a list is a watch with initial events:
+/// LIST's counters do not move, and `apiserver_request_total` counts a WATCH only when it ends,
+/// after the second snapshot. A streaming list is counted when its initial events end, by
+/// `apiserver_watch_list_duration_seconds`.
+fn lists(apiserver: &(String, String), scope: &str) -> Lists {
+    let paged = |name| grew(apiserver, name, &[("verb", "LIST"), ("scope", scope)]);
+    Lists {
+        streaming: grew(
+            apiserver,
+            "apiserver_watch_list_duration_seconds_count",
+            &[("scope", scope)],
+        ),
+        paged: paged("apiserver_request_total"),
+        paged_bytes: paged("apiserver_response_sizes_sum"),
+    }
+}
+
+fn events(apiserver: &(String, String)) -> (f64, f64) {
     (
-        grew(apiserver, "apiserver_request_total", "LIST", scope),
-        grew(apiserver, "apiserver_response_sizes_sum", "LIST", scope),
+        grew(apiserver, "apiserver_watch_events_total", &[]),
+        grew(apiserver, "apiserver_watch_events_sizes_sum", &[]),
     )
 }
 
@@ -196,10 +222,17 @@ fn values(case: &Measured) -> Vec<String> {
         connections,
         apiserver,
     } = case;
-    let scoped = |scope: &str| {
-        let (requests, bytes) = lists(apiserver, scope);
-        format!("{requests:.0} requests, {}", megabytes(bytes))
+    let listed = |scope: &str| {
+        let lists = lists(apiserver, scope);
+        format!(
+            "{:.0} ({:.0} streaming, {:.0} paged: {})",
+            lists.streaming + lists.paged,
+            lists.streaming,
+            lists.paged,
+            megabytes(lists.paged_bytes),
+        )
     };
+    let (sent, sent_bytes) = events(apiserver);
     let filter = |pick: fn(&Filters) -> &[f64]| {
         results
             .filter
@@ -221,8 +254,13 @@ fn values(case: &Measured) -> Vec<String> {
         format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
         format!("{:.2} %", core_percent(&visible.0, &visible.1)),
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
-        scoped("namespace"),
-        scoped("cluster"),
+        listed("namespace"),
+        listed("cluster"),
+        format!(
+            "{} events, {}",
+            super::thousands(sent.round() as u32),
+            megabytes(sent_bytes)
+        ),
         filter(|f| &f.filter_ms),
         filter(|f| &f.clear_ms),
     ]
@@ -291,6 +329,12 @@ apiserver_longrunning_requests{component="apiserver",group="metrics.k8s.io",reso
 apiserver_longrunning_requests{component="apiserver",group="",resource="nodes",scope="cluster",subresource="",verb="WATCH",version="v1"} 40
 apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 3
 apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 1000000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster",version="v1"} 22
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="namespace",version="v1"} 3
+apiserver_watch_list_duration_seconds_count{group="",resource="nodes",scope="cluster",version="v1"} 16
+apiserver_watch_events_total{group="",resource="pods",version="v1"} 4.102001e+06
+apiserver_watch_events_total{group="",resource="nodes",version="v1"} 100
+apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.0125816672e+10
 "#;
 
     const AFTER: &str = r#"# TYPE apiserver_longrunning_requests gauge
@@ -303,6 +347,12 @@ apiserver_request_total{code="200",component="apiserver",dry_run="",group="",res
 apiserver_request_total{code="200",component="apiserver",dry_run="",group="",resource="pods",scope="namespace",subresource="",verb="WATCH",version="v1"} 9
 apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="cluster",subresource="",verb="LIST",version="v1"} 216500000
 apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scope="namespace",subresource="",verb="LIST",version="v1"} 5000000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster",version="v1"} 23
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="namespace",version="v1"} 27
+apiserver_watch_list_duration_seconds_count{group="",resource="nodes",scope="cluster",version="v1"} 19
+apiserver_watch_events_total{group="",resource="pods",version="v1"} 4.152135e+06
+apiserver_watch_events_total{group="",resource="nodes",version="v1"} 160
+apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.0277035462e+10
 "#;
 
     fn snapshots() -> (String, String) {
@@ -310,12 +360,17 @@ apiserver_response_sizes_sum{component="apiserver",group="",resource="pods",scop
     }
 
     #[test]
-    fn the_pod_watches_and_lists_a_case_made_are_read_by_scope_from_the_snapshots() {
+    fn the_pod_watches_lists_and_events_a_case_made_are_read_from_the_snapshots() {
         let apiserver = snapshots();
         assert_eq!(watches(&apiserver, "namespace"), 24.0);
         assert_eq!(watches(&apiserver, "cluster"), 0.0);
-        assert_eq!(lists(&apiserver, "namespace"), (6.0, 5_000_000.0));
-        assert_eq!(lists(&apiserver, "cluster"), (1.0, 215_500_000.0));
+        let counted = |scope| {
+            let lists = lists(&apiserver, scope);
+            (lists.streaming, lists.paged, lists.paged_bytes)
+        };
+        assert_eq!(counted("namespace"), (24.0, 6.0, 5_000_000.0));
+        assert_eq!(counted("cluster"), (1.0, 1.0, 215_500_000.0));
+        assert_eq!(events(&apiserver), (50_134.0, 151_218_790.0));
     }
 
     fn parts(held: u32, queued: u32) -> Parts {

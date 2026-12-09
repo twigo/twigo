@@ -1521,7 +1521,12 @@ mod tests {
         );
         let metrics = |watches: u32| {
             format!(
-                "apiserver_longrunning_requests{{component=\"apiserver\",group=\"\",resource=\"pods\",scope=\"namespace\",subresource=\"\",verb=\"WATCH\",version=\"v1\"}} {watches}\n"
+                "apiserver_longrunning_requests{{component=\"apiserver\",group=\"\",resource=\"pods\",scope=\"namespace\",subresource=\"\",verb=\"WATCH\",version=\"v1\"}} {watches}\n\
+                 apiserver_watch_list_duration_seconds_count{{group=\"\",resource=\"pods\",scope=\"namespace\",version=\"v1\"}} {watches}\n\
+                 apiserver_watch_events_total{{group=\"\",resource=\"pods\",version=\"v1\"}} {}\n\
+                 apiserver_watch_events_sizes_sum{{group=\"\",resource=\"pods\",version=\"v1\"}} {}\n",
+                watches * 1000,
+                watches * 2_500_000,
             )
         };
         std::fs::write(dir.join("apiserver-before.txt"), metrics(0)).unwrap();
@@ -1569,6 +1574,22 @@ mod tests {
         assert_eq!(
             line("Pod WATCHes held, namespace scope"),
             "| Pod WATCHes held, namespace scope | - | 24 | 24 |"
+        );
+        assert_eq!(
+            line("Lists of pods, namespace scope"),
+            "| Lists of pods, namespace scope | - | 24 (24 streaming, 0 paged: 0.0 MB) | 24 (24 streaming, 0 paged: 0.0 MB) |"
+        );
+        assert_eq!(
+            line("Lists of pods, cluster scope"),
+            "| Lists of pods, cluster scope | - | 0 (0 streaming, 0 paged: 0.0 MB) | 0 (0 streaming, 0 paged: 0.0 MB) |"
+        );
+        let events = cases
+            .lines()
+            .find(|line| line.starts_with("| Pod events sent"))
+            .expect("a row of pod events");
+        assert!(
+            events.ends_with("| - | 24,000 events, 60.0 MB | 24,000 events, 60.0 MB |"),
+            "{events}"
         );
         assert_eq!(
             line("Launch → first rows"),
