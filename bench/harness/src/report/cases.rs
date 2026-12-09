@@ -195,9 +195,11 @@ fn listed(apiserver: &(String, String), scope: &str) -> String {
 
 /// The pod events sent and their bytes. Where the series name pods by `kind`, the size is of
 /// another thing: v0.33.12 observes an object's bytes once for each serialization that the
-/// watchers share (`endpoints/handlers/response.go`, `storage/cacher/caching_object.go`), where
-/// v0.34.11 and later observe each event's bytes for each watcher (`watchEventMetricsRecorder`,
-/// `endpoints/handlers/watch.go`), so there is none to set beside the count.
+/// watchers share (`endpoints/handlers/response.go`, `storage/cacher/caching_object.go`), so there
+/// is none to set beside the count. Each event's bytes for each watcher come with
+/// `watchEventMetricsRecorder` (`endpoints/handlers/watch.go`), which v0.34.4, v0.35.1 and v0.36.0
+/// have and the images of `bench/cluster.sh` with them. The patches of 1.34 and 1.35 before those
+/// name pods by `resource` and still count the old way, which this does not tell apart.
 fn events(apiserver: &(String, String)) -> (f64, Option<f64>) {
     const SIZES: &str = "apiserver_watch_events_sizes_sum";
     (

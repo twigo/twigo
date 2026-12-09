@@ -76,7 +76,8 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   Where the wait ends because none came within it, the app quit or the churn exited, the harness writes `touches-failure.json` with which, and the four rows of the keys and the filter read `not measured` with that; with neither file they read that there is no `touches.json`.
   A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
   A window that does not come back within 90 s of the hide leaves the keys and the filter unmeasured, and at 5,000 pods the sessions too, each row saying the same cause: the document did not turn visible within 90000 ms.
-- **The churn exiting after it** is a failure of the sessions' part too, whose rows say so, and it also fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
+- **The churn exiting after it** fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
+  Where it exits while the harness waits for a file of the sessions' part or of the keys and the filter, that part's rows say so; one that exits later is told on stderr alone.
 - **The app exiting with a failure of its own after it** fails the run too, wherever it falls: in the sessions' part, in the keys and the filter, or once they are done.
   The harness prints the report, and runs the cases at 20,000 and 50,000 pods, then exits 1.
   An app that the harness stopped, after a failure of those parts, left no status of its own.
@@ -86,7 +87,7 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
 
 `twigo-bench fixture apply|check --kubeconfig PATH --pods 5000|20000|50000` brings a kwok cluster to the shape below, or checks that it has exactly that, and prints its counts as one JSON line (`bench/harness/src/main.rs`).
 The shape is a pure function of the pod count (`Shape::new` in `bench/harness/src/fixture/shape.rs`), and any other count is refused.
-It is one shape resized in place: the Deployments of 20,000 pods are among those of 50,000 under the same names and templates, and the 5,000 hot ones are among both, so a resize changes replicas and nothing else, and no pod is replaced (`deployment` in `manifests.rs`; the tests `resizing_leaves_every_template_and_selector_as_it_was` and `a_cold_deployment_of_20000_is_one_of_50000_with_the_same_place`).
+It is one shape resized in place: the Deployments of 20,000 pods are among those of 50,000 under the same names and templates, and the 5,000 hot ones are among both, so a resize between 20,000 and 50,000 changes replicas and nothing else, one to or from 5,000 creates or deletes the cold Deployments besides, and no pod is replaced (`deployment` in `manifests.rs`; the tests `resizing_leaves_every_template_and_selector_as_it_was` and `a_cold_deployment_of_20000_is_one_of_50000_with_the_same_place`).
 
 ### Its shape
 
@@ -102,8 +103,8 @@ It is one shape resized in place: the Deployments of 20,000 pods are among those
 - **The cold Deployments.**
   Above 5,000 pods the other pods, `pods - 5,000`, are cold.
   They divide among the big, medium and small namespaces as 19 : 16 : 10 (`SPLIT`), each class's share evenly among its namespaces, to a pod.
-  A namespace's cold pods divide into Deployments `cold-<namespace>-<n>` as they do at 50,000: a quarter of them in Deployments of up to 250 pods, a quarter in Deployments of up to 30, and the rest in Deployments of 5 (`deployment_sizes`).
-  At a smaller size each of those Deployments keeps its name and holds at least one replica, and the namespace's other cold pods are shared among them in proportion to their size at 50,000 (`apportion`).
+  A namespace's cold pods divide into Deployments `cold-<index>-<n>`, the namespace's three digits and a number, such as `cold-000-0`, as they do at 50,000: a quarter of them in Deployments of up to 250 pods, a quarter in Deployments of up to 30, and the rest in Deployments of 5 (`deployment_sizes`).
+  At a smaller size each of those Deployments keeps its name and holds at least one replica, and the namespace's other cold pods are shared among them in proportion to what each holds at 50,000 beyond that one (`apportion`).
   That is the split of the pods of a namespace in the load test of clusterloader2, a quarter in groups of 250, a quarter in groups of 30 and half in groups of 5 ([`load/config.yaml`](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L16-L18), [L32-L37](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L32-L37)); no comment in the harness names it as the source.
   A test holds that no namespace passes 3,000 pods, which is the per-namespace threshold of SIG Scalability's list ([thresholds.md](https://github.com/kubernetes/community/blob/a049723a0d247dbb5cdc461d92bc929eb0380f01/sig-scalability/configs-and-limits/thresholds.md?plain=1#L62)): a big namespace holds exactly 3,000 at 50,000 pods.
   By `Shape::new` (computed on 2026-12-09, not read from a cluster), 20,000 and 50,000 pods both come to 5,688 Deployments, 8 hot and 5,680 cold; a big namespace holds 1,416 or 1,417 pods at 20,000 and 3,000 at 50,000, a medium one 166 or 167 and 500, a small one 9 or 10 and 27 or 28.
@@ -112,7 +113,7 @@ It is one shape resized in place: the Deployments of 20,000 pods are among those
   The pods carry the six `app.kubernetes.io` labels, `team` and `env`, which step with the Deployment's place among the 5,688 so that a sort or a filter has values to tell apart.
   They carry the annotations `kwok.x-k8s.io/usage-cpu` and `usage-memory` too, which kwok's simulated usage and so metrics-server read, stepping with the place as well: a Deployment's pods report the same usage, where `bench/pods.sh` gives each pod its own.
 - **The readers.**
-  Three ServiceAccounts in `bench-readers`, `reader-30`, `reader-100` and `reader-300`, which may read pods in 30, 100 and 300 of the 400 namespaces and, by what the harness grants, nothing else (`READERS`).
+  Three ServiceAccounts in `bench-readers`, `reader-30`, `reader-100` and `reader-300`, which the harness lets read 30, 100 and 300 of the 400 namespaces (`READERS`).
   A RoleBinding named `bench-readers` in each namespace of a reader's set gives it the ClusterRole `view`, which aggregates the rules of `system:aggregate-to-view`, among them the read verbs on pods ([`view`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go#L410-L418), [`viewRules`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go#L113-L116)).
   There are 300 such RoleBindings, one for each namespace of the largest set, at every size.
   The three sets are nested, each a prefix of one order of the namespaces that goes in blocks of 50, each block one big namespace, four medium and 45 small (`interleaved`), so `reader-30` holds 1 big, 3 medium and 26 small namespaces, `reader-100` 2, 8 and 90, and `reader-300` 6, 24 and 270 (the last held by the test `the_largest_reader_set_has_6_big_24_medium_and_270_small_namespaces`).
@@ -160,7 +161,7 @@ It lists the cluster and fails with the first 20 of what differs from the shape,
 2. One of the 401 namespaces is missing.
 3. A reader's ServiceAccount is missing, a RoleBinding `bench-readers` of the shape is missing or names other subjects than the readers whose set holds its namespace, or the ClusterRoleBinding `bench-readers-namespaces` is missing or names other subjects than the three readers.
    It compares subjects only: a changed `roleRef`, or a ClusterRole whose rules were edited, is not seen.
-4. A Deployment of the shape is missing, has other replicas than the shape, or has fewer available replicas than it has replicas.
+4. A Deployment of the shape is missing, has other replicas than the shape, or has another number of available replicas than of replicas.
 5. A Deployment in one of the 400 namespaces is not in the shape.
 6. The running pods that carry the fixture label are not as many as the size.
 7. The running pods that carry the churn label are not 5,000.
@@ -178,7 +179,7 @@ On success `check` prints one JSON line, `{"pods":…,"hot":…,"namespaces":…
 At 50,000 pods on 60 nodes the shape's arithmetic gives `{"pods":50000,"hot":5000,"namespaces":400,"deployments":5688,"nodes":60}`; the line is not copied from a run.
 The harness refuses a line whose `pods` is not the size it asked for, writes it into `run.json` as `fixture`, and the report prints its counts on the table's second line.
 
-A cluster that `bench/pods.sh` scaled fails it on 2, 4, 6 and 7, and on 8: its pods carry the churn label and not the fixture's, so the churn would restart them too, which only a person removes.
+A cluster that `bench/pods.sh` scaled fails it on 2, 3, 4, 6 and 7, and on 8: its pods carry the churn label and not the fixture's, so the churn would restart them too, which only a person removes.
 That is why the harness refuses it.
 
 ### The etcd quota
@@ -200,7 +201,7 @@ On 2026-12-09, on an Apple M4 Max (16 cores, 48 GB) with Docker at 16 CPUs and 1
 - The cluster came up in 86 s.
 - `twigo-bench fixture apply --pods 50000` from the empty cluster took 167 s, and `fixture check --pods 50000` right after it passed.
 - Four minutes later the control plane's container held 10.1 GiB, of which kube-apiserver 4.6 GiB resident, and etcd's storage was 754 MiB.
-- On a cluster made the same way earlier that day, with etcd's default quota, which had reached 50,000 pods through other sizes: the container held 10.7 GiB and etcd's storage was 1,088 MiB; `fixture apply --pods 20000` took 125 s and left the storage as it was, and `--pods 50000` again took 129 s, after which the storage was 1,287 MiB and the container 12.3 GiB.
+- On a cluster made the same way the day before, with etcd's default quota, which had first held 50,000 pods of one Deployment in one namespace (`bench/pods.sh`) and then this fixture at 20,000 and at 50,000: the container held 10.7 GiB and etcd's storage was 1,088 MiB; `fixture apply --pods 20000` took 125 s and left the storage as it was, and `--pods 50000` again took 129 s, after which the storage was 1,287 MiB and the container 12.3 GiB.
   So sizes are measured in rising order on a fresh cluster, and a 50,000-pod cluster takes most of a Docker VM of 15.6 GiB.
 - On kind 1.33 with 10 nodes, on the same machine and day, `fixture apply --pods 5000` took 11 s.
 
@@ -279,7 +280,8 @@ No case has been run for this document, so no number of one stands here.
   Its events' series are labelled by `kind`, where 1.37's are by `resource` ([`WatchEvents` at 1.33.12](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L172-L190)), which the harness reads by either label; the other series are labelled as 1.37's.
   It counts the event once for each watcher ([watch.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/watch.go#L274)), and observes the size of the object's bytes when it is serialized, once for each serialization that the watchers share ([response.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go#L206), [caching_object.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/storage/cacher/caching_object.go#L136-L146)).
   So the row prints the events and `this server does not count their bytes for each watcher`.
-  The series of the other releases between the two were not read.
+  The first patches of 1.34 and 1.35 already label the series by `resource` and still observe the size that way: `watch.go` has no recorder at v1.34.3 and v1.35.0 and has it at v1.34.4, v1.35.1 and v1.36.0 ([response.go at v1.34.3](https://github.com/kubernetes/kubernetes/blob/v1.34.3/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go#L196), [watch.go at v1.34.4](https://github.com/kubernetes/kubernetes/blob/v1.34.4/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/watch.go)).
+  The harness does not tell those patches apart, so on them the row's bytes are of the older kind; the images `bench/cluster.sh` pins are all later.
 - **A reader whose parts are not its namespaces.**
   A reader's list has a part for each namespace it may read, as many as its name says.
   With another number the case measured another list, and the cell says `not the fixture's case: it lets this reader read K namespaces`.
