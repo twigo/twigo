@@ -29,12 +29,13 @@ export interface Steps {
 }
 
 /**
- * The judged measures, which Low Power Mode on before or after them fails
- * (WebKit then draws at half speed, and the frames read as the app's own),
- * written with the page as it was, then the hidden idle sample, then the window
- * back for the keys and the filter, which leave a row with the cursor and so
- * come after every judged measure, then the sessions or the end of the run. A
- * window that does not come back is the cause of every step that needed it.
+ * The judged measures, written with the page as it was, then the hidden idle
+ * sample, then the window back for the keys and the filter, which leave a row
+ * with the cursor and so come after every judged measure, then the sessions or
+ * the end of the run. A window that does not come back is the cause of every
+ * step that needed it. Low Power Mode on before the judged measures or after
+ * them fails the run: WebKit then draws at half speed, and the slow frames
+ * would read as the app's own.
  */
 export async function fullRun(steps: Steps): Promise<void> {
   await refuseLowPowerMode(steps.lowPowerMode);
