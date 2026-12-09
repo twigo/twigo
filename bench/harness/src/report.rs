@@ -1171,6 +1171,13 @@ mod tests {
             .unwrap_or_else(|| panic!("no row {metric:?}"))
     }
 
+    fn line<'a>(table: &'a str, label: &str) -> &'a str {
+        table
+            .lines()
+            .find(|line| line.starts_with(&format!("| {label} |")))
+            .unwrap_or_else(|| panic!("no line {label:?} in {table}"))
+    }
+
     fn value<'a>(report: &'a Report, metric: &str) -> Option<&'a str> {
         row(report, metric).value.as_deref()
     }
@@ -1869,18 +1876,12 @@ mod tests {
             serde_json::json!({ "message": "no hidden.json within 120 s" }),
         );
         let table = table(&build(Inputs::read(dir.path()).unwrap()));
-        let line = |label: &str| {
-            table
-                .lines()
-                .find(|line| line.starts_with(&format!("| {label} |")))
-                .unwrap_or_else(|| panic!("no line {label:?} in {table}"))
-        };
         assert_eq!(
-            line("Rows"),
+            line(&table, "Rows"),
             "| Rows | not measured: the run stopped: no hidden.json within 120 s |"
         );
         assert_eq!(
-            line("Idle CPU, window hidden"),
+            line(&table, "Idle CPU, window hidden"),
             "| Idle CPU, window hidden | - |"
         );
     }
@@ -1904,24 +1905,18 @@ mod tests {
             std::fs::write(metrics.join(file), text).unwrap();
         }
         let table = table(&build(Inputs::read(dir.path()).unwrap()));
-        let line = |label: &str| {
-            table
-                .lines()
-                .find(|line| line.starts_with(&format!("| {label} |")))
-                .unwrap_or_else(|| panic!("no line {label:?} in {table}"))
-        };
         for label in [
             "Pod WATCHes held, namespace scope",
             "Pod lists, cluster scope: streaming lists; paged LIST requests, one a page",
         ] {
             assert!(
-                line(label).contains("not comparable: the API server restarted"),
+                line(&table, label).contains("not comparable: the API server restarted"),
                 "{}",
-                line(label)
+                line(&table, label)
             );
         }
         assert_eq!(
-            line("Connections to the API server"),
+            line(&table, "Connections to the API server"),
             "| Connections to the API server | 1 |"
         );
     }
@@ -1954,26 +1949,20 @@ mod tests {
         assert_eq!(names, ["five", "reader-30", "reader-300"]);
         let table = table(&report);
         let (_, cases) = table.split_once("Cases, each").expect("a table of cases");
-        let line = |metric: &str| {
-            cases
-                .lines()
-                .find(|line| line.starts_with(&format!("| {metric} |")))
-                .unwrap_or_else(|| panic!("no line {metric:?} in {cases}"))
-        };
         assert_eq!(
-            line("Pod WATCHes held, namespace scope"),
+            line(cases, "Pod WATCHes held, namespace scope"),
             "| Pod WATCHes held, namespace scope | - | 24 | 24 |"
         );
         assert_eq!(
-            line("Launch → first rows"),
+            line(cases, "Launch → first rows"),
             "| Launch → first rows | - | 3000 ms | 3000 ms |"
         );
         assert_eq!(
-            line("Core CPU at rest, window on screen"),
+            line(cases, "Core CPU at rest, window on screen"),
             "| Core CPU at rest, window on screen | - | 1.00 % | 1.00 % |"
         );
         assert_eq!(
-            line("Rows"),
+            line(cases, "Rows"),
             "| Rows | not measured: the run stopped: no first rows | 4000 | 4000 |"
         );
     }
