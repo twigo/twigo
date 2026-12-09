@@ -73,6 +73,12 @@ pub enum Ending {
     /// its stream, with neither request answered and the connection left
     /// open.
     GoAwayNamingSecond,
+    /// Once it has read the first request's HEADERS, it resets its stream
+    /// and closes at once.
+    ResetFirst,
+    /// Once it has read the first request's HEADERS, it resets its stream,
+    /// and closes this much later.
+    ResetFirstThenClose(Duration),
 }
 
 impl<S> Pipe<S> {
@@ -209,6 +215,7 @@ where
 
 const DATA: u8 = 0x0;
 const HEADERS: u8 = 0x1;
+const RST_STREAM: u8 = 0x3;
 const SETTINGS: u8 = 0x4;
 const GOAWAY: u8 = 0x7;
 const END_STREAM: u8 = 0x1;
@@ -244,6 +251,15 @@ async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
             headers(&mut io).await?;
             let second = headers(&mut io).await?;
             write(&mut io, GOAWAY, 0, 0, &go_away(second)).await?;
+        }
+        Ending::ResetFirst | Ending::ResetFirstThenClose(_) => {
+            let stream = headers(&mut io).await?;
+            let internal_error = 0x2_u32.to_be_bytes();
+            write(&mut io, RST_STREAM, 0, stream, &internal_error).await?;
+            if let Ending::ResetFirstThenClose(after) = ending {
+                tokio::time::sleep(after).await;
+            }
+            return Ok(());
         }
     }
     io.read_to_end(&mut Vec::new()).await?;

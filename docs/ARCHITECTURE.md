@@ -534,8 +534,10 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A connection that fails a watch with an error of its own before it has answered any is a failed dial too, with that watch's error: a GOAWAY, an io error or its close, and any error over HTTP/1.1.
       So is one that hands a watch back unsent before it has answered any.
       A reset of the watch's stream, whether its server sent `RST_STREAM` or h2 reset it on an answer it could not read ([`is_reset`](https://github.com/hyperium/h2/blob/v0.4.21/src/error.rs#L93-L96)), leaves the connection usable, so it opens no window.
+      A connection that had a watch reset and then ends before the pool has recorded an answer of its is a failed dial, since h2 keeps the reset as that stream's error when the connection ends right after it ([`recv_reset`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L261-L297), [`handle_error`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L300-L313), [`recv_eof`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L315-L333)).
       A connection that answers a watch ends the window it opened.
       The watch's own task decides this from what its send came back as, since the task that drives the connection may see it end before or after that.
+      After a reset, the later of the two decides.
       No watch dials while a connection that closed before it answered carries a watch whose task has yet to say.
       A send on a closed connection comes back at once.
       So a server that refuses connections, or ends each one before it answers, is dialled once in 500 ms over HTTP/2.

@@ -247,7 +247,8 @@ struct Lines {
 }
 
 /// A dial that failed, or a connection whose own error failed a watch, or
-/// that handed one back unsent, before it answered any.
+/// that handed one back unsent, or that ended after a watch's reset, before
+/// it answered any.
 struct Failed {
     at: Instant,
     cause: Arc<BoxError>,
@@ -263,9 +264,13 @@ struct Line {
     /// unsent what a GOAWAY left it.
     ended: bool,
     /// A watch sent on it was answered, or, before any was, failed with the
-    /// connection's error or came back unsent, which made it a failed dial;
-    /// the watches' own tasks record it.
+    /// connection's error or came back unsent, or the connection ended with
+    /// a watch reset, which made it a failed dial; the watches' own tasks
+    /// record it, and the end where a reset came first.
     decided: bool,
+    /// A watch sent on it was reset, which makes it a failed dial if it
+    /// ends before it answers.
+    reset: bool,
 }
 
 enum Sender {
@@ -364,6 +369,20 @@ impl Lines {
             self.open.remove(&id);
         }
     }
+
+    /// Connection `id`, unless decided, was a failed dial, for `cause`.
+    fn fail(&mut self, id: u64, cause: impl FnOnce() -> BoxError) {
+        if let Some(line) = self.open.get_mut(&id)
+            && !line.decided
+        {
+            line.decided = true;
+            self.failed = Some(Failed {
+                at: Instant::now(),
+                cause: Arc::new(cause()),
+                by: Some(id),
+            });
+        }
+    }
 }
 
 /// What a request sent on a connection came back as.
@@ -397,7 +416,7 @@ impl Taken {
 }
 
 /// A stream's reset, by its server or by h2 on an answer it cannot read,
-/// which says nothing of its connection.
+/// which alone says nothing of its connection.
 fn reset(error: &hyper::Error) -> bool {
     find::<h2::Error>(error).is_some_and(h2::Error::is_reset)
 }
@@ -507,7 +526,9 @@ impl Pool {
                     request = unsent;
                 }
                 Sent::Failed(error) => {
-                    if !reset(&error) {
+                    if reset(&error) {
+                        self.stream_reset(id, || innermost(&error).into());
+                    } else {
                         self.failed(id, false, || innermost(&error).into());
                     }
                     return Err(error.into());
@@ -632,6 +653,7 @@ impl Pool {
             retired,
             ended: false,
             decided: false,
+            reset: false,
         };
         lines.open.insert(id, line);
         self.counter.watch_connections(lines.open.len());
@@ -719,23 +741,35 @@ impl Pool {
         let mut lines = self.lines();
         if let Some(line) = lines.open.get_mut(&id) {
             line.ended |= unsent;
-            if !line.decided {
-                line.decided = true;
-                lines.failed = Some(Failed {
-                    at: Instant::now(),
-                    cause: Arc::new(cause()),
-                    by: Some(id),
-                });
+        }
+        lines.fail(id, cause);
+        self.settled(lines, id);
+    }
+
+    /// A watch on connection `id` was reset. If the connection has ended
+    /// before it answered a watch, that is a failed dial, for `cause`.
+    fn stream_reset(&self, id: u64, cause: impl FnOnce() -> BoxError) {
+        let mut lines = self.lines();
+        if let Some(line) = lines.open.get_mut(&id) {
+            line.reset = true;
+            if line.ended {
+                lines.fail(id, cause);
             }
         }
         self.settled(lines, id);
     }
 
-    /// A connection closed.
+    /// A connection closed. If a watch on it was reset before it answered
+    /// one, that is a failed dial.
     fn ended(&self, id: u64) {
         let mut lines = self.lines();
         if let Some(line) = lines.open.get_mut(&id) {
             line.ended = true;
+            if line.reset {
+                lines.fail(id, || {
+                    "the server reset a watch's stream and ended the connection".into()
+                });
+            }
         }
         self.settled(lines, id);
     }
@@ -1037,7 +1071,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn watchers_of_a_server_that_ends_every_connection_dial_it_once_a_window() {
-        for ending in [Ending::GoAway, Ending::Close] {
+        for ending in [Ending::GoAway, Ending::Close, Ending::ResetFirst] {
             let pipe = Pipe::new(server())
                 .ending(ending)
                 .dialling(spaced(format!("{ending:?}")));
@@ -1122,6 +1156,23 @@ mod tests {
             watch.expect("one goes on the connection, the other dials");
         }
         assert_eq!(clients.connections().dialled(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_resets_a_watch_and_ends_before_any_answer_is_a_failed_dial() {
+        let closed_after = REDIAL / 5;
+        for ending in [
+            Ending::ResetFirst,
+            Ending::ResetFirstThenClose(closed_after),
+        ] {
+            let clients = Clients::over(Pipe::new(server()).ending(ending), Budgets::default());
+            let reset = watch(&clients).await.expect_err("its stream is reset");
+            assert!(!dial_failed(&reset), "{ending:?}: {reset}");
+            tokio::time::sleep(closed_after * 2).await;
+            let error = watch(&clients).await.expect_err("nothing answers");
+            assert!(dial_failed(&error), "{ending:?}: {error}");
+            assert_eq!(clients.connections().dialled(), 1, "{ending:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
