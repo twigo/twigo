@@ -516,7 +516,7 @@ case_phase() {
 
 # Every case sees the pods of the fixture as nobody churns them.
 if [ "$pods" != 5000 ]; then
-  admin=$(k config view --raw --minify -o json)
+  admin=$(k config view --raw --minify --flatten -o json)
   server=$(jq -er '.clusters[0].cluster.server' <<<"$admin")
   ca=$(jq -er '.clusters[0].cluster["certificate-authority-data"]' <<<"$admin")
   admin_context=$(jq -er '.contexts[0].name' <<<"$admin")
