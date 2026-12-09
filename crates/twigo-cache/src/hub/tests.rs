@@ -1042,6 +1042,35 @@ async fn a_first_list_failing_while_each_retry_waits_for_a_request_slot_is_given
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_first_list_that_gets_a_page_at_every_try_is_not_given_up() {
+    let fake = Fake::default();
+    fake.streams("", Streams::NoWatchList);
+    for n in 0..501 {
+        fake.add("pods", Some("a"), &format!("p{n:03}"));
+    }
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let started = Instant::now();
+    let whole = tokio::spawn(async move { pods.whole().await.map(|rows| rows.len()) });
+    sleep(Duration::from_secs(1)).await;
+    {
+        let mut state = fake.state();
+        state.no_endpoints.clear();
+        state.continue_unavailable = true;
+    }
+    let asked = tokio::time::timeout(Duration::from_secs(70), whole).await;
+    assert!(
+        asked.is_err(),
+        "gave up after {:?} though every try got a page: {asked:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_listed_polled_list_whose_retry_waits_for_a_request_slot_stays_stale_with_its_rows() {
     let fake = Fake::default();
     fake.add("pods", Some("a"), "p1");

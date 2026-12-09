@@ -77,6 +77,8 @@ pub struct State {
     silent: Vec<mpsc::UnboundedSender<Result<Frame<Bytes>, Infallible>>>,
     /// Requests get `503` while this many remain.
     pub unavailable: usize,
+    /// Requests for a list's next page, which carry `continue`, get `503`.
+    pub continue_unavailable: bool,
     /// A watch from a version answers one `ERROR` event of 500, then ends.
     pub watch_fails: bool,
     /// Paths that answer `403`.
@@ -917,6 +919,9 @@ impl Fake {
         }
         if state.unavailable > 0 {
             state.unavailable -= 1;
+            return status(StatusCode::SERVICE_UNAVAILABLE, "ServiceUnavailable");
+        }
+        if state.continue_unavailable && param("continue").is_some() {
             return status(StatusCode::SERVICE_UNAVAILABLE, "ServiceUnavailable");
         }
         if state.no_endpoints.contains(&path) {
