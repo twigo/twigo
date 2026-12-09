@@ -98,14 +98,14 @@ It is one shape resized in place: the Deployments of 20,000 pods are among those
 - **The hot set.**
   5,000 pods at every size (`HOT`): eight Deployments, `hot-0` to `hot-7`, of 625 replicas each, one in each big namespace.
   Their pods carry the label `bench.twigo.io/churn=true`, which is what `twigo-bench churn` restarts, at 100 changes/s at every size.
-  The code gives one line of reason, "the pods the churn restarts, whatever the size", and what follows from it is that the churn is the same at every size: 100 changes/s over the same 5,000 pods, so each pod changes about once in 50 s.
+  The churn is the same at every size: 100 changes/s over the same 5,000 pods, so each pod changes about once in 50 s.
   What a larger size adds is cold pods, which nothing changes.
 - **The cold Deployments.**
   Above 5,000 pods the other pods, `pods - 5,000`, are cold.
   They divide among the big, medium and small namespaces as 19 : 16 : 10 (`SPLIT`), each class's share evenly among its namespaces, to a pod.
   A namespace's cold pods divide into Deployments `cold-<index>-<n>`, the namespace's three digits and a number, such as `cold-000-0`, as they do at 50,000: a quarter of them in Deployments of up to 250 pods, a quarter in Deployments of up to 30, and the rest in Deployments of 5 (`deployment_sizes`).
   At a smaller size each of those Deployments keeps its name and holds at least one replica, and the namespace's other cold pods are shared among them in proportion to what each holds at 50,000 beyond that one (`apportion`).
-  That is the split of the pods of a namespace in the load test of clusterloader2, a quarter in groups of 250, a quarter in groups of 30 and half in groups of 5 ([`load/config.yaml`](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L16-L18), [L32-L37](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L32-L37)); no comment in the harness names it as the source.
+  That is the split of the pods of a namespace in the load test of clusterloader2, a quarter in groups of 250, a quarter in groups of 30 and half in groups of 5 ([`load/config.yaml`](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L16-L18), [L32-L37](https://github.com/kubernetes/perf-tests/blob/cde335be71c8f2df47e8dbad9ee0fac76f0913d0/clusterloader2/testing/load/config.yaml#L32-L37)).
   A test holds that no namespace passes 3,000 pods, which is the per-namespace threshold of SIG Scalability's list ([thresholds.md](https://github.com/kubernetes/community/blob/a049723a0d247dbb5cdc461d92bc929eb0380f01/sig-scalability/configs-and-limits/thresholds.md?plain=1#L62)): a big namespace holds exactly 3,000 at 50,000 pods.
   By `Shape::new` (computed on 2026-12-09, not read from a cluster), 20,000 and 50,000 pods both come to 5,688 Deployments, 8 hot and 5,680 cold; a big namespace holds 1,416 or 1,417 pods at 20,000 and 3,000 at 50,000, a medium one 166 or 167 and 500, a small one 9 or 10 and 27 or 28.
 - **What every Deployment is.**

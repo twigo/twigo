@@ -140,9 +140,9 @@ fn cold(pods: u32) -> Vec<u32> {
         .collect()
 }
 
-/// How a namespace's cold pods at the largest size divide into Deployments: a quarter of them in
-/// Deployments of up to 250, a quarter in Deployments of up to 30 and the rest in Deployments
-/// of 5, the last of each kind taking what is left.
+/// How a namespace's cold pods at the largest size divide into Deployments, as in clusterloader2's
+/// load test: a quarter of them in Deployments of up to 250, a quarter in Deployments of up to 30
+/// and the rest in Deployments of 5, the last of each kind taking what is left.
 fn deployment_sizes(cold: u32) -> Vec<u32> {
     let quarter = cold / 4;
     [(quarter, 250), (quarter, 30), (cold - 2 * quarter, 5)]
