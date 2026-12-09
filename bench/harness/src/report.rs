@@ -111,6 +111,12 @@ pub struct Webview {
     pub scroll: Scroll,
     pub sort: Vec<SortSample>,
     pub changes: Changes,
+}
+
+/// What a person does with the list once the window is shown again after the judged idle sample
+/// (`touches.json`), which the driver writes when the keys and the filter end.
+#[derive(Deserialize)]
+pub struct Touches {
     pub keys: Keys,
     pub filter: Filters,
 }
@@ -241,6 +247,8 @@ pub struct Inputs {
     pub run: Run,
     pub launch: Launch,
     pub webview: Webview,
+    /// Err says why `touches.json` is missing.
+    pub touches: Result<Touches, String>,
     pub memory: Vec<Sample>,
     pub visible: (Sample, Sample),
     pub idle: (Sample, Sample),
@@ -269,6 +277,28 @@ pub(crate) fn read_optional<T: DeserializeOwned>(
     } else {
         Ok(None)
     }
+}
+
+/// Why a phase stopped, from the file the driver or the harness wrote for it.
+#[derive(Deserialize)]
+struct Failure {
+    message: String,
+}
+
+/// The message of `name`, a file of a failure, where it is there; an unreadable one is a reason too.
+pub(crate) fn stopped(dir: &Path, name: &str) -> Option<String> {
+    match read_optional::<Failure>(dir, name) {
+        Ok(failure) => failure.map(|failure| failure.message),
+        Err(unreadable) => Some(unreadable),
+    }
+}
+
+/// `touches.json`, which the harness goes on without. Where it is missing, `touches-failure.json`
+/// says why as far as the harness could tell: no file within its wait, or the app quit.
+fn read_touches(dir: &Path) -> Result<Touches, String> {
+    read_optional(dir, "touches.json")?.ok_or_else(|| {
+        stopped(dir, "touches-failure.json").unwrap_or_else(|| "there is no touches.json".into())
+    })
 }
 
 /// `memory-1.json`, `memory-2.json` and on, as many as the harness took.
@@ -300,6 +330,7 @@ impl Inputs {
             run,
             launch: read(dir, "launch.json")?,
             webview: read(dir, "webview.json")?,
+            touches: read_touches(dir),
             memory: read_memory(dir)?,
             visible: (
                 read(dir, "visible-start.json")?,
@@ -554,6 +585,7 @@ fn judge(inputs: Inputs, targets: &Targets) -> Report {
         run,
         launch,
         webview,
+        touches,
         memory,
         visible,
         idle,
@@ -714,29 +746,40 @@ fn judge(inputs: Inputs, targets: &Targets) -> Report {
             },
         }
     };
-    rows.push(spread_row(
+    let touched = |metric: &str, what: &str, pick: fn(&Touches) -> (&[f64], &Option<String>)| {
+        match &touches {
+            Ok(touches) => {
+                let (samples, error) = pick(touches);
+                spread_row(metric, what, samples, error)
+            }
+            Err(why) => Row {
+                metric: metric.into(),
+                value: None,
+                target: "-".into(),
+                status: Status::Shown,
+                measured: format!("not measured: {why}"),
+            },
+        }
+    };
+    rows.push(touched(
         "Key → painted: End",
         "`list.focusLast`, run as a command with the pod list focused → the last row, with the cursor, painted; pressed from the first row",
-        &webview.keys.last,
-        &webview.keys.last_error,
+        |t| (&t.keys.last, &t.keys.last_error),
     ));
-    rows.push(spread_row(
+    rows.push(touched(
         "Key → painted: Home",
         "`list.focusFirst`, run as a command with the pod list focused → the first row, with the cursor, painted; pressed from the last row",
-        &webview.keys.first,
-        &webview.keys.first_error,
+        |t| (&t.keys.first, &t.keys.first_error),
     ));
-    rows.push(spread_row(
+    rows.push(touched(
         "Filter → painted",
         "`list.find`'s field given a text of one namespace → the rows of the view that answers painted, after the change window",
-        &webview.filter.filter_ms,
-        &webview.filter.filter_error,
+        |t| (&t.filter.filter_ms, &t.filter.filter_error),
     ));
-    rows.push(spread_row(
+    rows.push(touched(
         "Filter cleared → painted",
         "the same field emptied → the whole list's rows painted",
-        &webview.filter.clear_ms,
-        &webview.filter.clear_error,
+        |t| (&t.filter.clear_ms, &t.filter.clear_error),
     ));
 
     let first = &memory[0];
@@ -1068,6 +1111,8 @@ mod tests {
                     timed_out: 0,
                     frame_ms: vec![16.7; 3600],
                 },
+            },
+            touches: Ok(Touches {
                 keys: Keys {
                     last: vec![30.0, 10.0, 20.0],
                     first: vec![5.0],
@@ -1080,7 +1125,7 @@ mod tests {
                     filter_error: None,
                     clear_error: None,
                 },
-            },
+            }),
             memory: vec![sample(0.0, 0, webkit(0))],
             visible: (sample(0.0, 0, webkit(0)), sample(10_000.0, 0, webkit(0))),
             idle: (
@@ -1192,9 +1237,10 @@ mod tests {
     #[test]
     fn a_key_or_a_filter_that_failed_is_told_in_its_row_and_no_other_row_changes() {
         let mut all = inputs(20.0, 16.7, 0);
-        all.webview.keys.last.clear();
-        all.webview.keys.last_error = Some("list.focusLast is not enabled".into());
-        all.webview.filter.clear_error = Some("no rows filtered by \"\"".into());
+        let touches = all.touches.as_mut().unwrap();
+        touches.keys.last.clear();
+        touches.keys.last_error = Some("list.focusLast is not enabled".into());
+        touches.filter.clear_error = Some("no rows filtered by \"\"".into());
         let report = build(all);
         assert!(report.failed().is_empty());
         let end = row(&report, "Key → painted: End");
@@ -1625,6 +1671,12 @@ mod tests {
                     "offscreen": 0, "superseded": 0, "timedOut": 0,
                     "frameMs": vec![16.7; 3600],
                 },
+            }),
+        );
+        put(
+            dir.path(),
+            "touches.json",
+            serde_json::json!({
                 "keys": { "last": [30.0], "first": [20.0] },
                 "filter": { "filterMs": [40.0], "clearMs": [50.0] },
             }),
@@ -1681,6 +1733,51 @@ mod tests {
             build(Inputs::read(busy.path()).unwrap()).failed(),
             ["Idle CPU, 100 changes/s, window hidden"]
         );
+    }
+
+    const TOUCHED: [&str; 4] = [
+        "Key → painted: End",
+        "Key → painted: Home",
+        "Filter → painted",
+        "Filter cleared → painted",
+    ];
+
+    #[test]
+    fn keys_and_filter_that_were_never_written_are_told_so_and_no_judged_row_changes() {
+        let dir = run_dir(5000, 1_000_000);
+        let measured = |dir: &tempfile::TempDir| {
+            let report = build(Inputs::read(dir.path()).unwrap());
+            assert!(report.failed().is_empty());
+            TOUCHED.map(|metric| row(&report, metric).measured.clone())
+        };
+        assert!(measured(&dir).iter().all(|text| text.contains("n = 1")));
+
+        std::fs::remove_file(dir.path().join("touches.json")).unwrap();
+        for text in measured(&dir) {
+            assert_eq!(text, "not measured: there is no touches.json");
+        }
+
+        put(
+            dir.path(),
+            "touches-failure.json",
+            serde_json::json!({ "message": "the app quit before writing touches.json" }),
+        );
+        for text in measured(&dir) {
+            assert_eq!(
+                text,
+                "not measured: the app quit before writing touches.json"
+            );
+        }
+
+        put(
+            dir.path(),
+            "touches.json",
+            serde_json::json!({
+                "keys": { "last": [30.0], "first": [20.0] },
+                "filter": { "filterMs": [40.0], "clearMs": [50.0] },
+            }),
+        );
+        assert!(measured(&dir).iter().all(|text| text.contains("n = 1")));
     }
 
     #[test]

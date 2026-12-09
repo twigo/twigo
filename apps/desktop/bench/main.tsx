@@ -176,11 +176,12 @@ async function run(container: HTMLElement) {
       visible: () => write("visible", {}),
     }),
   );
+  await write("webview", measured);
   await hide("idle", "hidden", false);
   const touched = await becomes("visible")
     .then(() => whileVisible(() => touch(workbench, list)))
     .catch(untouched);
-  await write("webview", { ...measured, ...touched });
+  await write("touches", touched);
   if (sessions === null) {
     await invoke("plugin:twigo-bench|quit");
     return;

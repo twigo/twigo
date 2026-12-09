@@ -237,10 +237,12 @@ churn_alive() {
 
 # The driver writes failure.json when a phase the report judges failed, which stops the run whenever
 # it comes, and sessions-failure.json when a step of the sessions did. Past the idle sample the judged
-# rows are measured, so a failure of the sessions' part is kept in sessions-failure.json and reported
-# with them, where before it stopped the run (`tolerate` is `sessions`). A case is never judged, so
-# its failure, the driver's or the harness's, is kept in its own failure.json, which the report
-# shows, and the next case runs (`tolerate` is `case`).
+# rows are measured and on disk (webview.json is written before the window hides), so a failure of
+# the sessions' part is kept in sessions-failure.json and reported with them, where before it stopped
+# the run (`tolerate` is `sessions`), and so is a wait for the keys and the filter, which touches.json
+# holds: what it finds goes to touches-failure.json for their rows to tell (`tolerate` is `touches`).
+# A case is never judged, so its failure, the driver's or the harness's, is kept in its own
+# failure.json, which the report shows, and the next case runs (`tolerate` is `case`).
 tolerate=
 
 fail() {
@@ -248,6 +250,7 @@ fail() {
   local file
   case $tolerate in
     sessions) file=sessions-failure.json ;;
+    touches) file=touches-failure.json ;;
     case) file=failure.json ;;
     *) exit 1 ;;
   esac
@@ -362,8 +365,12 @@ churn_alive
 # A page that never turned hidden is reported 90 s after the hide, and that stops the run.
 wait_for hidden.json 120
 # The window is shown again after the idle sample, still under churn, and the driver presses its
-# keys and filters before it writes webview.json.
-wait_for webview.json 120
+# keys and filters and writes touches.json. The run goes on without it, at every size: what the wait
+# finds is kept for the report's rows of the keys and the filter, and an app that is still there is
+# stopped below.
+tolerate=touches
+wait_for touches.json 120 || true
+tolerate=
 
 sessions_phase() {
   local port status n
@@ -416,7 +423,7 @@ if [ "$pods" = 5000 ]; then
   sessions_phase || true
   tolerate=
 fi
-if [ -e "$out/sessions-failure.json" ]; then
+if [ -e "$out/sessions-failure.json" ] || [ -e "$out/touches-failure.json" ]; then
   kill "$app" 2>/dev/null || true
   wait "$app" 2>/dev/null || true
 elif ! wait "$app"; then

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Filters, cpu_percent, median_mb, read, read_memory, read_optional};
+use super::{Filters, cpu_percent, median_mb, read, read_memory, stopped};
 use crate::process::{Launch, Sample};
 use crate::sessions::{core_percent, series};
 use crate::stats::Spread;
@@ -78,23 +78,13 @@ pub struct Case {
     pub measured: Result<Measured, String>,
 }
 
-/// Why a case stopped (`failure.json`), written by the driver or the harness.
-#[derive(Deserialize)]
-struct Failure {
-    message: String,
-}
-
 fn text(dir: &Path, name: &str) -> Result<String, String> {
     std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
 }
 
 impl Measured {
     fn read(dir: &Path) -> Result<Self, String> {
-        let stopped = match read_optional::<Failure>(dir, "failure.json") {
-            Ok(failure) => failure.map(|failure| failure.message),
-            Err(unreadable) => Some(unreadable),
-        };
-        if let Some(message) = stopped {
+        if let Some(message) = stopped(dir, "failure.json") {
             return Err(format!("the run stopped: {message}"));
         }
         Ok(Measured {

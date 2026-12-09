@@ -47,7 +47,7 @@ export interface Paint {
   at: number;
 }
 
-/** What the driver measures before the window is hidden for the idle sample. */
+/** What the driver measures before the window is hidden for the idle sample (webview.json). */
 export interface Measured {
   rows: number;
   refreshMs: number;
@@ -74,14 +74,11 @@ export interface Measured {
   };
 }
 
-/** What a person does with the list afterwards, with the window shown again. */
+/** What a person does with the list afterwards, with the window shown again (touches.json). */
 export interface Touches {
   keys: Keys;
   filter: Filters;
 }
-
-/** What `twigo-bench report` reads as webview.json. */
-export type Results = Measured & Touches;
 
 /**
  * The time from a key's command to the row it moves to painted, in

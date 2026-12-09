@@ -22,10 +22,14 @@ The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-pe
    When it starts watching it writes `steady.json`; the harness samples the app and reads the API server's `/metrics` (`steady-start.json`, `apiserver-start.txt`), 10 s later it samples memory five times, 2 s apart, and the report takes the median of each value.
 5. The driver writes `visible.json` and sleeps for 30 s, the list still sorted by Restarts descending.
    The harness takes the same two files at the steady phase's end (`steady-end.json`, `apiserver-end.txt`), waits 5 s, then samples CPU time at the start and the end of 20 s.
-6. The driver writes `webview.json` and calls `idle`: the app hides its window, writes `idle.json` and shows the window again 45 s later.
+6. The driver writes `webview.json`, which holds everything the judged rows and the frames need, and calls `idle`: the app hides its window, writes `idle.json` and shows the window again 45 s later.
    The harness waits 5 s, then samples CPU time at the start and the end of 30 s.
    The report fails the row when the window was shown again before that sample ended, which `idle.json`'s time and the 45 s tell, and says how long before the window's return the sample ended: 8.9 to 9.9 s in the four runs of 2026-11-26 (the sample ended 35.06 to 36.06 s after the hide).
-7. The driver, with the window on screen again, opens a shell, a port-forward and a terminal, and has the terminal run `kubectl get pods -A -w` through the policy proxy.
+7. The driver, with the window on screen again, presses End and Home on the list ten times each, in turn, and filters it by one namespace's name and clears the filter three times, each timed to the rows painted, then puts the list back as it was, the filter empty and the focus where it was, and writes `touches.json`.
+   They come after every judged measure since they leave a row with the cursor and a filter field focused in the list.
+   The harness waits for that file for 120 s and goes on without it ([what a failure does](#what-a-failure-does)).
+   Where `TWIGO_BENCH_SESSIONS` is not set, as at 20,000 and 50,000 pods, the app quits there.
+   Otherwise the driver opens a shell, a port-forward and a terminal, and has the terminal run `kubectl get pods -A -w` through the policy proxy.
    It writes `sessions.json` and sleeps for 30 s.
    The harness reads the forward once through its local port (`forward-read.json`).
 8. Four windows follow, in the order proxy, direct, direct, proxy, so that a drift of the cluster or of the page over them cancels between the two kinds.
@@ -40,7 +44,7 @@ The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-pe
 
 ### What a failure does
 
-The judged rows are all measured once the idle sample is taken, so where a failure happens decides whether the run goes on.
+The judged rows are all measured once the idle sample is taken, and `webview.json`, which holds them, is written before the window hides, so where a failure happens decides whether the run goes on.
 
 - **Until the idle sample is taken, or in a phase the report judges, a failure stops the run.**
   The harness prints what failed and exits 1, with no report.
@@ -52,6 +56,10 @@ The judged rows are all measured once the idle sample is taken, so where a failu
   These are the driver's steps (the window coming back after the judged idle sample, opening a shell, a forward or a terminal, a watch window, the check that the terminal printed no more than a prompt) and the harness's own there: a forward that does not answer, a window that ended before its sample did, the window hiding before the sessions' visible sample ended, the app quitting, a wait that times out, and the pod `shell` that was not made ready at the start.
   The driver writes its failure to `sessions-failure.json`, the harness its own to the same file, and the harness stops the app and reports.
   The sessions' rows read `not measured` with what failed, the gate's row is built on its own files, and the harness exits as the judged rows say, so a run whose sessions failed exits 0 when they pass; the table and stderr say what failed.
+- **The keys and the filter, which come after the idle sample, never stop the run.**
+  The harness waits 120 s for `touches.json`, at every size, and goes on without it, which leaves the app, if it is still there, to be stopped.
+  Where the wait ends because none came within it, the app quit or the churn exited, the harness writes `touches-failure.json` with which, and the four rows of the keys and the filter read `not measured` with that; with neither file they read that there is no `touches.json`.
+  A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
 - **The churn exiting after it** is a failure of the sessions' part too, whose rows say so, and it also fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
 - **A judged row over its target** exits 1 after the report.
 
