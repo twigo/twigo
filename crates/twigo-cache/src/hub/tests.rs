@@ -1883,7 +1883,11 @@ async fn a_first_list_that_ends_in_a_404_tries_again_within_5_s() {
     let wait = Duration::from_millis(500)..=RETRY_WITHIN;
     assert!(gaps.iter().all(|gap| wait.contains(gap)), "{gaps:?}");
 
-    let lines = events.lines();
+    let lines: Vec<_> = events
+        .lines()
+        .into_iter()
+        .filter(|line| line["target"] == "twigo_cache::upstream")
+        .collect();
     let [refused] = &lines[..] else {
         panic!("one event for twenty tries of one refusal: {lines:?}");
     };

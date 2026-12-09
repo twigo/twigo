@@ -458,6 +458,24 @@ async fn resolved_to_two(fake: &Fake) -> Hub {
 }
 
 #[tokio::test(start_paused = true)]
+async fn thirty_namespaces_at_all_namespaces_hold_a_watch_each_with_none_queued() {
+    let fake = Fake::default();
+    let names = forty_namespaces(&fake);
+    for name in &names[..30] {
+        fake.allow(Some(name), "list", "pods");
+    }
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+
+    until_shown(&mut list, &mut mirror, |m| m.names().len() == 30).await;
+    assert_eq!(mirror.status, Some(ViewState::Ready));
+    assert_eq!(mirror.unready(), [], "no part queued");
+    let usage = *clients.usage().borrow();
+    assert_eq!((usage.watches.held, usage.watches.queued), (30, 0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn all_namespaces_of_a_person_who_may_list_pods_in_three_of_forty_read_three_parts() {
     let fake = Fake::default();
     let names = allowed_in_three(&fake);

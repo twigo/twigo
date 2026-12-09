@@ -40,6 +40,7 @@ use hyper_util::client::legacy::connect::{
 use tokio::sync::{OwnedMutexGuard, watch};
 use tower::{BoxError, Layer, Service, ServiceExt};
 
+use super::watches::watched;
 use crate::errors::find;
 
 #[derive(Clone)]
@@ -566,6 +567,9 @@ where
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
         let connections = self.connections.clone();
         let inner = self.inner.clone();
+        if watched(&request) {
+            return Box::pin(async move { inner.oneshot(request).await.map_err(Into::into) });
+        }
         Box::pin(async move {
             let capture = capture_connection(&mut request);
             let mut gate = connections.gate().await;

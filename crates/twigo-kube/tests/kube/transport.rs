@@ -1,12 +1,72 @@
 //! The api client against an HTTP/2 server written frame by frame: a
 //! request the server never processed goes again, once; a retired
-//! connection takes no new request; a cold client opens one connection.
+//! connection takes no new request; a cold client opens one connection; a
+//! watch connection carries what its SETTINGS allow.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use futures::future::join_all;
+use http::{Request, Response};
+use kube::client::Body;
+use twigo_kube::client::Clients;
 
-use crate::frames::{ENHANCE_YOUR_CALM, NO_ERROR, Refusal, clients, get, serve, watch};
+use crate::frames::{
+    ENHANCE_YOUR_CALM, NO_ERROR, Refusal, Server, clients, get, holding, serve, watch,
+};
+
+async fn watches(clients: &Clients, count: usize) -> Vec<Response<Body>> {
+    let watch = || {
+        let request = Request::get("/api/v1/configmaps?watch=true")
+            .body(Body::from(Vec::new()))
+            .unwrap();
+        clients.api.send(request)
+    };
+    join_all((0..count).map(|_| watch()))
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn connections(server: &Server) -> BTreeSet<usize> {
+    let answered = server.answered.lock().unwrap();
+    answered.iter().map(|(connection, _)| *connection).collect()
+}
+
+#[tokio::test]
+async fn the_limit_a_settings_frame_advertises_is_read() {
+    let server = holding(Some(3)).await;
+    let clients = clients(&server);
+    let _watches = watches(&clients, 7).await;
+    assert_eq!(connections(&server).len(), 4, "two watches on each");
+    assert_eq!(clients.usage().borrow().room, 2);
+}
+
+#[tokio::test]
+async fn a_server_that_advertises_no_limit_takes_every_watch_on_one_connection() {
+    let server = holding(None).await;
+    let clients = clients(&server);
+    let _watches = watches(&clients, 50).await;
+    assert_eq!(connections(&server).len(), 1);
+    assert_eq!(server.answered.lock().unwrap().len(), 50);
+}
+
+#[tokio::test]
+async fn a_watch_refused_by_a_goaway_goes_on_a_new_connection() {
+    let server = serve(Some(Refusal::GoAway {
+        code: NO_ERROR,
+        after: 1,
+        watch: true,
+    }))
+    .await;
+    let clients = clients(&server);
+    let mut held = watches(&clients, 1).await;
+    held.extend(watches(&clients, 1).await);
+    held.extend(watches(&clients, 1).await);
+    assert_eq!(*server.answered.lock().unwrap(), [(0, 1), (1, 1), (1, 3)]);
+    assert_eq!(clients.connections().dialled(), 2);
+}
 
 #[tokio::test]
 async fn a_stream_above_a_graceful_goaway_goes_again_on_a_new_connection() {

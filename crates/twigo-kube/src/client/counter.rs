@@ -1,16 +1,20 @@
 //! The stream counter of a context (ARCHITECTURE 3.2): a budget per class of
-//! stream, below every actor, since the API server allows 100 concurrent
-//! streams per connection and hyper queues the rest without a word.
+//! stream, below every actor. Watches go on connections of their own, as
+//! many as their servers allow within the context's bound; the other classes
+//! share the api connection, whose server allows 100 concurrent streams,
+//! and hyper queues the rest without a word.
 
 use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
+use std::pin::{Pin, pin};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use http::{Request, Response, Uri};
 use http_body::{Body, Frame, SizeHint};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tower::{BoxError, Layer, Service, ServiceExt};
+
+use super::watches::{CONNECTIONS, ForWatches};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
@@ -60,6 +64,8 @@ fn is_true(value: &str) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budgets {
+    /// The context's bound: its watch connections carry as many as their
+    /// servers allow, up to this.
     pub watches: usize,
     pub logs: usize,
     pub requests: usize,
@@ -70,17 +76,18 @@ pub struct Budgets {
 }
 
 impl Budgets {
-    /// The streams the counter admits on the `api` client: every class but
-    /// sessions, which upgrade on the `sessions` client's own connections.
+    /// The streams the counter admits on the `api` client's connection:
+    /// every class but watches, which go on connections of their own, and
+    /// sessions, which upgrade on the `sessions` client's.
     pub(super) fn api_streams(&self) -> usize {
-        self.watches + self.logs + self.requests + self.proxied
+        self.logs + self.requests + self.proxied
     }
 }
 
 impl Default for Budgets {
     fn default() -> Self {
         Self {
-            watches: 24,
+            watches: 1000,
             logs: 32,
             requests: 28,
             others: 20,
@@ -96,7 +103,8 @@ pub struct Slots {
     pub queued: usize,
 }
 
-/// What each class holds and how many of its streams wait.
+/// What each class holds and how many of its streams wait, and the watch
+/// connections open and the watches each takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub watches: Slots,
@@ -104,6 +112,8 @@ pub struct Usage {
     pub requests: Slots,
     pub sessions: Slots,
     pub proxied: Slots,
+    pub watch_connections: usize,
+    pub room: usize,
 }
 
 impl Usage {
@@ -140,6 +150,10 @@ pub struct Counter(Arc<Inner>);
 
 struct Inner {
     watches: Arc<Semaphore>,
+    capacity: Mutex<Capacity>,
+    /// Whether the watches' capacity is their servers', which a watch that
+    /// waits for it is queued under.
+    known: watch::Sender<bool>,
     logs: Arc<Semaphore>,
     requests: Arc<Semaphore>,
     others: Arc<Semaphore>,
@@ -148,10 +162,27 @@ struct Inner {
     usage: watch::Sender<Usage>,
 }
 
+/// The watches the watch connections take: the bound, or fewer where their
+/// servers allow fewer. What it is lowered by while its watches are held is
+/// owed, and paid by the watches that end.
+struct Capacity {
+    bound: usize,
+    size: usize,
+    debt: usize,
+}
+
 impl Counter {
     pub fn new(budgets: Budgets) -> Self {
+        // One watch per connection is what any server allows.
+        let size = budgets.watches.min(CONNECTIONS);
         Self(Arc::new(Inner {
-            watches: Arc::new(Semaphore::new(budgets.watches)),
+            watches: Arc::new(Semaphore::new(size)),
+            capacity: Mutex::new(Capacity {
+                bound: budgets.watches,
+                size,
+                debt: 0,
+            }),
+            known: watch::Sender::new(size == budgets.watches),
             logs: Arc::new(Semaphore::new(budgets.logs)),
             requests: Arc::new(Semaphore::new(budgets.requests)),
             others: Arc::new(Semaphore::new(budgets.others)),
@@ -166,10 +197,15 @@ impl Counter {
     }
 
     /// Waits until the class has a free stream; a stream that has to wait
-    /// counts as queued meanwhile, and tells `waiting`.
+    /// counts as queued meanwhile, and tells `waiting`. A watch that waits
+    /// before the first watch connection says what its server allows is not
+    /// queued yet.
     pub async fn admit(&self, class: Class, party: Party, waiting: Option<&Waiting>) -> Permit {
         if let Some(permit) = self.try_admit(class, party) {
             return permit;
+        }
+        if class == Class::Watch {
+            return self.admit_watch(waiting).await;
         }
         let _queued = Queued::new(self, class, waiting);
         let share = match self.share(class, party) {
@@ -178,6 +214,57 @@ impl Counter {
         };
         let permit = Self::acquire(Arc::clone(self.semaphore(class))).await;
         self.held(class, share, permit)
+    }
+
+    async fn admit_watch(&self, waiting: Option<&Waiting>) -> Permit {
+        let mut acquire = pin!(Self::acquire(Arc::clone(&self.0.watches)));
+        let mut known = self.0.known.subscribe();
+        tokio::select! {
+            biased;
+            permit = &mut acquire => return self.held(Class::Watch, None, permit),
+            _ = known.wait_for(|known| *known) => {}
+        }
+        let _queued = Queued::new(self, Class::Watch, waiting);
+        let permit = acquire.await;
+        self.held(Class::Watch, None, permit)
+    }
+
+    /// Sizes the watches to `room` on each of the most watch connections,
+    /// within the bound.
+    pub(super) fn room(&self, room: usize) {
+        let mut capacity = self.0.capacity.lock().expect("capacity lock");
+        let size = capacity.bound.min(CONNECTIONS.saturating_mul(room));
+        if size > capacity.size {
+            let raised = size - capacity.size;
+            let paid = raised.min(capacity.debt);
+            capacity.debt -= paid;
+            self.0.watches.add_permits(raised - paid);
+        } else {
+            let lowered = capacity.size - size;
+            let forgotten = self.0.watches.forget_permits(lowered);
+            capacity.debt += lowered - forgotten;
+        }
+        capacity.size = size;
+        drop(capacity);
+        self.0.usage.send_modify(|usage| usage.room = room);
+        self.0.known.send_replace(true);
+    }
+
+    pub(super) fn watch_connections(&self, open: usize) {
+        self.0.usage.send_if_modified(|usage| {
+            std::mem::replace(&mut usage.watch_connections, open) != open
+        });
+    }
+
+    /// Takes back a watch's permit while the capacity is owed one.
+    fn give_back(&self, permit: OwnedSemaphorePermit) {
+        let mut capacity = self.0.capacity.lock().expect("capacity lock");
+        if capacity.debt > 0 {
+            capacity.debt -= 1;
+            permit.forget();
+        } else {
+            drop(permit);
+        }
     }
 
     /// A free stream of the class now, for what refuses rather than waits.
@@ -222,7 +309,7 @@ impl Counter {
             counter: self.clone(),
             class,
             _share: share,
-            _permit: permit,
+            permit: Some(permit),
         }
     }
 
@@ -266,11 +353,16 @@ pub struct Permit {
     counter: Counter,
     class: Class,
     _share: Option<OwnedSemaphorePermit>,
-    _permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 impl Drop for Permit {
     fn drop(&mut self) {
+        if let Some(permit) = self.permit.take()
+            && self.class == Class::Watch
+        {
+            self.counter.give_back(permit);
+        }
         self.counter.change(self.class, |slots| slots.held -= 1);
     }
 }
@@ -313,7 +405,7 @@ where
         Poll::Ready(Ok(()))
     }
 
-    fn call(&mut self, request: Request<B>) -> Self::Future {
+    fn call(&mut self, mut request: Request<B>) -> Self::Future {
         let counter = self.counter.clone();
         let party = self.party;
         let inner = self.inner.clone();
@@ -322,9 +414,12 @@ where
                 counter.try_admit(Class::Proxied, party).ok_or(OverBudget)?
             } else {
                 let waiting = request.extensions().get::<Waiting>().cloned();
-                counter
-                    .admit(Class::of(request.uri()), party, waiting.as_ref())
-                    .await
+                let class = Class::of(request.uri());
+                let permit = counter.admit(class, party, waiting.as_ref()).await;
+                if class == Class::Watch {
+                    request.extensions_mut().insert(ForWatches);
+                }
+                permit
             };
             let response = inner.oneshot(request).await.map_err(Into::into)?;
             Ok(response.map(|body| Permitted {
@@ -704,14 +799,95 @@ mod tests {
         assert_eq!(counter.usage().borrow().proxied, Slots::default());
     }
 
+    #[tokio::test]
+    async fn a_lowered_limit_takes_back_free_permits_and_those_that_return() {
+        let counter = Counter::new(Budgets {
+            watches: 100,
+            ..Budgets::default()
+        });
+        counter.room(99);
+        let admit = |counter: &Counter| counter.try_admit(Class::Watch, Party::Ui);
+        let mut held: Vec<_> = (0..30).map(|_| admit(&counter).unwrap()).collect();
+
+        counter.room(1);
+        assert!(admit(&counter).is_none(), "24 at most, and 30 held");
+        let waits = counter.clone();
+        let waits = tokio::spawn(async move { waits.admit(Class::Watch, Party::Ui, None).await });
+        let mut usage = counter.usage();
+        usage
+            .wait_for(|usage| usage.watches.queued == 1)
+            .await
+            .unwrap();
+        held.truncate(24);
+        tokio::task::yield_now().await;
+        assert_eq!(
+            usage.borrow().watches,
+            Slots {
+                held: 24,
+                queued: 1
+            },
+            "the six that ended were owed"
+        );
+        held.pop();
+        held.push(waits.await.unwrap());
+
+        counter.room(2);
+        let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
+        assert_eq!(raised.len(), 48 - 24);
+        held.extend(raised);
+        counter.room(1);
+        held.truncate(40);
+        counter.room(99);
+        let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
+        assert_eq!(raised.len(), 100 - 40, "a raise pays what is owed first");
+    }
+
+    #[tokio::test]
+    async fn a_watch_is_queued_only_once_a_server_says_how_many_it_allows() {
+        let counter = Counter::new(Budgets::default());
+        let held: Vec<_> =
+            std::iter::from_fn(|| counter.try_admit(Class::Watch, Party::Ui)).collect();
+        assert_eq!(
+            held.len(),
+            24,
+            "one on each connection, which any server allows"
+        );
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let waiting = {
+            let told = Arc::clone(&told);
+            Waiting(Arc::new(move |queued| told.lock().unwrap().push(queued)))
+        };
+        let waits = counter.clone();
+        let waits =
+            tokio::spawn(async move { waits.admit(Class::Watch, Party::Ui, Some(&waiting)).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(counter.usage().borrow().watches.queued, 0);
+        assert!(told.lock().unwrap().is_empty(), "it is still connecting");
+
+        counter.room(1);
+        let mut usage = counter.usage();
+        usage
+            .wait_for(|usage| usage.watches.queued == 1)
+            .await
+            .unwrap();
+        assert_eq!(*told.lock().unwrap(), [true]);
+        counter.room(99);
+        let _admitted = waits.await.unwrap();
+        assert_eq!(*told.lock().unwrap(), [true, false]);
+        drop(held);
+    }
+
     #[test]
     fn the_budgets_are_those_of_the_architecture() {
         let budgets = Budgets::default();
         assert_eq!(
-            budgets.watches + budgets.logs + budgets.proxied + budgets.requests,
-            100,
-            "what the API server allows a connection"
+            budgets.api_streams(),
+            76,
+            "the api connection's, within the 100 the API server allows it"
         );
-        assert_eq!((budgets.others, budgets.sessions), (20, 64));
+        assert_eq!(
+            (budgets.watches, budgets.others, budgets.sessions),
+            (1000, 20, 64)
+        );
     }
 }
