@@ -174,24 +174,11 @@ impl Connections {
         self.0.network.send_modify(|changes| *changes += 1);
     }
 
-    /// Retires every connection unless a retirement came after `seen`, a
-    /// value of [`Connections::retired`]: several upstreams whose probes
-    /// fail at once retire the connection once.
-    pub fn retire_after(&self, seen: u64) -> bool {
-        let state = self.state();
-        if *self.0.retired.borrow() != seen {
-            return false;
-        }
-        self.retire_locked(state);
-        true
-    }
-
     fn retire_locked(&self, mut state: std::sync::MutexGuard<'_, State>) {
         state.floor = state.next;
         for open in state.open.values_mut() {
             open.retire();
         }
-        // Under the lock, so that a concurrent `retire_after` sees it.
         self.0.retired.send_modify(|generation| *generation += 1);
     }
 
@@ -677,17 +664,6 @@ mod tests {
     }
 
     #[test]
-    fn probes_that_fail_together_retire_once() {
-        let connections = Connections::default();
-        let mut retired = connections.retired();
-        let seen = *retired.borrow_and_update();
-        assert!(connections.retire_after(seen));
-        assert!(!connections.retire_after(seen), "the first one retired");
-        assert_eq!(*retired.borrow_and_update(), seen + 1);
-        assert!(connections.retire_after(seen + 1));
-    }
-
-    #[test]
     fn abandoned_clients_say_so_to_whoever_looks_later() {
         let connections = Connections::default();
         connections.abandon();
@@ -710,8 +686,8 @@ mod tests {
         let mut network = connections.network();
 
         connections.retire();
-        let seen = *connections.retired().borrow();
-        assert!(connections.retire_after(seen));
+        let (probed, _) = watch_connection(&connections, None);
+        connections.retire_watch(probed);
         connections.abandon();
         assert!(
             !network.has_changed().unwrap(),

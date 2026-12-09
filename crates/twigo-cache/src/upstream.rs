@@ -24,7 +24,7 @@ use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
-use twigo_kube::client::{Build, Clients, Waiting};
+use twigo_kube::client::{Build, Clients, Waiting, WatchConnection};
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
@@ -390,8 +390,11 @@ enum Outcome {
     Ended { next: Next, quiet: bool },
     /// The connection was retired under the watch.
     Retired(Next),
-    /// No line within [`IDLE`].
-    Idle { next: Next, seen: u64 },
+    /// No line within [`IDLE`] on `connection`.
+    Idle {
+        next: Next,
+        connection: WatchConnection,
+    },
     /// `410 Gone`: the server no longer has what the watch resumes from.
     Gone,
     Failed {
@@ -472,9 +475,9 @@ where
                     self.interrupted(None);
                     next
                 }
-                Outcome::Idle { next, seen } => {
+                Outcome::Idle { next, connection } => {
                     self.interrupted(None);
-                    answers(&clients, seen).await;
+                    answers(&clients, &connection).await;
                     next
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
@@ -623,7 +626,7 @@ where
             None => Next::Watch(from.into()),
         };
         let mut retired = clients.connections().retired();
-        let seen = *retired.borrow_and_update();
+        retired.mark_unchanged();
         // Abandoned clients say so to whoever looks, however late.
         let mut abandoned = clients.connections().abandoned();
         let mut abandoned = std::pin::pin!(async move {
@@ -669,6 +672,11 @@ where
         if listing.is_some() && !encoding::gzipped(&parts.headers) {
             return Outcome::NotStreamed;
         }
+        let connection = parts
+            .extensions
+            .get::<WatchConnection>()
+            .cloned()
+            .expect("a watch comes over a watch connection");
         let mut lines: Lines = Box::pin(encoding::lines(&parts.headers, body));
         let _watching = Watching::new(&self.upstream.watching);
         if listing.is_none() {
@@ -686,13 +694,13 @@ where
             };
             let read = tokio::select! {
                 read = tokio::time::timeout(idle, lines.read_until(b'\n', &mut line)) => read,
-                _ = retired.changed() => return Outcome::Retired(again(&from, &listing)),
+                () = connection.retired() => return Outcome::Retired(again(&from, &listing)),
                 () = &mut abandoned => return Outcome::Retired(again(&from, &listing)),
             };
             match read {
                 Err(_) if listing.is_some() => {
                     // A server that answers and sends nothing does not stream.
-                    return if answers(clients, seen).await {
+                    return if answers(clients, &connection).await {
                         Outcome::NotStreamed
                     } else {
                         Outcome::Retired(Next::List)
@@ -700,7 +708,7 @@ where
                 }
                 Err(_) => {
                     let next = again(&from, &listing);
-                    return Outcome::Idle { next, seen };
+                    return Outcome::Idle { next, connection };
                 }
                 Ok(Ok(0)) if listing.is_some() => return Outcome::NotStreamed,
                 Ok(Ok(0)) => {
@@ -1061,12 +1069,13 @@ async fn whole(headers: &HeaderMap, body: Body) -> Result<Bytes, kube::Error> {
     encoding::page(headers, body).map_err(|error| kube::Error::Service(Box::new(error)))
 }
 
-/// Whether the connection still answers, any status included: a quiet
-/// watch on a live one opens again alone, and one on a dead one is retired
-/// for every upstream.
-async fn answers(clients: &Clients, seen: u64) -> bool {
+/// Whether the watch connection still answers, any status included: a quiet
+/// watch on a live one opens again alone, and a dead one is retired for the
+/// upstreams on it.
+async fn answers(clients: &Clients, connection: &WatchConnection) -> bool {
     let mut version = Request::new(Vec::new());
     *version.uri_mut() = http::Uri::from_static("/version");
+    version.extensions_mut().insert(connection.clone());
     let answered = match clients.api.send(version.map(Body::from)).await {
         Ok(response) => {
             let mut body = response.into_body();
@@ -1079,7 +1088,7 @@ async fn answers(clients: &Clients, seen: u64) -> bool {
         Err(_) => false,
     };
     if !answered {
-        clients.connections().retire_after(seen);
+        connection.retire();
     }
     answered
 }

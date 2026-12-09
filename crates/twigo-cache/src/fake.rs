@@ -27,7 +27,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower::BoxError;
-use twigo_kube::client::{Budgets, Clients, Pipe};
+use twigo_kube::client::{Budgets, Clients, Over, Pipe};
 use twigo_kube::credentials::{CredentialError, RunError};
 
 use crate::hub::{Connect, ConnectError, Hub};
@@ -104,6 +104,11 @@ pub struct State {
     pub emulating: Option<(u32, u32)>,
     /// `/version` fails as over a dead connection.
     pub dead: bool,
+    /// `/version` fails over this pipe connection alone.
+    pub dead_over: Option<usize>,
+    /// How many streams the server allows on a connection, hyper's default
+    /// where none; read as the clients are made.
+    pub allows: Option<u32>,
     /// Every connection the clients dial is refused.
     pub refused: bool,
     /// `/version` sends its headers and never its body, as over a connection
@@ -116,6 +121,9 @@ pub struct State {
     pub discovery_hangs: bool,
     /// When each request came, with its path and query.
     pub requests: Vec<(Instant, String)>,
+    /// The path and query of each request and the pipe connection it came
+    /// over.
+    over: Vec<(String, usize)>,
     /// The path and query of each list and watch it answered gzipped.
     gzipped: Vec<String>,
     /// What discovery serves, by group, the core group as `""`.
@@ -461,7 +469,11 @@ impl Fake {
             async move { fake.answer(request).await }
         });
         let fake = self.clone();
-        Clients::over(Pipe::new(service).dialling(move || fake.dial()), budgets)
+        let mut pipe = Pipe::new(service).dialling(move || fake.dial());
+        if let Some(allows) = self.state().allows {
+            pipe = pipe.streams(allows);
+        }
+        Clients::over(pipe, budgets)
     }
 
     fn dial(&self) -> Result<(), BoxError> {
@@ -744,6 +756,16 @@ impl Fake {
         );
     }
 
+    /// The pipe connections the requests matching `needle` came over.
+    pub fn served_over(&self, needle: &str) -> Vec<usize> {
+        self.state()
+            .over
+            .iter()
+            .filter(|(request, _)| request.contains(needle))
+            .map(|(_, over)| *over)
+            .collect()
+    }
+
     pub fn count(&self, needle: &str) -> usize {
         self.state()
             .requests
@@ -765,6 +787,11 @@ impl Fake {
         &self,
         request: Request<kube::client::Body>,
     ) -> Result<Response<Body>, BoxError> {
+        let over = request.extensions().get::<Over>().map(|Over(over)| *over);
+        if let Some(over) = over {
+            let uri = request.uri().to_string();
+            self.state().over.push((uri, over));
+        }
         let path = request.uri().path();
         if (path == "/api" || path == "/apis") && self.state().discovery_hangs {
             self.state()
@@ -778,7 +805,11 @@ impl Fake {
             tokio::time::sleep(takes).await;
             return Ok(self.respond(request));
         }
-        if path == "/version" && self.state().dead {
+        let dead = {
+            let state = self.state();
+            state.dead || over.is_some_and(|over| state.dead_over == Some(over))
+        };
+        if path == "/version" && dead {
             self.state()
                 .requests
                 .push((Instant::now(), request.uri().to_string()));

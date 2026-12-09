@@ -39,7 +39,7 @@ use twigo_policy::{Attributes, ClusterDigest, Steward};
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
 #[cfg(any(test, feature = "test-util"))]
-pub use pipe::{Pipe, Piped};
+pub use pipe::{Over, Pipe, Piped};
 pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};
 pub use twigo_policy::{Actor, Gate, Server};
 pub use watches::WatchConnection;

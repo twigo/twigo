@@ -9,6 +9,7 @@ use std::future::{Ready, ready};
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
@@ -28,6 +29,11 @@ const BUFFER: usize = 64 * 1024;
 
 type Dial = Arc<dyn Fn() -> Result<(), BoxError> + Send + Sync>;
 
+/// A served request's extension: which of the pipe's connections it came
+/// over, numbered from 0 as they were dialled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Over(pub usize);
+
 /// Serves `service` on every connection the clients dial. The server reads
 /// a request's whole body before it calls `service`, and gives it the
 /// path and query alone, with an HTTP/2 request's authority as its `Host`,
@@ -38,6 +44,7 @@ pub struct Pipe<S> {
     dial: Dial,
     h2: bool,
     streams: Option<u32>,
+    dialled: Arc<AtomicUsize>,
 }
 
 impl<S> Pipe<S> {
@@ -47,6 +54,7 @@ impl<S> Pipe<S> {
             dial: Arc::new(|| Ok(())),
             h2: true,
             streams: None,
+            dialled: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -105,10 +113,12 @@ where
     fn open(&self) -> Piped {
         let (client, server) = tokio::io::duplex(BUFFER);
         let service = self.service.clone();
+        let over = Over(self.dialled.fetch_add(1, Ordering::SeqCst));
         let serve = hyper::service::service_fn(move |request: Request<Incoming>| {
             let service = service.clone();
             async move {
                 let (mut parts, body) = request.into_parts();
+                parts.extensions.insert(over);
                 let body = body.collect().await?.to_bytes();
                 if let Some(authority) = parts.uri.authority()
                     && !parts.headers.contains_key(HOST)

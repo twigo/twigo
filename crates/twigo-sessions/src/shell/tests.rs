@@ -598,13 +598,6 @@ async fn a_wake_ends_a_session_still_connecting_as_lost() {
     assert_eq!(harness.ended(), Some(ShellEnd::ConnectionLost));
 }
 
-fn retire_as_a_certificate_and_a_probe_do(clients: &Clients) {
-    let connections = clients.connections();
-    connections.retire();
-    let seen = *connections.retired().borrow();
-    assert!(connections.retire_after(seen));
-}
-
 async fn cut_short_at_high_water(cut: impl FnOnce(&mut Harness)) -> (Harness, usize) {
     let (mut harness, _process, flood) = stopped_at_high_water().await;
     let written = flood.written.load(Ordering::Relaxed);
@@ -638,9 +631,9 @@ async fn a_wake_sends_what_had_gathered_and_not_what_the_pipe_still_held() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_new_certificate_and_a_failed_probe_leave_a_running_session_alone() {
+async fn a_new_certificate_leaves_a_running_session_alone() {
     let (harness, mut process) = running(true).await;
-    retire_as_a_certificate_and_a_probe_do(&harness.clients);
+    harness.clients.connections().retire();
     settle().await;
     assert_eq!(harness.ended(), None);
     write(&mut process, b"still here").await;
@@ -648,9 +641,9 @@ async fn a_new_certificate_and_a_failed_probe_leave_a_running_session_alone() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_new_certificate_and_a_failed_probe_leave_a_session_still_connecting_alone() {
+async fn a_new_certificate_leaves_a_session_still_connecting_alone() {
     let harness = connecting().await;
-    retire_as_a_certificate_and_a_probe_do(&harness.clients);
+    harness.clients.connections().retire();
     settle().await;
     assert_eq!(harness.events(), vec![ShellEvent::Connecting]);
 }
