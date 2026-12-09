@@ -1849,7 +1849,9 @@ Extensions add commands, not prefixes.
       `Ready` once a proof worked, and, while the forward watches, only if a pod can still be reached when it does.
       A connection's first bytes from its pod prove a forward that is neither `Ready` nor `Failed`, whether a proof is under way or not, and bytes during a probe prove it too.
       A cluster that does not answer is said so: `the cluster does not answer` once the hub is stale and `the cluster has not answered yet` while it connects, in the forward's reason and in the failure of a connection that waited 20 s for a pod.
-      A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued while its watch waits for one of the context's watches, all taken; one whose list waits for a request slot is connecting, even after a try of its first list failed, and so has not answered yet.
+      A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued while its watch waits for one of the context's watches, all taken.
+      A forward that already says `the cluster does not answer` keeps that reason while the retry of its pods' first list waits for a request slot, since a proof nobody asked for changes nothing while the pick is unknown.
+      A connection whose 20 s end during that wait fails with `the cluster has not answered yet`, and the forward's reason follows it then.
       A failed forward ends its connections, keeps listening and closes what it accepts at once, but for one whose target is gone, until a start or a resume, a lifted refusal, or, after a credential failure, its space connecting or a sign-in.
       A connection that ended before or as the forward failed changes neither its state nor its reason with what it reports later, and its `failure` follows its own rule.
       One whose target is gone looks at it again at its next connection, a system's proof, so a pod made again under its name goes on, and one that is still Pending or refuses makes it `Reconnecting` with the reason.

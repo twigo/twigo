@@ -17,14 +17,14 @@ use twigo_cache::hub::{Hub, LINGER};
 use twigo_cache::request::Selectors;
 use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, SERVICES, STATEFUL_SETS};
-use twigo_kube::client::Budgets;
+use twigo_kube::client::{Budgets, Class};
 use twigo_kube::credentials::{CredentialError, RunError};
 
 use super::connect::{Connect, Connected};
 use super::fake::{Fake, NAMESPACE, Renew};
 use super::listen::Socket;
 use super::pick::{Chosen, Known, Pick};
-use super::watching::{Candidate, Watching};
+use super::watching::{Candidate, Watching, unanswered_yet};
 use super::{
     Begin, BindError, Config, Forward, Kind, Listeners, OPEN, PLACE_WAIT, Status, Target,
     free_port, listen,
@@ -2059,6 +2059,76 @@ async fn a_cluster_that_stops_answering_is_the_reason_of_a_forward_that_worked_a
     assert_eq!(said[0]["fields"]["code"], "forward.cluster-unanswered");
 
     fake.set_offline(false);
+    let mut again = forward.client();
+    again.write_all(b"back").await.unwrap();
+    forward
+        .state("the forward is ready", |state| {
+            *state == ForwardState::Ready
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_keeps_saying_the_cluster_does_not_answer_while_its_pods_list_waits_for_a_request_slot()
+ {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        requests: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), false, budgets);
+    forward.ready().await;
+    tokio::task::yield_now().await;
+    tokio::time::sleep(LINGER + Duration::from_secs(1)).await;
+    assert_eq!(forward.hub.subscribers("pods"), 0);
+
+    fake.set_offline(true);
+    let began = Instant::now();
+    let _client = forward.client();
+    let unanswered = ForwardState::Reconnecting {
+        reason: IpcError::new(ErrorCode::ForwardClusterUnanswered, UNANSWERED),
+    };
+    let status = forward
+        .until("reconnecting", |status| is_reconnecting(&status.state))
+        .await;
+    assert_eq!(status.state, unanswered);
+
+    let clients = forward.renew.clients();
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("free while the list backs off");
+    fake.set_offline(false);
+    within(
+        "the retry waits for the request slot",
+        clients.usage().wait_for(|usage| usage.requests.queued == 1),
+    )
+    .await
+    .unwrap();
+    let until_the_connection_gives_up = Duration::from_secs(19) - began.elapsed();
+    assert!(
+        stays(
+            until_the_connection_gives_up,
+            forward.status.wait_for(|status| status.state != unanswered)
+        )
+        .await,
+        "{:?}",
+        forward.status.borrow().state
+    );
+
+    let status = forward
+        .until("the connection gave up", |status| status.failure.is_some())
+        .await;
+    assert!(began.elapsed() >= Duration::from_secs(20));
+    assert_eq!(status.failure, Some(unanswered_yet()));
+    assert_eq!(
+        status.state,
+        ForwardState::Reconnecting {
+            reason: unanswered_yet()
+        }
+    );
+
+    drop(slot);
     let mut again = forward.client();
     again.write_all(b"back").await.unwrap();
     forward
