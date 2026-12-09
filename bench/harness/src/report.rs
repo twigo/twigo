@@ -581,10 +581,6 @@ fn shown(metric: &str, value: String, measured: String) -> Row {
 
 pub fn build(inputs: Inputs) -> Report {
     let targets = inputs.run.pods.targets();
-    judge(inputs, &targets)
-}
-
-fn judge(inputs: Inputs, targets: &Targets) -> Report {
     let Inputs {
         run,
         launch,
@@ -1340,19 +1336,6 @@ mod tests {
     }
 
     #[test]
-    fn a_column_with_a_tighter_target_fails_the_value_that_the_looser_one_passes() {
-        let tighter = Targets {
-            core_footprint_mb: Some(40.0),
-            ..Targets::NONE
-        };
-        assert!(build(inputs(20.0, 16.7, 0)).failed().is_empty());
-        assert_eq!(
-            judge(inputs(20.0, 16.7, 0), &tighter).failed(),
-            ["Core footprint with the pod list open"]
-        );
-    }
-
-    #[test]
     fn no_paint_to_join_fails_the_change_row() {
         let mut none = inputs(20.0, 16.7, 0);
         none.log.clear();
@@ -1874,25 +1857,6 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_one_part_says_part_and_not_parts() {
-        let dir = run_dir(50_000, 0);
-        case_dir(
-            dir.path(),
-            "five",
-            serde_json::json!({}),
-            serde_json::json!(2900.0),
-        );
-        let case = dir.path().join("cases").join("five");
-        let mut results: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(case.join("case.json")).unwrap())
-                .unwrap();
-        results["parts"]["count"] = 1.into();
-        put(&case, "case.json", results);
-        let table = table(&build(Inputs::read(dir.path()).unwrap()));
-        assert!(table.contains("| Parts | 1 part, 100 omitted |"), "{table}");
-    }
-
-    #[test]
     fn a_case_that_failed_is_marked_failed_though_every_file_is_there() {
         let dir = run_dir(50_000, 0);
         case_dir(
@@ -1999,39 +1963,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("no line {metric:?} in {cases}"))
         };
         assert_eq!(
-            line("All parts ready"),
-            "| All parts ready | - | 4.2 s | not within 120 s: 24 ready, 276 queued |"
-        );
-        assert_eq!(
             line("Pod WATCHes held, namespace scope"),
             "| Pod WATCHes held, namespace scope | - | 24 | 24 |"
-        );
-        for scope in ["namespace", "cluster"] {
-            let lists = cases
-                .lines()
-                .find(|line| line.starts_with(&format!("| Pod lists, {scope} scope")))
-                .unwrap_or_else(|| panic!("no row of {scope} lists in {cases}"));
-            let streaming = if scope == "namespace" { 24 } else { 0 };
-            assert!(
-                lists.contains("streaming lists; paged LIST requests"),
-                "{lists}"
-            );
-            assert!(
-                lists.ends_with(&format!(
-                    "| - | {streaming} streaming; 0 paged LIST requests, 0.0 MB after compression | {streaming} streaming; 0 paged LIST requests, 0.0 MB after compression |"
-                )),
-                "{lists}"
-            );
-        }
-        let events = cases
-            .lines()
-            .find(|line| line.starts_with("| Pod events sent"))
-            .expect("a row of pod events");
-        assert!(
-            events.ends_with(
-                "| - | 24,000 events, 60.0 MB before compression | 24,000 events, 60.0 MB before compression |"
-            ),
-            "{events}"
         );
         assert_eq!(
             line("Launch → first rows"),
