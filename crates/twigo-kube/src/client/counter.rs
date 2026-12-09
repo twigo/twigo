@@ -114,6 +114,9 @@ pub struct Usage {
     pub proxied: Slots,
     pub watch_connections: usize,
     pub room: usize,
+    /// The watches the watch connections take: the bound, or fewer where
+    /// their servers allow fewer.
+    pub capacity: usize,
 }
 
 impl Usage {
@@ -203,7 +206,10 @@ impl Counter {
             others: Arc::new(Semaphore::new(budgets.others)),
             sessions: Arc::new(Semaphore::new(budgets.sessions)),
             proxied: Arc::new(Semaphore::new(budgets.proxied)),
-            usage: watch::Sender::new(Usage::default()),
+            usage: watch::Sender::new(Usage {
+                capacity: size,
+                ..Usage::default()
+            }),
         }))
     }
 
@@ -261,7 +267,10 @@ impl Counter {
         }
         capacity.size = size;
         drop(capacity);
-        self.0.usage.send_modify(|usage| usage.room = room);
+        self.0.usage.send_modify(|usage| {
+            usage.room = room;
+            usage.capacity = size;
+        });
         self.0.known.send_replace(true);
     }
 
@@ -767,12 +776,13 @@ mod tests {
             ..Budgets::default()
         });
         let service = counted(&counter);
+        let usage = counter.usage();
+        let idle = *usage.borrow();
         let held = service
             .clone()
             .oneshot(proxied("/api/v1/pods?watch=1"))
             .await
             .unwrap();
-        let usage = counter.usage();
         for uri in [
             "/api/v1/pods?watch=1",
             "/api/v1/namespaces/a/pods/p/log?follow=true",
@@ -792,12 +802,12 @@ mod tests {
             *usage.borrow(),
             Usage {
                 proxied: Slots { held: 1, queued: 0 },
-                ..Usage::default()
+                ..idle
             },
             "no watch, log or request stream taken or waited for"
         );
         drop(held);
-        assert_eq!(*usage.borrow(), Usage::default());
+        assert_eq!(*usage.borrow(), idle);
     }
 
     #[tokio::test]
@@ -832,11 +842,19 @@ mod tests {
             watches: 100,
             ..Budgets::default()
         });
+        let capacity = |counter: &Counter| counter.usage().borrow().capacity;
+        assert_eq!(
+            capacity(&counter),
+            24,
+            "one on each connection, to begin with"
+        );
         counter.room(99);
+        assert_eq!(capacity(&counter), 100);
         let admit = |counter: &Counter| counter.try_admit(Class::Watch, Party::Ui);
         let mut held: Vec<_> = (0..30).map(|_| admit(&counter).unwrap()).collect();
 
         counter.room(1);
+        assert_eq!(capacity(&counter), 24);
         assert!(admit(&counter).is_none(), "24 at most, and 30 held");
         let waits = counter.clone();
         let waits = tokio::spawn(async move { waits.admit(Class::Watch, Party::Ui, None).await });
@@ -859,12 +877,15 @@ mod tests {
         held.push(waits.await.unwrap());
 
         counter.room(2);
+        assert_eq!(capacity(&counter), 48);
         let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
         assert_eq!(raised.len(), 48 - 24);
         held.extend(raised);
         counter.room(1);
+        assert_eq!(capacity(&counter), 24);
         held.truncate(40);
         counter.room(99);
+        assert_eq!(capacity(&counter), 100);
         let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
         assert_eq!(raised.len(), 100 - 40, "a raise pays what is owed first");
     }

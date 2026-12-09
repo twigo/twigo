@@ -92,10 +92,11 @@ async fn a_write_in_a_read_only_context_never_reaches_the_server() {
     let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
     let clients = planned(&clients, &policy, &[("POST", CONFIGMAPS), ("POST", EXEC)]);
     let usage = clients.usage();
+    let idle = *usage.borrow();
 
     let refused = send(&clients.api, "POST", CONFIGMAPS).await.unwrap_err();
     assert_eq!(server.seen(), Vec::<String>::new());
-    assert_eq!(*usage.borrow(), Usage::default(), "it took no stream");
+    assert_eq!(*usage.borrow(), idle, "it took no stream");
 
     let error = errors::request(&refused);
     assert_eq!(error.kind, ErrorKind::Permissions);
