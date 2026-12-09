@@ -67,19 +67,28 @@ pub fn read(dir: &Path) -> Vec<Transition> {
 pub enum Idle {
     /// The record has no transition, or the window's span is not known.
     NotRead,
+    /// A line is earlier than the one before it, or its `from` is not the `to` of the one before:
+    /// a line is missing or out of place, and what the rest says of the page cannot be trusted.
+    NotWhole,
     Never,
     /// For this many milliseconds of the window.
     Held(f64),
 }
 
 impl Idle {
-    /// From the transitions in time order and the change window's span in Unix milliseconds: the
-    /// page is visually idle from a transition whose new state has the bit to the next whose new
-    /// state has not, and its state before the first transition is that one's `from`.
+    /// From the transitions of a whole record, in time order, and the change window's span in Unix
+    /// milliseconds: the page is visually idle from a transition whose new state has the bit to the
+    /// next whose new state has not, and its state before the first transition is that one's `from`.
     pub fn over(transitions: &[Transition], span: Option<(f64, f64)>) -> Idle {
         let (Some((from, to)), Some(first)) = (span, transitions.first()) else {
             return Idle::NotRead;
         };
+        if transitions
+            .windows(2)
+            .any(|pair| pair[1].at_ms < pair[0].at_ms || pair[1].from != pair[0].to)
+        {
+            return Idle::NotWhole;
+        }
         let mut state = first.from;
         let mut at = from;
         let mut held = 0.0;
@@ -187,6 +196,30 @@ mod tests {
             Idle::over(&[at(50.0, 30, IDLE)], None),
             Idle::NotRead,
             "the window's span is not known"
+        );
+    }
+
+    #[test]
+    fn a_record_whose_lines_are_out_of_order_is_not_whole() {
+        assert_eq!(
+            over(&[at(150.0, 30, IDLE), at(120.0, IDLE, 30)]),
+            Idle::NotWhole
+        );
+    }
+
+    #[test]
+    fn a_record_with_a_line_missing_is_not_whole() {
+        assert_eq!(
+            over(&[at(50.0, 30, 31), at(180.0, IDLE, 30)]),
+            Idle::NotWhole
+        );
+    }
+
+    #[test]
+    fn lines_of_one_instant_that_follow_one_from_another_are_whole() {
+        assert_eq!(
+            over(&[at(150.0, 30, IDLE), at(150.0, IDLE, 30)]),
+            Idle::Never
         );
     }
 

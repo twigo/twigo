@@ -568,10 +568,11 @@ pub fn build(inputs: Inputs) -> Report {
             let visually_idle = match page {
                 Idle::Held(ms) => format!(", visually idle {:.1} s", ms / 1000.0),
                 Idle::Never => ", visually idle 0.0 s".into(),
-                Idle::NotRead => String::new(),
+                Idle::NotRead | Idle::NotWhole => String::new(),
             };
             let held = match page {
                 Idle::NotRead => "WebKit's record of the page was not read".into(),
+                Idle::NotWhole => "WebKit's record of the page was not read whole: its lines are out of order, or do not follow one from another".into(),
                 Idle::Never => "WebKit never held the page visually idle in the window".into(),
                 Idle::Held(ms) => format!(
                     "WebKit held the page visually idle for {:.1} s of it",
@@ -586,7 +587,7 @@ pub fn build(inputs: Inputs) -> Report {
                 (true, Idle::Never) => {
                     "the page drew slowly without ever being held visually idle: the app's own slow frames"
                 }
-                (true, Idle::NotRead) => {
+                (true, Idle::NotRead | Idle::NotWhole) => {
                     "the page did not draw as it does at rest, and without the record it cannot tell WebKit's throttle from the app's own slow frames"
                 }
             };
@@ -1532,6 +1533,31 @@ mod tests {
             measured.ends_with("it cannot tell WebKit's throttle from the app's own slow frames"),
             "{measured}"
         );
+    }
+
+    #[test]
+    fn slow_frames_with_a_record_that_is_not_whole_are_not_guessed_at_and_say_why() {
+        let out_of_order = [
+            (130_000.0, VISUALLY_IDLE, CALM),
+            (90_000.0, CALM, VISUALLY_IDLE),
+        ];
+        let line_missing = [(90_000.0, CALM, CALM + 1), (130_000.0, VISUALLY_IDLE, CALM)];
+        for transitions in [out_of_order, line_missing] {
+            let (value, measured) = frames_with_activity(&transitions, 150.0);
+            assert!(!value.unwrap().contains("visually idle"), "{measured}");
+            assert!(
+                measured.contains(
+                    "WebKit's record of the page was not read whole: its lines are out of order, or do not follow one from another"
+                ),
+                "{measured}"
+            );
+            assert!(!measured.contains("re-run"), "{measured}");
+            assert!(
+                measured
+                    .ends_with("it cannot tell WebKit's throttle from the app's own slow frames"),
+                "{measured}"
+            );
+        }
     }
 
     #[test]

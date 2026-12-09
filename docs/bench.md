@@ -81,6 +81,7 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
 - **WebKit's record of the page** never fails the run.
   A `log show` that fails leaves no `activity.ndjson`, and the harness says so on stderr; one that prints no transition leaves a file without one, and the harness says nothing.
   Either way the row of the change window's frames says that the record was not read ([the window](#the-window)).
+  So does a record that is not whole, whose lines are out of order or do not follow one from another.
 - **The churn exiting after it** fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
   Where it exits while the harness waits for a file of the sessions' part or of the keys and the filter, that part's rows say so; one that exits later is told on stderr alone.
 - **The app exiting with a failure of its own after it** fails the run too, wherever it falls: in the sessions' part, in the keys and the filter, or once they are done.
@@ -373,18 +374,21 @@ The two numbers are the state before and after, bits of `ActivityState` ([Activi
 - **The report.**
   For the change window, `changes.from` to `changes.to` of `webview.json` in Unix milliseconds, `twigo-bench report` adds up how long the page was visually idle: from each transition whose new state has the bit to the next whose new state has not, cut to the window, the state before the first transition being that line's `from`.
   A line counts only when it is a transition, by its `formatString` or by the message's text where it has none, and parses; the trailer that `log show` ends with and anything else are skipped.
+  A record is whole only when each line's `from` is the `to` of the line before it and no line is earlier than that one, since every line carries the state before it; with a line out of order the sum can be negative, and with one missing it can miss the flag.
+  The 15 unattended runs of 2026-12-09 and the attended one read whole through `twigo-bench report`, on copies, on 2026-12-09.
   The row's value then ends with `, visually idle X s`, which a run without the record leaves out.
   Its text says one of
   - WebKit never held the page visually idle in the window;
   - WebKit held the page visually idle for X s of it;
   - WebKit's record of the page was not read, which a record with no transition at all is;
-    a record whose transitions all lie after the window says what held in it by the first line's `from`.
+    a record whose transitions all lie after the window says what held in it by the first line's `from`;
+  - WebKit's record of the page was not read whole: its lines are out of order, or do not follow one from another.
 
   and then one of
   - the page drew at full speed;
   - slow frames with the page held visually idle: re-run, and do not count this run;
   - slow frames with the page never held visually idle: the app's own slow frames;
-  - slow frames without the record: it cannot tell WebKit's throttle from the app's own slow frames.
+  - slow frames without the record, which one that was not read whole is too: it cannot tell WebKit's throttle from the app's own slow frames.
 
 Measured in one run of the harness at 50,000 pods on kind 1.37.0 on 2026-12-09, with a person at the Mac, whose five launches were the full run's and the four cases':
 
