@@ -358,7 +358,7 @@ pub enum ColumnKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ViewState {
-    /// Waiting for a stream slot on the connection.
+    /// Waiting for a stream slot of its context.
     Queued,
     Connecting {
         /// The last failure that may pass, which each retry meets.
