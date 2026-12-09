@@ -183,12 +183,14 @@ impl<T: Item> Subscription<T> {
         !parts.is_empty() && parts.iter().all(|part| part.upstream.listed())
     }
 
-    /// Its rows once every part has listed them, if maybe stale since; or
-    /// the state that refuses them, or `stale` once a first list has been
-    /// `stale`, a try out or backing off, for two of the longest backoffs in
-    /// all since it last got anywhere. A wait for a request slot, `connecting`
-    /// with the failure, or for the watch budget, `queued`, pauses that
-    /// count; any other state starts it again.
+    /// Its rows once every part has listed them, if maybe stale since, or
+    /// the state that refuses them. It reads [`Subscription::state`], where
+    /// one part's wait outranks another's `stale`. It counts the time that
+    /// state is `stale` from this call on, and gives up with it once the
+    /// count reaches two of the longest backoffs. The count pauses while the
+    /// state is `queued`, or `connecting` with a cause, which is also the
+    /// state of a list whose namespaces are still being settled after a
+    /// failed review. Any other state starts the count again.
     pub async fn whole(&mut self) -> Result<Vec<Arc<T>>, ViewState> {
         let mut failing = Duration::ZERO;
         loop {
