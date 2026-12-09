@@ -4,9 +4,9 @@ M0 step 7, 2026-11-01; on the Rust list path since M1 step 7, 2026-11-02.
 The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) at 5k pods in the real Tauri app, the cluster's pods coming through the watch hub, the query view and the batcher.
 It also runs at 20,000 and 50,000 pods, where it shows the same rows against no target and adds four cases of a list's reach ([the fixture](#the-fixture), [the cases](#the-cases)).
 
-- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked and `kubectl` on `PATH`.
+- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked, `kubectl` on `PATH` and an account in the `admin` group, which `log show` needs ([the window](#the-window)).
   `--pods` is 5,000 where it is left out, the size the targets judge; any other count exits 2.
-  The app asks for no focus and its window stays behind others, so the desktop stays in use; WebKit counts the window active at the start all the same, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
+  The app asks for no focus and its window stays behind others, so the desktop stays in use; the bench app was in front within about a second of each launch all the same, and WebKit counts the window active at the start, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
   Without a kubeconfig the harness builds `twigo-bench`, creates a kind 1.37 cluster with kwok (`bench/cluster.sh up bench 1.37`), makes [the fixture](#the-fixture) on it (`twigo-bench fixture apply --pods N`) and deletes the cluster at the end.
   `bench/cluster.sh` gives each kwok node room for 1,000 pods, and the harness asks for a fifth more nodes than the pods need, never fewer than 10: 10, 24 and 60 nodes at 5,000, 20,000 and 50,000 pods (`nodes=$(((12 * pods + 9999) / 10000))` in `bench/harness.sh`).
   Given a kubeconfig it uses that cluster and makes nothing in it but the churn's patches and, at 5,000 pods, the namespace `bench-sessions`.
@@ -14,7 +14,7 @@ It also runs at 20,000 and 50,000 pods, where it shows the same rows against no 
 - Output: the report table on stdout; `report.json` and every file it is built from in `$TWIGO_BENCH_DIR/harness`.
   The table's first line names the machine, macOS, the build, the commit and the version of the `kubectl` the terminal runs (`kubectl version --client`), which the proxy rows depend on.
   Its second line names the pods, the namespaces, the churned pods, the Deployments and the kwok nodes that the fixture command printed, and the API server's resident memory and etcd storage size, summed from its `/metrics` before the churn starts.
-- Code: `bench/harness.sh`; `bench/cluster.sh`; `bench/harness`, the `twigo-bench` tool with `fixture`, `churn`, `launch`, `sample` and `report`, where `src/fixture` holds the fixture's shape (`shape.rs`) and its objects (`manifests.rs`) and `src/report/cases.rs` the cases' rows; `crates/twigo-policy/examples/gate_cost.rs`; `apps/desktop/bench`, the webview's entry and driver, with `case.ts` for the cases; `apps/desktop/src-tauri/src/bench.rs`, the app's bench commands.
+- Code: `bench/harness.sh`; `bench/cluster.sh`; `bench/harness`, the `twigo-bench` tool with `fixture`, `churn`, `launch`, `sample` and `report`, where `src/fixture` holds the fixture's shape (`shape.rs`) and its objects (`manifests.rs`), `src/report/cases.rs` the cases' rows and `src/report/activity.rs` the page's activity record; `crates/twigo-policy/examples/gate_cost.rs`; `apps/desktop/bench`, the webview's entry and driver, with `case.ts` for the cases; `apps/desktop/src-tauri/src/bench.rs`, the app's bench commands.
 
 ## A run
 
@@ -55,7 +55,7 @@ Steps 8 to 10, the sessions, run at 5,000 pods only, and step 11 runs the cases 
     The harness waits 5 s, then samples CPU time at the start and the end of 30 s.
 11. The harness stops the churn once the app has quit.
     At 20,000 and 50,000 pods it then runs the four cases one after another, with the churn stopped ([the cases](#the-cases)).
-    Last, at every size, it runs `twigo-bench report`.
+    Last, at every size, it reads WebKit's record of the full run's page into `activity.ndjson` ([the window](#the-window)) and runs `twigo-bench report`.
 
 ### What a failure does
 
@@ -76,6 +76,8 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   Where the wait ends because none came within it, the app quit or the churn exited, the harness writes `touches-failure.json` with which, and the four rows of the keys and the filter read `not measured` with that; with neither file they read that there is no `touches.json`.
   A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
   A window that does not come back within 90 s of the hide leaves the keys and the filter unmeasured, and at 5,000 pods the sessions too, each row saying the same cause: the document did not turn visible within 90000 ms.
+- **WebKit's record of the page** never fails the run.
+  A `log show` that fails or prints nothing leaves `activity.ndjson` absent or without a transition, the harness says so on stderr, and the row of the change window's frames says that the record was not read ([the window](#the-window)).
 - **The churn exiting after it** fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
   Where it exits while the harness waits for a file of the sessions' part or of the keys and the filter, that part's rows say so; one that exits later is told on stderr alone.
 - **The app exiting with a failure of its own after it** fails the run too, wherever it falls: in the sessions' part, in the keys and the filter, or once they are done.
@@ -317,7 +319,7 @@ A run leaves the desktop alone, and its numbers do not depend on what the deskto
 
 - The window has 40 pt on screen, at the screen's left edge, behind other windows: `x` and `focus` in `src-tauri/tauri.bench.conf.json`.
 - The app asks for no focus: `activate_ignoring_other_apps(false)` and the `Accessory` activation policy, so it has no Dock icon either.
-  WebKit still counts the window active from launch until another app is activated, so nothing about the window keeps the page awake after that.
+  In the run [below](#webkits-record-of-the-page) the bench app was in front within about a second of each of its five launches all the same, and WebKit counted its window active; why is not known.
 - WebKit pauses a page in a window it counts as covered, so the bench turns that off with `_setWindowOcclusionDetectionEnabled:` ([WKWebViewPrivate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h#L876)).
   That setter only stores its flag ([WebViewImpl.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/mac/WebViewImpl.h#L438)), and the page stayed `hidden` until the view was hidden and shown once, as the page starts.
 - A process activity keeps App Nap away from the app's process only.
@@ -333,9 +335,49 @@ Limits:
 - A display to the left of the main one shows the window whole, as `x` then lies on it; not tried.
 - One run with the window fully off the screen read 14.8 % by Name, as at the edge, which is where the numbers below were taken.
 - WebKit still paints nothing behind a locked screen.
-- The page still goes visually idle once another app is activated, and WebKit then draws it at half speed, a 30 ms frame interval ([AnimationFrameRate.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L33), [AnimationFrameRate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.h#L52)); at this tag no preference turns that off, since `Page::setActivityState` applies it with no setting in between ([Page.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L3408-L3409)).
-  It came 21.7–70.4 s into the change window in each of the 23 runs of 2026-11-15 where it came, so after the scroll and the sorts, and the change row read 64–72 ms in the five of them with App Nap off.
-  The bench plugin writes `focus.json`, each time the window gained or lost the focus (Tauri's `Focused` window event) in Unix milliseconds, and the report's row of the change window's frames says how long the window was without the focus in it, which is how it reads slow frames: with a loss, as WebKit's nap, to be run again, and with the focus kept, as the app's own.
+- WebKit draws a page it counts visually idle at half speed, a 30 ms frame interval ([AnimationFrameRate.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L33), [AnimationFrameRate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.h#L52)); at this tag no preference turns that off, since `Page::setActivityState` applies it with no setting in between ([Page.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L3408-L3409)).
+  The half-speed drawing came 21.7–70.4 s into the change window in each of the 23 runs of 2026-11-15 where it came, so after the scroll and the sorts, and the change row read 64–72 ms in the five of them with App Nap off.
+  The report's row of the change window's frames reads slow frames by [WebKit's own record of the page](#webkits-record-of-the-page).
+
+### WebKit's record of the page
+
+WebKit writes each change of a page's activity state to the unified log itself: `WebPageProxy::dispatchActivityStateChange: state changed from %d to %d`, category `ActivityState` of the subsystem `com.apple.WebKit`, at the default level, logged by the app's process ([WebPageProxy.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/WebPageProxy.cpp#L3619)).
+The two numbers are the state before and after, bits of `ActivityState` ([ActivityState.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/ActivityState.h#L39-L48)): `WindowIsActive` is `1 << 0`, `IsFocused` `1 << 1`, `IsVisible` `1 << 2`, `IsVisibleOrOccluded` `1 << 3`, `IsInWindow` `1 << 4`, `IsVisuallyIdle` `1 << 5` and `IsLoading` `1 << 7`.
+
+- **The record.**
+  `bench/harness.sh` takes it into `activity.ndjson` of the run's directory with `log show --start <the full run's launch> --style ndjson --predicate 'processID == <its pid> AND subsystem == "com.apple.WebKit" AND category == "ActivityState" AND eventMessage CONTAINS "state changed from"'`.
+  It takes it at every size once the app of the full run is gone and before the report, so no wait, sleep or sample of the run moves; entries of 01:27 were still readable at 09:35 of the same day (2026-12-09), so the end of the run is early enough.
+  The process is the full run's app by its pid and the time is its launch's, from `launch.json`, so another Twigo on the machine and an earlier process with the same pid are not read.
+  The cases' launches are not recorded, since only the full run has a change window.
+  `log show` needs an account in the `admin` group; the account of the run below was in it, and a run without it was not tried.
+  A `log show` that fails or prints nothing fails nothing: the file is then absent or holds no transition.
+- **The report.**
+  For the change window, `changes.from` to `changes.to` of `webview.json` in Unix milliseconds, `twigo-bench report` adds up how long the page was visually idle: from each transition whose new state has the bit to the next whose new state has not, cut to the window, the state before the first transition being that line's `from`.
+  A line counts only when it is a transition, by its `formatString` or by the message's text where it has none, and parses; the trailer that `log show` ends with and anything else are skipped.
+  The row's value then ends with `, visually idle X s`, which a run without the record leaves out.
+  Its text says one of
+  - WebKit never held the page visually idle in the window;
+  - WebKit held the page visually idle for X s of it;
+  - WebKit's record of the page was not read, which a record with no transition at all is;
+    a record whose transitions all lie after the window says what held in it by the first line's `from`.
+
+  and then one of
+  - the page drew at full speed;
+  - slow frames with the page held visually idle: re-run, and do not count this run;
+  - slow frames with the page never held visually idle: the app's own slow frames;
+  - slow frames without the record: it cannot tell WebKit's throttle from the app's own slow frames.
+
+Measured in one run of the harness at 50,000 pods on kind 1.37.0 on 2026-12-09, with a person at the Mac, whose five launches were the full run's and the four cases':
+
+- The window was active within about a second of each launch: the bench app was the front app within about a second of its spawn, and WebKit's state held `WindowIsActive` about 80 ms after the view was in a window.
+  The person switched to another app 1.0 to 12.0 s after each launch, to Terminal four times and to another app once, and `WindowIsActive` cleared in each.
+- `IsVisuallyIdle` was set 34.9, 37.1, 22.4 and 52.5 s after the window stopped being active in four of the launches, each time at second 18 or 48 of a minute.
+  In the other, the case `five`, the window was hidden 57.1 s after it stopped being active, before the flag was set.
+- In the full run `IsVisuallyIdle` was set in second 26 of the change window, and half speed began in the same second: seconds 0 to 25 drew 59 to 61 frames with a 17 ms median, seconds 26 to 59 drew 28 to 35 frames with a 33 ms median, 34 of 60 s at half speed.
+- When the full run's window was hidden the state went from 62 to 50, and when it was shown again from 50 to 28, the flag clear.
+
+Not known: whether a page whose window stays active turns visually idle.
+In every launch of that run the window stopped being active first.
 
 ## How each metric is measured
 
@@ -346,7 +388,7 @@ Limits:
 | First paint after the space connects   | From opening the pod list in the space the driver opened to its first rows painted: the list waits for the space's discovery, which starts as the space opens, before the list, then Rust lists every pod                                                                                                     |
 | Launch → first rows                    | From `twigo-bench launch` about to start the app to the pod list's first rows painted: the app's start, its window, the space's discovery and the list; `launch.json`'s Unix ms against the driver's (`performance.timeOrigin` plus the frame's end); shown, never judged                                     |
 | Change → painted cell, p95             | The churn's log (pod, restart count, patch sent in Unix ms) joined by pod and count with the driver's paints of the Restarts cells on screen (pod, count, painted in Unix ms, `performance.timeOrigin` plus the frame's end); a count painted that the log lacks, as one a failed patch set, is counted apart |
-| Frames of the change window            | The `requestAnimationFrame` intervals over the 60 s of the row above: a second whose median interval is 25 ms or more is half-speed drawing, a gap of 100 ms or more a nap, beside how long the window was without the focus ([the window](#the-window)); shown, never judged                                 |
+| Frames of the change window            | The `requestAnimationFrame` intervals over the 60 s of the row above: a second whose median interval is 25 ms or more is half-speed drawing, a gap of 100 ms or more a nap, beside how long WebKit held the page visually idle in it, from `activity.ndjson` ([the window](#the-window)); shown, never judged |
 | Scroll                                 | Mean fps from `requestAnimationFrame` over 5 s of scrolling at 4,000 px/s; passes at 57 fps, 95 % of 60, since frames jitter                                                                                                                                                                                  |
 | Sort                                   | Header click → the new order's first 10 rows painted, once a batch naming the click's view has them, eight clicks over Age, Namespace, Name and Restarts, each ascending then descending, so that every click changes those rows on kwok's pods, and the last leaves pods the churn changes on screen; p95    |
 | Key → painted: End and Home            | `list.focusLast` and `list.focusFirst`, each run as a command with the list focused, to the row with the cursor painted: ten presses each, in turn; the median, maximum and count, after every judged measure ([A run](#a-run), step 7); shown, never judged                                                  |
