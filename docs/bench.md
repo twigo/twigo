@@ -25,8 +25,8 @@ The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-pe
 6. The driver writes `webview.json`, which holds everything the judged rows and the frames need, and calls `idle`: the app hides its window, writes `idle.json` and shows the window again 45 s later.
    The harness waits 5 s, then samples CPU time at the start and the end of 30 s.
    The report fails the row when the window was shown again before that sample ended, which `idle.json`'s time and the 45 s tell, and says how long before the window's return the sample ended: 8.9 to 9.9 s in the four runs of 2026-11-26 (the sample ended 35.06 to 36.06 s after the hide).
-7. The driver, with the window on screen again, presses End and Home on the list ten times each, in turn, and filters it by one namespace's name and clears the filter three times, each timed to the rows painted, then puts the list back as it was, the filter empty and the focus where it was, and writes `touches.json`.
-   They come after every judged measure since they leave a row with the cursor and a filter field focused in the list.
+7. The driver, with the window on screen again, presses End and Home on the list ten times each, in turn, and filters it by one namespace's name and clears the filter three times, each timed to the rows painted, then empties the filter, gives the focus back to where it was and writes `touches.json`.
+   They come after every judged measure since they leave a row with the cursor in the list.
    The harness waits for that file for 120 s and goes on without it ([what a failure does](#what-a-failure-does)).
    Where `TWIGO_BENCH_SESSIONS` is not set, as at 20,000 and 50,000 pods, the app quits there.
    Otherwise the driver opens a shell, a port-forward and a terminal, and has the terminal run `kubectl get pods -A -w` through the policy proxy.
