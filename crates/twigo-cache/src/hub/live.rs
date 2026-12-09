@@ -1,6 +1,7 @@
 //! The hub against a kind cluster, on every supported release: the list
 //! path, a forced `410 Gone`, a ServiceAccount that may not list
-//! cluster-wide, and an Object upstream through an edit.
+//! cluster-wide, a selection of namespaces that never lists the cluster,
+//! and an Object upstream through an edit.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -8,12 +9,16 @@ use futures::AsyncBufReadExt;
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding, Role, RoleBinding};
-use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use kube::api::{
+    ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
+};
 use kube::config::AuthInfo;
+use kube::core::GroupVersionKind;
 use kube::{Api, Config};
 use serde_json::json;
 use twigo_ipc::{Part, PartState, Parts};
-use twigo_kube::client::{Clients, Gate, Options};
+use twigo_kube::client::{Budgets, Clients, Gate, Options};
 
 use super::*;
 use crate::decode::{Decode, Event};
@@ -91,11 +96,15 @@ impl Live {
 
     /// The hub over clients of `config`, the admin's unless given.
     pub(crate) fn hub(&self, config: Option<&Config>) -> (Hub, Arc<Clients>) {
+        self.hub_with(config, Options::default())
+    }
+
+    fn hub_with(&self, config: Option<&Config>, options: Options) -> (Hub, Arc<Clients>) {
         let clients = Arc::new(
             Clients::new(
                 config.unwrap_or(&self.config),
                 Gate::unrestricted(),
-                Options::default(),
+                options,
             )
             .unwrap(),
         );
@@ -240,6 +249,103 @@ impl Live {
             .unwrap();
     }
 
+    /// A namespaced custom resource of a group of its own, which no other test touches.
+    async fn widgets(&self, group: &str) -> Resource {
+        let name = format!("widgets.{group}");
+        let crd: CustomResourceDefinition = serde_json::from_value(json!({
+            "metadata": { "name": name },
+            "spec": {
+                "group": group,
+                "scope": "Namespaced",
+                "names": { "plural": "widgets", "singular": "widget", "kind": "Widget" },
+                "versions": [{
+                    "name": "v1",
+                    "served": true,
+                    "storage": true,
+                    "schema": { "openAPIV3Schema": { "type": "object" } }
+                }]
+            }
+        }))
+        .unwrap();
+        let crds = Api::<CustomResourceDefinition>::all(self.admin.clone());
+        crds.create(&PostParams::default(), &crd).await.unwrap();
+        let established =
+            async {
+                loop {
+                    let crd = crds.get(&name).await.unwrap();
+                    let conditions = crd.status.and_then(|status| status.conditions);
+                    if conditions.unwrap_or_default().iter().any(|condition| {
+                        condition.type_ == "Established" && condition.status == "True"
+                    }) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+        tokio::time::timeout(Duration::from_secs(60), established)
+            .await
+            .expect("the CRD is established within a minute");
+        Resource {
+            group: group.to_owned(),
+            version: "v1".to_owned(),
+            resource: "widgets".to_owned(),
+            namespaced: true,
+        }
+    }
+
+    fn widget_api(&self, widgets: &Resource, namespace: Option<&str>) -> Api<DynamicObject> {
+        let kind = GroupVersionKind::gvk(&widgets.group, &widgets.version, "Widget");
+        let resource = ApiResource::from_gvk_with_plural(&kind, &widgets.resource);
+        match namespace {
+            Some(namespace) => Api::namespaced_with(self.admin.clone(), namespace, &resource),
+            None => Api::all_with(self.admin.clone(), &resource),
+        }
+    }
+
+    async fn widget(&self, widgets: &Resource, namespace: &str, name: &str) {
+        let widget: DynamicObject = serde_json::from_value(json!({
+            "apiVersion": format!("{}/{}", widgets.group, widgets.version),
+            "kind": "Widget",
+            "metadata": { "name": name },
+        }))
+        .unwrap();
+        self.widget_api(widgets, Some(namespace))
+            .create(&PostParams::default(), &widget)
+            .await
+            .unwrap();
+    }
+
+    /// The requests the API server counts for the widgets of `group`, which
+    /// `apiserver_request_total` counts once they end and
+    /// `apiserver_longrunning_requests` while a watch is under way
+    /// ([`RecordLongRunning`]).
+    ///
+    /// [`RecordLongRunning`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L539-L559
+    async fn counted(&self, group: &str) -> Counted {
+        let request = http::Request::get("/metrics").body(Vec::new()).unwrap();
+        let metrics = self.admin.request_text(request).await.unwrap();
+        let sum = |name: &str, scope: &str, verb: &str| -> u64 {
+            let (group, scope) = (format!("group=\"{group}\""), format!("scope=\"{scope}\""));
+            metrics
+                .lines()
+                .filter(|line| {
+                    line.starts_with(name)
+                        && line.contains(&group)
+                        && line.contains(&scope)
+                        && line.contains(verb)
+                })
+                .map(|line| line.rsplit(' ').next().unwrap().parse::<f64>().unwrap() as u64)
+                .sum()
+        };
+        let ended = "apiserver_request_total{";
+        let under_way = "apiserver_longrunning_requests{";
+        Counted {
+            cluster: sum(ended, "cluster", "") + sum(under_way, "cluster", ""),
+            cluster_watches: sum(under_way, "cluster", "verb=\"WATCH\""),
+            namespace_watches: sum(under_way, "namespace", "verb=\"WATCH\""),
+        }
+    }
+
     fn query(&self, namespaces: &[&str]) -> Query {
         Query {
             context: self.context.clone(),
@@ -254,6 +360,12 @@ impl Live {
             selectors: Selectors::default(),
         }
     }
+}
+
+struct Counted {
+    cluster: u64,
+    cluster_watches: u64,
+    namespace_watches: u64,
 }
 
 async fn until<T: Item>(
@@ -471,7 +583,16 @@ async fn a_service_account_without_a_cluster_wide_list_keeps_an_upstream_per_nam
     live.allow_everywhere(&everywhere, "pods", &["list", "watch"], home, "lister")
         .await;
     let config = live.as_account(home, "lister").await;
-    let (hub, clients) = live.hub(Some(&config));
+    let (hub, clients) = live.hub_with(
+        Some(&config),
+        Options {
+            budgets: Budgets {
+                watches: 8,
+                ..Budgets::default()
+            },
+            ..Options::default()
+        },
+    );
     // The authorizer learns of the binding a moment later.
     let allowed = async {
         let all = Api::<Pod>::all(clients.api.clone());
@@ -492,6 +613,82 @@ async fn a_service_account_without_a_cluster_wide_list_keeps_an_upstream_per_nam
     assert_eq!(wide.items().len(), 5, "filtered to the five");
 
     live.revoke_everywhere(&everywhere).await;
+    for namespace in &namespaces {
+        live.delete_namespace(namespace).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_five_namespace_list_of_a_larger_cluster_never_lists_the_cluster() {
+    let live = live().await;
+    let group = format!("hub-{}.twigo.io", twigo_kube::testing::unique());
+    let widgets = live.widgets(&group).await;
+    let mut namespaces = Vec::new();
+    for _ in 0..6 {
+        namespaces.push(live.namespace("hub-wide").await);
+    }
+    let (five, others) = namespaces.split_at(5);
+    for namespace in five {
+        for name in ["w1", "w2"] {
+            live.widget(&widgets, namespace, name).await;
+        }
+    }
+    for n in 0..20 {
+        live.widget(&widgets, &others[0], &format!("w{n}")).await;
+    }
+
+    let collected = async {
+        while live.counted(&group).await.cluster_watches == 0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(120), collected)
+        .await
+        .expect("the garbage collector watches the CRD cluster-wide within two minutes");
+    let before = live.counted(&group).await;
+
+    let (hub, _clients) = live.hub(None);
+    let five: Vec<&str> = five.iter().map(String::as_str).collect();
+    let mut list = hub
+        .rows(Query {
+            resource: widgets.clone(),
+            ..live.query(&five)
+        })
+        .await
+        .unwrap();
+    until(&mut list, |list| ready(list) && list.items().len() == 10).await;
+    let mut scopes: Vec<Scope> = five
+        .iter()
+        .map(|namespace| Scope::Namespace((*namespace).to_owned()))
+        .collect();
+    scopes.sort_by_key(|scope| format!("{scope:?}"));
+    assert_eq!(hub.scopes(), scopes, "an upstream per namespace");
+    let watching = async {
+        while live.counted(&group).await.namespace_watches != 5 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), watching)
+        .await
+        .expect("a watch of each of the five is under way");
+    let after = live.counted(&group).await;
+    assert_eq!(after.cluster, before.cluster, "no request of the cluster");
+
+    live.widget_api(&widgets, None)
+        .list(&ListParams::default().limit(1))
+        .await
+        .unwrap();
+    assert!(
+        live.counted(&group).await.cluster > after.cluster,
+        "a list of the cluster would have been counted"
+    );
+
+    drop(list);
+    Api::<CustomResourceDefinition>::all(live.admin.clone())
+        .delete(&format!("widgets.{group}"), &DeleteParams::default())
+        .await
+        .unwrap();
     for namespace in &namespaces {
         live.delete_namespace(namespace).await;
     }
