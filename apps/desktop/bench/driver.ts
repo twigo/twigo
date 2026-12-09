@@ -1,5 +1,5 @@
 import { listUri } from "@twigo/kube";
-import type { Sort } from "@twigo/protocol";
+import { toIpcError, type Sort } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import type { ListProbe, Probe } from "./probe";
 
@@ -73,16 +73,26 @@ export interface Results {
   filter: Filters;
 }
 
-/** The time from a key's command to the row it moves to painted, in milliseconds, per press. */
+/**
+ * The time from a key's command to the row it moves to painted, in
+ * milliseconds, per press, and why the presses stopped where one failed.
+ */
 export interface Keys {
   last: number[];
   first: number[];
+  lastError: string | null;
+  firstError: string | null;
 }
 
-/** The time from a filter's text typed, and from it cleared, to the rows painted, per repeat. */
+/**
+ * The time from a filter's text typed, and from it cleared, to the rows
+ * painted, per repeat, and why the repeats stopped where one failed.
+ */
 export interface Filters {
   filterMs: number[];
   clearMs: number[];
+  filterError: string | null;
+  clearError: string | null;
 }
 
 function frame(): Promise<number> {
@@ -384,6 +394,19 @@ async function sorts(list: ListProbe): Promise<Results["sort"]> {
   return samples;
 }
 
+/** Takes one sample into `samples`, and returns why it could not be taken, if so. */
+async function sampled(
+  samples: number[],
+  sample: () => Promise<number>,
+): Promise<string | null> {
+  try {
+    samples.push(await sample());
+    return null;
+  } catch (error) {
+    return toIpcError(error).message;
+  }
+}
+
 /** The aria-rowindex of the row that has the cursor, once it is on screen with its data. */
 export function cursorRow(table: HTMLElement): number | undefined {
   const row = table.querySelector<HTMLElement>('[role="row"][data-cursor]');
@@ -414,19 +437,26 @@ async function press(
 }
 
 /** The commands of the End and Home keys, each pressed in turn, from the opposite edge. */
-async function keys(workbench: Workbench): Promise<Keys> {
+export async function keys(workbench: Workbench): Promise<Keys> {
   const table = grid();
   table.focus();
-  const result: Keys = { last: [], first: [] };
+  const result: Keys = {
+    last: [],
+    first: [],
+    lastError: null,
+    firstError: null,
+  };
   for (let i = 0; i < PRESSES; i++) {
-    result.last.push(
-      await press(workbench, table, "list.focusLast", () =>
+    result.lastError = await sampled(result.last, () =>
+      press(workbench, table, "list.focusLast", () =>
         Number(table.getAttribute("aria-rowcount")),
       ),
     );
-    result.first.push(
-      await press(workbench, table, "list.focusFirst", () => FIRST_ROW),
+    if (result.lastError) break;
+    result.firstError = await sampled(result.first, () =>
+      press(workbench, table, "list.focusFirst", () => FIRST_ROW),
     );
+    if (result.firstError) break;
   }
   return result;
 }
@@ -491,22 +521,41 @@ async function refilter(
   return painted - typed;
 }
 
-export async function filters(
-  workbench: Workbench,
-  list: ListProbe,
-  text: string,
-): Promise<Filters> {
+async function openFilter(workbench: Workbench): Promise<HTMLInputElement> {
   grid().focus();
   const lookup = workbench.keys.lookup(document.activeElement);
   if (!workbench.commands.enabled("list.find", lookup)) {
     throw new Error("list.find is not enabled with the pod list focused");
   }
   void workbench.commands.execute("list.find", lookup);
-  const input = await filterField();
-  const result: Filters = { filterMs: [], clearMs: [] };
-  for (let i = 0; i < FILTERS; i++) {
-    result.filterMs.push(await refilter(list, input, text));
-    result.clearMs.push(await refilter(list, input, ""));
+  return filterField();
+}
+
+export async function filters(
+  workbench: Workbench,
+  list: ListProbe,
+  text: string,
+): Promise<Filters> {
+  const result: Filters = {
+    filterMs: [],
+    clearMs: [],
+    filterError: null,
+    clearError: null,
+  };
+  const input = await openFilter(workbench).catch((error: unknown) => {
+    result.filterError = toIpcError(error).message;
+  });
+  if (input) {
+    for (let i = 0; i < FILTERS; i++) {
+      result.filterError = await sampled(result.filterMs, () =>
+        refilter(list, input, text),
+      );
+      if (result.filterError) break;
+      result.clearError = await sampled(result.clearMs, () =>
+        refilter(list, input, ""),
+      );
+      if (result.clearError) break;
+    }
   }
   return result;
 }

@@ -1,8 +1,11 @@
 import { expect, test, vi } from "vitest";
 import type { ListBatch } from "@twigo/protocol";
+import type { Workbench } from "@twigo/workbench";
 import {
   answer,
   cursorRow,
+  filters,
+  keys,
   podsUri,
   shownSort,
   shows,
@@ -213,5 +216,34 @@ test("a view the list answered already is answered at once, and one it never ans
     await never;
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("a key or a filter that cannot run is told in its own row, and the rest still run", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML =
+    '<div role="grid" aria-label="Pods" tabindex="0"></div>';
+  try {
+    const refused = {
+      keys: { lookup: () => ({}) },
+      commands: { enabled: () => false, execute: () => undefined },
+    } as unknown as Workbench;
+    const pressed = keys(refused);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await pressed).toEqual({
+      last: [],
+      first: [],
+      lastError: "list.focusLast is not enabled with the pod list focused",
+      firstError: null,
+    });
+    expect(await filters(refused, new ListProbe(), "scale-000")).toEqual({
+      filterMs: [],
+      clearMs: [],
+      filterError: "list.find is not enabled with the pod list focused",
+      clearError: null,
+    });
+  } finally {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
   }
 });

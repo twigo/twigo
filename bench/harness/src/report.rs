@@ -115,19 +115,26 @@ pub struct Webview {
     pub filter: Filters,
 }
 
-/// The time from a key's command to its row painted, per press.
+/// The time from a key's command to its row painted, per press, and why the presses stopped where
+/// one failed.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Keys {
     pub last: Vec<f64>,
     pub first: Vec<f64>,
+    pub last_error: Option<String>,
+    pub first_error: Option<String>,
 }
 
-/// The time from a filter's text typed, and from it cleared, to the rows painted, per repeat.
+/// The time from a filter's text typed, and from it cleared, to the rows painted, per repeat, and
+/// why the repeats stopped where one failed.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Filters {
     pub filter_ms: Vec<f64>,
     pub clear_ms: Vec<f64>,
+    pub filter_error: Option<String>,
+    pub clear_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -595,38 +602,49 @@ fn judge(inputs: Inputs, targets: &Targets) -> Report {
         ),
     });
 
-    let spread_row = |metric: &str, what: &str, samples: &[f64]| {
+    let spread_row = |metric: &str, what: &str, samples: &[f64], error: &Option<String>| {
         let spread = Spread::of(samples);
-        Row {
-            metric: metric.into(),
-            value: spread.as_ref().map(|s| format!("p50 {:.1} ms", s.p50)),
-            target: "-".into(),
-            status: Status::Shown,
-            measured: format!(
-                "{what}; {}",
-                spread.as_ref().map_or("no samples".into(), spread_text)
-            ),
+        let taken = spread.as_ref().map_or("no samples".into(), spread_text);
+        match error {
+            Some(error) => Row {
+                metric: metric.into(),
+                value: Some("failed".into()),
+                target: "-".into(),
+                status: Status::Shown,
+                measured: format!("{what}; failed: {error}; before it, {taken}"),
+            },
+            None => Row {
+                metric: metric.into(),
+                value: spread.map(|s| format!("p50 {:.1} ms", s.p50)),
+                target: "-".into(),
+                status: Status::Shown,
+                measured: format!("{what}; {taken}"),
+            },
         }
     };
     rows.push(spread_row(
         "Key → painted: End",
         "`list.focusLast`, run as a command with the pod list focused → the last row, with the cursor, painted; pressed from the first row",
         &webview.keys.last,
+        &webview.keys.last_error,
     ));
     rows.push(spread_row(
         "Key → painted: Home",
         "`list.focusFirst`, run as a command with the pod list focused → the first row, with the cursor, painted; pressed from the last row",
         &webview.keys.first,
+        &webview.keys.first_error,
     ));
     rows.push(spread_row(
         "Filter → painted",
         "`list.find`'s field given a text of one namespace → the rows of the view that answers painted, after the change window",
         &webview.filter.filter_ms,
+        &webview.filter.filter_error,
     ));
     rows.push(spread_row(
         "Filter cleared → painted",
         "the same field emptied → the whole list's rows painted",
         &webview.filter.clear_ms,
+        &webview.filter.clear_error,
     ));
 
     let first = &memory[0];
@@ -959,10 +977,14 @@ mod tests {
                 keys: Keys {
                     last: vec![30.0, 10.0, 20.0],
                     first: vec![5.0],
+                    last_error: None,
+                    first_error: None,
                 },
                 filter: Filters {
                     filter_ms: vec![40.0, 60.0, 50.0],
                     clear_ms: vec![70.0],
+                    filter_error: None,
+                    clear_error: None,
                 },
             },
             memory: vec![sample(0.0, 0, webkit(0))],
@@ -1070,6 +1092,33 @@ mod tests {
             value(&report, "Filter cleared → painted"),
             Some("p50 70.0 ms")
         );
+    }
+
+    #[test]
+    fn a_key_or_a_filter_that_failed_is_told_in_its_row_and_no_other_row_changes() {
+        let mut all = inputs(20.0, 16.7, 0);
+        all.webview.keys.last.clear();
+        all.webview.keys.last_error = Some("list.focusLast is not enabled".into());
+        all.webview.filter.clear_error = Some("no rows filtered by \"\"".into());
+        let report = build(all);
+        assert!(report.failed().is_empty());
+        let end = row(&report, "Key → painted: End");
+        assert_eq!(end.value.as_deref(), Some("failed"));
+        assert!(
+            end.measured
+                .ends_with("failed: list.focusLast is not enabled; before it, no samples"),
+            "{}",
+            end.measured
+        );
+        let cleared = row(&report, "Filter cleared → painted");
+        assert_eq!(cleared.value.as_deref(), Some("failed"));
+        assert!(
+            cleared.measured.contains("before it, p50 70.0 ms"),
+            "{}",
+            cleared.measured
+        );
+        assert_eq!(value(&report, "Key → painted: Home"), Some("p50 5.0 ms"));
+        assert_eq!(value(&report, "Filter → painted"), Some("p50 50.0 ms"));
     }
 
     #[test]

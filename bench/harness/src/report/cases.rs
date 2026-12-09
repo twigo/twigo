@@ -215,8 +215,11 @@ fn all_parts_ready(results: &Results) -> String {
     }
 }
 
-fn median(samples: &[f64]) -> String {
-    Spread::of(samples).map_or("-".into(), |s| format!("{:.1} ms", s.p50))
+fn median(samples: &[f64], error: &Option<String>) -> String {
+    match error {
+        Some(error) => format!("failed: {error}"),
+        None => Spread::of(samples).map_or("-".into(), |s| format!("{:.1} ms", s.p50)),
+    }
 }
 
 fn megabytes(bytes: f64) -> String {
@@ -252,11 +255,11 @@ fn values(case: &Measured) -> Vec<String> {
         )
     };
     let (sent, sent_bytes) = events(apiserver);
-    let filter = |pick: fn(&Filters) -> &[f64]| {
-        results
-            .filter
-            .as_ref()
-            .map_or("-".into(), |filter| median(pick(filter)))
+    let filter = |pick: fn(&Filters) -> (&[f64], &Option<String>)| {
+        results.filter.as_ref().map_or("-".into(), |filter| {
+            let (samples, error) = pick(filter);
+            median(samples, error)
+        })
     };
     vec![
         results.rows.to_string(),
@@ -280,8 +283,8 @@ fn values(case: &Measured) -> Vec<String> {
             super::thousands(sent.round() as u32),
             megabytes(sent_bytes)
         )),
-        filter(|f| &f.filter_ms),
-        filter(|f| &f.clear_ms),
+        filter(|f| (&f.filter_ms, &f.filter_error)),
+        filter(|f| (&f.clear_ms, &f.clear_error)),
     ]
 }
 
@@ -409,6 +412,15 @@ apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.027703
             parts,
             filter: None,
         }
+    }
+
+    #[test]
+    fn a_filter_that_failed_is_told_in_its_cell() {
+        assert_eq!(median(&[22.0, 21.0, 37.0], &None), "22.0 ms");
+        assert_eq!(
+            median(&[22.0], &Some("no filter field focused".into())),
+            "failed: no filter field focused"
+        );
     }
 
     #[test]
