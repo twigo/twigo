@@ -79,7 +79,6 @@ fi
 
 created=
 app=
-launched=
 churn=
 sessions_kubeconfig=
 # The directory the phase that runs writes into and waits on: the run's, or a case's.
@@ -293,7 +292,6 @@ launch_app() {
   env -u TWIGO_BENCH_CASE -u TWIGO_BENCH_SESSIONS TWIGO_BENCH="$work" "$@" \
     "$tool" launch "$target/release/twigo" >"$work/app.log" 2>&1 &
   app=$!
-  launched=1
 }
 # The terminal's login shell reads no startup file of the person's, which an empty ZDOTDIR gives it,
 # so that what it prints and runs is the same on every Mac.
@@ -463,7 +461,7 @@ reader_kubeconfig() {
 # around it and the connections the app held once it settled. A step that fails ends the case,
 # and the next one runs.
 case_phase() {
-  local kubeconfig_of_case=$kubeconfig
+  local kubeconfig_of_case=$kubeconfig status=0
   work=$out/cases/$1
   mkdir -p "$work" || return 1
   echo "case $1" >&2
@@ -490,7 +488,10 @@ case_phase() {
   wait_for idle.json 180 || return 1
   cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle || return 1
   wait_for hidden.json 120 || return 1
-  wait "$app" || { fail "the app failed after its last sample" || return 1; }
+  wait "$app" || status=$?
+  # The wait reaped it, and its pid may be another process's by the time the loop signals it.
+  app=
+  [ "$status" -eq 0 ] || fail "the app failed after its last sample" || return 1
 }
 
 # Every case sees the pods of the fixture as nobody churns them.
@@ -502,7 +503,6 @@ if [ "$pods" != 5000 ]; then
   port=${server##*:}
   for name in $CASES; do
     tolerate=case
-    launched=
     case_phase "$name" || true
     tolerate=
     if [ -n "$app" ]; then
@@ -510,7 +510,7 @@ if [ "$pods" != 5000 ]; then
       wait "$app" 2>/dev/null || true
       app=
     fi
-    [ -z "$launched" ] ||
+    [ ! -e "$work/app.log" ] ||
       cp "$HOME/Library/Logs/io.twigo.ide.bench/twigo.log" "$work/twigo.log" 2>/dev/null || true
     rm -f "$work/kubeconfig"
     work=$out
