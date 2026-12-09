@@ -561,7 +561,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     A list the server cannot watch, which polls once it has listed, keeps `ready` while a poll waits, and `stale` while the retry of a failed poll waits.
     A first list whose try failed shows `connecting` again while its retry waits, with that failure as its cause, since no try is out.
     So a list is `queued` only while the context holds every watch it may.
-    It is `stale` only while a try is out or waits out its backoff, or while the retry of a polled list's failed poll waits for its slot.
+    One that has not listed yet is `stale` only while a try is out or waits out its backoff.
   - A streaming list also takes a request slot once its watch is admitted, and gives it back at the end bookmark of its initial events.
     kube-apiserver holds a watch's APF seat until its watch cache has pushed every initial event and the end bookmark to the watch, which waits on the client reading them ([priority-and-fairness.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/server/filters/priority-and-fairness.go#L171-L219), [cache_watcher.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L435-L541)), so a context starts at most 28 lists at once, as paged lists on 1.34 to 1.36, not 1,000.
     Its wait for the slot, as a paged list's for each page's, evicts nothing, since evicting a watch frees no request slot.
@@ -582,7 +582,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - Sessions, meaning exec, attach and port-forward connections, have their own budget (default 64), counted in the same place below every actor.
     A session's permit outlives the `101` response, which `hyper::upgrade::on` drops: the task of the session holds it, a shell's or a forward's connection's, not the upgraded stream, and so does the policy proxy's splice.
     A proxied upgrade takes its session from this budget, not the proxy's 16, and over it gets the proxy's `429` instead of waiting (6.4).
-  - A proxy or server that answers HTTP/1.1 turns every stream back into a connection; the budgets stay the same.
+  - A proxy or server that answers HTTP/1.1 turns every stream back into a connection; the budgets of requests, logs and the proxy's streams stay the same, and watches are 24 at most (Watch connections above).
     Benchmarks tune each of them.
   - When the context holds every watch it may, the least recently used idle upstreams are evicted.
     The counter tells a watch that it waits, through an extension of its request, and that is when the hub evicts one: an idle upstream with a watch open, since evicting one in its backoff or in a paged list frees none.
@@ -1857,7 +1857,8 @@ Extensions add commands, not prefixes.
       A connection's `404` is the forward's only when no other pod is left: with another, the forward stays as it is, its `pod` names where that connection and the next go, and only its `failure` says what happened.
       `Ready` once a proof worked, and, while the forward watches, only if a pod can still be reached when it does.
       A connection's first bytes from its pod prove a forward that is neither `Ready` nor `Failed`, whether a proof is under way or not, and bytes during a probe prove it too.
-      A cluster that does not answer is said so: `the cluster does not answer` once the hub is stale and `the cluster has not answered yet` while it connects, in the forward's reason and in the failure of a connection that waited 20 s for a pod.
+      A cluster that does not answer is said so: `the cluster does not answer` once the hub is stale, in the forward's reason and in the failure of a connection that waited 20 s for a pod.
+      While the hub connects, the forward says `the cluster has not answered yet` only when a 20 s wait for a pod ends then, a connection's or a proof's: in that connection's failure and in the forward's reason, which the hub's connecting alone leaves as it is.
       A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued while its watch waits for one of the context's watches, all taken.
       A forward that already says `the cluster does not answer` keeps that reason while the retry of its pods' first list waits for a request slot, since a proof nobody asked for changes nothing while the pick is unknown.
       A connection whose 20 s end during that wait fails with `the cluster has not answered yet`, and the forward's reason follows it then.
