@@ -1855,7 +1855,10 @@ async fn whole_rows_wait_for_a_whole_list() {
     fake.state().unavailable = usize::MAX;
     let mut dead = hub.rows(query(&["c"])).await.unwrap();
     let started = Instant::now();
-    let failed = dead.whole().await.unwrap_err();
+    let failed = tokio::time::timeout(Duration::from_secs(600), dead.whole())
+        .await
+        .expect("a list that keeps failing is not given up within ten minutes")
+        .unwrap_err();
     assert!(matches!(failed, ViewState::Stale { .. }), "{failed:?}");
     assert_eq!(waits_on(&failed), Some(ErrorCode::ServerUnavailable));
     assert!(started.elapsed() >= 2 * RETRY_WITHIN);
