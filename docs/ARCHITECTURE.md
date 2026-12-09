@@ -531,8 +531,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     - Until a limit is read the context holds at most 24 watches, and a watch that waits meanwhile is not `queued`, since the limit may make room for it.
     - A watch goes on the usable connection with the most watches that has room, so the others empty: one that carries no watch closes, but the last over HTTP/2, which stays for the next.
     - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms.
-      A connection that fails a watch with an error of its own before it has answered any is a failed dial too, with that watch's error: a GOAWAY, an io error or its close, and any error over HTTP/1.1.
-      So is one that hands a watch back unsent before it has answered any.
+      A connection that fails a watch with an error of its own before the pool has recorded an answer of its is a failed dial too, with that watch's error: a GOAWAY, an io error or its close, and any error over HTTP/1.1.
+      So is one that hands a watch back unsent before then.
       A reset of the watch's stream, whether its server sent `RST_STREAM` or h2 reset it on an answer it could not read ([`is_reset`](https://github.com/hyperium/h2/blob/v0.4.21/src/error.rs#L93-L96)), leaves the connection usable, so it opens no window.
       A connection that had a watch reset and then ends before the pool has recorded an answer of its is a failed dial, since h2 keeps the reset as that stream's error when the connection ends right after it ([`recv_reset`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L261-L297), [`handle_error`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L300-L313), [`recv_eof`](https://github.com/hyperium/h2/blob/v0.4.21/src/proto/streams/state.rs#L315-L333)).
       A connection that answers a watch ends the window it opened.
@@ -546,7 +546,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A server that answers a watch and then ends, as `Connection: close` ends an HTTP/1.1 connection, opens no window.
     - A connection that a GOAWAY or its server's close ends takes no new watch.
       hyper hands back unsent the watches it had not sent, as on every connection (Dead connections below), and they go on another usable connection with room, or dial one, so that only those that must dial while the window is open fail as a failed dial's do.
-      The first watch on a new connection, whose stream waits for the server's first SETTINGS, is the request whose stream was opening when the GOAWAY or the close came: it fails with the connection's error (Dead connections below), and the pool sends it on no other connection.
+      When the GOAWAY or the close comes before its stream opens, the first watch on a new connection, whose stream waits for the server's first SETTINGS, is the request whose stream was opening: it fails with the connection's error (Dead connections below), and the pool sends it on no other connection.
       One whose stream had opened when a GOAWAY that names no stream came is the retry layer's to send once more (below), and that try fails in the window its failure opened.
       A GOAWAY that names a new connection's first watch opens the window too, at the hand-back of the next watch placed on that connection, so the watches that must dial before the first watch is answered fail as a failed dial's do.
       That stays, since the pool learns of the GOAWAY only from the hand-back, and until the first watch is answered it cannot tell that GOAWAY from one that named no stream.

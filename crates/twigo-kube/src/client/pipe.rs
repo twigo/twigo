@@ -98,8 +98,9 @@ impl<S> Pipe<S> {
         }
     }
 
-    /// The streams the server allows each HTTP/2 connection, which are
-    /// hyper's 200 unless set.
+    /// The streams the server allows each HTTP/2 connection it serves,
+    /// which are hyper's 200 unless set. A connection an [`Ending`] is for
+    /// gets an empty SETTINGS frame instead, which allows any number.
     pub fn streams(mut self, streams: u32) -> Self {
         self.streams = Some(streams);
         self
