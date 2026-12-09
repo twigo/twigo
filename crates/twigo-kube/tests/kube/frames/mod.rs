@@ -108,13 +108,7 @@ pub async fn holding_first(streams: u32) -> Server {
     tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         let stream = acceptor.accept(tcp).await.unwrap();
-        let answering = Answering {
-            connection: 0,
-            refusal: None,
-            streams: Some(streams),
-            hold: true,
-        };
-        tokio::spawn(answer(stream, answering, log, pinged));
+        tokio::spawn(answer(stream, 0, None, Some(streams), true, log, pinged));
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
             held.lock().unwrap().push(tcp);
@@ -166,13 +160,9 @@ async fn serving(refusal: Option<Refusal>, each: bool, streams: Option<u32>, hol
             // Its error goes unread: the client may close a connection
             // mid-frame.
             let (log, pinged) = (Arc::clone(&log), Arc::clone(&pinged));
-            let answering = Answering {
-                connection,
-                refusal,
-                streams,
-                hold,
-            };
-            tokio::spawn(answer(stream, answering, log, pinged));
+            tokio::spawn(answer(
+                stream, connection, refusal, streams, hold, log, pinged,
+            ));
             connection += 1;
         }
     });
@@ -218,25 +208,15 @@ pub async fn closing(status: StatusCode) -> Server {
     }
 }
 
-struct Answering {
+async fn answer(
+    mut io: impl AsyncRead + AsyncWrite + Unpin,
     connection: usize,
     refusal: Option<Refusal>,
     streams: Option<u32>,
     hold: bool,
-}
-
-async fn answer(
-    mut io: impl AsyncRead + AsyncWrite + Unpin,
-    answering: Answering,
     answered: Arc<Mutex<Vec<(usize, u32)>>>,
     pings: Arc<AtomicUsize>,
 ) -> io::Result<()> {
-    let Answering {
-        connection,
-        refusal,
-        streams,
-        hold,
-    } = answering;
     let mut preface = [0; 24];
     io.read_exact(&mut preface).await?;
     let settings = match streams {
