@@ -25,6 +25,7 @@ const DATA: u8 = 0x0;
 const END_STREAM: u8 = 0x1;
 const END_HEADERS: u8 = 0x4;
 const ACK: u8 = 0x1;
+const MAX_CONCURRENT_STREAMS: u16 = 0x3;
 pub const NO_ERROR: u32 = 0x0;
 pub const REFUSED_STREAM: u32 = 0x7;
 pub const ENHANCE_YOUR_CALM: u32 = 0xb;
@@ -58,6 +59,16 @@ pub struct Server {
 }
 
 pub async fn serve(refusal: Option<Refusal>) -> Server {
+    serving(refusal, None, false).await
+}
+
+/// A server that keeps every stream open, as a watch's, and allows
+/// `streams` on each connection, or any number.
+pub async fn holding(streams: Option<u32>) -> Server {
+    serving(None, streams, true).await
+}
+
+async fn serving(refusal: Option<Refusal>, streams: Option<u32>, hold: bool) -> Server {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_params = CertificateParams::new(Vec::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -95,7 +106,13 @@ pub async fn serve(refusal: Option<Refusal>) -> Server {
             // Its error goes unread: the client may close a connection
             // mid-frame.
             let (log, pinged) = (Arc::clone(&log), Arc::clone(&pinged));
-            tokio::spawn(answer(stream, connection, refusal, log, pinged));
+            let answering = Answering {
+                connection,
+                refusal,
+                streams,
+                hold,
+            };
+            tokio::spawn(answer(stream, answering, log, pinged));
             connection += 1;
         }
     });
@@ -107,16 +124,36 @@ pub async fn serve(refusal: Option<Refusal>) -> Server {
     }
 }
 
-async fn answer(
-    mut io: impl AsyncRead + AsyncWrite + Unpin,
+struct Answering {
     connection: usize,
     refusal: Option<Refusal>,
+    streams: Option<u32>,
+    hold: bool,
+}
+
+async fn answer(
+    mut io: impl AsyncRead + AsyncWrite + Unpin,
+    answering: Answering,
     answered: Arc<Mutex<Vec<(usize, u32)>>>,
     pings: Arc<AtomicUsize>,
 ) -> io::Result<()> {
+    let Answering {
+        connection,
+        refusal,
+        streams,
+        hold,
+    } = answering;
     let mut preface = [0; 24];
     io.read_exact(&mut preface).await?;
-    write(&mut io, SETTINGS, 0, 0, &[]).await?;
+    let settings = match streams {
+        Some(streams) => [
+            &MAX_CONCURRENT_STREAMS.to_be_bytes()[..],
+            &streams.to_be_bytes(),
+        ]
+        .concat(),
+        None => Vec::new(),
+    };
+    write(&mut io, SETTINGS, 0, 0, &settings).await?;
     let mut requests = 0;
     let mut first = 0;
     while let Some((kind, flags, stream, payload)) = read(&mut io).await? {
@@ -170,7 +207,8 @@ async fn answer(
                 }
                 // `:status: 200`, entry 8 of HPACK's static table.
                 write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
-                write(&mut io, DATA, END_STREAM, stream, b"ok").await?;
+                let end = if hold { 0 } else { END_STREAM };
+                write(&mut io, DATA, end, stream, b"ok").await?;
                 answered.lock().unwrap().push((connection, stream));
             }
             _ => {}

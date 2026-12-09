@@ -37,6 +37,7 @@ pub struct Pipe<S> {
     service: S,
     dial: Dial,
     h2: bool,
+    streams: Option<u32>,
 }
 
 impl<S> Pipe<S> {
@@ -45,7 +46,15 @@ impl<S> Pipe<S> {
             service,
             dial: Arc::new(|| Ok(())),
             h2: true,
+            streams: None,
         }
+    }
+
+    /// The streams the server allows each HTTP/2 connection, which are
+    /// hyper's 200 unless set.
+    pub fn streams(mut self, streams: u32) -> Self {
+        self.streams = Some(streams);
+        self
     }
 
     /// Each dial asks `dial` first, and fails with its error, as a socket's
@@ -120,7 +129,11 @@ where
         });
         let io = TokioIo::new(server);
         if self.h2 {
-            tokio::spawn(http2::Builder::new(TokioExecutor::new()).serve_connection(io, serve));
+            let mut builder = http2::Builder::new(TokioExecutor::new());
+            if let Some(streams) = self.streams {
+                builder.max_concurrent_streams(streams);
+            }
+            tokio::spawn(builder.serve_connection(io, serve));
         } else {
             tokio::spawn(
                 http1::Builder::new()
