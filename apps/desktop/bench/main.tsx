@@ -16,7 +16,8 @@ import {
 import { installNativeMenu } from "../src/nativeMenu";
 import { installZoom } from "../src/zoom";
 import { driveCase } from "./case";
-import { drive, podsUri, touch, untouched } from "./driver";
+import { drive, podsUri, touch } from "./driver";
+import { fullRun } from "./order";
 import { Probe } from "./probe";
 import { driveSessions, type Target } from "./sessions";
 import "../src/index.css";
@@ -42,6 +43,10 @@ document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 
 function write(name: string, value: unknown): Promise<void> {
   return invoke("plugin:twigo-bench|write", { name, value });
+}
+
+function quit(): Promise<void> {
+  return invoke("plugin:twigo-bench|quit");
 }
 
 const NOT_VISIBLE =
@@ -169,39 +174,37 @@ async function run(container: HTMLElement) {
     await hide("idle", "hidden", true);
     return;
   }
-  const { measured, list } = await whileVisible(() =>
-    drive(workbench, probe, {
-      space,
-      steady: () => write("steady", {}),
-      visible: () => write("visible", {}),
-    }),
-  );
-  await write("webview", measured);
-  await hide("idle", "hidden", false);
-  const back = becomes("visible");
-  const touched = await back
-    .then(() => whileVisible(() => touch(workbench, list)))
-    .catch(untouched);
-  await write("touches", touched);
-  if (sessions === null) {
-    await invoke("plugin:twigo-bench|quit");
-    return;
-  }
-  await back
-    .then(() =>
+  await fullRun({
+    measure: () =>
       whileVisible(() =>
-        driveSessions(workbench, probe, {
+        drive(workbench, probe, {
           space,
-          context,
-          list: podsUri(space),
-          rows: measured.rows,
-          target: sessions,
-          write,
+          steady: () => write("steady", {}),
+          visible: () => write("visible", {}),
         }),
       ),
-    )
-    .catch(failed("sessions-failure"));
-  await hide("idle-sessions", "hidden-sessions", true);
+    write,
+    idle: () => hide("idle", "hidden", false),
+    back: () => becomes("visible"),
+    touch: (list) => whileVisible(() => touch(workbench, list)),
+    sessions:
+      sessions === null
+        ? null
+        : (rows) =>
+            whileVisible(() =>
+              driveSessions(workbench, probe, {
+                space,
+                context,
+                list: podsUri(space),
+                rows,
+                target: sessions,
+                write,
+              }),
+            ),
+    sessionsFailed: failed("sessions-failure"),
+    idleSessions: () => hide("idle-sessions", "hidden-sessions", true),
+    quit,
+  });
 }
 
 await run(root).catch(async (error: unknown) => {
