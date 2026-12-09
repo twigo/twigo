@@ -993,11 +993,16 @@ async fn a_first_list_whose_retry_waits_for_a_request_slot_is_connecting() {
     assert!(matches!(state, ViewState::Connecting { .. }), "{state:?}");
     assert_eq!(waits_on(&state), Some(ErrorCode::ServerUnavailable));
 
-    let asked = tokio::time::timeout(Duration::from_secs(60), pods.whole()).await;
-    assert!(asked.is_err(), "whole() gave up: {:?}", pods.state());
+    let mut whole = tokio::spawn(async move { pods.whole().await.map(|rows| rows.len()) });
+    let asked = tokio::time::timeout(Duration::from_secs(60), &mut whole).await;
+    assert!(asked.is_err(), "whole() gave up during the wait: {asked:?}");
     drop(slot);
-    let rows = pods.whole().await.expect("it lists once the slot is free");
-    assert_eq!(rows.len(), 1);
+    let rows = tokio::time::timeout(Duration::from_secs(600), whole)
+        .await
+        .expect("no rows within ten minutes of the slot's release")
+        .unwrap()
+        .expect("it lists once the slot is free");
+    assert_eq!(rows, 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1036,8 +1041,14 @@ async fn a_first_list_failing_while_each_retry_waits_for_a_request_slot_is_given
         .expect("still waiting after 300 s")
         .expect_err("it never lists");
     holder.abort();
+    let stopped = holder
+        .await
+        .expect_err("the holder runs until it is aborted");
+    assert!(stopped.is_cancelled(), "{stopped}");
     assert!(matches!(given_up, ViewState::Stale { .. }), "{given_up:?}");
-    let failing = started.elapsed() - *held.lock().unwrap();
+    let held = *held.lock().unwrap();
+    assert!(held > Duration::ZERO, "the request slot was never held");
+    let failing = started.elapsed() - held;
     assert!(failing >= STALE_FOR, "gave up after {failing:?} of failing");
 }
 
@@ -1862,7 +1873,10 @@ async fn whole_rows_wait_for_a_whole_list() {
     fake.state().unavailable = 1;
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
-    let rows = pods.whole().await.expect("one 503 is ridden out");
+    let rows = tokio::time::timeout(Duration::from_secs(600), pods.whole())
+        .await
+        .expect("no rows within ten minutes of one 503")
+        .expect("one 503 is ridden out");
     assert_eq!(rows.len(), 1);
 
     fake.state().hold_initial = true;
@@ -1870,7 +1884,11 @@ async fn whole_rows_wait_for_a_whole_list() {
     let asked = tokio::time::timeout(Duration::from_secs(20), partial.whole());
     assert!(asked.await.is_err(), "no answer before the list ends");
     fake.release_initial();
-    assert!(partial.whole().await.unwrap().is_empty());
+    let rows = tokio::time::timeout(Duration::from_secs(600), partial.whole())
+        .await
+        .expect("no rows within ten minutes of the list's end")
+        .unwrap();
+    assert!(rows.is_empty());
 
     fake.state().unavailable = usize::MAX;
     let mut dead = hub.rows(query(&["c"])).await.unwrap();
@@ -1888,10 +1906,14 @@ async fn whole_rows_wait_for_a_whole_list() {
         .forbidden
         .insert("/api/v1/namespaces/d/pods".to_owned());
     let mut refused = hub.rows(query(&["d"])).await.unwrap();
-    assert!(matches!(
-        refused.whole().await,
-        Err(ViewState::Forbidden { .. })
-    ));
+    let refusal = tokio::time::timeout(Duration::from_secs(600), refused.whole())
+        .await
+        .expect("no refusal within ten minutes of a 403")
+        .map(|rows| rows.len());
+    assert!(
+        matches!(refusal, Err(ViewState::Forbidden { .. })),
+        "{refusal:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
