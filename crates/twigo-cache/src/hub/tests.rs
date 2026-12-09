@@ -1078,6 +1078,33 @@ async fn a_first_list_failing_while_each_retry_waits_for_a_request_slot_is_given
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_listed_polled_list_whose_retry_waits_for_a_request_slot_stays_stale_with_its_rows() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().unwatchable.insert("pods".to_owned());
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("free while the poll backs off");
+    requests_queued(&clients, 1).await;
+    settle().await;
+    let state = pods.state();
+    assert!(matches!(state, ViewState::Stale { .. }), "{state:?}");
+    assert_eq!(waits_on(&state), Some(ErrorCode::ServerUnavailable));
+    assert_eq!(names(&pods), ["p1"]);
+    drop(slot);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_that_waits_for_a_request_slot_takes_no_freed_watch() {
     let fake = Fake::default();
     let (hub, clients) = fake.hub(Budgets {

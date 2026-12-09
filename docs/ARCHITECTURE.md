@@ -546,11 +546,15 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     - Each over HTTP/2 logs at info, with the cluster's `url`, the limit its server advertises and the watches it takes, and logs again when its server changes the limit; over HTTP/1.1, where each watch opens one, a context logs at info only when its watch connections turn to HTTP/1.1, and each connection at trace; `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests and the bench read.
   - A watch, log or request over its budget waits in the counter.
     The proxy's class refuses instead, with the `429` of 6.4.
-    A watch, log or session that waits shows `queued`; a list that waits for a request slot keeps the state of its phase, `connecting`, `syncing` or `relisting`, but a first list whose try failed shows `connecting` again while its retry waits, with that failure as its cause, since no try is out.
-    So a list is `queued` only while the context holds every watch it may, and `stale` only while a try is out or waits out its backoff.
+    A watch, log or session that waits shows `queued`.
+    A list that waits for a request slot keeps the state of its phase, such as `connecting`, `syncing` or `relisting`.
+    A list the server cannot watch, which polls once it has listed, keeps `ready` while a poll waits, and `stale` while the retry of a failed poll waits.
+    A first list whose try failed shows `connecting` again while its retry waits, with that failure as its cause, since no try is out.
+    So a list is `queued` only while the context holds every watch it may.
+    It is `stale` only while a try is out or waits out its backoff, or while the retry of a polled list's failed poll waits for its slot.
   - A streaming list also takes a request slot once its watch is admitted, and gives it back at the end bookmark of its initial events.
     kube-apiserver holds a watch's APF seat until its watch cache has pushed every initial event and the end bookmark to the watch, which waits on the client reading them ([priority-and-fairness.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/server/filters/priority-and-fairness.go#L171-L219), [cache_watcher.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L435-L541)), so a context starts at most 28 lists at once, as paged lists on 1.34 to 1.36, not 1,000.
-    Its wait for the slot, as a paged list's for each page's, keeps the list's state and evicts nothing, since evicting a watch frees no request slot.
+    Its wait for the slot, as a paged list's for each page's, evicts nothing, since evicting a watch frees no request slot.
     A list that goes silent gives the slot back before its probe, which would otherwise wait for it.
   - A request the policy proxy sends carries a marker, `Proxied`, that makes the counter take a stream of the proxy's class whatever its URI, a watch or a followed log included, so it never waits among the hub's, and fail at once with `OverBudget` when they are all taken.
   - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/kube/credentials.rs`).
