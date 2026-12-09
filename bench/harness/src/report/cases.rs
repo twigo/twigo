@@ -191,6 +191,27 @@ fn events(apiserver: &(String, String)) -> (f64, f64) {
     )
 }
 
+/// A reader's list has a part for each namespace it may read, as many as the reader's name says
+/// (`fixture::shape`). Another number means that the cluster grants it something else, which
+/// `fixture check` cannot see in every form: the case then measured another list.
+fn listed_parts(case: &str, parts: &Parts) -> String {
+    let shown = format!(
+        "{} {}, {} omitted",
+        parts.count,
+        if parts.count == 1 { "part" } else { "parts" },
+        parts.omitted
+    );
+    let granted = case
+        .strip_prefix("reader-")
+        .and_then(|namespaces| namespaces.parse::<u32>().ok());
+    match granted {
+        Some(namespaces) if namespaces != parts.count => format!(
+            "{shown}; not the fixture's case: it lets this reader read {namespaces} namespaces"
+        ),
+        _ => shown,
+    }
+}
+
 fn ready(parts: &Parts) -> String {
     let queued: u32 = parts.unready.values().sum();
     let held = parts.count.saturating_sub(queued);
@@ -226,7 +247,7 @@ fn megabytes(bytes: f64) -> String {
     format!("{:.1} MB", bytes / super::MB)
 }
 
-fn values(case: &Measured) -> Vec<String> {
+fn values(name: &str, case: &Measured) -> Vec<String> {
     let Measured {
         results,
         launch,
@@ -263,16 +284,7 @@ fn values(case: &Measured) -> Vec<String> {
     };
     vec![
         results.rows.to_string(),
-        format!(
-            "{} {}, {} omitted",
-            results.parts.count,
-            if results.parts.count == 1 {
-                "part"
-            } else {
-                "parts"
-            },
-            results.parts.omitted
-        ),
+        listed_parts(name, &results.parts),
         format!("{:.0} ms", results.first_rows_at - launch.spawned_at_ms),
         format!("{:.0} ms", results.first_paint_ms),
         all_parts_ready(results),
@@ -309,7 +321,7 @@ pub struct CaseReport {
 /// The rows of one case, every one of them though the case stopped: the first then says why.
 pub fn report(case: &Case) -> CaseReport {
     let values = match &case.measured {
-        Ok(measured) => values(measured),
+        Ok(measured) => values(case.name, measured),
         Err(why) => std::iter::once(format!("not measured: {why}"))
             .chain(std::iter::repeat_n("-".to_owned(), LABELS.len() - 1))
             .collect(),
@@ -418,6 +430,19 @@ apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.027703
             parts,
             filter: None,
         }
+    }
+
+    #[test]
+    fn a_reader_whose_parts_are_not_its_namespaces_is_told_in_its_cell() {
+        assert_eq!(
+            listed_parts("reader-30", &parts(30, 0)),
+            "30 parts, 100 omitted"
+        );
+        assert_eq!(
+            listed_parts("reader-30", &parts(24, 5)),
+            "29 parts, 100 omitted; not the fixture's case: it lets this reader read 30 namespaces"
+        );
+        assert_eq!(listed_parts("five", &parts(1, 0)), "1 part, 100 omitted");
     }
 
     #[test]
