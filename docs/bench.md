@@ -121,7 +121,7 @@ It is one shape resized in place: the Deployments of 20,000 pods are among those
   A ClusterRole `bench-readers-namespaces`, bound to the three, lets them get, list and watch namespaces: a list of every namespace first asks whether the person may list pods cluster-wide, then reads the context's namespaces and asks one access review for each (`ask` in `crates/twigo-cache/src/hub/access.rs`), a review that every authenticated user may create ([`system:basic-user`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go#L370-L373)).
 - **The labels.**
   `bench.twigo.io/fixture=true` is on the namespaces, on the Deployments and on every pod: it says what the fixture's own is.
-  `fixture apply` deletes by it and `fixture check` counts pods by it, `fixture=true` and `fixture!=true`.
+  `fixture apply` deletes by it, and `fixture check` sorts the running pods of one list by it.
   `bench.twigo.io/churn=true` is on the hot pods alone: `twigo-bench churn` selects the pods it restarts by it in every namespace, and `fixture check` counts the running pods that carry it.
   `bench.twigo.io/tier`, `big`, `medium` or `small`, is on the namespaces and the pods, and no code of the harness selects by it.
   The Deployments carry the fixture label alone; both pod labels are on their pod templates.
