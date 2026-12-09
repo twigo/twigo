@@ -135,7 +135,8 @@ enum Phase {
 #[derive(Debug)]
 struct Status {
     phase: Phase,
-    queued: bool,
+    /// What its request waits for in the context's stream counter.
+    waits: Option<Wait>,
     /// The store has held a whole list since the upstream started.
     listed: bool,
     /// The last failure that may pass, which `connecting` and `stale` wait
@@ -150,7 +151,7 @@ impl<T: Item> Upstream<T> {
             store: Store::default(),
             status: Mutex::new(Status {
                 phase: Phase::Connecting,
-                queued: false,
+                waits: None,
                 listed: false,
                 cause: None,
             }),
@@ -213,7 +214,7 @@ impl<T: Item> Upstream<T> {
     pub fn restart(&self) {
         self.store.recover();
         self.update(|status| {
-            status.queued = false;
+            status.waits = None;
             status.phase = if status.listed {
                 Phase::Relisting
             } else {
@@ -223,9 +224,11 @@ impl<T: Item> Upstream<T> {
     }
 
     /// While its watch waits for the budget, the upstream is `queued`; a
-    /// list that waits for a request slot keeps the state of its phase.
-    pub fn set_queued(&self, queued: bool) {
-        self.update(|status| status.queued = queued);
+    /// list that waits for a request slot keeps the state of its phase, but
+    /// a first list whose try failed is `connecting` again, since no try is
+    /// out.
+    pub fn wait(&self, waits: Option<Wait>) {
+        self.update(|status| status.waits = waits);
     }
 
     fn update(&self, change: impl FnOnce(&mut Status)) {
@@ -234,12 +237,15 @@ impl<T: Item> Upstream<T> {
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
         }
-        let view = match (&status.phase, status.queued) {
+        let view = match (&status.phase, status.waits) {
             (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
                 view.clone()
             }
-            (_, true) => ViewState::Queued,
+            (_, Some(Wait::Watch)) => ViewState::Queued,
             (Phase::Connecting, _) => ViewState::Connecting {
+                cause: status.cause.clone(),
+            },
+            (Phase::Stale, Some(Wait::Request)) if !status.listed => ViewState::Connecting {
                 cause: status.cause.clone(),
             },
             (Phase::Syncing(loaded), _) => ViewState::Syncing { loaded: *loaded },
@@ -341,7 +347,7 @@ async fn start<D: Decode>(
         });
     if let Err(view) = ended {
         run.upstream.update(|status| {
-            status.queued = false;
+            status.waits = None;
             status.phase = Phase::Failed(view);
         });
     }
@@ -372,8 +378,8 @@ fn paced(min: Duration, max: Duration) -> ExponentialBackoff {
         .build()
 }
 
-/// Tells the hub when a request of the upstream waits for `wait` and when
-/// it stops, and the upstream too when that is a watch.
+/// Tells the upstream and the hub when a request of the upstream waits for
+/// `wait` and when it stops.
 fn waiting<T: Item>(
     upstream: &Arc<Upstream<T>>,
     hub: &Arc<dyn Fn(Option<Wait>) + Send + Sync>,
@@ -382,12 +388,11 @@ fn waiting<T: Item>(
     let upstream = Arc::downgrade(upstream);
     let hub = Arc::clone(hub);
     Waiting(Arc::new(move |waits| {
-        if wait == Wait::Watch
-            && let Some(upstream) = upstream.upgrade()
-        {
-            upstream.set_queued(waits);
+        let waits = waits.then_some(wait);
+        if let Some(upstream) = upstream.upgrade() {
+            upstream.wait(waits);
         }
-        hub(waits.then_some(wait));
+        hub(waits);
     }))
 }
 

@@ -1010,6 +1010,33 @@ async fn an_unshown_upstream_whose_relist_waits_for_a_request_slot_goes_at_once(
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_first_list_whose_retry_waits_for_a_request_slot_is_connecting() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().unavailable = 1;
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    requests_queued(&clients, 1).await;
+    settle().await;
+    let state = pods.state();
+    assert!(matches!(state, ViewState::Connecting { .. }), "{state:?}");
+    assert_eq!(waits_on(&state), Some(ErrorCode::ServerUnavailable));
+
+    let asked = tokio::time::timeout(Duration::from_secs(60), pods.whole()).await;
+    assert!(asked.is_err(), "whole() gave up: {:?}", pods.state());
+    drop(slot);
+    let rows = pods.whole().await.expect("it lists once the slot is free");
+    assert_eq!(rows.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_watch_resumed_from_a_compacted_version_relists_with_its_rows() {
     let fake = Fake::default();
     fake.add("pods", Some("a"), "p1");
