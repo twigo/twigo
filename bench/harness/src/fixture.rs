@@ -37,6 +37,8 @@ const PAGE: u32 = 500;
 const PODS_PAGE: u32 = 5_000;
 const POLL: Duration = Duration::from_secs(5);
 const STALL: Duration = Duration::from_secs(120);
+/// The namespaces whose pods are the cluster's own, and the one the harness makes for its sessions.
+const OWN: [&str; 3] = ["kube-system", "local-path-storage", "bench-sessions"];
 
 pub struct Options {
     pub kubeconfig: PathBuf,
@@ -101,6 +103,9 @@ struct Observed {
     churned: usize,
     /// How many running pods outside the fixture carry the churn label, by namespace.
     strangers: BTreeMap<String, usize>,
+    /// How many other running pods are neither the fixture's nor in a namespace of [`OWN`], by
+    /// namespace.
+    others: BTreeMap<String, usize>,
 }
 
 /// One way a cluster differs from the shape, and how far off it is, in pods or objects, so that
@@ -256,6 +261,11 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
     for (namespace, pods) in &seen.strangers {
         found.push(Mismatch::by_hand(format!(
             "{namespace}: {pods} running pods carry the churn label and are not the fixture's, so the churn restarts them too: remove them by hand"
+        )));
+    }
+    for (namespace, pods) in &seen.others {
+        found.push(Mismatch::by_hand(format!(
+            "{namespace}: {pods} running pods are not the fixture's, and a list of every namespace shows them too: remove them by hand"
         )));
     }
     if seen.churned != HOT as usize {
@@ -419,6 +429,7 @@ async fn observe(client: &Client) -> Result<Observed, String> {
         running: pods.running,
         churned: pods.churned,
         strangers: pods.strangers,
+        others: pods.others,
     })
 }
 
@@ -549,6 +560,7 @@ struct Pods {
     running: usize,
     churned: usize,
     strangers: BTreeMap<String, usize>,
+    others: BTreeMap<String, usize>,
 }
 
 /// Whether `label` is `true` on an object.
@@ -559,13 +571,13 @@ fn is_true(metadata: &ObjectMeta, label: &str) -> bool {
         .is_some_and(|labels| labels.get(label).is_some_and(|value| value == "true"))
 }
 
-/// The running pods of the fixture, and those anywhere that the churn would restart, counted
-/// from their metadata alone.
+/// The running pods of the fixture, and those that are not its own: the ones the churn would
+/// restart, and the ones outside the namespaces of [`OWN`]. Counted from their metadata alone.
 async fn pods(client: &Client) -> Result<Pods, String> {
     let api = Api::<Pod>::all(client.clone());
-    let running = |label| {
+    let running = |selector: String| {
         ListParams::default()
-            .labels(&format!("{label}=true"))
+            .labels(&selector)
             .fields("status.phase=Running")
             .limit(PODS_PAGE)
     };
@@ -573,9 +585,10 @@ async fn pods(client: &Client) -> Result<Pods, String> {
         running: 0,
         churned: 0,
         strangers: BTreeMap::new(),
+        others: BTreeMap::new(),
     };
     cluster::for_each(
-        running(FIXTURE_LABEL),
+        running(format!("{FIXTURE_LABEL}=true")),
         async |params| api.list_metadata(params).await,
         |pod| {
             counted.running += 1;
@@ -585,19 +598,24 @@ async fn pods(client: &Client) -> Result<Pods, String> {
     .await
     .map_err(|e| format!("listing the fixture's pods: {e}"))?;
     cluster::for_each(
-        running(CHURN_LABEL),
+        running(format!("{FIXTURE_LABEL}!=true")),
         async |params| api.list_metadata(params).await,
         |pod| {
-            if let (false, Some(namespace)) = (
-                is_true(&pod.metadata, FIXTURE_LABEL),
-                pod.metadata.namespace,
-            ) {
-                *counted.strangers.entry(namespace).or_default() += 1;
-            }
+            let Some(namespace) = pod.metadata.namespace.clone() else {
+                return;
+            };
+            let kind = if is_true(&pod.metadata, CHURN_LABEL) {
+                &mut counted.strangers
+            } else if OWN.contains(&namespace.as_str()) {
+                return;
+            } else {
+                &mut counted.others
+            };
+            *kind.entry(namespace).or_default() += 1;
         },
     )
     .await
-    .map_err(|e| format!("listing the churned pods: {e}"))?;
+    .map_err(|e| format!("listing the pods that are not the fixture's: {e}"))?;
     Ok(counted)
 }
 
@@ -701,6 +719,8 @@ fn sample(text: &str, series: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn exact(shape: &Shape) -> Observed {
@@ -738,6 +758,7 @@ mod tests {
             running: shape.pods as usize,
             churned: HOT as usize,
             strangers: BTreeMap::new(),
+            others: BTreeMap::new(),
         }
     }
 
@@ -902,6 +923,63 @@ mod tests {
             "{:?}",
             lines(&found)
         );
+    }
+
+    #[test]
+    fn other_pods_outside_the_clusters_own_namespaces_are_named_with_their_namespace() {
+        let shape = Shape::new(20_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.others.insert("bench".to_owned(), 5_000);
+        let found = mismatches(&shape, &seen);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].by_hand);
+        assert!(
+            found[0]
+                .line
+                .starts_with("bench: 5000 running pods are not the fixture's"),
+            "{:?}",
+            lines(&found)
+        );
+    }
+
+    #[tokio::test]
+    async fn pods_that_are_not_the_fixtures_are_counted_by_what_they_disturb() {
+        let service = tower::service_fn(|request: http::Request<kube::client::Body>| {
+            let foreign = request
+                .uri()
+                .query()
+                .is_some_and(|query| query.contains("fixture%21%3Dtrue"));
+            let pod = |namespace: &str, name: &str, labels: serde_json::Value| json!({ "metadata": { "namespace": namespace, "name": name, "labels": labels } });
+            let items = if foreign {
+                json!([
+                    pod("kube-system", "kindnet", json!({ "app": "kindnet" })),
+                    pod("kube-system", "odd", json!({ CHURN_LABEL: "true" })),
+                    pod("bench-sessions", "shell", json!({})),
+                    pod("bench", "bench-1", json!({ "app": "bench" })),
+                    pod("bench", "bench-2", json!({ "app": "bench" })),
+                ])
+            } else {
+                json!([])
+            };
+            let list = json!({
+                "apiVersion": "meta.k8s.io/v1",
+                "kind": "PartialObjectMetadataList",
+                "metadata": {},
+                "items": items,
+            });
+            async move {
+                Ok::<_, std::convert::Infallible>(http::Response::new(kube::client::Body::from(
+                    list.to_string().into_bytes(),
+                )))
+            }
+        });
+        let found = pods(&Client::new(service, "default")).await.unwrap();
+        assert_eq!(found.running, 0);
+        assert_eq!(
+            found.strangers,
+            BTreeMap::from([("kube-system".to_owned(), 1)])
+        );
+        assert_eq!(found.others, BTreeMap::from([("bench".to_owned(), 2)]));
     }
 
     #[test]
