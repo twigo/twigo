@@ -97,6 +97,7 @@ Limits:
 - WebKit still paints nothing behind a locked screen.
 - The page still goes visually idle once another app is activated, and WebKit then draws it at half speed, a 30 ms frame interval ([AnimationFrameRate.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L33), [AnimationFrameRate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.h#L52)); at this tag no preference turns that off, since `Page::setActivityState` applies it with no setting in between ([Page.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L3408-L3409)).
   It came 21.7–70.4 s into the change window in each of the 23 runs of 2026-11-15 where it came, so after the scroll and the sorts, and the change row read 64–72 ms in the five of them with App Nap off.
+  The bench plugin writes `focus.json`, each time the window gained or lost the focus (Tauri's `Focused` window event) in Unix milliseconds, and the report's row of the change window's frames says how long the window was without the focus in it, which is how it reads slow frames: with a loss, as WebKit's nap, to be run again, and with the focus kept, as the app's own.
 
 ## How each metric is measured
 

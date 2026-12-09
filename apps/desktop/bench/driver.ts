@@ -63,6 +63,9 @@ export interface Measured {
   sort: { column: string; descending: boolean; ms: number }[];
   changes: {
     seconds: number;
+    /** When the window began and ended, in Unix milliseconds, for the report to set beside the window's focus. */
+    from: number;
+    to: number;
     painted: Paint[];
     offscreen: number;
     superseded: number;
@@ -604,6 +607,8 @@ async function changes(
   const pending = new Map<string, string>();
   const result: Measured["changes"] = {
     seconds: CHANGE_SECONDS,
+    from: 0,
+    to: 0,
     painted: [],
     offscreen: 0,
     superseded: 0,
@@ -620,6 +625,7 @@ async function changes(
     }
   });
   await steady();
+  result.from = performance.timeOrigin + performance.now();
   const end = performance.now() + CHANGE_SECONDS * 1000;
   let last: number | undefined;
   while (performance.now() < end) {
@@ -654,6 +660,7 @@ async function changes(
     }
   }
   stop();
+  result.to = performance.timeOrigin + performance.now();
   return result;
 }
 

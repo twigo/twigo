@@ -3,7 +3,7 @@
 //! JSON file, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and what
 //! `TWIGO_BENCH_SESSIONS` holds, `idle` hides the window, says so in `<name>.json`, and after
 //! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again, and `quit`
-//! ends the run.
+//! ends the run. The window's focus is kept in `focus.json` as it changes.
 //!
 //! A run leaves the desktop alone: the window has 40 pt on screen, at the left edge
 //! (`tauri.bench.conf.json`), behind other windows, and the app asks for no focus. WebKit paints
@@ -11,17 +11,39 @@
 //! window is not key, so napping stays off until the window hides.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::ipc::CapabilityBuilder;
 use tauri::plugin::{Builder, TauriPlugin};
 #[cfg(target_os = "macos")]
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent};
 
 const IDLE: Duration = Duration::from_secs(45);
 
 struct Dir(PathBuf);
+
+/// When the main window gained or lost the focus, in Unix milliseconds, for the report to tell
+/// WebKit's half-speed drawing of a window that is not key (docs/bench.md) from the app's own
+/// slow frames.
+#[derive(Default)]
+struct Focus(Mutex<Vec<serde_json::Value>>);
+
+impl Focus {
+    fn note(&self, dir: &Dir, focused: bool) -> Result<(), String> {
+        let mut changes = self.0.lock().map_err(|e| e.to_string())?;
+        changes.push(serde_json::json!({ "atMs": now_ms()?, "focused": focused }));
+        store(dir, "focus", &serde_json::Value::Array(changes.clone()))
+    }
+}
+
+fn now_ms() -> Result<u128, String> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis())
+}
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("twigo-bench")
@@ -35,6 +57,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
             let dir = std::env::var_os("TWIGO_BENCH")
                 .ok_or("a bench build runs only with TWIGO_BENCH set to a directory")?;
             app.manage(Dir(dir.into()));
+            app.manage(Focus::default());
             app.add_capability(
                 CapabilityBuilder::new("bench")
                     .window("main")
@@ -44,6 +67,21 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                     .permission("twigo-bench:allow-quit"),
             )?;
             Ok(())
+        })
+        .on_event(|app, event| {
+            if let RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Focused(focused),
+                ..
+            } = event
+                && label == "main"
+                && let Err(error) = app.state::<Focus>().note(&app.state::<Dir>(), *focused)
+            {
+                #[expect(clippy::print_stderr, reason = "the bench's stderr is its interface")]
+                {
+                    eprintln!("could not record the window's focus: {error}");
+                }
+            }
         })
         .on_page_load(|webview, payload| {
             #[cfg(target_os = "macos")]
@@ -141,9 +179,15 @@ fn show_behind(platform: tauri::webview::PlatformWebview) {
 }
 
 /// The case to run, none for the full run, and the sessions' target, which the full run opens the
-/// sessions for only where the harness sets it.
+/// sessions for only where the harness sets it. It also notes the focus the window has now, the
+/// first of `focus.json`.
 #[tauri::command]
-fn setup() -> Result<serde_json::Value, String> {
+fn setup<R: Runtime>(
+    window: WebviewWindow<R>,
+    dir: State<'_, Dir>,
+    focus: State<'_, Focus>,
+) -> Result<serde_json::Value, String> {
+    focus.note(&dir, window.is_focused().map_err(|e| e.to_string())?)?;
     let case = optional("TWIGO_BENCH_CASE")?;
     let sessions = optional("TWIGO_BENCH_SESSIONS")?
         .map(|text| {
@@ -180,11 +224,7 @@ fn idle<R: Runtime>(
         .with_webview(|platform| allow_app_nap(&platform, true))
         .map_err(|e| e.to_string())?;
     window.hide().map_err(|e| e.to_string())?;
-    let at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    let marker = serde_json::json!({ "atMs": at_ms, "seconds": IDLE.as_secs() });
+    let marker = serde_json::json!({ "atMs": now_ms()?, "seconds": IDLE.as_secs() });
     store(&dir, &name, &marker)?;
     #[expect(
         clippy::disallowed_methods,
