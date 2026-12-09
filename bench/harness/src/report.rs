@@ -2,6 +2,7 @@
 //! sessions add at 5,000, from what the app's bench mode, the process sampler, the churn generator
 //! and the gate's cost wrote into one directory, with the cases of the larger sizes beside it.
 
+mod activity;
 mod cases;
 
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use self::activity::Idle;
 use crate::churn::Summary as Churn;
 use crate::process::{Launch, Process, Sample};
 use crate::sessions::{self, Baseline};
@@ -181,15 +183,6 @@ pub struct Paint {
     pub at: f64,
 }
 
-/// A change of the window's focus in Unix milliseconds, from `focus.json`, whose first entry is
-/// the window's focus when the driver started.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FocusChange {
-    pub at_ms: f64,
-    pub focused: bool,
-}
-
 /// A line of the churn's log: a count it set, and when it sent the patch,
 /// in Unix milliseconds.
 #[derive(Deserialize)]
@@ -253,8 +246,8 @@ pub struct Inputs {
     pub idle: (Sample, Sample),
     pub away: Away,
     pub hidden: Option<Hidden>,
-    /// Absent from a run made before the bench app recorded the window's focus.
-    pub focus: Option<Vec<FocusChange>>,
+    /// WebKit's record of the page's activity state, empty where it was not read.
+    pub activity: Vec<activity::Transition>,
     pub churn: Option<Churn>,
     pub log: Vec<Logged>,
     /// Only a run of 5,000 pods opens the sessions.
@@ -342,7 +335,7 @@ impl Inputs {
             idle: (read(dir, "idle-start.json")?, read(dir, "idle-end.json")?),
             away: read(dir, "idle.json")?,
             hidden: read_optional(dir, "hidden.json")?,
-            focus: read_optional(dir, "focus.json")?,
+            activity: activity::read(dir),
             churn: read_optional(dir, "churn.json")?,
             log: read_log(dir)?,
             sessions,
@@ -481,55 +474,6 @@ impl Regime {
     }
 }
 
-/// What the window's focus did over the change window.
-#[derive(Debug, PartialEq)]
-pub enum Focus {
-    Unrecorded,
-    /// The window never had the focus, so none was lost.
-    Never,
-    Kept,
-    /// The window was without the focus for this many milliseconds of it, having had it before.
-    Lost(f64),
-}
-
-impl Focus {
-    /// From the changes of the window's focus and the span of the change window, whose changes
-    /// before it say the state at its start.
-    pub fn over(changes: Option<&[FocusChange]>, span: Option<(f64, f64)>) -> Focus {
-        let (Some(changes), Some((from, to))) = (changes, span) else {
-            return Focus::Unrecorded;
-        };
-        let Some(first) = changes.first() else {
-            return Focus::Unrecorded;
-        };
-        let mut focused = changes
-            .iter()
-            .take_while(|change| change.at_ms <= from)
-            .last()
-            .unwrap_or(first)
-            .focused;
-        let mut at = from;
-        let mut without = 0.0;
-        for change in changes.iter().filter(|c| c.at_ms > from && c.at_ms < to) {
-            if !focused {
-                without += change.at_ms - at;
-            }
-            at = change.at_ms;
-            focused = change.focused;
-        }
-        if !focused {
-            without += to - at;
-        }
-        if without == 0.0 {
-            Focus::Kept
-        } else if changes.iter().any(|c| c.focused && c.at_ms <= to) {
-            Focus::Lost(without)
-        } else {
-            Focus::Never
-        }
-    }
-}
-
 /// Seconds of the window by the sum of the frame intervals before them, with the median of each,
 /// and the longest interval. None without a frame.
 pub fn regime(frame_ms: &[f64]) -> Option<Regime> {
@@ -590,7 +534,7 @@ pub fn build(inputs: Inputs) -> Report {
         idle,
         away,
         hidden,
-        focus,
+        activity,
         churn,
         log,
         sessions,
@@ -634,41 +578,38 @@ pub fn build(inputs: Inputs) -> Report {
             webview.changes.timed_out,
         ),
     });
-    let focus = Focus::over(
-        focus.as_deref(),
-        webview.changes.from.zip(webview.changes.to),
-    );
+    let page = Idle::over(&activity, webview.changes.from.zip(webview.changes.to));
     rows.push(match regime(&webview.changes.frame_ms) {
         Some(regime) => {
-            let without = match focus {
-                Focus::Lost(ms) => format!(", without the focus {:.1} s", ms / 1000.0),
-                Focus::Kept => ", without the focus 0.0 s".into(),
-                Focus::Never | Focus::Unrecorded => String::new(),
+            let visually_idle = match page {
+                Idle::Held(ms) => format!(", visually idle {:.1} s", ms / 1000.0),
+                Idle::Never => ", visually idle 0.0 s".into(),
+                Idle::NotRead => String::new(),
             };
-            let held = match focus {
-                Focus::Unrecorded => "the window's focus was not recorded".into(),
-                Focus::Never => "the window never had the focus".into(),
-                Focus::Kept => "the window kept the focus".into(),
-                Focus::Lost(ms) => {
-                    format!("the window lost the focus for {:.1} s of it", ms / 1000.0)
-                }
+            let held = match page {
+                Idle::NotRead => "WebKit's record of the page was not read".into(),
+                Idle::Never => "WebKit never held the page visually idle in the window".into(),
+                Idle::Held(ms) => format!(
+                    "WebKit held the page visually idle for {:.1} s of it",
+                    ms / 1000.0
+                ),
             };
-            let drew = match (regime.is_slow(), focus) {
+            let drew = match (regime.is_slow(), page) {
                 (false, _) => "the page drew at full speed",
-                (true, Focus::Lost(_)) => {
+                (true, Idle::Held(_)) => {
                     "the page did not draw as it does at rest: re-run, and do not count this run"
                 }
-                (true, Focus::Kept) => {
-                    "the page drew slowly with the focus kept: the app's own slow frames"
+                (true, Idle::Never) => {
+                    "the page drew slowly without ever being held visually idle: the app's own slow frames"
                 }
-                (true, Focus::Never | Focus::Unrecorded) => {
-                    "the page did not draw as it does at rest, and the record cannot tell WebKit's nap from the app's own slow frames"
+                (true, Idle::NotRead) => {
+                    "the page did not draw as it does at rest, and without the record it cannot tell WebKit's throttle from the app's own slow frames"
                 }
             };
             shown(
                 "  Frames of the change window",
                 format!(
-                    "{} of {} s at half speed, longest {:.0} ms{without}",
+                    "{} of {} s at half speed, longest {:.0} ms{visually_idle}",
                     regime.half_speed, regime.seconds, regime.longest_ms
                 ),
                 format!(
@@ -1137,7 +1078,7 @@ mod tests {
             hidden: Some(Hidden {
                 visibility: "hidden".into(),
             }),
-            focus: None,
+            activity: Vec::new(),
             churn: None,
             sessions: Some(sessions::fixture::inputs(300, 200)),
             cases: Vec::new(),
@@ -1526,100 +1467,106 @@ mod tests {
         assert_eq!(frames.status, Status::Shown);
     }
 
-    fn frames_with_focus(focus: Option<&[(f64, bool)]>, frame_ms: f64) -> (Option<String>, String) {
+    fn frames_with_activity(
+        transitions: &[(f64, u32, u32)],
+        frame_ms: f64,
+    ) -> (Option<String>, String) {
         let mut all = inputs(20.0, 16.7, 0);
         all.webview.changes.frame_ms = vec![frame_ms; 100];
-        all.focus = focus.map(|changes| {
-            changes
-                .iter()
-                .map(|&(at_ms, focused)| FocusChange { at_ms, focused })
-                .collect()
-        });
+        all.activity = transitions
+            .iter()
+            .map(|&(at_ms, from, to)| activity::Transition { at_ms, from, to })
+            .collect();
         let report = build(all);
         let row = row(&report, "Frames of the change window");
         (row.value.clone(), row.measured.clone())
     }
 
+    const CALM: u32 = 30;
+    const VISUALLY_IDLE: u32 = 62;
+
     #[test]
-    fn slow_frames_are_a_nap_only_where_the_window_lost_the_focus_in_the_change_window() {
-        let (value, measured) =
-            frames_with_focus(Some(&[(90_000.0, true), (130_000.0, false)]), 150.0);
+    fn slow_frames_are_a_throttle_only_where_webkit_held_the_page_visually_idle_in_the_change_window()
+     {
+        let (value, measured) = frames_with_activity(
+            &[
+                (90_000.0, CALM, VISUALLY_IDLE),
+                (130_000.0, VISUALLY_IDLE, CALM),
+            ],
+            150.0,
+        );
         assert!(
-            value.unwrap().ends_with(", without the focus 30.0 s"),
+            value.unwrap().ends_with(", visually idle 30.0 s"),
             "{measured}"
         );
-        assert!(measured.contains("the window lost the focus for 30.0 s of it"));
+        assert!(
+            measured.contains("WebKit held the page visually idle for 30.0 s of it"),
+            "{measured}"
+        );
         assert!(
             measured.ends_with("re-run, and do not count this run"),
             "{measured}"
         );
+    }
 
-        let (value, measured) = frames_with_focus(Some(&[(90_000.0, true)]), 150.0);
-        assert!(value.unwrap().ends_with(", without the focus 0.0 s"));
-        assert!(measured.contains("the window kept the focus"), "{measured}");
+    #[test]
+    fn slow_frames_with_the_page_never_visually_idle_are_the_apps_own() {
+        let (value, measured) = frames_with_activity(&[(90_000.0, CALM, CALM + 1)], 150.0);
+        assert!(value.unwrap().ends_with(", visually idle 0.0 s"));
+        assert!(
+            measured.contains("WebKit never held the page visually idle in the window"),
+            "{measured}"
+        );
         assert!(
             measured.ends_with("the app's own slow frames"),
             "{measured}"
         );
         assert!(!measured.contains("re-run"), "{measured}");
-
-        let (_, measured) = frames_with_focus(Some(&[(90_000.0, true)]), 16.7);
-        assert!(
-            measured.ends_with("the page drew at full speed"),
-            "{measured}"
-        );
     }
 
     #[test]
-    fn a_run_whose_window_focus_was_not_recorded_is_not_guessed_at() {
-        let (value, measured) = frames_with_focus(None, 150.0);
-        assert!(!value.unwrap().contains("without the focus"));
+    fn slow_frames_without_the_record_are_not_guessed_at() {
+        let (value, measured) = frames_with_activity(&[], 150.0);
+        assert!(!value.unwrap().contains("visually idle"));
         assert!(
-            measured.contains("the window's focus was not recorded"),
+            measured.contains("WebKit's record of the page was not read"),
             "{measured}"
         );
         assert!(!measured.contains("re-run"), "{measured}");
-        assert!(measured.contains("cannot tell WebKit's nap"), "{measured}");
-    }
-
-    #[test]
-    fn a_window_that_never_had_the_focus_lost_none() {
-        let (_, measured) = frames_with_focus(Some(&[(90_000.0, false)]), 150.0);
         assert!(
-            measured.contains("the window never had the focus"),
+            measured.ends_with("it cannot tell WebKit's throttle from the app's own slow frames"),
             "{measured}"
         );
-        assert!(!measured.contains("re-run"), "{measured}");
     }
 
     #[test]
-    fn the_time_without_the_focus_is_counted_from_the_state_at_the_start_of_the_window() {
-        let change = |at_ms, focused| FocusChange { at_ms, focused };
-        let over = |changes: &[FocusChange]| Focus::over(Some(changes), Some((100.0, 200.0)));
-        assert_eq!(over(&[change(50.0, true)]), Focus::Kept);
-        assert_eq!(over(&[change(50.0, false)]), Focus::Never);
-        assert_eq!(
-            over(&[change(10.0, true), change(50.0, false)]),
-            Focus::Lost(100.0),
-            "lost before the window began, and not got back"
-        );
-        assert_eq!(
-            over(&[
-                change(10.0, true),
-                change(120.0, false),
-                change(150.0, true),
-                change(180.0, false),
-                change(250.0, true),
-            ]),
-            Focus::Lost(50.0),
-            "30 ms and 20 ms inside the window, and a change after it"
-        );
-        assert_eq!(over(&[change(250.0, false)]), Focus::Never);
-        assert_eq!(Focus::over(None, Some((100.0, 200.0))), Focus::Unrecorded);
-        assert_eq!(
-            Focus::over(Some(&[change(1.0, true)]), None),
-            Focus::Unrecorded
-        );
+    fn frames_at_full_speed_say_so_whatever_the_record_says() {
+        for transitions in [
+            &[][..],
+            &[(90_000.0, CALM, CALM + 1)],
+            &[(90_000.0, CALM, VISUALLY_IDLE)],
+        ] {
+            let (_, measured) = frames_with_activity(transitions, 16.7);
+            assert!(
+                measured.ends_with("the page drew at full speed"),
+                "{measured}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_real_runs_record_gives_its_row() {
+        let mut all = inputs(20.0, 16.7, 0);
+        all.webview.changes.from = Some(1_796_804_152_012.0);
+        all.webview.changes.to = Some(1_796_804_212_019.0);
+        all.webview.changes.frame_ms = vec![33.0; 100];
+        all.activity = activity::read(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures"
+        )));
+        let report = build(all);
+        let value = value(&report, "Frames of the change window").unwrap();
+        assert!(value.ends_with("visually idle 33.8 s"), "{value}");
     }
 
     fn put(dir: &Path, name: &str, value: serde_json::Value) {
