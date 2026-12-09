@@ -101,13 +101,6 @@ struct InPool {
 }
 
 impl Open {
-    fn in_pool(&self) -> Option<&InPool> {
-        match &self.of {
-            Of::Api(in_pool) => Some(in_pool),
-            Of::Watch(_) => None,
-        }
-    }
-
     fn retire(&mut self) {
         self.retired = true;
         match &self.of {
@@ -313,8 +306,7 @@ impl Connections {
 
     fn usable(&self) -> bool {
         self.state().open.values().any(|open| {
-            open.in_pool()
-                .is_some_and(|in_pool| in_pool.served && !open.retired && !in_pool.passed)
+            matches!(&open.of, Of::Api(in_pool) if in_pool.served && !open.retired && !in_pool.passed)
         })
     }
 
