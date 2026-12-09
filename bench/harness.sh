@@ -303,7 +303,8 @@ full=(TWIGO_KUBECONFIG="$kubeconfig" ZDOTDIR="$out/zdotdir")
 launch_app "${full[@]}"
 full_app=$app
 
-# The webview writes failure.json and then idle.json, so a failure is checked after the file.
+# The webview writes failure.json and then idle-sessions.json, so a failure is checked after the
+# file too.
 wait_for() {
   local file=$1 left=$2
   while :; do
