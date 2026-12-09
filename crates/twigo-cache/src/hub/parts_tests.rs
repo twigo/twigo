@@ -894,7 +894,10 @@ async fn a_list_of_all_namespaces_is_whole_only_once_it_has_resolved_and_listed(
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut list = hub.rows(query(&[])).await.unwrap();
 
-    let rows = list.whole().await.unwrap();
+    let rows = tokio::time::timeout(Duration::from_secs(600), list.whole())
+        .await
+        .expect("no rows within ten minutes of the reviews")
+        .unwrap();
     assert_eq!(rows.len(), 1);
 }
 
