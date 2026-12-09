@@ -530,8 +530,10 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A later SETTINGS that changes the limit resizes the watches the same way: a lowered size takes back the free watches at once and the others as they end.
     - Until a limit is read the context holds at most 24 watches, and a watch that waits meanwhile is not `queued`, since the limit may make room for it.
     - A watch goes on the usable connection with the most watches that has room, so the others empty: one that carries no watch closes, but the last over HTTP/2, which stays for the next.
-    - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms, so a server that refuses connections is dialled at most once in 500 ms, not once per watch.
-    - A connection that a GOAWAY or its server's close ends takes no new watch: hyper hands back unsent the watches it had not sent, and they go on another.
+    - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms.
+      A connection that ends, or hands back unsent a watch it carries, before it has answered one is a failed dial too, from its end and with its error, so a server that refuses connections, or ends each one before it answers, is dialled at most once in 500 ms, not once per watch.
+    - A connection that a GOAWAY or its server's close ends takes no new watch: hyper hands back unsent the watches it had not sent ([`Envelope`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/dispatch.rs#L213-L224)), and they go on another once it has answered a watch, or fail as a failed dial's do before that.
+      The first watch on a new connection, whose stream waits for the server's first SETTINGS, fails with the connection's error when the GOAWAY or the close comes before its stream opens, since hyper answers it with no request to send again ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)), and it is sent on no other new connection, as hyper-util sends no request again that a new connection handed back ([`send_request`](https://github.com/hyperium/hyper-util/blob/v0.1.21/src/client/legacy/client.rs#L241-L272)).
     - Each logs at info, with the cluster's `url`, its protocol, the limit its server advertises and the watches it takes, and logs again when its server changes the limit; `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests and the bench read.
   - A watch, log or request over its budget waits in the counter and shows `queued`.
     The proxy's class refuses instead, with the `429` of 6.4.
@@ -573,6 +575,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     A failed ping closes it.
     Both take client-go's timings: keepalive after 30 s, and a ping once the connection has read nothing for 30 s, answered within 15 s.
   - A request the server never processed is retried once, whatever its method (RFC 9113, 8.7): a stream above the last one a GOAWAY names, whatever its code, or one refused with `REFUSED_STREAM`.
+    A request whose stream had not opened when the GOAWAY or the close came fails with the connection's error instead, as the first watch on a new watch connection does (Watch connections above): hyper gives it no stream to name and no request back ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)).
     The streams below that id run on, and fail if the connection closes under them.
   - An idle timer expects an event or a bookmark within 120 s: the watch cache sends a bookmark roughly every minute ([`nextBookmarkTime`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L233-L264)), so two are missing.
     When it fires, a probe, `GET /version`, goes over the watch's own connection first, on the stream kept for it, or over the api connection where the watch's is HTTP/1.1.

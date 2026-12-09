@@ -42,7 +42,7 @@ pub use counter::{
     Waiting,
 };
 #[cfg(any(test, feature = "test-util"))]
-pub use pipe::{Over, Pipe, Piped};
+pub use pipe::{Ending, Over, Pipe, Piped};
 pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};
 pub use twigo_policy::{Actor, Gate, Server};
 pub use watches::WatchConnection;

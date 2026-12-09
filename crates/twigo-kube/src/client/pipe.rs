@@ -22,7 +22,7 @@ use hyper::server::conn::{http1, http2};
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use kube::client::Body;
-use tokio::io::DuplexStream;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tower::{BoxError, Service, ServiceExt};
 
 const BUFFER: usize = 64 * 1024;
@@ -44,7 +44,17 @@ pub struct Pipe<S> {
     dial: Dial,
     h2: bool,
     streams: Option<u32>,
+    ending: Option<Ending>,
     dialled: Arc<AtomicUsize>,
+}
+
+/// How a server ends each HTTP/2 connection right after its preface, the
+/// SETTINGS frame that starts its side.
+#[derive(Debug, Clone, Copy)]
+pub enum Ending {
+    /// A GOAWAY that names no stream, with the connection left open.
+    GoAway,
+    Close,
 }
 
 impl<S> Pipe<S> {
@@ -54,6 +64,7 @@ impl<S> Pipe<S> {
             dial: Arc::new(|| Ok(())),
             h2: true,
             streams: None,
+            ending: None,
             dialled: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -77,6 +88,12 @@ impl<S> Pipe<S> {
 
     pub(super) fn http1(mut self) -> Self {
         self.h2 = false;
+        self
+    }
+
+    /// The server answers nothing, and ends each connection as `ending` says.
+    pub fn ending(mut self, ending: Ending) -> Self {
+        self.ending = Some(ending);
         self
     }
 }
@@ -137,17 +154,18 @@ where
                     .map_err(Into::into)
             }
         });
-        let io = TokioIo::new(server);
-        if self.h2 {
+        if let Some(ending) = self.ending {
+            tokio::spawn(end(server, ending));
+        } else if self.h2 {
             let mut builder = http2::Builder::new(TokioExecutor::new());
             if let Some(streams) = self.streams {
                 builder.max_concurrent_streams(streams);
             }
-            tokio::spawn(builder.serve_connection(io, serve));
+            tokio::spawn(builder.serve_connection(TokioIo::new(server), serve));
         } else {
             tokio::spawn(
                 http1::Builder::new()
-                    .serve_connection(io, serve)
+                    .serve_connection(TokioIo::new(server), serve)
                     .with_upgrades(),
             );
         }
@@ -156,6 +174,19 @@ where
             h2: self.h2,
         }
     }
+}
+
+async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
+    const SETTINGS: [u8; 9] = [0, 0, 0, 0x4, 0, 0, 0, 0, 0];
+    const GOAWAY: [u8; 17] = [0, 0, 8, 0x7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut preface = [0; 24];
+    io.read_exact(&mut preface).await?;
+    io.write_all(&SETTINGS).await?;
+    if let Ending::GoAway = ending {
+        io.write_all(&GOAWAY).await?;
+        io.read_to_end(&mut Vec::new()).await?;
+    }
+    Ok(())
 }
 
 /// The clients' end of a pipe.
