@@ -1,11 +1,12 @@
 # The bench harness
 
 M0 step 7, 2026-11-01; on the Rust list path since M1 step 7, 2026-11-02.
-The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) at 5k pods in the real Tauri app, the cluster's pods coming through the watch hub, the query view and the batcher.
-It also runs at 20,000 and 50,000 pods, where it shows the same rows against no target and adds four cases of a list's reach ([the fixture](#the-fixture), [the cases](#the-cases)).
+The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) at 5,000, 20,000 and 50,000 pods in the real Tauri app, the cluster's pods coming through the watch hub, the query view and the batcher ([the fixture](#the-fixture), [the results](#results-on-the-fixture)).
+At 20,000 and 50,000 pods it runs four cases of a list's reach in place of the sessions ([the cases](#the-cases)).
 
-- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked, `kubectl` on `PATH` and an account in the `admin` group, which `log show` needs ([the window](#the-window)).
-  `--pods` is 5,000 where it is left out, the size the targets judge; any other count exits 2.
+- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked and `kubectl` on `PATH`.
+  It reads WebKit's record of the page with `log show`, as an account in the `admin` group in every run so far; whether an account outside it may read those entries was not tried ([the window](#the-window)).
+  `--pods` is 5,000 where it is left out; any other count exits 2.
   The app asks for no focus and its window stays behind others, so the desktop stays in use; the bench app was in front within about a second of each launch all the same, and WebKit counts the window active at the start, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
   Without a kubeconfig the harness builds `twigo-bench`, creates a kind 1.37 cluster with kwok (`bench/cluster.sh up bench 1.37`), makes [the fixture](#the-fixture) on it (`twigo-bench fixture apply --pods N`) and deletes the cluster at the end.
   `bench/cluster.sh` gives each kwok node room for 1,000 pods, and the harness asks for a fifth more nodes than the pods need, never fewer than 10: 10, 24 and 60 nodes at 5,000, 20,000 and 50,000 pods (`nodes=$(((12 * pods + 9999) / 10000))` in `bench/harness.sh`).
@@ -37,7 +38,7 @@ Steps 8 to 10, the sessions, run at 5,000 pods only, and step 11 runs the cases 
    At every size it waits 5 s, then samples CPU time at the start and the end of 20 s.
 6. The driver writes `webview.json`, which holds everything the judged rows and the frames need, and calls `idle`: the app hides its window, writes `idle.json` and shows the window again 45 s later.
    The harness waits 5 s, then samples CPU time at the start and the end of 30 s.
-   At 5,000 pods, where the row is judged, the report fails it when the window was shown again before that sample ended, which `idle.json`'s time and the 45 s tell; at every size it says how long before the window's return the sample ended: 8.9 to 9.9 s in the four runs of 2026-11-26 (the sample ended 35.06 to 36.06 s after the hide).
+   The report fails the row when the window was shown again before that sample ended, which `idle.json`'s time and the 45 s tell, and says how long before the window's return the sample ended: 8.9 to 9.9 s in the four runs of 2026-11-26 (the sample ended 35.06 to 36.06 s after the hide).
 7. The driver, with the window on screen again, presses End and Home on the list ten times each, in turn, and filters it by one namespace's name (`scale-000`, a big namespace of the fixture at every size) and clears the filter three times, each timed to the rows painted, then empties the filter, gives the focus back to where it was and writes `touches.json`.
    They come after every judged measure since they leave a row with the cursor in the list.
    The harness waits for that file for 120 s and goes on without it ([what a failure does](#what-a-failure-does)).
@@ -77,7 +78,8 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
   A window that does not come back within 90 s of the hide leaves the keys and the filter unmeasured, and at 5,000 pods the sessions too, each row saying the same cause: the document did not turn visible within 90000 ms.
 - **WebKit's record of the page** never fails the run.
-  A `log show` that fails or prints nothing leaves `activity.ndjson` absent or without a transition, the harness says so on stderr, and the row of the change window's frames says that the record was not read ([the window](#the-window)).
+  A `log show` that fails leaves no `activity.ndjson`, and the harness says so on stderr; one that prints no transition leaves a file without one, and the harness says nothing.
+  Either way the row of the change window's frames says that the record was not read ([the window](#the-window)).
 - **The churn exiting after it** fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
   Where it exits while the harness waits for a file of the sessions' part or of the keys and the filter, that part's rows say so; one that exits later is told on stderr alone.
 - **The app exiting with a failure of its own after it** fails the run too, wherever it falls: in the sessions' part, in the keys and the filter, or once they are done.
@@ -213,7 +215,7 @@ The container's memory is `docker stats --no-stream` of the control plane's cont
 At 20,000 and 50,000 pods the harness runs four cases after the main run, with the churn stopped, and the report prints them in a table of their own under the main one: "shown, never judged".
 A case is a fresh launch of the app that opens one pod list and holds it for the harness to sample.
 They ask what a list of a few namespaces and a list of a reader's namespaces cost the API server and the app on a cluster of that size.
-No case has been run for this document, so no number of one stands here.
+What they read on 2026-12-09 is in [the results](#the-cases-at-20000-and-50000-pods).
 
 - **`five`**: the admin's list of `scale-008` to `scale-012`, the first five medium namespaces, which hold 835 pods at 20,000 and 2,500 at 50,000 (by `Shape::new`, computed on 2026-12-09).
   Five is the smallest selection that the hub reads cluster-wide: up to four namespaces get an upstream each, and more than four share one cluster-wide upstream, where the person may list pods cluster-wide, and the rows are filtered by namespace (`NAMESPACES` in `crates/twigo-cache/src/hub.rs`, [ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched), `settling` in `crates/twigo-cache/src/hub/subscription.rs`).
@@ -277,6 +279,12 @@ No case has been run for this document, so no number of one stands here.
 - **Events are counted for every watcher.**
   `apiserver_watch_events_total` counts an event once for each watcher it is written to, the app's and any other client's.
   The harness stops the churn so that nothing else changes a pod, and does not check that no other client watches pods.
+- **kwok reads every pod again every few minutes.**
+  kwok's controller opens its watch of the pods of every namespace at resource version 0, and when the watch's timeout ends it opens the next one at 0 again, so the API server sends it every pod once more: `GET /api/v1/pods?allowWatchBookmarks=true&fieldSelector=spec.nodeName!=&resourceVersion=0&watch=true` from `kwok/v0.8.0`, with timeouts of 435, 309 and 397 s in the three seen.
+  The API server counts those pods as events and the watch as one more streaming list at cluster scope.
+  Seen on 2026-12-09 on kind 1.37.0 with 50,131 pods, with an audit policy that logs every list and watch of pods: across two reads of `/metrics` 10 s apart the pod events grew by 50,135 and the cluster-scope streaming lists by one, and kwok's request, at 12:51:32 UTC, was the only request for pods between them.
+  So a case whose two snapshots have such a watch between them reads about as many events more as the cluster has pods, and one more streaming list at cluster scope, which no reader can make and `five` makes once.
+  Why kwok's watch starts at 0 each time was not looked into.
 - **What 1.33 reports.**
   Its events' series are labelled by `kind`, where 1.37's are by `resource` ([`WatchEvents` at 1.33.12](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L172-L190)), which the harness reads by either label; the other series are labelled as 1.37's.
   It counts the event once for each watcher ([watch.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/watch.go#L274)), and observes the size of the object's bytes when it is serialized, once for each serialization that the watchers share ([response.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go#L206), [caching_object.go](https://github.com/kubernetes/kubernetes/blob/v1.33.12/staging/src/k8s.io/apiserver/pkg/storage/cacher/caching_object.go#L136-L146)).
@@ -319,7 +327,7 @@ A run leaves the desktop alone, and its numbers do not depend on what the deskto
 
 - The window has 40 pt on screen, at the screen's left edge, behind other windows: `x` and `focus` in `src-tauri/tauri.bench.conf.json`.
 - The app asks for no focus: `activate_ignoring_other_apps(false)` and the `Accessory` activation policy, so it has no Dock icon either.
-  In the run [below](#webkits-record-of-the-page) the bench app was in front within about a second of each of its five launches all the same, and WebKit counted its window active; why is not known.
+  In the runs [below](#webkits-record-of-the-page) WebKit counted the window active within about a second of each launch all the same, and in the attended one the bench app was the front app by then; why is not known.
 - WebKit pauses a page in a window it counts as covered, so the bench turns that off with `_setWindowOcclusionDetectionEnabled:` ([WKWebViewPrivate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h#L876)).
   That setter only stores its flag ([WebViewImpl.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebKit/UIProcess/mac/WebViewImpl.h#L438)), and the page stayed `hidden` until the view was hidden and shown once, as the page starts.
 - A process activity keeps App Nap away from the app's process only.
@@ -349,7 +357,7 @@ The two numbers are the state before and after, bits of `ActivityState` ([Activi
   It takes it at every size once the app of the full run is gone and before the report, so no wait, sleep or sample of the run moves; entries of 01:27 were still readable at 09:35 of the same day (2026-12-09), so the end of the run is early enough.
   The process is the full run's app by its pid and the time is its launch's, from `launch.json`, so another Twigo on the machine and an earlier process with the same pid are not read.
   The cases' launches are not recorded, since only the full run has a change window.
-  `log show` needs an account in the `admin` group; the account of the run below was in it, and a run without it was not tried.
+  The account of the runs below is in the `admin` group; whether `log show` gives these entries to an account outside it was not tried.
   A `log show` that fails or prints nothing fails nothing: the file is then absent or holds no transition.
 - **The report.**
   For the change window, `changes.from` to `changes.to` of `webview.json` in Unix milliseconds, `twigo-bench report` adds up how long the page was visually idle: from each transition whose new state has the bit to the next whose new state has not, cut to the window, the state before the first transition being that line's `from`.
@@ -370,14 +378,24 @@ The two numbers are the state before and after, bits of `ActivityState` ([Activi
 Measured in one run of the harness at 50,000 pods on kind 1.37.0 on 2026-12-09, with a person at the Mac, whose five launches were the full run's and the four cases':
 
 - The window was active within about a second of each launch: the bench app was the front app within about a second of its spawn, and WebKit's state held `WindowIsActive` about 80 ms after the view was in a window.
-  The person switched to another app 1.0 to 12.0 s after each launch, to Terminal four times and to another app once, and `WindowIsActive` cleared in each.
+  The person switched to another app after each launch, to Terminal four times and to another app once, and `WindowIsActive` cleared 1.3 to 12.1 s after it was set.
 - `IsVisuallyIdle` was set 34.9, 37.1, 22.4 and 52.5 s after the window stopped being active in four of the launches, each time at second 18 or 48 of a minute.
   In the other, the case `five`, the window was hidden 57.1 s after it stopped being active, before the flag was set.
 - In the full run `IsVisuallyIdle` was set in second 26 of the change window, and half speed began in the same second: seconds 0 to 25 drew 59 to 61 frames with a 17 ms median, seconds 26 to 59 drew 28 to 35 frames with a 33 ms median, 34 of 60 s at half speed.
 - When the full run's window was hidden the state went from 62 to 50, and when it was shown again from 50 to 28, the flag clear.
 
-Not known: whether a page whose window stays active turns visually idle.
-In every launch of that run the window stopped being active first.
+In the fifteen runs of the same day with nobody at the Mac ([the results](#results-on-the-fixture)), read from each run's `activity.ndjson`:
+
+- The full run's window was active 0.9 to 1.0 s after the launch, and 3.8 s after it in the one run whose launch was slow, and stayed active until the window was hidden for the idle sample, 100.3 to 103.4 s later.
+  The change window lies inside that time, and the page was never visually idle in it.
+- Shown again 45 s later, the window was not active: the state went from 50 to 28, in nine of the runs through 60 in the same instant.
+  In the five runs at 5,000 pods it then stayed on screen and not active for 242 s, through the sessions' part, and `IsVisuallyIdle` was not set again until the window was hidden.
+
+In all 55 launches of those runs, the cases' among them, read from the same log for each bench app, the window was active 30 to 94 ms after the view was in a window, stayed active for 58 to 175 s, and the page was visually idle on screen only for 6 to 44 ms as the window was shown again.
+
+So a window that is not active does not make its page visually idle by itself, and no page turned visually idle in a window that stayed active, for as long as 175 s.
+In the attended run the flag came 22 to 53 s after the person switched to another app, and in the unattended runs no other app was switched to.
+Not known: what sets the flag after such a switch, and whether anything but a switch does.
 
 ## How each metric is measured
 
@@ -407,7 +425,7 @@ In every launch of that run the window stopped being active first.
 | Gate, share of the core's CPU          | An estimate ([how](#what-the-gate-takes)); shown, never judged                                                                                                                                                                                                                                                |
 
 `twigo-bench report`, and so the harness, exits 1 when a judged row misses its target.
-Only the column of 5,000 pods has targets (`Pods::targets` in `bench/harness/src/report.rs`): at 20,000 and 50,000 pods every row reads `no target yet` or `-` and none is judged, so those runs exit 1 only for a failure of the run itself ([what a failure does](#what-a-failure-does)).
+Each size has its column of targets (`Pods::targets` in `bench/harness/src/report.rs`, [the targets](#the-targets)): first paint, sort and core footprint grow with the pod count, and the other four are the same at every size.
 The fixture's pods all run, which `fixture check` requires, so a Status sort would leave the first rows in the order of their ids either way, and the driver stops when a click leaves them as they were: the sort sequence is Status-free.
 
 ## The sessions
@@ -530,7 +548,130 @@ Measured on 2026-11-01 on an Apple M4 Max (16 cores, 48 GB), macOS 27.0, Docker 
 - SIGINT after 3 s stopped with 278 changes logged and the summary printed, exit 0.
 - A copy of the kubeconfig with its context renamed `prod-eu` was refused, exit 1.
 
+## Results on the fixture
+
+`bench/harness.sh --pods N <kubeconfig>` five times in turn at 5,000 pods, then at 20,000, then at 50,000, on 2026-12-09 from 08:59 to 12:34 UTC, on commit 7ddee85c with nothing uncommitted.
+The cluster was one kind 1.37 cluster with 60 kwok nodes that `bench/cluster.sh up` made and `twigo-bench fixture apply` brought to each size in turn ([the fixture](#the-fixture)), on an Apple M4 Max (48 GB, macOS 27.2.1) with the screen unlocked and nobody at the Mac.
+
+All fifteen ended with their report.
+Judged again by `twigo-bench report` over the fifteen directories with [the targets](#the-targets) below, which these runs set for 20,000 and 50,000 pods, every judged row of every run passes.
+In each, the change window's 60 s drew at full speed, its longest frame 20 to 24 ms, and WebKit never held the page visually idle ([WebKit's record of the page](#webkits-record-of-the-page)).
+
+Each cell is the range of the five runs.
+
+| Metric                               | 5,000 pods   | Target   | 20,000 pods   | Target   | 50,000 pods    | Target   |
+| ------------------------------------ | ------------ | -------- | ------------- | -------- | -------------- | -------- |
+| First paint after the space connects | 343–544 ms   | < 1 s    | 969–1,297 ms  | < 1.5 s  | 2,404–2,864 ms | < 3.5 s  |
+| Launch → first rows                  | 1.47–1.64 s  | -        | 2.08–5.27 s   | -        | 3.61–3.97 s    | -        |
+| Change → painted cell, p95           | 61.7–75.8 ms | < 150 ms | 60.3–66.9 ms  | < 150 ms | 61.6–68.9 ms   | < 150 ms |
+| Scroll                               | 60.0 fps     | 60 fps   | 60.0–60.1 fps | 60 fps   | 59.3–60.0 fps  | 60 fps   |
+| Sort, p95                            | 23–29 ms     | < 50 ms  | 55–61 ms      | < 70 ms  | 122–127 ms     | < 150 ms |
+| Key → painted: End, p50              | 54–63 ms     | -        | 64–66 ms      | -        | 64–65 ms       | -        |
+| Key → painted: Home, p50             | 56–65 ms     | -        | 63–65 ms      | -        | 63–66 ms       | -        |
+| Filter → painted, p50                | 20–24 ms     | -        | 31–35 ms      | -        | 50–54 ms       | -        |
+| Filter cleared → painted, p50        | 23–32 ms     | -        | 64–71 ms      | -        | 145–150 ms     | -        |
+| Core footprint                       | 58–61 MB     | < 70 MB  | 117–119 MB    | < 140 MB | 225–231 MB     | < 270 MB |
+| Its resident size                    | 132–155 MB   | -        | 211–214 MB    | -        | 319–326 MB     | -        |
+| Webview memory                       | 198–275 MB   | < 300 MB | 222–256 MB    | < 300 MB | 231–261 MB     | < 300 MB |
+| Its physical footprint               | 251–289 MB   | -        | 164–235 MB    | -        | 180–230 MB     | -        |
+| GPU process                          | 263–267 MB   | -        | 263–264 MB    | -        | 263–264 MB     | -        |
+| Total memory                         | 576–616 MB   | -        | 547–617 MB    | -        | 675–726 MB     | -        |
+| Visible CPU                          | 4.87–5.62 %  | -        | 5.41–7.36 %   | -        | 4.94–6.65 %    | -        |
+| Idle CPU                             | 0.77–0.95 %  | < 2 %    | 0.65–0.92 %   | < 2 %    | 0.61–0.91 %    | < 2 %    |
+
+With the sessions open, at 5,000 pods: core footprint 63 to 67 MB, webview memory 263 to 351 MB, visible CPU 3.31 to 5.07 %, idle CPU 0.69 to 0.82 %, the terminal's watch 7.59 to 11.97 % of a core through the policy proxy and 6.70 to 11.54 % straight to the cluster, the proxy's share −0.69 to +1.36 %, and the gate's about 0.06 to 0.09 %.
+
+- **The first run of a size reads apart.**
+  The first run after each `fixture apply` read the lowest first paint of its five: 343, 969 and 2,404 ms, against 480 to 544, 1,026 to 1,297 and 2,810 to 2,864 ms in the four after it.
+  Why was not looked into; a comparison leaves that run out ([decision](decisions/bench-comparisons.md)).
+- **One slow launch.**
+  Launch → first rows read 5,270 ms in the second run at 20,000 pods and 2,078 to 2,339 ms in the other four.
+  WebKit's first line about the page came 3.7 s after the launch in that run and 0.8 to 0.9 s after it in the runs before and after, so the time went before the page was in a window, and that run's first paint, which starts at the click, read 1,297 ms.
+  What held the launch was not looked into.
+- **Against the runs before the fixture.**
+  First paint at 5,000 pods read 255 to 262 ms, and twice 416 ms, in the thirteen runs of 2026-11-26 on clusters that `bench/pods.sh` scaled ([run to run](#run-to-run)).
+  The app's code and the cluster's shape both changed since, and which of them moved the row was not measured.
+- **What it took.**
+  The cluster came up in 87 s; `fixture apply` took 11 s from the empty cluster to 5,000 pods, 65 s from there to 20,000 and 98 s from there to 50,000, and right after each the control plane's container held 1.8, 5.6 and 11.1 GiB of the 15.6 GiB given to Docker (`docker stats --no-stream`).
+  A run took 524 to 537 s at 5,000 pods, 998 to 1,003 s at 20,000 and 1,005 to 1,009 s at 50,000.
+
+### The targets
+
+The 5,000 column is [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark)'s as it stood.
+The 20,000 and 50,000 columns were set from the runs above ([decision](decisions/bench-comparisons.md)): a round number with room above the largest value of the five.
+The column of 50,000 pods that 3.8 carried before was never measured, and these replace it.
+
+| Target         | 20,000 pods | Room | 50,000 pods | Room | A regression it still catches                                                                                                                                                 |
+| -------------- | ----------- | ---- | ----------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First paint    | < 1.5 s     | 16 % | < 3.5 s     | 22 % | First rows 0.2 s later at 20,000 pods, or 0.65 s later at 50,000, than the slowest of the five                                                                                |
+| Sort, p95      | < 70 ms     | 15 % | < 150 ms    | 18 % | A sort a fifth slower; one that built a view's rows twice read 44 to 52 ms against 22 to 30 ms at 5,000 pods ([what moved them](#what-moved-them))                            |
+| Core footprint | < 140 MB    | 18 % | < 270 MB    | 17 % | 1 KB more for each pod at 20,000 pods, or 0.8 KB at 50,000, where a cold pod costs the core 3.5 to 3.8 KB (the difference of the two sizes over the 30,000 pods between them) |
+
+Change → painted cell, scroll, webview memory and idle CPU did not grow with the pod count, so each keeps the one target it had.
+The hot set is 5,000 pods and the churn 100 changes/s whatever the size, and the webview is sent the rows of its window, not of the list ([ARCHITECTURE 3.4](ARCHITECTURE.md#34-query-views-rust-sorts-filters-and-windows)).
+
+What the targets let through: a regression inside the room, and anything in a row that is shown and not judged, the filter rows among them, where clearing the filter read 145 to 150 ms at 50,000 pods.
+
+### The cases at 20,000 and 50,000 pods
+
+The four [cases](#the-cases) of each of the ten runs at those sizes, each cell the range of five launches; nothing judges them.
+
+At 20,000 pods:
+
+| Row                                | `five`            | `reader-30`            | `reader-100`            | `reader-300`             |
+| ---------------------------------- | ----------------- | ---------------------- | ----------------------- | ------------------------ |
+| Rows                               | 835               | 2,118                  | 4,310                   | 11,507–11,508            |
+| Parts                              | 1 part, 0 omitted | 30 parts, 376 omitted  | 100 parts, 306 omitted  | 300 parts, 106 omitted   |
+| Launch → first rows                | 1,280–1,334 ms    | 534–590 ms             | 532–561 ms              | 527–597 ms               |
+| First paint                        | 891–947 ms        | 165–219 ms             | 163–172 ms              | 164–219 ms               |
+| All parts ready                    | 0.9 s             | no: 24 ready, 6 queued | no: 24 ready, 76 queued | no: 24 ready, 276 queued |
+| Pod WATCHes held, namespace scope  | 0                 | 24                     | 24                      | 24                       |
+| Pod WATCHes held, cluster scope    | 1                 | 0                      | 0                       | 0                        |
+| Connections to the API server      | 1                 | 1                      | 1                       | 1                        |
+| Core footprint                     | 83–84 MB          | 43–45 MB               | 51–53 MB                | 79–84 MB                 |
+| Core CPU at rest, window on screen | 0.20–0.47 %       | 0.28–0.39 %            | 0.33–0.45 %             | 0.46–0.52 %              |
+| Idle CPU, window hidden            | 0.13–0.20 %       | 0.17–0.22 %            | 0.24–0.32 %             | 0.38–0.42 %              |
+| Streaming lists of pods            | 1 cluster-wide    | 24 in namespaces       | 24 in namespaces        | 24 in namespaces         |
+| Pod events sent                    | 20,133–20,136     | 2,226–2,232            | 4,399–4,419             | 11,597–11,621            |
+| Their bytes before compression     | 61.4 MB           | 6.6 MB                 | 13.3 MB                 | 35.3–35.4 MB             |
+| Filter → painted                   | 22–25 ms          | -                      | -                       | -                        |
+| Filter cleared → painted           | 22–25 ms          | -                      | -                       | -                        |
+
+At 50,000 pods:
+
+| Row                                | `five`            | `reader-30`            | `reader-100`            | `reader-300`             |
+| ---------------------------------- | ----------------- | ---------------------- | ----------------------- | ------------------------ |
+| Rows                               | 2,500             | 5,060                  | 10,392                  | 27,000                   |
+| Parts                              | 1 part, 0 omitted | 30 parts, 376 omitted  | 100 parts, 306 omitted  | 300 parts, 106 omitted   |
+| Launch → first rows                | 2,373–2,480 ms    | 538–651 ms             | 541–620 ms              | 540–674 ms               |
+| First paint                        | 2,023–2,077 ms    | 167–274 ms             | 165–222 ms              | 159–224 ms               |
+| All parts ready                    | 2.0–2.1 s         | no: 24 ready, 6 queued | no: 24 ready, 76 queued | no: 24 ready, 276 queued |
+| Pod WATCHes held, namespace scope  | 0                 | 24                     | 24                      | 24                       |
+| Pod WATCHes held, cluster scope    | 1                 | 0                      | 0                       | 0                        |
+| Connections to the API server      | 1                 | 1                      | 1                       | 1                        |
+| Core footprint                     | 148–150 MB        | 54–58 MB               | 72–79 MB                | 127–136 MB               |
+| Core CPU at rest, window on screen | 0.22–0.37 %       | 0.35–0.42 %            | 0.41–0.43 %             | 0.55–0.57 %              |
+| Idle CPU, window hidden            | 0.12–0.13 %       | 0.17–0.21 %            | 0.24–0.26 %             | 0.37–0.41 %              |
+| Streaming lists of pods            | 1 cluster-wide    | 24 in namespaces       | 24 in namespaces        | 24 in namespaces         |
+| Pod events sent                    | 50,135–50,138     | 5,150–5,171            | 10,482–10,498           | 27,087–27,112            |
+| Their bytes before compression     | 151.3 MB          | 15.4 MB                | 31.5 MB                 | 81.8 MB                  |
+| Filter → painted                   | 23–25 ms          | -                      | -                       | -                        |
+| Filter cleared → painted           | 25–29 ms          | -                      | -                       | -                        |
+
+"No" under All parts ready is the report's `not within 120 s`.
+No case sent a paged LIST request: 1.37 streams its lists.
+The streaming lists, the events and their bytes are those of the launches whose snapshots had no watch of kwok's between them ([the limits](#the-limits-of-the-cases)): 14 of the 40 launches had one, 12 of the 30 readers' and 2 of the 10 of `five`, and each read one more list at cluster scope and 20,108 to 20,159 or 50,114 to 50,163 events more than the launches without one.
+One more, the first `five` after the resize to 20,000 pods, read 9,955 events more with no list more; what sent them is not known.
+
+- **A reader's list stops at the budget.**
+  At both sizes and for each reader the app held 24 watches of pods on one connection, the budget of a context ([the cases](#the-cases)), and the other parts were still queued when the wait ended: 6, 76 and 276 of them.
+  So the rows of a reader's case are those of 24 namespaces, and its footprint and events are what 24 parts cost, not what the reader's namespaces would.
+- **`five` reads the cluster to show five namespaces.**
+  Its one cluster-wide list sent 20,133 to 20,136 events at 20,000 pods and 50,135 to 50,138 at 50,000, for 835 and 2,500 rows, and its core footprint read 83 to 84 MB and 148 to 150 MB, against 43 to 45 MB and 54 to 58 MB for `reader-30`'s 24 namespaces with 2,118 and 5,060 rows.
+
 ## Results at 5k pods
+
+These are runs before [the fixture](#the-fixture), on a cluster that `bench/pods.sh` scaled: the pods of one Deployment in one namespace.
 
 `bench/harness.sh` without an argument, three times in turn on 2026-11-26, at 18:53, 19:03 and 19:13 UTC, on commit e18c118b with nothing uncommitted, each on a kind 1.37 cluster with kwok that it created and deleted, with the screen unlocked; all three exited 0.
 The first run's report:
@@ -786,9 +927,11 @@ Measured on 2026-11-07 with WebKit 22625.2.8.11.9, on the commits before a row's
 
 ## What is left
 
-- **20k and 50k pods.**
-  The columns of 3.8 need `bench/pods.sh` at those counts; no run has judged them.
-- **The replays of other clients' failures** that [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) lists: none is built.
+- **A reader's list past the budget.**
+  A reader's case stops at 24 watches ([the cases](#the-cases-at-20000-and-50000-pods)), so what a list of 30, 100 or 300 namespaces costs the app and the API server is not measured, and no case has a target.
+- **The cases on 1.33 to 1.36**, where the app pages its lists: no case has run there ([the limits](#the-limits-of-the-cases)).
+- **The replays of other clients' failures** that [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) lists, a ConfigMap with 2,000 keys and packet loss on the one HTTP/2 connection: neither is built.
+- **What the runs on the fixture left open and what the bench does not measure**, 200,000 pods, a WAN, a Linux desktop, a slower machine and a 120 Hz display: each with its reason in [TODO](../TODO.md).
 - **CI, with the release work.**
   The harness needs a logged-in, unlocked GUI session; whether GitHub's macOS runners give one is not verified.
   Linux needs the sampler's WebKitGTK branch and a display, as `bench/ipc/linux.sh` gets from Xvfb in Docker, whose numbers say nothing about a Linux desktop.

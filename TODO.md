@@ -87,6 +87,19 @@ Findings that belong to no step yet.
   - The first paint came one or three 50 ms steps of the batcher later than in the other runs: 359 to 363 ms against 268 to 313 ms in 5 of 25 runs on 2026-11-17, and 416 ms against 255 to 262 ms in 2 of 10 runs on 2026-11-26 (`bench/harness.sh`, kind 1.37 with 5,000 pods, an Apple M4 Max); its target of 1 s holds, and the cause was not looked for.
   - A hidden page still takes a terminal's output: with the window hidden and `kubectl get pods -A -w` printing about 11 KB a second in the terminal, the app and WebContent read far more CPU than hidden with the list alone ([bench](docs/bench.md#the-sessions)).
     Why the page keeps parsing the output and the core keeps reading it while hidden was not looked into; the bench's sessions rows are sampled with the watch stopped.
+  - What the fifteen runs of 2026-12-09 on the fixture left open ([bench](docs/bench.md#results-on-the-fixture)):
+    - The first run after `fixture apply` read the lowest first paint of its five at each size, 343, 969 and 2,404 ms against 480 to 544, 1,026 to 1,297 and 2,810 to 2,864 ms; why was not looked into.
+    - First paint at 5,000 pods read 343 to 544 ms on the fixture and 255 to 262 ms, twice 416 ms, on the clusters `bench/pods.sh` scaled on 2026-11-26; the app's code and the cluster's shape both changed between them, and which moved the row was not measured.
+    - One launch of fifteen took 3.8 s to have its window where the others took 0.9 to 1.0 s; what held it was not looked into.
+    - kwok's controller reads every pod again every five to seven minutes, which adds the cluster's pods to a case's events and one streaming list to its cluster scope when it falls between the case's snapshots, as it did in 14 of 40 launches ([bench](docs/bench.md#the-limits-of-the-cases)); the report does not tell such a launch from the others, and whether kwok can be kept from it was not looked into.
+    - The first `five` after the resize to 20,000 pods read 9,955 events more than the other four with no list more; what sent them is not known.
+    - The bench app comes to the front at each launch, five times in a run at 20,000 or 50,000 pods, though it asks for no focus ([bench](docs/bench.md#the-window)); why is not known, and it interrupts whoever is at the Mac.
+  - What the bench does not measure, each for its reason:
+    - 200,000 pods: the control plane's container held 5.6 GiB at 20,000 pods and 11.1 GiB at 50,000, of the 15.6 GiB given to Docker (2026-12-09), which at that slope is about 39 GiB at 200,000; it is also past the 150,000 pods that SIG Scalability's thresholds give a cluster ([thresholds.md](https://github.com/kubernetes/community/blob/a049723a0d247dbb5cdc461d92bc929eb0380f01/sig-scalability/configs-and-limits/thresholds.md?plain=1#L62)).
+    - A WAN: it needs a link shaper between the app and the API server, which the harness has none of; the replay of packet loss on the one HTTP/2 connection (ARCHITECTURE 3.8) waits for the same.
+    - A Linux desktop: the sampler has no branch for WebKitGTK, whose processes are the app's children, and Xvfb in Docker says nothing about a desktop ([bench](docs/bench.md#what-is-left)).
+    - A slower machine: every run so far is on an Apple M4 Max, and no other machine was at hand.
+    - A 120 Hz display: every run so far was on a display whose frame the report read as 16 to 17 ms.
 - The grid's row actions (`packages/ui/src/grid/DataGrid.tsx`):
   - Shift+Tab no longer stops on the menu button of a row without the cursor, which mounts once the focus is on that row.
   - WebView2 may fire `focusout` when the window deactivates, which would unmount a focused menu button of a row without the cursor; not verified, matters once Windows ships (D2).
