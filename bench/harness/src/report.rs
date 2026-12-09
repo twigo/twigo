@@ -2014,7 +2014,7 @@ mod tests {
             );
             assert!(
                 lists.ends_with(&format!(
-                    "| - | {streaming} streaming; 0 paged LIST requests, 0.0 MB | {streaming} streaming; 0 paged LIST requests, 0.0 MB |"
+                    "| - | {streaming} streaming; 0 paged LIST requests, 0.0 MB after compression | {streaming} streaming; 0 paged LIST requests, 0.0 MB after compression |"
                 )),
                 "{lists}"
             );
@@ -2024,7 +2024,9 @@ mod tests {
             .find(|line| line.starts_with("| Pod events sent"))
             .expect("a row of pod events");
         assert!(
-            events.ends_with("| - | 24,000 events, 60.0 MB | 24,000 events, 60.0 MB |"),
+            events.ends_with(
+                "| - | 24,000 events, 60.0 MB before compression | 24,000 events, 60.0 MB before compression |"
+            ),
             "{events}"
         );
         assert_eq!(

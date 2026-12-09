@@ -178,7 +178,7 @@ fn lists(apiserver: &(String, String), scope: &str) -> Lists {
 fn listed(apiserver: &(String, String), scope: &str) -> String {
     let lists = lists(apiserver, scope);
     format!(
-        "{:.0} streaming; {:.0} paged LIST {}, {}",
+        "{:.0} streaming; {:.0} paged LIST {}, {} after compression",
         lists.streaming,
         lists.paged,
         if lists.paged == 1.0 {
@@ -194,6 +194,17 @@ fn events(apiserver: &(String, String)) -> (f64, f64) {
     (
         grew(apiserver, "apiserver_watch_events_total", &[]),
         grew(apiserver, "apiserver_watch_events_sizes_sum", &[]),
+    )
+}
+
+/// The size of an event is counted before the response's compression, which a paged response's is
+/// counted after, so the two never stand together unsaid.
+fn sent(apiserver: &(String, String)) -> String {
+    let (events, bytes) = events(apiserver);
+    format!(
+        "{} events, {} before compression",
+        super::thousands(events.round() as u32),
+        megabytes(bytes)
     )
 }
 
@@ -272,7 +283,6 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
             value
         }
     };
-    let (sent, sent_bytes) = events(apiserver);
     let filter = |pick: fn(&Filters) -> (&[f64], &Option<String>)| {
         results.filter.as_ref().map_or("-".into(), |filter| {
             let (samples, error) = pick(filter);
@@ -293,11 +303,7 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
         counted(listed(apiserver, "namespace")),
         counted(listed(apiserver, "cluster")),
-        counted(format!(
-            "{} events, {}",
-            super::thousands(sent.round() as u32),
-            megabytes(sent_bytes)
-        )),
+        counted(sent(apiserver)),
         filter(|f| (&f.filter_ms, &f.filter_error)),
         filter(|f| (&f.clear_ms, &f.clear_error)),
     ]
@@ -415,11 +421,19 @@ apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.027703
         let apiserver = snapshots();
         assert_eq!(
             listed(&apiserver, "namespace"),
-            "24 streaming; 6 paged LIST requests, 5.0 MB"
+            "24 streaming; 6 paged LIST requests, 5.0 MB after compression"
         );
         assert_eq!(
             listed(&apiserver, "cluster"),
-            "1 streaming; 1 paged LIST request, 215.5 MB"
+            "1 streaming; 1 paged LIST request, 215.5 MB after compression"
+        );
+    }
+
+    #[test]
+    fn the_events_size_says_it_is_counted_before_compression() {
+        assert_eq!(
+            sent(&snapshots()),
+            "50,134 events, 151.2 MB before compression"
         );
     }
 
