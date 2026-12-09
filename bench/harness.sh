@@ -12,11 +12,13 @@
 # once that watch is stopped. At 20,000 and 50,000 it stops the churn instead and runs the cases,
 # each a fresh launch of the app with TWIGO_BENCH_CASE: five, the admin's list of five
 # namespaces, and reader-30, reader-100 and reader-300, the list of a ServiceAccount that may
-# read that many; the report shows them and never judges them. It prints the report. Without a
-# kubeconfig it creates the cluster (bench/cluster.sh up bench with the nodes the count needs,
-# then twigo-bench fixture apply) and deletes it at the end; a given one must be the fixture for
-# the count already, which twigo-bench fixture check says first. The terminal runs the kubectl of
-# PATH. report.json and the files it is built from land in $TWIGO_BENCH_DIR/harness.
+# read that many; the report shows them and never judges them. Last it reads WebKit's own record
+# of the full run's page, each change of its activity state, from the unified log into
+# activity.ndjson, which the report reads how long the page was visually idle from, and prints the
+# report. Without a kubeconfig it creates the cluster (bench/cluster.sh up bench with the nodes the
+# count needs, then twigo-bench fixture apply) and deletes it at the end; a given one must be the
+# fixture for the count already, which twigo-bench fixture check says first. The terminal runs the
+# kubectl of PATH. report.json and the files it is built from land in $TWIGO_BENCH_DIR/harness.
 set -euo pipefail
 
 RATE=100
@@ -299,6 +301,7 @@ mkdir -p "$out/zdotdir"
 full=(TWIGO_KUBECONFIG="$kubeconfig" ZDOTDIR="$out/zdotdir")
 [ -z "$sessions" ] || full+=(TWIGO_BENCH_SESSIONS="$sessions")
 launch_app "${full[@]}"
+full_app=$app
 
 # The webview writes failure.json and then idle.json, so a failure is checked after the file.
 wait_for() {
@@ -517,6 +520,19 @@ if [ "$pods" != 5000 ]; then
   done
 fi
 
+# WebKit's own record of the full run's page, which the report reads how long the page was visually
+# idle in the change window from (docs/bench.md, the window). It is taken here, after every wait and
+# sample, since the unified log keeps its entries for hours. `log show` needs an account in the
+# admin group; where it fails or prints nothing the report says the record was not read, and a
+# failed one leaves no file, as its lines may stop in the middle of the window.
+record_activity() {
+  local from
+  from=$(jq -er '.spawnedAtMs / 1000 | floor' "$out/launch.json") || return 1
+  log show --start "$(date -r "$from" '+%Y-%m-%d %H:%M:%S%z')" --style ndjson \
+    --predicate "processID == $full_app AND subsystem == \"com.apple.WebKit\" AND category == \"ActivityState\" AND eventMessage CONTAINS \"state changed from\"" \
+    >"$out/activity.ndjson" || { rm -f "$out/activity.ndjson"; return 1; }
+}
+record_activity || echo "WebKit's record of the page could not be read; the report says so" >&2
 "$tool" report "$out" || failed=1
 echo "$out" >&2
 [ -z "$failed" ] || exit 1
