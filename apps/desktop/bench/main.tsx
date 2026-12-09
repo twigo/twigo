@@ -180,13 +180,13 @@ async function run(container: HTMLElement) {
     return;
   }
   await fullRun({
+    lowPowerMode,
     measure: () =>
       whileVisible(() =>
         drive(workbench, probe, {
           space,
           steady: () => write("steady", {}),
           visible: () => write("visible", {}),
-          lowPowerMode,
         }),
       ),
     write,

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Measured, Touches } from "./driver";
+import { LOW_POWER_MODE, type Measured, type Touches } from "./driver";
 import { fullRun, type Steps } from "./order";
 import { ListProbe } from "./probe";
 
@@ -14,14 +14,23 @@ const touches: Touches = {
   },
 };
 
-function recorded(overrides: Partial<Steps> = {}) {
+function recorded(
+  overrides: Partial<Steps> = {},
+  lowPower: (ask: number) => boolean = () => false,
+) {
   const calls: string[] = [];
   const written = new Map<string, unknown>();
+  let asks = 0;
   const step = (name: string) => () => {
     calls.push(name);
     return Promise.resolve();
   };
   const steps: Steps = {
+    lowPowerMode: () => {
+      asks++;
+      calls.push("low power mode");
+      return Promise.resolve(lowPower(asks));
+    },
     measure: () => {
       calls.push("measure");
       return Promise.resolve({ measured, list: new ListProbe() });
@@ -53,11 +62,13 @@ function recorded(overrides: Partial<Steps> = {}) {
   return { steps, calls, written };
 }
 
-test("the judged rows are written and the idle sample is taken before the keys and the filter, and the sessions follow them", async () => {
+test("Low Power Mode is asked for before the measures and again before the judged rows are written, which come before the idle sample, the keys and the filter, and the sessions follow them", async () => {
   const { steps, calls } = recorded();
   await fullRun(steps);
   expect(calls).toEqual([
+    "low power mode",
     "measure",
+    "low power mode",
     "write webview",
     "idle",
     "back",
@@ -68,11 +79,25 @@ test("the judged rows are written and the idle sample is taken before the keys a
   ]);
 });
 
+test("where Low Power Mode is on at the first ask, nothing is measured", async () => {
+  const { steps, calls } = recorded({}, (ask) => ask === 1);
+  await expect(fullRun(steps)).rejects.toThrow(LOW_POWER_MODE);
+  expect(calls).toEqual(["low power mode"]);
+});
+
+test("where Low Power Mode is on at the second ask, the judged rows are not written and the run fails with the reason", async () => {
+  const { steps, calls } = recorded({}, (ask) => ask === 2);
+  await expect(fullRun(steps)).rejects.toThrow(LOW_POWER_MODE);
+  expect(calls).toEqual(["low power mode", "measure", "low power mode"]);
+});
+
 test("where no sessions are asked for, the app quits once the keys and the filter are written", async () => {
   const { steps, calls } = recorded({ sessions: null });
   await fullRun(steps);
   expect(calls).toEqual([
+    "low power mode",
     "measure",
+    "low power mode",
     "write webview",
     "idle",
     "back",
@@ -89,7 +114,9 @@ test("a window that does not come back is the cause the keys, the filter and the
   });
   await fullRun(steps);
   expect(calls).toEqual([
+    "low power mode",
     "measure",
+    "low power mode",
     "write webview",
     "idle",
     "write touches",

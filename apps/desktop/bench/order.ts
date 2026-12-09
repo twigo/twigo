@@ -1,4 +1,9 @@
-import { untouched, type Measured, type Touches } from "./driver";
+import {
+  refuseLowPowerMode,
+  untouched,
+  type Measured,
+  type Touches,
+} from "./driver";
 import type { ListProbe } from "./probe";
 
 /**
@@ -6,6 +11,7 @@ import type { ListProbe } from "./probe";
  * one phase, or the wait for the window.
  */
 export interface Steps {
+  lowPowerMode: () => Promise<boolean>;
   /** The judged measures, with the window on screen and the list left as it is. */
   measure: () => Promise<{ measured: Measured; list: ListProbe }>;
   write: (name: string, value: unknown) => Promise<void>;
@@ -23,14 +29,17 @@ export interface Steps {
 }
 
 /**
- * The judged measures, written with the page as it was, then the hidden idle
- * sample, then the window back for the keys and the filter, which leave a row
- * with the cursor and so come after every judged measure, then the sessions or
- * the end of the run. A window that does not come back is the cause of every
- * step that needed it.
+ * The judged measures, which Low Power Mode on before or after them fails
+ * (WebKit then draws at half speed, and the frames read as the app's own),
+ * written with the page as it was, then the hidden idle sample, then the window
+ * back for the keys and the filter, which leave a row with the cursor and so
+ * come after every judged measure, then the sessions or the end of the run. A
+ * window that does not come back is the cause of every step that needed it.
  */
 export async function fullRun(steps: Steps): Promise<void> {
+  await refuseLowPowerMode(steps.lowPowerMode);
   const { measured, list } = await steps.measure();
+  await refuseLowPowerMode(steps.lowPowerMode);
   await steps.write("webview", measured);
   await steps.idle();
   const back = steps.back();

@@ -604,13 +604,11 @@ function podOf(id: string): string {
 /**
  * Watches the Restarts cells of the rows on screen change for a minute, and
  * records when each new count was painted, for the report to join with the
- * churn's log of when it sent that count. It fails where Low Power Mode is on
- * as the minute ends.
+ * churn's log of when it sent that count.
  */
-export async function changes(
+async function changes(
   list: ListProbe,
   steady: () => Promise<void>,
-  lowPowerMode: () => Promise<boolean>,
 ): Promise<Measured["changes"]> {
   const table = grid();
   const position = headers(table).findIndex((h) => h.textContent === RESTARTS);
@@ -672,7 +670,6 @@ export async function changes(
   }
   stop();
   result.to = performance.timeOrigin + performance.now();
-  await refuseLowPowerMode(lowPowerMode);
   return result;
 }
 
@@ -682,8 +679,7 @@ export async function changes(
  * the list is open under churn, for the harness to sample memory, and `visible`
  * once the driver only sleeps, for it to sample the page's own CPU. The keys
  * and the filter are `touch`'s: they leave a row with the cursor, which none
- * of this has, so they run once the idle sample is taken. It fails where Low
- * Power Mode is on before it measures anything, and as the change window ends.
+ * of this has, so they run once the idle sample is taken.
  */
 export async function drive(
   workbench: Workbench,
@@ -692,15 +688,12 @@ export async function drive(
     space,
     steady,
     visible,
-    lowPowerMode,
   }: {
     space: string;
     steady: () => Promise<void>;
     visible: () => Promise<void>;
-    lowPowerMode: () => Promise<boolean>;
   },
 ): Promise<{ measured: Measured; list: ListProbe }> {
-  await refuseLowPowerMode(lowPowerMode);
   const first = await open(workbench, probe, space);
   await sleep(1000);
   const refreshMs = await refresh();
@@ -708,7 +701,7 @@ export async function drive(
   const { list } = first;
   const sorted = await sorts(list);
   await top();
-  const changed = await changes(list, steady, lowPowerMode);
+  const changed = await changes(list, steady);
   await visible();
   await sleep(VISIBLE_MS);
   return {
