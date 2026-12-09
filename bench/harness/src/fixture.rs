@@ -108,7 +108,7 @@ struct Observed {
 struct Mismatch {
     line: String,
     off: u64,
-    /// Waiting does not change it and `apply` does not: only a person can.
+    /// `apply` stops on it at once: it removes none of these, a person does.
     by_hand: bool,
 }
 
@@ -1013,6 +1013,12 @@ mod tests {
                 .line
                 .starts_with("bench-readers-namespaces: a ClusterRoleBinding of")
         );
+        seen.readers.cluster_binding.replace(BTreeSet::from([
+            account("reader-30"),
+            account("reader-100"),
+            account("another"),
+        ]));
+        assert_eq!(mismatches(&shape, &seen).len(), 1);
     }
 
     #[test]
