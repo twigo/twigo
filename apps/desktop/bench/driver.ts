@@ -63,7 +63,7 @@ export interface Measured {
   sort: { column: string; descending: boolean; ms: number }[];
   changes: {
     seconds: number;
-    /** When the window began and ended, in Unix milliseconds, for the report to set beside the window's focus. */
+    /** When the window began and ended, in Unix milliseconds, for the report to set beside WebKit's record of the page. */
     from: number;
     to: number;
     painted: Paint[];
