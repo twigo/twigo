@@ -11,7 +11,10 @@ use super::shape::{Shape, Tier, Workload, namespace_name};
 use super::{CHURN_LABEL, FIXTURE_LABEL};
 
 pub const READERS_NAMESPACE: &str = "bench-readers";
-const NAMESPACES_ROLE: &str = "bench-readers-namespaces";
+/// The name of the RoleBinding in each namespace a reader may see.
+pub const BINDING: &str = "bench-readers";
+/// The name of the ClusterRole that lets the readers read namespaces, and of its binding.
+pub const NAMESPACES_ROLE: &str = "bench-readers-namespaces";
 const COMPONENTS: [&str; 5] = ["api", "worker", "web", "cache", "queue"];
 const PARTS: [&str; 4] = ["storefront", "billing", "search", "platform"];
 const ENVS: [&str; 3] = ["prod", "staging", "dev"];
@@ -53,23 +56,13 @@ pub fn stages(shape: &Shape) -> [Vec<Object>; 2] {
             "subjects": shape.readers.iter().map(|reader| subject(&reader.name)).collect::<Vec<_>>(),
         }),
     ));
-    let widest = shape
-        .readers
-        .last()
-        .map_or(&[][..], |reader| &reader.namespaces);
-    inside.extend(widest.iter().map(|&namespace| {
-        let subjects: Vec<Value> = shape
-            .readers
-            .iter()
-            .filter(|reader| reader.namespaces.contains(&namespace))
-            .map(|reader| subject(&reader.name))
-            .collect();
+    inside.extend(shape.bindings().into_iter().map(|(namespace, readers)| {
         object::<RoleBinding>(
             Some(&namespace_name(namespace)),
-            "bench-readers",
+            BINDING,
             json!({
                 "roleRef": { "apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view" },
-                "subjects": subjects,
+                "subjects": readers.into_iter().map(subject).collect::<Vec<_>>(),
             }),
         )
     }));

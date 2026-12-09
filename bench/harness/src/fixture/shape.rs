@@ -1,6 +1,7 @@
 //! The shape of the fixture, a pure function of its pod count: which Deployments exist in which
 //! namespaces, how many replicas each holds, and which namespaces each reader may see.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub const SIZES: [u32; 3] = [5_000, 20_000, 50_000];
@@ -115,6 +116,18 @@ impl Shape {
             workloads,
             readers,
         })
+    }
+
+    /// The RoleBindings that give the readers their namespaces: each namespace that a reader may
+    /// see, with the readers whose set holds it.
+    pub fn bindings(&self) -> BTreeMap<usize, Vec<&str>> {
+        let mut bindings: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+        for reader in &self.readers {
+            for &namespace in &reader.namespaces {
+                bindings.entry(namespace).or_default().push(&reader.name);
+            }
+        }
+        bindings
     }
 }
 

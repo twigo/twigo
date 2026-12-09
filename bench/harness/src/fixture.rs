@@ -8,13 +8,14 @@
 mod manifests;
 mod shape;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Node, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod, ServiceAccount};
+use k8s_openapi::api::rbac::v1::{ClusterRoleBinding, RoleBinding, Subject};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, DynamicObject, ListParams, Patch, PatchParams};
 use kube::{Api, Client};
@@ -23,7 +24,7 @@ use tokio::time::Instant;
 use twigo_kinds::quantity::Quantity;
 
 use crate::cluster;
-use manifests::Object;
+use manifests::{BINDING, NAMESPACES_ROLE, Object, READERS_NAMESPACE};
 use shape::{HOT, NAMESPACES, Shape, namespace_name};
 
 /// On every pod of the fixture, and on its Deployments and namespaces.
@@ -32,7 +33,7 @@ const FIXTURE_LABEL: &str = "bench.twigo.io/fixture";
 pub const CHURN_LABEL: &str = "bench.twigo.io/churn";
 const MANAGER: &str = "twigo-bench";
 const REQUESTS: usize = 64;
-const DEPLOYMENTS_PAGE: u32 = 500;
+const PAGE: u32 = 500;
 const PODS_PAGE: u32 = 5_000;
 const POLL: Duration = Duration::from_secs(5);
 const STALL: Duration = Duration::from_secs(120);
@@ -52,13 +53,15 @@ pub struct Summary {
 }
 
 impl Summary {
-    fn of(shape: &Shape, nodes: usize) -> Self {
+    fn of(shape: &Shape, seen: &Observed) -> Self {
         Self {
             pods: shape.pods,
             hot: HOT,
-            namespaces: NAMESPACES,
+            namespaces: (0..NAMESPACES)
+                .filter(|&index| seen.namespaces.contains(&namespace_name(index)))
+                .count(),
             deployments: shape.workloads.len(),
-            nodes,
+            nodes: seen.nodes.count,
         }
     }
 }
@@ -75,9 +78,22 @@ struct Seen {
     fixture: bool,
 }
 
+/// What the readers are made of in a cluster.
+struct Readers {
+    /// The ServiceAccounts of `bench-readers`.
+    accounts: BTreeSet<String>,
+    /// The subjects of the RoleBindings of the fixture's namespaces, by namespace and name.
+    bindings: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The subjects of the ClusterRoleBinding that lets them read namespaces, if it exists.
+    cluster_binding: Option<BTreeSet<String>>,
+}
+
 /// What a cluster holds, as far as the shape is concerned.
 struct Observed {
     nodes: Nodes,
+    /// The fixture's namespaces, and `bench-readers`, that exist.
+    namespaces: BTreeSet<String>,
+    readers: Readers,
     /// The Deployments of the fixture's namespaces, by namespace and name.
     deployments: BTreeMap<(String, String), Seen>,
     /// The fixture's pods in phase Running, and of them those with the churn label.
@@ -151,7 +167,7 @@ pub async fn apply(options: &Options) -> Result<Summary, String> {
     let observed = settle(&shape, async || observe(&client).await).await?;
     eprintln!("applied in {} s", started.elapsed().as_secs());
     print_storage(&client).await;
-    Ok(Summary::of(&shape, observed.nodes.count))
+    Ok(Summary::of(&shape, &observed))
 }
 
 pub async fn check(options: &Options) -> Result<Summary, String> {
@@ -166,7 +182,7 @@ pub async fn check(options: &Options) -> Result<Summary, String> {
             listed(&found)
         ));
     }
-    Ok(Summary::of(&shape, observed.nodes.count))
+    Ok(Summary::of(&shape, &observed))
 }
 
 /// The first of `found`, a line each, for a message.
@@ -188,6 +204,10 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
         .map(|line| Mismatch::new(line, 1))
         .into_iter()
         .collect();
+    for namespace in fixture_namespaces().filter(|name| !seen.namespaces.contains(name)) {
+        found.push(Mismatch::new(format!("{namespace}: no such namespace"), 1));
+    }
+    found.extend(reader_mismatches(shape, &seen.readers));
     for workload in &shape.workloads {
         let key = (namespace_name(workload.namespace), workload.name.clone());
         let at = format!("{}/{}", key.0, key.1);
@@ -250,6 +270,103 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
     found
 }
 
+/// The namespaces of the shape: the 400 that hold pods, and the readers'.
+fn fixture_namespaces() -> impl Iterator<Item = String> {
+    (0..NAMESPACES)
+        .map(namespace_name)
+        .chain([READERS_NAMESPACE.to_owned()])
+}
+
+/// How a subject of a binding is written in what is compared.
+fn subject(kind: &str, namespace: Option<&str>, name: &str) -> String {
+    match namespace {
+        Some(namespace) => format!("{kind}:{namespace}/{name}"),
+        None => format!("{kind}:{name}"),
+    }
+}
+
+fn account(name: &str) -> String {
+    subject("ServiceAccount", Some(READERS_NAMESPACE), name)
+}
+
+fn joined(subjects: &BTreeSet<String>) -> String {
+    subjects
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The readers' ServiceAccounts, the RoleBindings that give them their namespaces and the
+/// ClusterRoleBinding that lets them read namespaces, each with the subjects the shape gives it.
+fn reader_mismatches(shape: &Shape, seen: &Readers) -> Vec<Mismatch> {
+    let mut found = Vec::new();
+    for reader in &shape.readers {
+        if !seen.accounts.contains(&reader.name) {
+            found.push(Mismatch::new(
+                format!(
+                    "{READERS_NAMESPACE}/{}: no such ServiceAccount",
+                    reader.name
+                ),
+                1,
+            ));
+        }
+    }
+    let wanted: BTreeMap<(String, String), BTreeSet<String>> = shape
+        .bindings()
+        .into_iter()
+        .map(|(namespace, readers)| {
+            let key = (namespace_name(namespace), BINDING.to_owned());
+            (key, readers.into_iter().map(account).collect())
+        })
+        .collect();
+    for (key, subjects) in &wanted {
+        let at = format!("{}/{}", key.0, key.1);
+        match seen.bindings.get(key) {
+            None => found.push(Mismatch::new(format!("{at}: no such RoleBinding"), 1)),
+            Some(bound) if bound != subjects => found.push(Mismatch::new(
+                format!(
+                    "{at}: a RoleBinding of {}, the shape has {}",
+                    joined(bound),
+                    joined(subjects)
+                ),
+                1,
+            )),
+            Some(_) => {}
+        }
+    }
+    for (namespace, name) in seen
+        .bindings
+        .keys()
+        .filter(|key| !wanted.contains_key(*key))
+    {
+        found.push(Mismatch::by_hand(format!(
+            "{namespace}/{name}: a RoleBinding the shape does not have: remove it by hand"
+        )));
+    }
+    let everyone: BTreeSet<String> = shape
+        .readers
+        .iter()
+        .map(|reader| account(&reader.name))
+        .collect();
+    match &seen.cluster_binding {
+        None => found.push(Mismatch::new(
+            format!("{NAMESPACES_ROLE}: no such ClusterRoleBinding"),
+            1,
+        )),
+        Some(bound) if *bound != everyone => found.push(Mismatch::new(
+            format!(
+                "{NAMESPACES_ROLE}: a ClusterRoleBinding of {}, the shape has {}",
+                joined(bound),
+                joined(&everyone)
+            ),
+            1,
+        )),
+        Some(_) => {}
+    }
+    found
+}
+
 fn short_of_room(nodes: &Nodes, pods: u32) -> Option<String> {
     (nodes.room < u64::from(pods)).then(|| {
         format!(
@@ -290,10 +407,14 @@ fn removable<'a>(
 
 async fn observe(client: &Client) -> Result<Observed, String> {
     let nodes = nodes(client).await?;
+    let namespaces = namespaces(client).await?;
+    let readers = readers(client).await?;
     let deployments = deployments(client).await?;
     let pods = pods(client).await?;
     Ok(Observed {
         nodes,
+        namespaces,
+        readers,
         deployments,
         running: pods.running,
         churned: pods.churned,
@@ -320,12 +441,80 @@ fn pods_allowed(node: &Node) -> Option<u64> {
     u64::try_from(Quantity::parse(&pods.0)?.value()).ok()
 }
 
+async fn namespaces(client: &Client) -> Result<BTreeSet<String>, String> {
+    let api = Api::<Namespace>::all(client.clone());
+    let wanted: HashSet<String> = fixture_namespaces().collect();
+    let mut found = BTreeSet::new();
+    cluster::for_each(
+        ListParams::default().limit(PAGE),
+        async |params| api.list_metadata(params).await,
+        |namespace| {
+            if let Some(name) = namespace.metadata.name.filter(|name| wanted.contains(name)) {
+                found.insert(name);
+            }
+        },
+    )
+    .await
+    .map_err(|e| format!("listing the namespaces: {e}"))?;
+    Ok(found)
+}
+
+async fn readers(client: &Client) -> Result<Readers, String> {
+    let accounts_api = Api::<ServiceAccount>::namespaced(client.clone(), READERS_NAMESPACE);
+    let mut accounts = BTreeSet::new();
+    cluster::for_each(
+        ListParams::default().limit(PAGE),
+        async |params| accounts_api.list_metadata(params).await,
+        |account| accounts.extend(account.metadata.name),
+    )
+    .await
+    .map_err(|e| format!("listing the ServiceAccounts of {READERS_NAMESPACE}: {e}"))?;
+
+    let bindings_api = Api::<RoleBinding>::all(client.clone());
+    let fixture: HashSet<String> = fixture_namespaces().collect();
+    let mut bindings = BTreeMap::new();
+    cluster::for_each(
+        ListParams::default().limit(PAGE),
+        async |params| bindings_api.list(params).await,
+        |binding: RoleBinding| {
+            let (Some(namespace), Some(name)) = (binding.metadata.namespace, binding.metadata.name)
+            else {
+                return;
+            };
+            if fixture.contains(&namespace) {
+                bindings.insert((namespace, name), subject_set(binding.subjects));
+            }
+        },
+    )
+    .await
+    .map_err(|e| format!("listing the RoleBindings: {e}"))?;
+
+    let cluster_binding = Api::<ClusterRoleBinding>::all(client.clone())
+        .get_opt(NAMESPACES_ROLE)
+        .await
+        .map_err(|e| format!("reading the ClusterRoleBinding {NAMESPACES_ROLE}: {e}"))?
+        .map(|binding| subject_set(binding.subjects));
+    Ok(Readers {
+        accounts,
+        bindings,
+        cluster_binding,
+    })
+}
+
+fn subject_set(subjects: Option<Vec<Subject>>) -> BTreeSet<String> {
+    subjects
+        .unwrap_or_default()
+        .iter()
+        .map(|s| subject(&s.kind, s.namespace.as_deref(), &s.name))
+        .collect()
+}
+
 async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>, String> {
     let api = Api::<Deployment>::all(client.clone());
     let fixture: HashSet<String> = (0..NAMESPACES).map(namespace_name).collect();
     let mut found = BTreeMap::new();
     cluster::for_each(
-        ListParams::default().limit(DEPLOYMENTS_PAGE),
+        ListParams::default().limit(PAGE),
         async |params| api.list(params).await,
         |deployment: Deployment| {
             let ours = is_true(&deployment.metadata, FIXTURE_LABEL);
@@ -520,6 +709,19 @@ mod tests {
                 count: 60,
                 room: 60_000,
             },
+            namespaces: fixture_namespaces().collect(),
+            readers: Readers {
+                accounts: shape.readers.iter().map(|r| r.name.clone()).collect(),
+                bindings: shape
+                    .bindings()
+                    .into_iter()
+                    .map(|(namespace, readers)| {
+                        let key = (namespace_name(namespace), BINDING.to_owned());
+                        (key, readers.into_iter().map(account).collect())
+                    })
+                    .collect(),
+                cluster_binding: Some(shape.readers.iter().map(|r| account(&r.name)).collect()),
+            },
             deployments: shape
                 .workloads
                 .iter()
@@ -699,6 +901,117 @@ mod tests {
             ),
             "{:?}",
             lines(&found)
+        );
+    }
+
+    #[test]
+    fn a_missing_namespace_is_named_and_not_counted() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.namespaces.remove("scale-042");
+        assert_eq!(
+            lines(&mismatches(&shape, &seen)),
+            ["scale-042: no such namespace"]
+        );
+        assert_eq!(Summary::of(&shape, &seen).namespaces, 399);
+        assert_eq!(Summary::of(&shape, &exact(&shape)).namespaces, 400);
+    }
+
+    #[test]
+    fn a_missing_readers_namespace_or_service_account_is_named() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.namespaces.remove(READERS_NAMESPACE);
+        seen.readers.accounts.remove("reader-100");
+        assert_eq!(
+            lines(&mismatches(&shape, &seen)),
+            [
+                "bench-readers: no such namespace",
+                "bench-readers/reader-100: no such ServiceAccount"
+            ]
+        );
+    }
+
+    fn a_binding(shape: &Shape) -> (String, String) {
+        let namespace = *shape.bindings().keys().nth(7).unwrap();
+        (namespace_name(namespace), BINDING.to_owned())
+    }
+
+    #[test]
+    fn a_missing_role_binding_is_named() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        let key = a_binding(&shape);
+        seen.readers.bindings.remove(&key);
+        assert_eq!(
+            lines(&mismatches(&shape, &seen)),
+            [format!("{}/{}: no such RoleBinding", key.0, key.1)]
+        );
+    }
+
+    #[test]
+    fn a_role_binding_with_a_subject_too_few_too_many_or_wrong_is_named() {
+        let shape = Shape::new(5_000).unwrap();
+        let key = a_binding(&shape);
+        let right = exact(&shape).readers.bindings[&key].clone();
+        let mut too_few = right.clone();
+        too_few.pop_first();
+        let mut too_many = right.clone();
+        too_many.insert(subject("User", None, "alice"));
+        let mut wrong = too_few.clone();
+        wrong.insert(subject("ServiceAccount", Some("default"), "reader-30"));
+        for bound in [too_few, too_many, wrong] {
+            let mut seen = exact(&shape);
+            seen.readers.bindings.insert(key.clone(), bound);
+            let found = mismatches(&shape, &seen);
+            assert_eq!(found.len(), 1, "{:?}", lines(&found));
+            assert!(
+                found[0]
+                    .line
+                    .starts_with(&format!("{}/{}: a RoleBinding of", key.0, key.1)),
+                "{:?}",
+                lines(&found)
+            );
+        }
+    }
+
+    #[test]
+    fn a_role_binding_the_shape_does_not_have_is_left_to_a_person() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.readers.bindings.insert(
+            ("scale-399".to_owned(), "other".to_owned()),
+            BTreeSet::new(),
+        );
+        let found = mismatches(&shape, &seen);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].by_hand);
+        assert!(
+            found[0]
+                .line
+                .starts_with("scale-399/other: a RoleBinding the shape does not have")
+        );
+    }
+
+    #[test]
+    fn the_cluster_role_binding_must_name_all_three_readers() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.readers.cluster_binding = None;
+        assert_eq!(
+            lines(&mismatches(&shape, &seen)),
+            ["bench-readers-namespaces: no such ClusterRoleBinding"]
+        );
+        seen.readers.cluster_binding.replace(BTreeSet::from([
+            account("reader-30"),
+            account("reader-100"),
+        ]));
+        let found = mismatches(&shape, &seen);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0]
+                .line
+                .starts_with("bench-readers-namespaces: a ClusterRoleBinding of")
         );
     }
 
