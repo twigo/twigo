@@ -82,11 +82,23 @@ struct Observed {
     churned: usize,
 }
 
+/// One way a cluster differs from the shape, and how far off it is, in pods or objects, so that
+/// a cluster coming closer to the shape is told from one that stands still.
+struct Mismatch {
+    line: String,
+    off: u64,
+}
+
+impl Mismatch {
+    fn new(line: String, off: u64) -> Self {
+        Self { line, off }
+    }
+}
+
 pub async fn apply(options: &Options) -> Result<Summary, String> {
     let shape = Shape::new(options.pods)?;
     let client = cluster::connect(&options.kubeconfig, REQUESTS).await?;
-    let nodes = nodes(&client).await?;
-    if let Some(short) = short_of_room(&nodes, shape.pods) {
+    if let Some(short) = short_of_room(&nodes(&client).await?, shape.pods) {
         return Err(short);
     }
     let started = std::time::Instant::now();
@@ -117,84 +129,94 @@ pub async fn apply(options: &Options) -> Result<Summary, String> {
         eprintln!("applying {} objects", stage.len());
         apply_stage(&client, &stage).await?;
     }
-    until(u64::from(shape.pods), async || {
-        pods(&client).await.map(|pods| pods.running as u64)
-    })
-    .await?;
+    let observed = settle(&shape, async || observe(&client).await).await?;
     eprintln!("applied in {} s", started.elapsed().as_secs());
     print_storage(&client).await;
-    Ok(Summary::of(&shape, nodes.count))
+    Ok(Summary::of(&shape, observed.nodes.count))
 }
 
 pub async fn check(options: &Options) -> Result<Summary, String> {
     let shape = Shape::new(options.pods)?;
     let client = cluster::connect(&options.kubeconfig, REQUESTS).await?;
-    let nodes = nodes(&client).await?;
-    let deployments = deployments(&client).await?;
-    let pods = pods(&client).await?;
-    let observed = Observed {
-        nodes,
-        deployments,
-        running: pods.running,
-        churned: pods.churned,
-    };
+    let observed = observe(&client).await?;
     let found = mismatches(&shape, &observed);
     if !found.is_empty() {
-        let shown: Vec<String> = found
-            .iter()
-            .take(20)
-            .map(|line| format!("  {line}"))
-            .collect();
-        let more = found.len().saturating_sub(shown.len());
         return Err(format!(
-            "the cluster is not the shape for {} pods:\n{}{}",
+            "the cluster is not the shape for {} pods:\n{}",
             shape.pods,
-            shown.join("\n"),
-            if more > 0 {
-                format!("\n  and {more} more")
-            } else {
-                String::new()
-            },
+            listed(&found)
         ));
     }
     Ok(Summary::of(&shape, observed.nodes.count))
 }
 
-fn mismatches(shape: &Shape, seen: &Observed) -> Vec<String> {
-    let mut found: Vec<String> = short_of_room(&seen.nodes, shape.pods).into_iter().collect();
+/// The first of `found`, a line each, for a message.
+fn listed(found: &[Mismatch]) -> String {
+    let mut lines: Vec<String> = found
+        .iter()
+        .take(20)
+        .map(|mismatch| format!("  {}", mismatch.line))
+        .collect();
+    if found.len() > lines.len() {
+        lines.push(format!("  and {} more", found.len() - lines.len()));
+    }
+    lines.join("\n")
+}
+
+/// Every way `seen` differs from `shape`: what `check` fails on, and what `apply` waits out.
+fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
+    let mut found: Vec<Mismatch> = short_of_room(&seen.nodes, shape.pods)
+        .map(|line| Mismatch::new(line, 1))
+        .into_iter()
+        .collect();
     for workload in &shape.workloads {
         let key = (namespace_name(workload.namespace), workload.name.clone());
         let at = format!("{}/{}", key.0, key.1);
         match seen.deployments.get(&key) {
-            None => found.push(format!("{at}: no such Deployment")),
+            None => found.push(Mismatch::new(format!("{at}: no such Deployment"), 1)),
             Some(deployment) if i64::from(deployment.replicas) != i64::from(workload.replicas) => {
-                found.push(format!(
-                    "{at}: {} replicas, the shape has {}",
-                    deployment.replicas, workload.replicas
+                found.push(Mismatch::new(
+                    format!(
+                        "{at}: {} replicas, the shape has {}",
+                        deployment.replicas, workload.replicas
+                    ),
+                    i64::from(deployment.replicas).abs_diff(i64::from(workload.replicas)),
                 ));
             }
-            Some(deployment) if deployment.available != deployment.replicas => found.push(format!(
-                "{at}: {} of {} replicas available",
-                deployment.available, deployment.replicas
-            )),
+            Some(deployment) if deployment.available != deployment.replicas => {
+                found.push(Mismatch::new(
+                    format!(
+                        "{at}: {} of {} replicas available",
+                        deployment.available, deployment.replicas
+                    ),
+                    i64::from(deployment.available).abs_diff(i64::from(deployment.replicas)),
+                ));
+            }
             Some(_) => {}
         }
     }
     for (namespace, name) in strays(shape, &seen.deployments) {
-        found.push(format!(
-            "{namespace}/{name}: a Deployment the shape does not have"
+        found.push(Mismatch::new(
+            format!("{namespace}/{name}: a Deployment the shape does not have"),
+            1,
         ));
     }
     if seen.running != shape.pods as usize {
-        found.push(format!(
-            "{} fixture pods run, the shape has {}",
-            seen.running, shape.pods
+        found.push(Mismatch::new(
+            format!(
+                "{} fixture pods run, the shape has {}",
+                seen.running, shape.pods
+            ),
+            seen.running.abs_diff(shape.pods as usize) as u64,
         ));
     }
     if seen.churned != HOT as usize {
-        found.push(format!(
-            "{} running pods carry the churn label, the shape has {HOT}",
-            seen.churned
+        found.push(Mismatch::new(
+            format!(
+                "{} running pods carry the churn label, the shape has {HOT}",
+                seen.churned
+            ),
+            seen.churned.abs_diff(HOT as usize) as u64,
         ));
     }
     found
@@ -223,6 +245,18 @@ fn strays<'a>(
         .filter(|key| !known.contains(*key))
         .map(|(namespace, name)| (namespace.as_str(), name.as_str()))
         .collect()
+}
+
+async fn observe(client: &Client) -> Result<Observed, String> {
+    let nodes = nodes(client).await?;
+    let deployments = deployments(client).await?;
+    let pods = pods(client).await?;
+    Ok(Observed {
+        nodes,
+        deployments,
+        running: pods.running,
+        churned: pods.churned,
+    })
 }
 
 async fn nodes(client: &Client) -> Result<Nodes, String> {
@@ -334,27 +368,35 @@ async fn apply_stage(client: &Client, objects: &[Object]) -> Result<(), String> 
         .await
 }
 
-/// Polls `observe` until it reads `target`, and fails when it has come no closer to it for
-/// `STALL`, whether it climbs or falls.
-async fn until(
-    target: u64,
-    mut observe: impl AsyncFnMut() -> Result<u64, String>,
-) -> Result<(), String> {
+/// Polls `observe` until the cluster is the shape, and fails when it has come no closer to it for
+/// `STALL`: by pods running, or by Deployments whose replicas become available, whichever way.
+async fn settle(
+    shape: &Shape,
+    mut observe: impl AsyncFnMut() -> Result<Observed, String>,
+) -> Result<Observed, String> {
     let mut closest = u64::MAX;
     let mut since = Instant::now();
     loop {
         let seen = observe().await?;
-        eprintln!("{seen} of {target} pods run");
-        let distance = seen.abs_diff(target);
-        if distance == 0 {
-            return Ok(());
+        let found = mismatches(shape, &seen);
+        if found.is_empty() {
+            return Ok(seen);
         }
+        eprintln!(
+            "{} of {} pods run; differences from the shape: {}",
+            seen.running,
+            shape.pods,
+            found.len()
+        );
+        let distance = found.iter().map(|mismatch| mismatch.off).sum();
         if distance < closest {
             (closest, since) = (distance, Instant::now());
         } else if since.elapsed() >= STALL {
             return Err(format!(
-                "{seen} of {target} pods run, and the count has come no closer for {} s",
-                STALL.as_secs()
+                "the cluster has come no closer to the shape for {} pods in {} s:\n{}",
+                shape.pods,
+                STALL.as_secs(),
+                listed(&found)
             ));
         }
         tokio::time::sleep(POLL).await;
@@ -424,12 +466,18 @@ mod tests {
             .map(|pods| Shape::new(pods).unwrap())
     }
 
+    fn lines(found: &[Mismatch]) -> Vec<&str> {
+        found
+            .iter()
+            .map(|mismatch| mismatch.line.as_str())
+            .collect()
+    }
+
     #[test]
     fn the_exact_shape_has_no_mismatch() {
         for shape in shapes() {
-            assert_eq!(
-                mismatches(&shape, &exact(&shape)),
-                Vec::<String>::new(),
+            assert!(
+                mismatches(&shape, &exact(&shape)).is_empty(),
                 "at {}",
                 shape.pods
             );
@@ -444,10 +492,11 @@ mod tests {
         let key = (namespace_name(cold.namespace), cold.name.clone());
         seen.deployments.get_mut(&key).unwrap().replicas += 1;
         let found = mismatches(&shape, &seen);
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), 1);
         assert!(
-            found[0].starts_with(&format!("{}/{}:", key.0, key.1)),
-            "{found:?}"
+            found[0].line.starts_with(&format!("{}/{}:", key.0, key.1)),
+            "{:?}",
+            lines(&found)
         );
     }
 
@@ -459,8 +508,10 @@ mod tests {
             .get_mut(&(namespace_name(3), "hot-3".to_owned()))
             .unwrap()
             .available = 600;
-        let found = mismatches(&shape, &seen);
-        assert_eq!(found, ["scale-003/hot-3: 600 of 625 replicas available"]);
+        assert_eq!(
+            lines(&mismatches(&shape, &seen)),
+            ["scale-003/hot-3: 600 of 625 replicas available"]
+        );
     }
 
     #[test]
@@ -470,7 +521,7 @@ mod tests {
         seen.deployments
             .remove(&(namespace_name(3), "hot-3".to_owned()));
         assert_eq!(
-            mismatches(&shape, &seen),
+            lines(&mismatches(&shape, &seen)),
             ["scale-003/hot-3: no such Deployment"]
         );
     }
@@ -488,7 +539,7 @@ mod tests {
             },
         );
         assert_eq!(
-            mismatches(&shape, &seen),
+            lines(&mismatches(&shape, &seen)),
             ["scale-200/left-over: a Deployment the shape does not have"]
         );
         assert_eq!(
@@ -512,7 +563,7 @@ mod tests {
         let mut seen = exact(&shape);
         seen.churned = 4_999;
         assert_eq!(
-            mismatches(&shape, &seen),
+            lines(&mismatches(&shape, &seen)),
             ["4999 running pods carry the churn label, the shape has 5000"]
         );
     }
@@ -523,7 +574,7 @@ mod tests {
         let mut seen = exact(&shape);
         seen.running = 20_001;
         assert_eq!(
-            mismatches(&shape, &seen),
+            lines(&mismatches(&shape, &seen)),
             ["20001 fixture pods run, the shape has 20000"]
         );
     }
@@ -539,31 +590,63 @@ mod tests {
         let found = mismatches(&shape, &seen);
         assert_eq!(found.len(), 1);
         assert!(
-            found[0].starts_with("the 24 kwok nodes have room for 24000 pods"),
-            "{found:?}"
+            found[0]
+                .line
+                .starts_with("the 24 kwok nodes have room for 24000 pods"),
+            "{:?}",
+            lines(&found)
         );
     }
 
+    fn running_with(shape: &Shape, running: usize, unavailable: i32) -> Observed {
+        let mut seen = exact(shape);
+        seen.running = running;
+        seen.deployments
+            .get_mut(&(namespace_name(3), "hot-3".to_owned()))
+            .unwrap()
+            .available -= unavailable;
+        seen
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn a_count_that_stops_moving_fails_after_120_seconds() {
+    async fn a_cluster_that_stops_coming_closer_fails_after_120_seconds() {
+        let shape = Shape::new(5_000).unwrap();
         let started = Instant::now();
-        let mut seen = 0;
-        let result = until(1_000, async || {
-            seen = (seen + 100).min(300);
-            Ok(seen)
+        let mut running = 0;
+        let result = settle(&shape, async || {
+            running = (running + 100).min(300);
+            Ok(running_with(&shape, running, 0))
         })
         .await;
-        assert!(result.unwrap_err().starts_with("300 of 1000 pods run"));
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .contains("300 fixture pods run, the shape has 5000")
+        );
         assert!(started.elapsed() >= STALL && started.elapsed() < STALL + 3 * POLL);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_count_that_keeps_coming_closer_never_fails_however_long_it_takes() {
+    async fn pods_at_the_count_with_deployments_unavailable_are_not_the_end() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut unavailable = [3, 2, 1, 0].into_iter();
+        settle(&shape, async || {
+            Ok(running_with(&shape, 5_000, unavailable.next().unwrap()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(unavailable.next(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deployments_that_become_available_count_as_coming_closer_however_long_it_takes() {
+        let shape = Shape::new(5_000).unwrap();
         let started = Instant::now();
-        let mut seen = 0;
-        until(100, async || {
-            seen += 1;
-            Ok(seen)
+        let mut unavailable = 100;
+        settle(&shape, async || {
+            unavailable -= 1;
+            Ok(running_with(&shape, 5_000, unavailable))
         })
         .await
         .unwrap();
@@ -571,11 +654,27 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_count_that_falls_toward_the_target_counts_as_coming_closer() {
-        let mut seen = 50;
-        until(20, async || {
-            seen -= 1;
-            Ok(seen)
+    async fn deployments_that_stay_unavailable_fail_after_120_seconds_and_are_named() {
+        let shape = Shape::new(5_000).unwrap();
+        let started = Instant::now();
+        let error = settle(&shape, async || Ok(running_with(&shape, 5_000, 25)))
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("scale-003/hot-3: 600 of 625 replicas available"),
+            "{error}"
+        );
+        assert!(started.elapsed() >= STALL && started.elapsed() < STALL + 3 * POLL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_that_falls_toward_the_shape_counts_as_coming_closer() {
+        let shape = Shape::new(5_000).unwrap();
+        let mut running = 5_000 + 200;
+        settle(&shape, async || {
+            running -= 1;
+            Ok(running_with(&shape, running, 0))
         })
         .await
         .unwrap();
