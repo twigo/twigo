@@ -11,6 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::HOST;
@@ -45,6 +46,8 @@ pub struct Pipe<S> {
     h2: bool,
     streams: Option<u32>,
     ending: Option<Ending>,
+    /// The one connection `ending` is for, else every one.
+    ending_on: Option<usize>,
     dialled: Arc<AtomicUsize>,
 }
 
@@ -63,6 +66,9 @@ pub enum Ending {
     /// It answers the first request whole, sends a GOAWAY that names its
     /// stream, and closes.
     Answered,
+    /// Once it has read the first request's HEADERS, a GOAWAY that names its
+    /// stream, which it answers this much later and holds open.
+    GoAwayNamingFirst(Duration),
 }
 
 impl<S> Pipe<S> {
@@ -73,6 +79,7 @@ impl<S> Pipe<S> {
             h2: true,
             streams: None,
             ending: None,
+            ending_on: None,
             dialled: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -105,6 +112,13 @@ impl<S> Pipe<S> {
     pub fn ending(mut self, ending: Ending) -> Self {
         self.ending = Some(ending);
         self
+    }
+
+    /// The server ends the connection numbered `connection` as `ending`
+    /// says, counting from 0 as they are dialled, and serves the others.
+    pub fn ending_on(mut self, connection: usize, ending: Ending) -> Self {
+        self.ending_on = Some(connection);
+        self.ending(ending)
     }
 }
 
@@ -164,7 +178,10 @@ where
                     .map_err(Into::into)
             }
         });
-        if let Some(ending) = self.ending {
+        let ending = self
+            .ending
+            .filter(|_| self.ending_on.is_none_or(|on| on == over.0));
+        if let Some(ending) = ending {
             tokio::spawn(end(server, ending));
         } else if self.h2 {
             let mut builder = http2::Builder::new(TokioExecutor::new());
@@ -211,6 +228,13 @@ async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
             write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
             write(&mut io, DATA, END_STREAM, stream, b"{}").await?;
             return write(&mut io, GOAWAY, 0, 0, &go_away(stream)).await;
+        }
+        Ending::GoAwayNamingFirst(after) => {
+            let stream = headers(&mut io).await?;
+            write(&mut io, GOAWAY, 0, 0, &go_away(stream)).await?;
+            tokio::time::sleep(after).await;
+            write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
+            write(&mut io, DATA, 0, stream, b"{}").await?;
         }
     }
     io.read_to_end(&mut Vec::new()).await?;
