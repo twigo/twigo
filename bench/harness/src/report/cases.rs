@@ -31,7 +31,7 @@ const LABELS: [&str; 16] = [
     "Idle CPU, window hidden",
     "Pod lists, namespace scope: streaming lists; paged LIST requests, one a page",
     "Pod lists, cluster scope: streaming lists; paged LIST requests, one a page",
-    "Pod events sent, to every watcher of pods; the churn is stopped, so they are the app's",
+    "Pod events sent, to every watcher of pods",
     "Filter → painted",
     "Filter cleared → painted",
 ];
@@ -209,13 +209,22 @@ fn events(apiserver: &(String, String)) -> (f64, Option<f64>) {
 }
 
 /// The size of an event is counted before the response's compression, which a paged response's is
-/// counted after, so the two never stand together unsaid.
+/// counted after, so the two never stand together unsaid. A streaming list at cluster scope that
+/// is no watch the case holds is another client's (kwok's controller opens its watch of every pod
+/// again every few minutes), and the events it sent are in the count.
 fn sent(apiserver: &(String, String)) -> String {
     let (events, bytes) = events(apiserver);
     let events = super::thousands(events.round() as u32);
-    match bytes {
+    let sent = match bytes {
         Some(bytes) => format!("{events} events, {} before compression", megabytes(bytes)),
         None => format!("{events} events; this server does not count their bytes for each watcher"),
+    };
+    if lists(apiserver, "cluster").streaming > watches(apiserver, "cluster") {
+        format!(
+            "{sent}; more cluster-wide lists than watches held, so the events are not the case's alone"
+        )
+    } else {
+        sent
     }
 }
 
@@ -462,11 +471,64 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
         );
     }
 
+    fn at_cluster_scope(watches: (u32, u32), lists: (u32, u32)) -> (String, String) {
+        let snapshot = |watches: u32, lists: u32, events: u32| {
+            format!(
+                "apiserver_longrunning_requests{{group=\"\",resource=\"pods\",scope=\"cluster\",verb=\"WATCH\"}} {watches}\n\
+                 apiserver_watch_list_duration_seconds_count{{group=\"\",resource=\"pods\",scope=\"cluster\"}} {lists}\n\
+                 apiserver_watch_events_total{{group=\"\",resource=\"pods\"}} {events}\n\
+                 apiserver_watch_events_sizes_sum{{group=\"\",resource=\"pods\"}} {}\n",
+                events * 3000,
+            )
+        };
+        (
+            snapshot(watches.0, lists.0, 100),
+            snapshot(watches.1, lists.1, 2600),
+        )
+    }
+
+    const NOT_ALONE: &str =
+        "more cluster-wide lists than watches held, so the events are not the case's alone";
+
     #[test]
     fn the_events_size_says_it_is_counted_before_compression() {
         assert_eq!(
+            sent(&at_cluster_scope((0, 1), (10, 11))),
+            "2,500 events, 7.5 MB before compression"
+        );
+    }
+
+    #[test]
+    fn events_stand_unmarked_where_every_cluster_wide_list_is_a_watch_the_case_holds() {
+        for (case, watches, lists) in [
+            (
+                "five holds one cluster-wide watch and lists once",
+                (0, 1),
+                (10, 11),
+            ),
+            ("a reader holds none and lists none", (0, 0), (10, 10)),
+        ] {
+            let events = sent(&at_cluster_scope(watches, lists));
+            assert!(!events.contains(NOT_ALONE), "{case}: {events}");
+        }
+    }
+
+    #[test]
+    fn events_say_they_are_not_the_cases_alone_where_cluster_wide_lists_outnumber_its_watches() {
+        let events = "2,500 events, 7.5 MB before compression";
+        assert_eq!(
+            sent(&at_cluster_scope((0, 1), (10, 12))),
+            format!("{events}; {NOT_ALONE}"),
+            "five, with a list that is no watch of its own"
+        );
+        assert_eq!(
+            sent(&at_cluster_scope((0, 0), (10, 11))),
+            format!("{events}; {NOT_ALONE}"),
+            "a reader, with a list"
+        );
+        assert_eq!(
             sent(&snapshots()),
-            "50,134 events, 151.2 MB before compression"
+            format!("50,134 events, 151.2 MB before compression; {NOT_ALONE}")
         );
     }
 
