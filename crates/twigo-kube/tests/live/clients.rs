@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures::future::join_all;
 use futures::{AsyncBufReadExt, StreamExt};
 use http::{Request, Version};
 use http_body_util::BodyExt;
@@ -12,7 +13,7 @@ use kube::{Api, Client};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
-use twigo_kube::client::{Clients, Slots};
+use twigo_kube::client::{Budgets, Clients, Gate, Options, Slots};
 
 struct Cluster {
     clients: Clients,
@@ -215,7 +216,12 @@ async fn a_retired_connection_is_replaced_by_one_on_which_every_watch_resumes() 
     for _ in 0..10 {
         opens.recv().await.unwrap();
     }
-    assert_eq!(clients.connections().dialled(), 1);
+    assert_eq!(clients.usage().borrow().watch_connections, 1);
+    assert_eq!(
+        clients.connections().dialled(),
+        2,
+        "the api's and the watches'"
+    );
 
     clients.connections().retire();
     for _ in 0..10 {
@@ -234,14 +240,18 @@ async fn a_retired_connection_is_replaced_by_one_on_which_every_watch_resumes() 
             "after"
         );
     }
-    assert_eq!(clients.connections().dialled(), 2, "one new connection");
+    assert_eq!(
+        clients.connections().dialled(),
+        4,
+        "one new connection of each"
+    );
     tokio::time::timeout(Duration::from_secs(10), async {
-        while clients.connections().open() > 1 {
+        while clients.connections().open() > 2 || clients.usage().borrow().watch_connections > 1 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("the retired connection closes while every watch runs on the new one");
+    .expect("the retired connections close while every watch runs on the new one");
 
     watches.iter().for_each(|watch| watch.abort());
     delete_namespace(&clients.api, &ns).await;
@@ -249,8 +259,67 @@ async fn a_retired_connection_is_replaced_by_one_on_which_every_watch_resumes() 
 
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
-async fn the_25th_watch_waits_for_one_of_24_while_a_get_answers() {
+async fn watches_beyond_the_servers_limit_open_another_connection() {
     let clients = cluster().await.clients;
+    let ns = namespace(&clients.api, "limit").await;
+    let configmaps = Api::<ConfigMap>::namespaced(clients.api.clone(), &ns);
+    let from = version_of(&configmaps).await;
+    let params = WatchParams::default().timeout(290);
+    let opened = tokio::time::timeout(Duration::from_secs(30), async {
+        let mut watches = Vec::new();
+        for _ in 0..150 {
+            watches.push(configmaps.watch(&params, &from).await.unwrap().boxed());
+        }
+        watches
+    });
+    let mut watches = opened.await.expect("150 watches open within 30 s");
+    let usage = *clients.usage().borrow();
+    assert_eq!(
+        usage.watches,
+        Slots {
+            held: 150,
+            queued: 0
+        }
+    );
+    assert_eq!((usage.room, usage.watch_connections), (99, 2));
+    let get = tokio::time::timeout(Duration::from_secs(5), version(&clients.api)).await;
+    assert_eq!(get.expect("a GET answers meanwhile"), Version::HTTP_2);
+
+    let configmap: ConfigMap =
+        serde_json::from_value(json!({ "metadata": { "name": "after" } })).unwrap();
+    configmaps
+        .create(&PostParams::default(), &configmap)
+        .await
+        .unwrap();
+    let seen = join_all(watches.iter_mut().map(|events| async {
+        loop {
+            if let WatchEvent::Added(configmap) = events.next().await.unwrap().unwrap()
+                && configmap.metadata.name.as_deref() == Some("after")
+            {
+                return;
+            }
+        }
+    }));
+    tokio::time::timeout(Duration::from_secs(10), seen)
+        .await
+        .expect("every watch sees the new configmap");
+
+    drop(watches);
+    delete_namespace(&clients.api, &ns).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn the_watch_over_the_bound_waits_while_a_get_answers() {
+    let config = twigo_kube::testing::cluster().await.config;
+    let options = Options {
+        budgets: Budgets {
+            watches: 24,
+            ..Budgets::default()
+        },
+        ..Options::default()
+    };
+    let clients = Clients::new(&config, Gate::unrestricted(), options).unwrap();
     let ns = namespace(&clients.api, "budget").await;
     let configmaps = Api::<ConfigMap>::namespaced(clients.api.clone(), &ns);
     let from = version_of(&configmaps).await;
@@ -275,7 +344,7 @@ async fn the_25th_watch_waits_for_one_of_24_while_a_get_answers() {
     let queued = usage.wait_for(|usage| usage.watches.queued == 1);
     tokio::time::timeout(Duration::from_secs(5), queued)
         .await
-        .expect("the 25th watch reports queued")
+        .expect("the watch over the bound reports queued")
         .unwrap();
     let get = tokio::time::timeout(Duration::from_secs(5), version(&clients.api)).await;
     assert_eq!(get.expect("a GET answers meanwhile"), Version::HTTP_2);
@@ -285,7 +354,7 @@ async fn the_25th_watch_waits_for_one_of_24_while_a_get_answers() {
     let started = tokio::time::timeout(Duration::from_secs(10), waiting).await;
     watches.push(
         started
-            .expect("the 25th watch starts once one ends")
+            .expect("the watch over the bound starts once one ends")
             .unwrap(),
     );
     assert_eq!(

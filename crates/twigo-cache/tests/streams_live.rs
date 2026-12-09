@@ -6,29 +6,11 @@ use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
 use serde_json::json;
 use twigo_cache::request::{self, Collection, WatchFrom};
-use twigo_kube::client::{Budgets, Clients, Gate, Options};
 
 async fn api() -> (Client, u16) {
     let twigo_kube::testing::Cluster { config, .. } = twigo_kube::testing::cluster().await;
     let port = config.cluster_url.port_u16().expect("an explicit API port");
-    // The counter's watch budget at the server's limit, so the limit shows.
-    let budgets = Budgets {
-        watches: 100,
-        ..Budgets::default()
-    };
-    (
-        Clients::new(
-            &config,
-            Gate::unrestricted(),
-            Options {
-                budgets,
-                ..Options::default()
-            },
-        )
-        .unwrap()
-        .api,
-        port,
-    )
+    (twigo_kube::testing::clients(&config).api, port)
 }
 
 fn connections(port: u16) -> usize {
@@ -83,7 +65,7 @@ async fn version(client: &Client) -> Version {
 
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
-async fn requests_wait_for_a_free_stream() {
+async fn watches_past_a_connections_streams_take_another_and_a_request_answers() {
     let (api, port) = api().await;
     let ns = namespace(&api, "streams").await;
     let path = format!("/api/v1/namespaces/{ns}/pods");
@@ -103,19 +85,20 @@ async fn requests_wait_for_a_free_stream() {
     let mut watches = opened.await.expect("100 watches open within 30 s");
     assert_eq!(
         connections(port),
-        1,
-        "one connection for 100 watches; lsof counts the whole process, so this binary holds one test"
+        3,
+        "the api connection, and watch connections of 99 and 1; lsof counts the whole process, so this binary holds one test"
     );
-    let blocked = tokio::time::timeout(Duration::from_secs(5), version(&api)).await;
-    assert!(blocked.is_err(), "the server's 100 streams are all in use");
+    let answered = tokio::time::timeout(Duration::from_secs(5), version(&api)).await;
+    assert_eq!(answered.expect("a GET answers meanwhile"), Version::HTTP_2);
 
     watches.pop();
-    let answered = tokio::time::timeout(Duration::from_secs(10), version(&api)).await;
-    assert_eq!(
-        answered.expect("a GET once a stream is free"),
-        Version::HTTP_2
-    );
-    assert_eq!(connections(port), 1);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while connections(port) > 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the watch connection that carries no watch closes");
 
     drop(watches);
     delete_namespace(&api, &ns).await;
