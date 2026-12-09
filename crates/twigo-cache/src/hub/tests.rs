@@ -1037,6 +1037,59 @@ async fn a_first_list_whose_retry_waits_for_a_request_slot_is_connecting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_that_waits_for_a_request_slot_takes_no_freed_watch() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    ready(&mut b).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    let _r = hub.rows(query(&["r"])).await.unwrap();
+    requests_queued(&clients, 1).await;
+
+    drop(b);
+    settle().await;
+    assert_eq!(
+        hub.scopes(),
+        [namespace("b"), namespace("r")],
+        "b lingers: no watch waits for the one it holds"
+    );
+    drop(slot);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_borrowed_upstream_whose_list_waits_for_a_request_slot_goes_with_its_last_borrower() {
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut all = hub.rows(query(&[])).await.unwrap();
+    ready(&mut all).await;
+    let narrow = hub.rows(query(&["a"])).await.unwrap();
+    drop(all);
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    fake.end_watches();
+    fake.add("pods", Some("b"), "p2");
+    fake.compact();
+    requests_queued(&clients, 1).await;
+    assert_eq!(hub.scopes(), [Scope::Cluster], "it serves the narrow list");
+
+    drop(narrow);
+    settle().await;
+    assert_eq!(hub.scopes(), [], "it goes at once");
+    drop(slot);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_watch_resumed_from_a_compacted_version_relists_with_its_rows() {
     let fake = Fake::default();
     fake.add("pods", Some("a"), "p1");
