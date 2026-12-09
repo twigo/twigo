@@ -1575,21 +1575,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_real_runs_record_gives_its_row() {
-        let mut all = inputs(20.0, 16.7, 0);
-        all.webview.changes.from = Some(1_796_804_152_012.0);
-        all.webview.changes.to = Some(1_796_804_212_019.0);
-        all.webview.changes.frame_ms = vec![33.0; 100];
-        all.activity = activity::read(Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures"
-        )));
-        let report = build(all);
-        let value = value(&report, "Frames of the change window").unwrap();
-        assert!(value.ends_with("visually idle 33.8 s"), "{value}");
-    }
-
     fn put(dir: &Path, name: &str, value: serde_json::Value) {
         std::fs::write(dir.join(name), value.to_string()).unwrap();
     }
@@ -1662,6 +1647,36 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    #[test]
+    fn the_frames_row_reads_the_real_runs_record_from_the_runs_directory() {
+        let dir = run_dir(5000, 1_000_000);
+        let path = dir.path().join("webview.json");
+        let mut webview: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        webview["changes"]["from"] = 1_796_804_152_012.0.into();
+        webview["changes"]["to"] = 1_796_804_212_019.0.into();
+        webview["changes"]["frameMs"] = vec![33.0; 100].into();
+        put(dir.path(), "webview.json", webview);
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/activity.ndjson"
+            ),
+            dir.path().join("activity.ndjson"),
+        )
+        .unwrap();
+        let report = build(Inputs::read(dir.path()).unwrap());
+        let row = row(&report, "Frames of the change window");
+        let value = row.value.as_deref().unwrap();
+        assert!(value.ends_with("visually idle 33.8 s"), "{value}");
+        assert!(
+            row.measured
+                .contains("WebKit held the page visually idle for 33.8 s of it"),
+            "{}",
+            row.measured
+        );
     }
 
     #[test]
