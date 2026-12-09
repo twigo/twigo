@@ -1534,6 +1534,47 @@ mod tests {
     }
 
     #[test]
+    fn what_a_restarted_api_server_counted_is_not_compared_between_the_snapshots() {
+        let dir = run_dir(50_000, 0);
+        case_dir(
+            dir.path(),
+            "reader-30",
+            serde_json::json!({}),
+            serde_json::json!(4200.0),
+        );
+        let metrics = dir.path().join("cases").join("reader-30");
+        for (file, started) in [
+            ("apiserver-before.txt", 1.7e9),
+            ("apiserver-after.txt", 1.8e9),
+        ] {
+            let mut text = std::fs::read_to_string(metrics.join(file)).unwrap();
+            text.push_str(&format!("process_start_time_seconds {started:e}\n"));
+            std::fs::write(metrics.join(file), text).unwrap();
+        }
+        let table = table(&build(Inputs::read(dir.path()).unwrap()));
+        let line = |label: &str| {
+            table
+                .lines()
+                .find(|line| line.starts_with(&format!("| {label} |")))
+                .unwrap_or_else(|| panic!("no line {label:?} in {table}"))
+        };
+        for label in [
+            "Pod WATCHes held, namespace scope",
+            "Lists of pods, cluster scope",
+        ] {
+            assert!(
+                line(label).contains("not comparable: the API server restarted"),
+                "{}",
+                line(label)
+            );
+        }
+        assert_eq!(
+            line("Connections to the API server"),
+            "| Connections to the API server | 1 |"
+        );
+    }
+
+    #[test]
     fn the_cases_of_a_larger_run_are_shown_beside_the_rows_and_never_fail_it() {
         let dir = run_dir(50_000, 1_000_000);
         case_dir(

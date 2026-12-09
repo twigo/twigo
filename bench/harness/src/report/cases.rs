@@ -150,6 +150,18 @@ pub fn watches(apiserver: &(String, String), scope: &str) -> f64 {
     )
 }
 
+/// A different start time in the two snapshots means the API server restarted: its counters began
+/// again and the watches of its other clients were not back yet.
+fn restarted(apiserver: &(String, String)) -> bool {
+    let started = |metrics: &str| {
+        metrics
+            .lines()
+            .find_map(|line| line.strip_prefix("process_start_time_seconds "))
+            .map(str::to_owned)
+    };
+    started(&apiserver.0) != started(&apiserver.1)
+}
+
 struct Lists {
     streaming: f64,
     paged: f64,
@@ -222,6 +234,14 @@ fn values(case: &Measured) -> Vec<String> {
         connections,
         apiserver,
     } = case;
+    let restarted = restarted(apiserver);
+    let counted = |value: String| {
+        if restarted {
+            "not comparable: the API server restarted between the snapshots".to_owned()
+        } else {
+            value
+        }
+    };
     let listed = |scope: &str| {
         let lists = lists(apiserver, scope);
         format!(
@@ -248,19 +268,19 @@ fn values(case: &Measured) -> Vec<String> {
         format!("{:.0} ms", results.first_rows_at - launch.spawned_at_ms),
         format!("{:.0} ms", results.first_paint_ms),
         all_parts_ready(results),
-        format!("{:.0}", watches(apiserver, "namespace")),
-        format!("{:.0}", watches(apiserver, "cluster")),
+        counted(format!("{:.0}", watches(apiserver, "namespace"))),
+        counted(format!("{:.0}", watches(apiserver, "cluster"))),
         connections.established.to_string(),
         format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
         format!("{:.2} %", core_percent(&visible.0, &visible.1)),
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
-        listed("namespace"),
-        listed("cluster"),
-        format!(
+        counted(listed("namespace")),
+        counted(listed("cluster")),
+        counted(format!(
             "{} events, {}",
             super::thousands(sent.round() as u32),
             megabytes(sent_bytes)
-        ),
+        )),
         filter(|f| &f.filter_ms),
         filter(|f| &f.clear_ms),
     ]
