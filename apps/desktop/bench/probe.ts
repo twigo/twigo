@@ -6,6 +6,7 @@ import type {
   ForwardEvent,
   ForwardStarted,
   ListBatch,
+  Parts,
   RequestOf,
   RowId,
   ShellEvent,
@@ -35,6 +36,15 @@ export class ListProbe {
   ids: readonly RowId[] = [];
   /** The view the latest batch reflects. */
   view = 0;
+  /** The parts as the latest batch that named them said. */
+  parts: Parts | undefined;
+  /**
+   * When the first batch came that says the list is ready with at least one
+   * part and none unready, in `performance.now()` milliseconds. While the
+   * parts are not settled, the core names one placeholder part and no unready
+   * one, with the status `connecting`.
+   */
+  readyAt: number | undefined;
   readonly #cells = new Map<RowId, readonly Cell[]>();
   readonly #listeners = new Set<BatchListener>();
   readonly #views = new Set<(view: number) => void>();
@@ -73,6 +83,16 @@ export class ListProbe {
     this.view = batch.view;
     this.total = batch.total;
     if (batch.columns) this.columns = batch.columns;
+    if (batch.parts) {
+      this.parts = batch.parts;
+      if (
+        batch.status.state === "ready" &&
+        batch.parts.count > 0 &&
+        batch.parts.unready.length === 0
+      ) {
+        this.readyAt ??= at;
+      }
+    }
     if (batch.window) {
       this.start = batch.window.start;
       this.ids = batch.window.ids;

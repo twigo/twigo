@@ -739,7 +739,7 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
   Row identity is `context/namespace/name` already, so one-context spaces, all that M1 serves, need no change then.
 - Marks are row IDs, so a mark costs the webview no row; a delete of several sends one `ResourceRef` per marked row, and no command marks every row of a list.
 
-This scales to 50k rows.
+This scales to 50k rows: with 50,131 pods listed the webview's memory read 231 to 261 MB, against 198 to 275 MB with 5,132, and a sort's p95 122 to 127 ms (five runs at each size, 2026-12-09, [bench](bench.md#results-on-the-fixture)).
 Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread after every batch.
 
 ### 3.5 Batching and flow control
@@ -1011,23 +1011,24 @@ What needs the rows of every part, as an object's page and a workload's pods do,
 
 ### 3.8 Performance budgets and the benchmark
 
-These are targets on a kwok cluster, which simulates nodes and pods without kubelets, at 5k and 50k pods with churn.
-The harness measures the 5k column; the 50k one has not been measured, and its core memory, 500 MB, was set for resident size before the 5k column's moved to footprint.
+These are targets on a kwok cluster, which simulates nodes and pods without kubelets, at 5,000, 20,000 and 50,000 pods with churn.
+The harness measures all three columns.
+Those of 20,000 and 50,000 pods were set on 2026-12-09 from five runs at each size, each a round number with room above the largest value read ([bench](bench.md#the-targets)); the column of 50,000 pods that stood here before was never measured.
 
-| Metric                                                   | Target (5k pods)     | Target (50k pods)     |
-| -------------------------------------------------------- | -------------------- | --------------------- |
-| Pod list first paint after the space connects (LAN)      | < 1 s                | < 4 s                 |
-| Change → painted cell, p95                               | < 150 ms             | < 300 ms              |
-| Scroll and sort                                          | 60 fps, sort < 50 ms | 60 fps, sort < 200 ms |
-| Core footprint with the pod list open                    | < 70 MB              | < 500 MB              |
-| Webview memory with the pod list open                    | < 300 MB             | < 400 MB              |
-| Idle CPU (100 changes/s background churn, window hidden) | < 2 %                | < 2 %                 |
+| Metric                                                   | Target (5k pods)     | Target (20k pods)    | Target (50k pods)     |
+| -------------------------------------------------------- | -------------------- | -------------------- | --------------------- |
+| Pod list first paint after the space connects (LAN)      | < 1 s                | < 1.5 s              | < 3.5 s               |
+| Change → painted cell, p95                               | < 150 ms             | < 150 ms             | < 150 ms              |
+| Scroll and sort                                          | 60 fps, sort < 50 ms | 60 fps, sort < 70 ms | 60 fps, sort < 150 ms |
+| Core footprint with the pod list open                    | < 70 MB              | < 140 MB             | < 270 MB              |
+| Webview memory with the pod list open                    | < 300 MB             | < 300 MB             | < 300 MB              |
+| Idle CPU (100 changes/s background churn, window hidden) | < 2 %                | < 2 %                | < 2 %                 |
 
 The memory numbers count WebKit's `com.apple.WebKit.*` processes, all but the GPU process.
 Any page that repaints, a blank one with one changing number included, holds about 260 MB there, WebKit's pool of IOSurfaces, so counting it would measure WebKit rather than Twigo; the report shows it on a row of its own ([bench](bench.md#where-the-webviews-memory-goes)).
 They are children of launchd, not of the app, so measuring per process under-reports a Tauri app by about half.
 
-`bench/harness.sh` measures them at 5k pods on macOS ([bench](bench.md)).
+`bench/harness.sh` measures them on macOS, at 5,000 pods unless `--pods` names 20,000 or 50,000 ([bench](bench.md)).
 It builds the app's bench mode in release, runs a churn generator at 100 changes/s against kwok, launches the app on the cluster's kubeconfig, whose webview driver opens the space of its one context, then opens, scrolls, sorts and watches the pod list, and prints one row per metric with its value, target, status and what it measured:
 
 - **First paint** runs from opening the list to its first rows painted; the space's discovery starts as the space opens, before the list, so only what remains of it counts.
@@ -1045,9 +1046,9 @@ The report judges the six metrics above and fails the run on a missed target; th
 CI does not run the harness yet: it needs an unlocked GUI session, since WebKit paints nothing behind a locked screen, and Linux needs the sampler's WebKitGTK branch.
 
 Of the cases that broke other clients, two are replayed by tests outside the bench: an API-server restart during a watch (`crates/twigo-cache/tests/restart_live.rs`) and 25 contexts whose exec plugins never answer, of which only the opened space's runs (`twenty_five_plugins_that_never_answer_run_only_for_the_space_opened` in `crates/twigo-core/src/tests.rs`).
-The bench is to replay the others, one of which loopback cannot show; none is built yet:
+A list of every namespace on 30k pods is what the harness's runs at 20,000 and 50,000 pods measure.
+The bench is to replay the other two, one of which loopback cannot show; neither is built yet:
 
-- all namespaces on 30k pods;
 - a ConfigMap with 2,000 keys;
 - packet loss on the one HTTP/2 connection, for head-of-line blocking ([HTTP/2 spike](spikes/http2.md)).
 

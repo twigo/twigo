@@ -1,5 +1,5 @@
 import { listUri } from "@twigo/kube";
-import type { Sort } from "@twigo/protocol";
+import { toIpcError, type Sort } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import type { ListProbe, Probe } from "./probe";
 
@@ -7,7 +7,7 @@ const SCROLL_SECONDS = 5;
 const SCROLL_PX_PER_SECOND = 4000;
 /**
  * Clicked in this order, from the default order by Name, so that every click
- * changes the first rows of the pods of `bench/pods.sh` on kwok, besides the
+ * changes the first rows of the fixture's pods on kwok, besides the
  * cluster's own; each column's second click descends. They all run, so a
  * Status sort would leave them in the order of their ids either way. The
  * last, Restarts descending, leaves pods the churn changes on screen.
@@ -31,7 +31,14 @@ const WAIT_MS = 5000;
 const FIRST_PAINT_WAIT_MS = 30_000;
 const PAINT_TIMEOUT_MS = 1000;
 /** Longer than the harness's settling and sampling, as `bench/harness.sh` checks. */
-const VISIBLE_MS = 30_000;
+export const VISIBLE_MS = 30_000;
+const PRESSES = 10;
+const FILTERS = 3;
+/** A first row, below the header's. */
+const FIRST_ROW = 2;
+/** The namespace of one big tier, which the 400-namespace fixture has at every size. */
+const FILTER_TEXT = "scale-000";
+const FILTER_LABEL = "Filter rows";
 
 /** A restart count the churn set, painted at `at`, in Unix milliseconds. */
 export interface Paint {
@@ -40,11 +47,13 @@ export interface Paint {
   at: number;
 }
 
-/** What `twigo-bench report` reads as webview.json. */
-export interface Results {
+/** What the driver measures before the window is hidden for the idle sample (webview.json). */
+export interface Measured {
   rows: number;
   refreshMs: number;
   firstPaintMs: number;
+  /** When the first rows were painted, in Unix milliseconds, for the report to read the time since the app was started. */
+  firstRowsAt: number;
   scroll: {
     seconds: number;
     pxPerSecond: number;
@@ -54,11 +63,53 @@ export interface Results {
   sort: { column: string; descending: boolean; ms: number }[];
   changes: {
     seconds: number;
+    /** When the window began and ended, in Unix milliseconds, for the report to set beside WebKit's record of the page. */
+    from: number;
+    to: number;
     painted: Paint[];
     offscreen: number;
     superseded: number;
     timedOut: number;
+    frameMs: number[];
   };
+}
+
+/** What a person does with the list afterwards, with the window shown again (touches.json). */
+export interface Touches {
+  keys: Keys;
+  filter: Filters;
+}
+
+/**
+ * The time from a key's command to the row it moves to painted, in
+ * milliseconds, per press, and why the presses stopped where one failed.
+ */
+export interface Keys {
+  last: number[];
+  first: number[];
+  lastError: string | null;
+  firstError: string | null;
+}
+
+/**
+ * The time from a filter's text typed, and from it cleared, to the rows
+ * painted, per repeat, and why the repeats stopped where one failed.
+ */
+export interface Filters {
+  filterMs: number[];
+  clearMs: number[];
+  filterError: string | null;
+  clearError: string | null;
+}
+
+export const LOW_POWER_MODE =
+  "Low Power Mode is on: WebKit then draws every page at half speed";
+
+/** Throws where Low Power Mode is on, which the page's activity state does not show (docs/bench.md). */
+export async function refuseLowPowerMode(
+  lowPowerMode: () => Promise<boolean>,
+): Promise<void> {
+  if (await lowPowerMode()) throw new Error(LOW_POWER_MODE);
 }
 
 function frame(): Promise<number> {
@@ -219,17 +270,26 @@ async function openEditor(workbench: Workbench, uri: string): Promise<number> {
   }
 }
 
-export function podsUri(space: string): string {
+export function podsUri(space: string, namespaces?: readonly string[]): string {
   return listUri({
     space,
     gvr: { group: "", version: "v1", resource: "pods" },
+    ...(namespaces && { namespaces }),
   });
 }
 
-/** Opens the space's pod list: from the click to its first rows painted. */
-async function open(workbench: Workbench, probe: Probe, space: string) {
+/**
+ * Opens the space's pod list, of `namespaces` or of the space's scope: from
+ * the click to its first rows painted.
+ */
+export async function open(
+  workbench: Workbench,
+  probe: Probe,
+  space: string,
+  namespaces?: readonly string[],
+) {
   const opened = probe.next();
-  const clicked = await openEditor(workbench, podsUri(space));
+  const clicked = await openEditor(workbench, podsUri(space, namespaces));
   const list = await within(
     opened,
     FIRST_PAINT_WAIT_MS,
@@ -243,7 +303,12 @@ async function open(workbench: Workbench, probe: Probe, space: string) {
     "first rows",
     FIRST_PAINT_WAIT_MS,
   );
-  return { list, firstPaintMs: paintedAt - clicked };
+  return {
+    list,
+    clicked,
+    firstPaintMs: paintedAt - clicked,
+    firstRowsAt: performance.timeOrigin + paintedAt,
+  };
 }
 
 async function refresh(): Promise<number> {
@@ -254,7 +319,7 @@ async function refresh(): Promise<number> {
   return intervals[Math.floor(intervals.length / 2)] ?? 0;
 }
 
-async function scroll(): Promise<Results["scroll"]> {
+async function scroll(): Promise<Measured["scroll"]> {
   const table = grid();
   const frameMs: number[] = [];
   let blankFrames = 0;
@@ -314,9 +379,9 @@ export function answer(
   return within(matched, WAIT_MS, what).finally(stop);
 }
 
-async function sorts(list: ListProbe): Promise<Results["sort"]> {
+async function sorts(list: ListProbe): Promise<Measured["sort"]> {
   await top();
-  const samples: Results["sort"] = [];
+  const samples: Measured["sort"] = [];
   for (const { column, descending } of SORTS) {
     await sleep(300);
     const sorted = `${column} ${descending ? "descending" : "ascending"}`;
@@ -346,6 +411,191 @@ async function sorts(list: ListProbe): Promise<Results["sort"]> {
   return samples;
 }
 
+/** Takes one sample into `samples`, and returns why it could not be taken, if so. */
+async function sampled(
+  samples: number[],
+  sample: () => Promise<number>,
+): Promise<string | null> {
+  try {
+    samples.push(await sample());
+    return null;
+  } catch (error) {
+    return toIpcError(error).message;
+  }
+}
+
+/** Puts the focus back on `was`, or takes it off whatever has it now when `was` took none. */
+function refocus(was: Element | null): void {
+  if (was instanceof HTMLElement && was !== document.body) was.focus();
+  else if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+}
+
+/** The aria-rowindex of the row that has the cursor, once it is on screen with its data. */
+export function cursorRow(table: HTMLElement): number | undefined {
+  const row = table.querySelector<HTMLElement>('[role="row"][data-cursor]');
+  if (!row || !onScreen(table, row) || cellText(row, 0) === undefined) {
+    return undefined;
+  }
+  return Number(row.getAttribute("aria-rowindex"));
+}
+
+/** Runs `command` for the focused pod list, and returns the time just before it ran. */
+function execute(workbench: Workbench, command: string): number {
+  const lookup = workbench.keys.lookup(document.activeElement);
+  if (!workbench.commands.enabled(command, lookup)) {
+    throw new Error(`${command} is not enabled with the pod list focused`);
+  }
+  const started = performance.now();
+  void workbench.commands.execute(command, lookup);
+  return started;
+}
+
+async function press(
+  workbench: Workbench,
+  table: HTMLElement,
+  command: string,
+  row: () => number,
+): Promise<number> {
+  await sleep(300);
+  const pressed = execute(workbench, command);
+  const painted = await paintedWhen(
+    () => cursorRow(table) === row(),
+    `row that ${command} moves to`,
+  );
+  return painted - pressed;
+}
+
+/** The commands of the End and Home keys, each pressed in turn, from the opposite edge. */
+export async function keys(workbench: Workbench): Promise<Keys> {
+  const table = grid();
+  const was = document.activeElement;
+  table.focus();
+  const result: Keys = {
+    last: [],
+    first: [],
+    lastError: null,
+    firstError: null,
+  };
+  for (let i = 0; i < PRESSES; i++) {
+    result.lastError = await sampled(result.last, () =>
+      press(workbench, table, "list.focusLast", () =>
+        Number(table.getAttribute("aria-rowcount")),
+      ),
+    );
+    if (result.lastError) break;
+    result.firstError = await sampled(result.first, () =>
+      press(workbench, table, "list.focusFirst", () => FIRST_ROW),
+    );
+    if (result.firstError) break;
+  }
+  refocus(was);
+  return result;
+}
+
+/** The field `list.find` focuses, which the filter of a narrow list opens in a popover. */
+async function filterField(): Promise<HTMLInputElement> {
+  const deadline = performance.now() + WAIT_MS;
+  for (;;) {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement &&
+      active.getAttribute("aria-label") === FILTER_LABEL
+    ) {
+      return active;
+    }
+    if (performance.now() > deadline)
+      throw new Error("no filter field focused");
+    await frame();
+  }
+}
+
+/**
+ * Sets the text of a controlled input as a person's typing does: its value,
+ * then an input event. React keeps the last value on the element itself, so
+ * only the prototype's setter makes its change event see a new one.
+ */
+function enter(input: HTMLInputElement, text: string): void {
+  const value = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  );
+  if (!value?.set) throw new Error("inputs have no value setter");
+  value.set.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function refilter(
+  list: ListProbe,
+  input: HTMLInputElement,
+  text: string,
+): Promise<number> {
+  await sleep(300);
+  const table = grid();
+  const before = list.total;
+  const asked = list.nextView();
+  const typed = performance.now();
+  enter(input, text);
+  const what = `filtered by ${JSON.stringify(text)}`;
+  const view = await within(asked, WAIT_MS, `view ${what}`);
+  const expected = await answer(list, view, `first rows ${what}`);
+  if (list.total === before) {
+    throw new Error(
+      `the filter ${JSON.stringify(text)} leaves every row as it was`,
+    );
+  }
+  const painted = await paintedWhen(
+    () =>
+      shows(table, expected) &&
+      Number(table.getAttribute("aria-rowcount")) === list.total + 1,
+    `rows ${what}`,
+  );
+  return painted - typed;
+}
+
+async function openFilter(workbench: Workbench): Promise<HTMLInputElement> {
+  grid().focus();
+  execute(workbench, "list.find");
+  return filterField();
+}
+
+/**
+ * Filters the list by `text` and clears it, in turn, and leaves the filter
+ * empty and the focus where it was.
+ */
+export async function filters(
+  workbench: Workbench,
+  list: ListProbe,
+  text: string,
+): Promise<Filters> {
+  const result: Filters = {
+    filterMs: [],
+    clearMs: [],
+    filterError: null,
+    clearError: null,
+  };
+  const was = document.activeElement;
+  const input = await openFilter(workbench).catch((error: unknown) => {
+    result.filterError = toIpcError(error).message;
+  });
+  if (input) {
+    for (let i = 0; i < FILTERS; i++) {
+      result.filterError = await sampled(result.filterMs, () =>
+        refilter(list, input, text),
+      );
+      if (result.filterError) break;
+      result.clearError = await sampled(result.clearMs, () =>
+        refilter(list, input, ""),
+      );
+      if (result.clearError) break;
+    }
+    if (input.value) enter(input, "");
+  }
+  refocus(was);
+  return result;
+}
+
 /** The pod a row id names, its last part. */
 function podOf(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1);
@@ -359,17 +609,20 @@ function podOf(id: string): string {
 async function changes(
   list: ListProbe,
   steady: () => Promise<void>,
-): Promise<Results["changes"]> {
+): Promise<Measured["changes"]> {
   const table = grid();
   const position = headers(table).findIndex((h) => h.textContent === RESTARTS);
   if (position < 0) throw new Error(`no ${RESTARTS} header`);
   const pending = new Map<string, string>();
-  const result: Results["changes"] = {
+  const result: Measured["changes"] = {
     seconds: CHANGE_SECONDS,
+    from: 0,
+    to: 0,
     painted: [],
     offscreen: 0,
     superseded: 0,
     timedOut: 0,
+    frameMs: [],
   };
   const arrived = new Map<string, number>();
   const stop = list.listen((at, _, changed) => {
@@ -381,9 +634,13 @@ async function changes(
     }
   });
   await steady();
+  result.from = performance.timeOrigin + performance.now();
   const end = performance.now() + CHANGE_SECONDS * 1000;
+  let last: number | undefined;
   while (performance.now() < end) {
     const now = await frame();
+    if (last !== undefined) result.frameMs.push(now - last);
+    last = now;
     const shown: { id: string; text: string }[] = [];
     for (const [id, text] of pending) {
       const index = list.indexOf(id);
@@ -412,6 +669,7 @@ async function changes(
     }
   }
   stop();
+  result.to = performance.timeOrigin + performance.now();
   return result;
 }
 
@@ -419,7 +677,9 @@ async function changes(
  * Opens the space's pod list, then scrolls it, sorts it and watches it
  * change, timing each in the webview (ARCHITECTURE 3.8). `steady` runs once
  * the list is open under churn, for the harness to sample memory, and `visible`
- * once the driver only sleeps, for it to sample the page's own CPU.
+ * once the driver only sleeps, for it to sample the page's own CPU. The keys
+ * and the filter are `touch`'s: they leave a row with the cursor, which none
+ * of this has, so they run once the idle sample is taken.
  */
 export async function drive(
   workbench: Workbench,
@@ -433,7 +693,7 @@ export async function drive(
     steady: () => Promise<void>;
     visible: () => Promise<void>;
   },
-): Promise<Results> {
+): Promise<{ measured: Measured; list: ListProbe }> {
   const first = await open(workbench, probe, space);
   await sleep(1000);
   const refreshMs = await refresh();
@@ -445,11 +705,34 @@ export async function drive(
   await visible();
   await sleep(VISIBLE_MS);
   return {
-    rows: list.total,
-    refreshMs,
-    firstPaintMs: first.firstPaintMs,
-    scroll: scrolled,
-    sort: sorted,
-    changes: changed,
+    measured: {
+      rows: list.total,
+      refreshMs,
+      firstPaintMs: first.firstPaintMs,
+      firstRowsAt: first.firstRowsAt,
+      scroll: scrolled,
+      sort: sorted,
+      changes: changed,
+    },
+    list,
+  };
+}
+
+/** Presses End and Home on the list, and filters it, leaving it as it was. */
+export async function touch(
+  workbench: Workbench,
+  list: ListProbe,
+): Promise<Touches> {
+  const pressed = await keys(workbench);
+  const filtered = await filters(workbench, list, FILTER_TEXT);
+  return { keys: pressed, filter: filtered };
+}
+
+/** What `touch` measured when it could not start: every series says why. */
+export function untouched(error: unknown): Touches {
+  const why = toIpcError(error).message;
+  return {
+    keys: { last: [], first: [], lastError: why, firstError: why },
+    filter: { filterMs: [], clearMs: [], filterError: why, clearError: why },
   };
 }

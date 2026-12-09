@@ -9,7 +9,9 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::process::Sample;
-use crate::report::{Hidden, Row, Status, budgeted, cpu_percent, median_mb, read, read_optional};
+use crate::report::{
+    Hidden, Row, Status, budgeted, cpu_percent, median_mb, read, read_optional, stopped, text,
+};
 
 /// How often the app polls the metrics API, which the API server does not count
 /// (`twigo_cache::metrics::INTERVAL`).
@@ -150,12 +152,6 @@ pub struct GateInputs {
     pub cost: GateCost,
 }
 
-/// Why the sessions stopped (`sessions-failure.json`), written by the driver or the harness.
-#[derive(Deserialize)]
-struct Failure {
-    message: String,
-}
-
 /// `<prefix>1.json`, `<prefix>2.json` and on, as many as the harness took.
 fn numbered<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<Vec<T>, String> {
     let mut all = Vec::new();
@@ -165,15 +161,9 @@ fn numbered<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<Ve
     Ok(all)
 }
 
-fn text(dir: &Path, name: &str) -> Result<String, String> {
-    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
-}
-
 impl Inputs {
     pub fn read(dir: &Path) -> Self {
-        let stopped = read_optional::<Failure>(dir, "sessions-failure.json")
-            .map(|failure| failure.map(|failure| failure.message))
-            .unwrap_or_else(Some);
+        let stopped = stopped(dir, "sessions-failure.json");
         Inputs {
             sessions: Sessions::read(dir).map_err(|missing| {
                 stopped.map_or(missing, |message| format!("the run stopped: {message}"))
@@ -260,7 +250,7 @@ pub struct Baseline {
 }
 
 /// CPU time of the app alone between two samples, as a share of one core.
-fn core_percent(start: &Sample, end: &Sample) -> f64 {
+pub(crate) fn core_percent(start: &Sample, end: &Sample) -> f64 {
     end.app.cpu_ns.saturating_sub(start.app.cpu_ns) as f64 / ((end.at_ms - start.at_ms) * 1e6)
         * 100.0
 }
@@ -300,16 +290,25 @@ fn labels(line: &str) -> Option<HashMap<&str, &str>> {
     Some(found)
 }
 
+/// The sum of the samples of the series `name` in Prometheus text whose labels `count` takes.
+pub(crate) fn series(
+    metrics: &str,
+    name: &str,
+    count: impl Fn(&HashMap<&str, &str>) -> bool,
+) -> f64 {
+    let prefix = format!("{name}{{");
+    metrics
+        .lines()
+        .filter(|line| line.starts_with(&prefix))
+        .filter(|line| labels(line).is_some_and(|labels| count(&labels)))
+        .filter_map(|line| line.rsplit_once(' ')?.1.parse::<f64>().ok())
+        .sum()
+}
+
 /// How many requests the API server's `/metrics` counted in `apiserver_request_total` whose
 /// labels `count` takes.
 pub fn counted(metrics: &str, count: impl Fn(&HashMap<&str, &str>) -> bool) -> u64 {
-    metrics
-        .lines()
-        .filter(|line| line.starts_with("apiserver_request_total{"))
-        .filter(|line| labels(line).is_some_and(|labels| count(&labels)))
-        .filter_map(|line| line.rsplit_once(' ')?.1.parse::<f64>().ok())
-        .map(|n| n as u64)
-        .sum()
+    series(metrics, "apiserver_request_total", count) as u64
 }
 
 /// What the gate takes of the core's CPU in the steady phase, as far as the count and the cost of

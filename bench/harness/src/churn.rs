@@ -1,5 +1,6 @@
-//! The churn generator: restarts random pods of the `bench/bench` Deployment (`bench/pods.sh`)
-//! through the status subresource at a steady rate, and logs every change.
+//! The churn generator: restarts random pods that carry the label `bench.twigo.io/churn=true`, in
+//! whatever namespace (`bench/pods.sh`, the fixture's hot set), through the status subresource at a
+//! steady rate, and logs every change.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -11,18 +12,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use k8s_openapi::api::core::v1::{ContainerState, ContainerStateTerminated, Pod};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::Timestamp;
-use kube::Api;
 use kube::api::{ListParams, Patch, PatchParams};
+use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
-use twigo_kube::client::{self, Budgets, Clients, Gate};
 
+use crate::cluster;
+use crate::fixture::CHURN_LABEL;
 use crate::stats::Spread;
 
-const NAMESPACE: &str = "bench";
-const SELECTOR: &str = "app=bench";
 const CONTAINER: &str = "app";
 const IN_FLIGHT: usize = 64;
 /// A patch the server never answers would hold its pod for the client's own request timeout, 70 s.
@@ -92,7 +92,7 @@ pub fn restart_patch(restarts: i32, finished: Option<Timestamp>) -> json_patch::
     serde_json::from_value(serde_json::Value::Array(ops)).expect("a valid JSON patch")
 }
 
-fn unix_ms() -> f64 {
+pub(crate) fn unix_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("a clock after 1970")
@@ -100,49 +100,47 @@ fn unix_ms() -> f64 {
         * 1000.0
 }
 
-async fn pods(api: &Api<Pod>) -> Result<Vec<(Arc<str>, i32)>, kube::Error> {
+/// A pod to restart: its name is what the log shows, its namespace where it is patched.
+#[derive(Clone)]
+struct Target {
+    namespace: Arc<str>,
+    name: Arc<str>,
+}
+
+async fn pods(api: &Api<Pod>, selector: &str) -> Result<Vec<(Target, i32)>, kube::Error> {
     let mut pods = Vec::new();
-    let mut params = ListParams::default().labels(SELECTOR).limit(500);
-    loop {
-        let page = api.list(&params).await?;
-        for pod in page.items {
-            let name = pod.metadata.name.unwrap_or_default();
+    cluster::for_each(
+        ListParams::default().labels(selector).limit(500),
+        async |params| api.list(params).await,
+        |pod: Pod| {
             let restarts = pod
                 .status
                 .and_then(|status| status.container_statuses)
                 .and_then(|statuses| statuses.into_iter().find(|s| s.name == CONTAINER))
                 .map(|status| status.restart_count);
             if let Some(restarts) = restarts {
-                pods.push((name.into(), restarts));
+                let target = Target {
+                    namespace: pod.metadata.namespace.unwrap_or_default().into(),
+                    name: pod.metadata.name.unwrap_or_default().into(),
+                };
+                pods.push((target, restarts));
             }
-        }
-        match page.metadata.continue_ {
-            Some(token) if !token.is_empty() => params = params.continue_token(&token),
-            _ => return Ok(pods),
-        }
-    }
+        },
+    )
+    .await?;
+    Ok(pods)
 }
 
 pub async fn run(options: Options) -> Result<Summary, String> {
-    let cluster = twigo_kube::testing::Cluster::at(&options.kubeconfig).await?;
-    // Its patches in flight, not the UI's budget.
-    let budgets = Budgets {
-        requests: IN_FLIGHT,
-        ..Budgets::default()
-    };
-    let budgeted = client::Options {
-        budgets,
-        ..client::Options::default()
-    };
-    let client = Clients::new(&cluster.config, Gate::unrestricted(), budgeted)
-        .map_err(|e| e.to_string())?
-        .api;
-    let api: Api<Pod> = Api::namespaced(client, NAMESPACE);
+    let client = cluster::connect(&options.kubeconfig, IN_FLIGHT).await?;
+    let selector = format!("{CHURN_LABEL}=true");
 
-    let pods = pods(&api).await.map_err(|e| e.to_string())?;
+    let pods = pods(&Api::all(client.clone()), &selector)
+        .await
+        .map_err(|e| e.to_string())?;
     if pods.is_empty() {
         return Err(format!(
-            "no running pods match {SELECTOR} in {NAMESPACE}: run bench/pods.sh first"
+            "no running pods match {selector}: run bench/pods.sh or twigo-bench fixture apply first"
         ));
     }
     let mut log = BufWriter::new(File::create(&options.log).map_err(|e| e.to_string())?);
@@ -150,26 +148,28 @@ pub async fn run(options: Options) -> Result<Summary, String> {
         let _ = tokio::signal::ctrl_c().await;
     };
     let bare = options.bare;
-    let patch = move |name: Arc<str>, restarts: i32| {
-        let api = api.clone();
-        async move {
-            let finished = (!bare).then(Timestamp::now);
-            let patch = Patch::Json::<()>(restart_patch(restarts, finished));
-            api.patch_status(&name, &PatchParams::default(), &patch)
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string())
-        }
-    };
+    let patch =
+        move |target: Target, restarts: i32| restart(client.clone(), target, restarts, bare);
     let summary = churn(pods, options.rate, options.seconds, stop, patch, &mut log).await?;
     log.flush().map_err(|e| e.to_string())?;
     Ok(summary)
 }
 
+/// Sets a pod's restart count through its status, in the pod's own namespace.
+async fn restart(client: Client, target: Target, restarts: i32, bare: bool) -> Result<(), String> {
+    let api: Api<Pod> = Api::namespaced(client, &target.namespace);
+    let finished = (!bare).then(Timestamp::now);
+    let patch = Patch::Json::<()>(restart_patch(restarts, finished));
+    api.patch_status(&target.name, &PatchParams::default(), &patch)
+        .await
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
 /// Patches random pods at `rate` a second, at most `IN_FLIGHT` at once and never two for one
 /// pod, until `seconds` pass or `stop` resolves; then logs the answers of the patches in flight.
 async fn churn<P, F>(
-    pods: Vec<(Arc<str>, i32)>,
+    pods: Vec<(Target, i32)>,
     rate: f64,
     seconds: Option<f64>,
     stop: impl Future<Output = ()>,
@@ -177,10 +177,10 @@ async fn churn<P, F>(
     log: &mut impl Write,
 ) -> Result<Summary, String>
 where
-    P: Fn(Arc<str>, i32) -> F,
+    P: Fn(Target, i32) -> F,
     F: Future<Output = Result<(), String>> + Send + 'static,
 {
-    let (names, mut restarts): (Vec<Arc<str>>, Vec<i32>) = pods.into_iter().unzip();
+    let (names, mut restarts): (Vec<Target>, Vec<i32>) = pods.into_iter().unzip();
     let bound = IN_FLIGHT.min(names.len());
     let (done, mut answers) = mpsc::unbounded_channel::<Answer>();
     let mut in_flight = HashSet::new();
@@ -211,7 +211,7 @@ where
             latencies.push(answered - sent);
         }
         let line = Change {
-            pod: &names[index],
+            pod: &names[index].name,
             restarts,
             sent,
             answered,
@@ -368,8 +368,16 @@ users:
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    fn names(count: usize) -> Vec<(Arc<str>, i32)> {
-        (0..count).map(|i| (format!("pod-{i}").into(), 0)).collect()
+    fn names(count: usize) -> Vec<(Target, i32)> {
+        (0..count)
+            .map(|i| {
+                let target = Target {
+                    namespace: format!("ns-{}", i % 3).into(),
+                    name: format!("pod-{i}").into(),
+                };
+                (target, 0)
+            })
+            .collect()
     }
 
     fn lines(log: &[u8]) -> Vec<serde_json::Value> {
@@ -377,6 +385,84 @@ users:
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect()
+    }
+
+    type Requests = Arc<Mutex<Vec<(http::Method, String)>>>;
+
+    /// A client of a server that answers every GET with `list` and every other request with a
+    /// pod, and records each request's method and path.
+    fn scripted(list: serde_json::Value) -> (Client, Requests) {
+        let requests = Requests::default();
+        let service = tower::service_fn({
+            let requests = requests.clone();
+            move |request: http::Request<kube::client::Body>| {
+                let method = request.method().clone();
+                requests
+                    .lock()
+                    .unwrap()
+                    .push((method.clone(), request.uri().path().to_owned()));
+                let answer = if method == http::Method::GET {
+                    list.clone()
+                } else {
+                    json!({ "apiVersion": "v1", "kind": "Pod", "metadata": { "name": "any" } })
+                };
+                async move {
+                    Ok::<_, std::convert::Infallible>(http::Response::new(
+                        kube::client::Body::from(answer.to_string().into_bytes()),
+                    ))
+                }
+            }
+        });
+        (Client::new(service, "default"), requests)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_is_patched_in_its_own_namespace() {
+        let pod = |namespace: &str, name: &str| {
+            json!({
+                "metadata": { "namespace": namespace, "name": name },
+                "status": { "containerStatuses": [{ "name": "app", "restartCount": 0 }] },
+            })
+        };
+        let listed = [
+            ("north", "a-1"),
+            ("north", "a-2"),
+            ("south", "b-1"),
+            ("east", "c-1"),
+        ];
+        let (client, requests) = scripted(json!({
+            "apiVersion": "v1",
+            "kind": "PodList",
+            "metadata": {},
+            "items": listed.map(|(namespace, name)| pod(namespace, name)),
+        }));
+
+        let found = pods(&Api::all(client.clone()), "bench.twigo.io/churn=true")
+            .await
+            .unwrap();
+        churn(
+            found,
+            1000.0,
+            Some(1.0),
+            std::future::pending(),
+            |target, restarts| restart(client.clone(), target, restarts, false),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let patched: HashSet<String> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == http::Method::PATCH)
+            .map(|(_, path)| path.clone())
+            .collect();
+        let own: HashSet<String> = listed
+            .iter()
+            .map(|(namespace, name)| format!("/api/v1/namespaces/{namespace}/pods/{name}/status"))
+            .collect();
+        assert_eq!(patched, own);
     }
 
     #[derive(Default)]
@@ -392,19 +478,19 @@ users:
         let calls = Arc::new(Mutex::new(Calls::default()));
         let patch = {
             let calls = calls.clone();
-            move |name: Arc<str>, _| {
+            move |target: Target, _| {
                 let calls = calls.clone();
                 async move {
                     {
                         let mut calls = calls.lock().unwrap();
                         calls.made += 1;
-                        if !calls.open.insert(name.clone()) {
+                        if !calls.open.insert(target.name.clone()) {
                             calls.overlaps += 1;
                         }
                         calls.most_open = calls.most_open.max(calls.open.len());
                     }
                     tokio::time::sleep(Duration::from_millis(25)).await;
-                    calls.lock().unwrap().open.remove(&name);
+                    calls.lock().unwrap().open.remove(&target.name);
                     Ok(())
                 }
             }

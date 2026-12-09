@@ -2,9 +2,11 @@
 # Usage: bench/cluster.sh up|down <name> [kubernetes minor, default 1.37]
 #
 # A kind cluster with kwok and its fake nodes, $TWIGO_BENCH_NODES of them
-# (default 10), and metrics-server, which reads the nodes' simulated usage
-# from kwok: a pod's own comes from its annotations kwok.x-k8s.io/usage-cpu
-# and usage-memory (bench/pods.sh sets them). The metrics-server release is
+# (default 10, room for 10,000 pods; `twigo-bench fixture` refuses a cluster
+# with room for fewer pods than it is asked for), and metrics-server, which
+# reads the nodes' simulated usage from kwok: a pod's own comes from its
+# annotations kwok.x-k8s.io/usage-cpu and usage-memory (bench/pods.sh and
+# `twigo-bench fixture` set them). The metrics-server release is
 # the one whose README lists the cluster's Kubernetes minor. The kubeconfig lives in
 # $TWIGO_BENCH_DIR/<name>/kubeconfig, never in ~/.kube/config, and every
 # kubectl call passes it explicitly.
@@ -79,6 +81,9 @@ nodes:
           extraArgs: { kube-api-qps: "500", kube-api-burst: "1000" }
         scheduler:
           extraArgs: { kube-api-qps: "500", kube-api-burst: "1000" }
+        etcd:
+          local:
+            extraArgs: { quota-backend-bytes: "8589934592" }
       - |
         apiVersion: kubeadm.k8s.io/v1beta4
         kind: ClusterConfiguration
@@ -90,6 +95,10 @@ nodes:
           extraArgs:
             - { name: kube-api-qps, value: "500" }
             - { name: kube-api-burst, value: "1000" }
+        etcd:
+          local:
+            extraArgs:
+              - { name: quota-backend-bytes, value: "8589934592" }
 YAML
     kind create cluster --name "$cluster" --image "$image" \
       --config "$dir/kind.yaml" --kubeconfig "$kubeconfig" --wait 180s

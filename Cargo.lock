@@ -6011,6 +6011,7 @@ version = "0.1.0"
 dependencies = [
  "fastrand",
  "futures",
+ "http",
  "json-patch 4.2.0",
  "k8s-openapi",
  "kube",
@@ -6020,6 +6021,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tower",
  "twigo-cache",
  "twigo-ipc",
  "twigo-kinds",

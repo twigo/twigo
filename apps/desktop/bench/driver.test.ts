@@ -1,6 +1,17 @@
 import { expect, test, vi } from "vitest";
 import type { ListBatch } from "@twigo/protocol";
-import { answer, podsUri, shownSort, shows, topRows } from "./driver";
+import type { Workbench } from "@twigo/workbench";
+import {
+  answer,
+  cursorRow,
+  filters,
+  keys,
+  podsUri,
+  shownSort,
+  shows,
+  topRows,
+  touch,
+} from "./driver";
 import { ListProbe } from "./probe";
 
 function table(rows: (readonly [string, string] | null)[]): HTMLElement {
@@ -30,6 +41,9 @@ function table(rows: (readonly [string, string] | null)[]): HTMLElement {
 
 test("the pods' address encodes the space's id, which a context's name may fill with characters an address reserves", () => {
   expect(podsUri("kind-bench")).toBe("twigo://kind-bench/list/v1/pods");
+  expect(podsUri("kind-bench", ["scale-008", "scale-009"])).toBe(
+    "twigo://kind-bench/list/v1/pods?ns=scale-008%2Cscale-009",
+  );
   expect(podsUri("arn:aws:eks:eu-west-1:1:cluster/prod")).toBe(
     "twigo://arn%3Aaws%3Aeks%3Aeu-west-1%3A1%3Acluster%2Fprod/list/v1/pods",
   );
@@ -120,6 +134,29 @@ test("the list's first rows are named as the screen's are, once its window start
   expect(topRows(list)).toBeUndefined();
 });
 
+test("a key is painted once the cursor's row is on screen with its data, whichever row that is", () => {
+  const grid = table([["api-1", "payments"], ["api-2", "payments"], null]);
+  const rows = [...grid.querySelectorAll<HTMLElement>('[role="row"]')];
+  const place = (row: HTMLElement | undefined, top: number, bottom: number) => {
+    if (row) row.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+  };
+  grid.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect;
+  place(rows[0], 0, 20);
+  place(rows[1], 20, 40);
+  place(rows[2], 40, 60);
+  place(rows[3], 400, 420);
+  expect(cursorRow(grid), "no row has the cursor").toBeUndefined();
+  rows[1]?.setAttribute("data-cursor", "");
+  expect(cursorRow(grid)).toBe(2);
+  rows[1]?.removeAttribute("data-cursor");
+  rows[3]?.setAttribute("data-cursor", "");
+  expect(cursorRow(grid), "a row still waiting for its data").toBeUndefined();
+  rows[3]?.removeAttribute("data-cursor");
+  rows[2]?.setAttribute("data-cursor", "");
+  place(rows[2], 400, 420);
+  expect(cursorRow(grid), "a row below the screen").toBeUndefined();
+});
+
 function listed(view: number, ids: string[]): ListBatch {
   return {
     seq: view + 1,
@@ -180,5 +217,67 @@ test("a view the list answered already is answered at once, and one it never ans
     await never;
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("a key or a filter that cannot run is told in its own row, and the rest still run", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML =
+    '<div role="grid" aria-label="Pods" tabindex="0"></div>';
+  try {
+    const refused = {
+      keys: { lookup: () => ({}) },
+      commands: { enabled: () => false, execute: () => undefined },
+    } as unknown as Workbench;
+    const pressed = keys(refused);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await pressed).toEqual({
+      last: [],
+      first: [],
+      lastError: "list.focusLast is not enabled with the pod list focused",
+      firstError: null,
+    });
+    expect(await filters(refused, new ListProbe(), "scale-000")).toEqual({
+      filterMs: [],
+      clearMs: [],
+      filterError: "list.find is not enabled with the pod list focused",
+      clearError: null,
+    });
+  } finally {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  }
+});
+
+test("the list is left as it was found: the filter empty, and the focus back where it was", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML =
+    '<button id="before">before</button><div role="grid" aria-label="Pods" tabindex="0"></div>';
+  const before = document.getElementById("before");
+  before?.focus();
+  try {
+    const workbench = {
+      keys: { lookup: () => ({}) },
+      commands: {
+        enabled: () => true,
+        execute: (command: string) => {
+          if (command !== "list.find") return;
+          const input = document.createElement("input");
+          input.setAttribute("aria-label", "Filter rows");
+          document.body.append(input);
+          input.focus();
+        },
+      },
+    } as unknown as Workbench;
+    const touched = touch(workbench, new ListProbe());
+    await vi.advanceTimersByTimeAsync(20_000);
+    const { keys, filter } = await touched;
+    expect(keys.lastError).toMatch(/^no row that list.focusLast moves to/);
+    expect(filter.filterError).toMatch(/^no view filtered by "scale-000"/);
+    expect(document.querySelector("input")?.value).toBe("");
+    expect(document.activeElement).toBe(before);
+  } finally {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
   }
 });
