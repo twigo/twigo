@@ -278,7 +278,7 @@ fn shown(metric: &str, value: Option<String>, measured: String) -> Row {
 }
 
 /// The value of `labels` in a line of Prometheus text, which quotes each one.
-pub(crate) fn labels(line: &str) -> Option<HashMap<&str, &str>> {
+fn labels(line: &str) -> Option<HashMap<&str, &str>> {
     let inside = line.split_once('{')?.1.split_once('}')?.0;
     let mut found = HashMap::new();
     let mut rest = inside;
