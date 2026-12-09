@@ -24,6 +24,7 @@ use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use kube::client::Body;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::sync::Notify;
 use tower::{BoxError, Service, ServiceExt};
 
 const BUFFER: usize = 64 * 1024;
@@ -79,6 +80,9 @@ pub enum Ending {
     /// Once it has read the first request's HEADERS, it resets its stream,
     /// and closes this much later.
     ResetFirstThenClose(Duration),
+    /// Once it has read the first request's HEADERS, it answers them with a
+    /// body it holds open, closes, and then notifies its `Notify`.
+    AnsweredThenClosed(&'static Notify),
 }
 
 impl<S> Pipe<S> {
@@ -259,6 +263,14 @@ async fn end(mut io: DuplexStream, ending: Ending) -> io::Result<()> {
             if let Ending::ResetFirstThenClose(after) = ending {
                 tokio::time::sleep(after).await;
             }
+            return Ok(());
+        }
+        Ending::AnsweredThenClosed(closed) => {
+            let stream = headers(&mut io).await?;
+            write(&mut io, HEADERS, END_HEADERS, stream, &[0x88]).await?;
+            write(&mut io, DATA, 0, stream, b"{}").await?;
+            drop(io);
+            closed.notify_one();
             return Ok(());
         }
     }

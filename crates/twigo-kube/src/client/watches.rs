@@ -1197,6 +1197,34 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_answer_ends_only_the_window_its_own_connection_opened() {
+        let dials = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&dials);
+        let pipe = Pipe::new(server()).streams(2).dialling(move || {
+            match counted.fetch_add(1, Ordering::SeqCst) {
+                1 => Err("refused".into()),
+                _ => Ok(()),
+            }
+        });
+        let clients = Clients::over(pipe, Budgets::default());
+        let first = watch(&clients).await.expect("the first connection answers");
+        let refused = watch(&clients)
+            .await
+            .expect_err("the first connection is full and the dial fails");
+        assert!(dial_failed(&refused), "{refused}");
+
+        drop(first);
+        let _again = watch(&clients)
+            .await
+            .expect("the first connection answers again");
+        let error = watch(&clients)
+            .await
+            .expect_err("it must dial while the failed dial's window is open");
+        assert!(dial_failed(&error), "{error}");
+        assert_eq!(dials.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_watch_handed_back_unsent_goes_on_another_connection_with_room() {
         let pipe = Pipe::new(server())
             .streams(3)
@@ -1223,6 +1251,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn watches_handed_back_at_once_go_on_another_connection_without_a_spin() {
+        let (done, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .start_paused(true)
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let pipe = Pipe::new(server()).ending_on(0, Ending::GoAwayNamingFirst(REDIAL / 5));
+                let clients = Clients::over(pipe, Budgets::default());
+                let first = watch(&clients).await.expect("the GOAWAY named its stream");
+                let handed_back: Vec<_> = (0..140)
+                    .map(|_| {
+                        let clients = clients.clone();
+                        tokio::spawn(async move { watch(&clients).await })
+                    })
+                    .collect();
+                let mut answered = Vec::new();
+                for watch in handed_back {
+                    answered.push(watch.await.unwrap().map(|watch| on(&watch)));
+                }
+                done.send((on(&first), answered)).unwrap();
+            });
+        });
+        let (first, answered) = outcome
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the watches handed back go round without a spin");
+        for on in answered {
+            assert_ne!(on.expect("another connection answers"), first);
+        }
+    }
+
     #[tokio::test]
     async fn a_connection_that_answers_and_ends_is_no_failed_dial() {
         let clients = Clients::over(
@@ -1234,6 +1296,44 @@ mod tests {
             .await
             .expect("the next goes on a new connection");
         assert_eq!(clients.connections().dialled(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_wakes_a_watch_that_waits_for_its_ended_connection() {
+        static CLOSED: Notify = Notify::const_new();
+        let budgets = Budgets {
+            watches: 2,
+            ..Budgets::default()
+        };
+        let pipe = Pipe::new(server()).ending_on(1, Ending::AnsweredThenClosed(&CLOSED));
+        let clients = Clients::over(pipe, budgets);
+        let held = watch(&clients).await.unwrap();
+        let connection = held.extensions().get::<WatchConnection>().unwrap().clone();
+        clients.connections().wake();
+        tokio::time::timeout(Duration::from_secs(1), connection.retired())
+            .await
+            .expect("the first connection is retired");
+        drop(connection);
+        let freed = tokio::spawn(async move {
+            CLOSED.notified().await;
+            drop(held);
+        });
+        let watches: Vec<_> = (0..2)
+            .map(|_| {
+                let clients = clients.clone();
+                tokio::spawn(async move { watch(&clients).await })
+            })
+            .collect();
+        let mut answered = Vec::new();
+        for watch in watches {
+            let watch = tokio::time::timeout(Duration::from_secs(5), watch)
+                .await
+                .expect("still waiting")
+                .unwrap()
+                .expect("answered");
+            answered.push(watch);
+        }
+        freed.await.unwrap();
     }
 
     #[tokio::test]
