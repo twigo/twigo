@@ -60,6 +60,7 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   The harness waits 120 s for `touches.json`, at every size, and goes on without it, which leaves the app, if it is still there, to be stopped.
   Where the wait ends because none came within it, the app quit or the churn exited, the harness writes `touches-failure.json` with which, and the four rows of the keys and the filter read `not measured` with that; with neither file they read that there is no `touches.json`.
   A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
+  A window that does not come back within 90 s of the hide leaves the keys and the filter unmeasured, and at 5,000 pods the sessions too, each row saying the same cause: the document did not turn visible within 90000 ms.
 - **The churn exiting after it** is a failure of the sessions' part too, whose rows say so, and it also fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
 - **A judged row over its target** exits 1 after the report.
 

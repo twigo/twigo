@@ -178,7 +178,8 @@ async function run(container: HTMLElement) {
   );
   await write("webview", measured);
   await hide("idle", "hidden", false);
-  const touched = await becomes("visible")
+  const back = becomes("visible");
+  const touched = await back
     .then(() => whileVisible(() => touch(workbench, list)))
     .catch(untouched);
   await write("touches", touched);
@@ -186,16 +187,20 @@ async function run(container: HTMLElement) {
     await invoke("plugin:twigo-bench|quit");
     return;
   }
-  await whileVisible(() =>
-    driveSessions(workbench, probe, {
-      space,
-      context,
-      list: podsUri(space),
-      rows: measured.rows,
-      target: sessions,
-      write,
-    }),
-  ).catch(failed("sessions-failure"));
+  await back
+    .then(() =>
+      whileVisible(() =>
+        driveSessions(workbench, probe, {
+          space,
+          context,
+          list: podsUri(space),
+          rows: measured.rows,
+          target: sessions,
+          write,
+        }),
+      ),
+    )
+    .catch(failed("sessions-failure"));
   await hide("idle-sessions", "hidden-sessions", true);
 }
 
