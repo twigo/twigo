@@ -12,8 +12,10 @@
 //!   after it writes the time into `$TWIGO_BENCH/launch.json`.
 //! - `twigo-bench sample <pid>` prints the memory and CPU time of the app and of the WebKit
 //!   processes it is responsible for (macOS).
-//! - `twigo-bench report <dir>` prints the table of the six metrics and the rows of M2's
-//!   sessions, writes `report.json`, and fails when a judged metric misses its target.
+//! - `twigo-bench report <dir>` prints the table of ARCHITECTURE 3.8's metrics for the run's pod
+//!   count, judged at 5,000 pods and shown at 20,000 and 50,000, with the rows of M2's sessions at
+//!   5,000 and the table of the cases at the larger sizes, writes `report.json`, and fails when a
+//!   judged metric misses its target.
 #![expect(
     clippy::print_stderr,
     clippy::print_stdout,
