@@ -1,7 +1,9 @@
 import { expect, test, vi } from "vitest";
 import type { ListBatch, PartState, ViewState } from "@twigo/protocol";
-import { allReady, settled } from "./case";
-import { ListProbe } from "./probe";
+import type { Workbench } from "@twigo/workbench";
+import { allReady, driveCase, settled } from "./case";
+import { LOW_POWER_MODE } from "./driver";
+import { ListProbe, type Probe } from "./probe";
 
 function queued(count: number): PartState[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -75,5 +77,35 @@ test("parts that are not ready when the cap passes are told by their state", asy
     });
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("every case asks for Low Power Mode before it opens the list, and goes on where it is off", async () => {
+  const opened = new Error("the list was opened");
+  const probe = {
+    next: () => {
+      throw opened;
+    },
+  } as unknown as Probe;
+  const steps = {
+    space: "kind-bench",
+    steady: () => Promise.resolve(),
+    visible: () => Promise.resolve(),
+  };
+  for (const name of ["five", "reader-30", "reader-100", "reader-300"]) {
+    await expect(
+      driveCase({} as unknown as Workbench, probe, {
+        ...steps,
+        name,
+        lowPowerMode: () => Promise.resolve(true),
+      }),
+    ).rejects.toThrow(LOW_POWER_MODE);
+    await expect(
+      driveCase({} as unknown as Workbench, probe, {
+        ...steps,
+        name,
+        lowPowerMode: () => Promise.resolve(false),
+      }),
+    ).rejects.toBe(opened);
   }
 });

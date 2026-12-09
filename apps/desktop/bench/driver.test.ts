@@ -3,16 +3,19 @@ import type { ListBatch } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import {
   answer,
+  changes,
   cursorRow,
+  drive,
   filters,
   keys,
+  LOW_POWER_MODE,
   podsUri,
   shownSort,
   shows,
   topRows,
   touch,
 } from "./driver";
-import { ListProbe } from "./probe";
+import { ListProbe, type Probe } from "./probe";
 
 function table(rows: (readonly [string, string] | null)[]): HTMLElement {
   const grid = document.createElement("div");
@@ -276,6 +279,77 @@ test("the list is left as it was found: the filter empty, and the focus back whe
     expect(filter.filterError).toMatch(/^no view filtered by "scale-000"/);
     expect(document.querySelector("input")?.value).toBe("");
     expect(document.activeElement).toBe(before);
+  } finally {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  }
+});
+
+const OPENED = "the list was opened";
+
+function unopened() {
+  return {
+    workbench: {} as unknown as Workbench,
+    probe: {
+      next: () => {
+        throw new Error(OPENED);
+      },
+    } as unknown as Probe,
+  };
+}
+
+test("the full run asks for Low Power Mode before it opens the list, and goes on where it is off", async () => {
+  const { workbench, probe } = unopened();
+  const steps = {
+    space: "kind-bench",
+    steady: () => Promise.resolve(),
+    visible: () => Promise.resolve(),
+  };
+  await expect(
+    drive(workbench, probe, {
+      ...steps,
+      lowPowerMode: () => Promise.resolve(true),
+    }),
+  ).rejects.toThrow(LOW_POWER_MODE);
+  await expect(
+    drive(workbench, probe, {
+      ...steps,
+      lowPowerMode: () => Promise.resolve(false),
+    }),
+  ).rejects.toThrow(OPENED);
+});
+
+async function throughWindow(on: boolean) {
+  const started = performance.now();
+  const asked: number[] = [];
+  const settled = changes(
+    new ListProbe(),
+    () => Promise.resolve(),
+    () => {
+      asked.push(performance.now() - started);
+      return Promise.resolve(on);
+    },
+  ).then(
+    (result) => ({ result, error: undefined }),
+    (error: unknown) => ({ result: undefined, error }),
+  );
+  await vi.advanceTimersByTimeAsync(61_000);
+  return { ...(await settled), asked };
+}
+
+test("the change window asks for Low Power Mode as it ends, and keeps its numbers where it is off", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML =
+    '<div role="grid" aria-label="Pods"><div role="row" aria-rowindex="1"><div role="columnheader" aria-sort="none"><button type="button">Restarts</button></div></div></div>';
+  try {
+    const refused = await throughWindow(true);
+    const kept = await throughWindow(false);
+    expect(refused.error).toEqual(new Error(LOW_POWER_MODE));
+    expect(kept.result?.seconds).toBe(60);
+    for (const { asked } of [refused, kept]) {
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toBeGreaterThanOrEqual(60_000);
+    }
   } finally {
     vi.useRealTimers();
     document.body.innerHTML = "";

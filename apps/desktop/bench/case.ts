@@ -1,6 +1,13 @@
 import type { Parts } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
-import { filters, open, sleep, VISIBLE_MS, type Filters } from "./driver";
+import {
+  filters,
+  open,
+  refuseLowPowerMode,
+  sleep,
+  VISIBLE_MS,
+  type Filters,
+} from "./driver";
 import type { ListProbe, Probe } from "./probe";
 
 /** From the click that opens the list, as long as a part may take to be ready before the case reports it unready. */
@@ -88,7 +95,8 @@ export function allReady(list: ListProbe, ms: number): Promise<number | null> {
  * Opens a pod list for the case, times its first rows and the wait for every
  * part to be ready, filters it if the case does, and holds it for the harness
  * to sample memory and CPU: `steady` runs once the list is settled, `visible`
- * once the driver only sleeps.
+ * once the driver only sleeps. It fails where Low Power Mode is on before it
+ * measures anything.
  */
 export async function driveCase(
   workbench: Workbench,
@@ -98,15 +106,18 @@ export async function driveCase(
     space,
     steady,
     visible,
+    lowPowerMode,
   }: {
     name: string;
     space: string;
     steady: () => Promise<void>;
     visible: () => Promise<void>;
+    lowPowerMode: () => Promise<boolean>;
   },
 ): Promise<CaseResults> {
   const spec = CASES[name];
   if (!spec) throw new Error(`no case ${name}`);
+  await refuseLowPowerMode(lowPowerMode);
   const { list, clicked, firstPaintMs, firstRowsAt } = await open(
     workbench,
     probe,

@@ -2,8 +2,8 @@
 //! only. `TWIGO_BENCH` names the directory the webview's driver writes into: `write` stores one
 //! JSON file, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and what
 //! `TWIGO_BENCH_SESSIONS` holds, `idle` hides the window, says so in `<name>.json`, and after
-//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again, and `quit`
-//! ends the run.
+//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again,
+//! `low_power_mode` says whether Low Power Mode is on, and `quit` ends the run.
 //!
 //! A run leaves the desktop alone: the window has 40 pt on screen, at the left edge
 //! (`tauri.bench.conf.json`), behind other windows, and the app asks for no focus. WebKit paints
@@ -32,7 +32,13 @@ fn now_ms() -> Result<u128, String> {
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("twigo-bench")
-        .invoke_handler(tauri::generate_handler![write, idle, setup, quit])
+        .invoke_handler(tauri::generate_handler![
+            write,
+            idle,
+            setup,
+            low_power_mode,
+            quit
+        ])
         .setup(|app, _| {
             #[cfg(target_os = "macos")]
             {
@@ -48,6 +54,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                     .permission("twigo-bench:allow-write")
                     .permission("twigo-bench:allow-idle")
                     .permission("twigo-bench:allow-setup")
+                    .permission("twigo-bench:allow-low-power-mode")
                     .permission("twigo-bench:allow-quit"),
             )?;
             Ok(())
@@ -159,6 +166,26 @@ fn setup() -> Result<serde_json::Value, String> {
         })
         .transpose()?;
     Ok(serde_json::json!({ "case": case, "sessions": sessions }))
+}
+
+/// Whether Low Power Mode is on, read where WebKit reads it
+/// ([LowPowerModeNotifier.mm](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/cocoa/LowPowerModeNotifier.mm#L50)):
+/// WebKit then draws every page at half speed, and the page's activity state does not show it
+/// (docs/bench.md).
+#[tauri::command]
+fn low_power_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+        unsafe {
+            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            let on: Bool = msg_send![&*info, isLowPowerModeEnabled];
+            on.as_bool()
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 fn optional(name: &str) -> Result<Option<String>, String> {

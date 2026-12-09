@@ -45,6 +45,10 @@ function write(name: string, value: unknown): Promise<void> {
   return invoke("plugin:twigo-bench|write", { name, value });
 }
 
+function lowPowerMode(): Promise<boolean> {
+  return invoke("plugin:twigo-bench|low_power_mode");
+}
+
 function quit(): Promise<void> {
   return invoke("plugin:twigo-bench|quit");
 }
@@ -168,6 +172,7 @@ async function run(container: HTMLElement) {
         space,
         steady: () => write("steady", {}),
         visible: () => write("visible", {}),
+        lowPowerMode,
       }),
     );
     await write("case", results);
@@ -181,6 +186,7 @@ async function run(container: HTMLElement) {
           space,
           steady: () => write("steady", {}),
           visible: () => write("visible", {}),
+          lowPowerMode,
         }),
       ),
     write,

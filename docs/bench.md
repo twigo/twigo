@@ -4,7 +4,7 @@ M0 step 7, 2026-11-01; on the Rust list path since M1 step 7, 2026-11-02.
 The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) at 5,000, 20,000 and 50,000 pods in the real Tauri app, the cluster's pods coming through the watch hub, the query view and the batcher ([the fixture](#the-fixture), [the results](#results-on-the-fixture)).
 At 20,000 and 50,000 pods it runs four cases of a list's reach in place of the sessions ([the cases](#the-cases)).
 
-- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked and `kubectl` on `PATH`.
+- Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked, Low Power Mode off and `kubectl` on `PATH`.
   It reads WebKit's record of the page with `log show`, as an account in the `admin` group in every run so far; whether an account outside it may read those entries was not tried ([the window](#the-window)).
   `--pods` is 5,000 where it is left out; any other count exits 2.
   The app asks for no focus and its window stays behind others, so the desktop stays in use; the bench app was in front within about a second of each launch all the same, and WebKit counts the window active at the start, so the bench keeps the page from napping once another app is activated ([the window](#the-window)).
@@ -66,6 +66,7 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   The harness prints what failed and exits 1, with no report.
   The driver writes `failure.json` when the pod list's first paint, scroll, sorts or changes fail, or the hide for the judged idle sample, and then calls `idle` all the same, so the harness checks for the file after every wait, whenever it comes.
   A page that never turns hidden for that sample is one of them: the driver reports it 90 s after the hide, 55 s after the harness's sample ended.
+  So is Low Power Mode: the driver asks the app before it measures anything, and again as the change window ends, and writes `failure.json` with the reason that Low Power Mode is on and WebKit then draws every page at half speed ([the window](#the-window)).
   The harness waits for `hidden.json`, which the page writes as the document turns hidden, before it starts on the sessions, so the run stops then rather than judge the row on a sample nothing showed was hidden, whatever the sessions' part does meanwhile.
   The churn exiting, the app quitting, a wait that times out and the window hiding before the visible sample ended stop the run the same way before that sample has ended.
 - **After it, a failure of the sessions' part leaves the sessions' rows unmeasured and the run goes on.**
@@ -236,7 +237,7 @@ What they read on 2026-12-09 is in [the results](#the-cases-at-20000-and-50000-p
    `five` takes the admin's kubeconfig.
 2. It reads the API server's `/metrics` into `apiserver-before.txt`.
 3. It starts the app on clean app data (the bench app's window state and `state.json` deleted) with `TWIGO_BENCH_CASE` naming the case and no `TWIGO_BENCH_SESSIONS`, and waits up to 240 s for `steady.json`.
-4. The driver (`apps/desktop/bench/case.ts`) opens the list: of the five namespaces for `five`, of the context's own scope for a reader.
+4. The driver (`apps/desktop/bench/case.ts`) asks the app whether Low Power Mode is on and fails the case where it is ([the window](#the-window)), then opens the list: of the five namespaces for `five`, of the context's own scope for a reader.
    It times the first rows, then waits for the list to be ready with every part, at most 120 s counted from the click (`READY_CAP_MS`), and reads the rows and the parts.
    `five` then filters the list by `scale-010` and clears it, three times.
    The driver writes `steady.json`, sleeps 25 s, writes `visible.json`, sleeps 30 s and writes `case.json`, and then calls `idle`, which hides the window, writes `idle.json` and has the app quit 45 s later.
@@ -308,7 +309,7 @@ What they read on 2026-12-09 is in [the results](#the-cases-at-20000-and-50000-p
 Nothing of it ships.
 
 - **Rust.**
-  The `bench` feature of `apps/desktop/src-tauri` adds an inlined plugin, `twigo-bench`, with four commands: `write` stores one JSON file in `$TWIGO_BENCH`, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and the JSON of `TWIGO_BENCH_SESSIONS`, `idle` hides the window, writes the marker it is named by, and after 45 s quits or shows the window again, and `quit` ends the run.
+  The `bench` feature of `apps/desktop/src-tauri` adds an inlined plugin, `twigo-bench`, with five commands: `write` stores one JSON file in `$TWIGO_BENCH`, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and the JSON of `TWIGO_BENCH_SESSIONS`, `idle` hides the window, writes the marker it is named by, and after 45 s quits or shows the window again, `low_power_mode` says whether Low Power Mode is on, and `quit` ends the run.
   tauri-build writes an inlined plugin's permissions into `OUT_DIR`, not into the source tree, and the plugin adds its capability at runtime, so a build without the feature has neither the commands nor their grants: on 2026-11-01 `strings` found no `twigo-bench` in the default debug binary and 3 in the bench release binary.
   A bench build refuses to start without `TWIGO_BENCH`, and its driver opens the sessions only where `TWIGO_BENCH_SESSIONS` is set.
 - **The webview.**
@@ -319,7 +320,7 @@ Nothing of it ships.
   `src-tauri/tauri.bench.conf.json` points the build at that entry and gives the app the identifier `io.twigo.ide.bench`, so a run neither hands over to the user's Twigo through the single-instance lock nor reads or writes its window state; the harness deletes the bench app's window state before each run.
   It also places [the window](#the-window).
 - **The commands stay out of `twigo-ipc`.**
-  The IPC types are the app's protocol; the bench's four commands are not part of it, so the bench entry calls them through `invoke` directly.
+  The IPC types are the app's protocol; the bench's five commands are not part of it, so the bench entry calls them through `invoke` directly.
 
 ## The window
 
@@ -346,6 +347,16 @@ Limits:
 - WebKit draws a page it counts visually idle at half speed, a 30 ms frame interval ([AnimationFrameRate.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L33), [AnimationFrameRate.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.h#L52)); at this tag no preference turns that off, since `Page::setActivityState` applies it with no setting in between ([Page.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L3408-L3409)).
   The half-speed drawing came 21.7–70.4 s into the change window in each of the 23 runs of 2026-11-15 where it came, so after the scroll and the sorts, and the change row read 64–72 ms in the five of them with App Nap off.
   The report's row of the change window's frames reads slow frames by [WebKit's own record of the page](#webkits-record-of-the-page).
+- Low Power Mode draws a page at half speed too, and WebKit's record of the page does not show it.
+  `halfSpeedThrottlingReasons` holds `LowPowerMode` beside `VisuallyIdle`, and a page at the full frame rate gets the half-speed one for any of them ([AnimationFrameRate.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L33), [L52-L55](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/graphics/AnimationFrameRate.cpp#L52-L55)).
+  Cocoa platforms have it ([PlatformHave.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WTF/wtf/PlatformHave.h#L790-L792)), and a page takes the reason from `NSProcessInfo`'s `lowPowerModeEnabled` when it is made and again on each change of the power state ([Page.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L544-L545), [L2807-L2815](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/Page.cpp#L2807-L2815), [LowPowerModeNotifier.mm](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/cocoa/LowPowerModeNotifier.mm#L50), [L72](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/cocoa/LowPowerModeNotifier.mm#L72)).
+  `Page::handleLowPowerModeChange` changes the throttling reasons and not the activity state, so `activity.ndjson` shows nothing of it, and a run under it would read slow frames as the app's own.
+  So the driver asks the app, which reads the same property (`low_power_mode` in `src-tauri/src/bench.rs`; `isLowPowerModeEnabled` is the property's getter in `NSProcessInfo.h`, macOS 12.0 and later), before it measures anything, in the full run and in every case, and in the full run again as the change window ends, and fails the run where it is on, with the reason that WebKit then draws every page at half speed ([what a failure does](#what-a-failure-does)).
+  A Low Power Mode that came on and went off between the two asks is not seen.
+  No run was made with it on: this Mac showed `powermode 0` in `pmset -g` on 2026-12-09, and turning it on takes an administrator's password.
+  The driver's tests hold the two asks and the failure with the app's answer faked, and a program that made the same call printed `false` on this Mac on 2026-12-09, with the mode off.
+  `AggressiveThermalMitigation`, the list's last, comes from thermal mitigation, which is for iOS and visionOS only at this tag: `HAVE_APPLE_THERMAL_MITIGATION_SUPPORT` is defined for them ([PlatformHave.h](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WTF/wtf/PlatformHave.h#L1391-L1393)), and without it the notifier answers `false` ([ThermalMitigationNotifier.cpp](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/platform/ThermalMitigationNotifier.cpp#L37-L50)).
+  The reason for a cross-origin frame that the person has not interacted with was not looked into.
 
 ### WebKit's record of the page
 
