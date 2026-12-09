@@ -211,7 +211,9 @@ fn events(apiserver: &(String, String)) -> (f64, Option<f64>) {
 /// The size of an event is counted before the response's compression, which a paged response's is
 /// counted after, so the two never stand together unsaid. A streaming list at cluster scope that
 /// is no watch the case holds is another client's (kwok's controller opens its watch of every pod
-/// again every few minutes), and the events it sent are in the count.
+/// again every few minutes) or a second list of the app's, and the events it sent are in the count.
+/// The watches held are the growth of a gauge, negative where another client's watch closed
+/// between the snapshots, and then counted as none.
 fn sent(apiserver: &(String, String)) -> String {
     let (events, bytes) = events(apiserver);
     let events = super::thousands(events.round() as u32);
@@ -219,9 +221,9 @@ fn sent(apiserver: &(String, String)) -> String {
         Some(bytes) => format!("{events} events, {} before compression", megabytes(bytes)),
         None => format!("{events} events; this server does not count their bytes for each watcher"),
     };
-    if lists(apiserver, "cluster").streaming > watches(apiserver, "cluster") {
+    if lists(apiserver, "cluster").streaming > watches(apiserver, "cluster").max(0.0) {
         format!(
-            "{sent}; more cluster-wide lists than watches held, so the events are not the case's alone"
+            "{sent}; more cluster-wide streaming lists than watches held, so the events may not be the case's alone"
         )
     } else {
         sent
@@ -487,8 +489,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
         )
     }
 
-    const NOT_ALONE: &str =
-        "more cluster-wide lists than watches held, so the events are not the case's alone";
+    const NOT_ALONE: &str = "more cluster-wide streaming lists than watches held, so the events may not be the case's alone";
 
     #[test]
     fn the_events_size_says_it_is_counted_before_compression() {
@@ -507,6 +508,12 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
                 (10, 11),
             ),
             ("a reader holds none and lists none", (0, 0), (10, 10)),
+            ("two watches and two lists", (0, 2), (10, 12)),
+            (
+                "another client's watch closed and the case made no list",
+                (1, 0),
+                (10, 10),
+            ),
         ] {
             let events = sent(&at_cluster_scope(watches, lists));
             assert!(!events.contains(NOT_ALONE), "{case}: {events}");
@@ -514,7 +521,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
     }
 
     #[test]
-    fn events_say_they_are_not_the_cases_alone_where_cluster_wide_lists_outnumber_its_watches() {
+    fn events_say_they_may_not_be_the_cases_alone_where_cluster_wide_lists_outnumber_its_watches() {
         let events = "2,500 events, 7.5 MB before compression";
         assert_eq!(
             sent(&at_cluster_scope((0, 1), (10, 12))),
@@ -525,6 +532,11 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
             sent(&at_cluster_scope((0, 0), (10, 11))),
             format!("{events}; {NOT_ALONE}"),
             "a reader, with a list"
+        );
+        assert_eq!(
+            sent(&at_cluster_scope((1, 0), (10, 11))),
+            format!("{events}; {NOT_ALONE}"),
+            "a list of the case's own while another client's watch closed"
         );
         assert_eq!(
             sent(&snapshots()),
