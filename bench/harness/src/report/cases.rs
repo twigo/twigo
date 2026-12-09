@@ -264,8 +264,14 @@ fn values(case: &Measured) -> Vec<String> {
     vec![
         results.rows.to_string(),
         format!(
-            "{} parts, {} omitted",
-            results.parts.count, results.parts.omitted
+            "{} {}, {} omitted",
+            results.parts.count,
+            if results.parts.count == 1 {
+                "part"
+            } else {
+                "parts"
+            },
+            results.parts.omitted
         ),
         format!("{:.0} ms", results.first_rows_at - launch.spawned_at_ms),
         format!("{:.0} ms", results.first_paint_ms),

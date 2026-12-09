@@ -79,6 +79,7 @@ fi
 
 created=
 app=
+launched=
 churn=
 sessions_kubeconfig=
 # The directory the phase that runs writes into and waits on: the run's, or a case's.
@@ -100,6 +101,7 @@ cleanup() {
     wait "$churn" 2>/dev/null || true
   fi
   if [ -n "$app" ]; then kill "$app" 2>/dev/null || true; fi
+  rm -f "$work/kubeconfig" "$work/kubeconfig.json"
   if [ -n "$sessions_kubeconfig" ] && [ -z "$created" ]; then
     kubectl --kubeconfig "$sessions_kubeconfig" delete namespace "$SESSIONS_NAMESPACE" \
       --ignore-not-found --timeout=90s >&2 || true
@@ -290,6 +292,7 @@ launch_app() {
   env -u TWIGO_BENCH_CASE -u TWIGO_BENCH_SESSIONS TWIGO_BENCH="$work" "$@" \
     "$tool" launch "$target/release/twigo" >"$work/app.log" 2>&1 &
   app=$!
+  launched=1
 }
 # The terminal's login shell reads no startup file of the person's, which an empty ZDOTDIR gives it,
 # so that what it prints and runs is the same on every Mac.
@@ -441,7 +444,7 @@ connections() {
 # its token, the admin's server and CA, and the one context kind-<cluster>-reader-<k>, which is
 # all that the bench build counts of it. kubectl turns the JSON into a kubeconfig's YAML.
 reader_kubeconfig() {
-  local token
+  local token status=0
   token=$(k -n "$READERS_NAMESPACE" create token "reader-$1" --duration 2h) || return 1
   jq -n --arg name "$admin_context-reader-$1" --arg server "$server" --arg ca "$ca" \
     --arg token "$token" \
@@ -449,9 +452,11 @@ reader_kubeconfig() {
       clusters: [{name: $name, cluster: {server: $server, "certificate-authority-data": $ca}}],
       users: [{name: $name, user: {token: $token}}],
       contexts: [{name: $name, context: {cluster: $name, user: $name}}],
-      "current-context": $name}' >"$2.json" || return 1
-  kubectl --kubeconfig "$2.json" config view --raw >"$2" || return 1
+      "current-context": $name}' >"$2.json" &&
+    kubectl --kubeconfig "$2.json" config view --raw >"$2" || status=1
   rm -f "$2.json"
+  [ "$status" -eq 0 ] || rm -f "$2"
+  return "$status"
 }
 
 # One case, a fresh launch of the app on clean app data, with the API server's /metrics
@@ -509,6 +514,7 @@ if [ "$pods" != 5000 ]; then
   port=${server##*:}
   for name in $CASES; do
     tolerate=case
+    launched=
     case_phase "$name" || true
     tolerate=
     if [ -n "$app" ]; then
@@ -516,7 +522,8 @@ if [ "$pods" != 5000 ]; then
       wait "$app" 2>/dev/null || true
       app=
     fi
-    cp "$HOME/Library/Logs/io.twigo.ide.bench/twigo.log" "$work/twigo.log" 2>/dev/null || true
+    [ -z "$launched" ] ||
+      cp "$HOME/Library/Logs/io.twigo.ide.bench/twigo.log" "$work/twigo.log" 2>/dev/null || true
     rm -f "$work/kubeconfig"
     work=$out
   done

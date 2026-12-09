@@ -1773,6 +1773,25 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_one_part_says_part_and_not_parts() {
+        let dir = run_dir(50_000, 0);
+        case_dir(
+            dir.path(),
+            "five",
+            serde_json::json!({}),
+            serde_json::json!(2900.0),
+        );
+        let case = dir.path().join("cases").join("five");
+        let mut results: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(case.join("case.json")).unwrap())
+                .unwrap();
+        results["parts"]["count"] = 1.into();
+        put(&case, "case.json", results);
+        let table = table(&build(Inputs::read(dir.path()).unwrap()));
+        assert!(table.contains("| Parts | 1 part, 100 omitted |"), "{table}");
+    }
+
+    #[test]
     fn a_case_that_failed_is_marked_failed_though_every_file_is_there() {
         let dir = run_dir(50_000, 0);
         case_dir(

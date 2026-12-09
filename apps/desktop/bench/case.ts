@@ -5,7 +5,7 @@ import type { ListProbe, Probe } from "./probe";
 
 /** From the click that opens the list, as long as a part may take to be ready before the case reports it unready. */
 const READY_CAP_MS = 120_000;
-/** Longer than the harness's settling and its five samples of memory, as `bench/harness.sh` checks. */
+/** Longer than the harness's settling and its five samples of memory, 18 s together, which nothing checks. */
 const MEMORY_MS = 25_000;
 
 interface Spec {
