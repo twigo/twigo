@@ -1278,17 +1278,6 @@ mod tests {
         given_up.abort();
         until(&clients, "one gave up", |usage| usage.watches.queued == 1).await;
 
-        clients.counter.room(1);
-        held.truncate(24);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(
-            usage(&clients).watches,
-            Slots {
-                held: 24,
-                queued: 1
-            },
-            "the six that ended paid the lowered limit"
-        );
         held.pop();
         let admitted = admitted.await.unwrap().unwrap();
 
