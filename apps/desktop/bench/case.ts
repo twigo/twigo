@@ -44,7 +44,6 @@ export interface Settled {
 
 /** What `case.json` holds, for `twigo-bench report` to read. */
 export interface CaseResults {
-  name: string;
   rows: number;
   firstPaintMs: number;
   /** In Unix milliseconds, for the report to read the time since the app was started. */
@@ -130,7 +129,6 @@ export async function driveCase(
   await visible();
   await sleep(VISIBLE_MS);
   return {
-    name,
     rows: total,
     firstPaintMs,
     firstRowsAt,

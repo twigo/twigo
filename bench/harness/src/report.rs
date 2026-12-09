@@ -1826,7 +1826,7 @@ mod tests {
             &dir,
             "case.json",
             serde_json::json!({
-                "name": name, "rows": 4000, "firstPaintMs": 900.0, "firstRowsAt": 8000.0,
+                "rows": 4000, "firstPaintMs": 900.0, "firstRowsAt": 8000.0,
                 "readyMs": ready_ms,
                 "parts": { "count": 300, "omitted": 100, "unready": unready },
                 "filter": null,
