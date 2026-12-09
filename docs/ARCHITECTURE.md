@@ -535,15 +535,23 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       So is one that hands a watch back unsent before it has answered any.
       A reset of the watch's stream, whether its server sent `RST_STREAM` or h2 reset it on an answer it could not read ([`is_reset`](https://github.com/hyperium/h2/blob/v0.4.21/src/error.rs#L93-L96)), leaves the connection usable, so it opens no window.
       A connection that answers a watch ends the window it opened.
-      The watch's own task decides this from what its send came back as, since the task that drives the connection may see it end before or after that, and no watch dials while a connection that closed before it answered carries a watch whose task has yet to say, which a closed connection's send does at once.
-      So a server that refuses connections, or ends each one before it answers, is dialled once in 500 ms over HTTP/2, where the watches that wait for a new connection's SETTINGS wait for its first watch and then fail in its window, while over HTTP/1.1 each watch that comes while the first one's send is out dials a connection of its own; a server that answers a watch and then ends, as `Connection: close` ends an HTTP/1.1 connection, opens no window.
-    - A connection that a GOAWAY or its server's close ends takes no new watch: hyper hands back unsent the watches it had not sent ([`Envelope`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/dispatch.rs#L213-L224)), and they go on another usable connection with room, or dial one, so that only those that must dial while the window is open fail as a failed dial's do.
-      The first watch on a new connection, whose stream waits for the server's first SETTINGS, fails with the connection's error when the GOAWAY or the close comes before its stream opens, since hyper answers it with no request to send again ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)), and the pool sends it on no other connection.
+      The watch's own task decides this from what its send came back as, since the task that drives the connection may see it end before or after that.
+      No watch dials while a connection that closed before it answered carries a watch whose task has yet to say.
+      A send on a closed connection comes back at once.
+      So a server that refuses connections, or ends each one before it answers, is dialled once in 500 ms over HTTP/2.
+      There the watches that wait for a new connection's SETTINGS wait for its first watch, and then fail in its window.
+      Over HTTP/1.1 each watch that comes while the first one's send is out dials a connection of its own.
+      A server that answers a watch and then ends, as `Connection: close` ends an HTTP/1.1 connection, opens no window.
+    - A connection that a GOAWAY or its server's close ends takes no new watch.
+      hyper hands back unsent the watches it had not sent, as on every connection (Dead connections below), and they go on another usable connection with room, or dial one, so that only those that must dial while the window is open fail as a failed dial's do.
+      The first watch on a new connection, whose stream waits for the server's first SETTINGS, is the request whose stream was opening when the GOAWAY or the close came: it fails with the connection's error (Dead connections below), and the pool sends it on no other connection.
       One whose stream had opened when a GOAWAY that names no stream came is the retry layer's to send once more (below), and that try fails in the window its failure opened.
       A GOAWAY that names a new connection's first watch opens the window too, at the hand-back of the next watch placed on that connection, so the watches that must dial before the first watch is answered fail as a failed dial's do.
       That stays, since the pool learns of the GOAWAY only from the hand-back, and until the first watch is answered it cannot tell that GOAWAY from one that named no stream.
       Holding the dials until then would let a server that never answers hold them for the watch's own timeout.
-    - Each over HTTP/2 logs at info, with the cluster's `url`, the limit its server advertises and the watches it takes, and logs again when its server changes the limit; over HTTP/1.1, where each watch opens one, a context logs at info only when its watch connections turn to HTTP/1.1, and each connection at trace; `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests and the bench read.
+    - Each over HTTP/2 logs at info, with the cluster's `url`, the limit its server advertises and the watches it takes, and logs again when its server changes the limit.
+      Over HTTP/1.1, where each watch opens one, a context logs at info only when its watch connections turn to HTTP/1.1, and each connection at trace.
+      `Usage` counts the watch connections and the watches each takes (`watch_connections`, `room`), which the tests read.
   - A watch, log or request over its budget waits in the counter.
     The proxy's class refuses instead, with the `429` of 6.4.
     A watch, log or session that waits shows `queued`.
@@ -572,7 +580,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - Sessions, meaning exec, attach and port-forward connections, have their own budget (default 64), counted in the same place below every actor.
     A session's permit outlives the `101` response, which `hyper::upgrade::on` drops: the task of the session holds it, a shell's or a forward's connection's, not the upgraded stream, and so does the policy proxy's splice.
     A proxied upgrade takes its session from this budget, not the proxy's 16, and over it gets the proxy's `429` instead of waiting (6.4).
-  - A proxy or server that answers HTTP/1.1 turns every stream back into a connection; the budgets stay the same, and watches take a connection each, 24 at most.
+  - A proxy or server that answers HTTP/1.1 turns every stream back into a connection; the budgets stay the same.
     Benchmarks tune each of them.
   - When the context holds every watch it may, the least recently used idle upstreams are evicted.
     The counter tells a watch that it waits, through an extension of its request, and that is when the hub evicts one: an idle upstream with a watch open, since evicting one in its backoff or in a paged list frees none.
@@ -591,7 +599,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     A failed ping closes it.
     Both take client-go's timings: keepalive after 30 s, and a ping once the connection has read nothing for 30 s, answered within 15 s.
   - A request the server never processed is retried once, whatever its method (RFC 9113, 8.7): a stream above the last one a GOAWAY names, whatever its code, or one refused with `REFUSED_STREAM`.
-    Of the requests whose streams had not opened when the GOAWAY or the close came, only the one whose stream was opening fails, with the connection's error, as the first watch on a new watch connection does (Watch connections above): hyper gives it no stream to name and no request back ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)).
+    Of the requests whose streams had not opened when the GOAWAY or the close came, only the one whose stream was opening fails, with the connection's error: hyper gives it no stream to name and no request back ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L706-L738)).
     hyper takes no other request while a stream opens ([`poll_dispatch`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L806-L813)), and hands back unsent the ones it had not taken as it closes ([`ClientTask`](https://github.com/hyperium/hyper/blob/v1.13.0/src/proto/h2/client.rs#L688-L695), [`poll_close`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/dispatch.rs#L188-L194), [`Envelope`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/dispatch.rs#L213-L224)).
     On the api connection hyper-util sends each of those again unless the connection was dialled for it ([`send_request`](https://github.com/hyperium/hyper-util/blob/v0.1.21/src/client/legacy/client.rs#L241-L272)), as `retry_canceled_requests` is on unless a client turns it off ([`Builder::new`](https://github.com/hyperium/hyper-util/blob/v0.1.21/src/client/legacy/client.rs#L1027-L1037)), which the api client does not.
     The streams up to the last one the GOAWAY names run on, and fail if the connection closes under them.
@@ -599,7 +607,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     When it fires, a probe, `GET /version`, goes over the watch's own connection first, on the stream kept for it, or over the api connection where the watch's is HTTP/1.1.
     If the probe gets any answer, only that upstream re-watches.
     If it gets none over HTTP/2, that connection alone is retired and the upstreams on it re-watch; those on other connections, logs and requests run on, and probes that fail together on one connection retire it once.
-    If it gets none over HTTP/1.1, where it went over the api connection, every connection of the context is retired, as on a new certificate, and probes that fail together retire them once.
+    If it gets none over HTTP/1.1, every connection of the context is retired, as on a new certificate, and probes that fail together retire them once.
     Neither is a change of the network (`Connections::network`), so sessions run on.
     The probe's body has 15 s from its headers, client-go's ping timeout: the request timeout above covers headers only, and a connection whose flow-control window is full still delivers headers, since only DATA frames are flow-controlled ([RFC 9113, 5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), but never the body.
     The headers keep the request timeout, which starts once the stream counter admits the probe, so a probe that waits for a request slot is no answer only when the connection is.
@@ -621,7 +629,6 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     After a failure the others go together, so none waits out another's timeout.
     A connection counts as usable once it has carried a request, which only a connection in hyper-util's pool does, and stops once it is retired or closed, once a request learns that the server is going away, or once hyper-util dials past it, as a GOAWAY that came between requests makes it do.
     The requests such a GOAWAY hands back unsent, hyper-util sends again itself, dialling a connection for each, which no layer above it sees.
-    All this concerns the api connection alone: the watch connections dial apart, one at a time (above).
   - Views show `stale` while this happens.
 - **Initial list.**
   - Every list and watch asks for gzip and is decoded by its `Content-Encoding` (`twigo_cache::encoding`).
