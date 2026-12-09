@@ -15,6 +15,7 @@ use std::time::Duration;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Node, Pod};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, DynamicObject, ListParams, Patch, PatchParams};
 use kube::{Api, Client};
 use serde::Serialize;
@@ -82,6 +83,8 @@ struct Observed {
     /// The fixture's pods in phase Running, and of them those with the churn label.
     running: usize,
     churned: usize,
+    /// How many running pods outside the fixture carry the churn label, by namespace.
+    strangers: BTreeMap<String, usize>,
 }
 
 /// One way a cluster differs from the shape, and how far off it is, in pods or objects, so that
@@ -230,6 +233,11 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
             seen.running.abs_diff(shape.pods as usize) as u64,
         ));
     }
+    for (namespace, pods) in &seen.strangers {
+        found.push(Mismatch::by_hand(format!(
+            "{namespace}: {pods} running pods carry the churn label and are not the fixture's, so the churn restarts them too: remove them by hand"
+        )));
+    }
     if seen.churned != HOT as usize {
         found.push(Mismatch::new(
             format!(
@@ -289,6 +297,7 @@ async fn observe(client: &Client) -> Result<Observed, String> {
         deployments,
         running: pods.running,
         churned: pods.churned,
+        strangers: pods.strangers,
     })
 }
 
@@ -319,16 +328,13 @@ async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>
         ListParams::default().limit(DEPLOYMENTS_PAGE),
         async |params| api.list(params).await,
         |deployment: Deployment| {
+            let ours = is_true(&deployment.metadata, FIXTURE_LABEL);
             let (Some(namespace), Some(name)) =
                 (deployment.metadata.namespace, deployment.metadata.name)
             else {
                 return;
             };
             if fixture.contains(&namespace) {
-                let ours = deployment
-                    .metadata
-                    .labels
-                    .is_some_and(|labels| labels.get(FIXTURE_LABEL).is_some_and(|v| v == "true"));
                 let replicas = deployment.spec.replicas.unwrap_or(1);
                 let available = deployment
                     .status
@@ -353,33 +359,56 @@ async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>
 struct Pods {
     running: usize,
     churned: usize,
+    strangers: BTreeMap<String, usize>,
 }
 
-/// The fixture's running pods, counted from their metadata alone.
+/// Whether `label` is `true` on an object.
+fn is_true(metadata: &ObjectMeta, label: &str) -> bool {
+    metadata
+        .labels
+        .as_ref()
+        .is_some_and(|labels| labels.get(label).is_some_and(|value| value == "true"))
+}
+
+/// The running pods of the fixture, and those anywhere that the churn would restart, counted
+/// from their metadata alone.
 async fn pods(client: &Client) -> Result<Pods, String> {
     let api = Api::<Pod>::all(client.clone());
-    let params = ListParams::default()
-        .labels(&format!("{FIXTURE_LABEL}=true"))
-        .fields("status.phase=Running")
-        .limit(PODS_PAGE);
+    let running = |label| {
+        ListParams::default()
+            .labels(&format!("{label}=true"))
+            .fields("status.phase=Running")
+            .limit(PODS_PAGE)
+    };
     let mut counted = Pods {
         running: 0,
         churned: 0,
+        strangers: BTreeMap::new(),
     };
     cluster::for_each(
-        params,
+        running(FIXTURE_LABEL),
         async |params| api.list_metadata(params).await,
         |pod| {
             counted.running += 1;
-            let churned = pod
-                .metadata
-                .labels
-                .is_some_and(|labels| labels.get(CHURN_LABEL).is_some_and(|value| value == "true"));
-            counted.churned += usize::from(churned);
+            counted.churned += usize::from(is_true(&pod.metadata, CHURN_LABEL));
         },
     )
     .await
-    .map_err(|e| format!("listing the pods: {e}"))?;
+    .map_err(|e| format!("listing the fixture's pods: {e}"))?;
+    cluster::for_each(
+        running(CHURN_LABEL),
+        async |params| api.list_metadata(params).await,
+        |pod| {
+            if let (false, Some(namespace)) = (
+                is_true(&pod.metadata, FIXTURE_LABEL),
+                pod.metadata.namespace,
+            ) {
+                *counted.strangers.entry(namespace).or_default() += 1;
+            }
+        },
+    )
+    .await
+    .map_err(|e| format!("listing the churned pods: {e}"))?;
     Ok(counted)
 }
 
@@ -506,6 +535,7 @@ mod tests {
                 .collect(),
             running: shape.pods as usize,
             churned: HOT as usize,
+            strangers: BTreeMap::new(),
         }
     }
 
@@ -652,6 +682,23 @@ mod tests {
         assert_eq!(
             lines(&mismatches(&shape, &seen)),
             ["4999 running pods carry the churn label, the shape has 5000"]
+        );
+    }
+
+    #[test]
+    fn churned_pods_outside_the_fixture_are_named_with_their_namespace() {
+        let shape = Shape::new(20_000).unwrap();
+        let mut seen = exact(&shape);
+        seen.strangers.insert("bench".to_owned(), 100);
+        let found = mismatches(&shape, &seen);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].by_hand);
+        assert!(
+            found[0].line.starts_with(
+                "bench: 100 running pods carry the churn label and are not the fixture's"
+            ),
+            "{:?}",
+            lines(&found)
         );
     }
 
