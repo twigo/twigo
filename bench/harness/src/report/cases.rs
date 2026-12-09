@@ -2,7 +2,7 @@
 //! `bench/harness.sh` drives with `TWIGO_BENCH_CASE`, into `cases/<name>` of the run's
 //! directory. They are shown beside the judged rows and never judged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -117,11 +117,18 @@ pub fn read_all(dir: &Path) -> Vec<Case> {
         .collect()
 }
 
+/// A series of the core group's pods. The watch events' series name them by `resource`, and by
+/// `kind` on 1.33, whose `k8s.io/apiserver` v0.33.12 labels them group, version and kind where
+/// v0.34.11 has group, version and resource (`endpoints/metrics/metrics.go`).
+fn of_pods(labels: &HashMap<&str, &str>) -> bool {
+    labels.get("group") == Some(&"")
+        && (labels.get("resource") == Some(&"pods") || labels.get("kind") == Some(&"Pod"))
+}
+
 fn grew(apiserver: &(String, String), name: &str, wanted: &[(&str, &str)]) -> f64 {
     let pods = |metrics: &str| {
         series(metrics, name, |labels| {
-            labels.get("group") == Some(&"")
-                && labels.get("resource") == Some(&"pods")
+            of_pods(labels)
                 && wanted
                     .iter()
                     .all(|(key, value)| labels.get(key) == Some(value))
@@ -398,6 +405,16 @@ apiserver_watch_events_total{group="",resource="nodes",version="v1"} 160
 apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.0277035462e+10
 "#;
 
+    const BEFORE_133: &str = r#"apiserver_watch_events_total{group="",kind="Pod",version="v1"} 4.102001e+06
+apiserver_watch_events_total{group="",kind="Node",version="v1"} 100
+apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0125816672e+10
+"#;
+
+    const AFTER_133: &str = r#"apiserver_watch_events_total{group="",kind="Pod",version="v1"} 4.152135e+06
+apiserver_watch_events_total{group="",kind="Node",version="v1"} 160
+apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e+10
+"#;
+
     fn snapshots() -> (String, String) {
         (BEFORE.to_owned(), AFTER.to_owned())
     }
@@ -427,6 +444,14 @@ apiserver_watch_events_sizes_sum{group="",resource="pods",version="v1"} 1.027703
             listed(&apiserver, "cluster"),
             "1 streaming; 1 paged LIST request, 215.5 MB after compression"
         );
+    }
+
+    #[test]
+    fn the_pod_events_of_both_forms_of_their_series_are_counted() {
+        let resource = snapshots();
+        let kind = (BEFORE_133.to_owned(), AFTER_133.to_owned());
+        assert_eq!(events(&resource), (50_134.0, 151_218_790.0));
+        assert_eq!(events(&kind), events(&resource));
     }
 
     #[test]
