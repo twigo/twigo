@@ -42,7 +42,7 @@ pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};
 pub use twigo_policy::{Actor, Gate, Server};
 
 use auth::AuthLayer;
-use connections::{ConnectionsLayer, Tracked};
+use connections::{ConnectionsLayer, Kind, Tracked};
 use counter::{Counter, CounterLayer};
 use dial::Dialer;
 use identity::Identity;
@@ -362,7 +362,7 @@ impl Clients {
             .http2_keep_alive_interval(PING_INTERVAL)
             .http2_keep_alive_timeout(PING_TIMEOUT)
             .http2_keep_alive_while_idle(true);
-        let api = builder.build::<_, Body>(Tracked::new(api, connections.clone()));
+        let api = builder.build::<_, Body>(Tracked::new(api, connections.clone(), Kind::Api));
 
         // Each session upgrades its connection, which leaves the pool, so an
         // idle one would only carry a certificate the plugin has replaced.
