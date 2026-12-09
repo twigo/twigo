@@ -90,28 +90,27 @@ fn text(dir: &Path, name: &str) -> Result<String, String> {
 
 impl Measured {
     fn read(dir: &Path) -> Result<Self, String> {
-        let stopped = read_optional::<Failure>(dir, "failure.json")
-            .map(|failure| failure.map(|failure| failure.message))
-            .unwrap_or_else(Some);
-        let measured = || -> Result<Self, String> {
-            Ok(Measured {
-                results: read(dir, "case.json")?,
-                launch: read(dir, "launch.json")?,
-                memory: read_memory(dir)?,
-                visible: (
-                    read(dir, "visible-start.json")?,
-                    read(dir, "visible-end.json")?,
-                ),
-                idle: (read(dir, "idle-start.json")?, read(dir, "idle-end.json")?),
-                connections: read(dir, "connections.json")?,
-                apiserver: (
-                    text(dir, "apiserver-before.txt")?,
-                    text(dir, "apiserver-after.txt")?,
-                ),
-            })
+        let stopped = match read_optional::<Failure>(dir, "failure.json") {
+            Ok(failure) => failure.map(|failure| failure.message),
+            Err(unreadable) => Some(unreadable),
         };
-        measured().map_err(|missing| {
-            stopped.map_or(missing, |message| format!("the run stopped: {message}"))
+        if let Some(message) = stopped {
+            return Err(format!("the run stopped: {message}"));
+        }
+        Ok(Measured {
+            results: read(dir, "case.json")?,
+            launch: read(dir, "launch.json")?,
+            memory: read_memory(dir)?,
+            visible: (
+                read(dir, "visible-start.json")?,
+                read(dir, "visible-end.json")?,
+            ),
+            idle: (read(dir, "idle-start.json")?, read(dir, "idle-end.json")?),
+            connections: read(dir, "connections.json")?,
+            apiserver: (
+                text(dir, "apiserver-before.txt")?,
+                text(dir, "apiserver-after.txt")?,
+            ),
         })
     }
 }

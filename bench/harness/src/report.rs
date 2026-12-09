@@ -1534,6 +1534,37 @@ mod tests {
     }
 
     #[test]
+    fn a_case_that_failed_is_marked_failed_though_every_file_is_there() {
+        let dir = run_dir(50_000, 0);
+        case_dir(
+            dir.path(),
+            "reader-30",
+            serde_json::json!({}),
+            serde_json::json!(4200.0),
+        );
+        put(
+            &dir.path().join("cases").join("reader-30"),
+            "failure.json",
+            serde_json::json!({ "message": "no hidden.json within 120 s" }),
+        );
+        let table = table(&build(Inputs::read(dir.path()).unwrap()));
+        let line = |label: &str| {
+            table
+                .lines()
+                .find(|line| line.starts_with(&format!("| {label} |")))
+                .unwrap_or_else(|| panic!("no line {label:?} in {table}"))
+        };
+        assert_eq!(
+            line("Rows"),
+            "| Rows | not measured: the run stopped: no hidden.json within 120 s |"
+        );
+        assert_eq!(
+            line("Idle CPU, window hidden"),
+            "| Idle CPU, window hidden | - |"
+        );
+    }
+
+    #[test]
     fn what_a_restarted_api_server_counted_is_not_compared_between_the_snapshots() {
         let dir = run_dir(50_000, 0);
         case_dir(
