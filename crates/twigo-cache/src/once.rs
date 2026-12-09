@@ -30,7 +30,7 @@ use crate::view::{QueryView, Spec};
 pub const SETTLE: Duration = Duration::from_secs(3);
 
 /// The first `rows` rows of the rows `spec` keeps among those `query` reads. The hub settles
-/// what all namespaces, or more than four, read apart from the subscription, which has no part
+/// what all namespaces, or several, read apart from the subscription, which has no part
 /// until then, so a list still waiting by the bound answers `connecting`, as one waiting for its
 /// clients does: nothing, and one part with nothing unready.
 pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<ListedRows, IpcError> {

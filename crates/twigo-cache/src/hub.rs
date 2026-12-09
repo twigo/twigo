@@ -6,11 +6,14 @@
 //! - When a watch waits for the context's budget, the least recently used
 //!   idle upstream of the context is evicted; with none, the watch stays
 //!   `queued`.
-//! - A subscription to a few namespaces gets an upstream per namespace;
-//!   to more than four, one cluster-wide upstream when the person may list
-//!   the resource cluster-wide, filtered by namespace in Rust. The review
-//!   that says which is settled apart from the subscription, as for all
-//!   namespaces below: it has no part, and says `connecting`, until then.
+//! - A subscription to named namespaces gets an upstream per namespace while
+//!   it names no more than its share, a quarter of the watches its context
+//!   may hold when the subscription settles; to more, one cluster-wide
+//!   upstream when the person may list the resource cluster-wide, filtered by
+//!   namespace in Rust. What it reads is settled apart from the subscription,
+//!   as for all namespaces below: it has no part, and says `connecting`,
+//!   until the context's clients have come and, past its share, the review
+//!   has answered.
 //! - A subscription to every namespace gets that upstream too, whole; else
 //!   an upstream per namespace where a review allows listing the resource,
 //!   a set kept with the clients for five minutes, and the cluster's own
@@ -53,8 +56,9 @@ pub use subscription::{Delta, Shown, Subscription, combine};
 
 /// How long an upstream outlives its last subscription.
 pub const LINGER: Duration = Duration::from_secs(60);
-/// More namespaces than this share one cluster-wide upstream.
-const NAMESPACES: usize = 4;
+/// A subscription to named namespaces takes an upstream for each of at most
+/// one in this many of the watches its context may hold.
+const SHARE: usize = 4;
 /// How long a reader that needs a whole list waits for a stale upstream to
 /// answer: two of the longest backoffs.
 const STALE_FOR: Duration = RETRY_WITHIN.saturating_mul(2);
@@ -168,9 +172,18 @@ impl Hub {
         (self.inner.connect)(ContextName::new(context)).await
     }
 
+    /// How many named namespaces a list of the context may take an upstream
+    /// each for, as the context's watches allow now; none if its clients
+    /// cannot be had.
+    async fn share(&self, context: &str) -> Option<usize> {
+        let clients = self.clients(context).await.ok()?;
+        let capacity = clients.usage().borrow().capacity;
+        Some(capacity / SHARE)
+    }
+
     /// The rows of a resource in the query's namespaces, unless a name
-    /// can be no path segment. It never waits: what all namespaces, or more
-    /// than four, read is settled in the background, so the subscription may
+    /// can be no path segment. It never waits: what all namespaces, or
+    /// several, read is settled in the background, so the subscription may
     /// have no part yet.
     pub async fn rows(&self, query: Query) -> Result<Subscription<Row>, IpcError> {
         query.resource.check()?;
@@ -198,11 +211,16 @@ impl Hub {
         namespaces.sort();
         namespaces.dedup();
         let mut subscription = Subscription::new(key.clone(), &namespaces);
-        if query.resource.namespaced && (namespaces.is_empty() || namespaces.len() > NAMESPACES) {
+        if query.resource.namespaced && namespaces.len() != 1 {
             // The clients may take long to come, as they do while a credential
             // plugin signs the person in, and the access review after them,
             // and the list says `connecting` until they have, so what it reads
             // is settled apart from this call.
+            // A namespace named twice counts once toward the share.
+            let query = Query {
+                namespaces: namespaces.clone(),
+                ..query
+            };
             let mut settling = Box::pin(settle(
                 Arc::downgrade(&subscription.inner),
                 self.clone(),
