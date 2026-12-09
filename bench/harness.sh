@@ -5,7 +5,8 @@
 # app's bench mode in release, runs the churn generator at 100 changes/s on the fixture's 5,000 hot
 # pods against a kwok cluster, launches the app with TWIGO_BENCH and the cluster's kubeconfig as
 # TWIGO_KUBECONFIG, and samples its memory with the pod list open and its CPU with the window on
-# screen and hidden. At 5,000 pods, then, with a shell in a pod, a port-forward and a terminal
+# screen and hidden. The window is then shown again for the keys and filters, which come after
+# every judged measure. At 5,000 pods, then, with a shell in a pod, a port-forward and a terminal
 # open, which the app opens through its own commands, it samples the core's CPU while the terminal
 # watches the pods through the policy proxy and straight to the cluster, and the sessions again
 # once that watch is stopped. At 20,000 and 50,000 it stops the churn instead and runs the cases,
@@ -357,6 +358,9 @@ sleep "$IDLE_SAMPLE"
 churn_alive
 # A page that never turned hidden is reported 90 s after the hide, and that stops the run.
 wait_for hidden.json 120
+# The window is shown again after the idle sample, still under churn, and the driver presses its
+# keys and filters before it writes webview.json.
+wait_for webview.json 120
 
 sessions_phase() {
   local port status n

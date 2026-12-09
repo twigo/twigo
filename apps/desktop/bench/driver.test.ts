@@ -10,6 +10,8 @@ import {
   shownSort,
   shows,
   topRows,
+  touch,
+  untouched,
 } from "./driver";
 import { ListProbe } from "./probe";
 
@@ -246,4 +248,53 @@ test("a key or a filter that cannot run is told in its own row, and the rest sti
     vi.useRealTimers();
     document.body.innerHTML = "";
   }
+});
+
+test("the list is left as it was found: the filter empty, and the focus back where it was", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML =
+    '<button id="before">before</button><div role="grid" aria-label="Pods" tabindex="0"></div>';
+  const before = document.getElementById("before");
+  before?.focus();
+  try {
+    const workbench = {
+      keys: { lookup: () => ({}) },
+      commands: {
+        enabled: () => true,
+        execute: (command: string) => {
+          if (command !== "list.find") return;
+          const input = document.createElement("input");
+          input.setAttribute("aria-label", "Filter rows");
+          document.body.append(input);
+          input.focus();
+        },
+      },
+    } as unknown as Workbench;
+    const touched = touch(workbench, new ListProbe());
+    await vi.advanceTimersByTimeAsync(20_000);
+    const { keys, filter } = await touched;
+    expect(keys.lastError).toMatch(/^no row that list.focusLast moves to/);
+    expect(filter.filterError).toMatch(/^no view filtered by "scale-000"/);
+    expect(document.querySelector("input")?.value).toBe("");
+    expect(document.activeElement).toBe(before);
+  } finally {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  }
+});
+
+test("a touch that could not start says why in every series", () => {
+  const { keys, filter } = untouched(new Error("the window is not visible"));
+  expect([
+    keys.lastError,
+    keys.firstError,
+    filter.filterError,
+    filter.clearError,
+  ]).toEqual(Array<string>(4).fill("the window is not visible"));
+  expect([keys.last, keys.first, filter.filterMs, filter.clearMs]).toEqual([
+    [],
+    [],
+    [],
+    [],
+  ]);
 });

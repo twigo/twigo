@@ -1,8 +1,9 @@
 //! The bench mode of `bench/harness.sh` (ARCHITECTURE 3.8), in builds with the `bench` feature
 //! only. `TWIGO_BENCH` names the directory the webview's driver writes into: `write` stores one
 //! JSON file, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and what
-//! `TWIGO_BENCH_SESSIONS` holds, and `idle` hides the window, says so in `<name>.json`, and after
-//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again.
+//! `TWIGO_BENCH_SESSIONS` holds, `idle` hides the window, says so in `<name>.json`, and after
+//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again, and `quit`
+//! ends the run.
 //!
 //! A run leaves the desktop alone: the window has 40 pt on screen, at the left edge
 //! (`tauri.bench.conf.json`), behind other windows, and the app asks for no focus. WebKit paints
@@ -24,7 +25,7 @@ struct Dir(PathBuf);
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("twigo-bench")
-        .invoke_handler(tauri::generate_handler![write, idle, setup])
+        .invoke_handler(tauri::generate_handler![write, idle, setup, quit])
         .setup(|app, _| {
             #[cfg(target_os = "macos")]
             {
@@ -39,7 +40,8 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                     .window("main")
                     .permission("twigo-bench:allow-write")
                     .permission("twigo-bench:allow-idle")
-                    .permission("twigo-bench:allow-setup"),
+                    .permission("twigo-bench:allow-setup")
+                    .permission("twigo-bench:allow-quit"),
             )?;
             Ok(())
         })
@@ -158,6 +160,11 @@ fn optional(name: &str) -> Result<Option<String>, String> {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(format!("{name}: {error}")),
     }
+}
+
+#[tauri::command]
+fn quit<R: Runtime>(app: AppHandle<R>) {
+    app.exit(0);
 }
 
 #[tauri::command]

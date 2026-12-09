@@ -60,9 +60,9 @@ The judged rows are all measured once the idle sample is taken, so where a failu
 Nothing of it ships.
 
 - **Rust.**
-  The `bench` feature of `apps/desktop/src-tauri` adds an inlined plugin, `twigo-bench`, with three commands: `write` stores one JSON file in `$TWIGO_BENCH`, `setup` hands the driver the JSON of `TWIGO_BENCH_SESSIONS`, and `idle` hides the window, writes the marker it is named by, and after 45 s quits or shows the window again.
+  The `bench` feature of `apps/desktop/src-tauri` adds an inlined plugin, `twigo-bench`, with four commands: `write` stores one JSON file in `$TWIGO_BENCH`, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and the JSON of `TWIGO_BENCH_SESSIONS`, `idle` hides the window, writes the marker it is named by, and after 45 s quits or shows the window again, and `quit` ends the run.
   tauri-build writes an inlined plugin's permissions into `OUT_DIR`, not into the source tree, and the plugin adds its capability at runtime, so a build without the feature has neither the commands nor their grants: on 2026-11-01 `strings` found no `twigo-bench` in the default debug binary and 3 in the bench release binary.
-  A bench build refuses to start without `TWIGO_BENCH`, and its driver stops at once without `TWIGO_BENCH_SESSIONS`.
+  A bench build refuses to start without `TWIGO_BENCH`, and its driver opens the sessions only where `TWIGO_BENCH_SESSIONS` is set.
 - **The webview.**
   `vite build --mode bench` builds `apps/desktop/bench`, an entry of its own, into `apps/desktop/dist-bench`; the shipping build never sees it.
   It boots the workbench as `src/main.tsx` does, on `createTauriBackend()`, through a probe that stamps every list batch with `performance.now()` on arrival, before the view applies it.
@@ -71,7 +71,7 @@ Nothing of it ships.
   `src-tauri/tauri.bench.conf.json` points the build at that entry and gives the app the identifier `io.twigo.ide.bench`, so a run neither hands over to the user's Twigo through the single-instance lock nor reads or writes its window state; the harness deletes the bench app's window state before each run.
   It also places [the window](#the-window).
 - **The commands stay out of `twigo-ipc`.**
-  The IPC types are the app's protocol; the bench's three commands are not part of it, so the bench entry calls them through `invoke` directly.
+  The IPC types are the app's protocol; the bench's four commands are not part of it, so the bench entry calls them through `invoke` directly.
 
 ## The window
 

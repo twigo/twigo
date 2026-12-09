@@ -47,8 +47,8 @@ export interface Paint {
   at: number;
 }
 
-/** What `twigo-bench report` reads as webview.json. */
-export interface Results {
+/** What the driver measures before the window is hidden for the idle sample. */
+export interface Measured {
   rows: number;
   refreshMs: number;
   firstPaintMs: number;
@@ -69,9 +69,16 @@ export interface Results {
     timedOut: number;
     frameMs: number[];
   };
+}
+
+/** What a person does with the list afterwards, with the window shown again. */
+export interface Touches {
   keys: Keys;
   filter: Filters;
 }
+
+/** What `twigo-bench report` reads as webview.json. */
+export type Results = Measured & Touches;
 
 /**
  * The time from a key's command to the row it moves to painted, in
@@ -302,7 +309,7 @@ async function refresh(): Promise<number> {
   return intervals[Math.floor(intervals.length / 2)] ?? 0;
 }
 
-async function scroll(): Promise<Results["scroll"]> {
+async function scroll(): Promise<Measured["scroll"]> {
   const table = grid();
   const frameMs: number[] = [];
   let blankFrames = 0;
@@ -362,9 +369,9 @@ export function answer(
   return within(matched, WAIT_MS, what).finally(stop);
 }
 
-async function sorts(list: ListProbe): Promise<Results["sort"]> {
+async function sorts(list: ListProbe): Promise<Measured["sort"]> {
   await top();
-  const samples: Results["sort"] = [];
+  const samples: Measured["sort"] = [];
   for (const { column, descending } of SORTS) {
     await sleep(300);
     const sorted = `${column} ${descending ? "descending" : "ascending"}`;
@@ -407,6 +414,14 @@ async function sampled(
   }
 }
 
+/** Puts the focus back on `was`, or takes it off whatever has it now when `was` took none. */
+function refocus(was: Element | null): void {
+  if (was instanceof HTMLElement && was !== document.body) was.focus();
+  else if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+}
+
 /** The aria-rowindex of the row that has the cursor, once it is on screen with its data. */
 export function cursorRow(table: HTMLElement): number | undefined {
   const row = table.querySelector<HTMLElement>('[role="row"][data-cursor]');
@@ -439,6 +454,7 @@ async function press(
 /** The commands of the End and Home keys, each pressed in turn, from the opposite edge. */
 export async function keys(workbench: Workbench): Promise<Keys> {
   const table = grid();
+  const was = document.activeElement;
   table.focus();
   const result: Keys = {
     last: [],
@@ -458,6 +474,7 @@ export async function keys(workbench: Workbench): Promise<Keys> {
     );
     if (result.firstError) break;
   }
+  refocus(was);
   return result;
 }
 
@@ -531,6 +548,10 @@ async function openFilter(workbench: Workbench): Promise<HTMLInputElement> {
   return filterField();
 }
 
+/**
+ * Filters the list by `text` and clears it, in turn, and leaves the filter
+ * empty and the focus where it was.
+ */
 export async function filters(
   workbench: Workbench,
   list: ListProbe,
@@ -542,6 +563,7 @@ export async function filters(
     filterError: null,
     clearError: null,
   };
+  const was = document.activeElement;
   const input = await openFilter(workbench).catch((error: unknown) => {
     result.filterError = toIpcError(error).message;
   });
@@ -556,7 +578,9 @@ export async function filters(
       );
       if (result.clearError) break;
     }
+    if (input.value) enter(input, "");
   }
+  refocus(was);
   return result;
 }
 
@@ -573,12 +597,12 @@ function podOf(id: string): string {
 async function changes(
   list: ListProbe,
   steady: () => Promise<void>,
-): Promise<Results["changes"]> {
+): Promise<Measured["changes"]> {
   const table = grid();
   const position = headers(table).findIndex((h) => h.textContent === RESTARTS);
   if (position < 0) throw new Error(`no ${RESTARTS} header`);
   const pending = new Map<string, string>();
-  const result: Results["changes"] = {
+  const result: Measured["changes"] = {
     seconds: CHANGE_SECONDS,
     painted: [],
     offscreen: 0,
@@ -638,8 +662,8 @@ async function changes(
  * change, timing each in the webview (ARCHITECTURE 3.8). `steady` runs once
  * the list is open under churn, for the harness to sample memory, and `visible`
  * once the driver only sleeps, for it to sample the page's own CPU. The keys
- * and the filter come last: a row with the cursor is selected, which the
- * measures before it never had.
+ * and the filter are `touch`'s: they leave a row with the cursor, which none
+ * of this has, so they run once the idle sample is taken.
  */
 export async function drive(
   workbench: Workbench,
@@ -653,7 +677,7 @@ export async function drive(
     steady: () => Promise<void>;
     visible: () => Promise<void>;
   },
-): Promise<Results> {
+): Promise<{ measured: Measured; list: ListProbe }> {
   const first = await open(workbench, probe, space);
   await sleep(1000);
   const refreshMs = await refresh();
@@ -664,17 +688,35 @@ export async function drive(
   const changed = await changes(list, steady);
   await visible();
   await sleep(VISIBLE_MS);
+  return {
+    measured: {
+      rows: list.total,
+      refreshMs,
+      firstPaintMs: first.firstPaintMs,
+      firstRowsAt: first.firstRowsAt,
+      scroll: scrolled,
+      sort: sorted,
+      changes: changed,
+    },
+    list,
+  };
+}
+
+/** Presses End and Home on the list, and filters it, leaving it as it was. */
+export async function touch(
+  workbench: Workbench,
+  list: ListProbe,
+): Promise<Touches> {
   const pressed = await keys(workbench);
   const filtered = await filters(workbench, list, FILTER_TEXT);
+  return { keys: pressed, filter: filtered };
+}
+
+/** What `touch` measured when it could not start: every series says why. */
+export function untouched(error: unknown): Touches {
+  const why = toIpcError(error).message;
   return {
-    rows: list.total,
-    refreshMs,
-    firstPaintMs: first.firstPaintMs,
-    firstRowsAt: first.firstRowsAt,
-    scroll: scrolled,
-    sort: sorted,
-    changes: changed,
-    keys: pressed,
-    filter: filtered,
+    keys: { last: [], first: [], lastError: why, firstError: why },
+    filter: { filterMs: [], clearMs: [], filterError: why, clearError: why },
   };
 }

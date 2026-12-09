@@ -16,7 +16,7 @@ import {
 import { installNativeMenu } from "../src/nativeMenu";
 import { installZoom } from "../src/zoom";
 import { driveCase } from "./case";
-import { drive, podsUri } from "./driver";
+import { drive, podsUri, touch, untouched } from "./driver";
 import { Probe } from "./probe";
 import { driveSessions, type Target } from "./sessions";
 import "../src/index.css";
@@ -169,33 +169,32 @@ async function run(container: HTMLElement) {
     await hide("idle", "hidden", true);
     return;
   }
-  const results = await whileVisible(() =>
+  const { measured, list } = await whileVisible(() =>
     drive(workbench, probe, {
       space,
       steady: () => write("steady", {}),
       visible: () => write("visible", {}),
     }),
   );
-  await write("webview", results);
+  await hide("idle", "hidden", false);
+  const touched = await becomes("visible")
+    .then(() => whileVisible(() => touch(workbench, list)))
+    .catch(untouched);
+  await write("webview", { ...measured, ...touched });
   if (sessions === null) {
-    await hide("idle", "hidden", true);
+    await invoke("plugin:twigo-bench|quit");
     return;
   }
-  await hide("idle", "hidden", false);
-  await becomes("visible")
-    .then(() =>
-      whileVisible(() =>
-        driveSessions(workbench, probe, {
-          space,
-          context,
-          list: podsUri(space),
-          rows: results.rows,
-          target: sessions,
-          write,
-        }),
-      ),
-    )
-    .catch(failed("sessions-failure"));
+  await whileVisible(() =>
+    driveSessions(workbench, probe, {
+      space,
+      context,
+      list: podsUri(space),
+      rows: measured.rows,
+      target: sessions,
+      write,
+    }),
+  ).catch(failed("sessions-failure"));
   await hide("idle-sessions", "hidden-sessions", true);
 }
 
