@@ -423,16 +423,18 @@ if [ "$pods" = 5000 ]; then
   sessions_phase || true
   tolerate=
 fi
-if [ -e "$out/sessions-failure.json" ] || [ -e "$out/touches-failure.json" ]; then
-  kill "$app" 2>/dev/null || true
+# The judged rows are on disk, so the report is printed whatever the app did since. A status the
+# app left by itself fails the run after it; one that this script's kill left says nothing.
+failed=
+if { [ -e "$out/sessions-failure.json" ] || [ -e "$out/touches-failure.json" ]; } &&
+  kill "$app" 2>/dev/null; then
   wait "$app" 2>/dev/null || true
 elif ! wait "$app"; then
   echo "the app failed after its last sample" >&2
   tail -40 "$out/app.log" >&2 2>/dev/null || true
-  exit 1
+  failed=1
 fi
 app=
-failed=
 kill -INT "$churn" 2>/dev/null || true
 if ! wait "$churn"; then
   echo "the churn generator failed" >&2

@@ -62,6 +62,9 @@ The judged rows are all measured once the idle sample is taken, and `webview.jso
   A key or filter step that fails inside the driver is in its row, with what the steps before it measured.
   A window that does not come back within 90 s of the hide leaves the keys and the filter unmeasured, and at 5,000 pods the sessions too, each row saying the same cause: the document did not turn visible within 90000 ms.
 - **The churn exiting after it** is a failure of the sessions' part too, whose rows say so, and it also fails the run: the harness prints the report of the judged rows, which are on disk, and exits 1.
+- **The app exiting with a failure of its own after it** fails the run too, wherever it falls: in the sessions' part, in the keys and the filter, or once they are done.
+  The harness prints the report, and runs the cases at 20,000 and 50,000 pods, then exits 1.
+  An app that the harness stopped, after a failure of those parts, left no status of its own.
 - **A judged row over its target** exits 1 after the report.
 
 ## The bench mode
