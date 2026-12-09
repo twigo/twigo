@@ -431,6 +431,17 @@ export function cursorRow(table: HTMLElement): number | undefined {
   return Number(row.getAttribute("aria-rowindex"));
 }
 
+/** Runs `command` for the focused pod list, and returns the time just before it ran. */
+function execute(workbench: Workbench, command: string): number {
+  const lookup = workbench.keys.lookup(document.activeElement);
+  if (!workbench.commands.enabled(command, lookup)) {
+    throw new Error(`${command} is not enabled with the pod list focused`);
+  }
+  const started = performance.now();
+  void workbench.commands.execute(command, lookup);
+  return started;
+}
+
 async function press(
   workbench: Workbench,
   table: HTMLElement,
@@ -438,12 +449,7 @@ async function press(
   row: () => number,
 ): Promise<number> {
   await sleep(300);
-  const lookup = workbench.keys.lookup(document.activeElement);
-  if (!workbench.commands.enabled(command, lookup)) {
-    throw new Error(`${command} is not enabled with the pod list focused`);
-  }
-  const pressed = performance.now();
-  void workbench.commands.execute(command, lookup);
+  const pressed = execute(workbench, command);
   const painted = await paintedWhen(
     () => cursorRow(table) === row(),
     `row that ${command} moves to`,
@@ -540,11 +546,7 @@ async function refilter(
 
 async function openFilter(workbench: Workbench): Promise<HTMLInputElement> {
   grid().focus();
-  const lookup = workbench.keys.lookup(document.activeElement);
-  if (!workbench.commands.enabled("list.find", lookup)) {
-    throw new Error("list.find is not enabled with the pod list focused");
-  }
-  void workbench.commands.execute("list.find", lookup);
+  execute(workbench, "list.find");
   return filterField();
 }
 
