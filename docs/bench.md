@@ -189,7 +189,7 @@ Without it etcd takes 2 GiB: the flag is "the maximum size (in bytes) that the e
 The quota is compared with the database file's size as allocated, which is what the API server reports: a put, a transaction or a lease grant is refused where `Backend.Size()` plus its cost is not below the quota ([quota.go](https://github.com/etcd-io/etcd/blob/v3.7.0/server/storage/quota.go#L126-L134)), the status call's `DbSize` is that size ([maintenance.go](https://github.com/etcd-io/etcd/blob/v3.7.0/server/etcdserver/api/v3rpc/maintenance.go#L271)), and `apiserver_storage_size_bytes` is that `DbSize` ([etcd3.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/storagebackend/factory/etcd3.go#L271-L284)).
 The first request refused raises the NOSPACE alarm ([quota.go](https://github.com/etcd-io/etcd/blob/v3.7.0/server/etcdserver/api/v3rpc/quota.go#L38-L51)).
 kubeadm puts `extraArgs` on etcd's command line ([local.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/cmd/kubeadm/app/phases/etcd/local.go#L283)), and its default etcd for 1.37 is 3.7.0 ([constants.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/cmd/kubeadm/app/constants/constants.go#L329-L330)), the version of the etcd files above; that the kind node image runs that etcd was not looked at, and the etcd of the other releases was not read.
-The reason is in the sizes of the cluster ([what it costs](#what-it-costs)): etcd's storage at 50,000 pods grew from 754 MB to 1,349 MB over two resizes, against the 2 GiB that etcd takes by default, and the churn keeps writing 100 patches a second while the API server asks etcd to compact only every 5 minutes by default ([config.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/storagebackend/config.go#L38), [etcd.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/server/options/etcd.go#L192-L193)).
+The reason is in the sizes of the cluster ([what it costs](#what-it-costs)): etcd's storage at 50,000 pods is 754 MiB on a fresh cluster and was 1,287 MiB on one that had been resized, against the 2 GiB that etcd takes by default, and the churn keeps writing 100 patches a second while the API server asks etcd to compact only every 5 minutes by default ([config.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/storagebackend/config.go#L38), [etcd.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/server/options/etcd.go#L192-L193)).
 A cluster over its quota would turn read-only in the middle of a run.
 How large etcd gets over a run was not measured: `run.json` holds its size at the start.
 
@@ -199,12 +199,12 @@ On 2026-12-09, on an Apple M4 Max (16 cores, 48 GB) with Docker at 16 CPUs and 1
 
 - The cluster came up in 86 s.
 - `twigo-bench fixture apply --pods 50000` from the empty cluster took 167 s, and `fixture check --pods 50000` right after it passed.
-- Then the control plane's container held 10.1 GiB, of which kube-apiserver 4.8 GB resident, and etcd's storage was 754 MB.
-- On the same cluster, `fixture apply --pods 20000` took 125 s and `--pods 50000` again 129 s; after both etcd's storage was 1,349 MB and the container 12.3 GiB.
+- Four minutes later the control plane's container held 10.1 GiB, of which kube-apiserver 4.6 GiB resident, and etcd's storage was 754 MiB.
+- On a cluster made the same way earlier that day, with etcd's default quota, which had reached 50,000 pods through other sizes: the container held 10.7 GiB and etcd's storage was 1,088 MiB; `fixture apply --pods 20000` took 125 s and left the storage as it was, and `--pods 50000` again took 129 s, after which the storage was 1,287 MiB and the container 12.3 GiB.
   So sizes are measured in rising order on a fresh cluster, and a 50,000-pod cluster takes most of a Docker VM of 15.6 GiB.
 - On kind 1.33 with 10 nodes, on the same machine and day, `fixture apply --pods 5000` took 11 s.
 
-The commands that read the container's memory and etcd's size are not recorded here.
+The container's memory is `docker stats --no-stream` of the control plane's container, kube-apiserver's resident size `ps -eo rss,comm` inside it, and etcd's storage the API server's `apiserver_storage_size_bytes` in its `/metrics`, which `fixture apply` also prints as it ends.
 
 ## The cases
 
