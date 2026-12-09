@@ -98,14 +98,7 @@ struct Observed {
     readers: Readers,
     /// The Deployments of the fixture's namespaces, by namespace and name.
     deployments: BTreeMap<(String, String), Seen>,
-    /// The fixture's pods in phase Running, and of them those with the churn label.
-    running: usize,
-    churned: usize,
-    /// How many running pods outside the fixture carry the churn label, by namespace.
-    strangers: BTreeMap<String, usize>,
-    /// How many other running pods are neither the fixture's nor in a namespace of [`OWN`], by
-    /// namespace.
-    others: BTreeMap<String, usize>,
+    pods: Pods,
 }
 
 /// One way a cluster differs from the shape, and how far off it is, in pods or objects, so that
@@ -248,32 +241,32 @@ fn mismatches(shape: &Shape, seen: &Observed) -> Vec<Mismatch> {
             ))
         });
     }
-    if seen.running != shape.pods as usize {
+    if seen.pods.running != shape.pods as usize {
         found.push(Mismatch::new(
             format!(
                 "{} fixture pods run, the shape has {}",
-                seen.running, shape.pods
+                seen.pods.running, shape.pods
             ),
-            seen.running.abs_diff(shape.pods as usize) as u64,
+            seen.pods.running.abs_diff(shape.pods as usize) as u64,
         ));
     }
-    for (namespace, pods) in &seen.strangers {
+    for (namespace, pods) in &seen.pods.strangers {
         found.push(Mismatch::by_hand(format!(
             "{namespace}: {pods} running pods carry the churn label and are not the fixture's, so the churn restarts them too: remove them by hand"
         )));
     }
-    for (namespace, pods) in &seen.others {
+    for (namespace, pods) in &seen.pods.others {
         found.push(Mismatch::by_hand(format!(
             "{namespace}: {pods} running pods are not the fixture's, and a list of every namespace shows them too: remove them by hand"
         )));
     }
-    if seen.churned != HOT as usize {
+    if seen.pods.churned != HOT as usize {
         found.push(Mismatch::new(
             format!(
                 "{} running pods carry the churn label, the shape has {HOT}",
-                seen.churned
+                seen.pods.churned
             ),
-            seen.churned.abs_diff(HOT as usize) as u64,
+            seen.pods.churned.abs_diff(HOT as usize) as u64,
         ));
     }
     found
@@ -425,10 +418,7 @@ async fn observe(client: &Client) -> Result<Observed, String> {
         namespaces,
         readers,
         deployments,
-        running: pods.running,
-        churned: pods.churned,
-        strangers: pods.strangers,
-        others: pods.others,
+        pods,
     })
 }
 
@@ -555,10 +545,15 @@ async fn deployments(client: &Client) -> Result<BTreeMap<(String, String), Seen>
     Ok(found)
 }
 
+#[derive(Default)]
 struct Pods {
+    /// The fixture's pods in phase Running, and of them those with the churn label.
     running: usize,
     churned: usize,
+    /// How many running pods outside the fixture carry the churn label, by namespace.
     strangers: BTreeMap<String, usize>,
+    /// How many other running pods are neither the fixture's nor in a namespace of [`OWN`], by
+    /// namespace.
     others: BTreeMap<String, usize>,
 }
 
@@ -574,36 +569,24 @@ fn is_true(metadata: &ObjectMeta, label: &str) -> bool {
 /// restart, and the ones outside the namespaces of [`OWN`]. Counted from their metadata alone.
 async fn pods(client: &Client) -> Result<Pods, String> {
     let api = Api::<Pod>::all(client.clone());
-    let running = |selector: String| {
-        ListParams::default()
-            .labels(&selector)
-            .fields("status.phase=Running")
-            .limit(PODS_PAGE)
-    };
-    let mut counted = Pods {
-        running: 0,
-        churned: 0,
-        strangers: BTreeMap::new(),
-        others: BTreeMap::new(),
-    };
+    let params = ListParams::default()
+        .fields("status.phase=Running")
+        .limit(PODS_PAGE);
+    let mut counted = Pods::default();
     cluster::for_each(
-        running(format!("{FIXTURE_LABEL}=true")),
+        params,
         async |params| api.list_metadata(params).await,
         |pod| {
-            counted.running += 1;
-            counted.churned += usize::from(is_true(&pod.metadata, CHURN_LABEL));
-        },
-    )
-    .await
-    .map_err(|e| format!("listing the fixture's pods: {e}"))?;
-    cluster::for_each(
-        running(format!("{FIXTURE_LABEL}!=true")),
-        async |params| api.list_metadata(params).await,
-        |pod| {
+            let churned = is_true(&pod.metadata, CHURN_LABEL);
+            if is_true(&pod.metadata, FIXTURE_LABEL) {
+                counted.running += 1;
+                counted.churned += usize::from(churned);
+                return;
+            }
             let Some(namespace) = pod.metadata.namespace.clone() else {
                 return;
             };
-            let kind = if is_true(&pod.metadata, CHURN_LABEL) {
+            let kind = if churned {
                 &mut counted.strangers
             } else if OWN.contains(&namespace.as_str()) {
                 return;
@@ -614,7 +597,7 @@ async fn pods(client: &Client) -> Result<Pods, String> {
         },
     )
     .await
-    .map_err(|e| format!("listing the pods that are not the fixture's: {e}"))?;
+    .map_err(|e| format!("listing the running pods: {e}"))?;
     Ok(counted)
 }
 
@@ -667,7 +650,7 @@ async fn settle(
         }
         eprintln!(
             "{} of {} pods run; differences from the shape: {}",
-            seen.running,
+            seen.pods.running,
             shape.pods,
             found.len()
         );
@@ -724,10 +707,11 @@ mod tests {
                     ((namespace_name(w.namespace), w.name.clone()), seen)
                 })
                 .collect(),
-            running: shape.pods as usize,
-            churned: HOT as usize,
-            strangers: BTreeMap::new(),
-            others: BTreeMap::new(),
+            pods: Pods {
+                running: shape.pods as usize,
+                churned: HOT as usize,
+                ..Pods::default()
+            },
         }
     }
 
@@ -870,7 +854,7 @@ mod tests {
     fn one_hot_pod_short_is_a_mismatch() {
         let shape = Shape::new(50_000).unwrap();
         let mut seen = exact(&shape);
-        seen.churned = 4_999;
+        seen.pods.churned = 4_999;
         assert_eq!(
             lines(&mismatches(&shape, &seen)),
             ["4999 running pods carry the churn label, the shape has 5000"]
@@ -881,7 +865,7 @@ mod tests {
     fn churned_pods_outside_the_fixture_are_named_with_their_namespace() {
         let shape = Shape::new(20_000).unwrap();
         let mut seen = exact(&shape);
-        seen.strangers.insert("bench".to_owned(), 100);
+        seen.pods.strangers.insert("bench".to_owned(), 100);
         let found = mismatches(&shape, &seen);
         assert_eq!(found.len(), 1);
         assert!(found[0].by_hand);
@@ -898,7 +882,7 @@ mod tests {
     fn other_pods_outside_the_clusters_own_namespaces_are_named_with_their_namespace() {
         let shape = Shape::new(20_000).unwrap();
         let mut seen = exact(&shape);
-        seen.others.insert("bench".to_owned(), 5_000);
+        seen.pods.others.insert("bench".to_owned(), 5_000);
         let found = mismatches(&shape, &seen);
         assert_eq!(found.len(), 1);
         assert!(found[0].by_hand);
@@ -912,29 +896,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pods_that_are_not_the_fixtures_are_counted_by_what_they_disturb() {
-        let service = tower::service_fn(|request: http::Request<kube::client::Body>| {
-            let foreign = request
-                .uri()
-                .query()
-                .is_some_and(|query| query.contains("fixture%21%3Dtrue"));
+    async fn running_pods_are_counted_by_what_they_are_to_the_fixture() {
+        let service = tower::service_fn(|_: http::Request<kube::client::Body>| {
             let pod = |namespace: &str, name: &str, labels: serde_json::Value| json!({ "metadata": { "namespace": namespace, "name": name, "labels": labels } });
-            let items = if foreign {
-                json!([
+            let list = json!({
+                "apiVersion": "meta.k8s.io/v1",
+                "kind": "PartialObjectMetadataList",
+                "metadata": {},
+                "items": [
+                    pod("scale-000", "hot-0", json!({ FIXTURE_LABEL: "true", CHURN_LABEL: "true" })),
+                    pod("scale-001", "hot-1", json!({ FIXTURE_LABEL: "true", CHURN_LABEL: "true" })),
+                    pod("scale-040", "cold-0", json!({ FIXTURE_LABEL: "true" })),
                     pod("kube-system", "kindnet", json!({ "app": "kindnet" })),
                     pod("kube-system", "odd", json!({ CHURN_LABEL: "true" })),
                     pod("bench-sessions", "shell", json!({})),
                     pod("bench", "bench-1", json!({ "app": "bench" })),
                     pod("bench", "bench-2", json!({ "app": "bench" })),
-                ])
-            } else {
-                json!([])
-            };
-            let list = json!({
-                "apiVersion": "meta.k8s.io/v1",
-                "kind": "PartialObjectMetadataList",
-                "metadata": {},
-                "items": items,
+                ],
             });
             async move {
                 Ok::<_, std::convert::Infallible>(http::Response::new(kube::client::Body::from(
@@ -943,7 +921,8 @@ mod tests {
             }
         });
         let found = pods(&Client::new(service, "default")).await.unwrap();
-        assert_eq!(found.running, 0);
+        assert_eq!(found.running, 3);
+        assert_eq!(found.churned, 2);
         assert_eq!(
             found.strangers,
             BTreeMap::from([("kube-system".to_owned(), 1)])
@@ -1072,7 +1051,7 @@ mod tests {
     fn running_pods_other_than_the_pod_count_are_a_mismatch() {
         let shape = Shape::new(20_000).unwrap();
         let mut seen = exact(&shape);
-        seen.running = 20_001;
+        seen.pods.running = 20_001;
         assert_eq!(
             lines(&mismatches(&shape, &seen)),
             ["20001 fixture pods run, the shape has 20000"]
@@ -1100,7 +1079,7 @@ mod tests {
 
     fn running_with(shape: &Shape, running: usize, unavailable: i32) -> Observed {
         let mut seen = exact(shape);
-        seen.running = running;
+        seen.pods.running = running;
         seen.deployments
             .get_mut(&(namespace_name(3), "hot-3".to_owned()))
             .unwrap()
