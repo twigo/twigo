@@ -171,7 +171,6 @@ pub async fn apply(options: &Options) -> Result<Summary, String> {
     }
     let observed = settle(&shape, async || observe(&client).await).await?;
     eprintln!("applied in {} s", started.elapsed().as_secs());
-    print_storage(&client).await;
     Ok(Summary::of(&shape, &observed))
 }
 
@@ -687,36 +686,6 @@ async fn settle(
     }
 }
 
-/// What the API server says it stores, for the numbers that a size costs.
-async fn print_storage(client: &Client) {
-    let request = http::Request::get("/metrics")
-        .body(Vec::new())
-        .expect("a valid request");
-    match client.request_text(request).await {
-        Ok(text) => {
-            let value = |series| {
-                sample(&text, series).map_or("not reported".to_owned(), |v| format!("{v:.0} bytes"))
-            };
-            eprintln!(
-                "apiserver_storage_size_bytes {}, the pods' size estimate {}",
-                value("apiserver_storage_size_bytes{"),
-                value(r#"apiserver_resource_size_estimate_bytes{group="",resource="pods"}"#),
-            );
-        }
-        Err(error) => eprintln!("the API server's /metrics: {error}"),
-    }
-}
-
-/// The value of the first sample of Prometheus `text` whose line starts with `series`.
-fn sample(text: &str, series: &str) -> Option<f64> {
-    text.lines()
-        .find(|line| line.starts_with(series))?
-        .rsplit(' ')
-        .next()?
-        .parse()
-        .ok()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1222,26 +1191,5 @@ mod tests {
         };
         assert_eq!(pods_allowed(&node("1k")), Some(1_000));
         assert_eq!(pods_allowed(&node("1000")), Some(1_000));
-    }
-
-    #[test]
-    fn a_sample_is_read_by_its_series() {
-        let text = "# TYPE apiserver_storage_size_bytes gauge
-apiserver_storage_size_bytes{storage_cluster_id=\"etcd-0\"} 2.56e+08
-apiserver_resource_size_estimate_bytes{group=\"\",resource=\"pods\"} 4318
-apiserver_resource_size_estimate_bytes{group=\"apps\",resource=\"deployments\"} 9000
-";
-        assert_eq!(
-            sample(text, "apiserver_storage_size_bytes{"),
-            Some(256_000_000.0)
-        );
-        assert_eq!(
-            sample(
-                text,
-                r#"apiserver_resource_size_estimate_bytes{group="",resource="pods"}"#
-            ),
-            Some(4318.0)
-        );
-        assert_eq!(sample(text, "apiserver_missing{"), None);
     }
 }

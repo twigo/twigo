@@ -148,8 +148,7 @@ It is one shape resized in place: the Deployments of 20,000 pods are among those
   A cluster that comes closer, however slowly, is waited for, so there is no limit on the whole.
   Either error lists the first 20 differences and how many more there are.
 - **What it prints.**
-  On stderr, how many Deployments it removes, how many objects each stage applies, a line every 5 s with how many pods run and how many differences are left, the seconds it took, and a line of what the API server says it stores (`apiserver_storage_size_bytes` and the pods' `apiserver_resource_size_estimate_bytes`, `not reported` where the series is absent).
-  The API server refreshes the first every 30 s by default ([config.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/storagebackend/config.go#L39)), so right after the last write it may still show the size from before.
+  On stderr, how many Deployments it removes, how many objects each stage applies, a line every 5 s with how many pods run and how many differences are left, and the seconds it took.
   On stdout, the JSON line of [`fixture check`](#fixture-check).
 
 ### fixture check
@@ -205,7 +204,7 @@ On 2026-12-09, on an Apple M4 Max (16 cores, 48 GB) with Docker at 16 CPUs and 1
   So sizes are measured in rising order on a fresh cluster, and a 50,000-pod cluster takes most of a Docker VM of 15.6 GiB.
 - On kind 1.33 with 10 nodes, on the same machine and day, `fixture apply --pods 5000` took 11 s.
 
-The container's memory is `docker stats --no-stream` of the control plane's container, kube-apiserver's resident size `ps -eo rss,comm` inside it, and etcd's storage the API server's `apiserver_storage_size_bytes` in its `/metrics`, which `fixture apply` also prints as it ends.
+The container's memory is `docker stats --no-stream` of the control plane's container, kube-apiserver's resident size `ps -eo rss,comm` inside it, and etcd's storage the API server's `apiserver_storage_size_bytes` in its `/metrics`.
 
 ## The cases
 

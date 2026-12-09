@@ -19,7 +19,6 @@ workspace = true
 [dependencies]
 fastrand.workspace = true
 futures.workspace = true
-http.workspace = true
 json-patch.workspace = true
 k8s-openapi.workspace = true
 kube = { workspace = true, features = ["jsonpatch"] }
@@ -34,6 +33,7 @@ libc.workspace = true
 mach2.workspace = true
 
 [dev-dependencies]
+http.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 tower.workspace = true
