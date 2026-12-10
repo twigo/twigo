@@ -698,8 +698,8 @@ The first `five` after the resize to 20,000 pods is left out of the same cells t
 The `reader-100` column at 20,000 pods is of four launches: a person clicked into the bench window during the fifth ([WebKit's record of the page](#webkits-record-of-the-page)), 61 s before its sample of the core's CPU began, and that launch is left out.
 It read 0.45 % and 0.32 % in the two CPU rows, the highest of the five; whether the click raised them is not known.
 
-- **A reader's list stops at the budget.**
-  At both sizes and for each reader the app held 24 watches of pods on one connection, the budget of a context ([the cases](#the-cases)), and the other parts were still queued when the wait ended: 6, 76 and 276 of them.
+- **A reader's list stopped at 24 watches.**
+  At both sizes and for each reader the app held 24 watches of pods on one connection, the budget a context had before its watch connections ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), and the other parts were still queued when the wait ended: 6, 76 and 276 of them.
   So the rows of a reader's case are those of 24 namespaces, and its footprint and events are what 24 parts cost, not what the reader's namespaces would.
 - **`five` reads the cluster to show five namespaces.**
   Its one cluster-wide list sent 20,133 to 20,136 events at 20,000 pods and 50,135 to 50,138 at 50,000, for 835 and 2,500 rows, and its core footprint read 83 to 84 MB and 148 to 150 MB, against 43 to 45 MB and 54 to 58 MB for `reader-30`'s 24 namespaces with 2,118 and 5,060 rows.
@@ -962,8 +962,8 @@ Measured on 2026-11-07 with WebKit 22625.2.8.11.9, on the commits before a row's
 
 ## What is left
 
-- **A reader's list past the budget.**
-  A reader's case stops at 24 watches ([the cases](#the-cases-at-20000-and-50000-pods)), so what a list of 30, 100 or 300 namespaces costs the app and the API server is not measured, and no case has a target.
+- **A reader's list past 24 watches.**
+  The runs of a reader's case held 24 watches, the budget before watch connections ([the cases](#the-cases-at-20000-and-50000-pods)), and none has run since, so what a list of 30, 100 or 300 namespaces costs the app and the API server is not measured, and no case has a target.
 - **The cases on 1.33 to 1.36**, where the app pages its lists: no case has run there ([the limits](#the-limits-of-the-cases)).
 - **The replays of other clients' failures** that [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) lists, a ConfigMap with 2,000 keys and packet loss on the one HTTP/2 connection: neither is built.
 - **What the runs on the fixture left open and what the bench does not measure**, 200,000 pods, a WAN, a Linux desktop, a slower machine and a 120 Hz display: each with its reason in [TODO](../TODO.md).
