@@ -2575,13 +2575,21 @@ async fn a_one_shot_read_whose_clients_are_slow_to_come_answers_connecting_at_th
     }
 }
 
+fn over_with_a_share_of_six(fake: &twigo_cache::fake::Fake, dir: &std::path::Path) -> Over {
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets {
+        watches: 24,
+        ..Default::default()
+    });
+    Over::with(hub, clients, dir)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_list_wider_than_its_share_sends_its_first_batch_before_its_review_answers() {
     let fake = twigo_cache::fake::Fake::default();
     fake.add("pods", Some("a"), "p1");
     fake.state().reviews_take = Duration::from_secs(60);
     let dir = tempfile::tempdir().unwrap();
-    let served = Over::new(&fake, dir.path());
+    let served = over_with_a_share_of_six(&fake, dir.path());
     let mut query = pods(&served.space);
     query.namespaces = ["a", "b", "c", "d", "e", "f", "g"]
         .map(str::to_owned)
@@ -2636,7 +2644,7 @@ async fn a_one_shot_read_wider_than_its_share_waits_for_its_review_inside_the_bo
     fake.add("pods", Some("z"), "p2");
     fake.state().reviews_take = Duration::from_secs(1);
     let dir = tempfile::tempdir().unwrap();
-    let served = Over::new(&fake, dir.path());
+    let served = over_with_a_share_of_six(&fake, dir.path());
 
     let started = tokio::time::Instant::now();
     let answer = served
