@@ -173,8 +173,8 @@ impl Hub {
     }
 
     /// How many named namespaces a list of the context may take an upstream
-    /// each for, as the context's watches allow now; none if its clients
-    /// cannot be had.
+    /// each for, a quarter of the watches the context may hold now; none if
+    /// its clients cannot be had.
     async fn share(&self, context: &str) -> Option<usize> {
         let clients = self.clients(context).await.ok()?;
         let capacity = clients.usage().borrow().capacity;

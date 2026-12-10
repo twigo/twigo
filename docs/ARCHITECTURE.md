@@ -467,9 +467,11 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
 - **Scope follows the namespace selection.**
   - One upstream per selected namespace, so looking at 200 pods in one namespace never watches the cluster's 50k.
   - A selection of two or more namespaces takes an upstream for each while it names no more than its **share**: a quarter of the watches its context may hold when the list settles, rounded down.
-    What the context may hold is the counter's watch capacity (`Usage.capacity`, from `Clients::usage`): the bound, 1,000 by default, or fewer where the servers allow fewer (Watch connections below), and 24 until the first watch connection has read what its server allows and over HTTP/1.1.
-    So the share is 250 on a server that allows 43 streams or more, and 6 before that is known and over HTTP/1.1.
-    The list reads it once, when it settles, and it never moves an open list.
+    What the context may hold is the counter's watch capacity (`Usage.capacity`, from `Clients::usage`): the bound, 1,000 by default, until a watch connection has read what its server allows, then the bound or fewer where the servers allow fewer (Watch connections below).
+    Before that the counter admits 24 watches at most, so the capacity is no longer the permits, and a watch that waits for more is not queued.
+    So the share is 250 with the default bound until a watch connection has read its server's limit, stays 250 where that server allows 43 streams or more, and falls where it allows fewer: to 6 over HTTP/1.1, else to a quarter of 24 times the watches a connection takes.
+    The cost is over HTTP/1.1, or against a server that allows fewer than 43 streams: a list of 7 to 250 namespaces that settles before the first watch connection has said so takes an upstream per namespace, more than its watches can hold at once, so some of its parts stay `queued`.
+    The list reads the share once, when it settles, and a later change of the capacity never moves an open list.
     A list within its share is placed as soon as the context's clients are there, which is at once where they are kept, and sends no review.
   - A selection wider than its share switches to one cluster-wide upstream, if the person may list the kind cluster-wide.
     Rust then filters by namespace.
@@ -533,7 +535,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     - A context keeps at most 24 in use, so it holds the bound or 24 times what a connection takes, whichever is less: 1,000 against kube-apiserver's 100, which leaves 99 a connection, and 24 over HTTP/1.1.
     - A watch connection opens no stream before its server's first SETTINGS frame ([`initial_max_send_streams`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/conn/http2.rs#L360-L375) at 0): its first watch waits for them, and the task that drives the connection reads the limit after each poll ([`current_max_send_streams`](https://github.com/hyperium/hyper/blob/v1.13.0/src/client/conn/http2.rs#L248-L256)).
       A later SETTINGS that changes the limit resizes the watches the same way: a lowered size takes back the free watches at once and the others as they end.
-    - Until a limit is read the context holds at most 24 watches, and a watch that waits meanwhile is not `queued`, since the limit may make room for it.
+    - Until a limit is read the counter admits at most 24 watches, though `Usage.capacity` is the bound, and a watch that waits meanwhile is not `queued`, since the limit may make room for it.
     - A watch goes on the usable connection with the most watches that has room, so the others empty: one that carries no watch closes, but the last over HTTP/2, which stays for the next.
     - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms.
       A connection that fails a watch before the pool has recorded an answer of its is a failed dial too, with that watch's error, whatever the failure, a reset of its stream included.
@@ -557,7 +559,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       Holding the dials until then would let a server that never answers hold them for the watch's own timeout.
     - Each over HTTP/2 logs at info, with the cluster's `url`, the limit its server advertises and the watches it takes, and logs again when its server changes the limit.
       Over HTTP/1.1, where each watch opens one, a context logs at info only when its watch connections turn to HTTP/1.1, and each connection at trace.
-      `Usage` counts the watch connections, the watches each takes and the watches they take in all (`watch_connections`, `room`, `capacity`), which the tests read, and the hub, for a list's share (Scope follows the namespace selection above).
+      `Usage` counts the watch connections, the watches each takes and the watches the context may hold (`watch_connections`, `room`, `capacity`), which the tests read, and the hub, for a list's share (Scope follows the namespace selection above).
   - A watch, log or request over its budget waits in the counter.
     The proxy's class refuses instead, with the `429` of 6.4.
     A watch, log or session that waits shows `queued`.
