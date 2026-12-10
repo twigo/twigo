@@ -1,5 +1,6 @@
 //! The clients of a context (ARCHITECTURE 3.2, 6.2, 6.3): two shared
-//! hyper-util clients, and the kube clients built over them.
+//! hyper-util clients and the watch connections, and the kube clients built
+//! over them.
 
 mod auth;
 mod connections;
@@ -13,6 +14,7 @@ mod proxy;
 mod retry;
 mod served;
 mod user_agent;
+mod watches;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -35,19 +37,24 @@ use tower::timeout::TimeoutLayer;
 use twigo_policy::{Attributes, ClusterDigest, Steward};
 
 pub use connections::Connections;
-pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
+pub use counter::{
+    Budgets, Class, InitialEvents, InitialSlot, OverBudget, Party, Permit, Proxied, Slots, Usage,
+    Waiting,
+};
 #[cfg(any(test, feature = "test-util"))]
-pub use pipe::{Pipe, Piped};
+pub use pipe::{Ending, Over, Pipe, Piped};
 pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};
 pub use twigo_policy::{Actor, Gate, Server};
+pub use watches::WatchConnection;
 
 use auth::AuthLayer;
-use connections::{ConnectionsLayer, Tracked};
+use connections::{ConnectionsLayer, Kind, Tracked};
 use counter::{Counter, CounterLayer};
 use dial::Dialer;
 use identity::Identity;
 use retry::RetryLayer;
 use user_agent::UserAgentLayer;
+use watches::Routed;
 
 use crate::credentials::{Provider, token_or_basic};
 
@@ -69,8 +76,9 @@ const STREAM_WINDOW: u32 = 2 * 1024 * 1024;
 const MAX_WINDOW: u32 = i32::MAX as u32;
 
 /// A stream whose body nobody reads keeps its whole window of the
-/// connection's, so a connection window of every stream the counter admits at
-/// the stream window leaves one stalled body nothing to take from the rest.
+/// connection's, so a connection window of every stream the counter admits on
+/// the api connection at the stream window leaves one stalled body nothing to
+/// take from the rest; a watch connection's is [`watches::window`].
 fn connection_window(budgets: &Budgets) -> u32 {
     let window = budgets.api_streams().saturating_mul(STREAM_WINDOW as usize);
     window.min(MAX_WINDOW as usize) as u32
@@ -81,8 +89,9 @@ fn connection_window(budgets: &Budgets) -> u32 {
 /// connections and stream counter.
 #[derive(Clone)]
 pub struct Clients {
-    /// The actor's requests, watches and followed logs, on one HTTP/2
-    /// connection when the server negotiates it.
+    /// The actor's requests and followed logs, on one HTTP/2 connection
+    /// when the server negotiates it, and its watches, on connections sized
+    /// to what their server allows.
     pub api: Client,
     /// The actor's exec, attach and port-forward: their WebSocket upgrade
     /// needs HTTP/1.1.
@@ -205,7 +214,7 @@ struct Shared<A, S> {
     headers: middleware::ExtraHeadersLayer,
     provider: Option<Provider>,
     identity: Arc<Identity>,
-    api: hyper_util::client::legacy::Client<A, Body>,
+    api: Routed<A>,
     sessions: hyper_util::client::legacy::Client<S, Body>,
     counter: Counter,
     connections: Connections,
@@ -213,7 +222,10 @@ struct Shared<A, S> {
 
 impl<A, S> Shared<A, S>
 where
-    A: Connect + Clone + Send + Sync + 'static,
+    A: tower::Service<http::Uri> + Clone + Send + Sync + 'static,
+    A::Response: Connection + Read + Write + Unpin + Send,
+    A::Future: Send + 'static,
+    A::Error: Into<tower::BoxError>,
     S: Connect + Clone + Send + Sync + 'static,
 {
     fn clients(&self, gate: &Gate, waits: bool) -> (Client, Client) {
@@ -362,7 +374,17 @@ impl Clients {
             .http2_keep_alive_interval(PING_INTERVAL)
             .http2_keep_alive_timeout(PING_TIMEOUT)
             .http2_keep_alive_while_idle(true);
-        let api = builder.build::<_, Body>(Tracked::new(api, connections.clone()));
+        let pooled =
+            builder.build::<_, Body>(Tracked::new(api.clone(), connections.clone(), Kind::Api));
+        let cluster = Cluster::of(&config);
+        let api = Routed::new(
+            pooled,
+            Tracked::new(api, connections.clone(), Kind::Watch),
+            connections.clone(),
+            counter.clone(),
+            options.budgets.watches,
+            cluster.url().to_owned(),
+        );
 
         // Each session upgrades its connection, which leaves the pool, so an
         // idle one would only carry a certificate the plugin has replaced.
@@ -381,7 +403,6 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
-        let cluster = Cluster::of(&config);
         let gate = gate.reaching(cluster.digest());
         let (api, sessions) = shared.clients(&gate, waits(gate.actor()));
         Ok(Clients {
@@ -767,21 +788,24 @@ users:
     }
 
     #[test]
-    fn the_connection_window_holds_the_stream_window_of_every_stream_of_the_api_client() {
+    fn the_window_of_each_connection_covers_every_stream_it_may_carry() {
         const MIB: u32 = 1024 * 1024;
-        assert_eq!(connection_window(&Budgets::default()), 200 * MIB);
+        let budgets = Budgets::default();
+        assert_eq!(connection_window(&budgets), 152 * MIB);
+        assert_eq!(watches::window(budgets.watches), 2000 * MIB);
         let raised = Budgets {
-            watches: 100,
+            logs: 100,
             sessions: 1,
             ..Budgets::default()
         };
-        assert_eq!(connection_window(&raised), 352 * MIB);
+        assert_eq!(connection_window(&raised), 288 * MIB);
         let enormous = Budgets {
             watches: 2000,
             logs: 2000,
             ..Budgets::default()
         };
         assert_eq!(connection_window(&enormous), i32::MAX as u32);
+        assert_eq!(watches::window(enormous.watches), 1023 * 2 * MIB);
     }
 
     #[test]

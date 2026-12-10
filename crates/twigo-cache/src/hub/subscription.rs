@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
 use tokio::sync::watch;
+use tokio::time::Instant;
 use twigo_ipc::{self as ipc, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::Scope;
 
@@ -181,27 +183,33 @@ impl<T: Item> Subscription<T> {
         !parts.is_empty() && parts.iter().all(|part| part.upstream.listed())
     }
 
-    /// Its rows once every part has listed them, if maybe stale since; or
-    /// the state that refuses them, or `stale` when a first list has
-    /// failed for two of the longest backoffs.
+    /// Its rows once every part has listed them, if maybe stale since, or
+    /// the state that refuses them. It reads [`Subscription::state`], where
+    /// one part's wait outranks another's `stale`. It counts the time that
+    /// state is `stale` from this call on, and gives up with it once the
+    /// count reaches two of the longest backoffs. The count pauses while the
+    /// state is `queued`, or `connecting` with a cause, which is also the
+    /// state of a list whose namespaces are still being settled after a
+    /// failed review. Any other state starts the count again.
     pub async fn whole(&mut self) -> Result<Vec<Arc<T>>, ViewState> {
+        let mut failing = Duration::ZERO;
         loop {
             match self.state() {
                 state if failed(&state) => return Err(state),
                 _ if self.listed() => return Ok(self.items()),
+                stale @ ViewState::Stale { .. } if failing >= STALE_FOR => return Err(stale),
                 ViewState::Stale { .. } => {
-                    let tried = tokio::time::timeout(STALE_FOR, async {
-                        while matches!(self.state(), ViewState::Stale { .. }) {
-                            self.changed().await;
-                        }
-                    });
-                    if tried.await.is_err()
-                        && let stale @ ViewState::Stale { .. } = self.state()
-                    {
-                        return Err(stale);
-                    }
+                    let since = Instant::now();
+                    let _ = tokio::time::timeout(STALE_FOR - failing, self.changed()).await;
+                    failing += since.elapsed();
                 }
-                _ => self.changed().await,
+                ViewState::Connecting { cause: Some(_) } | ViewState::Queued => {
+                    self.changed().await;
+                }
+                _ => {
+                    failing = Duration::ZERO;
+                    self.changed().await;
+                }
             }
         }
     }

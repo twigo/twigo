@@ -1,13 +1,18 @@
-//! The connections of a client (ARCHITECTURE 3.2): counted, retired on wake,
-//! on a network change or after a failed probe, and warmed by one request
-//! whenever none is usable. A wake and a moved route also count as a change
-//! of the network, for the sockets that retiring does not reach.
+//! The connections of a context's clients (ARCHITECTURE 3.2), of two kinds:
+//! the api client's, in hyper-util's pool, and the watch connections. All
+//! are counted and retired together on wake, on a network change, on a new
+//! certificate or after a failed probe over HTTP/1.1; a watch connection
+//! also alone, after a failed probe over HTTP/2.
+//! The api client's are warmed by one request whenever none is usable. A
+//! wake and a moved route also count as a change of the network, for the
+//! sockets that retiring does not reach.
 //!
-//! Retiring poisons a connection, so the pool hands it out no more, while
-//! the streams on it run until their owners drop them. hyper-util keeps the
-//! poison flag in the `Connected` of each connection and lets it out only
-//! through `capture_connection`, so every request captures its connection,
-//! which the connector tagged with an id.
+//! Retiring poisons an api connection, so the pool hands it out no more,
+//! while the streams on it run until their owners drop them. hyper-util
+//! keeps the poison flag in the `Connected` of each connection and lets it
+//! out only through `capture_connection`, so every request captures its
+//! connection, which the connector tagged with an id. A watch connection
+//! tells its watches instead.
 //!
 //! A network change retires the connections whose route moved: the kernel
 //! would now send to their server from another address, or not at all. So
@@ -36,6 +41,7 @@ use hyper_util::client::legacy::connect::{
 use tokio::sync::{OwnedMutexGuard, watch};
 use tower::{BoxError, Layer, Service, ServiceExt};
 
+use super::watches::watched;
 use crate::errors::find;
 
 #[derive(Clone)]
@@ -59,21 +65,55 @@ struct State {
     open: HashMap<u64, Open>,
 }
 
+/// Which client a connection is dialled for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Api,
+    Watch,
+}
+
 struct Open {
-    capture: Option<CaptureConnection>,
     retired: bool,
+    route: Option<Route>,
+    of: Of,
+}
+
+enum Of {
+    Api(InPool),
+    /// Tells the connection's watches that it is retired.
+    Watch(watch::Sender<bool>),
+}
+
+/// What hyper-util's pool does with an api connection.
+struct InPool {
+    capture: Option<CaptureConnection>,
     /// The server is going away, or the pool dialled past it: poisoned at
     /// its next use, so the pool hands it out no more before it learns why,
     /// but not retired, so a route that moves still retires the streams
     /// left on it.
     passed: bool,
-    route: Option<Route>,
     /// Negotiated HTTP/2, so the pool shares it rather than dial anew.
     h2: bool,
     /// Has carried a request, which only a pooled connection does: before
     /// that, a request that skipped the gate would find the pool empty and
     /// dial.
     served: bool,
+}
+
+impl Open {
+    fn retire(&mut self) {
+        self.retired = true;
+        match &self.of {
+            Of::Api(InPool {
+                capture: Some(capture),
+                ..
+            }) => poison(capture),
+            Of::Api(_) => {}
+            Of::Watch(retired) => {
+                retired.send_replace(true);
+            }
+        }
+    }
 }
 
 /// The ends of a connection's TCP leg: to the server, or to its proxy.
@@ -129,27 +169,30 @@ impl Connections {
     }
 
     /// Retires every connection unless a retirement came after `seen`, a
-    /// value of [`Connections::retired`]: several upstreams whose probes
-    /// fail at once retire the connection once.
-    pub fn retire_after(&self, seen: u64) -> bool {
+    /// value of [`Connections::retired`]: several probes that fail at once
+    /// retire them once.
+    pub(super) fn retire_after(&self, seen: u64) {
         let state = self.state();
-        if *self.0.retired.borrow() != seen {
-            return false;
+        if *self.0.retired.borrow() == seen {
+            self.retire_locked(state);
         }
-        self.retire_locked(state);
-        true
     }
 
     fn retire_locked(&self, mut state: std::sync::MutexGuard<'_, State>) {
         state.floor = state.next;
         for open in state.open.values_mut() {
-            open.retired = true;
-            if let Some(capture) = &open.capture {
-                poison(capture);
-            }
+            open.retire();
         }
         // Under the lock, so that a concurrent `retire_after` sees it.
         self.0.retired.send_modify(|generation| *generation += 1);
+    }
+
+    /// Retires one watch connection and no other: no retirement of the
+    /// context's, which [`Connections::retired`] counts.
+    pub(super) fn retire_watch(&self, id: u64) {
+        if let Some(open) = self.state().open.get_mut(&id) {
+            open.retire();
+        }
     }
 
     /// Retires every connection if one's route moved, as after a network
@@ -207,34 +250,54 @@ impl Connections {
     /// it: such connections are going away, as after a GOAWAY that came
     /// between requests, which no request's error tells. One pooled in the
     /// moment between a request's checkout and its dial is passed wrongly,
-    /// which costs a dial or two.
-    fn dial(&self) -> u64 {
+    /// which costs a dial or two. A watch connection is in no such pool, and
+    /// its dial passes nothing.
+    fn dial(&self, kind: Kind) -> u64 {
         let mut state = self.state();
-        for open in state
-            .open
-            .values_mut()
-            .filter(|open| open.h2 && open.served)
-        {
-            open.passed = true;
+        if kind == Kind::Api {
+            for in_pool in state
+                .open
+                .values_mut()
+                .filter_map(|open| match &mut open.of {
+                    Of::Api(in_pool) if in_pool.h2 && in_pool.served => Some(in_pool),
+                    _ => None,
+                })
+            {
+                in_pool.passed = true;
+            }
         }
         state.next += 1;
         state.next - 1
     }
 
-    fn opened(&self, id: u64, route: Option<Route>, h2: bool) {
+    /// Notes a connection that opened; a watch connection's watches follow
+    /// what it returns, which says whether it is retired.
+    fn opened(
+        &self,
+        id: u64,
+        route: Option<Route>,
+        h2: bool,
+        kind: Kind,
+    ) -> Option<watch::Receiver<bool>> {
         let mut state = self.state();
         let retired = id < state.floor;
-        state.open.insert(
-            id,
-            Open {
-                capture: None,
-                retired,
-                passed: false,
-                route,
-                h2,
-                served: false,
-            },
-        );
+        let (of, followed) = match kind {
+            Kind::Api => {
+                let in_pool = InPool {
+                    capture: None,
+                    passed: false,
+                    h2,
+                    served: false,
+                };
+                (Of::Api(in_pool), None)
+            }
+            Kind::Watch => {
+                let (sender, receiver) = watch::channel(retired);
+                (Of::Watch(sender), Some(receiver))
+            }
+        };
+        state.open.insert(id, Open { retired, route, of });
+        followed
     }
 
     fn closed(&self, id: u64) {
@@ -242,10 +305,9 @@ impl Connections {
     }
 
     fn usable(&self) -> bool {
-        self.state()
-            .open
-            .values()
-            .any(|open| open.served && !open.retired && !open.passed)
+        self.state().open.values().any(|open| {
+            matches!(&open.of, Of::Api(in_pool) if in_pool.served && !open.retired && !in_pool.passed)
+        })
     }
 
     /// While no connection is usable, one request dials and the others wait
@@ -270,15 +332,20 @@ impl Connections {
             return;
         };
         let mut state = self.state();
-        let Some(open) = state.open.get_mut(&id) else {
+        let Some(Open {
+            retired,
+            of: Of::Api(in_pool),
+            ..
+        }) = state.open.get_mut(&id)
+        else {
             return;
         };
-        open.served = true;
-        open.passed |= going_away;
-        if open.retired || open.passed {
+        in_pool.served = true;
+        in_pool.passed |= going_away;
+        if *retired || in_pool.passed {
             poison(&capture);
         }
-        open.capture.get_or_insert(capture);
+        in_pool.capture.get_or_insert(capture);
     }
 }
 
@@ -325,16 +392,21 @@ fn going_away(error: &(dyn std::error::Error + 'static)) -> bool {
     find::<h2::Error>(error).is_some_and(|h2| h2.is_go_away() && h2.is_remote())
 }
 
-/// The connector, tagging each connection with its id.
+/// The connector of a kind of connection, tagging each with its id.
 #[derive(Clone)]
 pub struct Tracked<C> {
     inner: C,
     connections: Connections,
+    kind: Kind,
 }
 
 impl<C> Tracked<C> {
-    pub fn new(inner: C, connections: Connections) -> Self {
-        Self { inner, connections }
+    pub fn new(inner: C, connections: Connections, kind: Kind) -> Self {
+        Self {
+            inner,
+            connections,
+            kind,
+        }
     }
 }
 
@@ -354,17 +426,20 @@ where
     }
 
     fn call(&mut self, uri: Uri) -> Self::Future {
-        let id = self.connections.dial();
+        let kind = self.kind;
+        let id = self.connections.dial(kind);
         let dialling = self.inner.call(uri);
         let connections = self.connections.clone();
         Box::pin(async move {
             let io = dialling.await.map_err(Into::into)?;
             let connected = io.connected();
-            connections.opened(id, route(&connected), connected.is_negotiated_h2());
+            let h2 = connected.is_negotiated_h2();
+            let retired = connections.opened(id, route(&connected), h2, kind);
             Ok(TrackedIo {
                 io,
                 id,
                 connections,
+                retired,
             })
         })
     }
@@ -374,6 +449,19 @@ pub struct TrackedIo<T> {
     io: T,
     id: u64,
     connections: Connections,
+    retired: Option<watch::Receiver<bool>>,
+}
+
+impl<T> TrackedIo<T> {
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Whether a watch connection is retired, which it says until it
+    /// closes; none for an api connection.
+    pub(super) fn retired(&self) -> Option<watch::Receiver<bool>> {
+        self.retired.clone()
+    }
 }
 
 impl<T> Drop for TrackedIo<T> {
@@ -470,6 +558,9 @@ where
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
         let connections = self.connections.clone();
         let inner = self.inner.clone();
+        if watched(&request) {
+            return Box::pin(async move { inner.oneshot(request).await.map_err(Into::into) });
+        }
         Box::pin(async move {
             let capture = capture_connection(&mut request);
             let mut gate = connections.gate().await;
@@ -499,12 +590,18 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use hyper_util::client::legacy::connect::HttpConnector;
 
     use super::*;
+    use crate::client::watches::ForWatches;
 
     fn served(connections: &Connections, id: u64) {
-        connections.state().open.get_mut(&id).unwrap().served = true;
+        match &mut connections.state().open.get_mut(&id).unwrap().of {
+            Of::Api(in_pool) => in_pool.served = true,
+            Of::Watch(_) => panic!("only an api connection is served by the pool"),
+        }
     }
 
     #[tokio::test]
@@ -512,7 +609,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let connections = Connections::default();
-        let mut tracked = Tracked::new(HttpConnector::new(), connections.clone());
+        let mut tracked = Tracked::new(HttpConnector::new(), connections.clone(), Kind::Api);
         let _io = tracked
             .call(format!("http://{addr}").parse().unwrap())
             .await
@@ -528,18 +625,18 @@ mod tests {
     #[test]
     fn a_new_dial_takes_the_open_http2_connections_out_of_use() {
         let connections = Connections::default();
-        let h2 = connections.dial();
-        connections.opened(h2, None, true);
+        let h2 = connections.dial(Kind::Api);
+        connections.opened(h2, None, true, Kind::Api);
         assert!(!connections.usable(), "not yet in the pool");
         served(&connections, h2);
         assert!(connections.usable());
-        connections.dial();
+        connections.dial(Kind::Api);
         assert!(!connections.usable(), "the pool dials only past them");
 
         let connections = Connections::default();
-        let handshaking = connections.dial();
-        connections.opened(handshaking, None, true);
-        connections.dial();
+        let handshaking = connections.dial(Kind::Api);
+        connections.opened(handshaking, None, true, Kind::Api);
+        connections.dial(Kind::Api);
         served(&connections, handshaking);
         assert!(
             connections.usable(),
@@ -552,10 +649,10 @@ mod tests {
             local: Ipv4Addr::new(192, 168, 1, 2).into(),
             remote,
         };
-        let watched = connections.dial();
-        connections.opened(watched, Some(route), true);
+        let watched = connections.dial(Kind::Api);
+        connections.opened(watched, Some(route), true, Kind::Api);
         served(&connections, watched);
-        connections.dial();
+        connections.dial(Kind::Api);
         let elsewhere = Ipv4Addr::new(10, 8, 0, 2).into();
         assert!(
             connections.retire_if_moved(|_| Some(elsewhere)),
@@ -563,25 +660,14 @@ mod tests {
         );
 
         let connections = Connections::default();
-        let http1 = connections.dial();
-        connections.opened(http1, None, false);
+        let http1 = connections.dial(Kind::Api);
+        connections.opened(http1, None, false, Kind::Api);
         served(&connections, http1);
-        connections.dial();
+        connections.dial(Kind::Api);
         assert!(
             connections.usable(),
             "an HTTP/1.1 connection may just be busy"
         );
-    }
-
-    #[test]
-    fn probes_that_fail_together_retire_once() {
-        let connections = Connections::default();
-        let mut retired = connections.retired();
-        let seen = *retired.borrow_and_update();
-        assert!(connections.retire_after(seen));
-        assert!(!connections.retire_after(seen), "the first one retired");
-        assert_eq!(*retired.borrow_and_update(), seen + 1);
-        assert!(connections.retire_after(seen + 1));
     }
 
     #[test]
@@ -599,16 +685,16 @@ mod tests {
         let remote = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 5), 6443));
         let local = Ipv4Addr::new(192, 168, 1, 2).into();
         let open = |connections: &Connections| {
-            let id = connections.dial();
-            connections.opened(id, Some(Route { local, remote }), false);
+            let id = connections.dial(Kind::Api);
+            connections.opened(id, Some(Route { local, remote }), false, Kind::Api);
             served(connections, id);
         };
         open(&connections);
         let mut network = connections.network();
 
         connections.retire();
-        let seen = *connections.retired().borrow();
-        assert!(connections.retire_after(seen));
+        let (probed, _) = watch_connection(&connections, None);
+        connections.retire_watch(probed);
         connections.abandon();
         assert!(
             !network.has_changed().unwrap(),
@@ -641,8 +727,8 @@ mod tests {
         let remote = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 5), 6443));
         let local = Ipv4Addr::new(192, 168, 1, 2).into();
         let open = |connections: &Connections| {
-            let id = connections.dial();
-            connections.opened(id, Some(Route { local, remote }), false);
+            let id = connections.dial(Kind::Api);
+            connections.opened(id, Some(Route { local, remote }), false, Kind::Api);
             served(connections, id);
         };
         open(&connections);
@@ -661,5 +747,112 @@ mod tests {
         open(&connections);
         assert!(connections.retire_if_moved(|_| None), "no route at all");
         assert!(!connections.usable());
+    }
+
+    fn watch_connection(
+        connections: &Connections,
+        route: Option<Route>,
+    ) -> (u64, watch::Receiver<bool>) {
+        let id = connections.dial(Kind::Watch);
+        let retired = connections
+            .opened(id, route, true, Kind::Watch)
+            .expect("a watch connection is followed");
+        (id, retired)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_does_not_wait_for_a_watch_whose_connection_opens() {
+        let inner = tower::service_fn(|request: Request<()>| async move {
+            if request.extensions().get::<ForWatches>().is_some() {
+                std::future::pending::<()>().await;
+            }
+            Ok::<_, std::convert::Infallible>(Response::new(()))
+        });
+        let layered = ConnectionsLayer(Connections::default()).layer(inner);
+        let mut watch = Request::new(());
+        watch.extensions_mut().insert(ForWatches);
+        let opening = tokio::spawn(layered.clone().oneshot(watch));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        tokio::time::timeout(Duration::from_secs(1), layered.oneshot(Request::new(())))
+            .await
+            .expect("not held by the watch")
+            .unwrap();
+        opening.abort();
+    }
+
+    #[test]
+    fn a_watch_connection_is_never_passed_by_a_dial_of_the_api_client() {
+        let connections = Connections::default();
+        let api = connections.dial(Kind::Api);
+        connections.opened(api, None, true, Kind::Api);
+        served(&connections, api);
+        let (_, retired) = watch_connection(&connections, None);
+        assert!(
+            connections.usable(),
+            "a watch dial passes no api connection"
+        );
+
+        connections.dial(Kind::Api);
+        assert!(!connections.usable(), "the api client dialled past its own");
+        assert!(!*retired.borrow(), "and left the watch connection alone");
+
+        let connections = Connections::default();
+        watch_connection(&connections, None);
+        assert!(
+            !connections.usable(),
+            "a watch connection is none the api client may use"
+        );
+    }
+
+    #[test]
+    fn a_moved_route_of_a_watch_connection_retires_every_connection() {
+        let connections = Connections::default();
+        let remote = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 5), 6443));
+        let local = Ipv4Addr::new(192, 168, 1, 2).into();
+        let api = connections.dial(Kind::Api);
+        connections.opened(api, None, true, Kind::Api);
+        served(&connections, api);
+        let (_, mut retired) = watch_connection(&connections, Some(Route { local, remote }));
+        let mut network = connections.network();
+
+        assert!(!connections.retire_if_moved(|_| Some(local)));
+        assert!(!*retired.borrow_and_update());
+
+        let elsewhere = Ipv4Addr::new(10, 8, 0, 2).into();
+        assert!(connections.retire_if_moved(|_| Some(elsewhere)));
+        assert!(
+            *retired.borrow_and_update(),
+            "the watch connection is retired"
+        );
+        assert!(!connections.usable(), "and so is the api connection");
+        assert_eq!(*network.borrow_and_update(), 1);
+    }
+
+    #[test]
+    fn one_watch_connection_retires_alone_and_a_retirement_of_all_reaches_each() {
+        let connections = Connections::default();
+        let api = connections.dial(Kind::Api);
+        connections.opened(api, None, true, Kind::Api);
+        served(&connections, api);
+        let (first, first_retired) = watch_connection(&connections, None);
+        let (_, second_retired) = watch_connection(&connections, None);
+        let generation = connections.retired();
+
+        connections.retire_watch(first);
+        assert!(*first_retired.borrow());
+        assert!(!*second_retired.borrow(), "the other is left alone");
+        assert!(connections.usable(), "and so is the api connection");
+        assert!(!generation.has_changed().unwrap(), "no retirement of all");
+
+        let dialling = connections.dial(Kind::Watch);
+        connections.retire();
+        assert!(*second_retired.borrow());
+        let late = connections
+            .opened(dialling, None, true, Kind::Watch)
+            .unwrap();
+        assert!(*late.borrow(), "dialled before the retirement");
+        let (_, after) = watch_connection(&connections, None);
+        assert!(!*after.borrow());
     }
 }

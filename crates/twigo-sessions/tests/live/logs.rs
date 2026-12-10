@@ -606,13 +606,16 @@ async fn a_cut_stream_reopens_without_gaps_or_duplicates() {
     numbered(&tab.lines(), "line");
     assert!(live.clients.connections().dialled() > dialled);
     let moved = async {
-        while live.clients.connections().open() > 1 {
+        while live.clients.connections().open() > 2 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
     tokio::time::timeout(Duration::from_secs(10), moved)
         .await
-        .expect("the retired connection closes once the stream reopened on the new one");
+        .expect(
+            "the retired connections close once the log and the pod's watch reopened on new ones",
+        );
+    assert_eq!(live.clients.usage().borrow().watch_connections, 1);
     live.delete().await;
 }
 

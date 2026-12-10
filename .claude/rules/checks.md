@@ -29,7 +29,7 @@
 - The app reads the kubeconfigs kubectl reads, the user's real clusters among them, unless `TWIGO_KUBECONFIG` names one file: in debug and bench builds only that file's `kind-*` and `kwok-*` contexts count, so development and tests always set it.
   With a `HOME` of its own the app also keeps its state and window position apart, since Tauri finds the app-data directory through `HOME`.
 - Kubernetes clients come only from `twigo_kube::client::Clients`: `api` speaks HTTP/2, `sessions` HTTP/1.1 for exec, attach and port-forward.
-  `api` counts its streams, 24 watches at most by default, so a test or tool that opens more raises `Options::budgets`, or its watches wait.
+  `api` counts its streams and puts watches on connections of their own, 1,000 at most by default (`Options::budgets`), so a test or tool that opens more raises the budget, or its watches wait.
   Never `~/.kube/config` or the current context (clippy refuses `Config::infer()` and the other calls that read them, `clippy.toml`): tests and examples take their cluster from `twigo_kube::testing::cluster()` (or `kind()` where they need a kubelet), which reads `TWIGO_TEST_KUBECONFIG` and refuses contexts other than `kind-*` and `kwok-*`.
 - `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
 - A command's handler that answers now runs on its transport's thread, in the app the main thread and in the development host a thread of each connection, outside tokio's runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.

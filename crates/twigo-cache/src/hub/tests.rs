@@ -3,7 +3,7 @@ use std::time::Duration;
 use http::StatusCode;
 use tokio::time::{Instant, sleep};
 use twigo_ipc::{ErrorCode, ViewState};
-use twigo_kube::client::{Budgets, Class};
+use twigo_kube::client::{Budgets, Class, Clients};
 
 use super::access::list_access;
 use super::*;
@@ -697,8 +697,7 @@ async fn an_error_event_does_not_reset_the_backoff() {
 #[tokio::test(start_paused = true)]
 async fn a_quiet_watch_probes_the_connection_before_it_watches_again() {
     let fake = Fake::default();
-    let (hub, clients) = fake.hub(Budgets::default());
-    let retired = clients.connections().retired();
+    let (hub, _clients) = fake.hub(Budgets::default());
     let mut a = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut a).await;
     sleep(IDLE / 2).await;
@@ -711,34 +710,88 @@ async fn a_quiet_watch_probes_the_connection_before_it_watches_again() {
     sleep(IDLE / 2 + Duration::from_secs(1)).await;
     assert_eq!(fake.count("/version"), 1, "a went quiet");
     assert_eq!((resumed("a"), resumed("b")), (1, 0), "only a watches again");
-    assert_eq!(*retired.borrow(), 0);
     assert_eq!(a.state(), ViewState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_probe_retires_only_its_connection() {
+    let fake = Fake::default();
+    fake.state().allows = Some(3);
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut a = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut a).await;
+    sleep(IDLE / 2).await;
+    let mut c = hub.rows(query(&["c"])).await.unwrap();
+    ready(&mut c).await;
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    ready(&mut b).await;
+    let over =
+        |namespace: &str| fake.served_over(&format!("namespaces/{namespace}/pods?watch=true"));
+    assert_eq!(over("a"), over("c"), "a and c share a connection");
+    assert_ne!(over("a"), over("b"), "b is on another");
+    let resumed = |namespace: &str| {
+        fake.count(&format!("namespaces/{namespace}/pods?watch=true&allowWatchBookmarks=true&timeoutSeconds=290&resourceVersion="))
+    };
+
+    let network = clients.connections().network();
+    fake.state().dead_over = Some(over("a")[0]);
+    sleep(IDLE / 2 + Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(fake.count("/version"), 1, "a went quiet");
+    assert_eq!(
+        (resumed("a"), resumed("c"), resumed("b")),
+        (1, 1, 0),
+        "a and c watch again, b keeps its watch"
+    );
+    assert_eq!(*clients.connections().retired().borrow(), 0);
+    assert!(!network.has_changed().unwrap(), "no change of the network");
+    for list in [&a, &b, &c] {
+        assert_eq!(list.state(), ViewState::Ready);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http1_probes_that_fail_together_retire_every_connection_once() {
+    let fake = Fake::default();
+    fake.state().http1 = true;
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut a = hub.rows(query(&["a"])).await.unwrap();
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    ready(&mut a).await;
+    ready(&mut b).await;
+    let retired = clients.connections().retired();
+    let network = clients.connections().network();
 
     fake.state().dead = true;
-    sleep(IDLE / 2).await;
+    sleep(IDLE + Duration::from_secs(1)).await;
     settle().await;
-    assert_eq!(fake.count("/version"), 2, "b went quiet");
-    assert_eq!(*retired.borrow(), 1, "its probe failed: retired once");
-    assert_eq!(
-        (resumed("a"), resumed("b")),
-        (2, 1),
-        "every upstream watches again"
-    );
+    assert_eq!(fake.count("/version"), 2, "both went quiet");
+    assert_eq!(*retired.borrow(), 1, "retired once, for both");
+    assert!(!network.has_changed().unwrap(), "no change of the network");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_probe_whose_body_never_comes_is_no_answer_at_15_s() {
     let fake = Fake::default();
-    let (hub, clients) = fake.hub(Budgets::default());
-    let retired = clients.connections().retired();
+    let (hub, _clients) = fake.hub(Budgets::default());
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
     fake.state().version_body_hangs = true;
     sleep(IDLE + Duration::from_secs(14)).await;
     assert_eq!(fake.count("/version"), 1, "it went quiet and probed");
-    assert_eq!(*retired.borrow(), 0, "the body may still come");
+    assert_eq!(
+        fake.served_over("pods?watch=true").len(),
+        1,
+        "the body may still come"
+    );
     sleep(Duration::from_secs(2)).await;
-    assert_eq!(*retired.borrow(), 1, "no answer: the connection is retired");
+    settle().await;
+    let watched = fake.served_over("pods?watch=true");
+    assert_eq!(watched.len(), 2, "no answer: it watches again");
+    assert_ne!(
+        watched[0], watched[1],
+        "over a new connection: the old one is retired"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -748,7 +801,6 @@ async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
         requests: 1,
         ..Budgets::default()
     });
-    let retired = clients.connections().retired();
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
     let slot = clients
@@ -758,15 +810,355 @@ async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
     sleep(IDLE + Duration::from_secs(40)).await;
     assert_eq!(fake.count("/version"), 0, "the probe waits for the slot");
     assert_eq!(
-        *retired.borrow(),
-        0,
-        "the wait for a slot does not retire the connection"
+        fake.served_over("pods?watch=true").len(),
+        1,
+        "the wait for a slot is no failed probe"
     );
 
     drop(slot);
     settle().await;
     assert_eq!(fake.count("/version"), 1, "the probe went out");
-    assert_eq!(*retired.borrow(), 0, "and was answered");
+    let watched = fake.served_over("pods?watch=true");
+    assert_eq!(watched.len(), 2, "answered: it watches again");
+    assert_eq!(watched[0], watched[1], "over the same connection");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streaming_list_holds_a_request_slot_until_its_initial_events_end() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().hold_initial = true;
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    settle().await;
+    let mut get = http::Request::new(Vec::new());
+    *get.uri_mut() = http::Uri::from_static("/api/v1/namespaces/a/pods/p1");
+    let mut get = std::pin::pin!(clients.api.request_text(get));
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(20), &mut get)
+            .await
+            .is_err(),
+        "the list holds the only request slot"
+    );
+    fake.stream_initial();
+    settle().await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(20), &mut get)
+            .await
+            .is_err(),
+        "until its initial events end"
+    );
+
+    fake.release_initial();
+    let answered = tokio::time::timeout(Duration::from_secs(1), get).await;
+    assert!(matches!(answered, Ok(Ok(_))), "{answered:?}");
+    ready(&mut pods).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_streaming_list_gives_its_request_slot_to_its_probe() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().hold_initial = true;
+    let (hub, _clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(INITIAL_IDLE + Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(fake.count("/version"), 1, "its probe went out");
+    ready(&mut pods).await;
+    assert_eq!(names(&pods), ["p1"]);
+}
+
+pub(super) async fn requests_queued(clients: &Clients, queued: usize) {
+    let mut usage = clients.usage();
+    let reached = usage.wait_for(|usage| usage.requests.queued == queued);
+    tokio::time::timeout(Duration::from_secs(600), reached)
+        .await
+        .expect("not within ten minutes")
+        .expect("the counter lives");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_waits_for_a_request_slot_keeps_its_state_and_evicts_no_watch() {
+    for streams in [true, false] {
+        let fake = Fake::default();
+        if !streams {
+            fake.streams("", Streams::NoWatchList);
+        }
+        let (hub, clients) = fake.hub(Budgets {
+            requests: 1,
+            ..Budgets::default()
+        });
+        let mut a = hub.rows(query(&["a"])).await.unwrap();
+        ready(&mut a).await;
+        drop(a);
+        let slot = clients
+            .try_admit(Class::Request)
+            .expect("the only request slot is free");
+
+        let mut b = hub.rows(query(&["b"])).await.unwrap();
+        requests_queued(&clients, 1).await;
+        settle().await;
+        assert!(
+            matches!(b.state(), ViewState::Connecting { .. }),
+            "{:?}, streams {streams}",
+            b.state()
+        );
+        assert_eq!(
+            hub.scopes(),
+            [namespace("a"), namespace("b")],
+            "evicting a frees no request slot"
+        );
+
+        drop(slot);
+        ready(&mut b).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_closed_while_it_waits_for_a_request_slot_goes_at_once() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    let b = hub.rows(query(&["b"])).await.unwrap();
+    requests_queued(&clients, 1).await;
+
+    drop(b);
+    settle().await;
+    assert_eq!(hub.scopes(), [], "gone at once, not lingering");
+    let usage = *clients.usage().borrow();
+    assert_eq!((usage.requests.queued, usage.watches.held), (0, 0));
+
+    drop(slot);
+    settle().await;
+    assert_eq!(fake.count("sendInitialEvents"), 0, "nothing streams for it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unshown_upstream_whose_relist_waits_for_a_request_slot_goes_at_once() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut a = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut a).await;
+    drop(a);
+    settle().await;
+    assert_eq!(hub.scopes(), [namespace("a")], "it lingers");
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+
+    fake.state().compacted = u64::MAX;
+    fake.end_watches();
+    settle().await;
+    assert_eq!(hub.scopes(), [], "gone once its relist waits");
+    assert_eq!(clients.usage().borrow().requests.queued, 0);
+
+    drop(slot);
+    settle().await;
+    assert_eq!(fake.count("sendInitialEvents"), 1, "nothing relists for it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_list_whose_retry_waits_for_a_request_slot_is_connecting() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().unavailable = 1;
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    requests_queued(&clients, 1).await;
+    settle().await;
+    let state = pods.state();
+    assert!(matches!(state, ViewState::Connecting { .. }), "{state:?}");
+    assert_eq!(waits_on(&state), Some(ErrorCode::ServerUnavailable));
+
+    let mut whole = tokio::spawn(async move { pods.whole().await.map(|rows| rows.len()) });
+    let asked = tokio::time::timeout(Duration::from_secs(60), &mut whole).await;
+    assert!(asked.is_err(), "whole() gave up during the wait: {asked:?}");
+    drop(slot);
+    let rows = tokio::time::timeout(Duration::from_secs(600), whole)
+        .await
+        .expect("no rows within ten minutes of the slot's release")
+        .unwrap()
+        .expect("it lists once the slot is free");
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_list_failing_while_each_retry_waits_for_a_request_slot_is_given_up() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let held = Arc::new(Mutex::new(Duration::ZERO));
+    let holder = tokio::spawn({
+        let (clients, held) = (Arc::clone(&clients), Arc::clone(&held));
+        async move {
+            loop {
+                let slot = clients
+                    .try_admit(Class::Request)
+                    .expect("free while the list backs off");
+                requests_queued(&clients, 1).await;
+                sleep(Duration::from_secs(3)).await;
+                *held.lock().unwrap() += Duration::from_secs(3);
+                drop(slot);
+                settle().await;
+            }
+        }
+    });
+
+    let started = Instant::now();
+    let given_up = tokio::time::timeout(Duration::from_secs(300), pods.whole())
+        .await
+        .expect("still waiting after 300 s")
+        .expect_err("it never lists");
+    holder.abort();
+    let stopped = holder
+        .await
+        .expect_err("the holder runs until it is aborted");
+    assert!(stopped.is_cancelled(), "{stopped}");
+    assert!(matches!(given_up, ViewState::Stale { .. }), "{given_up:?}");
+    let held = *held.lock().unwrap();
+    assert!(held > Duration::ZERO, "the request slot was never held");
+    let failing = started.elapsed() - held;
+    assert!(failing >= STALE_FOR, "gave up after {failing:?} of failing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_list_that_gets_a_page_at_every_try_is_not_given_up() {
+    let fake = Fake::default();
+    fake.streams("", Streams::NoWatchList);
+    for n in 0..501 {
+        fake.add("pods", Some("a"), &format!("p{n:03}"));
+    }
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let started = Instant::now();
+    let whole = tokio::spawn(async move { pods.whole().await.map(|rows| rows.len()) });
+    sleep(Duration::from_secs(1)).await;
+    {
+        let mut state = fake.state();
+        state.no_endpoints.clear();
+        state.continue_unavailable = true;
+    }
+    let asked = tokio::time::timeout(Duration::from_secs(70), whole).await;
+    assert!(
+        asked.is_err(),
+        "gave up after {:?} though every try got a page: {asked:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listed_polled_list_whose_retry_waits_for_a_request_slot_stays_stale_with_its_rows() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().unwatchable.insert("pods".to_owned());
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    fake.state()
+        .no_endpoints
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    until(&mut pods, |state| matches!(state, ViewState::Stale { .. })).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("free while the poll backs off");
+    requests_queued(&clients, 1).await;
+    settle().await;
+    let state = pods.state();
+    assert!(matches!(state, ViewState::Stale { .. }), "{state:?}");
+    assert_eq!(waits_on(&state), Some(ErrorCode::ServerUnavailable));
+    assert_eq!(names(&pods), ["p1"]);
+    drop(slot);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_waits_for_a_request_slot_takes_no_freed_watch() {
+    let fake = Fake::default();
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut b = hub.rows(query(&["b"])).await.unwrap();
+    ready(&mut b).await;
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    let _r = hub.rows(query(&["r"])).await.unwrap();
+    requests_queued(&clients, 1).await;
+
+    drop(b);
+    settle().await;
+    assert_eq!(
+        hub.scopes(),
+        [namespace("b"), namespace("r")],
+        "b lingers: no watch waits for the one it holds"
+    );
+    drop(slot);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_borrowed_upstream_whose_list_waits_for_a_request_slot_goes_with_its_last_borrower() {
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
+    let mut all = hub.rows(query(&[])).await.unwrap();
+    ready(&mut all).await;
+    let narrow = hub.rows(query(&["a"])).await.unwrap();
+    drop(all);
+    let slot = clients
+        .try_admit(Class::Request)
+        .expect("the only request slot is free");
+    fake.end_watches();
+    fake.add("pods", Some("b"), "p2");
+    fake.compact();
+    requests_queued(&clients, 1).await;
+    assert_eq!(hub.scopes(), [Scope::Cluster], "it serves the narrow list");
+
+    drop(narrow);
+    settle().await;
+    assert_eq!(hub.scopes(), [], "it goes at once");
+    drop(slot);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1054,7 +1446,10 @@ async fn refused_stream(refusal: Streams) {
     fake.add("pods", Some("a"), "p2");
     fake.add("pods", Some("b"), "p3");
     fake.add_to("example.io", "widgets", Some("a"), "w1");
-    let (hub, _clients) = fake.hub(Budgets::default());
+    let (hub, _clients) = fake.hub(Budgets {
+        requests: 1,
+        ..Budgets::default()
+    });
     let started = Instant::now();
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
@@ -1124,25 +1519,24 @@ async fn a_failure_that_says_nothing_of_streaming_is_retried_by_streaming() {
 async fn a_silent_stream_retires_a_dead_connection_and_pages_over_a_live_one() {
     let fake = Fake::default();
     fake.streams("", Streams::Silent);
-    fake.state().dead = true;
     fake.add("pods", Some("a"), "p1");
-    let (hub, clients) = fake.hub(Budgets::default());
-    let retired = clients.connections().retired();
+    let (hub, _clients) = fake.hub(Budgets::default());
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    settle().await;
+    let [silent] = fake.served_over(PODS_A)[..] else {
+        panic!("one stream: {:?}", fake.served_over(PODS_A));
+    };
+    fake.state().dead_over = Some(silent);
     sleep(INITIAL_IDLE + Duration::from_secs(1)).await;
-    assert_eq!(*retired.borrow(), 1, "the probe got no answer");
-    assert_eq!(
-        streamed(&fake, PODS_A),
-        2,
-        "it streams again, over a new one"
-    );
+    let streams = fake.served_over(PODS_A);
+    assert_eq!(streams.len(), 2, "it streams again");
+    assert_ne!(streams[1], silent, "over a new connection");
     assert_eq!(paged(&fake, PODS_A), 0);
 
-    fake.state().dead = false;
     ready(&mut pods).await;
-    assert_eq!(*retired.borrow(), 1, "an answer retires nothing");
     assert_eq!(names(&pods), ["p1"]);
-    assert_eq!(paged(&fake, PODS_A), 1);
+    assert_eq!(paged(&fake, PODS_A), 1, "its probe answered");
+    assert_eq!(streamed(&fake, PODS_A), 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1479,7 +1873,10 @@ async fn whole_rows_wait_for_a_whole_list() {
     fake.state().unavailable = 1;
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
-    let rows = pods.whole().await.expect("one 503 is ridden out");
+    let rows = tokio::time::timeout(Duration::from_secs(600), pods.whole())
+        .await
+        .expect("no rows within ten minutes of one 503")
+        .expect("one 503 is ridden out");
     assert_eq!(rows.len(), 1);
 
     fake.state().hold_initial = true;
@@ -1487,12 +1884,19 @@ async fn whole_rows_wait_for_a_whole_list() {
     let asked = tokio::time::timeout(Duration::from_secs(20), partial.whole());
     assert!(asked.await.is_err(), "no answer before the list ends");
     fake.release_initial();
-    assert!(partial.whole().await.unwrap().is_empty());
+    let rows = tokio::time::timeout(Duration::from_secs(600), partial.whole())
+        .await
+        .expect("no rows within ten minutes of the list's end")
+        .unwrap();
+    assert!(rows.is_empty());
 
     fake.state().unavailable = usize::MAX;
     let mut dead = hub.rows(query(&["c"])).await.unwrap();
     let started = Instant::now();
-    let failed = dead.whole().await.unwrap_err();
+    let failed = tokio::time::timeout(Duration::from_secs(600), dead.whole())
+        .await
+        .expect("a list that keeps failing is not given up within ten minutes")
+        .unwrap_err();
     assert!(matches!(failed, ViewState::Stale { .. }), "{failed:?}");
     assert_eq!(waits_on(&failed), Some(ErrorCode::ServerUnavailable));
     assert!(started.elapsed() >= 2 * RETRY_WITHIN);
@@ -1502,10 +1906,14 @@ async fn whole_rows_wait_for_a_whole_list() {
         .forbidden
         .insert("/api/v1/namespaces/d/pods".to_owned());
     let mut refused = hub.rows(query(&["d"])).await.unwrap();
-    assert!(matches!(
-        refused.whole().await,
-        Err(ViewState::Forbidden { .. })
-    ));
+    let refusal = tokio::time::timeout(Duration::from_secs(600), refused.whole())
+        .await
+        .expect("no refusal within ten minutes of a 403")
+        .map(|rows| rows.len());
+    assert!(
+        matches!(refusal, Err(ViewState::Forbidden { .. })),
+        "{refusal:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1883,7 +2291,11 @@ async fn a_first_list_that_ends_in_a_404_tries_again_within_5_s() {
     let wait = Duration::from_millis(500)..=RETRY_WITHIN;
     assert!(gaps.iter().all(|gap| wait.contains(gap)), "{gaps:?}");
 
-    let lines = events.lines();
+    let lines: Vec<_> = events
+        .lines()
+        .into_iter()
+        .filter(|line| line["target"] == "twigo_cache::upstream")
+        .collect();
     let [refused] = &lines[..] else {
         panic!("one event for twenty tries of one refusal: {lines:?}");
     };

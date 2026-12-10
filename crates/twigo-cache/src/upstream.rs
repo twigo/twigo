@@ -24,7 +24,7 @@ use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
-use twigo_kube::client::{Build, Clients, Waiting};
+use twigo_kube::client::{Build, Clients, InitialEvents, InitialSlot, Waiting, WatchConnection};
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
@@ -135,7 +135,8 @@ enum Phase {
 #[derive(Debug)]
 struct Status {
     phase: Phase,
-    queued: bool,
+    /// What its request waits for in the context's stream counter.
+    waits: Option<Wait>,
     /// The store has held a whole list since the upstream started.
     listed: bool,
     /// The last failure that may pass, which `connecting` and `stale` wait
@@ -150,7 +151,7 @@ impl<T: Item> Upstream<T> {
             store: Store::default(),
             status: Mutex::new(Status {
                 phase: Phase::Connecting,
-                queued: false,
+                waits: None,
                 listed: false,
                 cause: None,
             }),
@@ -213,7 +214,7 @@ impl<T: Item> Upstream<T> {
     pub fn restart(&self) {
         self.store.recover();
         self.update(|status| {
-            status.queued = false;
+            status.waits = None;
             status.phase = if status.listed {
                 Phase::Relisting
             } else {
@@ -222,10 +223,12 @@ impl<T: Item> Upstream<T> {
         });
     }
 
-    /// While a request waits for its class's budget, the upstream is
-    /// `queued`.
-    pub fn set_queued(&self, queued: bool) {
-        self.update(|status| status.queued = queued);
+    /// While its watch waits for the budget, the upstream is `queued`; a
+    /// list that waits for a request slot keeps the state of its phase, but
+    /// a first list whose try failed is `connecting` again, since no try is
+    /// out.
+    pub fn wait(&self, waits: Option<Wait>) {
+        self.update(|status| status.waits = waits);
     }
 
     fn update(&self, change: impl FnOnce(&mut Status)) {
@@ -234,12 +237,15 @@ impl<T: Item> Upstream<T> {
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
         }
-        let view = match (&status.phase, status.queued) {
+        let view = match (&status.phase, status.waits) {
             (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
                 view.clone()
             }
-            (_, true) => ViewState::Queued,
+            (_, Some(Wait::Watch)) => ViewState::Queued,
             (Phase::Connecting, _) => ViewState::Connecting {
+                cause: status.cause.clone(),
+            },
+            (Phase::Stale, Some(Wait::Request)) if !status.listed => ViewState::Connecting {
                 cause: status.cause.clone(),
             },
             (Phase::Syncing(loaded), _) => ViewState::Syncing { loaded: *loaded },
@@ -267,9 +273,19 @@ pub(crate) struct Env {
     pub connect: Connect,
     pub clock: Clock,
     pub cluster: Arc<Cluster>,
-    /// Told when a watch waits for the budget, and when it stops waiting,
-    /// so the hub can evict an idle upstream.
-    pub waiting: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Told what the upstream waits for in the context's stream counter,
+    /// and none once it stops waiting, so the hub can drop it while nobody
+    /// shows it, or evict an idle upstream for its watch.
+    pub waiting: Arc<dyn Fn(Option<Wait>) + Send + Sync>,
+}
+
+/// What an upstream's request waits for in the context's stream counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// A watch of the budget, which shows as `queued`.
+    Watch,
+    /// A request slot for its list, which no evicted watch frees.
+    Request,
 }
 
 /// Runs the upstream until the server rejects its credentials; the hub
@@ -310,8 +326,8 @@ async fn start<D: Decode>(
 {
     upstream.restart();
     let mut run = Run {
-        watch_waiting: waiting(&upstream, Some(Arc::clone(&env.waiting))),
-        list_waiting: waiting(&upstream, None),
+        watch_waiting: waiting(&upstream, &env.waiting, Wait::Watch),
+        list_waiting: waiting(&upstream, &env.waiting, Wait::Request),
         env,
         spec,
         decoder,
@@ -331,7 +347,7 @@ async fn start<D: Decode>(
         });
     if let Err(view) = ended {
         run.upstream.update(|status| {
-            status.queued = false;
+            status.waits = None;
             status.phase = Phase::Failed(view);
         });
     }
@@ -362,18 +378,21 @@ fn paced(min: Duration, max: Duration) -> ExponentialBackoff {
         .build()
 }
 
+/// Tells the upstream and the hub when a request of the upstream waits for
+/// `wait` and when it stops.
 fn waiting<T: Item>(
     upstream: &Arc<Upstream<T>>,
-    hub: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    hub: &Arc<dyn Fn(Option<Wait>) + Send + Sync>,
+    wait: Wait,
 ) -> Waiting {
     let upstream = Arc::downgrade(upstream);
-    Waiting(Arc::new(move |queued| {
+    let hub = Arc::clone(hub);
+    Waiting(Arc::new(move |waits| {
+        let waits = waits.then_some(wait);
         if let Some(upstream) = upstream.upgrade() {
-            upstream.set_queued(queued);
+            upstream.wait(waits);
         }
-        if let Some(hub) = &hub {
-            hub(queued);
-        }
+        hub(waits);
     }))
 }
 
@@ -390,8 +409,11 @@ enum Outcome {
     Ended { next: Next, quiet: bool },
     /// The connection was retired under the watch.
     Retired(Next),
-    /// No line within [`IDLE`].
-    Idle { next: Next, seen: u64 },
+    /// No line within [`IDLE`] on `connection`.
+    Idle {
+        next: Next,
+        connection: WatchConnection,
+    },
     /// `410 Gone`: the server no longer has what the watch resumes from.
     Gone,
     Failed {
@@ -472,9 +494,9 @@ where
                     self.interrupted(None);
                     next
                 }
-                Outcome::Idle { next, seen } => {
+                Outcome::Idle { next, connection } => {
                     self.interrupted(None);
-                    answers(&clients, seen).await;
+                    answers(&clients, &connection).await;
                     next
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
@@ -623,7 +645,7 @@ where
             None => Next::Watch(from.into()),
         };
         let mut retired = clients.connections().retired();
-        let seen = *retired.borrow_and_update();
+        retired.mark_unchanged();
         // Abandoned clients say so to whoever looks, however late.
         let mut abandoned = clients.connections().abandoned();
         let mut abandoned = std::pin::pin!(async move {
@@ -648,7 +670,11 @@ where
             }
         };
         request.extensions_mut().insert(self.watch_waiting.clone());
-        let (parts, body) = tokio::select! {
+        if listing.is_some() {
+            let waiting = self.list_waiting.clone();
+            request.extensions_mut().insert(InitialEvents(waiting));
+        }
+        let (mut parts, body) = tokio::select! {
             opened = open(clients, request) => match opened {
                 Ok(opened) => opened,
                 Err(kube::Error::Api(status))
@@ -669,6 +695,12 @@ where
         if listing.is_some() && !encoding::gzipped(&parts.headers) {
             return Outcome::NotStreamed;
         }
+        let connection = parts
+            .extensions
+            .get::<WatchConnection>()
+            .cloned()
+            .expect("a watch comes over a watch connection");
+        let mut slot = parts.extensions.remove::<InitialSlot>();
         let mut lines: Lines = Box::pin(encoding::lines(&parts.headers, body));
         let _watching = Watching::new(&self.upstream.watching);
         if listing.is_none() {
@@ -686,13 +718,15 @@ where
             };
             let read = tokio::select! {
                 read = tokio::time::timeout(idle, lines.read_until(b'\n', &mut line)) => read,
-                _ = retired.changed() => return Outcome::Retired(again(&from, &listing)),
+                () = connection.retired() => return Outcome::Retired(again(&from, &listing)),
                 () = &mut abandoned => return Outcome::Retired(again(&from, &listing)),
             };
             match read {
                 Err(_) if listing.is_some() => {
                     // A server that answers and sends nothing does not stream.
-                    return if answers(clients, seen).await {
+                    // The probe may wait for the request slot this list holds.
+                    slot.take();
+                    return if answers(clients, &connection).await {
                         Outcome::NotStreamed
                     } else {
                         Outcome::Retired(Next::List)
@@ -700,7 +734,7 @@ where
                 }
                 Err(_) => {
                     let next = again(&from, &listing);
-                    return Outcome::Idle { next, seen };
+                    return Outcome::Idle { next, connection };
                 }
                 Ok(Ok(0)) if listing.is_some() => return Outcome::NotStreamed,
                 Ok(Ok(0)) => {
@@ -752,6 +786,7 @@ where
                     }
                     from = resource_version;
                     if let Some(done) = listing.take() {
+                        slot.take();
                         self.listed(done);
                     }
                 }
@@ -1061,12 +1096,13 @@ async fn whole(headers: &HeaderMap, body: Body) -> Result<Bytes, kube::Error> {
     encoding::page(headers, body).map_err(|error| kube::Error::Service(Box::new(error)))
 }
 
-/// Whether the connection still answers, any status included: a quiet
-/// watch on a live one opens again alone, and one on a dead one is retired
-/// for every upstream.
-async fn answers(clients: &Clients, seen: u64) -> bool {
+/// Whether the watch connection still answers, any status included: a quiet
+/// watch on a live one opens again alone, and a dead one is retired as
+/// [`WatchConnection::retire`] says.
+async fn answers(clients: &Clients, connection: &WatchConnection) -> bool {
     let mut version = Request::new(Vec::new());
     *version.uri_mut() = http::Uri::from_static("/version");
+    version.extensions_mut().insert(connection.clone());
     let answered = match clients.api.send(version.map(Body::from)).await {
         Ok(response) => {
             let mut body = response.into_body();
@@ -1079,7 +1115,7 @@ async fn answers(clients: &Clients, seen: u64) -> bool {
         Err(_) => false,
     };
     if !answered {
-        clients.connections().retire_after(seen);
+        connection.retire();
     }
     answered
 }

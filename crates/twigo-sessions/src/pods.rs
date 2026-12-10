@@ -200,8 +200,8 @@ impl Subscriptions {
     }
 
     /// Lets the pods of a new selector take the place of the old ones once
-    /// they have listed, or at once while they wait for a stream slot, which
-    /// the old ones' watch is what holds.
+    /// they have listed, or at once while their watch waits for one of the
+    /// context's watches, which the old ones' watch may be what holds.
     fn promote(&mut self) {
         if matches!(
             &self.next,

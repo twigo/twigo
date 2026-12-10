@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 use twigo_cache::decode::Decode;
 use twigo_cache::request::{self, Collection, WatchFrom};
 use twigo_cache::table::TableDecoder;
-use twigo_kube::client::{Budgets, Clients, Gate, Options};
+use twigo_kube::client::{Clients, Gate, Options};
 
 const WATCHES: usize = 50;
 const REPLICAS: i32 = 5000;
@@ -200,16 +200,7 @@ fn row(name: &str, connections: usize, latency: &Latency, note: &str) {
 }
 
 async fn phase(name: &str, config: &Config, namespace: &str, port: u16) {
-    // The counter's watch budget above the example's watches.
-    let budgets = Budgets {
-        watches: WATCHES,
-        ..Budgets::default()
-    };
-    let options = Options {
-        budgets,
-        ..Options::default()
-    };
-    let clients = Clients::new(config, Gate::unrestricted(), options).unwrap();
+    let clients = Clients::new(config, Gate::unrestricted(), Options::default()).unwrap();
     let client = if name == "HTTP/2" {
         clients.api
     } else {
