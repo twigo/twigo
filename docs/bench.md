@@ -699,7 +699,7 @@ It read 0.45 % and 0.32 % in the two CPU rows, the highest of the five; whether 
 - **A reader's list stopped at 24 watches.**
   At both sizes and for each reader the app held 24 watches of pods on one connection, the budget a context had before its watch connections ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), and the other parts were still queued when the wait ended: 6, 76 and 276 of them.
   So the rows of a reader's case are those of 24 namespaces, and its footprint and events are what 24 parts cost, not what the reader's namespaces would.
-- **`five` reads the cluster to show five namespaces.**
+- **In these runs, before a list's share, `five` read the cluster to show five namespaces.**
   Its one cluster-wide list sent 20,133 to 20,136 events at 20,000 pods and 50,135 to 50,138 at 50,000, for 835 and 2,500 rows, and its core footprint read 83 to 84 MB and 148 to 150 MB, against 43 to 45 MB and 54 to 58 MB for `reader-30`'s 24 namespaces with 2,118 and 5,060 rows.
 
 ## Results at 5k pods

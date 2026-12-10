@@ -6,12 +6,13 @@
 //! - When a watch waits for the context's budget, the least recently used
 //!   idle upstream of the context is evicted; with none, the watch stays
 //!   `queued`.
-//! - A subscription to named namespaces gets an upstream per namespace while
-//!   it names no more than its share, a quarter of the watches its context
-//!   may hold when the subscription settles; to more, one cluster-wide
-//!   upstream when the person may list the resource cluster-wide, filtered by
-//!   namespace in Rust. What it reads is settled apart from the subscription,
-//!   as for all namespaces below: it has no part, and says `connecting`,
+//! - A subscription to one named namespace gets its upstream at once.
+//!   A subscription to two or more gets an upstream per namespace while it
+//!   names no more than its share, a quarter of the watches its context may
+//!   hold when the subscription settles; to more, one cluster-wide upstream
+//!   when the person may list the resource cluster-wide, filtered by
+//!   namespace in Rust. What such a subscription reads is settled apart from
+//!   it, as for all namespaces below: it has no part, and says `connecting`,
 //!   until the context's clients have come and, past its share, the review
 //!   has answered.
 //! - A subscription to every namespace gets that upstream too, whole; else

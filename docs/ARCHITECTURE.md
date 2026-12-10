@@ -476,7 +476,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - A selection wider than its share switches to one cluster-wide upstream, if the person may list the kind cluster-wide.
     Rust then filters by namespace.
     The hub settles which, as it settles what "all" reads below, apart from the list's subscription, which returns at once: the subscription has no part and says `connecting` until the context's clients have come and, past its share, the review has answered.
-    A review that fails, or clients that cannot be had, leave the namespaces to upstreams of their own.
+    A review that says no or fails, or clients that cannot be had, leave the namespaces to upstreams of their own, or to a running or lingering cluster-wide upstream, which they borrow as Hysteresis below says, past their share too.
   - **"All namespaces" lists the namespaces where the person may list the kind.**
     - One SelfSubjectAccessReview asks whether they may list it cluster-wide, and the clients keep its answer: a yes for their life, a no for 30 s.
       A yes keeps one cluster-wide upstream, as for any selection wider than its share.
@@ -501,8 +501,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A review that the server refuses itself, which waiting does not change, leaves all namespaces to the cluster part, which says the server's own answer; it is kept 30 s, as a review's no.
     - On kind 1.37.0 (2026-11-21, a scratch probe that opens the list through the hub, with a delay added before each request as an assumed round trip, not a remote cluster's), a person allowed 3 of 46 namespaces had rows 32–34 ms after the list opened and 517–524 ms with 50 ms added; allowed 3 of 206, 71–162 and 1670–1718 ms; a cluster admin's first rows come 52–67 ms later than they did with 50 ms added, for the review that asks first (three runs each at 46 and at 206 namespaces, 58 and 60 ms on average), and on loopback within the runs' spread (21–23 ms before and 23–27 ms after at 46, 35–56 and 32–40 at 206).
     - The 8 reviews at a time leave the context's request slots (28) to the rest of the UI: at 206 namespaces and 50 ms added, the home page's three namespaced kinds, 621 reviews, had rows at 1779 ms with 8, 1521–1571 ms with 16 and 1462–1520 ms with 28, and an unrelated request took 55, 81 and 219 ms meanwhile.
-  - Hysteresis: while a cluster-wide upstream runs or lingers, it serves selections within their share too, without holding it, so toggling back and forth costs nothing.
-    Once it has lingered out, those selections move to upstreams per namespace, and keep its rows until theirs are listed.
+  - Hysteresis: while a cluster-wide upstream runs or lingers, it serves without holding it every selection that the rules above leave to upstreams of their own: those within their share, and wider ones whose review says no or fails or whose clients cannot be had, so toggling back and forth costs nothing.
+    Once it has lingered out, those selections move to upstreams per namespace, a wider one holding more of them than its share, and keep its rows until theirs are listed.
     A person refused cluster-wide never has one.
   - A new space starts on the namespace its kubeconfig context names (`Context.namespace`), else on all namespaces.
 - **A list's label selector** is applied in Rust, because labels are in the row metadata.
