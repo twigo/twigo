@@ -690,6 +690,11 @@ async fn the_share_is_a_quarter_of_the_watches_the_budget_allows() {
             all[..9].iter().map(|name| namespace(name)).collect(),
             0,
         ),
+        (
+            &all[..10],
+            all[..10].iter().map(|name| namespace(name)).collect(),
+            0,
+        ),
         (&all[..], vec![Scope::Cluster], 1),
     ] {
         let fake = Fake::default();
@@ -721,6 +726,70 @@ async fn a_list_that_settles_before_a_limit_is_read_takes_a_share_of_the_bound()
     assert_eq!(hub.scopes(), scopes, "its parts are in place at once");
     ready(&mut list).await;
     assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_namespace_named_twice_counts_once_toward_the_share() {
+    let named = ["a", "b", "c", "d", "e", "f", "a"];
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    let (hub, _clients) = fake.hub(budget(24));
+    let mut list = hub.rows(query(&named)).await.unwrap();
+    ready(&mut list).await;
+    let scopes: Vec<Scope> = named[..6].iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes);
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_namespaces_past_a_share_of_one_wait_for_the_review_and_share_the_cluster_wide_upstream()
+ {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("z"), "p2");
+    fake.allow(None, "list", "pods");
+    fake.state().reviews_take = Duration::from_secs(60);
+    let (hub, _clients) = fake.hub(budget(4));
+
+    let started = Instant::now();
+    let mut list = hub.rows(query(&["a", "b"])).await.unwrap();
+    assert_eq!(list.state(), ViewState::Connecting { cause: None });
+    assert!(hub.scopes().is_empty(), "no upstream before the review");
+    ready(&mut list).await;
+    assert!(started.elapsed() >= Duration::from_secs(60));
+    assert_eq!(hub.scopes(), [Scope::Cluster]);
+    assert_eq!(names(&list), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_keeps_its_upstreams_when_a_server_lowers_the_share_after_it_settled() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let fake = Fake::default();
+    fake.state().allows = Some(2);
+    fake.allow(None, "list", "pods");
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets::default());
+    let scopes: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
+
+    let mut list = hub.rows(query(&seven)).await.unwrap();
+    assert_eq!(hub.scopes(), scopes, "placed while the share is 250");
+    ready(&mut list).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        clients.usage().borrow().capacity,
+        24,
+        "the server's limit has lowered the share to 6"
+    );
+    assert_eq!(hub.scopes(), scopes, "the open list keeps its upstreams");
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+
+    let mut later = hub.rows(query(&seven)).await.unwrap();
+    ready(&mut later).await;
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 1);
+    assert!(
+        hub.scopes().contains(&Scope::Cluster),
+        "a list that settles now is past its share"
+    );
 }
 
 #[tokio::test(start_paused = true)]
