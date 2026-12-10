@@ -500,8 +500,8 @@ pub(super) async fn settle(
 
 async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Query, key: Key) {
     if !query.namespaces.is_empty() {
-        // Clients that cannot be had, and a review that fails, are no yes: the list reads the
-        // namespaces one by one.
+        // Clients that cannot be had, and a review that fails, are no yes: the list borrows a
+        // running or lingering cluster-wide upstream, else reads the namespaces one by one.
         let cluster_wide = match hub.share(&query.context).await {
             Some(share) if query.namespaces.len() > share => hub.may_list(&query).await,
             _ => false,
