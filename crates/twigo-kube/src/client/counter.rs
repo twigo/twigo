@@ -114,8 +114,10 @@ pub struct Usage {
     pub proxied: Slots,
     pub watch_connections: usize,
     pub room: usize,
-    /// The watches the watch connections take: the bound, or fewer where
-    /// their servers allow fewer.
+    /// The watches the context may hold: the bound until a watch connection
+    /// has read what its server allows, then the bound or fewer where the
+    /// servers allow fewer. Before that the counter admits at most 24 of
+    /// them, one on each connection, so it is not the permits.
     pub capacity: usize,
 }
 
@@ -207,7 +209,7 @@ impl Counter {
             sessions: Arc::new(Semaphore::new(budgets.sessions)),
             proxied: Arc::new(Semaphore::new(budgets.proxied)),
             usage: watch::Sender::new(Usage {
-                capacity: size,
+                capacity: budgets.watches,
                 ..Usage::default()
             }),
         }))
@@ -845,8 +847,8 @@ mod tests {
         let capacity = |counter: &Counter| counter.usage().borrow().capacity;
         assert_eq!(
             capacity(&counter),
-            24,
-            "one on each connection, to begin with"
+            100,
+            "the bound, until a watch connection has read its server's limit"
         );
         counter.room(99);
         assert_eq!(capacity(&counter), 100);
@@ -900,6 +902,11 @@ mod tests {
             24,
             "one on each connection, which any server allows"
         );
+        assert_eq!(
+            counter.usage().borrow().capacity,
+            1000,
+            "the bound, not the 24 it admits"
+        );
         let told = Arc::new(std::sync::Mutex::new(Vec::new()));
         let waiting = {
             let told = Arc::clone(&told);
@@ -913,6 +920,7 @@ mod tests {
         assert!(told.lock().unwrap().is_empty(), "it is still connecting");
 
         counter.room(1);
+        assert_eq!(counter.usage().borrow().capacity, 24);
         let mut usage = counter.usage();
         let queued = usage.wait_for(|usage| usage.watches.queued == 1);
         tokio::time::timeout(Duration::from_secs(5), queued)

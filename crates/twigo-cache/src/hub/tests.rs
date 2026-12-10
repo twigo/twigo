@@ -695,11 +695,6 @@ async fn the_share_is_a_quarter_of_the_watches_the_budget_allows() {
         let fake = Fake::default();
         fake.allow(None, "list", "pods");
         let (hub, _clients) = fake.hub(budget(40));
-        let mut warm = hub.rows(query(&["w"])).await.unwrap();
-        ready(&mut warm).await;
-        drop(warm);
-        sleep(LINGER + Duration::from_secs(1)).await;
-        assert!(hub.scopes().is_empty());
 
         let mut list = hub.rows(query(named)).await.unwrap();
         ready(&mut list).await;
@@ -711,6 +706,21 @@ async fn the_share_is_a_quarter_of_the_watches_the_budget_allows() {
             named.len()
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_settles_before_a_limit_is_read_takes_a_share_of_the_bound() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    let (hub, clients) = fake.hub(Budgets::default());
+    assert_eq!(clients.usage().borrow().room, 0, "no limit read yet");
+
+    let mut list = hub.rows(query(&seven)).await.unwrap();
+    let scopes: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes, "its parts are in place at once");
+    ready(&mut list).await;
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
 }
 
 #[tokio::test(start_paused = true)]
