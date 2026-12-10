@@ -225,7 +225,7 @@ What they read on 2026-12-09 is in [the results](#the-cases-at-20000-and-50000-p
   It is the only case that filters its list, by `scale-010`, which gives the two filter rows.
 - **`reader-30`, `reader-100` and `reader-300`**: the pod list of the context of a kubeconfig made from the token of the ServiceAccount of that name ([the fixture](#the-fixture)), on the context's own scope, every namespace of it.
   These readers may not list pods cluster-wide, so the hub asks which namespaces they may list pods in and holds one part, one upstream, for each of them, in place of one cluster-wide upstream (`settling`, `ask`).
-  The parts take watches from the app's budget of 24 for a context (`Budgets::default` in `crates/twigo-kube/src/client/counter.rs`), and a part that finds none waits as `queued` ([ARCHITECTURE 3.7](ARCHITECTURE.md#37-view-states)).
+  The parts take watches from the context's watch budget, 1,000 by default, or fewer where its servers allow fewer (`Budgets::default` in `crates/twigo-kube/src/client/counter.rs`, [ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), and a part that finds none waits as `queued` ([ARCHITECTURE 3.7](ARCHITECTURE.md#37-view-states)).
   So they ask how many watches a reader's list holds against the budget, and how long a list of 30, 100 or 300 parts takes to be ready.
 
 ### How a case runs
