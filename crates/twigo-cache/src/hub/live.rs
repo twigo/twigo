@@ -27,6 +27,10 @@ use crate::store::Item;
 use crate::table::TableDecoder;
 use crate::upstream::{self, Env, Upstream};
 
+/// Held by a test that needs the cluster's discovery unchanged, and by one
+/// that changes it, as a CRD does, until discovery has stopped changing.
+pub(crate) static CLUSTER_DISCOVERY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const POD_COLUMNS: [&str; 9] = [
     "Name",
     "Ready",
@@ -621,6 +625,7 @@ async fn a_service_account_without_a_cluster_wide_list_keeps_an_upstream_per_nam
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_five_namespace_list_of_a_larger_cluster_never_lists_the_cluster() {
+    let _changing = CLUSTER_DISCOVERY.lock().await;
     let live = live().await;
     let group = format!("hub-{}.twigo.io", twigo_kube::testing::unique());
     let widgets = live.widgets(&group).await;
@@ -689,6 +694,20 @@ async fn a_five_namespace_list_of_a_larger_cluster_never_lists_the_cluster() {
         .delete(&format!("widgets.{group}"), &DeleteParams::default())
         .await
         .unwrap();
+    let gone = async {
+        while !twigo_kube::discovery::Discovery::refresh(&live.admin, None)
+            .await
+            .unwrap()
+            .expect("discovery asked without an ETag")
+            .versions(&group)
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), gone)
+        .await
+        .expect("the CRD leaves discovery within a minute");
     for namespace in &namespaces {
         live.delete_namespace(namespace).await;
     }
