@@ -476,8 +476,8 @@ where
 /// The seam of a list's settling, as `TWIGO_PANIC` names it.
 const ITEM: &str = "list settle";
 
-/// Settles what a subscription to all namespaces, or to more than four, reads, and nothing if
-/// the subscription ends first. What all namespaces wait on and does not answer is tried again
+/// Settles what a subscription to all namespaces, or to several, reads, and nothing if the
+/// subscription ends first. What all namespaces wait on and does not answer is tried again
 /// with the hub's backoff, the subscription saying what it waits on meanwhile; a panic ends it
 /// with what it waits on `internal.panic`.
 pub(super) async fn settle(
@@ -500,8 +500,12 @@ pub(super) async fn settle(
 
 async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Query, key: Key) {
     if !query.namespaces.is_empty() {
-        // A review that fails is no yes: the list reads the namespaces one by one.
-        let cluster_wide = hub.may_list(&query).await;
+        // Clients that cannot be had, and a review that fails, are no yes: the list borrows a
+        // running or lingering cluster-wide upstream, else reads the namespaces one by one.
+        let cluster_wide = match hub.share(&query.context).await {
+            Some(share) if query.namespaces.len() > share => hub.may_list(&query).await,
+            _ => false,
+        };
         if let Some(subscription) = subscription.upgrade() {
             hub.place(&key, &subscription, cluster_wide);
         }

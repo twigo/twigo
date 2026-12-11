@@ -503,7 +503,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
     fn events_stand_unmarked_where_every_cluster_wide_list_is_a_watch_the_case_holds() {
         for (case, watches, lists) in [
             (
-                "five holds one cluster-wide watch and lists once",
+                "a case that holds one cluster-wide watch and lists once",
                 (0, 1),
                 (10, 11),
             ),
@@ -526,7 +526,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
         assert_eq!(
             sent(&at_cluster_scope((0, 1), (10, 12))),
             format!("{events}; {NOT_ALONE}"),
-            "five, with a list that is no watch of its own"
+            "a case that holds one cluster-wide watch, with a list that is no watch of its own"
         );
         assert_eq!(
             sent(&at_cluster_scope((0, 0), (10, 11))),
@@ -573,7 +573,7 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
             listed_parts("reader-30", &parts(24, 5)),
             "29 parts, 100 omitted; not the fixture's case: it lets this reader read 30 namespaces"
         );
-        assert_eq!(listed_parts("five", &parts(1, 0)), "1 part, 100 omitted");
+        assert_eq!(listed_parts("five", &parts(5, 0)), "5 parts, 100 omitted");
     }
 
     #[test]

@@ -114,6 +114,11 @@ pub struct Usage {
     pub proxied: Slots,
     pub watch_connections: usize,
     pub room: usize,
+    /// The watches the context may hold: the bound until a watch connection
+    /// has read what its server allows, then the bound or fewer where the
+    /// servers allow fewer. Before that the counter admits at most 24 of
+    /// them, one on each connection, so it is not the permits.
+    pub capacity: usize,
 }
 
 impl Usage {
@@ -203,7 +208,10 @@ impl Counter {
             others: Arc::new(Semaphore::new(budgets.others)),
             sessions: Arc::new(Semaphore::new(budgets.sessions)),
             proxied: Arc::new(Semaphore::new(budgets.proxied)),
-            usage: watch::Sender::new(Usage::default()),
+            usage: watch::Sender::new(Usage {
+                capacity: budgets.watches,
+                ..Usage::default()
+            }),
         }))
     }
 
@@ -261,7 +269,10 @@ impl Counter {
         }
         capacity.size = size;
         drop(capacity);
-        self.0.usage.send_modify(|usage| usage.room = room);
+        self.0.usage.send_modify(|usage| {
+            usage.room = room;
+            usage.capacity = size;
+        });
         self.0.known.send_replace(true);
     }
 
@@ -767,12 +778,13 @@ mod tests {
             ..Budgets::default()
         });
         let service = counted(&counter);
+        let usage = counter.usage();
+        let idle = *usage.borrow();
         let held = service
             .clone()
             .oneshot(proxied("/api/v1/pods?watch=1"))
             .await
             .unwrap();
-        let usage = counter.usage();
         for uri in [
             "/api/v1/pods?watch=1",
             "/api/v1/namespaces/a/pods/p/log?follow=true",
@@ -792,12 +804,12 @@ mod tests {
             *usage.borrow(),
             Usage {
                 proxied: Slots { held: 1, queued: 0 },
-                ..Usage::default()
+                ..idle
             },
             "no watch, log or request stream taken or waited for"
         );
         drop(held);
-        assert_eq!(*usage.borrow(), Usage::default());
+        assert_eq!(*usage.borrow(), idle);
     }
 
     #[tokio::test]
@@ -832,11 +844,19 @@ mod tests {
             watches: 100,
             ..Budgets::default()
         });
+        let capacity = |counter: &Counter| counter.usage().borrow().capacity;
+        assert_eq!(
+            capacity(&counter),
+            100,
+            "the bound, until a watch connection has read its server's limit"
+        );
         counter.room(99);
+        assert_eq!(capacity(&counter), 100);
         let admit = |counter: &Counter| counter.try_admit(Class::Watch, Party::Ui);
         let mut held: Vec<_> = (0..30).map(|_| admit(&counter).unwrap()).collect();
 
         counter.room(1);
+        assert_eq!(capacity(&counter), 24);
         assert!(admit(&counter).is_none(), "24 at most, and 30 held");
         let waits = counter.clone();
         let waits = tokio::spawn(async move { waits.admit(Class::Watch, Party::Ui, None).await });
@@ -859,12 +879,15 @@ mod tests {
         held.push(waits.await.unwrap());
 
         counter.room(2);
+        assert_eq!(capacity(&counter), 48);
         let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
         assert_eq!(raised.len(), 48 - 24);
         held.extend(raised);
         counter.room(1);
+        assert_eq!(capacity(&counter), 24);
         held.truncate(40);
         counter.room(99);
+        assert_eq!(capacity(&counter), 100);
         let raised: Vec<_> = std::iter::from_fn(|| admit(&counter)).collect();
         assert_eq!(raised.len(), 100 - 40, "a raise pays what is owed first");
     }
@@ -879,6 +902,11 @@ mod tests {
             24,
             "one on each connection, which any server allows"
         );
+        assert_eq!(
+            counter.usage().borrow().capacity,
+            1000,
+            "the bound, not the 24 it admits"
+        );
         let told = Arc::new(std::sync::Mutex::new(Vec::new()));
         let waiting = {
             let told = Arc::clone(&told);
@@ -892,6 +920,7 @@ mod tests {
         assert!(told.lock().unwrap().is_empty(), "it is still connecting");
 
         counter.room(1);
+        assert_eq!(counter.usage().borrow().capacity, 24);
         let mut usage = counter.usage();
         let queued = usage.wait_for(|usage| usage.watches.queued == 1);
         tokio::time::timeout(Duration::from_secs(5), queued)

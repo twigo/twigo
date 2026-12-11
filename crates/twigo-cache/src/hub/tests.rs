@@ -405,19 +405,24 @@ async fn a_resource_the_server_cannot_watch_is_listed_again() {
 
 #[tokio::test(start_paused = true)]
 async fn a_lingering_cluster_wide_upstream_serves_narrower_subscriptions() {
+    let five = ["a", "b", "c", "d", "e"];
+    let own: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
     let fake = Fake::default();
     fake.allow(None, "list", "pods");
     fake.add("pods", Some("a"), "p1");
     fake.add("pods", Some("b"), "p2");
+    fake.add("pods", Some("z"), "p0");
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut all = hub.rows(query(&[])).await.unwrap();
     ready(&mut all).await;
-    assert_eq!(names(&all), ["p1", "p2"]);
+    assert_eq!(names(&all), ["p0", "p1", "p2"]);
 
-    let mut narrow = hub.rows(query(&["a"])).await.unwrap();
+    let sent = fake.count("");
+    let mut narrow = hub.rows(query(&five)).await.unwrap();
     assert_eq!(narrow.state(), ViewState::Ready);
-    assert_eq!(names(&narrow), ["p1"], "filtered in Rust");
+    assert_eq!(names(&narrow), ["p1", "p2"], "filtered in Rust");
     assert_eq!(hub.scopes(), [Scope::Cluster], "no upstream of its own");
+    assert_eq!(fake.count(""), sent, "it sent nothing");
 
     drop(all);
     let back = hub.rows(query(&[])).await.unwrap();
@@ -436,26 +441,26 @@ async fn a_lingering_cluster_wide_upstream_serves_narrower_subscriptions() {
     sleep(Duration::from_secs(2)).await;
     assert_eq!(
         hub.scopes(),
-        [Scope::Cluster, namespace("a")],
-        "its own upstream lists while it lingers on"
+        [vec![Scope::Cluster], own.clone()].concat(),
+        "its own upstreams list while it lingers on"
     );
-    assert_eq!(names(&narrow), ["p1"], "the borrowed rows until then");
+    assert_eq!(names(&narrow), ["p1", "p2"], "the borrowed rows until then");
     assert_eq!(narrow.state(), ViewState::Ready);
     sleep(Duration::from_secs(5)).await;
     assert_eq!(
         hub.scopes(),
-        [Scope::Cluster, namespace("a")],
+        [vec![Scope::Cluster], own.clone()].concat(),
         "a first list that broke has not listed"
     );
 
     fake.release_initial();
-    narrow.changed().await;
+    reach(&mut narrow, |_| hub.scopes() == own).await;
     settle().await;
-    assert_eq!(hub.scopes(), [namespace("a")], "moved off once it listed");
-    assert_eq!(names(&narrow), ["p1"]);
+    assert_eq!(hub.scopes(), own, "moved off once they listed");
+    assert_eq!(names(&narrow), ["p1", "p2"]);
     assert_eq!(narrow.state(), ViewState::Ready);
     fake.add("pods", Some("a"), "p3");
-    until_rows(&mut narrow, &["p1", "p3"]).await;
+    until_rows(&mut narrow, &["p1", "p2", "p3"]).await;
 }
 
 fn drained(delta: Delta<Row>) -> (bool, Vec<String>, usize) {
@@ -571,27 +576,72 @@ async fn the_objects_a_label_selector_picks_are_asked_of_the_server_with_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn more_than_four_namespaces_watch_cluster_wide_only_if_the_person_may_list() {
+async fn five_namespaces_of_a_larger_cluster_watch_each_one_and_never_ask_for_the_cluster() {
+    let five = ["a", "b", "c", "d", "e"];
+    let fake = Fake::default();
+    for namespace in five {
+        fake.add("pods", Some(namespace), &format!("p-{namespace}"));
+    }
+    for name in ["x1", "x2", "x3"] {
+        fake.add("pods", Some("f"), name);
+    }
+    fake.allow(None, "list", "pods");
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut list = hub.rows(query(&five)).await.unwrap();
+    ready(&mut list).await;
+    let scopes: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes);
+    assert_eq!(names(&list), ["p-a", "p-b", "p-c", "p-d", "p-e"]);
+    assert_eq!(
+        fake.count("/api/v1/pods"),
+        0,
+        "no list or watch of the cluster"
+    );
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_within_its_share_does_not_wait_for_a_review() {
     let five = ["a", "b", "c", "d", "e"];
     let fake = Fake::default();
     fake.add("pods", Some("a"), "p1");
-    fake.add("pods", Some("f"), "p2");
     fake.allow(None, "list", "pods");
+    fake.state().reviews_take = Duration::from_secs(60);
     let (hub, _clients) = fake.hub(Budgets::default());
-    let mut wide = hub.rows(query(&five)).await.unwrap();
+
+    let started = Instant::now();
+    let mut list = hub.rows(query(&five)).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    let scopes: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes, "its parts are in place at once");
+    ready(&mut list).await;
+    assert_eq!(names(&list), ["p1"]);
+    assert_eq!(started.elapsed(), Duration::ZERO, "no wait for a review");
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_wider_than_its_share_watches_cluster_wide_only_if_the_person_may_list() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("z"), "p2");
+    fake.allow(None, "list", "pods");
+    let (hub, _clients) = fake.hub(budget(24));
+    let mut wide = hub.rows(query(&seven)).await.unwrap();
     ready(&mut wide).await;
     assert_eq!(hub.scopes(), [Scope::Cluster]);
-    assert_eq!(names(&wide), ["p1"], "f is not among them");
+    assert_eq!(names(&wide), ["p1"], "z is not among them");
 
     let fake = Fake::default();
-    let (hub, _clients) = fake.hub(Budgets::default());
-    let mut narrow = hub.rows(query(&five)).await.unwrap();
+    let (hub, _clients) = fake.hub(budget(24));
+    let mut narrow = hub.rows(query(&seven)).await.unwrap();
     ready(&mut narrow).await;
-    let scopes: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
+    let scopes: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
     assert_eq!(hub.scopes(), scopes);
     assert_eq!(fake.count("selfsubjectaccessreviews"), 1);
     drop(narrow);
-    let again = hub.rows(query(&five)).await.unwrap();
+    let again = hub.rows(query(&seven)).await.unwrap();
     assert_eq!(again.state(), ViewState::Ready);
     assert_eq!(
         fake.count("selfsubjectaccessreviews"),
@@ -601,22 +651,21 @@ async fn more_than_four_namespaces_watch_cluster_wide_only_if_the_person_may_lis
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_list_of_more_than_four_namespaces_does_not_wait_for_its_review_and_then_reads_its_choice()
- {
-    let five = ["a", "b", "c", "d", "e"];
-    let per_namespace: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
+async fn a_list_wider_than_its_share_waits_for_its_review_and_then_reads_its_choice() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let per_namespace: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
     for (may, scopes) in [(true, vec![Scope::Cluster]), (false, per_namespace)] {
         let fake = Fake::default();
         fake.add("pods", Some("a"), "p1");
-        fake.add("pods", Some("f"), "p2");
+        fake.add("pods", Some("z"), "p2");
         if may {
             fake.allow(None, "list", "pods");
         }
         fake.state().reviews_take = Duration::from_secs(60);
-        let (hub, _clients) = fake.hub(Budgets::default());
+        let (hub, _clients) = fake.hub(budget(24));
 
         let started = Instant::now();
-        let mut list = hub.rows(query(&five)).await.unwrap();
+        let mut list = hub.rows(query(&seven)).await.unwrap();
         assert_eq!(started.elapsed(), Duration::ZERO, "may list: {may}");
         assert_eq!(list.state(), ViewState::Connecting { cause: None });
         assert!(hub.scopes().is_empty(), "no upstream before the review");
@@ -624,7 +673,123 @@ async fn a_list_of_more_than_four_namespaces_does_not_wait_for_its_review_and_th
         ready(&mut list).await;
         assert_eq!(hub.scopes(), scopes, "may list: {may}");
         assert_eq!(names(&list), ["p1"], "may list: {may}");
+        assert!(
+            started.elapsed() >= Duration::from_secs(60),
+            "may list: {may}"
+        );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_share_is_a_quarter_of_the_watches_the_budget_allows() {
+    let all: Vec<String> = (0..11).map(|n| format!("n{n:02}")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    for (named, scopes, reviews) in [
+        (
+            &all[..9],
+            all[..9].iter().map(|name| namespace(name)).collect(),
+            0,
+        ),
+        (
+            &all[..10],
+            all[..10].iter().map(|name| namespace(name)).collect(),
+            0,
+        ),
+        (&all[..], vec![Scope::Cluster], 1),
+    ] {
+        let fake = Fake::default();
+        fake.allow(None, "list", "pods");
+        let (hub, _clients) = fake.hub(budget(40));
+
+        let mut list = hub.rows(query(named)).await.unwrap();
+        ready(&mut list).await;
+        assert_eq!(hub.scopes(), scopes, "{} namespaces", named.len());
+        assert_eq!(
+            fake.count("selfsubjectaccessreviews"),
+            reviews,
+            "{} namespaces",
+            named.len()
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_settles_before_a_limit_is_read_takes_a_share_of_the_bound() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    let (hub, clients) = fake.hub(Budgets::default());
+    assert_eq!(clients.usage().borrow().room, 0, "no limit read yet");
+
+    let mut list = hub.rows(query(&seven)).await.unwrap();
+    let scopes: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes, "its parts are in place at once");
+    ready(&mut list).await;
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_namespace_named_twice_counts_once_toward_the_share() {
+    let named = ["a", "b", "c", "d", "e", "f", "a"];
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    let (hub, _clients) = fake.hub(budget(24));
+    let mut list = hub.rows(query(&named)).await.unwrap();
+    ready(&mut list).await;
+    let scopes: Vec<Scope> = named[..6].iter().map(|name| namespace(name)).collect();
+    assert_eq!(hub.scopes(), scopes);
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_namespaces_past_a_share_of_one_wait_for_the_review_and_share_the_cluster_wide_upstream()
+ {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("z"), "p2");
+    fake.allow(None, "list", "pods");
+    fake.state().reviews_take = Duration::from_secs(60);
+    let (hub, _clients) = fake.hub(budget(4));
+
+    let started = Instant::now();
+    let mut list = hub.rows(query(&["a", "b"])).await.unwrap();
+    assert_eq!(list.state(), ViewState::Connecting { cause: None });
+    assert!(hub.scopes().is_empty(), "no upstream before the review");
+    ready(&mut list).await;
+    assert!(started.elapsed() >= Duration::from_secs(60));
+    assert_eq!(hub.scopes(), [Scope::Cluster]);
+    assert_eq!(names(&list), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_keeps_its_upstreams_when_a_server_lowers_the_share_after_it_settled() {
+    let seven = ["a", "b", "c", "d", "e", "f", "g"];
+    let fake = Fake::default();
+    fake.state().allows = Some(2);
+    fake.allow(None, "list", "pods");
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets::default());
+    let scopes: Vec<Scope> = seven.iter().map(|name| namespace(name)).collect();
+
+    let mut list = hub.rows(query(&seven)).await.unwrap();
+    assert_eq!(hub.scopes(), scopes, "placed while the share is 250");
+    ready(&mut list).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        clients.usage().borrow().capacity,
+        24,
+        "the server's limit has lowered the share to 6"
+    );
+    assert_eq!(hub.scopes(), scopes, "the open list keeps its upstreams");
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 0);
+
+    let mut later = hub.rows(query(&seven)).await.unwrap();
+    ready(&mut later).await;
+    assert_eq!(fake.count("selfsubjectaccessreviews"), 1);
+    assert!(
+        hub.scopes().contains(&Scope::Cluster),
+        "a list that settles now is past its share"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -2331,6 +2496,25 @@ async fn an_all_namespaces_list_whose_context_has_no_clients_leaves_one_event_wi
     assert_eq!(refused["fields"]["code"], "context.invalid");
     assert_eq!(refused["fields"]["context"], "kind-test");
     assert!(!refused.to_string().contains("certificate-authority"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_named_namespaces_whose_context_has_no_clients_goes_per_namespace() {
+    let connect: Connect = Arc::new(|_context| {
+        Box::pin(async {
+            Err(ConnectError::new(
+                IpcError::new(
+                    ErrorCode::ContextInvalid,
+                    "the certificate-authority file is gone",
+                ),
+                twigo_kube::errors::Class::Refused,
+            ))
+        })
+    });
+    let hub = Hub::new(connect);
+    let mut pods = hub.rows(query(&["a", "b"])).await.unwrap();
+    until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
+    assert_eq!(hub.scopes(), [namespace("a"), namespace("b")]);
 }
 
 /// Panics under the lock of the store a scope's rows are kept in.

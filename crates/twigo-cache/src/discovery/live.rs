@@ -5,15 +5,13 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use serde_json::json;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
 use twigo_ipc::Discovered;
 use twigo_kube::discovery::Cache;
 
 use super::*;
-use crate::hub::live::live;
-
-static CLUSTER_DISCOVERY: Mutex<()> = Mutex::const_new(());
+use crate::hub::live::{CLUSTER_DISCOVERY, live};
 
 fn resources(discovered: &Discovered) -> &[twigo_ipc::Resource] {
     match discovered {
