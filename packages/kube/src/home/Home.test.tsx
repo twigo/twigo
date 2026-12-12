@@ -46,8 +46,8 @@ const TALLIES: Readonly<Record<string, Pushed<"list_subscribe">>> = {
   ]),
   pods: counted(POD_TOTAL, POD_COUNTS),
   deployments: counted(12, [
-    { value: "3/3", count: 9 },
-    { value: "1/3", count: 3 },
+    { value: "healthy", count: 9 },
+    { value: "pending", count: 3 },
   ]),
   events: counted(400, [
     { value: "Normal", count: 370 },
@@ -90,7 +90,7 @@ test("the home shows the space's counts, asking for them without a row", async (
   await mountKube(fake);
   expect(queried(fake, "nodes").pop()?.countBy).toBe("Status");
   expect(queried(fake, "pods").pop()?.countBy).toBe("Status");
-  expect(queried(fake, "deployments").pop()?.countBy).toBe("Ready");
+  expect(queried(fake, "deployments").pop()?.countBy).toBe("Health");
   expect(queried(fake, "events").pop()?.countBy).toBe("Type");
   const windows = fake.requests("list_set_window");
   expect(windows).toHaveLength(4);
@@ -162,6 +162,31 @@ test("a tile opens its list with its filter, and a Show the pods of one status",
     gvr: { resource: "pods" },
     text: `/^${status ?? "?"}$/`,
   });
+});
+
+test("a Deployment that fails counts with those short of ready, and the tile opens the failing ones", async () => {
+  const fake = counting({
+    deployments: counted(13, [
+      { value: "healthy", count: 9 },
+      { value: "failing", count: 1 },
+      { value: "pending", count: 3 },
+    ]),
+  });
+  const workbench = await mountKube(fake);
+  expect(tile("Deployments")?.textContent).toBe(
+    "Deployments134 short of ready",
+  );
+  act(() => {
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Counts" })).getByRole(
+        "button",
+        { name: /^Deployments/ },
+      ),
+    );
+  });
+  expect(workbench.editors.active).toBe(
+    "twigo://prod-eu/list/apps/v1/deployments?h=error",
+  );
 });
 
 test("a list the credentials may not read shows – and why, never 0", async () => {

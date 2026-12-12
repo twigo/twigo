@@ -10,6 +10,7 @@ import {
   IpcError,
   type Parts,
   type PartState,
+  type PodsJoin,
   type ViewState,
 } from "@twigo/protocol";
 import {
@@ -25,7 +26,7 @@ import { mountKube, openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { cellTone } from "../columns";
 import { PODS } from "../kinds";
-import { partsLine } from "./statusEntries";
+import { partsLine, unreadPods } from "./statusEntries";
 
 withScreenSize();
 
@@ -438,6 +439,38 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("a list that reads no pods says why in the tooltip of the health it counts, and one that reads them says nothing", async () => {
+  const tooltip = async (joined: PodsJoin | undefined) => {
+    await openList(
+      answering(listing(), (query) => ({
+        ...listed(query),
+        ...(joined && { joined }),
+      })),
+    );
+    const count = screen.getByRole("button", { name: /^[\d,]+ failing$/ });
+    const title = count.getAttribute("title");
+    cleanup();
+    return title;
+  };
+  expect(await tooltip(undefined)).toBe(
+    "CrashLoopBackOff, ImagePullBackOff, Error",
+  );
+  expect(await tooltip({ state: "read" })).toBe(
+    "CrashLoopBackOff, ImagePullBackOff, Error",
+  );
+  expect(await tooltip({ state: "pastShare" })).toBe(
+    "CrashLoopBackOff, ImagePullBackOff, Error\nPods were not read: the list names more namespaces than its share of the cluster's watches.",
+  );
+});
+
+test("pods the cluster refused are named by its words", () => {
+  const error = new IpcError("server.forbidden", "You may not list pods.");
+  expect(unreadPods({ state: "refused", error })).toBe(
+    "Pods were not read: You may not list pods. · server.forbidden",
+  );
+  expect(unreadPods(null)).toBeUndefined();
+});
 
 const FORBIDDEN: ViewState = {
   state: "forbidden",

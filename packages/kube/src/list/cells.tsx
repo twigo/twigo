@@ -1,5 +1,5 @@
 import type { Cell, Row } from "@twigo/protocol";
-import { cn, StatusLabel, type Tone } from "@twigo/ui";
+import { cn, StatusLabel, TonedText, type Tone } from "@twigo/ui";
 import { humanDuration } from "@twigo/utils";
 import { ageRole, printedAge, printedAt, restartedRecently } from "../age";
 import { IN_FLIGHT, type ColumnRule } from "../columns";
@@ -143,21 +143,14 @@ export function CellView({
       );
     }
     case "ratio":
-      if (
-        !finished &&
-        rule.tone?.(text) &&
-        (rule.health || rowTone === undefined)
-      )
+      if (rule.followsRow && rowTone !== undefined)
         return (
-          <span
-            className={cn(
-              "text-warn-foreground",
-              rule.health && "font-semibold",
-            )}
-          >
+          <TonedText tone={rowTone} className="font-semibold">
             {text}
-          </span>
+          </TonedText>
         );
+      if (!finished && rule.tone?.(text) && rowTone === undefined)
+        return <TonedText tone="warn">{text}</TonedText>;
       return rule.recedes && rowTone === undefined ? (
         <span className="text-support">{text}</span>
       ) : (

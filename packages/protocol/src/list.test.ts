@@ -147,6 +147,16 @@ test("a batch without groups keeps the previous ones", async () => {
   expect(list.getSnapshot().groups).toEqual([]);
 });
 
+test("a batch without joined keeps what the list said of reading its pods, until another says", async () => {
+  const { list, stream } = await listing();
+  expect(list.getSnapshot().joined).toBeNull();
+  stream.push(batch({ joined: { state: "pastShare" } }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().joined).toEqual({ state: "pastShare" });
+  stream.push(batch({ joined: { state: "read" } }));
+  expect(list.getSnapshot().joined).toEqual({ state: "read" });
+});
+
 test("a batch without parts keeps the previous ones, and a failed list has none", async () => {
   const { list, stream } = await listing();
   const parts = {

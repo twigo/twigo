@@ -11,6 +11,7 @@ import {
   rowFinished,
   rowTone,
   statusColumn,
+  wordColumn,
   worstHealth,
 } from "./columns";
 import CASES from "../../protocol/src/pod-status-cases.json";
@@ -183,7 +184,7 @@ test("every status the pod printer writes has its tone, and a reason it does not
   ]);
 });
 
-test("a node's health is its Status, and a deployment's its Ready", () => {
+test("a node's health is its Status, and a deployment's the Health the core joins to it", () => {
   const nodes = { ...PODS, resource: "nodes" };
   const deployments = { group: "apps", version: "v1", resource: "deployments" };
   expect(statusColumn(nodes)).toBe("Status");
@@ -194,9 +195,38 @@ test("a node's health is its Status, and a deployment's its Ready", () => {
   expect(cellTone(nodes, "Status", "Unknown")).toBe("error");
   expect(cellTone(nodes, "Status", "Ready")).toBeUndefined();
   expect(cellTone(nodes, "Status", "Ready,SchedulingDisabled")).toBeUndefined();
-  expect(statusColumn(deployments)).toBe("Ready");
+  expect(statusColumn(deployments)).toBe("Health");
+  expect(cellTone(deployments, "Health", "failing")).toBe("error");
+  expect(cellTone(deployments, "Health", "pending")).toBe("warn");
+  expect(cellTone(deployments, "Health", "healthy")).toBeUndefined();
+  expect(wordColumn(deployments)).toBe("Ready");
   expect(cellTone(deployments, "Ready", "0/1")).toBe("warn");
   expect(cellTone(deployments, "Ready", "2/2")).toBeUndefined();
+});
+
+test("every kind that owns pods takes its health from a column the core joins, drawn nowhere", () => {
+  const kinds: [string, string, string | undefined][] = [
+    ["apps", "deployments", "Ready"],
+    ["apps", "statefulsets", undefined],
+    ["apps", "daemonsets", undefined],
+    ["apps", "replicasets", undefined],
+    ["batch", "jobs", undefined],
+  ];
+  for (const [group, resource, word] of kinds) {
+    const gvr = { group, version: "v1", resource };
+    expect([resource, statusColumn(gvr)]).toEqual([resource, "Health"]);
+    expect([resource, wordColumn(gvr)]).toEqual([resource, word]);
+    expect(columnRule(gvr, column("Health", "health"))).toMatchObject({
+      health: true,
+      joined: true,
+    });
+  }
+  const pods = { group: "", version: "v1", resource: "pods" };
+  expect(columnRule(pods, column("Status")).joined).toBe(false);
+  expect(wordColumn(pods)).toBe("Status");
+  expect(
+    statusColumn({ group: "batch", version: "v1", resource: "cronjobs" }),
+  ).toBeUndefined();
 });
 
 test("a health's values stay the same when their counts swap", () => {

@@ -146,6 +146,7 @@ export type {
   Part,
   Parts,
   PartState,
+  PodsJoin,
   Printed,
   ComparedPart,
   ComparedRevisions,

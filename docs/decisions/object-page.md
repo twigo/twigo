@@ -1,6 +1,6 @@
 # An object's page says each thing once, never folds a finding away, and holds still as the selection moves
 
-Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19; a Deployment's Rollout by ReplicaSet on 2026-12-12 (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
+Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19, and the worse of the list's and the findings' on 2026-12-13; a Deployment's Rollout by ReplicaSet on 2026-12-12 (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
 
 ## Context
 
@@ -39,7 +39,7 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
   It matches titles, labels, values, the rows of a container's groups and the defaults the page hides, opens the sections with a match, draws every event it keeps, and says `3 matches in 2 sections`; it uses the list's matcher, `parseText`, and not a third.
 - **The core says what is wrong, and the webview how it looks.**
   - The core says the findings, a section's `summary`, `tone` and `fold`, which fields are `default`, which conditions are `explained`, the header's owner, node, sentence and vitals.
-  - The webview takes a status word's tone from the list's own rule for that word, and the core's finding tone only where that rule calls the word healthy, as a Deployment past its progress deadline reads `4/4`; it also decides the hour in which a restart is news, as the list does, since a row raises one alarm.
+  - The webview takes a status word's tone from the list's own rule for that word, and the pill's tone is the worse of that and the core's findings', so a Deployment past its progress deadline reads `4/4` in the error tone and one whose pods crash reads `3/5` red, as its list does; it also decides the hour in which a restart is news, as the list does, since a row raises one alarm.
 - **Disclosure is a section, and groups that open in place inside it.**
   - A container's counts, `Details 4 · Env 5 · Mounts 1`, open its groups in place, and the groups of a tree block, a pod's affinity and the generic overview's spec and status, nest as deep as the object does, the first two levels open and those below folded.
   - A section, and a container's open group, hide the fields that hold the cluster's own value behind a link of their own, `5 defaults`.

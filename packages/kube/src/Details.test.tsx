@@ -910,6 +910,54 @@ test("while the object has not come, the stand-in draws what a poll brings to th
   expect(status()).toBe("Terminating");
 });
 
+test("while the object has not come, the stand-in leaves out the column the core joins and tones the Ready it stands for", async () => {
+  const pending = testWorkbench(unanswered(serving(createFake())));
+  await vi.advanceTimersByTimeAsync(10);
+  const workbench = await pending;
+  workbench.keys.registry.register(KUBE_KEYS);
+  const services = createServices(workbench);
+  const uri = "twigo://prod-eu/list/apps/v1/deployments";
+  const selected: Selected = {
+    gvr: { group: "apps", version: "v1", resource: "deployments" },
+    kind: "Deployment",
+    namespaced: true,
+    columns: [
+      { name: "Name", kind: "string", priority: 0 },
+      { name: "Ready", kind: "string", priority: 0 },
+      { name: "Health", kind: "health", priority: 1 },
+    ],
+    row: {
+      id: "prod-eu/payments/checkout-api",
+      created: null,
+      received: "2026-11-16T12:00:00.000Z",
+      generated: null,
+      cells: ["checkout-api", "3/5", "failing"],
+    },
+  };
+  services.selection.set(uri, selected);
+  render(
+    <Details
+      uri={uri}
+      selected={selected}
+      space="prod-eu"
+      services={services}
+      docked
+      onOpen={() => undefined}
+      onClose={() => undefined}
+    />,
+    { wrapper: inWorkbench(workbench) },
+  );
+  await settle(12);
+  const aside = screen.getByRole("complementary", {
+    name: "Deployment details",
+  });
+  expect(within(aside).queryByText("Health", { selector: "dt" })).toBeNull();
+  const ready = within(aside).getByText("Ready", {
+    selector: "dt",
+  }).nextElementSibling;
+  expect(ready?.querySelector(".text-error")?.textContent).toBe("3/5");
+});
+
 const STOPPED_POD: Selected = {
   gvr: { group: "", version: "v1", resource: "pods" },
   kind: "Pod",

@@ -113,7 +113,10 @@ function HomeCounts({
   const podHealth = healthOf(pods);
   const failing = podHealth?.error.count ?? 0;
   const pending = podHealth?.warn.count ?? 0;
-  const short = healthOf(deployments)?.warn.count ?? 0;
+  const deployed = healthOf(deployments);
+  const short = (deployed?.error.count ?? 0) + (deployed?.warn.count ?? 0);
+  const shortHealth =
+    (deployed?.error.count ?? 0) > 0 ? ("error" as const) : ("warn" as const);
   const warnings =
     events.state === "counted"
       ? (events.counts.find((value) => value.value === WARNING)?.count ?? 0)
@@ -169,7 +172,7 @@ function HomeCounts({
       ? [
           {
             id: "deployments",
-            tone: "warn" as const,
+            tone: shortHealth,
             title: "Short of ready",
             count: short,
             unit: unit(short, "deployment", "deployments"),
@@ -179,7 +182,7 @@ function HomeCounts({
                 listUri({
                   space: id,
                   gvr: deployments.resource.gvr,
-                  health: "warn",
+                  health: shortHealth,
                 }),
               );
             },
@@ -263,11 +266,11 @@ function HomeCounts({
             label="Deployments"
             onReopen={onReopen}
             tally={deployments}
-            onOpen={open(deployments, short > 0 ? { health: "warn" } : {})}
+            onOpen={open(deployments, short > 0 ? { health: shortHealth } : {})}
           >
             {short > 0 ? (
               <>
-                <Count value={short} tone="warn" /> short of ready
+                <Count value={short} tone={shortHealth} /> short of ready
               </>
             ) : (
               <span className="text-support">All ready</span>

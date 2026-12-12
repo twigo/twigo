@@ -403,11 +403,12 @@ function Cells({
   const row =
     measured?.row.id === selected.row.id ? measured.row : selected.row;
   const { gvr, columns } = selected;
-  const shown: ShownColumn[] = columns.map((column, index) => ({
+  const every: ShownColumn[] = columns.map((column, index) => ({
     name: column.name,
     index,
     rule: columnRule(gvr, column),
   }));
+  const shown = every.filter((column) => !column.rule.joined);
   const health = statusColumn(gvr);
   const { tone, alarmed, finished } = decideRows(
     (each) => rowTone(gvr, health, columns, each),
