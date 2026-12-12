@@ -87,6 +87,7 @@ pub(crate) async fn list(
         Releases::new(secrets, hub.clone(), context),
         spec,
         None,
+        None,
         send,
     ))
 }

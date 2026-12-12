@@ -1,19 +1,19 @@
 //! The query cases (`tests/cases/query-cases.json`), through Rust's query
 //! view. A list's CPU and Memory columns are the poller's samples joined to
-//! the rows, not cells of the rows' own.
+//! the rows, not cells of the rows' own, and so is a Health column, where a list has pods.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
-use twigo_cache::hub::Delta;
+use twigo_cache::hub::{Delta, JoinRead};
 use twigo_cache::meta::{Meta, Owner};
 use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, ListQuery, Parts, RowGroup, Sort,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, ListQuery, Parts, PodsJoin, RowGroup, Sort,
     ValueCount, ViewState,
 };
 
@@ -31,7 +31,17 @@ struct List {
     namespaced: bool,
     columns: Vec<twigo_ipc::Column>,
     rows: Vec<CaseRow>,
+    /// The pods of the list's rows, which a list of a kind that owns pods joins.
+    #[serde(default)]
+    pods: Vec<CasePod>,
     cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct CasePod {
+    /// The name of the row whose pod it is.
+    of: String,
+    status: String,
 }
 
 #[derive(Deserialize)]
@@ -105,7 +115,7 @@ fn column(column: &twigo_ipc::Column) -> Option<Column> {
             Wire::Date => ColumnKind::Date,
             Wire::Age => ColumnKind::Age,
             Wire::Other => ColumnKind::Other,
-            Wire::Cpu | Wire::Memory => return None,
+            Wire::Cpu | Wire::Memory | Wire::Health => return None,
         },
         format: "".into(),
         priority: column.priority,
@@ -157,6 +167,54 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
             generated: None,
         },
         cells,
+    }
+}
+
+/// The Table rows of a list's pods, each controlled by the row it is `of`.
+fn pods(list: &List) -> Delta<Row> {
+    let columns: Arc<[Column]> = ["Name", "Ready", "Status"]
+        .into_iter()
+        .map(|name| Column {
+            name: name.into(),
+            kind: ColumnKind::String,
+            format: "".into(),
+            priority: 0,
+            prints_duration: false,
+        })
+        .collect();
+    let rows = list
+        .pods
+        .iter()
+        .enumerate()
+        .map(|(at, pod)| {
+            let controller = list
+                .rows
+                .iter()
+                .position(|row| row.name == pod.of)
+                .unwrap_or_else(|| panic!("a row named {}", pod.of));
+            let mut meta = row(&list.rows[controller], Vec::new(), &[], controller).meta;
+            meta.name = format!("pod-{at}").into();
+            meta.uid = Some(format!("pod-{at}").into());
+            meta.labels = Box::default();
+            meta.owners = Box::new([Owner {
+                kind: "StatefulSet".into(),
+                name: pod.of.as_str().into(),
+                uid: format!("uid-{controller}").into(),
+                controller: true,
+            }]);
+            Arc::new(Row {
+                meta,
+                cells: Box::new([
+                    Cell::Text(format!("pod-{at}").into()),
+                    Cell::Text("0/1".into()),
+                    Cell::Text(pod.status.as_str().into()),
+                ]),
+            })
+        })
+        .collect();
+    Delta::Reset {
+        rows,
+        columns: Some(columns),
     }
 }
 
@@ -262,6 +320,14 @@ fn the_query_cases_pass() {
                 nodes: true,
             });
             view.set_window(case.window.0, case.window.1);
+            if !list.pods.is_empty() {
+                view.joining();
+                view.join(JoinRead {
+                    pods: Some(pods(list)),
+                    replica_sets: None,
+                    state: PodsJoin::Read,
+                });
+            }
             view.apply(Delta::Reset {
                 rows,
                 columns: Some(Arc::clone(&columns)),

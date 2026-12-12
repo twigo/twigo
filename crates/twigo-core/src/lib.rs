@@ -48,7 +48,7 @@ use jiff::Timestamp;
 use tokio::sync::watch;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers};
-use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
+use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::once;
 use twigo_cache::request::Selectors;
@@ -782,8 +782,11 @@ impl Core {
         let metrics = spec
             .metrics()
             .map(|kind| self.metrics_opening(&context, kind));
-        let rows = self.hub.rows(rows_of(context, query)).await?;
-        window.keep(Batcher::spawn("list", rows, spec, metrics, send))
+        let through = Through::of(&query.gvr.group, &query.gvr.resource);
+        let query = rows_of(context, query);
+        let rows = self.hub.rows(query.clone()).await?;
+        let join = through.map(|through| self.hub.join(&query, through));
+        window.keep(Batcher::spawn("list", rows, spec, metrics, join, send))
     }
 
     /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).

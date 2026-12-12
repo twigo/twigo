@@ -1,0 +1,570 @@
+//! The lists of kinds that own pods, which read their pods: what they say of their rows' health,
+//! and when they read no pods.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio::time::sleep;
+use twigo_ipc::{ColumnKind, ErrorCode, Gvr, ListQuery, PodsJoin, ValueCount, ViewState};
+use twigo_kinds::DEPLOYMENTS;
+use twigo_kube::client::{Budgets, Clients};
+
+use super::*;
+use crate::fake::Fake;
+use crate::hub::{Hub, Query, RowFormat, Through};
+use crate::request::Selectors;
+
+const NAMESPACE: &str = "payments";
+
+fn printed(object: &Value, key: &str) -> Value {
+    object["status"][key].clone()
+}
+
+fn cluster() -> Fake {
+    let fake = Fake::default();
+    fake.print(
+        "apps",
+        "deployments",
+        &[("Name", "string"), ("Ready", "string")],
+        |object| vec![object["metadata"]["name"].clone(), printed(object, "ready")],
+    );
+    fake.print(
+        "apps",
+        "statefulsets",
+        &[("Name", "string"), ("Ready", "string")],
+        |object| vec![object["metadata"]["name"].clone(), printed(object, "ready")],
+    );
+    fake.print(
+        "apps",
+        "daemonsets",
+        &[("Name", "string"), ("Ready", "integer")],
+        |object| vec![object["metadata"]["name"].clone(), printed(object, "ready")],
+    );
+    fake.print(
+        "batch",
+        "jobs",
+        &[
+            ("Name", "string"),
+            ("Status", "string"),
+            ("Completions", "string"),
+        ],
+        |object| {
+            vec![
+                object["metadata"]["name"].clone(),
+                printed(object, "job"),
+                json!("1/1"),
+            ]
+        },
+    );
+    fake.print(
+        "apps",
+        "replicasets",
+        &[("Name", "string"), ("Ready", "integer")],
+        |object| vec![object["metadata"]["name"].clone(), printed(object, "ready")],
+    );
+    fake.print(
+        "",
+        "pods",
+        &[
+            ("Name", "string"),
+            ("Ready", "string"),
+            ("Status", "string"),
+        ],
+        |object| {
+            vec![
+                object["metadata"]["name"].clone(),
+                json!("0/1"),
+                printed(object, "printed"),
+            ]
+        },
+    );
+    fake
+}
+
+fn workload(fake: &Fake, group: &str, resource: &str, name: &str, ready: Value) {
+    fake.put(
+        group,
+        resource,
+        Some(NAMESPACE),
+        json!({
+            "kind": "PartialObjectMetadata",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": { "name": name, "namespace": NAMESPACE, "uid": format!("uid-{name}") },
+            "status": { "ready": ready },
+        }),
+    );
+}
+
+fn replica_set(fake: &Fake, name: &str, of: &str) {
+    fake.put(
+        "apps",
+        "replicasets",
+        Some(NAMESPACE),
+        json!({
+            "kind": "PartialObjectMetadata",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": of,
+                    "uid": format!("uid-{of}"),
+                    "controller": true,
+                }],
+            },
+        }),
+    );
+}
+
+fn pod(fake: &Fake, name: &str, of: (&str, &str), status: &str) {
+    fake.put(
+        "",
+        "pods",
+        Some(NAMESPACE),
+        json!({
+            "kind": "PartialObjectMetadata",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": of.0,
+                    "name": of.1,
+                    "uid": format!("uid-{}", of.1),
+                    "controller": true,
+                }],
+            },
+            "status": { "printed": status },
+        }),
+    );
+}
+
+/// `checkout-api`, whose revision 4 crashes on two pods while three pods of revision 3 run, and
+/// `search`, which runs.
+fn checkout(fake: &Fake) {
+    workload(fake, "apps", "deployments", "checkout-api", json!("3/5"));
+    workload(fake, "apps", "deployments", "search", json!("2/2"));
+    replica_set(fake, "checkout-api-3", "checkout-api");
+    replica_set(fake, "checkout-api-4", "checkout-api");
+    replica_set(fake, "search-1", "search");
+    for at in 0..3 {
+        pod(
+            fake,
+            &format!("checkout-api-3-{at}"),
+            ("ReplicaSet", "checkout-api-3"),
+            "Running",
+        );
+    }
+    for at in 0..2 {
+        pod(
+            fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "CrashLoopBackOff",
+        );
+    }
+    for at in 0..2 {
+        pod(
+            fake,
+            &format!("search-1-{at}"),
+            ("ReplicaSet", "search-1"),
+            "Running",
+        );
+    }
+}
+
+fn query(group: &str, resource: &str, namespaces: &[&str]) -> ListQuery {
+    ListQuery {
+        space: "kind-test".to_owned(),
+        gvr: Gvr {
+            group: group.to_owned(),
+            version: "v1".to_owned(),
+            resource: resource.to_owned(),
+        },
+        namespaced: true,
+        namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
+        label_selector: None,
+        field_selector: None,
+        owners: None,
+        text: None,
+        name_only: false,
+        columns: None,
+        sort: None,
+        count_by: Some("Health".to_owned()),
+        group_by: None,
+        values: None,
+    }
+}
+
+/// What the webview holds of a list: its batches applied.
+struct Joined {
+    fake: Fake,
+    hub: Hub,
+    _clients: Arc<Clients>,
+    batcher: Batcher,
+    batches: mpsc::UnboundedReceiver<ListBatch>,
+    columns: Vec<twigo_ipc::Column>,
+    counts: Vec<ValueCount>,
+    joined: Option<PodsJoin>,
+    status: Option<ViewState>,
+    total: u32,
+}
+
+impl Joined {
+    async fn open(fake: Fake, budgets: Budgets, query: ListQuery) -> Self {
+        let (hub, clients) = fake.hub(budgets);
+        let rows = Query {
+            context: "kind-test".to_owned(),
+            resource: twigo_kinds::by_plural(&query.gvr.group, &query.gvr.resource)
+                .unwrap()
+                .resource(),
+            format: RowFormat::Table,
+            namespaces: query.namespaces.clone(),
+            selectors: Selectors::default(),
+        };
+        let through = Through::of(&query.gvr.group, &query.gvr.resource).unwrap();
+        let (sender, batches) = mpsc::unbounded_channel();
+        let batcher = Batcher::spawn(
+            "list",
+            hub.rows(rows.clone()).await.unwrap(),
+            Spec::new("kind-test", &query).unwrap(),
+            None,
+            Some(hub.join(&rows, through)),
+            move |batch| sender.send(batch).is_ok(),
+        );
+        batcher.set_window(0, 100, false);
+        Self {
+            fake,
+            hub,
+            _clients: clients,
+            batcher,
+            batches,
+            columns: Vec::new(),
+            counts: Vec::new(),
+            joined: None,
+            status: None,
+            total: 0,
+        }
+    }
+
+    /// Applies batches, acknowledging each, until `wanted` holds of what they say.
+    async fn until(&mut self, wanted: impl Fn(&Self) -> bool) {
+        let waited = async {
+            while !wanted(self) {
+                let batch = self.batches.recv().await.expect("the list runs");
+                self.batcher.ack(batch.seq);
+                self.columns = batch.columns.unwrap_or(std::mem::take(&mut self.columns));
+                self.counts = batch.counts.unwrap_or(std::mem::take(&mut self.counts));
+                self.joined = batch.joined.or(self.joined.take());
+                self.status = Some(batch.status);
+                self.total = batch.total;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(600), waited)
+            .await
+            .expect("the list said it within ten minutes");
+    }
+
+    fn counted(&self) -> Vec<(&str, u32)> {
+        self.counts
+            .iter()
+            .map(|count| (count.value.as_str(), count.count))
+            .collect()
+    }
+
+    fn has_health_column(&self) -> bool {
+        self.columns
+            .iter()
+            .any(|column| column.kind == ColumnKind::Health)
+    }
+}
+
+fn counts_are(wanted: &'static [(&'static str, u32)]) -> impl Fn(&Joined) -> bool {
+    move |list| list.status == Some(ViewState::Ready) && list.counted() == wanted
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployments_list_counts_the_deployment_whose_pods_crash_as_failing_until_they_run() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+    assert!(list.has_health_column());
+
+    for at in 0..2 {
+        pod(
+            &list.fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "Running",
+        );
+    }
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+
+    pod(
+        &list.fake,
+        "checkout-api-4-0",
+        ("ReplicaSet", "checkout-api-4"),
+        "ImagePullBackOff",
+    );
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    list.fake
+        .delete("pods", Some(NAMESPACE), "checkout-api-4-0");
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_waits_makes_its_deployment_pending_though_its_ready_is_whole() {
+    let fake = cluster();
+    checkout(&fake);
+    workload(&fake, "apps", "deployments", "checkout-api", json!("5/5"));
+    for at in 0..2 {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "ContainerCreating",
+        );
+    }
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stateful_set_s_pod_that_fails_fails_it_with_no_replica_set_between() {
+    let fake = cluster();
+    workload(&fake, "apps", "statefulsets", "db", json!("1/2"));
+    workload(&fake, "apps", "statefulsets", "queue", json!("1/1"));
+    pod(&fake, "db-0", ("StatefulSet", "db"), "Running");
+    pod(
+        &fake,
+        "db-1",
+        ("StatefulSet", "db"),
+        "CreateContainerConfigError",
+    );
+    pod(&fake, "queue-0", ("StatefulSet", "queue"), "Running");
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "statefulsets", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(list.hub.subscribers("replicasets"), 0, "it reads none");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_that_ran_to_completion_is_healthy_whatever_the_pods_of_its_tries_say() {
+    let fake = cluster();
+    for (name, status) in [
+        ("migrate", "Complete"),
+        ("seed", "Running"),
+        ("load", "Failed"),
+    ] {
+        fake.put(
+            "batch",
+            "jobs",
+            Some(NAMESPACE),
+            json!({
+                "kind": "PartialObjectMetadata",
+                "apiVersion": "meta.k8s.io/v1",
+                "metadata": { "name": name, "namespace": NAMESPACE, "uid": format!("uid-{name}") },
+                "status": { "job": status },
+            }),
+        );
+        pod(&fake, &format!("{name}-1"), ("Job", name), "Error");
+        pod(&fake, &format!("{name}-2"), ("Job", name), "Error");
+    }
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("batch", "jobs", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 2), ("healthy", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_set_with_no_deployment_fails_with_its_own_pods() {
+    let fake = cluster();
+    for name in ["orphan", "fine"] {
+        fake.put(
+            "apps",
+            "replicasets",
+            Some(NAMESPACE),
+            json!({
+                "kind": "PartialObjectMetadata",
+                "apiVersion": "meta.k8s.io/v1",
+                "metadata": { "name": name, "namespace": NAMESPACE, "uid": format!("uid-{name}") },
+                "status": { "ready": 1 },
+            }),
+        );
+    }
+    pod(
+        &fake,
+        "orphan-1",
+        ("ReplicaSet", "orphan"),
+        "CrashLoopBackOff",
+    );
+    pod(&fake, "fine-1", ("ReplicaSet", "fine"), "Running");
+    pod(&fake, "bare", ("Node", "n1"), "CrashLoopBackOff");
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "replicasets", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_shares_the_upstreams_of_its_pods_with_the_list_of_pods() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    let again = list
+        .hub
+        .rows(Query {
+            context: "kind-test".to_owned(),
+            resource: twigo_kinds::PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: vec![NAMESPACE.to_owned()],
+            selectors: Selectors::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(list.hub.upstreams("pods"), 1);
+    assert_eq!(list.hub.subscribers("pods"), 2);
+    drop(again);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_past_its_share_reads_no_pods_and_says_so() {
+    let fake = cluster();
+    checkout(&fake);
+    let three = [NAMESPACE, "a", "b"];
+    let mut list = Joined::open(
+        fake,
+        Budgets {
+            watches: 8,
+            ..Budgets::default()
+        },
+        query("apps", "deployments", &three),
+    )
+    .await;
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::PastShare));
+    assert!(
+        list.has_health_column(),
+        "its Ready still says which are short"
+    );
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(list.hub.upstreams("pods"), 0);
+    assert_eq!(list.hub.upstreams("replicasets"), 0);
+    assert_eq!(list.fake.count("/pods"), 0, "no request for a pod");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_a_kind_with_no_ready_ratio_past_its_share_has_no_health_column() {
+    let fake = cluster();
+    workload(&fake, "apps", "daemonsets", "agent", json!(3));
+    let mut list = Joined::open(
+        fake,
+        Budgets {
+            watches: 8,
+            ..Budgets::default()
+        },
+        query("apps", "daemonsets", &[NAMESPACE, "a", "b"]),
+    )
+    .await;
+    list.until(|list| list.joined.is_some() && list.total == 1)
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::PastShare));
+    assert!(!list.has_health_column());
+    assert_eq!(list.counts, [], "it counts nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_pods_are_refused_reads_its_ready_alone_and_says_why() {
+    let fake = cluster();
+    checkout(&fake);
+    fake.state()
+        .forbidden
+        .insert(format!("/api/v1/namespaces/{NAMESPACE}/pods"));
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+    let Some(PodsJoin::Refused { error }) = &list.joined else {
+        panic!("the pods were refused: {:?}", list.joined);
+    };
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+    assert!(list.has_health_column());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_join_of_a_deployments_list_is_made_of_pods_and_replica_sets_it_names() {
+    assert_eq!(
+        Through::of(DEPLOYMENTS.group, DEPLOYMENTS.plural),
+        Some(Through::ReplicaSets)
+    );
+    for (group, plural) in [
+        ("apps", "statefulsets"),
+        ("apps", "daemonsets"),
+        ("apps", "replicasets"),
+        ("batch", "jobs"),
+    ] {
+        assert_eq!(
+            Through::of(group, plural),
+            Some(Through::Directly),
+            "{plural}"
+        );
+    }
+    for (group, plural) in [
+        ("", "pods"),
+        ("batch", "cronjobs"),
+        ("", "services"),
+        ("", "nodes"),
+        ("example.com", "widgets"),
+    ] {
+        assert_eq!(Through::of(group, plural), None, "{plural}");
+    }
+}

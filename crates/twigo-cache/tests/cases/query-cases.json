@@ -1,5 +1,5 @@
 {
-  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued.",
+  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued. A list with `pods`, whose rows each say which row they are `of`, is a list of a kind that owns pods: it has a Health column, of priority 1, whose cells are `failing` where a pod of the row fails, `pending` where one waits or the row's Ready is short, else `healthy`, and which counts, groups, values and sorts as text.",
   "context": "kind-test",
   "lists": [
     {
@@ -2160,6 +2160,191 @@
           "expect": {
             "total": 1,
             "ids": ["kind-test/c-b"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "statefulsets",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Ready",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "db",
+          "created": "2026-10-01T00:00:00Z",
+          "labels": {},
+          "cells": ["db", "1/2", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "queue",
+          "created": "2026-10-02T00:00:00Z",
+          "labels": {},
+          "cells": ["queue", "3/3", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "cache",
+          "created": "2026-10-03T00:00:00Z",
+          "labels": {},
+          "cells": ["cache", "2/2", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "search",
+          "created": "2026-10-04T00:00:00Z",
+          "labels": {},
+          "cells": ["search", "1/1", null]
+        }
+      ],
+      "pods": [
+        {
+          "of": "db",
+          "status": "CrashLoopBackOff"
+        },
+        {
+          "of": "db",
+          "status": "Running"
+        },
+        {
+          "of": "queue",
+          "status": "ContainerCreating"
+        },
+        {
+          "of": "cache",
+          "status": "Running"
+        },
+        {
+          "of": "search",
+          "status": "Running"
+        }
+      ],
+      "cases": [
+        {
+          "name": "a row says its health in a column the list joins, after its own columns",
+          "query": {
+            "namespaces": ["alpha"]
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/cache",
+              "kind-test/alpha/db",
+              "kind-test/alpha/queue",
+              "kind-test/alpha/search"
+            ],
+            "columns": ["Name", "Ready", "Age", "Health"]
+          }
+        },
+        {
+          "name": "counts by Health: a pod that fails outranks a short Ready, a pod that waits makes a row pending",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Health"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/cache",
+              "kind-test/alpha/db",
+              "kind-test/alpha/queue",
+              "kind-test/alpha/search"
+            ],
+            "counts": [
+              {
+                "value": "healthy",
+                "count": 2
+              },
+              {
+                "value": "failing",
+                "count": 1
+              },
+              {
+                "value": "pending",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "values keep the rows of a health, and the counts before them stay",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Health",
+            "values": {
+              "column": "Health",
+              "values": ["failing", "pending"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/db", "kind-test/alpha/queue"],
+            "counts": [
+              {
+                "value": "healthy",
+                "count": 2
+              },
+              {
+                "value": "failing",
+                "count": 1
+              },
+              {
+                "value": "pending",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "the text filter reads no Health, which is of priority 1",
+          "query": {
+            "namespaces": ["alpha"],
+            "text": "failing"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "a list sorts by Health as by any text",
+          "query": {
+            "namespaces": ["alpha"],
+            "sort": {
+              "column": "Health",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/queue",
+              "kind-test/alpha/cache",
+              "kind-test/alpha/search",
+              "kind-test/alpha/db"
+            ]
           }
         }
       ]

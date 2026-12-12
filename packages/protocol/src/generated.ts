@@ -286,7 +286,7 @@ priority: number,
  */
 printsDuration?: boolean, };
 
-export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "other";
+export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "health" | "other";
 
 export type ColumnValues = { 
 /**
@@ -1186,7 +1186,12 @@ groups: Array<RowGroup> | null,
  * `unavailable` with the columns. It keeps the state it said while its
  * scopes are asked again.
  */
-metrics: MetricsState | null, };
+metrics: MetricsState | null, 
+/**
+ * For a list of a kind that owns pods: whether it reads their pods, which its Health column
+ * says what they say, present in the first batch and whenever it changes.
+ */
+joined?: PodsJoin, };
 
 /**
  * What a table shows.
@@ -1972,6 +1977,11 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
  * The kubeconfig's `installHint`, when the command was not found.
  */
 installHint: string | null, };
+
+/**
+ * Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).
+ */
+export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, };
 
 /**
  * What a preview prepared, an edit's or a rollback's, kept in Rust for the

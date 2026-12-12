@@ -10,6 +10,7 @@ use twigo_ipc::{self as ipc, ColumnValues, Grouping, IpcError, ListQuery, RowId,
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
+use super::health::Health;
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
@@ -24,6 +25,14 @@ const NAME: &str = "Name";
 const NAMESPACE: &str = "Namespace";
 const CPU: &str = "CPU";
 const MEMORY: &str = "Memory";
+/// The column Rust adds to a list of a kind that owns pods (ARCHITECTURE 3.4).
+const HEALTH: &str = "Health";
+/// The columns whose cells say a row's health besides its pods: a ratio of ready to wanted, as a
+/// Deployment's and a StatefulSet's, and a Job's Status, which reads this once it ran to
+/// completion (`printJob` in kubernetes v1.37.3).
+const READY: &str = "Ready";
+const STATUS: &str = "Status";
+const COMPLETE: &str = "Complete";
 
 /// What a query asks of its rows, checked once.
 #[derive(Debug, Clone)]
@@ -156,6 +165,7 @@ enum Source {
     Namespace,
     Cell(usize),
     Metric(Metric),
+    Health,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,11 +174,31 @@ enum Metric {
     Memory,
 }
 
+/// What a row is read with besides its own cells: what its list joins to it from outside its
+/// upstream.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Joins<'a> {
+    pub(super) sample: Option<&'a Sample>,
+    pub(super) health: Health,
+}
+
+/// Whether a list that joins the pods of its rows reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reads {
+    Pods,
+    NoPods,
+}
+
 /// The query resolved against the server's columns: a choice, a sort, a
 /// count, a group or values for a column the list lacks does nothing.
 pub(super) struct Layout {
     pub(super) server: Arc<[Column]>,
     pub(super) metrics: bool,
+    /// The list has a Health column.
+    pub(super) health: bool,
+    /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
+    ratio: Option<usize>,
+    status: Option<usize>,
     pub(super) wire: Vec<ipc::Column>,
     sources: Vec<Source>,
     /// What the text filter reads.
@@ -183,11 +213,30 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub(super) fn new(spec: &Spec, server: Arc<[Column]>, metrics: bool) -> Self {
+    /// `joins` says whether the list joins its pods, which it then reads or not: it has a Health
+    /// column where it reads them, or its rows say how many are ready of how many are wanted.
+    pub(super) fn new(
+        spec: &Spec,
+        server: Arc<[Column]>,
+        metrics: bool,
+        joins: Option<Reads>,
+    ) -> Self {
         // The metric columns come with the server's, in one batch.
         let metrics = metrics && !server.is_empty();
-        let mut wire = Vec::with_capacity(server.len() + 3);
-        let mut sources = Vec::with_capacity(server.len() + 3);
+        let ratio = server
+            .iter()
+            .position(|column| &*column.name == READY && column.kind == ColumnKind::String);
+        let status = server
+            .iter()
+            .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
+        let health = !server.is_empty()
+            && match joins {
+                Some(Reads::Pods) => true,
+                Some(Reads::NoPods) => ratio.is_some(),
+                None => false,
+            };
+        let mut wire = Vec::with_capacity(server.len() + 4);
+        let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
             for (name, kind, metric) in [
                 (CPU, ipc::ColumnKind::Cpu, Metric::Cpu),
@@ -217,6 +266,15 @@ impl Layout {
         }
         if !placed {
             metric_columns(&mut wire, &mut sources);
+        }
+        if health {
+            wire.push(ipc::Column {
+                name: HEALTH.to_owned(),
+                kind: ipc::ColumnKind::Health,
+                priority: 1,
+                prints_duration: false,
+            });
+            sources.push(Source::Health);
         }
         let shape = &spec.shape;
         let find = |name: &str| wire.iter().position(|column| column.name == name);
@@ -258,6 +316,9 @@ impl Layout {
         Self {
             server,
             metrics,
+            health,
+            ratio,
+            status,
             wire,
             sources,
             text,
@@ -284,7 +345,26 @@ impl Layout {
             && self.sort_metric == other.sort_metric
     }
 
-    fn cell<'a>(&self, row: &'a Row, sample: Option<&Sample>, at: usize) -> Cow<'a, Cell> {
+    /// Whether the row's Ready says that fewer pods are ready than are wanted.
+    pub(super) fn short(&self, row: &Row) -> bool {
+        match self.ratio.and_then(|at| row.cells.get(at)) {
+            Some(Cell::Text(text)) => text
+                .split_once('/')
+                .is_some_and(|(ready, wanted)| ready != wanted),
+            _ => false,
+        }
+    }
+
+    /// Whether the row's Status says that its object ran to completion, whatever pods of its
+    /// earlier tries are left.
+    pub(super) fn ran_to_completion(&self, row: &Row) -> bool {
+        matches!(
+            self.status.and_then(|at| row.cells.get(at)),
+            Some(Cell::Text(text)) if &**text == COMPLETE
+        )
+    }
+
+    fn cell<'a>(&self, row: &'a Row, joins: Joins<'_>, at: usize) -> Cow<'a, Cell> {
         match self.sources[at] {
             Source::Namespace => Cow::Owned(match &row.meta.namespace {
                 Some(namespace) => Cell::Text(namespace.clone()),
@@ -294,40 +374,42 @@ impl Layout {
                 .cells
                 .get(at)
                 .map_or(Cow::Owned(Cell::Null), Cow::Borrowed),
-            Source::Metric(metric) => Cow::Owned(match (metric, sample) {
+            Source::Metric(metric) => Cow::Owned(match (metric, joins.sample) {
                 (_, None) => Cell::Null,
                 (Metric::Cpu, Some(sample)) => Cell::Int(sample.cpu),
                 (Metric::Memory, Some(sample)) => Cell::Int(sample.memory),
             }),
+            Source::Health => Cow::Owned(Cell::Text(joins.health.word().into())),
         }
     }
 
     /// A metric is no text for the filter, the counts, the groups or the values.
-    pub(super) fn text<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
+    pub(super) fn text<'a>(&self, row: &'a Row, health: Health, at: usize) -> Cow<'a, str> {
         match self.sources[at] {
             Source::Namespace => row.meta.namespace.as_deref().unwrap_or_default().into(),
             Source::Cell(at) => row.cells.get(at).map_or("".into(), filter::text),
             Source::Metric(_) => "".into(),
+            Source::Health => health.word().into(),
         }
     }
 
     /// What the text filter reads of a column: of a duration the server
     /// printed, the count only, since its age on screen is no longer the
     /// printed one.
-    pub(super) fn filtered<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
-        match self.cell(row, None, at) {
+    pub(super) fn filtered<'a>(&self, row: &'a Row, health: Health, at: usize) -> Cow<'a, str> {
+        match self.cell(row, Joins::default(), at) {
             Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
                 printed::filtered(text).into()
             }
-            _ => self.text(row, at),
+            _ => self.text(row, health, at),
         }
     }
 
-    pub(super) fn sort_key(&self, row: &Row, sample: Option<&Sample>) -> SortKey {
+    pub(super) fn sort_key(&self, row: &Row, joins: Joins<'_>) -> SortKey {
         let Some(at) = self.sort else {
             return SortKey::Null;
         };
-        match &*self.cell(row, sample, at) {
+        match &*self.cell(row, joins, at) {
             Cell::Text(text) if self.wire[at].prints_duration => {
                 SortKey::printed(text, row.meta.received)
             }
@@ -335,9 +417,9 @@ impl Layout {
         }
     }
 
-    pub(super) fn wire_row(&self, row: &Row, sample: Option<&Sample>, id: &str) -> ipc::Row {
+    pub(super) fn wire_row(&self, row: &Row, joins: Joins<'_>, id: &str) -> ipc::Row {
         let cells = (0..self.wire.len())
-            .map(|at| match &*self.cell(row, sample, at) {
+            .map(|at| match &*self.cell(row, joins, at) {
                 Cell::Null | Cell::Age => ipc::Cell::Null,
                 Cell::Bool(value) => ipc::Cell::Bool(*value),
                 Cell::Int(value) => ipc::Cell::Int(*value),
@@ -387,6 +469,7 @@ impl QueryView {
             &self.spec,
             Arc::clone(&self.layout.server),
             self.metrics.is_some(),
+            self.reads(),
         )
     }
 }

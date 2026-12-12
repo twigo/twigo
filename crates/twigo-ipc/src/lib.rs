@@ -73,8 +73,8 @@ pub use helm::{
 pub use keyboard::{KeyMapping, KeyboardLayout};
 pub use list::{
     Ack, Cell, Column, ColumnKind, ColumnValues, FirstRows, Grouping, Gvr, ListBatch, ListQuery,
-    ListedRows, MetricsState, Part, PartState, Parts, Row, RowGroup, RowId, SetView, SetWindow,
-    Sort, SubscriptionId, ValueCount, ViewState, Window,
+    ListedRows, MetricsState, Part, PartState, Parts, PodsJoin, Row, RowGroup, RowId, SetView,
+    SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Window,
 };
 pub use logs::{
     AnsiColor, Bucket, Containers, DownloadLogs, Histogram, Level, LevelFilter, LogAround,

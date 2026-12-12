@@ -478,6 +478,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     Rust then filters by namespace.
     The hub settles which, as it settles what "all" reads below, apart from the list's subscription, which returns at once: the subscription has no part and says `connecting` until the context's clients have come and, past its share, the review has answered.
     A review that says no or fails, or clients that cannot be had, leave the namespaces to upstreams of their own, or to a running or lingering cluster-wide upstream, which they borrow as Hysteresis below says, past their share too.
+    A list of a kind that owns pods reads their pods only while it is within its share (3.4), however it reads its own rows: it tells the share when it first reads them, and past it reads none, since its pods and a Deployment's ReplicaSets would each take the watches of the list again.
   - **"All namespaces" lists the namespaces where the person may list the kind.**
     - One SelfSubjectAccessReview asks whether they may list it cluster-wide, and the clients keep its answer: a yes for their life, a no for 30 s.
       A yes keeps one cluster-wide upstream, as for any selection wider than its share.
@@ -746,7 +747,7 @@ The core subscribes through the hub, so a warm upstream answers at once and a co
 It waits until every part has listed or been refused, 3 s at most from the call, its clients and the review of the person's access included, answers with what it holds then, and ends its subscription with the answer.
 A list that has not connected when the 3 s run out, as when the review of a selection wider than its share is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.
 A refused list is the answer's status, as it is a batch's; a command error, a text that is no regex or a space that is not known, is the command's.
-It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name.
+It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name; nor does it join the pods of a kind that owns them, so its answer has no Health column.
 Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscribes.
 
 - Rust keeps an incremental ordered index per query view, indexset's two-level B-tree with a Fenwick tree over its nodes: a change finds its place in O(log n) and shifts at most a node of 1,024 entries, and one that fills or empties a node rebuilds the Fenwick tree, O(n/1,024).
@@ -789,7 +790,17 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
   - The view sends a row again when its stamp changed, as when a cell did, since the webview draws its ages and the sort orders it by the stamp; by the rule above that happens only when a moment moved.
   - `crates/twigo-cache/tests/cases/printed-cases.json` holds the cases of this rule.
 - A list sends the rows of each part that has listed and is not refused, whatever the other parts are, so a view of 22 namespaces, one of them forbidden, shows the rows of the other 21, and its sort, filter, counts, groups and total are exact over them (3.7).
-- `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts and groups.
+- A list of a kind that owns pods, a Deployment (through its ReplicaSets), a StatefulSet, a DaemonSet, a ReplicaSet or a Job, joins their pods to its rows as a column `Health` of kind `health` and priority 1, which nothing draws and the text filter skips.
+  A row's cell is `failing` where a pod of its workload fails, `pending` where one waits or where its Ready, a ratio as a Deployment's and a StatefulSet's are, says that fewer pods are ready than wanted, else `healthy`; it counts, groups, values and sorts as text.
+  - A pod fails where its Status is none that a pod prints while it runs, after it completed or while it waits, and waits where its Status is `Pending`, `ContainerCreating` or another that rule calls a warning (`twigo_kinds::pod::status_tone`, held to the webview's `podStatus` by `pod-status-cases.json`).
+    A Job whose Status reads `Complete` is healthy whatever the pods of its earlier tries say.
+  - The list subscribes through the hub to its scope's pods as Table rows, and for a Deployment to its ReplicaSets as Metadata rows, which share upstreams with every other reader of that scope, and drains them with its own rows at the batcher's tick, so the join has no wake of its own.
+    They are opened when the list first reads them, and only while the list names no more namespaces than its share of its context's watches (3.2); past it the list reads no pods.
+  - An index (`twigo_cache::owners`) keeps only the pods whose Status fails or waits, each with its controller, and each ReplicaSet's controller, and tallies them per workload, a Deployment's being its ReplicaSets' pods', so what it holds follows the pods that are wrong and the ReplicaSets there are, never the pods there are.
+    A change to a workload's tally places its row again, so counts, groups, values and the window follow a pod that crashes.
+  - `joined` in a list's batch says whether the pods are read: `read`, `pastShare`, or `refused` with the error of the pods or ReplicaSets the cluster refused.
+    Where they are not read the list has a Health column only if its rows say how many pods are ready of how many are wanted, and then it says `pending` where they are short and nothing worse; else it has none and counts nothing, as before.
+- `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts and groups, the Health column's among them.
 - The webview's `parseText` reads the same text filter for the object page's filter and for quick access.
   Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return: `packages/protocol/src/text-cases.json` keeps to what both read alike, and `parseText` refuses what the crate refuses in the two families the cases hold, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
   It reads a class as the crate does, hyphens and a `]` first in it as members and a class in it as part of it, so that a look-around sign in one is none; the crate's `&&`, `--` and `~~` operators in a class, a negated class in a class and `[:name:]` are still the browser's.

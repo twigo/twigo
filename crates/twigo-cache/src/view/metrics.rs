@@ -7,6 +7,7 @@ use std::sync::Arc;
 use twigo_ipc::MetricsState;
 
 use super::QueryView;
+use super::layout::Joins;
 use crate::metrics::{self, Api, Kind, Sample, Scope};
 use crate::store::RowKey;
 
@@ -174,9 +175,13 @@ impl QueryView {
             return;
         }
         if let Some(entry) = &mut tracked.entry {
-            let moved = self
-                .layout
-                .sort_key(&tracked.row, tracked.sample.as_deref());
+            let moved = self.layout.sort_key(
+                &tracked.row,
+                Joins {
+                    sample: tracked.sample.as_deref(),
+                    health: tracked.health,
+                },
+            );
             if moved != entry.key {
                 self.index.remove(entry);
                 entry.key = moved;

@@ -1,0 +1,163 @@
+//! The pods, and the ReplicaSets that say whose pods they are, that a list of a kind that owns
+//! pods joins to its rows (ARCHITECTURE 3.4): subscriptions of the hub like any list's, so they
+//! share upstreams with every other reader of the same scope. They are opened when the list first
+//! reads them, and only while the list is within its share of its context's watches.
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use twigo_ipc::{IpcError, PodsJoin};
+use twigo_kinds::{PODS, REPLICA_SETS, Reach};
+
+use super::{Delta, Hub, Query, RowFormat, Subscription};
+use crate::request::Selectors;
+use crate::table::Row;
+use crate::upstream::backoff;
+
+/// How a kind that owns pods reaches them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Through {
+    /// Its pods are the ones it controls: a StatefulSet's, a DaemonSet's, a ReplicaSet's and a
+    /// Job's.
+    Directly,
+    /// Its pods are those of the ReplicaSets it controls: a Deployment's.
+    ReplicaSets,
+}
+
+impl Through {
+    /// How the resource `plural` of `group` reaches its pods, for the kinds a list joins them to;
+    /// none for the others, a CronJob's pods being its Jobs' and a pod's its own.
+    pub fn of(group: &str, plural: &str) -> Option<Self> {
+        match twigo_kinds::by_plural(group, plural)?.reach()? {
+            Reach::Owns => Some(Self::Directly),
+            Reach::Through(made) if *made == REPLICA_SETS => Some(Self::ReplicaSets),
+            Reach::Pod | Reach::Through(_) => None,
+        }
+    }
+}
+
+struct Held {
+    pods: Subscription<Row>,
+    replica_sets: Option<Subscription<Row>>,
+}
+
+enum Opened {
+    Held(Held),
+    PastShare,
+    Refused(IpcError),
+}
+
+/// What a list reads of its join at one moment.
+pub struct Read {
+    /// What changed in the pods' Table rows and in the ReplicaSets' Metadata rows since the last
+    /// read; none before they are opened or where the list needs no ReplicaSets.
+    pub pods: Option<Delta<Row>>,
+    pub replica_sets: Option<Delta<Row>>,
+    pub state: PodsJoin,
+}
+
+/// A list's pods and ReplicaSets.
+pub struct Join {
+    state: PodsJoin,
+    opening: Option<BoxFuture<'static, Opened>>,
+    held: Option<Held>,
+}
+
+impl Join {
+    /// Opens what the list reads if it can, and says what changed in it, and whether the list
+    /// reads pods at all.
+    pub fn read(&mut self) -> Read {
+        if let Some(opening) = &mut self.opening
+            && let Some(opened) = opening.now_or_never()
+        {
+            self.opening = None;
+            match opened {
+                Opened::Held(held) => self.held = Some(held),
+                Opened::PastShare => self.state = PodsJoin::PastShare,
+                Opened::Refused(error) => self.state = PodsJoin::Refused { error },
+            }
+        }
+        let Some(held) = &self.held else {
+            return Read {
+                pods: None,
+                replica_sets: None,
+                state: self.state.clone(),
+            };
+        };
+        let pods = held.pods.drain_shown(false);
+        let replica_sets = held
+            .replica_sets
+            .as_ref()
+            .map(|replica_sets| replica_sets.drain_shown(false));
+        let refusal = pods.status.refusal().or_else(|| {
+            replica_sets
+                .as_ref()
+                .and_then(|replica_sets| replica_sets.status.refusal())
+        });
+        self.state = refusal.map_or(PodsJoin::Read, |error| PodsJoin::Refused { error });
+        Read {
+            pods: Some(pods.delta),
+            replica_sets: replica_sets.map(|shown| shown.delta),
+            state: self.state.clone(),
+        }
+    }
+}
+
+impl Hub {
+    /// The join of a list of `rows`' resource, which reaches its pods `through`, in the
+    /// namespaces `rows` names. It subscribes to nothing until it is first read.
+    pub fn join(&self, rows: &Query, through: Through) -> Join {
+        let hub = self.clone();
+        let query = |resource: &twigo_kinds::Kind, format| Query {
+            context: rows.context.clone(),
+            resource: resource.resource(),
+            format,
+            namespaces: rows.namespaces.clone(),
+            selectors: Selectors::default(),
+        };
+        let pods = query(&PODS, RowFormat::Table);
+        let replica_sets =
+            (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS, RowFormat::Metadata));
+        Join {
+            state: PodsJoin::Read,
+            opening: Some(async move { hub.open(pods, replica_sets).await }.boxed()),
+            held: None,
+        }
+    }
+
+    /// Subscribes to `pods`, and to `replica_sets`, unless their namespaces are more than the
+    /// share of the context's watches that a list may take.
+    async fn open(&self, pods: Query, replica_sets: Option<Query>) -> Opened {
+        let mut namespaces = pods.namespaces.clone();
+        namespaces.sort();
+        namespaces.dedup();
+        if namespaces.len() > 1 {
+            let mut backoff = backoff();
+            let share = loop {
+                if let Some(share) = self.share(&pods.context).await {
+                    break share;
+                }
+                tokio::time::sleep(
+                    backoff
+                        .next()
+                        .expect("the backoff has no maximum of attempts"),
+                )
+                .await;
+            };
+            if namespaces.len() > share {
+                return Opened::PastShare;
+            }
+        }
+        let pods = match self.rows(pods).await {
+            Ok(pods) => pods,
+            Err(error) => return Opened::Refused(error),
+        };
+        let replica_sets = match replica_sets {
+            Some(query) => match self.rows(query).await {
+                Ok(replica_sets) => Some(replica_sets),
+                Err(error) => return Opened::Refused(error),
+            },
+            None => None,
+        };
+        Opened::Held(Held { pods, replica_sets })
+    }
+}
