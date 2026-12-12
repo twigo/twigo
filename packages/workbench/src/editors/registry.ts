@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
+import { scopeWords } from "../spaces/scope";
 import { KIND, parseAddress, SHARE } from "./address";
 import { EditorFocus } from "./focus";
 
@@ -161,8 +162,12 @@ export class Editors {
     string,
     { readonly space: string; readonly area: Area }
   >();
-  /** Titles editors set before their dock was attached, which a restored layout's panels do. */
-  readonly #titles = new Map<string, string>();
+  /**
+   * What each editor is called, as its provider or the editor says it: its tab
+   * adds the namespaces the editor owns. A restored layout's editors set theirs
+   * before their dock is attached.
+   */
+  readonly #names = new Map<string, string>();
   #closing: Closed[] = [];
   /** The last element outside the panel to hold the focus: where it goes back to when the panel hides. */
   #outside: HTMLElement | undefined;
@@ -189,8 +194,20 @@ export class Editors {
       throw new Error(`${provider.kind} is not a kind`);
     }
     this.#providers.add(provider);
+    const rescoped = provider.scopeChanges?.subscribe(() => {
+      let moved = false;
+      for (const api of this.#apis.values()) {
+        for (const panel of api.panels) {
+          if (this.resolve(panel.id) === provider) {
+            moved = this.#retitle(panel) || moved;
+          }
+        }
+      }
+      if (moved) this.changes.emit();
+    });
     this.changes.emit();
     return () => {
+      rescoped?.();
       this.#providers.delete(provider);
       this.changes.emit();
     };
@@ -276,7 +293,7 @@ export class Editors {
       if (uri === undefined || api.getPanel(uri)) continue;
       const [group] = api.groups;
       api.addPanel({
-        ...panelOf(uri, provider, false),
+        ...this.#panelOf(uri, provider, false),
         ...(group && {
           position: { referenceGroup: group, index: 0 },
           inactive: api.panels.length > 0,
@@ -306,8 +323,9 @@ export class Editors {
       this.#notifyClosed(panel.id);
       if (area === "panel") this.changes.emit();
     });
-    for (const [uri, title] of [...this.#titles]) {
-      if (api.getPanel(uri)) this.setTitle(uri, title);
+    for (const uri of this.#names.keys()) {
+      const panel = api.getPanel(uri);
+      if (panel && this.#retitle(panel)) this.changes.emit();
     }
     const added =
       area === "panel"
@@ -409,7 +427,7 @@ export class Editors {
         ? group?.panels.find((panel) => paramsOf(panel)?.preview)
         : undefined;
     const panel = api.addPanel({
-      ...panelOf(uri, provider, previewed),
+      ...this.#panelOf(uri, provider, previewed),
       ...(group && {
         position: side
           ? { referenceGroup: group, direction: "right" }
@@ -529,25 +547,23 @@ export class Editors {
     return this.#symbols.get(uri) ?? [];
   }
 
+  /** What an open editor is called, without the namespaces its tab adds when they are its own. */
   title(uri: string): string | undefined {
-    return this.#find(uri)?.panel.title;
+    const panel = this.#find(uri)?.panel;
+    return panel && (this.#names.get(uri) ?? panel.title);
   }
 
   /**
-   * Renames an open editor's tab, once the editor knows a better title. A
-   * restored layout's editors mount before their dock is attached, so a title
-   * set then waits for the attach.
+   * Renames an open editor, once the editor knows a better title: its tab
+   * says the new name, with the namespaces the editor owns after it, and is
+   * named by those words. A restored layout's editors mount before their dock
+   * is attached, so a title set then waits for the attach.
    */
   setTitle(uri: string, title: string): void {
+    const renamed = this.#names.get(uri) !== title;
+    this.#names.set(uri, title);
     const panel = this.#find(uri)?.panel;
-    if (!panel) {
-      this.#titles.set(uri, title);
-      return;
-    }
-    this.#titles.delete(uri);
-    if (panel.title === title) return;
-    panel.api.setTitle(title);
-    this.changes.emit();
+    if (panel && (this.#retitle(panel) || renamed)) this.changes.emit();
   }
 
   /**
@@ -765,7 +781,7 @@ export class Editors {
   #place(api: DockviewApi, uri: string, provider: EditorProvider): void {
     const group = api.activeGroup;
     api.addPanel({
-      ...panelOf(uri, provider, false),
+      ...this.#panelOf(uri, provider, false),
       ...(group && { position: { referenceGroup: group }, inactive: true }),
     });
   }
@@ -836,8 +852,38 @@ export class Editors {
     return undefined;
   }
 
+  #panelOf(uri: string, provider: EditorProvider, preview: boolean) {
+    const name = provider.title(new URL(uri));
+    this.#names.set(uri, name);
+    const params: EditorParams = { uri, preview };
+    return {
+      id: uri,
+      component: EDITOR_COMPONENT,
+      tabComponent: EDITOR_TAB,
+      title: this.#shown(provider, uri, name),
+      params,
+    };
+  }
+
+  /** What a tab says, and is named by: the editor's name, then the namespaces it owns. */
+  #shown(provider: EditorProvider, uri: string, name: string): string {
+    const scope = provider.scope?.(new URL(uri));
+    return scope?.own ? `${name} · ${scopeWords(scope.namespaces).all}` : name;
+  }
+
+  /** Whether the panel's title moved to what its tab should say. */
+  #retitle(panel: IDockviewPanel): boolean {
+    const name = this.#names.get(panel.id);
+    const provider = this.resolve(panel.id);
+    if (name === undefined || !provider) return false;
+    const shown = this.#shown(provider, panel.id, name);
+    if (panel.title === shown) return false;
+    panel.api.setTitle(shown);
+    return true;
+  }
+
   #notifyClosed(uri: string): void {
-    this.#titles.delete(uri);
+    this.#names.delete(uri);
     this.focus.closed(uri);
     for (const closed of this.#closed) closed(uri);
   }
@@ -853,17 +899,6 @@ export class Editors {
     );
     this.changes.emit();
   }
-}
-
-function panelOf(uri: string, provider: EditorProvider, preview: boolean) {
-  const params: EditorParams = { uri, preview };
-  return {
-    id: uri,
-    component: EDITOR_COMPONENT,
-    tabComponent: EDITOR_TAB,
-    title: provider.title(new URL(uri)),
-    params,
-  };
 }
 
 /** Whether a saved layout holds a panel; it is read back unchecked, so it is checked. */

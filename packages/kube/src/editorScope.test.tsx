@@ -86,6 +86,7 @@ test("a list with a scope of its own says it in its tab and in the title bar, wh
   await settle(1);
   expect(tabsIn("editor")).toEqual([HOME, OWN]);
   expect(tab()?.textContent).toBe("Pods · payments");
+  expect(screen.getByRole("tab", { name: "Pods · payments" })).toBe(tab());
   const fact = screen.getByRole("group", {
     name: "This list shows payments whatever the space's scope is",
   });

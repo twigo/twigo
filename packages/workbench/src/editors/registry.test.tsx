@@ -950,3 +950,30 @@ test("a title an editor sets as it mounts in a restored layout reaches its tab",
   expect(workbench.editors.title("twigo://prod-eu/late/a")).toBe("Renamed");
   expect(document.querySelector(".dv-tab")?.textContent).toBe("Renamed");
 });
+
+test("a restored layout's tab says the namespaces its editor owns after the title the editor sets as it mounts, and the editor's name stays without them", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  let renamed = false;
+  workbench.editors.register({
+    kind: "late",
+    title: nameOf,
+    scope: () => ({ namespaces: ["payments"], own: true, tooltip: "own" }),
+    component: function Late({ uri }) {
+      useEffect(() => {
+        if (renamed) workbench.editors.setTitle(uri, "Renamed");
+      }, [uri]);
+      return <p>body of {uri}</p>;
+    },
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/late/a");
+  });
+  await act(() => Promise.resolve());
+  expect(screen.getByRole("tab", { name: "a · payments" })).toBeTruthy();
+  cleanup();
+  renamed = true;
+  render(<WorkbenchView workbench={workbench} />);
+  expect(screen.getByRole("tab", { name: "Renamed · payments" })).toBeTruthy();
+  expect(workbench.editors.title("twigo://prod-eu/late/a")).toBe("Renamed");
+});

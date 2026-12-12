@@ -674,6 +674,9 @@ const NOTE = (name: string) => `twigo://prod-eu/note/${name}`;
 const editorCrumb = (container: HTMLElement) =>
   container.querySelector("header > div:first-child > span");
 
+const lastCrumb = (container: HTMLElement) =>
+  container.querySelector("header > div:first-child > span:last-child");
+
 test("the breadcrumb ends with the active editor's title, a fact in the strong role that follows the active editor and its renames", async () => {
   const { workbench, container } = await withEditors();
   expect(editorCrumb(container)).toBeNull();
@@ -749,6 +752,9 @@ test("an editor with namespaces of its own puts them in the breadcrumb as a fact
     "deployments · payments, auth",
   );
   expect(
+    screen.getByRole("tab", { name: "deployments · payments, auth" }),
+  ).toBe(tabOf(PLACED));
+  expect(
     screen.getByRole("button", { name: "Close deployments · payments, auth" }),
   ).toBeTruthy();
 
@@ -802,4 +808,56 @@ test("the scope crumb is the space's again where the editor says nothing of its 
   });
   expect(picker()).not.toBeNull();
   expect(screen.queryByRole("group", { name: SAYS })).toBeNull();
+});
+
+test("a tab's name is the words it shows, and the breadcrumb ends with the title without the namespaces its scope crumb says", async () => {
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  const { workbench, container } = await withEditors();
+  const other = "twigo://prod-eu/placed/pods";
+  act(() => {
+    workbench.editors.open(PLACED);
+    workbench.editors.open(other);
+  });
+  expect(screen.getByRole("tab", { name: "deployments · payments" })).toBe(
+    tabOf(PLACED),
+  );
+  expect(screen.getByRole("tab", { name: "pods · payments" })).toBe(
+    tabOf(other),
+  );
+  expect(lastCrumb(container)?.textContent).toBe("pods");
+  expect(workbench.editors.title(PLACED)).toBe("deployments");
+
+  act(() => {
+    workbench.editors.setTitle(other, "Pods");
+  });
+  expect(screen.getByRole("tab", { name: "Pods · payments" })).toBe(
+    tabOf(other),
+  );
+  expect(lastCrumb(container)?.textContent).toBe("Pods");
+});
+
+test("a tab takes the namespaces into its name as its editor's scope changes, and drops them when the scope is the space's", async () => {
+  shown = undefined;
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe("deployments");
+
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  act(() => {
+    scoped.emit();
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe(
+    "deployments · payments",
+  );
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments · payments",
+  );
+
+  shown = undefined;
+  act(() => {
+    scoped.emit();
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe("deployments");
 });

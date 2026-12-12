@@ -43,7 +43,6 @@ import {
   useChanges,
   useWorkbench,
 } from "../react";
-import { scopeWords } from "../spaces/scope";
 import { KubeconfigFailures } from "./KubeconfigFailures";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import {
@@ -464,7 +463,6 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const provider = params && editors.resolve(params.uri);
   const dirty = params !== undefined && editors.isDirty(params.uri);
   useChanges(provider?.session?.changes ?? NEVER);
-  useChanges(provider?.scopeChanges ?? NEVER);
   const state = params && provider?.session?.state(params.uri);
   if (params && provider?.icon && editors.isPermanent(params.uri)) {
     const Icon = provider.icon;
@@ -481,9 +479,7 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
     );
   }
   const scope = params && provider?.scope?.(new URL(params.uri));
-  const title = scope?.own
-    ? `${api.title ?? ""} · ${scopeWords(scope.namespaces).all}`
-    : (api.title ?? "");
+  const title = api.title ?? "";
   const cutInTheMiddle =
     provider?.titleEndTells === true || scope?.own === true;
   return (

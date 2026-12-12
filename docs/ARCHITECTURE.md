@@ -1155,7 +1155,7 @@ First Go to folds to its icon and its key, ⌘P, which still open quick access; 
 Each crumb is cut in the middle, a fixed head and tail around a middle that shrinks to no less than 2em, so that a whole glyph and the ellipsis always show.
 The scope and the editor's title share what the name leaves them, and the name is cut only once both are at their floors: the name is what the space's colour and the chip belong to, and the other two say where in it you are.
 The name keeps 28 characters, head and tail together, its tail the part after its last `:` or `/` while that leaves the head 4 characters, 1 to 24, else its last 12, so that an EKS ARN keeps its cluster's name; the scope keeps 16, its tail the part after its name's last `-` by the same rule, so `All namespaces` is never cut, and no text as short as its floor is; the editor's title keeps the 16 of a tab's, cut as a tab cuts it.
-The last crumb is the active editor's title as its tab says it, in the strong role at weight 600, and with no editor open the breadcrumb ends at the scope.
+The last crumb is the active editor's title without the namespaces its tab adds when they are its own, since the scope crumb beside it says them, in the strong role at weight 600, and with no editor open the breadcrumb ends at the scope.
 The scope crumb says the namespaces of what the active editor shows (4.2): `All namespaces`, or the first namespace cut in the middle and `+N` for the others, with every name in its tooltip, so a scope of any length takes no more of the bar than one long name, and the hidden copy that decides the stages measures that form.
 The crumbs' accessible names say what they hold, `Switch space, prod-eu` and `Select namespace, payments +2`.
 Go to is a fill on `--well` as a field is, its name its text, `Go to`, or, folded, its icon as an image of the same words, and its key a shortcut that `aria-keyshortcuts` says.
@@ -1197,6 +1197,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   The scope crumb says the space's namespace scope and opens the namespace picker where the active editor follows it: a list with no namespaces in its URI, any other editor, and no editor.
   An editor's registration can say the namespaces it shows instead (`scope(uri)`, and `scopeChanges` for an answer that depends on what the editor learns later), and `kube` does for lists and objects.
   A list whose URI names namespaces of its own, of a kind that has namespaces, shows them as a fact with a pin; its tooltip says it shows them whatever the space's scope is, and its tab says them after its title, `Deployments · payments`, cut in the middle as a title that ends in what tells tabs apart is.
+  The workbench gives the panel that title, so dockview names the tab by the words it shows, and two such lists of one kind in different namespaces are told apart by name too.
   An object's page shows its namespace as a fact with no pin, and its tooltip says `checkout-api is in payments`; a cluster-scoped object leaves the crumb as the space's.
   The space's scope stays reachable while such an editor is active through the `ns ` prefix of quick access.
   Where the bar is too narrow, the scope is among the last of the bar's parts to give way, cut in the middle (4.1).
