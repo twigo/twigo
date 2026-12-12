@@ -206,7 +206,7 @@ export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "con
  * Whether [`GetValues`] sends their values: a ConfigMap's text
  * values, never a Secret's.
  */
-readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList;
+readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas;
 
 /**
  * Why the gate stopped it.
@@ -2164,6 +2164,44 @@ user: string,
  * in at install.
  */
 defaults: string, };
+
+export type ReplicaSetPods = { 
+/**
+ * Its `deployment.kubernetes.io/revision`; none where it has none.
+ */
+revision: number | null, replicaSet: ObjectRef, 
+/**
+ * Its pods that are ready.
+ */
+ready: number, 
+/**
+ * Its pods that exist and are not ready.
+ */
+unready: number, 
+/**
+ * The pods it wants and has not made.
+ */
+missing: number, 
+/**
+ * Success while every pod it wants is ready; else Warning, or Danger
+ * where a finding says the rollout is stuck. The tone of its pods that
+ * are not ready and of its count.
+ */
+tone: Tone, };
+
+/**
+ * What a Deployment wants and what its ReplicaSets run of it, which the page
+ * draws as a bar of one segment for each pod and a line for each ReplicaSet.
+ */
+export type Replicas = { 
+/**
+ * The Deployment's `spec.replicas`.
+ */
+desired: number, 
+/**
+ * The ReplicaSets that have pods or want them, oldest revision first.
+ */
+groups: Array<ReplicaSetPods>, };
 
 /**
  * What "Report a Problem" shows (ARCHITECTURE 4.10): facts for the issue and

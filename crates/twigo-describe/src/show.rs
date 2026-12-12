@@ -128,20 +128,29 @@ pub(crate) fn toned(text: impl Into<String>, tone: Tone) -> Shown {
 /// A link to an object of a kind the describer knows; `namespace` is the
 /// describer's, which the webview drops for a cluster-scoped kind.
 pub(crate) fn link(
-    (group, version, kind): (&str, &str, &str),
+    kind: (&str, &str, &str),
     namespace: Option<&str>,
     name: &str,
     shown: impl Into<String>,
 ) -> Shown {
     Shown::Link {
-        target: ObjectRef {
-            group: group.to_owned(),
-            version: version.to_owned(),
-            kind: kind.to_owned(),
-            namespace: namespace.map(str::to_owned),
-            name: name.to_owned(),
-        },
+        target: object_ref(kind, namespace, name),
         text: shown.into(),
+    }
+}
+
+/// The object a link points at, as [`link`] names it.
+pub(crate) fn object_ref(
+    (group, version, kind): (&str, &str, &str),
+    namespace: Option<&str>,
+    name: &str,
+) -> ObjectRef {
+    ObjectRef {
+        group: group.to_owned(),
+        version: version.to_owned(),
+        kind: kind.to_owned(),
+        namespace: namespace.map(str::to_owned),
+        name: name.to_owned(),
     }
 }
 

@@ -575,3 +575,51 @@ test("a container's groups draw open only where the filter narrowed their rows: 
   expect(narrowed("!db_host")).toEqual([env]);
   expect(narrowed("containers")).toEqual([]);
 });
+
+test("a filter keeps the bar of a Deployment's ReplicaSets whole and counts the lines that match", () => {
+  const replicaSet = (name: string) => ({
+    group: "apps",
+    version: "v1",
+    kind: "ReplicaSet",
+    namespace: "payments",
+    name,
+  });
+  const rollout: Section = {
+    id: "core.rollout",
+    title: "Rollout",
+    summary: [],
+    tone: null,
+    fold: "open",
+    blocks: [
+      {
+        type: "replicas",
+        desired: 5,
+        groups: [
+          {
+            revision: 3,
+            replicaSet: replicaSet("checkout-api-6c8d"),
+            ready: 3,
+            unready: 0,
+            missing: 0,
+            tone: "success",
+          },
+          {
+            revision: 4,
+            replicaSet: replicaSet("checkout-api-7d9f"),
+            ready: 0,
+            unready: 2,
+            missing: 0,
+            tone: "danger",
+          },
+        ],
+      },
+    ],
+  };
+  const byRevision = viewOf(rollout, filterOf("revision 4"), false);
+  expect(byRevision.matches).toBe(1);
+  expect(byRevision.blocks).toEqual(rollout.blocks);
+  expect(viewOf(rollout, filterOf("6c8d"), false).matches).toBe(1);
+  expect(viewOf(rollout, filterOf("0 of 2"), false).matches).toBe(1);
+  expect(viewOf(rollout, filterOf("checkout"), false).matches).toBe(2);
+  expect(viewOf(rollout, filterOf("nothing"), false).blocks).toEqual([]);
+});

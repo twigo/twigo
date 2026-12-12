@@ -36,6 +36,7 @@ export * from "./components/pill";
 export * from "./components/property-list";
 export * from "./components/search-field";
 export * from "./components/section";
+export * from "./components/segment-bar";
 export * from "./components/segmented";
 export * from "./components/stat-tile";
 export * from "./components/status-dot";

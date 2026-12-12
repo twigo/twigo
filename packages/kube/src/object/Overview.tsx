@@ -41,6 +41,7 @@ import {
 import { outlineOf, type Outline } from "./outline";
 import type { GroupFolds, PageStates } from "./pageStates";
 import type { Reveal } from "./reveal";
+import { ReplicasView } from "./ReplicasView";
 import { RevealButton } from "./RevealButton";
 import { numericColumns } from "./numeric";
 import { unexplained } from "./conditions";
@@ -355,6 +356,8 @@ function BlockView({
           onOpen={onOpen}
         />
       );
+    case "replicas":
+      return <ReplicasView replicas={block} onOpen={onOpen} />;
   }
 }
 

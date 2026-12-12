@@ -3,11 +3,14 @@
 //! `describeDaemonSet`), their rollout and their pods as a live list.
 
 use serde_json::Value;
-use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown, Vital};
+use twigo_ipc::{
+    Block, Finding, ReplicaSetPods, Replicas, Section, Span, Tone, Value as Shown, Vital,
+};
 
 use crate::revisions::{self, REVISION, controlled, same_template};
 use crate::show::{
-    Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, list, plain, said, section, toned,
+    Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, object_ref, plain, said, section,
+    toned,
 };
 use crate::template::{self, PODS};
 use crate::{Described, Fact, Found, Input, Need, text};
@@ -53,14 +56,6 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         number("replicas"),
     );
     let revision = text(&object["metadata"]["annotations"][REVISION]);
-    let mut fields = Fields::default();
-    let unavailable = number("unavailableReplicas");
-    let replicas = format!(
-        "{desired} desired | {updated} updated | {total} total | {} available | {unavailable} unavailable",
-        number("availableReplicas"),
-    );
-    fields.add("Replicas", plain(replicas));
-    fields.maybe("Revision", revision.clone().map(plain));
     let found = fact(input.facts, &replica_sets(object)[0]);
     let owned: Option<Vec<&Value>> = match found {
         Some(Found::Listed { objects }) => Some(controlled(objects, &uid)),
@@ -75,6 +70,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             .iter()
             .find_map(|(finding, subject)| (*subject == id).then_some(finding))
     };
+    let danger = about(ROLLOUT).is_some_and(|finding| finding.tone == Tone::Danger);
     let paused = spec["paused"] == true;
     let rolling = updated < desired || total > updated;
     let (summary, tone) = said(about(ROLLOUT), || {
@@ -95,11 +91,12 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         summary,
         tone,
         ..rollout(
-            fields,
             found,
             owned.as_deref().unwrap_or_default(),
-            new,
             namespace.as_deref(),
+            desired,
+            status,
+            danger,
         )
     }];
     if let Some(owned) = &owned {
@@ -293,51 +290,96 @@ fn new_replica_set<'a>(deployment: &Value, owned: &[&'a Value]) -> Option<&'a Va
         .copied()
 }
 
-/// What the Deployment's rollout is at: `fields` first, then the new
-/// ReplicaSet and the old ones that still have replicas, as kubectl names
-/// them; its revisions are the History view's.
+/// What the Deployment's rollout is at: its pods by the ReplicaSet that runs
+/// them, or, where its ReplicaSets are not listed, its own counts; its
+/// revisions are the History view's.
 fn rollout(
-    mut fields: Fields,
     found: Option<&Found>,
     owned: &[&Value],
-    new: Option<&Value>,
     namespace: Option<&str>,
+    desired: u64,
+    status: &Value,
+    danger: bool,
 ) -> Section {
-    if let Some(Found::Unavailable { message }) = found {
-        fields.add("ReplicaSets", plain(message.clone()));
-    }
-    let replicas = |rs: &Value| {
-        format!(
-            "{}/{} replicas created",
-            rs["status"]["replicas"].as_u64().unwrap_or_default(),
-            rs["spec"]["replicas"].as_u64().unwrap_or_default()
-        )
+    let blocks = if matches!(found, Some(Found::Listed { .. })) {
+        vec![Block::Replicas(replicas(desired, owned, namespace, danger))]
+    } else {
+        let mut fields = Fields::default();
+        fields.add("Replicas", own_counts(desired, status));
+        if let Some(Found::Unavailable { message }) = found {
+            fields.add("ReplicaSets", plain(message.clone()));
+        }
+        vec![Block::Fields { fields: fields.0 }]
     };
-    let linked = |rs: &Value| {
-        let name = rs["metadata"]["name"].as_str().unwrap_or_default();
-        link(
-            REPLICA_SET,
-            namespace,
-            name,
-            format!("{name} ({})", replicas(rs)),
-        )
-    };
-    if matches!(found, Some(Found::Listed { .. })) {
-        fields.add("New ReplicaSet", new.map_or_else(|| plain("none"), linked));
-        let old: Vec<Shown> = owned
-            .iter()
-            .filter(|rs| {
-                new.is_none_or(|new| new["metadata"]["uid"] != rs["metadata"]["uid"])
-                    && rs["spec"]["replicas"].as_u64() != Some(0)
-            })
-            .map(|rs| linked(rs))
-            .collect();
-        fields.add(
-            "Old ReplicaSets",
-            list(old).unwrap_or_else(|| plain("none")),
-        );
+    section(ROLLOUT, "Rollout", blocks)
+}
+
+/// The counts the Deployment's own status holds, in kubectl's words
+/// (`describeDeployment`).
+fn own_counts(desired: u64, status: &Value) -> Shown {
+    let number = |key: &str| status[key].as_u64().unwrap_or_default();
+    plain(format!(
+        "{desired} desired | {} updated | {} total | {} available | {} unavailable",
+        number("updatedReplicas"),
+        number("replicas"),
+        number("availableReplicas"),
+        number("unavailableReplicas"),
+    ))
+}
+
+fn saturating(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// The ReplicaSets that have pods or want them, oldest revision first, each
+/// with the pods it has ready, the pods it has not, and the pods it wants and
+/// has not made. A ReplicaSet scaled to zero is History's.
+fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: bool) -> Replicas {
+    let count = |value: &Value| saturating(value.as_u64().unwrap_or_default());
+    let mut running: Vec<&Value> = owned
+        .iter()
+        .copied()
+        .filter(|rs| count(&rs["spec"]["replicas"]) > 0 || count(&rs["status"]["replicas"]) > 0)
+        .collect();
+    running.sort_by_key(|rs| revision_of(rs));
+    let groups = running
+        .into_iter()
+        .map(|rs| {
+            let ready = count(&rs["status"]["readyReplicas"]);
+            let made = count(&rs["status"]["replicas"]);
+            let unready = made.saturating_sub(ready);
+            let missing = count(&rs["spec"]["replicas"]).saturating_sub(made);
+            let tone = match (unready == 0 && missing == 0, danger) {
+                (true, _) => Tone::Success,
+                (false, true) => Tone::Danger,
+                (false, false) => Tone::Warning,
+            };
+            ReplicaSetPods {
+                revision: revision_of(rs),
+                replica_set: object_ref(
+                    REPLICA_SET,
+                    namespace,
+                    rs["metadata"]["name"].as_str().unwrap_or_default(),
+                ),
+                ready,
+                unready,
+                missing,
+                tone,
+            }
+        })
+        .collect();
+    Replicas {
+        desired: saturating(desired),
+        groups,
     }
-    section(ROLLOUT, "Rollout", vec![Block::Fields { fields: fields.0 }])
+}
+
+/// A ReplicaSet's number in the Deployment's history; none where it has none
+/// or kubectl cannot read it.
+fn revision_of(replica_set: &Value) -> Option<u64> {
+    text(&replica_set["metadata"]["annotations"][REVISION])?
+        .parse()
+        .ok()
 }
 
 fn span(text: &str) -> Span {

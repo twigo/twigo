@@ -156,6 +156,8 @@ export type {
   ReleaseRef,
   Related,
   RelatedObject,
+  ReplicaSetPods,
+  Replicas,
   Revision,
   RevisionLine,
   RollbackPreviewed,

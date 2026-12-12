@@ -1034,46 +1034,22 @@
           "fold": "open",
           "blocks": [
             {
-              "type": "fields",
-              "fields": [
+              "type": "replicas",
+              "desired": 2,
+              "groups": [
                 {
-                  "label": "Replicas",
-                  "value": {
-                    "type": "text",
-                    "text": "2 desired | 2 updated | 2 total | 2 available | 0 unavailable"
+                  "revision": 2,
+                  "replicaSet": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "ReplicaSet",
+                    "namespace": "overview",
+                    "name": "web-54454cf656"
                   },
-                  "default": false
-                },
-                {
-                  "label": "Revision",
-                  "value": {
-                    "type": "text",
-                    "text": "2"
-                  },
-                  "default": false
-                },
-                {
-                  "label": "New ReplicaSet",
-                  "value": {
-                    "type": "link",
-                    "target": {
-                      "group": "apps",
-                      "version": "v1",
-                      "kind": "ReplicaSet",
-                      "namespace": "overview",
-                      "name": "web-54454cf656"
-                    },
-                    "text": "web-54454cf656 (2/2 replicas created)"
-                  },
-                  "default": false
-                },
-                {
-                  "label": "Old ReplicaSets",
-                  "value": {
-                    "type": "text",
-                    "text": "none"
-                  },
-                  "default": false
+                  "ready": 2,
+                  "unready": 0,
+                  "missing": 0,
+                  "tone": "success"
                 }
               ]
             }
