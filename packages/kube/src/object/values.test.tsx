@@ -162,6 +162,23 @@ test("a name that is a link has its whole text in its tooltip, where its copy ic
   expect(container.querySelector("button")?.getAttribute("title")).toBe(text);
 });
 
+test("a link to an object is content text with a quiet underline, in the role links have", () => {
+  view({
+    type: "link",
+    target: {
+      group: "apps",
+      version: "v1",
+      kind: "ReplicaSet",
+      namespace: "payments",
+      name: "checkout-api-7d9f8c6b5",
+    },
+    text: "checkout-api-7d9f8c6b5",
+  });
+  expect([...screen.getByRole("button").classList]).toEqual(
+    expect.arrayContaining(["text-content", "underline", "decoration-quiet"]),
+  );
+});
+
 test.each([
   ["words after it", "", " (40/40 replicas created)"],
   ["words around it", "key tls.crt of Secret ", ", optional"],

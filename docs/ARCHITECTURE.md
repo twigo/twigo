@@ -2213,6 +2213,7 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
 - **Tokens (`theme.css`).**
   - An azure brand pair (`--brand` at oklch hue ≈245).
     Changing that pair re-skins the app.
+    The brand marks matches, the focus ring, the cell flash and primary actions, and accents such as a pod that joined a logs tab; a selected row is a neutral overlay a step above the active state, and a link is content text underlined 1 px in the quiet role, 3 px off the text, whose underline takes the content colour on hover and focus ([decision](decisions/text-roles-and-type-scale.md)), so that blue does not also say what a context coloured blue says.
   - Neutral greys of Twigo's own, an app's chrome and not a tinted dashboard: surfaces and text roles at chroma 0.008 and hue 250, beside the brand's.
     The shell and the side bars share one tone and the editor is the surface that stands out: white under a 0.975 shell on light; on dark the darkest, 0.185 under a 0.218 shell, as VS Code's Dark 2026, JetBrains Islands and Zed arrange them, with card 0.25 and popover 0.27 above both.
     Text stays below white on dark: content at 0.90, and strong, kept for titles and the row in hand, at 0.96.

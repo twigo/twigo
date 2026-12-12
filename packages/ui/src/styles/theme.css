@@ -63,10 +63,11 @@
   --ring: var(--brand);
 
   /* States are ALPHA overlays so they composite over any surface (not a solid
-     fill that only works on one). Selection = a calm brand tint. */
+     fill that only works on one). Selection is neutral, a step above the
+     active state: the brand is for matches, focus and primary actions. */
   --row-hover: oklch(0 0 0 / 4%);
   --row-active: oklch(0 0 0 / 7%);
-  --selected: color-mix(in oklab, var(--brand) 10%, oklch(0 0 0 / 4%));
+  --selected: oklch(0 0 0 / 11.5%);
   --selected-unfocused: oklch(0 0 0 / 6%);
   --row-hover-layer: linear-gradient(var(--row-hover), var(--row-hover));
 
@@ -211,7 +212,7 @@
 
   --row-hover: oklch(1 0 0 / 4%);
   --row-active: oklch(1 0 0 / 8%);
-  --selected: color-mix(in oklab, var(--brand) 16%, oklch(1 0 0 / 6%));
+  --selected: oklch(1 0 0 / 12%);
   --selected-unfocused: oklch(1 0 0 / 8%);
   --row-hover-layer: linear-gradient(var(--row-hover), var(--row-hover));
 
