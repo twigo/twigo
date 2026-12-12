@@ -411,27 +411,36 @@ test.each(THEMES)("%s: the selected row's fill takes no brand", (theme) => {
   expect(tokens[theme].get("selected-unfocused")).not.toContain("brand");
 });
 
+const stepOver = (fill: Color, other: Color, theme: Theme) => {
+  const ratio = fill.contrast(other, "WCAG21");
+  const further =
+    theme === "light"
+      ? fill.luminance < other.luminance
+      : fill.luminance > other.luminance;
+  return further ? ratio : -ratio;
+};
+
 test.each(THEMES)(
-  "%s: the selected fill lies at least a step over the active and the hovered fill, and the unfocused selection at least a step under it, over the shell, the editor, a card and a popover",
+  "%s: the selected fill lies at least a step over the active and the hovered fill, and the unfocused selection at least a step under it, in the direction the theme's fills move from the surface, over the shell, the editor, a card and a popover",
   (theme) => {
     const found = WELLED.flatMap((on) => {
       const selected = fillOn("selected", theme, on);
-      const between = (name: string) =>
-        selected.contrast(fillOn(name, theme, on), "WCAG21");
+      const beyond = (name: string) =>
+        stepOver(selected, fillOn(name, theme, on), theme);
       return [
         reading(
-          `selected against row-active on ${on}`,
-          between("row-active"),
+          `selected over row-active on ${on}`,
+          beyond("row-active"),
           SELECTED_STEP,
         ),
         reading(
-          `selected against row-hover on ${on}`,
-          between("row-hover"),
+          `selected over row-hover on ${on}`,
+          beyond("row-hover"),
           SELECTED_STEP,
         ),
         reading(
-          `selected against selected-unfocused on ${on}`,
-          between("selected-unfocused"),
+          `selected over selected-unfocused on ${on}`,
+          beyond("selected-unfocused"),
           HOVER_STEP,
         ),
       ];
