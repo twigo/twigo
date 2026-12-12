@@ -28,9 +28,11 @@ import {
   parseForwardUri,
   parseTerminalUri,
   parseManifestUri,
+  parseHomeUri,
   readAddress,
   terminalUri,
   manifestUri,
+  homeUri,
   openedUri,
 } from "./uri";
 
@@ -121,6 +123,18 @@ test.each([
   "twigo://dev/object/manifest-1",
 ])("%s is no new manifest", (uri) => {
   expect(parseManifestUri(uri)).toBeUndefined();
+});
+
+test("a space's home round-trips through its address, which names the space and nothing else", () => {
+  expect(homeUri({ space: "dev+qa" })).toBe("twigo://dev%2Bqa/home");
+  expect(parseHomeUri("twigo://dev%2Bqa/home")).toEqual({ space: "dev+qa" });
+  for (const refused of [
+    "twigo:///home",
+    "twigo://dev/home/payments",
+    "twigo://dev/object/home",
+  ]) {
+    expect(parseHomeUri(refused)).toBeUndefined();
+  }
 });
 
 test.each([
@@ -268,6 +282,7 @@ test("the kinds are the table's rows, none named as the workbench's own, and onl
     "forward",
     "helm",
     "helm-list",
+    "home",
     "list",
     "logs",
     "manifest",
@@ -297,6 +312,7 @@ test("a shared link is read through its kind's row, and only where the kind can 
     },
   });
   for (const local of [
+    "home",
     "terminal/1",
     "forward/7",
     "exec/auth/api-0/api",

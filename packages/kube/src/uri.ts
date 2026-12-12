@@ -442,6 +442,28 @@ export function parseManifestUri(uri: string): ManifestInput | undefined {
   return readIn(MANIFEST, uri);
 }
 
+export const HOME_KIND = "home";
+
+/** A space's home, the first tab of its editor area (ARCHITECTURE 4.1, 4.3): `twigo://<space>/home`, with no rest. It shows the cluster, which no link carries. */
+interface HomeInput {
+  readonly space: string;
+}
+
+const HOME: Kind<object> = {
+  name: HOME_KIND,
+  shareable: false,
+  format: () => path(),
+  parse: ({ path: parts }) => (parts.length === 0 ? {} : undefined),
+};
+
+export function homeUri({ space }: HomeInput): string {
+  return formatIn(HOME, space, {});
+}
+
+export function parseHomeUri(uri: string): HomeInput | undefined {
+  return readIn(HOME, uri);
+}
+
 export const DIFF_KIND = "diff";
 
 const PARTS: readonly ComparedPart[] = ["values", "defaults", "manifest"];
@@ -659,6 +681,7 @@ export const KINDS: readonly {
   TERMINAL,
   FORWARD,
   MANIFEST,
+  HOME,
   DIFF,
   DRAFT,
 ];
