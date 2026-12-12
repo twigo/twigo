@@ -229,7 +229,11 @@ export function SpaceDock({
         const uri = pressedEditor(api, target);
         if (uri === undefined) return;
         event.preventDefault();
+        // Dockview's tab strip closes a focused tab on these keys by the
+        // panel's own api, past the editor service, so a permanent tab stops
+        // the press here too.
         event.stopPropagation();
+        if (workbench.editors.isPermanent(uri)) return;
         const next = neighbourTab(api, target);
         const dock = event.currentTarget;
         workbench.editors.dismiss(uri);

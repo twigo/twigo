@@ -551,10 +551,12 @@ export class Editors {
   }
 
   /**
-   * Closes an editor. One that belongs to another space than its area shows
-   * closes when that space's dock is mounted, as an open for it waits.
+   * Closes an editor, unless it is its space's permanent one. One that belongs
+   * to another space than its area shows closes when that space's dock is
+   * mounted, as an open for it waits.
    */
   close(uri: string): void {
+    if (this.isPermanent(uri)) return;
     this.#waiting.delete(uri);
     const open = this.#find(uri);
     if (open) {
@@ -576,9 +578,10 @@ export class Editors {
    * leaves its maximize, and gives the focus back to the element that held it
    * before the panel took it, else to the editor area's active editor; closed
    * by the app, as {@link close} does, the panel stays as it is. The editor
-   * can be brought back with {@link reopen}.
+   * can be brought back with {@link reopen}. A permanent editor stays.
    */
   dismiss(uri: string): void {
+    if (this.isPermanent(uri)) return;
     const open = this.#find(uri);
     if (!open) {
       this.close(uri);

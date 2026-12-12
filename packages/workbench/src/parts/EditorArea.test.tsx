@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { House } from "lucide-react";
 import type { SerializedDockview } from "dockview-react";
@@ -946,4 +947,58 @@ test("the permanent editor does not move into a group of its own, nor float, by 
   await move();
   expect(groups()).toBe(before + 1);
   expect(tabsIn("editor")).toEqual([HOME, A]);
+});
+
+test("nothing that closes an editor closes the permanent one: close, dismiss, the command and its key, a middle click and Delete on its tab", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open(A);
+    workbench.editors.open(B);
+  });
+  const middleClick = (inTab: HTMLElement) =>
+    fireEvent(
+      inTab,
+      new MouseEvent("auxclick", {
+        button: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+  act(() => {
+    workbench.editors.close(HOME);
+    workbench.editors.dismiss(HOME);
+    middleClick(within(tabOf(HOME)).getByRole("img", { name: "Home" }));
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  act(() => {
+    fireEvent.keyDown(tabOf(HOME), { key: "Delete" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  act(() => {
+    fireEvent.keyDown(tabOf(HOME), { key: "Backspace" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+
+  act(() => {
+    workbench.editors.activate(HOME);
+  });
+  await act(async () => {
+    await workbench.commands.execute(
+      "workbench.action.closeActiveEditor",
+      workbench.keys.lookup(null),
+    );
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  expect(workbench.editors.lastClosed("prod-eu")).toBeUndefined();
+
+  act(() => {
+    middleClick(within(tabOf(A)).getByText("a"));
+    fireEvent.keyDown(tabOf(B), { key: "Delete" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME]);
+  expect(workbench.editors.active).toBe(HOME);
 });
