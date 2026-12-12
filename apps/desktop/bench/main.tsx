@@ -15,7 +15,8 @@ import {
 } from "@twigo/workbench";
 import { installNativeMenu } from "../src/nativeMenu";
 import { installZoom } from "../src/zoom";
-import { driveCase } from "./case";
+import { BACKGROUND_SUFFIX, foregroundOf } from "./background";
+import { contextsOf, driveCase, hiddenFor } from "./case";
 import { drive, podsUri, touch } from "./driver";
 import { fullRun } from "./order";
 import { Probe } from "./probe";
@@ -80,25 +81,30 @@ function whileVisible<T>(work: () => Promise<T>): Promise<T> {
   });
 }
 
-/** The one context TWIGO_KUBECONFIG names, the harness's cluster or a reader's, and its space. */
+/**
+ * The contexts TWIGO_KUBECONFIG names, the harness's cluster or a reader's and
+ * for `background` a copy of it, and the space of the first.
+ */
 async function benchSpace(
   workbench: Workbench,
+  wanted: number,
 ): Promise<{ space: string; context: string; openedAt: number }> {
   const deadline = performance.now() + CATALOG_WAIT_MS;
   while (workbench.catalog.list === undefined) {
     if (performance.now() > deadline) throw new Error("no catalog");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  const [context, ...others] = workbench.catalog.list;
-  if (!context || others.length > 0) {
+  const names = workbench.catalog.list.map(({ name }) => name);
+  const context = names.length === wanted ? foregroundOf(names) : undefined;
+  if (!context) {
     throw new Error(
-      `the bench needs one context, its cluster's; the catalog lists ${String(workbench.catalog.list.length)}`,
+      `the catalog lists ${String(names.length)} contexts and the case needs ${String(wanted)}: its cluster's, and for background a copy of it named …${BACKGROUND_SUFFIX}`,
     );
   }
   const openedAt = performance.now();
   return {
-    space: (await workbench.spaces.open(context.name)).id,
-    context: context.name,
+    space: (await workbench.spaces.open(context)).id,
+    context,
     openedAt,
   };
 }
@@ -129,15 +135,20 @@ function becomes(state: DocumentVisibilityState): Promise<void> {
 }
 
 /**
- * Hides the window as `idle.json` or `idle-sessions.json` says, and writes
- * what the page says of its visibility. The app then quits, or shows the
- * window again, which the sessions wait for.
+ * Hides the window as `idle.json` or `idle-sessions.json` says, for 45 s or
+ * for `seconds`, and writes what the page says of its visibility. The app
+ * then quits, or shows the window again, which the sessions wait for.
  */
-async function hide(name: string, hidden: string, quit: boolean) {
+async function hide(
+  name: string,
+  hidden: string,
+  quit: boolean,
+  seconds?: number,
+) {
   const hiding = becomes("hidden").then(() =>
     write(hidden, { visibility: document.visibilityState }),
   );
-  await invoke("plugin:twigo-bench|idle", { name, quit });
+  await invoke("plugin:twigo-bench|idle", { name, quit, seconds });
   await hiding;
 }
 
@@ -166,7 +177,10 @@ async function run(container: HTMLElement) {
       <WorkbenchView workbench={workbench} />
     </StrictMode>,
   );
-  const { space, context, openedAt } = await benchSpace(workbench);
+  const { space, context, openedAt } = await benchSpace(
+    workbench,
+    contextsOf(name),
+  );
   if (name !== null) {
     const results = await whileVisible(() =>
       driveCase(workbench, probe, {
@@ -179,7 +193,7 @@ async function run(container: HTMLElement) {
       }),
     );
     await write("case", results);
-    await hide("idle", "hidden", true);
+    await hide("idle", "hidden", true, hiddenFor(name));
     return;
   }
   await fullRun({

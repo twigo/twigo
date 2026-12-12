@@ -18,8 +18,20 @@ export interface HomeResults {
   items: number;
 }
 
-/** The rows of the home's Needs attention, or none for its words that nothing does, and undefined while it draws neither. */
-export function attentionRows(): number | undefined {
+/**
+ * The rows of the home's Needs attention, or none for its words that nothing
+ * does, and undefined while it draws neither, or where `space` names the
+ * space whose home is on screen and another's is.
+ */
+export function attentionRows(space?: string): number | undefined {
+  if (
+    space !== undefined &&
+    ![...document.querySelectorAll("h1")].some(
+      (heading) => heading.textContent === space,
+    )
+  ) {
+    return undefined;
+  }
   const section = document.querySelector(
     'section[aria-label="Needs attention"]',
   );

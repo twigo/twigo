@@ -3,7 +3,15 @@ import type { ListBatch, PartState, ViewState } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allReady, CASES, driveCase, settled } from "./case";
+import { foregroundOf } from "./background";
+import {
+  allReady,
+  CASES,
+  contextsOf,
+  driveCase,
+  hiddenFor,
+  settled,
+} from "./case";
 import { attentionRows } from "./home";
 import { filters, LOW_POWER_MODE, open, sleep } from "./driver";
 import { ListProbe, type Probe } from "./probe";
@@ -132,13 +140,15 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
       }),
     ).rejects.toBe(opened);
   }
-  await expect(
-    driveCase({} as unknown as Workbench, probe, {
-      ...steps,
-      name: "home",
-      lowPowerMode: () => Promise.resolve(true),
-    }),
-  ).rejects.toThrow(LOW_POWER_MODE);
+  for (const name of ["home", "background"]) {
+    await expect(
+      driveCase({} as unknown as Workbench, probe, {
+        ...steps,
+        name,
+        lowPowerMode: () => Promise.resolve(true),
+      }),
+    ).rejects.toThrow(LOW_POWER_MODE);
+  }
 });
 
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
@@ -322,4 +332,141 @@ test("the home case times its Needs attention from the space's opening, holds th
     vi.unstubAllGlobals();
     document.body.replaceChildren();
   }
+});
+
+function home(name: string): void {
+  const heading = element("h1", name);
+  const section = attention(element("p", "Nothing needs attention."));
+  document.body.replaceChildren(heading, section);
+}
+
+function shownHome(): string | null | undefined {
+  return document.querySelector("h1")?.textContent;
+}
+
+function backgroundWorkbench(
+  log: string[],
+  clock: ReturnType<typeof stubbedFrames>,
+  copy = true,
+): Workbench {
+  return {
+    spaces: {
+      get: (id: string) => (id === "kind-bench" ? { id, name: id } : undefined),
+      list: [{ id: "kind-bench" }, { id: "kind-bench-background" }],
+      open: (name: string) => {
+        log.push(`open ${name}`);
+        clock.schedule(clock.frames() + 3, () => {
+          home(name);
+        });
+        return Promise.resolve({ id: name, name });
+      },
+    },
+    catalog: {
+      list: [
+        { name: "kind-bench" },
+        ...(copy ? [{ name: "kind-bench-background" }] : []),
+      ],
+    },
+    commands: {
+      execute: (command: string) => {
+        log.push(command);
+        clock.schedule(clock.frames() + 3, () => {
+          home("kind-bench");
+        });
+        return Promise.resolve(true);
+      },
+    },
+    keys: { lookup: () => ({}) },
+  } as unknown as Workbench;
+}
+
+function stubbedFrames() {
+  let frames = 0;
+  let due: { at: number; run: () => void }[] = [];
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
+    frames++;
+    const now = due.filter(({ at }) => at <= frames);
+    due = due.filter(({ at }) => at > frames);
+    for (const { run } of now) run();
+    setTimeout(() => {
+      draw(frames * 16);
+    }, 0);
+    return frames;
+  });
+  vi.spyOn(performance, "now").mockImplementation(() => frames * 100);
+  return {
+    frames: () => frames,
+    schedule: (at: number, run: () => void) => due.push({ at, run }),
+  };
+}
+
+test("the background case opens the copy as a space once the first space's home is up, waits for the copy's own home, and is back on the first space's home when it says it is steady", async () => {
+  const clock = stubbedFrames();
+  const log: string[] = [];
+  home("kind-bench");
+  try {
+    const results = await driveCase(
+      backgroundWorkbench(log, clock),
+      {} as unknown as Probe,
+      {
+        name: "background",
+        space: "kind-bench",
+        openedAt: 0,
+        steady: () => {
+          log.push(`steady on the home of ${String(shownHome())}`);
+          return Promise.resolve();
+        },
+        visible: () => Promise.reject(new Error("the window hides instead")),
+        lowPowerMode: () => Promise.resolve(false),
+      },
+    );
+    expect(log).toEqual([
+      "open kind-bench-background",
+      "workbench.action.selectSpace1",
+      "steady on the home of kind-bench",
+    ]);
+    expect(
+      results,
+      "the copy's home painted three frames after its space opened, not at the first space's still on screen",
+    ).toEqual({ context: "kind-bench-background", homeMs: 300 });
+  } finally {
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  }
+});
+
+test("the background case needs the copy of the context, and the case's contexts and hidden time are told to the app", async () => {
+  const clock = stubbedFrames();
+  home("kind-bench");
+  try {
+    await expect(
+      driveCase(backgroundWorkbench([], clock, false), {} as unknown as Probe, {
+        name: "background",
+        space: "kind-bench",
+        openedAt: 0,
+        steady: () => Promise.resolve(),
+        visible: () => Promise.resolve(),
+        lowPowerMode: () => Promise.resolve(false),
+      }),
+    ).rejects.toThrow("the catalog lists no context named …-background");
+  } finally {
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  }
+  expect(Object.keys(CASES).map((name) => contextsOf(name))).toEqual([
+    1, 1, 1, 1, 1, 1, 2,
+  ]);
+  expect(contextsOf(null)).toBe(1);
+  expect(Object.keys(CASES).map((name) => hiddenFor(name))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    195,
+  ]);
+  expect(foregroundOf(["kind-bench-background", "kind-bench"])).toBe(
+    "kind-bench",
+  );
 });

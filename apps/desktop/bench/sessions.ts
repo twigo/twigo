@@ -148,7 +148,7 @@ async function mark(
   );
 }
 
-async function execute(
+export async function execute(
   workbench: Pick<Workbench, "commands" | "keys">,
   command: string,
   args?: unknown,

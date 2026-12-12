@@ -2,6 +2,7 @@
 //! `bench/harness.sh` drives with `TWIGO_BENCH_CASE`, into `cases/<name>` of the run's
 //! directory. They are shown beside the judged rows and never judged.
 
+mod background;
 mod deployments;
 mod home;
 
@@ -18,13 +19,14 @@ use crate::stats::Spread;
 /// The cases of one pod list, which share their rows.
 const LISTS: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
 
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 7] = [
     "five",
     "reader-30",
     "reader-100",
     "reader-300",
     "deployments",
     "home",
+    "background",
 ];
 
 /// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
@@ -90,6 +92,7 @@ pub struct Listed {
 pub enum Measured {
     List(Box<Listed>),
     Home(home::Home),
+    Background(background::Background),
 }
 
 pub struct Case {
@@ -104,6 +107,7 @@ impl Measured {
         }
         match name {
             "home" => home::Home::read(dir).map(Measured::Home),
+            "background" => background::Background::read(dir).map(Measured::Background),
             _ => Listed::read(dir).map(|listed| Measured::List(Box::new(listed))),
         }
     }
@@ -450,12 +454,14 @@ pub fn report(case: &Case) -> CaseReport {
     let labels: &[&'static str] = match case.name {
         "deployments" => &deployments::LABELS,
         "home" => &home::LABELS,
+        "background" => &background::LABELS,
         _ => &LABELS,
     };
     let values = match &case.measured {
         Ok(Measured::List(listed)) if case.name == "deployments" => deployments::values(listed),
         Ok(Measured::List(listed)) => values(case.name, listed),
         Ok(Measured::Home(held)) => home::values(held),
+        Ok(Measured::Background(left)) => background::values(left),
         Err(why) => std::iter::once(format!("not measured: {why}"))
             .chain(std::iter::repeat_n("-".to_owned(), labels.len() - 1))
             .collect(),
@@ -1071,5 +1077,115 @@ apiserver_watch_list_duration_seconds_count{group="apps",resource="deployments",
         );
         assert_eq!(case.rows.len(), home::LABELS.len());
         assert!(case.rows[1..].iter().all(|row| row.value == "-"));
+    }
+
+    fn background_case(run: &Path, snapshots: (&str, &str)) -> std::path::PathBuf {
+        let dir = run.join("cases").join("background");
+        std::fs::create_dir_all(&dir).unwrap();
+        put(
+            &dir,
+            "case.json",
+            serde_json::json!({ "context": "kind-bench-background", "homeMs": 2100.0 }),
+        );
+        put(
+            &dir,
+            "idle-start.json",
+            sampled(5_000.0, 60, 100, 1_000_000_000),
+        );
+        put(
+            &dir,
+            "idle-end.json",
+            sampled(185_000.0, 60, 100, 1_900_000_000),
+        );
+        std::fs::write(dir.join("apiserver-idle-start.txt"), snapshots.0).unwrap();
+        std::fs::write(dir.join("apiserver-idle-end.txt"), snapshots.1).unwrap();
+        dir
+    }
+
+    const BACKGROUND_START: &str = r#"apiserver_request_total{code="200",group="",resource="pods",scope="cluster",verb="LIST"} 10
+apiserver_request_total{code="200",group="",resource="nodes",scope="cluster",verb="LIST"} 4
+apiserver_response_sizes_sum{group="",resource="pods",scope="cluster",verb="LIST"} 1000000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster"} 5
+"#;
+
+    const BACKGROUND_END: &str = r#"apiserver_request_total{code="200",group="",resource="pods",scope="cluster",verb="LIST"} 133
+apiserver_request_total{code="200",group="",resource="pods",scope="namespace",verb="LIST"} 3
+apiserver_request_total{code="200",group="metrics.k8s.io",resource="pods",scope="namespace",verb="LIST"} 50
+apiserver_request_total{code="200",group="",resource="pods",scope="cluster",verb="GET"} 9
+apiserver_request_total{code="200",group="",resource="nodes",scope="cluster",verb="LIST"} 60
+apiserver_response_sizes_sum{group="",resource="pods",scope="cluster",verb="LIST"} 11000000
+apiserver_response_sizes_sum{group="",resource="pods",scope="namespace",verb="LIST"} 500000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster"} 5
+"#;
+
+    #[test]
+    fn the_background_case_counts_every_pod_list_in_any_scope_over_the_hidden_window_per_minute() {
+        let run = tempfile::tempdir().unwrap();
+        background_case(run.path(), (BACKGROUND_START, BACKGROUND_END));
+        let case = read_case(run.path(), "background");
+        let labels: Vec<&str> = case.rows.iter().map(|row| row.metric).collect();
+        assert_eq!(labels, background::LABELS);
+        assert_eq!(cell(&case, "Background space's home painted"), "2100 ms");
+        assert_eq!(
+            cell(&case, "Pod lists over the hidden window, whoever asked"),
+            "126 paged LIST requests in 180 s, 42.0 a minute, 10.5 MB after compression; 0 streaming; counted for every client of the API server, whose metrics do not say who asked"
+        );
+        assert_eq!(
+            cell(&case, "Core CPU over the hidden window"),
+            "0.50 % over 180 s"
+        );
+    }
+
+    #[test]
+    fn a_background_case_that_read_no_pod_list_says_zero_and_one_request_is_not_plural() {
+        let run = tempfile::tempdir().unwrap();
+        background_case(run.path(), (BACKGROUND_START, BACKGROUND_START));
+        let case = read_case(run.path(), "background");
+        assert_eq!(
+            cell(&case, "Pod lists over the hidden window, whoever asked"),
+            "0 paged LIST requests in 180 s, 0.0 a minute, 0.0 MB after compression; 0 streaming; counted for every client of the API server, whose metrics do not say who asked"
+        );
+        let one = BACKGROUND_START.replace(
+            "scope=\"cluster\",verb=\"LIST\"} 10",
+            "scope=\"cluster\",verb=\"LIST\"} 11",
+        );
+        background_case(run.path(), (BACKGROUND_START, &one));
+        let case = read_case(run.path(), "background");
+        assert!(
+            cell(&case, "Pod lists over the hidden window, whoever asked")
+                .starts_with("1 paged LIST request in 180 s, 0.3 a minute"),
+            "{}",
+            cell(&case, "Pod lists over the hidden window, whoever asked")
+        );
+    }
+
+    #[test]
+    fn a_background_case_without_its_snapshots_or_over_a_restart_says_so() {
+        let run = tempfile::tempdir().unwrap();
+        let dir = background_case(
+            run.path(),
+            (
+                &format!("{BACKGROUND_START}process_start_time_seconds 1.7e9\n"),
+                &format!("{BACKGROUND_END}process_start_time_seconds 1.8e9\n"),
+            ),
+        );
+        let case = read_case(run.path(), "background");
+        assert!(
+            cell(&case, "Pod lists over the hidden window, whoever asked")
+                .starts_with("not comparable: the API server restarted"),
+        );
+        assert_eq!(
+            cell(&case, "Core CPU over the hidden window"),
+            "0.50 % over 180 s"
+        );
+        std::fs::remove_file(dir.join("apiserver-idle-start.txt")).unwrap();
+        let case = read_case(run.path(), "background");
+        assert!(
+            case.rows[0]
+                .value
+                .starts_with("not measured: apiserver-idle-start.txt: "),
+            "{}",
+            case.rows[0].value
+        );
     }
 }

@@ -12,14 +12,16 @@
 # once that watch is stopped. At 20,000 and 50,000 it stops the churn instead and runs the cases,
 # each a fresh launch of the app with TWIGO_BENCH_CASE: five, the admin's list of five
 # namespaces, reader-30, reader-100 and reader-300, the list of a ServiceAccount that may read
-# that many, deployments, the admin's Deployments list of every namespace, and home, the admin's
-# space with its home held for a minute; the report shows them and never judges them. Last it reads WebKit's own record
-# of the full run's page, each change of its activity state, from the unified log into
-# activity.ndjson, which the report reads how long the page was visually idle from, and prints the
-# report. Without a kubeconfig it creates the cluster (bench/cluster.sh up bench with the nodes the
-# count needs, then twigo-bench fixture apply) and deletes it at the end; a given one must be the
-# fixture for the count already, which twigo-bench fixture check says first. The terminal runs the
-# kubectl of PATH. report.json and the files it is built from land in $TWIGO_BENCH_DIR/harness.
+# that many, deployments, the admin's Deployments list of every namespace, home, the admin's
+# space with its home held for a minute, and background, a copy of the admin's context opened as a
+# space and left behind the first's home while the window is hidden for 3 minutes; the report
+# shows them and never judges them. Last it reads WebKit's own record of the full run's page, each
+# change of its activity state, from the unified log into activity.ndjson, which the report reads
+# how long the page was visually idle from, and prints the report. Without a kubeconfig it creates
+# the cluster (bench/cluster.sh up bench with the nodes the count needs, then twigo-bench fixture
+# apply) and deletes it at the end; a given one must be the fixture for the count already, which
+# twigo-bench fixture check says first. The terminal runs the kubectl of PATH. report.json and the
+# files it is built from land in $TWIGO_BENCH_DIR/harness.
 set -euo pipefail
 
 RATE=100
@@ -30,12 +32,17 @@ VISIBLE_SETTLE=5
 VISIBLE_SAMPLE=20
 IDLE_SETTLE=5
 IDLE_SAMPLE=30
+# As many as the driver's HIDDEN_S (apps/desktop/bench/background.ts) less IDLE_SETTLE and the time
+# the samples take.
+BACKGROUND_SAMPLE=180
+# As the driver's BACKGROUND_SUFFIX.
+BACKGROUND_SUFFIX=-background
 # As many as the driver's WATCHES (apps/desktop/bench/sessions.ts).
 WINDOWS=4
 SESSIONS_NAMESPACE=bench-sessions
 FORWARD_PORT=8080
 # As many as the driver's CASES (apps/desktop/bench/case.ts).
-CASES="five reader-30 reader-100 reader-300 deployments home"
+CASES="five reader-30 reader-100 reader-300 deployments home background"
 READERS_NAMESPACE=bench-readers
 
 usage() {
@@ -345,12 +352,20 @@ memory_samples() {
 }
 
 # Two samples of the app, the first $1 s after the call and the second $2 s later: $3-start.json
-# and $3-end.json.
+# and $3-end.json, and with a $4 the API server's /metrics beside each, $4-start.txt and
+# $4-end.txt.
 cpu_sample() {
   sleep "$1"
+  [ -z "${4:-}" ] || metrics "$4-start" || return 1
   take "$3-start.json" || return 1
   sleep "$2"
   take "$3-end.json" || return 1
+  [ -z "${4:-}" ] || metrics "$4-end" || return 1
+}
+
+# The API server's /metrics into $work/$1.txt.
+metrics() {
+  k get --raw /metrics >"$work/$1.txt" || fail "the API server's metrics could not be read"
 }
 
 echo "app running, its window at the screen's left edge; keep the screen unlocked" >&2
@@ -462,6 +477,39 @@ reader_kubeconfig() {
   return "$status"
 }
 
+# The admin's kubeconfig in $1 with a second context, a copy of its one under another name, which
+# the bench build lists as it lists the first (`kind-` or `kwok-` at the start of the name).
+background_kubeconfig() {
+  local status=0
+  jq --arg name "$admin_context$BACKGROUND_SUFFIX" \
+    '.contexts += [.contexts[0] | .name = $name]' <<<"$admin" >"$1.json" &&
+    kubectl --kubeconfig "$1.json" config view --raw >"$1" || status=1
+  rm -f "$1.json"
+  [ "$status" -eq 0 ] || rm -f "$1"
+  return "$status"
+}
+
+# What a case samples once its page is settled: memory, the API server's reads, and the CPU with
+# the window on screen and then hidden.
+shown_window() {
+  memory_samples memory || return 1
+  wait_for visible.json 120 || return 1
+  k get --raw /metrics >"$work/apiserver-after.txt" ||
+    { fail "the API server's metrics could not be read" || return 1; }
+  cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" visible || return 1
+  [ ! -e "$work/idle.json" ] ||
+    fail "the window hid before the visible sample ended" || return 1
+  wait_for idle.json 180 || return 1
+  cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle || return 1
+}
+
+# What `background` samples: its driver hides the window as soon as the first space is back, and the
+# core's CPU and the API server's reads are taken over the minutes that it stays hidden.
+hidden_window() {
+  wait_for idle.json 120 || return 1
+  cpu_sample "$IDLE_SETTLE" "$BACKGROUND_SAMPLE" idle apiserver-idle || return 1
+}
+
 # One case, a fresh launch of the app on clean app data, with the API server's /metrics
 # around it and the connections the app held once it settled. A step that fails ends the case,
 # and the next one runs.
@@ -476,6 +524,11 @@ case_phase() {
       reader_kubeconfig "${1#reader-}" "$kubeconfig_of_case" ||
         { fail "the kubeconfig of ${1} could not be written (kubectl's error is on the harness's stderr)" || return 1; }
       ;;
+    background)
+      kubeconfig_of_case=$work/kubeconfig
+      background_kubeconfig "$kubeconfig_of_case" ||
+        { fail "the kubeconfig of ${1} could not be written (kubectl's error is on the harness's stderr)" || return 1; }
+      ;;
   esac
   k get --raw /metrics >"$work/apiserver-before.txt" ||
     { fail "the API server's metrics could not be read" || return 1; }
@@ -483,15 +536,10 @@ case_phase() {
   wait_for steady.json 240 || return 1
   jq -n --argjson established "$(connections "$port")" '{established: $established}' \
     >"$work/connections.json" || return 1
-  memory_samples memory || return 1
-  wait_for visible.json 120 || return 1
-  k get --raw /metrics >"$work/apiserver-after.txt" ||
-    { fail "the API server's metrics could not be read" || return 1; }
-  cpu_sample "$VISIBLE_SETTLE" "$VISIBLE_SAMPLE" visible || return 1
-  [ ! -e "$work/idle.json" ] ||
-    fail "the window hid before the visible sample ended" || return 1
-  wait_for idle.json 180 || return 1
-  cpu_sample "$IDLE_SETTLE" "$IDLE_SAMPLE" idle || return 1
+  case $1 in
+    background) hidden_window || return 1 ;;
+    *) shown_window || return 1 ;;
+  esac
   wait_for hidden.json 120 || return 1
   wait "$app" || status=$?
   # The wait reaped it, and its pid may be another process's by the time the loop signals it.

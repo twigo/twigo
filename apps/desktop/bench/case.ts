@@ -7,6 +7,11 @@ import {
   sleep,
   type Filters,
 } from "./driver";
+import {
+  driveBackground,
+  HIDDEN_S,
+  type BackgroundResults,
+} from "./background";
 import { held, type Marks } from "./hold";
 import { driveHome, type HomeResults } from "./home";
 import type { ListProbe, Probe } from "./probe";
@@ -40,7 +45,11 @@ interface HomeSpec {
   kind: "home";
 }
 
-type Spec = ListSpec | HomeSpec;
+interface BackgroundSpec {
+  kind: "background";
+}
+
+type Spec = ListSpec | HomeSpec | BackgroundSpec;
 
 /**
  * What `TWIGO_BENCH_CASE` may name. The reader cases open the space of the
@@ -67,7 +76,18 @@ export const CASES: Record<string, Spec> = {
     homeLingeredOut: true,
   },
   home: { kind: "home" },
+  background: { kind: "background" },
 };
+
+/** How many contexts the case's kubeconfig lists: the cluster's, and for `background` a copy of it. */
+export function contextsOf(name: string | null): number {
+  return name !== null && CASES[name]?.kind === "background" ? 2 : 1;
+}
+
+/** For how long the case has the window hidden, where it is not the harness's 45 s. */
+export function hiddenFor(name: string): number | undefined {
+  return CASES[name]?.kind === "background" ? HIDDEN_S : undefined;
+}
 
 /** The parts of the list at one moment, the ones that are not ready by their state. */
 export interface Settled {
@@ -141,11 +161,13 @@ export async function driveCase(
     openedAt: number;
     lowPowerMode: () => Promise<boolean>;
   },
-): Promise<CaseResults | HomeResults> {
+): Promise<CaseResults | HomeResults | BackgroundResults> {
   const spec = CASES[name];
   if (!spec) throw new Error(`no case ${name}`);
   await refuseLowPowerMode(lowPowerMode);
   switch (spec.kind) {
+    case "background":
+      return driveBackground(workbench, { space, steady });
     case "home":
       return driveHome({ openedAt, steady, visible });
     case "list":
