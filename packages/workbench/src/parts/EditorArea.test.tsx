@@ -824,7 +824,7 @@ test("a layout saved without the permanent editor gains it first and keeps its a
   }
 });
 
-test("a space of several contexts has no permanent editor, and its empty editor area shows the key hints", async () => {
+test("a space of several contexts has no permanent editor, its empty editor area shows the key hints, and an editor opened in it shares its group with none", async () => {
   const fake = createFake();
   fake.contexts(context("dev"), context("qa"));
   fake.reply("spaces_list", [space("duo", ["dev", "qa"])]);
@@ -839,6 +839,9 @@ test("a space of several contexts has no permanent editor, and its empty editor 
     workbench.editors.open("twigo://duo/note/a");
   });
   expect(tabsIn("editor")).toEqual(["twigo://duo/note/a"]);
+  expect(workbench.editors.sharesGroupWithPermanent("twigo://duo/note/a")).toBe(
+    false,
+  );
 });
 
 function dragStarted(element: HTMLElement): boolean {
@@ -1046,7 +1049,7 @@ test("the commands that close, keep or move the active editor are off while the 
   expect(enabled()).toEqual([false, false, false, false]);
 });
 
-test("an editor shares its group with the permanent editor while it is in the group that holds it, and not in a group of its own or in a space with none", async () => {
+test("an editor shares its group with the permanent editor while it is in the group that holds it, and not in a group of its own or when it is not open", async () => {
   const workbench = await testWorkbench(createFake());
   withNotes(workbench);
   withHome(workbench);
