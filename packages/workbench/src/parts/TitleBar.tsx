@@ -122,8 +122,9 @@ export function TitleBar() {
 }
 
 /**
- * What the active editor tells the breadcrumb: its title as its tab says it,
- * and the namespaces it shows where they are not the space's scope.
+ * What the active editor tells the breadcrumb: its title, without the
+ * namespaces its tab adds when they are its own, and the namespaces it shows
+ * where they are not the space's scope.
  */
 function useActiveEditor():
   { title: string; scope: EditorScope | undefined } | undefined {
