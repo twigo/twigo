@@ -78,6 +78,7 @@ export function startup(contexts: () => readonly Context[]): Replies {
       });
       return null;
     },
+    trouble_watch: null,
     kubeconfig_offers_watch: [],
     forwards_watch: [],
     cluster_version: { gitVersion: "v1.37.0" },

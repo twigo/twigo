@@ -195,6 +195,8 @@ export type {
   SubscriptionId,
   TerminalKind,
   TerminalSession,
+  Trouble,
+  TroubleQuery,
   ValueCount,
   ViewState,
   WorkloadRef,

@@ -4,12 +4,13 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { context, unlocked } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
-import type { SpaceConnection } from "../spaces/status";
+import type { SpaceConnection, SpaceCount } from "../spaces/status";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import { initials } from "./spaceBadge";
@@ -109,6 +110,56 @@ test("a tile's dot and tooltip follow its connection, and a tile without one has
   expect(screen.getByRole("tooltip").textContent).toBe(
     "prod-euProduction · read-only⌘1",
   );
+});
+
+test("a tile counts what fails in its space and is named with it, none at zero, and its tooltip says the count or why there is none", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const changes = new Changes();
+  const failing = new Map<string, SpaceCount>([
+    ["prod-eu", { count: 2, words: "2 pods failing" }],
+    ["staging", { count: 0, words: "0 pods failing" }],
+    ["dev", { uncounted: "Pods not counted: you may not list them" }],
+  ]);
+  workbench.spaceStatus.register({
+    changes,
+    status: (space) => {
+      const count = failing.get(space);
+      return { tone: "idle", label: "Idle", ...(count && { failing: count }) };
+    },
+  });
+  render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
+  const prod = screen.getByRole("button", { name: "prod-eu 2 pods failing" });
+  expect(
+    within(prod).getByRole("img", { name: "2 pods failing" }).textContent,
+  ).toBe("2");
+  fireEvent.focus(prod);
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "prod-euProduction · read-only⌘1Idle2 pods failing",
+  );
+  fireEvent.blur(prod);
+
+  const staging = screen.getByRole("button", { name: "staging" });
+  expect(within(staging).queryByRole("img", { name: /failing/ })).toBeNull();
+  fireEvent.focus(staging);
+  expect(screen.getByRole("tooltip").textContent).toBe("staging⌘2Idle");
+  fireEvent.blur(staging);
+
+  const dev = screen.getByRole("button", { name: "dev" });
+  fireEvent.focus(dev);
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "dev⌘3IdlePods not counted: you may not list them",
+  );
+  fireEvent.blur(dev);
+
+  failing.set("prod-eu", { count: 1_204, words: "1,204 pods failing" });
+  act(() => {
+    changes.emit();
+  });
+  expect(
+    within(
+      screen.getByRole("button", { name: "prod-eu 1,204 pods failing" }),
+    ).getByRole("img", { name: "1,204 pods failing" }).textContent,
+  ).toBe("1,204");
 });
 
 const lockOf = (name: string) =>

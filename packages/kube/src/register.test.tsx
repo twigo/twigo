@@ -105,6 +105,72 @@ test("a space whose discovery failed shows an error dot, active or not", async (
   expect(dot("prod-eu")).toBe("ok");
 });
 
+test("the rail asks Rust to count the failing pods of its spaces in their scopes, again when the active space changes, and shows the latest answer", async () => {
+  const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
+  const workbench = await mountKube(fake);
+  await settle(1);
+  const latest = () => fake.stream("trouble_watch").request;
+  expect(latest()).toEqual({
+    active: "prod-eu",
+    spaces: [
+      { space: "prod-eu", namespaces: [] },
+      { space: "staging", namespaces: ["payments"] },
+    ],
+  });
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      { space: "staging", trouble: { state: "counted", failing: 2 } },
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "failed",
+          error: wire("server.unauthorized", "Unauthorized"),
+        },
+      },
+    ]);
+  });
+  expect(tile("staging 2 pods failing")).toBeDefined();
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted until you open the space: Unauthorized · server.unauthorized",
+  );
+  fireEvent.blur(tile("prod-eu"));
+
+  act(() => {
+    workbench.spaces.select("staging");
+  });
+  await settle(1);
+  expect(latest().active).toBe("staging");
+  const before = fake.stream(
+    "trouble_watch",
+    ({ active }) => active === "prod-eu",
+  );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "staging",
+        trouble: {
+          state: "failed",
+          error: wire("server.forbidden", "pods is forbidden"),
+        },
+      },
+    ]);
+    before.push([
+      { space: "staging", trouble: { state: "counted", failing: 7 } },
+    ]);
+  });
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: you may not list them",
+  );
+});
+
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
   const fake = createFake();
   fake.contexts(context("staging"));

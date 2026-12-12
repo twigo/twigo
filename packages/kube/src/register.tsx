@@ -6,7 +6,13 @@ import {
   House,
   ShipWheel,
 } from "lucide-react";
-import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
+import type { Trouble, TroubleQuery } from "@twigo/protocol";
+import {
+  Changes,
+  errorOneLine,
+  type SpaceCount,
+  type Workbench,
+} from "@twigo/workbench";
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { KUBE_KEYS } from "./contextKeys";
@@ -17,6 +23,7 @@ import { DraftEditor } from "./edit/DraftEditor";
 import { ManifestEditor } from "./edit/ManifestEditor";
 import { registerHelm } from "./helm/commands";
 import { ReleaseEditor } from "./helm/ReleaseEditor";
+import { unit } from "./home/attention";
 import { Home } from "./home/Home";
 import { ListIcon, ObjectIcon } from "./KindIcon";
 import { ListActions } from "./list/ListActions";
@@ -333,7 +340,8 @@ export function registerKube(workbench: Workbench): void {
  * Each space's connection on its rail tile (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active space only, so a space
  * left behind shows idle until it is active again, or the failure it had.
- * A one-context space's Kubernetes version comes once it first connects.
+ * A one-context space's Kubernetes version comes once it first connects,
+ * and its count of failing pods once Rust has read it.
  */
 function registerSpaceStatus(
   workbench: Workbench,
@@ -342,6 +350,11 @@ function registerSpaceStatus(
   const changes = new Changes();
   const versions = new Map<string, string>();
   const asked = new Set<string>();
+  let counts = new Map<string, Trouble>();
+  followTrouble(workbench, (next) => {
+    counts = next;
+    changes.emit();
+  });
   discovery.changes.subscribe(() => {
     const space = workbench.spaces.active;
     const [only, ...more] = space?.contexts ?? [];
@@ -374,7 +387,11 @@ function registerSpaceStatus(
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
       const version = versions.get(space);
-      const known = version === undefined ? {} : { version };
+      const failing = failingOf(counts.get(space));
+      const known = {
+        ...(version !== undefined && { version }),
+        ...(failing && { failing }),
+      };
       if (last?.state === "failed")
         return { tone: "error", label: errorOneLine(last.error), ...known };
       if (!active)
@@ -388,4 +405,68 @@ function registerSpaceStatus(
         : { tone: "warn", label: "Connecting", ...known };
     },
   });
+}
+
+/**
+ * Follows the failing pods of the rail's spaces in their scopes, which Rust
+ * reads once a minute for each space whose context has connected: the
+ * query goes again whenever the spaces, their scopes or the active space
+ * change, once the one before has answered, as Rust keeps the page's
+ * follow that took its turn last, and only the latest one's counts count.
+ */
+function followTrouble(
+  workbench: Workbench,
+  onCounts: (counts: Map<string, Trouble>) => void,
+): void {
+  const { spaces, backend } = workbench;
+  let sent: string | undefined;
+  let latest = 0;
+  let following = Promise.resolve();
+  const follow = () => {
+    const query: TroubleQuery = {
+      active: spaces.active?.id ?? null,
+      spaces: spaces.list.map(({ id }) => ({
+        space: id,
+        namespaces: [...spaces.state(id).namespaces],
+      })),
+    };
+    const key = JSON.stringify(query);
+    if (key === sent) return;
+    sent = key;
+    following = following.then(async () => {
+      const mine = ++latest;
+      await backend
+        .subscribe("trouble_watch", query, (troubles) => {
+          if (mine !== latest) return;
+          onCounts(
+            new Map(troubles.map(({ space, trouble }) => [space, trouble])),
+          );
+        })
+        .catch((error: unknown) => {
+          workbench.report(error);
+        });
+    });
+  };
+  spaces.changes.subscribe(follow);
+  follow();
+}
+
+/** What the rail draws of a space's count, or why it has none, in words. */
+function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
+  if (!trouble) return undefined;
+  if (trouble.state === "counted") {
+    const count = trouble.failing;
+    return {
+      count,
+      words: `${count.toLocaleString("en")} ${unit(count, "pod", "pods")} failing`,
+    };
+  }
+  const { error } = trouble;
+  if (error.kind === "unauthorized")
+    return {
+      uncounted: `Pods not counted until you open the space: ${errorOneLine(error)}`,
+    };
+  if (error.kind === "forbidden")
+    return { uncounted: "Pods not counted: you may not list them" };
+  return { uncounted: `Pods not counted: ${errorOneLine(error)}` };
 }

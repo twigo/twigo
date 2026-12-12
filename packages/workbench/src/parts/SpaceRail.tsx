@@ -3,6 +3,7 @@ import type { ContextAccess, Space } from "@twigo/protocol";
 import {
   ActionContextMenu,
   cn,
+  Count,
   StatusDot,
   Tooltip,
   TooltipContent,
@@ -87,6 +88,19 @@ export function SpaceRail() {
   );
 }
 
+/** What fails in the space, counted on the tile's top right corner, which the lock and the dot below leave free. */
+function FailingMark({ count, words }: { count: number; words: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={words}
+      className="absolute -top-[5px] -right-[5px] flex h-[13px] min-w-[13px] items-center justify-center rounded-sm bg-shell px-0.5 text-2xs leading-[13px] font-medium"
+    >
+      <Count value={count} tone="error" />
+    </span>
+  );
+}
+
 /** A lock on the tile's bottom left corner, which the connection dot at the right one leaves free. */
 function LockMark({ lock }: { lock: "shut" | "open" }) {
   const Icon = lock === "open" ? LockOpen : Lock;
@@ -121,6 +135,11 @@ function RailTile({
     access && (lock || access.source.kind === "unmarked")
       ? chipLabel(access)
       : undefined;
+  const failing = state?.failing;
+  const counted =
+    failing && "count" in failing && failing.count > 0 ? failing : undefined;
+  const failingWords =
+    failing && "uncounted" in failing ? failing.uncounted : counted?.words;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -155,6 +174,12 @@ function RailTile({
                 className="absolute -right-[3px] -bottom-[3px] size-[9px] ring-2 ring-shell"
               />
             )}
+            {counted && (
+              <>
+                {" "}
+                <FailingMark {...counted} />
+              </>
+            )}
           </SpaceTile>
         </button>
       </TooltipTrigger>
@@ -163,6 +188,7 @@ function RailTile({
         {words && <span className="text-support">{words}</span>}
         {shortcut && <span className="text-support">{shortcut}</span>}
         {state && <span className="text-support">{state.label}</span>}
+        {failingWords && <span className="text-support">{failingWords}</span>}
       </TooltipContent>
     </Tooltip>
   );
