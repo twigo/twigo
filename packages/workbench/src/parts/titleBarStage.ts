@@ -29,8 +29,8 @@ const UNFOLDED: TitleBarStage = { goToFolded: false, chipFolded: false };
  * Go to folds to its icon and its key, then the mode chip folds to its icon.
  * Past that the layout cuts the editor's crumb and the scope in the middle,
  * sharing what the name leaves them, and the name only once both are at their
- * floors, so that the chip, which says the context's mode, stays longer than
- * any cut. The widths come rounded, each off by up to half a pixel, so a part
+ * floors; the chip, which says the context's mode, is folded and never cut.
+ * The widths come rounded, each off by up to half a pixel, so a part
  * stays unfolded only where it fits whichever way they were rounded. `width`
  * is the bar's content width, as the observer reports it, and the room the
  * breadcrumb has is what its grid column leaves.
