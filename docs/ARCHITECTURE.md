@@ -464,6 +464,12 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     Their upstream lingers, then stops.
   - Coming back resumes from the last `resourceVersion`, or relists on `410 Gone`.
   - A session holds the upstreams it reads while it runs, shown or not: a logs tab its target's pods, and a port-forward its pod, Service and EndpointSlices or workload while it has a connection or checks its target, in any space and after its window closed (4.6).
+  - A space in the background is read for the rail's count alone (4.2), with no upstream and no watch: once a minute, each space on the rail whose context has its clients, the active one too, has the pods of its scope read once in pages of 500 as a Table without objects (`includeObject=None`), a namespace after another, each page counted on the blocking pool as its Status cells come, and no row kept.
+    The gate takes such a list for a plain read, as any list of pods.
+    The reads are the core's, whatever pages follow them: one at a time, and a space no sooner than a minute after its last read started.
+    They go through the context's clients as they take only the credential kept (6.2), so no client is built and no plugin runs for them.
+    A failed credential or a `401` stops a space's reads until it is active again, and a `403` while the context keeps the clients that met it; any other failure is tried at the next minute.
+    At the bench fixture's 20,131 pods that is 41 pages a minute per space; their bytes are not measured.
 - **Scope follows the namespace selection.**
   - One upstream per selected namespace, so looking at 200 pods in one namespace never watches the cluster's 50k.
   - A selection of two or more namespaces takes an upstream for each while it names no more than its **share**: a quarter of the watches its context may hold when the list settles, rounded down.
@@ -1205,6 +1211,9 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   The letters are the first of the first two words of the cluster's own name: a name without what every context of its kind of cluster shares, which is `kind-` or `kwok-` at its start, an EKS cluster's ARN up to `cluster/` (`aws eks update-kubeconfig` names the context by it), or a GKE context's `gke_<project>_<location>_` (`gcloud container clusters get-credentials`), so `kind-prod-eu` is `PE` and not `KP`, as `kind-prod-us` is `PU`; a name that is nothing but that, or whose own part gives fewer than two letters, as `kind-a`, which is `KA`, keeps the letters of the whole name.
   Every tile draws them the same, the rail's, the home's header and the rows of the `ctx ` picker (`initials`, `packages/workbench/src/parts/spaceBadge.ts`).
   A tile whose context is read-only carries a lock on its other bottom corner, as far past the tile as the dot's cut-out, and an open lock while an unlock lifts that (6.4), the mode in words in its tooltip; a guarded context, which asks before a write and holds none back, has none.
+  A tile whose space's pods the core has counted (3.2) carries on its top right corner, in the error tone, how many of them have a Status the pod list calls Danger, and nothing at zero; the tile's name and tooltip say it in words, `2 pods failing`, so `kind-prod-eu` is named `kind-prod-eu 2 pods failing`.
+  The tooltip says why a counted space has no count: a credential that failed or a `401`, until the space is active again, or pods the person may not list.
+  A space not opened this session, or whose context's clients were never built, has no count and costs no request.
   The title bar's breadcrumb names the active space, the namespace of what you look at and the active editor (4.1).
   The space's crumb opens the space picker.
   The scope crumb says the space's namespace scope and opens the namespace picker where the active editor follows it: a list with no namespaces in its URI, any other editor, and no editor.
@@ -1227,7 +1236,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
 - A multi-context space ("dev+qa", 7.2) gets merged tables with a Context column.
   Its editors still each carry one context, shown as a chip on the tab.
 - A space connects lazily on its first activation.
-  A background space's sessions (port-forwards, exec, logs) survive; its list subscriptions linger, then stop (3.2).
+  A background space's sessions (port-forwards, exec, logs) survive; its list subscriptions linger, then stop, and its pods are counted once a minute for the rail (3.2).
 - Shortcuts: ⌘1..9 selects a space by its place in the rail; the rail's button and `ctx ` in quick access switch to a space or open one for any context.
   A space in a window of its own is not built.
 - The `ctx ` picker lists the open spaces first, each with its tile, its context's server as host and port, its connection as the rail has it (the cluster's version alone while connected) and its ⌘ key; then the other contexts under the kubeconfig file that defines them (5.5).
