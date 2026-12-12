@@ -893,6 +893,52 @@ test("Close, Keep and Move Editor act on the panel's active editor while a maxim
   outside.remove();
 });
 
+test("Close, Keep and Move Editor stay off on the home under a maximized panel that the app's own close left empty", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  workbench.editors.register({
+    kind: "home",
+    title: () => "Home",
+    icon: ({ className }) => <House className={className} />,
+    permanent: (space) => `twigo://${space}/home`,
+    component: ({ uri }) => <p>home {uri}</p>,
+  });
+  workbench.editors.register({
+    kind: "session",
+    area: "panel",
+    title: nameOf,
+    component: ({ uri }) => <p>session {uri}</p>,
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/session/x");
+  });
+  await act(() =>
+    workbench.commands.execute(
+      "workbench.action.maximizePanel",
+      workbench.keys.lookup(null),
+    ),
+  );
+  act(() => {
+    workbench.editors.close("twigo://prod-eu/session/x");
+  });
+  const outside = document.body.appendChild(document.createElement("button"));
+  act(() => {
+    outside.focus();
+  });
+  const lookup = workbench.keys.lookup(document.activeElement);
+  expect(tabsIn("panel")).toEqual([]);
+  expect(lookup("panelMaximized")).toBe(true);
+  for (const id of [
+    "workbench.action.closeActiveEditor",
+    "workbench.action.keepEditor",
+    "workbench.action.moveEditorToRightGroup",
+    "workbench.action.moveEditorToBelowGroup",
+  ]) {
+    expect(workbench.commands.enabled(id, lookup), id).toBe(false);
+  }
+  outside.remove();
+});
+
 const CLOSERS: readonly [
   string,
   (workbench: Awaited<ReturnType<typeof mounted>>["workbench"]) => unknown,
