@@ -22,6 +22,9 @@ pub enum Format {
     Metadata,
     /// Rows with the server's columns and the whole object.
     Object,
+    /// Rows with the server's columns alone: no object, so no metadata
+    /// (`IncludeNone`, apimachinery v0.37.3, `pkg/apis/meta/v1/types.go`).
+    Cells,
 }
 
 /// What a request reads: a list's whole answer, or a watch's events.
@@ -34,7 +37,7 @@ enum Answer {
 impl Format {
     fn accept(self, answer: Answer) -> &'static str {
         match (self, answer) {
-            (Format::Table | Format::Object, _) => ACCEPT_TABLE,
+            (Format::Table | Format::Object | Format::Cells, _) => ACCEPT_TABLE,
             (Format::Metadata, Answer::List) => ACCEPT_METADATA_LIST,
             (Format::Metadata, Answer::Watch) => ACCEPT_METADATA,
         }
@@ -82,6 +85,9 @@ impl<'a> Collection<'a> {
             }
             Format::Object => {
                 query.append_pair("includeObject", "Object");
+            }
+            Format::Cells => {
+                query.append_pair("includeObject", "None");
             }
             Format::Metadata => {}
         }
@@ -184,6 +190,22 @@ mod tests {
         assert_eq!(
             request.uri(),
             "/api/v1/pods?includeObject=Metadata&limit=500&continue=abc%3D"
+        );
+        assert_eq!(request.headers()[ACCEPT], ACCEPT_TABLE);
+    }
+
+    #[test]
+    fn cells_ask_for_a_table_without_its_rows_objects() {
+        let pods = Collection {
+            path: "/api/v1/namespaces/payments/pods",
+            format: Format::Cells,
+            selectors: Selectors::NONE,
+        };
+        let request = list(&pods, 500, Some("abc=")).unwrap();
+        assert_eq!(request.method(), http::Method::GET);
+        assert_eq!(
+            request.uri(),
+            "/api/v1/namespaces/payments/pods?includeObject=None&limit=500&continue=abc%3D"
         );
         assert_eq!(request.headers()[ACCEPT], ACCEPT_TABLE);
     }

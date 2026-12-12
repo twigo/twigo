@@ -303,6 +303,7 @@ impl Spawn<Row> for Hub {
                 self.start(key, MetaDecoder::new(&key.resource.name()), upstream, run)
             }
             Format::Object => unreachable!("an Object upstream keeps objects"),
+            Format::Cells => unreachable!("no upstream reads cells alone"),
         }
     }
 }
