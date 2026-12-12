@@ -120,6 +120,12 @@
   border-bottom: 0;
   border-radius: 6px 6px 0 0;
 }
+/* A permanent editor's tab is its icon alone: 7 px of padding on each side of
+   16 px, and the 1 px edge (`PERMANENT_TAB` in strip.ts). */
+.twigo-dockview .dv-tabs-container > .dv-tab:has(.twigo-tab-permanent) {
+  min-width: 0;
+  padding: 0 7px;
+}
 /* A title that ends in a name is cut in the middle, and never below its floor:
    a box narrower than the cut's head, middle and tail would draw them over what
    follows the title. Any other title is cut at its end. */

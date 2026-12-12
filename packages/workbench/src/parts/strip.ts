@@ -11,12 +11,20 @@ export const TITLE_SEPARATOR = /[-:/]/;
 export const TABS_START = 4;
 export const TABS_GAP = 2;
 
+/** The width of a permanent editor's tab, the first of its group: its 16 px icon between 7 px of padding and a 1 px edge on each side, which `styles.css` draws. */
+export const PERMANENT_TAB = 32;
+
 /** What a group's strip keeps free for dockview's overflow button: its 24 px and the 4 px after it. */
 export const OVERFLOW_BUTTON = 28;
 
 /** The space after a group's actions, at the strip's right end. */
 export const ACTIONS_PADDING = 6;
 
-/** What a group's strip takes besides its actions, whatever they take: the space before the first tab, the active list's tab (`TAB_MAX`), the overflow button and the space after the actions. Only a list's actions read it. */
+/** What a group's strip takes besides its actions, whatever they take: the space before the first tab, the permanent editor's tab and the space after it, the active list's tab (`TAB_MAX`), the overflow button and the space after the actions. Only a list's actions read it. */
 export const STRIP_KEPT =
-  TABS_START + TAB_MAX + OVERFLOW_BUTTON + ACTIONS_PADDING;
+  TABS_START +
+  PERMANENT_TAB +
+  TABS_GAP +
+  TAB_MAX +
+  OVERFLOW_BUTTON +
+  ACTIONS_PADDING;

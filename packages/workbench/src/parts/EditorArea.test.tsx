@@ -19,7 +19,7 @@ import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
 import { nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
-import { STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
+import { PERMANENT_TAB, STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
 
 afterEach(() => {
   cleanup();
@@ -484,7 +484,7 @@ test("a group's actions get the strip's width less its tabs, the space before an
   }
 });
 
-test("a strip as wide as what it keeps besides its actions, and a stage of theirs, leaves them that stage beside an active tab at its widest", async () => {
+test("a strip as wide as what it keeps besides its actions, and a stage of theirs, leaves them that stage beside the permanent editor's tab and an active tab at its widest", async () => {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get(this: HTMLElement) {
@@ -496,11 +496,13 @@ test("a strip as wide as what it keeps besides its actions, and a stage of their
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.dataset.tabPanelId === undefined ? 0 : TAB_MAX;
+      const panel = this.dataset.tabPanelId;
+      return panel === undefined ? 0 : panel === HOME ? PERMANENT_TAB : TAB_MAX;
     },
   });
   try {
     const workbench = await testWorkbench(createFake());
+    withHome(workbench);
     workbench.editors.register({
       kind: "note",
       title: nameOf,
