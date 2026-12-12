@@ -4,6 +4,9 @@ export const TAB_MAX = 220;
 /** The characters of an editor tab's title that its cut leaves, head and tail together. */
 export const TITLE_FLOOR = 16;
 
+/** What ends a part of an editor's title: its cut keeps the last part as its tail where that fits. */
+export const TITLE_SEPARATOR = /[-:/]/;
+
 /** The space before a strip's first tab, and between its tabs: `styles.css` draws both. */
 export const TABS_START = 4;
 export const TABS_GAP = 2;

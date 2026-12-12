@@ -18,7 +18,7 @@ A width estimated by counting a text's characters misses for capitals and digits
 ## Decision
 
 - A part that can be too narrow takes the fullest of its stages that fits, in a fixed order kept in one place beside it:
-  - the title bar: the search field to an icon, the search out of the middle, the mode chip to its icon, then the crumbs cut in the middle (ARCHITECTURE 4.1);
+  - the title bar: Go to to its icon and its key, the mode chip to its icon, then the crumbs cut in the middle (ARCHITECTURE 4.1);
   - the details' row of actions: the keys, then the labels from the last pinned action back (4.3);
   - a row of views, an object's in the details and in an editor and a side bar's containers (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
   - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, the field to an icon, the health control to a menu, then the scope chip, its first name cut in the middle down to its floor, then the chip folded to its glyph and how many more namespaces follow, then to its glyph alone (4.4);
@@ -55,7 +55,7 @@ A width estimated by counting a text's characters misses for capitals and digits
 - A part folds before it cuts, but for an object's header, whose lines are facts: they cut before they drop.
   The first line's first cut is the name's generated part, as a list row cuts it (`TITLE_STAGES`), and its kind word, which is never cut, leaves before the name is cut in the middle, down to a floor.
   The second line cuts its node and then its owner's name in the middle, drops the owner's kind word and then the node, and cuts the namespace last; its age never cuts and never leaves.
-  The title bar cuts its crumbs only once the search, the centring and the chip have given way, and then in the middle, down to a floor of characters with a middle of at least 2em.
+  The title bar cuts its crumbs only once Go to and the chip have given way, and then in the middle, down to a floor of characters with a middle of at least 2em, the scope and the editor's title together and the name once they are at their floors.
   The row of actions only folds; a row of views folds its trailing tabs first and cuts the shown tab's label only where even that and More are too wide; a list's actions fold, and cut only the scope chip's name, in the middle, before they fold it too; and a list editor's columns leave whole, once the name column has given up the free width it takes.
 - A part measures once, never once per row: one title bar, one row of actions per details, one row of views per details, editor or side bar, one strip per group, and a grid's own width, from which every row draws its columns; whether a row's hover icons have room comes from the columns' widths.
 

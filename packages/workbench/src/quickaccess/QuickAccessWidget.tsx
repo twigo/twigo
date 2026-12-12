@@ -29,8 +29,8 @@ import type {
 } from "./registry";
 
 /**
- * Quick access (ARCHITECTURE 4.5), dropped from the title bar's search
- * field and centred under the title bar, as VS Code's Command Center.
+ * Quick access (ARCHITECTURE 4.5), dropped under the title bar and centred,
+ * as VS Code's quick input.
  */
 export function QuickAccessWidget() {
   const workbench = useWorkbench();

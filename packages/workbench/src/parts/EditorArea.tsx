@@ -51,6 +51,7 @@ import {
   TABS_GAP,
   TABS_START,
   TITLE_FLOOR,
+  TITLE_SEPARATOR,
 } from "./strip";
 import { TabTooltip } from "./TabTooltip";
 import { useInertWhile } from "./useInertWhile";
@@ -565,8 +566,6 @@ const HINTS: readonly { command: string; label: string }[] = [
   { command: "workbench.action.showCommands", label: "Show all commands" },
   { command: "workbench.action.quickOpenHelp", label: "Quick access help" },
 ];
-
-const TITLE_SEPARATOR = /[-:/]/;
 
 const COMPONENTS = { [EDITOR_COMPONENT]: EditorPanel };
 const TABS = { [EDITOR_TAB]: EditorTab };
