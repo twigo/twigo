@@ -594,8 +594,8 @@ test("opening the object from the details keeps the list in a tab of its own", a
     .getAllByRole("tab")
     .filter((tab) => !sidebar.contains(tab) && !views.contains(tab))
     .map((tab) => tab.textContent.trim());
-  expect(tabs[0]).toBe("Pods");
-  expect(tabs).toHaveLength(2);
+  expect(tabs[1]).toBe("Pods");
+  expect(tabs).toHaveLength(3);
   expect(workbench.editors.active).toMatch(
     /^twigo:\/\/prod-eu\/object\/\/v1\/pods\//,
   );

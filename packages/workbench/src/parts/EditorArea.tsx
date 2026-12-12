@@ -556,7 +556,7 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
 
 /**
  * What an empty editor area shows: the first watermark a feature registered
- * whose `when` holds, such as the cluster's home, else how to open something.
+ * whose `when` holds, else how to open something.
  */
 function Watermark() {
   const { views, keys, spaces, keybindings } = useWorkbench();

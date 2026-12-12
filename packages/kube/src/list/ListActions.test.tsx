@@ -84,7 +84,7 @@ const typed = () =>
     ?.value.toString() ?? "";
 
 const withRoom = (room: number) => {
-  layout.resize(strip(), room + 38);
+  layout.resize(strip(), room + 40);
 };
 
 const counted = (row: HTMLElement) =>

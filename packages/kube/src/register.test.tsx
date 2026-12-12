@@ -113,7 +113,7 @@ test("an editor of another space waits for its space instead of opening in the o
     workbench.editors.open("twigo://staging/list/v1/pods");
   });
   await settle();
-  expect(workbench.editors.active).toBeUndefined();
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
   act(() => {
     workbench.spaces.select("staging");
   });
@@ -139,6 +139,7 @@ test("the tab of a diff names a new manifest as its own tab does, and an object 
     (tab) => tab.textContent,
   );
   expect(titles).toEqual([
+    "",
     "Apply · Manifest 2",
     "Server · auth-api-1a4uyl1-r2bkk",
   ]);
@@ -193,7 +194,7 @@ test("the tab of a draft and the tab of its diff name the object the agent propo
   await settle();
   expect(
     [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
-  ).toEqual(["api", "Apply · api"]);
+  ).toEqual(["", "api", "Apply · api"]);
 });
 
 function showPod(fake: FakeBackend) {

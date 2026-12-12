@@ -1,4 +1,11 @@
-import { Bot, FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
+import {
+  Bot,
+  FileCode,
+  FolderTree,
+  GitCompare,
+  House,
+  ShipWheel,
+} from "lucide-react";
 import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
@@ -40,8 +47,11 @@ import {
   DRAFT_KIND,
   HELM_LIST_KIND,
   HELM_KIND,
+  HOME_KIND,
   LIST_KIND,
+  homeUri,
   parseHelmUri,
+  parseHomeUri,
   OBJECT_KIND,
   parseDiffUri,
   parseDraftUri,
@@ -110,12 +120,22 @@ export function registerKube(workbench: Workbench): void {
     useEntries: listEntries(services),
   });
   registerSpaceStatus(workbench, services);
-  views.registerWatermark({
-    id: "kube.home",
-    when: "!space.multiContext",
-    component: ({ space }) => <Home space={space} services={services} />,
-  });
 
+  editors.register({
+    kind: HOME_KIND,
+    title: () => "Home",
+    tooltip: (uri) => {
+      const space = parseHomeUri(uri.href)?.space;
+      const name = space && workbench.spaces.get(space)?.name;
+      return name ? `Home of ${name}` : undefined;
+    },
+    icon: ({ className }) => <House className={className} />,
+    permanent: (space) =>
+      workbench.spaces.get(space)?.contexts.length === 1
+        ? homeUri({ space })
+        : undefined,
+    component: ({ uri }) => <Home uri={uri} services={services} />,
+  });
   editors.register({
     kind: LIST_KIND,
     title: (uri) => {

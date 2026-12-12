@@ -15,7 +15,10 @@ import {
   isInternalError,
   SpaceTile,
   useChanges,
+  useEditorShown,
+  useFocusTarget,
   useWorkbench,
+  type EditorProps,
 } from "@twigo/workbench";
 import { byHealth, statusColumn, type Health } from "../columns";
 import { useClusterVersion, useResources, type Loaded } from "../discovery";
@@ -24,7 +27,7 @@ import type { ListServices } from "../services";
 import { recentRow } from "../quickaccess";
 import { StoppedActions } from "../StoppedActions";
 import { useReopen } from "../useReopen";
-import { listUri } from "../uri";
+import { listUri, parseHomeUri } from "../uri";
 import { exactly, podStatusWords, unit, type Attention } from "./attention";
 import { useTally, type Tally } from "./useTally";
 
@@ -39,26 +42,43 @@ const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
 const WARNING = "Warning";
 
 /**
- * A space's home, in its editor area while no editor is open: the
- * cluster's counts, each opening its list filtered, what needs attention,
- * and the keys that open things. Rust counts every list; none sends rows.
+ * A space's home, the first tab of its editor area: the cluster's counts,
+ * each opening its list filtered, what needs attention, and the keys that
+ * open things. Rust counts every list, and none sends rows, only while the
+ * tab shows: dockview keeps a tab's content mounted behind another tab.
  */
-export function Home(props: { space: string; services: ListServices }) {
+export function Home({
+  uri,
+  services,
+}: EditorProps & { services: ListServices }) {
+  const shown = useEditorShown();
   const [key, reopen] = useReopen();
-  return <HomeCounts key={key} {...props} onReopen={reopen} />;
+  const space = parseHomeUri(uri)?.space;
+  if (!shown || space === undefined) return null;
+  return (
+    <HomeCounts
+      key={key}
+      uri={uri}
+      space={space}
+      services={services}
+      onReopen={reopen}
+    />
+  );
 }
 
 function HomeCounts({
+  uri,
   space: id,
   services,
   onReopen,
-}: {
+}: EditorProps & {
   space: string;
   services: ListServices;
   onReopen: () => void;
 }) {
   const { spaces, editors } = useWorkbench();
   useChanges(spaces.changes);
+  const [, root] = useFocusTarget(uri);
   const space = spaces.list.find((candidate) => candidate.id === id);
   const resources = useResources(services.discovery, id);
   const scope = spaces.state(id).namespaces;
@@ -172,7 +192,11 @@ function HomeCounts({
   );
 
   return (
-    <div className="@container h-full overflow-auto bg-editor">
+    <div
+      ref={root}
+      tabIndex={-1}
+      className="@container h-full overflow-auto bg-editor outline-none"
+    >
       <div className="grid max-w-[1000px] gap-[18px] px-7 py-[22px]">
         <header className="grid gap-1">
           <div className="flex items-center gap-2">
