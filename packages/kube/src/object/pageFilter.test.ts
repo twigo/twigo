@@ -601,6 +601,7 @@ test("a filter keeps the bar of a Deployment's ReplicaSets whole and counts the 
             ready: 3,
             unready: 0,
             missing: 0,
+            crashing: 0,
             tone: "success",
           },
           {
@@ -609,6 +610,7 @@ test("a filter keeps the bar of a Deployment's ReplicaSets whole and counts the 
             ready: 0,
             unready: 2,
             missing: 0,
+            crashing: 0,
             tone: "danger",
           },
         ],
@@ -652,6 +654,7 @@ test("a filter finds the note of how many pods a Deployment wants, where the blo
                   ready,
                   unready: 0,
                   missing: 0,
+                  crashing: 0,
                   tone: "success",
                 },
               ],

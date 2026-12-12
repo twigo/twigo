@@ -15,6 +15,7 @@
 
 mod batch;
 mod containers;
+mod crash;
 mod data;
 mod events;
 mod header;
@@ -58,6 +59,20 @@ pub struct Input<'a> {
     pub events: &'a EventList,
     /// The objects its describer [`needs`], each once it is listed.
     pub facts: &'a [Fact],
+    /// The pods of its namespace that fail or wait, once the page reads them; none until it
+    /// does, or where it cannot, and then a describer says what it did without them.
+    pub pods: &'a [Controlled],
+}
+
+/// The pods of one controller, by its uid, that fail or wait, as the Status the pod list prints
+/// says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Controlled {
+    pub controller: String,
+    pub failing: u32,
+    pub waiting: u32,
+    /// The Status most of the failing pods print, and how many do.
+    pub status: Option<(String, u32)>,
 }
 
 /// Objects of one resource a describer reads besides its own.
@@ -99,8 +114,10 @@ pub(crate) struct Described {
     pub findings: Vec<Finding>,
     pub sections: Vec<Section>,
     /// What the header says of the object's vitals in words, which a finding's
-    /// title replaces.
+    /// title replaces, unless the sentence `leads`.
     pub sentence: Vec<Span>,
+    /// The sentence tells more than any finding's title does, so it stays where there are findings.
+    pub leads: bool,
     pub vitals: Vec<Vital>,
     /// The condition types whose cause its findings say in their own words,
     /// which the layout does not take as stated by any finding.
@@ -153,6 +170,13 @@ const DESCRIBERS: &[Describer] = &[
         needs: nothing,
         describe: workloads::daemon_set,
         layout: &layout::WORKLOAD,
+    },
+    Describer {
+        group: "apps",
+        kind: "ReplicaSet",
+        needs: nothing,
+        describe: workloads::replica_set,
+        layout: &layout::OTHER,
     },
     Describer {
         group: "batch",
@@ -232,6 +256,7 @@ pub fn describe(input: Input<'_>) -> Overview {
         findings,
         sections: mut own,
         sentence,
+        leads,
         vitals,
         explained,
         node,
@@ -277,7 +302,11 @@ pub fn describe(input: Input<'_>) -> Overview {
             created: text(&object["metadata"]["creationTimestamp"]),
             generated: None,
             printed: input.printed.to_vec(),
-            sentence: header::sentence(&findings, sentence),
+            sentence: if leads {
+                sentence
+            } else {
+                header::sentence(&findings, sentence)
+            },
             vitals,
         },
         sections,

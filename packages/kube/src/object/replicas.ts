@@ -13,11 +13,11 @@ export const desiredText = ({ desired, groups }: Replicas) =>
     ? `${String(desired)} desired`
     : undefined;
 
-/** Says the pods not made yet apart from the pods not ready, as the bar's outlined segments do. */
+/** Says the pods not made yet apart from the pods not ready, as the bar's outlined segments do, and which of those fail. */
 export const readyText = (group: ReplicaSetPods) =>
   `${String(group.ready)} of ${String(podsOf(group))} ready${
     group.missing === 0 ? "" : `, ${String(group.missing)} not made yet`
-  }`;
+  }${group.crashing === 0 ? "" : ` · ${String(group.crashing)} crashing`}`;
 
 export const revisionText = (group: ReplicaSetPods) =>
   group.revision === null ? "" : `revision ${String(group.revision)}`;

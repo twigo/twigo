@@ -2193,9 +2193,15 @@ unready: number,
  */
 missing: number, 
 /**
+ * Of its pods that exist and are not ready, those that fail, as a pod
+ * in `CrashLoopBackOff` or `ImagePullBackOff` does; none where the
+ * core does not know its pods' Status.
+ */
+crashing: number, 
+/**
  * Success while every pod it wants is ready; else Warning, or Danger
- * where a finding says the rollout is stuck. The tone of its pods that
- * are not ready and of its count.
+ * where a finding says the rollout is stuck or a pod of it fails. The
+ * tone of its pods that are not ready and of its count.
  */
 tone: Tone, };
 

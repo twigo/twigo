@@ -7,13 +7,14 @@ use twigo_ipc::{
     Block, Finding, ReplicaSetPods, Replicas, Section, Span, Tone, Value as Shown, Vital,
 };
 
+use crate::crash::{self, Crash};
 use crate::revisions::{self, REVISION, controlled, same_template};
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, object_ref, plain, said, section,
     toned,
 };
 use crate::template::{self, PODS};
-use crate::{Described, Fact, Found, Input, Need, text};
+use crate::{Controlled, Described, Fact, Found, Input, Need, text};
 
 const ROLLOUT: &str = "core.rollout";
 const PODS_SECTION: &str = "core.pods";
@@ -64,7 +65,13 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     let new = owned
         .as_deref()
         .and_then(|owned| new_replica_set(object, owned));
-    let findings = deployment_findings(object);
+    let crash = owned
+        .as_deref()
+        .and_then(|owned| Crash::newest(owned, input.pods, revision_of));
+    let mut findings = deployment_findings(object);
+    if let Some(crash) = &crash {
+        findings.insert(0, (crash.finding(), ROLLOUT));
+    }
     let about = |id: &str| {
         findings
             .iter()
@@ -97,6 +104,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             desired,
             status,
             danger,
+            input.pods,
         )
     }];
     if let Some(owned) = &owned {
@@ -133,7 +141,9 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         Some(desired),
         paused,
     ));
-    let sentence = if paused {
+    let sentence = if let (Some(crash), Some(owned)) = (&crash, &owned) {
+        crash.sentence(owned, desired, revision_of)
+    } else if paused {
         let at = match &revision {
             Some(revision) => format!("Paused at revision {revision}"),
             None => "Paused".to_owned(),
@@ -178,6 +188,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         findings: findings.into_iter().map(|(finding, _)| finding).collect(),
         sections,
         sentence,
+        leads: crash.is_some(),
         vitals,
         ..Described::default()
     }
@@ -300,9 +311,12 @@ fn rollout(
     desired: u64,
     status: &Value,
     danger: bool,
+    pods: &[Controlled],
 ) -> Section {
     let blocks = if matches!(found, Some(Found::Listed { .. })) {
-        vec![Block::Replicas(replicas(desired, owned, namespace, danger))]
+        vec![Block::Replicas(replicas(
+            desired, owned, namespace, danger, pods,
+        ))]
     } else {
         let mut fields = Fields::default();
         fields.add("Replicas", own_counts(desired, status));
@@ -334,7 +348,13 @@ fn saturating(value: u64) -> u32 {
 /// The ReplicaSets that have pods or want them, oldest revision first, each
 /// with the pods it has ready, the pods it has not, and the pods it wants and
 /// has not made. A ReplicaSet scaled to zero is History's.
-fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: bool) -> Replicas {
+fn replicas(
+    desired: u64,
+    owned: &[&Value],
+    namespace: Option<&str>,
+    danger: bool,
+    pods: &[Controlled],
+) -> Replicas {
     let count = |value: &Value| saturating(value.as_u64().unwrap_or_default());
     let mut running: Vec<&Value> = owned
         .iter()
@@ -349,7 +369,8 @@ fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: boo
             let made = count(&rs["status"]["replicas"]);
             let unready = made.saturating_sub(ready);
             let missing = count(&rs["spec"]["replicas"]).saturating_sub(made);
-            let tone = match (unready == 0 && missing == 0, danger) {
+            let crashing = crash::of_replica_set(pods, rs, unready);
+            let tone = match (unready == 0 && missing == 0, danger || crashing > 0) {
                 (true, _) => Tone::Success,
                 (false, true) => Tone::Danger,
                 (false, false) => Tone::Warning,
@@ -364,6 +385,7 @@ fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: boo
                 ready,
                 unready,
                 missing,
+                crashing,
                 tone,
             }
         })
@@ -473,6 +495,22 @@ fn short(ready: u64, desired: u64) -> Option<Finding> {
     })
 }
 
+/// The finding of a workload whose own pods fail, none where none do or the page does not read
+/// them.
+pub(crate) fn failing_pods(input: &Input<'_>, uid: &str) -> Option<Finding> {
+    crash::failing(input.pods, uid).map(crash::own)
+}
+
+/// A ReplicaSet's own page: the generic one, with its pods that fail.
+pub(crate) fn replica_set(input: &Input<'_>) -> Described {
+    let uid = text(&input.object["metadata"]["uid"]).unwrap_or_default();
+    Described {
+        findings: failing_pods(input, &uid).into_iter().collect(),
+        sections: crate::generic(input.object, input.printed),
+        ..Described::default()
+    }
+}
+
 pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
     let object = input.object;
     let spec = &object["spec"];
@@ -518,7 +556,10 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
     }
     strategy.scalar("Ordinals start", &spec["ordinals"]["start"]);
     strategy.scalar("Min ready seconds", &spec["minReadySeconds"]);
-    let findings: Vec<Finding> = short(ready, desired).into_iter().collect();
+    let findings: Vec<Finding> = failing_pods(input, &uid)
+        .into_iter()
+        .chain(short(ready, desired))
+        .collect();
     let mut sections = vec![
         Section {
             summary: Summary::default()
@@ -633,8 +674,11 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
     );
     strategy.scalar("Min ready seconds", &spec["minReadySeconds"]);
     strategy.scalar("Revision history limit", &spec["revisionHistoryLimit"]);
-    let mut findings: Vec<Finding> = short(ready, desired).into_iter().collect();
-    let unready = findings.len();
+    let mut findings: Vec<Finding> = failing_pods(input, &uid)
+        .into_iter()
+        .chain(short(ready, desired))
+        .collect();
+    let about_pods = findings.len();
     if misscheduled > 0 {
         findings.push(Finding {
             logs: None,
@@ -646,7 +690,7 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
             message: None,
         });
     }
-    let (summary, tone) = said(findings.get(unready), || {
+    let (summary, tone) = said(findings.get(about_pods), || {
         Summary::default()
             .part(format!("{updated}/{desired} updated"))
             .done()
@@ -666,7 +710,7 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
             vec![uid],
             ready,
             desired,
-            findings.first().filter(|_| unready > 0),
+            findings.first().filter(|_| about_pods > 0),
         ),
         template::section(&spec["template"], namespace.as_deref()),
         strategy_section(strategy, text(&spec["updateStrategy"]["type"]), None, false),

@@ -1049,6 +1049,7 @@
                   "ready": 2,
                   "unready": 0,
                   "missing": 0,
+                  "crashing": 0,
                   "tone": "success"
                 }
               ]

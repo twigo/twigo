@@ -47,13 +47,14 @@ impl Tally {
         }
     }
 
-    /// The Status most of the pods that fail print, the first to come of equals.
-    pub fn failing_status(&self) -> Option<&str> {
+    /// The Status most of the pods that fail print, and how many print it, the first to come of
+    /// equals.
+    pub fn failing_status(&self) -> Option<(&str, u32)> {
         self.statuses
             .iter()
             .filter(|(status, _)| status_tone(status) == Tone::Danger)
             .reduce(|most, next| if next.1 > most.1 { next } else { most })
-            .map(|(status, _)| &**status)
+            .map(|(status, count)| (&**status, *count))
     }
 
     fn add(&mut self, status: &str, tone: Tone) {
@@ -124,6 +125,11 @@ impl Owners {
 
     pub fn standing(&self, uid: &str) -> Option<Standing> {
         self.tally(uid).and_then(Tally::standing)
+    }
+
+    /// Every workload that has pods which fail or wait, by uid.
+    pub fn tallies(&self) -> impl Iterator<Item = (&str, &Tally)> {
+        self.tallies.iter().map(|(uid, tally)| (&**uid, tally))
     }
 
     /// Takes in what changed in the pods' Table rows, and says which workloads' tallies changed.
@@ -457,7 +463,7 @@ mod tests {
             pod("p4", Some("db"), "Pending"),
         ]));
         let tally = owners.tally("db").unwrap();
-        assert_eq!(tally.failing_status(), Some("ImagePullBackOff"));
+        assert_eq!(tally.failing_status(), Some(("ImagePullBackOff", 2)));
         assert_eq!((tally.failing, tally.waiting), (3, 1));
     }
 

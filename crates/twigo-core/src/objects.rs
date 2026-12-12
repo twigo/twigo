@@ -10,17 +10,18 @@ use futures::FutureExt;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use twigo_cache::flush::{Batches, Running};
-use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
+use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
+use twigo_cache::owners::Owners;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Printed, absent, usage, waiting};
+use twigo_describe::{Controlled, Fact, Found, Input, Need, Printed, absent, usage, waiting};
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::EVENTS;
+use twigo_kinds::{EVENTS, PODS};
 
 use crate::usage::{figures, subject};
 
@@ -291,8 +292,17 @@ struct Around {
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
+    /// The pods of its namespace, while the Overview part is asked, where its kind owns pods.
+    pods: Option<PodRows>,
     /// What its revisions are listed from, while the History part is asked.
     revisions: Option<Vec<Held>>,
+}
+
+/// The namespace's pods as Table rows, the upstream its list of pods holds, and which of them
+/// fail or wait.
+struct PodRows {
+    rows: Subscription<Row>,
+    owners: Owners,
 }
 
 /// A need of the object's describer, followed, and what it found so far.
@@ -321,6 +331,8 @@ struct Open {
     events: EventList,
     related: Related,
     facts: Vec<Fact>,
+    /// The pods of its workload's namespace that fail or wait, once they are read.
+    pods: Vec<Controlled>,
     /// Its revisions once listed, for the History part.
     history: Option<History>,
     last_lines: LastLines,
@@ -354,6 +366,7 @@ impl Open {
             events: EventList::default(),
             related: Related::default(),
             facts: Vec::new(),
+            pods: Vec::new(),
             history: None,
             last_lines: LastLines::new(),
             used: Used::new(),
@@ -436,6 +449,7 @@ impl Batches for Open {
             self.events = EventList::default();
             self.related = Related::default();
             self.facts = Vec::new();
+            self.pods = Vec::new();
             self.history = None;
             self.dirty.overview = true;
             self.dirty.events = true;
@@ -448,6 +462,7 @@ impl Batches for Open {
                 events: None,
                 owned: None,
                 facts: None,
+                pods: None,
                 revisions: None,
             });
             if wants_events && held.events.is_none() {
@@ -486,6 +501,18 @@ impl Batches for Open {
             let wanted = self.parts.overview.then(|| twigo_describe::needs(json));
             if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
                 self.facts = found;
+                self.dirty.overview = true;
+            }
+            if let Some(pods) = follow_pods(
+                &mut held.pods,
+                self.parts.overview,
+                json,
+                &self.hub,
+                &self.target,
+            )
+            .await
+            {
+                self.pods = pods;
                 self.dirty.overview = true;
             }
             let source = self.parts.history.then(|| {
@@ -558,6 +585,7 @@ impl Batches for Open {
             events: &self.events,
             related: &self.related,
             facts: &self.facts,
+            pods: &self.pods,
             history: self.history.as_ref(),
             usage: if usage_withdrawn {
                 Some(absent())
@@ -748,6 +776,7 @@ struct Shown<'a> {
     events: &'a EventList,
     related: &'a Related,
     facts: &'a [Fact],
+    pods: &'a [Controlled],
     history: Option<&'a History>,
     usage: Option<Usage>,
 }
@@ -763,6 +792,7 @@ impl Shown<'_> {
             events,
             related,
             facts,
+            pods,
             history,
             usage,
         } = self;
@@ -772,7 +802,7 @@ impl Shown<'_> {
             exists: object.is_some(),
             overview: object
                 .filter(|_| parts.overview && dirty.overview)
-                .map(|object| overview(object, printed, events, facts)),
+                .map(|object| overview(object, printed, events, facts, pods)),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -791,15 +821,67 @@ pub(crate) fn overview(
     printed: &[Printed],
     events: &EventList,
     facts: &[Fact],
+    pods: &[Controlled],
 ) -> Overview {
     let mut overview = twigo_describe::describe(Input {
         object,
         printed,
         events,
         facts,
+        pods,
     });
     overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
     overview
+}
+
+/// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
+/// owns pods, and says which of them fail or wait once that changes: none until it does, and
+/// nothing, as for a page that cannot read them, where it does not.
+async fn follow_pods(
+    held: &mut Option<PodRows>,
+    shown: bool,
+    object: &Value,
+    hub: &Hub,
+    target: &Target,
+) -> Option<Vec<Controlled>> {
+    let (group, _) = twigo_kinds::group_version(object);
+    let owns = object["kind"]
+        .as_str()
+        .and_then(|kind| twigo_kinds::by_kind(group, kind))
+        .is_some_and(|kind| Through::of(group, kind.plural).is_some());
+    let namespace = target.namespace.as_ref().filter(|_| shown && owns);
+    let Some(namespace) = namespace else {
+        return held.take().map(|_| Vec::new());
+    };
+    if held.is_none() {
+        let query = Query {
+            context: target.context.clone(),
+            resource: PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: vec![namespace.clone()],
+            selectors: Selectors::default(),
+        };
+        *held = Some(PodRows {
+            rows: hub.rows(query).await.ok()?,
+            owners: Owners::default(),
+        });
+    }
+    let pods = held.as_mut()?;
+    let drained = pods.rows.drain_shown(false);
+    let moved = !pods.owners.pods(&drained.delta).is_empty();
+    moved.then(|| {
+        pods.owners
+            .tallies()
+            .map(|(uid, tally)| Controlled {
+                controller: uid.to_owned(),
+                failing: tally.failing,
+                waiting: tally.waiting,
+                status: tally
+                    .failing_status()
+                    .map(|(status, count)| (status.to_owned(), count)),
+            })
+            .collect()
+    })
 }
 
 /// Drains a subscription, saying whether anything changed.
@@ -1088,6 +1170,8 @@ fn owned_by(
 }
 
 #[cfg(test)]
+mod crashing;
+#[cfg(test)]
 mod metered;
 
 #[cfg(test)]
@@ -1313,6 +1397,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         };
@@ -1354,6 +1439,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         }
@@ -1419,6 +1505,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         }

@@ -8,14 +8,14 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
+use twigo_describe::{Controlled, Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Replicas, RevisionPods, Section, Span, Tone, Value as Shown,
     Vital,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Recorded {
     object: Value,
     printed: Vec<Printed>,
@@ -53,6 +53,7 @@ fn described() -> BTreeMap<String, Overview> {
                     unavailable: None,
                 },
                 facts: &recorded.facts,
+                pods: &[],
             });
             (name, overview)
         })
@@ -178,6 +179,7 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         printed: &[],
         events: &EventList::default(),
         facts: &[],
+        pods: &[],
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -199,6 +201,7 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             printed: &[],
             events: &EventList::default(),
             facts: &[],
+            pods: &[],
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -572,6 +575,7 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         printed: &recorded.printed,
         events: &EventList::default(),
         facts: &[],
+        pods: &[],
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
@@ -680,6 +684,201 @@ fn a_stuck_rollout_turns_the_pods_that_are_not_ready_to_danger() {
         .collect();
     assert_eq!(tones, [Tone::Success, Tone::Danger]);
     assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
+fn crashing_deployment(status: &str) -> (Overview, Vec<Controlled>) {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pods = vec![failing(&new, 2, status, 2)];
+    (edited_with(recorded, &pods), pods)
+}
+
+#[test]
+fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and_its_lines() {
+    let (overview, _) = crashing_deployment("CrashLoopBackOff");
+    let [finding, ..] = findings(&overview) else {
+        panic!("a finding: {:?}", findings(&overview));
+    };
+    assert_eq!(
+        (finding.tone, finding.title.as_str()),
+        (Tone::Danger, "Revision 2 crashes on start")
+    );
+    assert_eq!(
+        text(&finding.detail),
+        "2 of its 2 pods print CrashLoopBackOff."
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; 3 of 5 pods still run revision 1."
+    );
+    let rollout = section(&overview, "core.rollout");
+    assert_eq!(rollout.tone, Some(Tone::Danger));
+    assert_eq!(text(&rollout.summary), "Revision 2 crashes on start");
+    let crashing: Vec<(Option<u64>, u32, Tone)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| (group.revision, group.crashing, group.tone))
+        .collect();
+    assert_eq!(
+        crashing,
+        [(Some(1), 0, Tone::Success), (Some(2), 2, Tone::Danger)]
+    );
+}
+
+#[test]
+fn what_a_revision_does_depends_on_the_status_its_pods_print() {
+    for (status, said) in [
+        ("ImagePullBackOff", "Revision 2 cannot pull its image"),
+        ("ErrImagePull", "Revision 2 cannot pull its image"),
+        (
+            "CreateContainerConfigError",
+            "Revision 2 cannot create its container",
+        ),
+        ("OOMKilled", "Revision 2 fails"),
+    ] {
+        let (overview, _) = crashing_deployment(status);
+        assert_eq!(findings(&overview)[0].title, said, "{status}");
+    }
+}
+
+#[test]
+fn a_crash_with_no_pod_of_another_revision_running_says_none_runs() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 0, 0);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 2, "CrashLoopBackOff", 2)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; no pod runs."
+    );
+}
+
+#[test]
+fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_always_did() {
+    let words = |pods: &[Controlled]| {
+        let mut recorded = recorded().remove("deployment").unwrap();
+        rolling_out(&mut recorded);
+        let overview = edited_with(recorded, pods);
+        (
+            findings(&overview).len(),
+            text(&overview.header.sentence),
+            replicas(&overview)
+                .groups
+                .iter()
+                .map(|group| group.crashing)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let unknown = words(&[]);
+    assert_eq!(unknown.0, 0);
+    assert_eq!(unknown.1, "Rolling out revision 2: 2/5 updated, 3/5 ready");
+    assert_eq!(unknown.2, [0, 0]);
+    let waiting = Controlled {
+        controller: "anything".to_owned(),
+        failing: 0,
+        waiting: 2,
+        status: None,
+    };
+    assert_eq!(words(&[waiting]), unknown, "a pod that waits is none");
+}
+
+#[test]
+fn a_failing_pod_of_a_replica_set_the_deployment_does_not_control_is_none_of_its_own() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let overview = edited_with(
+        recorded,
+        &[failing("someone-else", 2, "CrashLoopBackOff", 2)],
+    );
+    assert!(findings(&overview).is_empty());
+}
+
+fn controlled_by_uid(name: &str) -> (Recorded, String) {
+    let recorded = recorded().remove(name).unwrap();
+    let uid = recorded.object["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (recorded, uid)
+}
+
+#[test]
+fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
+    for name in ["statefulset", "daemonset", "replicaset", "job"] {
+        let (mut recorded, uid) = controlled_by_uid(name);
+        recorded.object["status"]["conditions"] = serde_json::json!([]);
+        let alike = edited_with(recorded.clone(), &[failing(&uid, 2, "CrashLoopBackOff", 2)]);
+        let [finding, ..] = findings(&alike) else {
+            panic!("{name} has a finding");
+        };
+        assert_eq!(
+            (finding.tone, finding.title.as_str()),
+            (Tone::Danger, "2 of its pods print CrashLoopBackOff"),
+            "{name}"
+        );
+        assert_eq!(
+            alike.sections[0].tone,
+            Some(Tone::Danger),
+            "{name}'s Diagnostics"
+        );
+        let mixed = edited_with(recorded.clone(), &[failing(&uid, 3, "ImagePullBackOff", 2)]);
+        assert_eq!(
+            findings(&mixed)[0].title,
+            "3 of its pods fail, most print ImagePullBackOff",
+            "{name}"
+        );
+        let one = edited_with(recorded.clone(), &[failing(&uid, 1, "Error", 1)]);
+        assert_eq!(
+            findings(&one)[0].title,
+            "1 of its pods prints Error",
+            "{name}"
+        );
+        let unknown = edited_from(recorded.clone());
+        assert!(
+            findings(&unknown)
+                .iter()
+                .all(|finding| !finding.title.contains("of its pods")),
+            "{name} says nothing of pods it does not know"
+        );
+    }
+}
+
+#[test]
+fn a_job_that_ran_to_completion_says_nothing_of_the_pods_of_its_earlier_tries() {
+    let (mut recorded, uid) = controlled_by_uid("job");
+    recorded.object["status"]["conditions"] = serde_json::json!([
+        { "type": "Complete", "status": "True" },
+    ]);
+    let overview = edited_with(recorded, &[failing(&uid, 2, "Error", 2)]);
+    assert!(
+        findings(&overview)
+            .iter()
+            .all(|finding| !finding.title.contains("of its pods"))
+    );
+}
+
+#[test]
+fn a_replica_set_that_owns_pods_keeps_the_sections_it_had() {
+    let without = edited_from(recorded().remove("replicaset").unwrap());
+    let (recorded, uid) = controlled_by_uid("replicaset");
+    let with = edited_with(recorded, &[failing(&uid, 1, "Error", 1)]);
+    let titles = |overview: &Overview| -> Vec<String> {
+        overview
+            .sections
+            .iter()
+            .filter(|section| section.id != "core.diagnostics")
+            .map(|section| section.title.clone())
+            .collect()
+    };
+    assert_eq!(titles(&with), titles(&without));
 }
 
 #[test]
@@ -927,6 +1126,25 @@ fn edited(name: &str, edit: impl FnOnce(&mut Recorded)) -> Overview {
     edited_from(recorded)
 }
 
+fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
+    describe(Input {
+        object: &recorded.object,
+        printed: &recorded.printed,
+        events: &EventList::default(),
+        facts: &recorded.facts,
+        pods,
+    })
+}
+
+fn failing(controller: &str, failing: u32, status: &str, printing: u32) -> Controlled {
+    Controlled {
+        controller: controller.to_owned(),
+        failing,
+        waiting: 0,
+        status: Some((status.to_owned(), printing)),
+    }
+}
+
 fn edited_from(recorded: Recorded) -> Overview {
     describe(Input {
         object: &recorded.object,
@@ -937,6 +1155,7 @@ fn edited_from(recorded: Recorded) -> Overview {
             unavailable: None,
         },
         facts: &recorded.facts,
+        pods: &[],
     })
 }
 
@@ -2084,6 +2303,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             printed: &recorded.printed,
             events: &EventList::default(),
             facts: &facts,
+            pods: &[],
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2164,6 +2384,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         printed: &recorded.printed,
         events: &EventList::default(),
         facts: &facts,
+        pods: &[],
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -3428,6 +3649,7 @@ fn events_say_none_only_once_they_are_listed() {
             printed: &recorded.printed,
             events: &events,
             facts: &recorded.facts,
+            pods: &[],
         });
         summary(&overview, "core.events")
     };

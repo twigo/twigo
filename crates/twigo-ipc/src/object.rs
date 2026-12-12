@@ -300,9 +300,13 @@ pub struct ReplicaSetPods {
     pub unready: u32,
     /// The pods it wants and has not made.
     pub missing: u32,
+    /// Of its pods that exist and are not ready, those that fail, as a pod
+    /// in `CrashLoopBackOff` or `ImagePullBackOff` does; none where the
+    /// core does not know its pods' Status.
+    pub crashing: u32,
     /// Success while every pod it wants is ready; else Warning, or Danger
-    /// where a finding says the rollout is stuck. The tone of its pods that
-    /// are not ready and of its count.
+    /// where a finding says the rollout is stuck or a pod of it fails. The
+    /// tone of its pods that are not ready and of its count.
     pub tone: Tone,
 }
 

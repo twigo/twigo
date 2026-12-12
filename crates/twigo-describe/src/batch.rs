@@ -7,6 +7,7 @@ use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown};
 
 use crate::show::{Fields, JOB, Summary, code, link, list, plain, section, toned};
 use crate::template::{self, JOBS, PODS};
+use crate::workloads::failing_pods;
 use crate::{Described, Input, text};
 
 pub(crate) fn job(input: &Input<'_>) -> Described {
@@ -84,8 +85,12 @@ pub(crate) fn job(input: &Input<'_>) -> Described {
             pods = pods.part(format!("{count} {word}"));
         }
     }
+    let mut findings = job_findings(object);
+    if !complete(object) {
+        findings.splice(0..0, failing_pods(input, &uid));
+    }
     Described {
-        findings: job_findings(object),
+        findings,
         sections: vec![
             Section {
                 summary: job_summary(object),
@@ -101,16 +106,20 @@ pub(crate) fn job(input: &Input<'_>) -> Described {
     }
 }
 
-/// `1/3 completions`, or `complete` with the moment it was.
-fn job_summary(job: &Value) -> Vec<Span> {
-    let status = &job["status"];
-    let complete = status["conditions"]
+/// Whether the Job ran to completion, whatever pods of its earlier tries are left.
+fn complete(job: &Value) -> bool {
+    job["status"]["conditions"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|condition| condition["type"] == "Complete" && condition["status"] == "True");
+        .any(|condition| condition["type"] == "Complete" && condition["status"] == "True")
+}
+
+/// `1/3 completions`, or `complete` with the moment it was.
+fn job_summary(job: &Value) -> Vec<Span> {
+    let status = &job["status"];
     let succeeded = status["succeeded"].as_u64().unwrap_or_default();
-    match (complete, text(&status["completionTime"])) {
+    match (complete(job), text(&status["completionTime"])) {
         (true, Some(at)) => Summary::default().ago("complete ", at),
         (true, None) => Summary::default().part("complete"),
         (false, _) => match job["spec"]["completions"].as_u64() {

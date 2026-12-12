@@ -13,6 +13,7 @@ const pods = (
   unready: number,
   missing: number,
   revision: number | null = 4,
+  crashing = 0,
 ): ReplicaSetPods => ({
   revision,
   replicaSet: {
@@ -25,6 +26,7 @@ const pods = (
   ready,
   unready,
   missing,
+  crashing,
   tone: "warning",
 });
 
@@ -37,6 +39,13 @@ test("a line says how many of the pods wanted are ready, and how many are not ma
   expect(readyText(pods(0, 2, 0))).toBe("0 of 2 ready");
   expect(readyText(pods(0, 0, 2))).toBe("0 of 2 ready, 2 not made yet");
   expect(readyText(pods(1, 1, 2))).toBe("1 of 4 ready, 2 not made yet");
+});
+
+test("a line says how many of its pods that are not ready fail, only where some do", () => {
+  expect(readyText(pods(0, 2, 0, 4, 2))).toBe("0 of 2 ready · 2 crashing");
+  expect(readyText(pods(1, 3, 2, 4, 1))).toBe(
+    "1 of 6 ready, 2 not made yet · 1 crashing",
+  );
 });
 
 test("a revision is said by its number, and a ReplicaSet without one says nothing", () => {
