@@ -21,6 +21,9 @@ struct Recorded {
     printed: Vec<Printed>,
     events: Vec<ObjectEvent>,
     facts: Vec<Fact>,
+    /// What the pods of its namespace that fail or wait say, for a kind that owns pods.
+    #[serde(default)]
+    pods: Vec<Controlled>,
 }
 
 fn recorded() -> BTreeMap<String, Recorded> {
@@ -53,7 +56,7 @@ fn described() -> BTreeMap<String, Overview> {
                     unavailable: None,
                 },
                 facts: &recorded.facts,
-                pods: &[],
+                pods: &recorded.pods,
             });
             (name, overview)
         })
@@ -729,6 +732,72 @@ fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and
     );
 }
 
+const WAITS_FOR_THE_RECORDING: &str = "waits for the recording of deployment-crashing, which `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-core --example record_objects` makes and the main session runs, then `TWIGO_UPDATE_OBJECTS=1 cargo test -p twigo-describe --test overviews`";
+
+/// The recorded `checkout-api`: five replicas, the newest revision crash-looping on two pods
+/// while three of the one before it run.
+fn recorded_crash() -> (Overview, u64) {
+    let recorded = recorded().remove("deployment-crashing").unwrap();
+    let revision = recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    (edited_from(recorded), revision)
+}
+
+#[test]
+#[ignore = "waits for the recording of deployment-crashing"]
+fn a_recorded_deployment_whose_new_revision_crashes_says_so_as_the_synthetic_one_does() {
+    let (overview, revision) = recorded_crash();
+    let [finding, ..] = findings(&overview) else {
+        panic!("a finding: {:?}", findings(&overview));
+    };
+    assert_eq!(
+        (finding.tone, finding.title.as_str()),
+        (
+            Tone::Danger,
+            format!("Revision {revision} crashes on start").as_str()
+        ),
+        "{WAITS_FOR_THE_RECORDING}"
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        format!(
+            "Revision {revision} crashes on start; 3 of 5 pods still run revision {}.",
+            revision - 1
+        )
+    );
+}
+
+#[test]
+#[ignore = "waits for the recording of deployment-crashing"]
+fn a_recorded_crash_loop_draws_two_pods_crashing_beside_three_that_run() {
+    let (overview, revision) = recorded_crash();
+    let lines: Vec<(Option<u64>, u32, u32, u32, Tone)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.revision,
+                group.ready,
+                group.unready,
+                group.crashing,
+                group.tone,
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (Some(revision - 1), 3, 0, 0, Tone::Success),
+            (Some(revision), 0, 2, 2, Tone::Danger),
+        ],
+        "{WAITS_FOR_THE_RECORDING}"
+    );
+    assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
 #[test]
 fn what_a_revision_does_depends_on_the_status_its_pods_print() {
     for (status, said) in [
@@ -1155,7 +1224,7 @@ fn edited_from(recorded: Recorded) -> Overview {
             unavailable: None,
         },
         facts: &recorded.facts,
-        pods: &[],
+        pods: &recorded.pods,
     })
 }
 

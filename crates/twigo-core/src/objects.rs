@@ -869,19 +869,24 @@ async fn follow_pods(
     let pods = held.as_mut()?;
     let drained = pods.rows.drain_shown(false);
     let moved = !pods.owners.pods(&drained.delta).is_empty();
-    moved.then(|| {
-        pods.owners
-            .tallies()
-            .map(|(uid, tally)| Controlled {
-                controller: uid.to_owned(),
-                failing: tally.failing,
-                waiting: tally.waiting,
-                status: tally
-                    .failing_status()
-                    .map(|(status, count)| (status.to_owned(), count)),
-            })
-            .collect()
-    })
+    moved.then(|| controlled(&pods.owners))
+}
+
+/// The pods that fail or wait, by controller, as the describers read them.
+pub fn controlled(owners: &Owners) -> Vec<Controlled> {
+    let mut controlled: Vec<Controlled> = owners
+        .tallies()
+        .map(|(uid, tally)| Controlled {
+            controller: uid.to_owned(),
+            failing: tally.failing,
+            waiting: tally.waiting,
+            status: tally
+                .failing_status()
+                .map(|(status, count)| (status.to_owned(), count)),
+        })
+        .collect();
+    controlled.sort_by(|a, b| a.controller.cmp(&b.controller));
+    controlled
 }
 
 /// Drains a subscription, saying whether anything changed.

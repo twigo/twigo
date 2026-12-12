@@ -66,7 +66,7 @@ pub struct Input<'a> {
 
 /// The pods of one controller, by its uid, that fail or wait, as the Status the pod list prints
 /// says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controlled {
     pub controller: String,
     pub failing: u32,
