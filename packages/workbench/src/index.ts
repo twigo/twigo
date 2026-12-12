@@ -36,7 +36,7 @@ export { platformOf } from "./keybindings/platform";
 export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
 export { Watch } from "./watch";
-export { STRIP_KEPT } from "./parts/strip";
+export { stripKept } from "./parts/strip";
 export {
   EditorShownContext,
   useActionRoom,

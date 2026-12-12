@@ -17,7 +17,7 @@ import {
   type SegmentedItem,
 } from "@twigo/ui";
 import {
-  STRIP_KEPT,
+  stripKept,
   useActionRoom,
   useChanges,
   useWorkbench,
@@ -77,7 +77,7 @@ function Actions({
   input: ListInput;
   services: ListServices;
 }) {
-  const { keybindings, spaces } = useWorkbench();
+  const { editors, keybindings, spaces } = useWorkbench();
   const { states, statuses, presets, pinned } = services;
   useChanges(states.changes);
   useChanges(states.strip);
@@ -193,7 +193,12 @@ function Actions({
     rests.current[stage] = row.offsetWidth;
     if (stage === STAGES.health && shows) lastMeasured.current = last;
     const rest = rests.current[STAGES.health];
-    if (rest !== undefined) states.setStripMin(uri, STRIP_KEPT + rest);
+    if (rest !== undefined) {
+      states.setStripMin(
+        uri,
+        stripKept(editors.sharesGroupWithPermanent(uri)) + rest,
+      );
+    }
     const focused = fieldBox.current?.contains(document.activeElement) === true;
     if (back.current !== undefined) {
       setStage(back.current);
@@ -230,6 +235,7 @@ function Actions({
     shows,
     last,
     wanted,
+    editors,
     states,
     uri,
   ]);

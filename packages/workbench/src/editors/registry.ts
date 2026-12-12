@@ -278,6 +278,15 @@ export class Editors {
     return space !== undefined && this.resolve(uri)?.permanent?.(space) === uri;
   }
 
+  /** Whether the editor's group holds its space's permanent editor, whose tab is first in it. */
+  sharesGroupWithPermanent(uri: string): boolean {
+    return (
+      this.#find(uri)?.panel.group.panels.some((panel) =>
+        this.isPermanent(panel.id),
+      ) ?? false
+    );
+  }
+
   /**
    * Puts the permanent editors of `area` that `space` has, and `api` lacks,
    * first in its first group, as the area's layout is made. With no editor in

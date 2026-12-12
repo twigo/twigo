@@ -20,11 +20,10 @@ export const OVERFLOW_BUTTON = 28;
 /** The space after a group's actions, at the strip's right end. */
 export const ACTIONS_PADDING = 6;
 
-/** What a group's strip takes besides its actions, whatever they take: the space before the first tab, the permanent editor's tab and the space after it, the active list's tab (`TAB_MAX`), the overflow button and the space after the actions. Only a list's actions read it. */
-export const STRIP_KEPT =
+/** What a group's strip takes besides its actions, whatever they take: the space before the first tab, the active list's tab (`TAB_MAX`), the overflow button and the space after the actions, and in the group that holds its space's permanent editor, that editor's tab and the space after it. Only a list's actions read it. */
+export const stripKept = (permanent: boolean) =>
   TABS_START +
-  PERMANENT_TAB +
-  TABS_GAP +
+  (permanent ? PERMANENT_TAB + TABS_GAP : 0) +
   TAB_MAX +
   OVERFLOW_BUTTON +
   ACTIONS_PADDING;

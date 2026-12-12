@@ -12,7 +12,7 @@ import {
   POD_COLUMNS,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import { STRIP_KEPT } from "@twigo/workbench";
+import { stripKept } from "@twigo/workbench";
 import { listed, serving } from "../../test/cluster";
 import { openList as openOn } from "../../test/fake";
 import { settle } from "../../test/workbench";
@@ -190,7 +190,7 @@ test("details docked beside the list take their width from the room, and the act
   expect(actions().style.marginRight).toBe("470px");
   expect(stageOf(actions())).toBe(4);
   expect(column.style.minWidth).toBe(
-    `${String(STRIP_KEPT + (TAKES[4] ?? 0))}px`,
+    `${String(stripKept(true) + (TAKES[4] ?? 0))}px`,
   );
   fireEvent.click(screen.getByRole("button", { name: "Close details" }));
   await settle(1);
@@ -209,7 +209,30 @@ test("the least a list keeps beside docked details is known as they first dock, 
   fireEvent.click(screen.getAllByRole("row")[1] ?? document.body);
   await settle(1);
   expect(grid().parentElement?.style.minWidth).toBe(
-    `${String(STRIP_KEPT + (TAKES[4] ?? 0))}px`,
+    `${String(stripKept(true) + (TAKES[4] ?? 0))}px`,
+  );
+});
+
+test("a list in a group of its own keeps no room beside docked details for the permanent editor's tab, which its group has not", async () => {
+  laidOut();
+  const workbench = await openList();
+  withRoom(900);
+  await act(() =>
+    workbench.commands.execute(
+      "workbench.action.moveEditorToRightGroup",
+      workbench.keys.lookup(null),
+    ),
+  );
+  await settle(1);
+  const own = actions().closest<HTMLElement>(".dv-tabs-and-actions-container");
+  if (!own || own === strip()) throw new Error("no strip of its own");
+  layout.resize(own, 940);
+  await settle(1);
+  expect(stageOf(actions())).toBe(0);
+  fireEvent.click(screen.getAllByRole("row")[1] ?? document.body);
+  await settle(1);
+  expect(grid().parentElement?.style.minWidth).toBe(
+    `${String(stripKept(false) + (TAKES[4] ?? 0))}px`,
   );
 });
 
@@ -244,7 +267,7 @@ test("the least a list keeps beside docked details follows the health choice its
   const column = grid().parentElement;
   if (!column) throw new Error("no list column");
   expect(column.style.minWidth).toBe(
-    `${String(STRIP_KEPT + (TAKES[4] ?? 0))}px`,
+    `${String(stripKept(true) + (TAKES[4] ?? 0))}px`,
   );
   fireEvent.click(
     within(screen.getByRole("group", { name: "Rows by health" })).getByRole(
@@ -254,7 +277,7 @@ test("the least a list keeps beside docked details follows the health choice its
   );
   await settle();
   expect(column.style.minWidth).toBe(
-    `${String(STRIP_KEPT + (TAKES[4] ?? 0) - 50)}px`,
+    `${String(stripKept(true) + (TAKES[4] ?? 0) - 50)}px`,
   );
 });
 

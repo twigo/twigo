@@ -19,7 +19,7 @@ import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
 import { nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
-import { PERMANENT_TAB, STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
+import { PERMANENT_TAB, stripKept, TAB_MAX, TITLE_FLOOR } from "./strip";
 
 afterEach(() => {
   cleanup();
@@ -489,7 +489,7 @@ test("a strip as wide as what it keeps besides its actions, and a stage of their
     configurable: true,
     get(this: HTMLElement) {
       return this.classList.contains("dv-tabs-and-actions-container")
-        ? STRIP_KEPT + 300
+        ? stripKept(true) + 300
         : 0;
     },
   });
@@ -1040,4 +1040,27 @@ test("the commands that close, keep or move the active editor are off while the 
     workbench.editors.activate(HOME);
   });
   expect(enabled()).toEqual([false, false, false, false]);
+});
+
+test("an editor shares its group with the permanent editor while it is in the group that holds it, and not in a group of its own or in a space with none", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open(A);
+  });
+  expect(workbench.editors.sharesGroupWithPermanent(A)).toBe(true);
+  expect(workbench.editors.sharesGroupWithPermanent(HOME)).toBe(true);
+  await act(async () => {
+    await workbench.commands.execute(
+      "workbench.action.moveEditorToRightGroup",
+      workbench.keys.lookup(null),
+    );
+  });
+  expect(workbench.editors.sharesGroupWithPermanent(A)).toBe(false);
+  expect(workbench.editors.sharesGroupWithPermanent(HOME)).toBe(true);
+  expect(workbench.editors.sharesGroupWithPermanent("twigo://x/note/z")).toBe(
+    false,
+  );
 });
