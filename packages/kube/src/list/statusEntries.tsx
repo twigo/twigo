@@ -189,8 +189,8 @@ function spoken({ status, parts }: ListStatus): ViewState {
 /**
  * The active space's cluster after the space's own entry: its connection
  * as the active list sees it, and its Kubernetes version when the space
- * has one context. While connected only the version shows; otherwise the
- * state says itself in words.
+ * has one context. While connected it reads `Connected · v1.37.0`; otherwise
+ * the state says itself in words.
  */
 export function clusterEntries(
   statuses: ListStatuses,
@@ -245,7 +245,7 @@ export function clusterEntries(
         text: left
           ? `${String(left.count)} of ${String(left.count + left.omitted)} namespaces`
           : healthy && known
-            ? known
+            ? [connection?.text, known].filter(Boolean).join(" · ")
             : ((state && stateLabel(state)) ?? connection?.text ?? ""),
         ...(left && { quiet: true }),
         ...(connection && { tone: connection.tone }),

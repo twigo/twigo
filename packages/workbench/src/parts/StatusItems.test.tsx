@@ -6,7 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { context, unlocked } from "@twigo/protocol/testing";
+import { context, space, unlocked } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import { StatusBar, StatusEntries } from "./StatusBar";
@@ -14,19 +14,20 @@ import { useSpaceEntries } from "./StatusItems";
 
 afterEach(cleanup);
 
-test("the space entry names the active space's context, is filled with its colour, and opens the space picker", async () => {
+test("the space entry is a mark with no name, filled with the active space's colour, and opens the space picker by the name its tooltip gives", async () => {
   const workbench = await testWorkbench(threeSpaces());
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
-  const entry = () => screen.getByTitle("Switch space");
+  const entry = () => screen.getByRole("button", { name: "Switch space" });
   const filled = (color: string) =>
     entry().classList.contains(`before:bg-context-${color}-solid`);
-  expect(entry().textContent).toBe("prod-eu");
+  expect(entry().textContent).toBe("");
+  expect(entry().getAttribute("title")).toBe("Switch space");
   expect(filled("red")).toBe(true);
 
   await act(() => workbench.spaces.open("qa"));
-  expect(entry().textContent).toBe("qa");
+  expect(entry().textContent).toBe("");
   expect(workbench.colors.source("qa")).toBe("automatic");
   expect(filled(workbench.colors.of("qa"))).toBe(true);
   act(() => {
@@ -46,6 +47,18 @@ test("the space entry keeps its solid foreground while hovered", async () => {
   const { classList } = screen.getByTitle("Switch space");
   expect(classList.contains("text-context-solid-foreground")).toBe(true);
   expect(classList.contains("hover:text-content")).toBe(false);
+});
+
+test("a space with several contexts has no colour and no lock, and leaves no entry", async () => {
+  const fake = threeSpaces();
+  fake.reply("spaces_list", [space("both", ["staging", "dev"])]);
+  const workbench = await testWorkbench(fake);
+  const { container } = render(<StatusEntries useEntries={useSpaceEntries} />, {
+    wrapper: inWorkbench(workbench),
+  });
+  expect(workbench.spaces.active?.contexts).toEqual(["staging", "dev"]);
+  expect(container.textContent).toBe("");
+  expect(screen.queryByTitle("Switch space")).toBeNull();
 });
 
 const settled = () =>

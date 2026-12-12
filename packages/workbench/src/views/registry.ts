@@ -52,6 +52,7 @@ export type Alignment = "left" | "right";
 export interface StatusEntry {
   /** Unique within its item. */
   readonly id: string;
+  /** Empty for an entry that is a mark, which its tooltip then names. */
   readonly text: string;
   readonly icon?: LucideIcon;
   /** Spins the icon while work is under way. */
@@ -62,6 +63,7 @@ export interface StatusEntry {
   readonly quiet?: boolean;
   /** The context's colour behind the entry, as the rail's tile has it. */
   readonly accent?: ContextColor;
+  /** What hover shows, and the name of an entry with no text. */
   readonly tooltip?: string;
   /** A click; without one the entry only shows. */
   readonly run?: () => void;

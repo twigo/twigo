@@ -32,6 +32,7 @@ afterEach(() => {
 });
 
 const VERSION = "v1.33.4";
+const CONNECTED = `Connected · ${VERSION}`;
 
 function listing(): FakeBackend {
   const fake = serving(createFake());
@@ -92,12 +93,11 @@ test("the cluster's version comes once its credential does", async () => {
 
 const entry = (text: string) => screen.getByText(text).closest("[title]");
 
-test("while connected only the version shows", async () => {
+test("while connected it reads Connected and the version", async () => {
   await openList(listing());
-  expect(entry(VERSION)?.getAttribute("title")).toBe(
+  expect(entry(CONNECTED)?.getAttribute("title")).toBe(
     `Connected · Kubernetes ${VERSION}`,
   );
-  expect(screen.queryByText("Connected")).toBeNull();
 });
 
 test.each([
@@ -105,7 +105,7 @@ test.each([
   [{ state: "connecting" }, "Connecting…", "Connecting"],
   [{ state: "syncing", loaded: 1850 }, "Loading · 1,850", "Syncing"],
   [{ state: "stale" }, "No updates · reconnecting", "Reconnecting"],
-  [{ state: "relisting" }, VERSION, "Connected"],
+  [{ state: "relisting" }, CONNECTED, "Connected"],
 ] as const)(
   "a %o list's cluster entry reads %s",
   async (status, text, connection) => {
@@ -235,7 +235,7 @@ test("a list of all namespaces that leaves some out says how many it reads of ho
     ].join("\n"),
   );
   expect(cluster?.className).toContain("text-quiet");
-  expect(screen.queryByText(VERSION)).toBeNull();
+  expect(screen.queryByText(CONNECTED)).toBeNull();
 });
 
 test("a list of all namespaces says connecting while the core works out which it reads, with no refusal and no count of one, and then how many it reads", async () => {
@@ -269,7 +269,7 @@ test("a selection, which leaves none out, keeps the cluster's version", async ()
     "twigo://prod-eu/list/v1/pods?ns=default",
   );
   await settle(30);
-  expect(entry(VERSION)?.className).not.toContain("text-quiet");
+  expect(entry(CONNECTED)?.className).not.toContain("text-quiet");
   expect(screen.queryByText(/ of \d+ namespaces$/)).toBeNull();
 });
 

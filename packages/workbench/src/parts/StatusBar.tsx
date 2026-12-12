@@ -83,9 +83,10 @@ function EntryView({ entry }: { entry: StatusEntry }) {
           className={cn("size-3.5", entry.spin && "animate-spin")}
         />
       )}
-      <span className="truncate">{entry.text}</span>
+      {entry.text !== "" && <span className="truncate">{entry.text}</span>}
     </>
   );
+  const unnamed = entry.text === "" ? entry.tooltip : undefined;
   const interactive = entry.run !== undefined || entry.popover !== undefined;
   const className = cn(
     "relative isolate flex h-full items-center gap-1.5 px-1.5 whitespace-nowrap tabular-nums before:absolute before:inset-y-0.75 before:right-0 before:left-0 before:-z-10 before:rounded-sm",
@@ -124,6 +125,7 @@ function EntryView({ entry }: { entry: StatusEntry }) {
     <button
       type="button"
       title={entry.tooltip}
+      aria-label={unnamed}
       aria-expanded={entry.expanded}
       onClick={entry.run}
       className={className}
@@ -131,7 +133,12 @@ function EntryView({ entry }: { entry: StatusEntry }) {
       {body}
     </button>
   ) : (
-    <span role="status" title={entry.tooltip} className={className}>
+    <span
+      role="status"
+      title={entry.tooltip}
+      aria-label={unnamed}
+      className={className}
+    >
       {body}
     </span>
   );
