@@ -2987,6 +2987,8 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - Caches the credential until 60 s before it expires; without an expiry, until the server rejects it.
     One that comes with less left, as a plugin's own cached token does near its end, is kept until it expires, since another run would only return it again.
     A 401 drops it, runs the plugin once more and retries the request once, its body rebuilt from the bytes kube holds; client-go only refreshes for the next request.
+  - A read in the background, the rail's count of a space's failing pods (4.2), goes through clients that take only the credential kept (`Clients::kept`): they run no plugin, refresh no oidc token and wait for no sign-in, so a credential that ran out is `credentials.not-kept` at once.
+    Their `401` drops nothing and is not retried, which leaves the credential to the requests that may get another.
   - A certificate from the plugin is offered at each TLS handshake, and a new one retires the api client's connections, whichever client got it first, as client-go closes them; the sessions client keeps no idle connection, since each session upgrades its own.
     TLS resumption is off for these clients, since a resumed session keeps the certificate of the handshake it resumes.
 - **Plugins that may ask the person to sign in.**

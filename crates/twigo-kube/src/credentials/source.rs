@@ -194,6 +194,10 @@ pub enum CredentialError {
     /// which a request that never waits for a person does not start.
     #[error("sign in first: an agent's request never waits for the person to sign in")]
     SignInNeeded,
+    /// The provider keeps no credential that lasts, and the request takes
+    /// only a kept one.
+    #[error("no credential kept: a read in the background never gets one")]
+    NotKept,
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -313,6 +317,15 @@ impl Source {
         if !self.signs_in() {
             return self.credential().await;
         }
+        self.kept().map_err(|error| match error {
+            CredentialError::NotKept => CredentialError::SignInNeeded,
+            error => error,
+        })
+    }
+
+    /// The credential it keeps, else [`CredentialError::NotKept`], with no
+    /// run started and the status as it was, whatever the plugin.
+    pub fn kept(&self) -> Result<Arc<Credential>, CredentialError> {
         let mut state = self.state();
         if let Some(denied) = self.denied(&mut state) {
             return Err(denied.into());
@@ -322,7 +335,7 @@ impl Source {
             .is_none_or(|until| Timestamp::now() < until);
         match state.credential.as_ref().filter(|_| kept) {
             Some(credential) => Ok(Arc::clone(credential)),
-            None => Err(CredentialError::SignInNeeded),
+            None => Err(CredentialError::NotKept),
         }
     }
 

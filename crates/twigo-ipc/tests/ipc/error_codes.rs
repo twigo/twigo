@@ -66,6 +66,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
         "credentials.plugin-denied",
         Unauthorized,
     ),
+    (CredentialsNotKept, "credentials.not-kept", Unauthorized),
     (KubercUnreadable, "kuberc.unreadable", InvalidInput),
     (KubeconfigUnreadable, "kubeconfig.unreadable", InvalidInput),
     (KubeconfigUnparsable, "kubeconfig.unparsable", InvalidInput),

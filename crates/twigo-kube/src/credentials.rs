@@ -29,17 +29,33 @@ pub enum Provider {
     Oidc(std::sync::Arc<Oidc>),
 }
 
+/// What a request may do to get its credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Getting {
+    /// Run the plugin, waiting for the person to sign in where it may ask
+    /// them.
+    Waits,
+    /// Never wait for a person ([`Source::credential_now`]).
+    Unattended,
+    /// Only what the provider keeps: no plugin runs and no token is
+    /// refreshed ([`Source::kept`], [`Oidc::kept`]).
+    Kept,
+}
+
 impl Provider {
-    /// Its credential, for a request that may wait for a person to sign in
-    /// where `waits` says so ([`Source::credential_now`]).
+    /// Its credential, got as `getting` lets the request.
     pub(crate) async fn credential(
         &self,
-        waits: bool,
+        getting: Getting,
     ) -> Result<std::sync::Arc<Credential>, tower::BoxError> {
-        Ok(match self {
-            Provider::Exec(source) if waits => source.credential().await?,
-            Provider::Exec(source) => source.credential_now().await?,
-            Provider::Oidc(oidc) => oidc.credential().await?,
+        Ok(match (self, getting) {
+            (Provider::Exec(source), Getting::Waits) => source.credential().await?,
+            (Provider::Exec(source), Getting::Unattended) => source.credential_now().await?,
+            (Provider::Exec(source), Getting::Kept) => source.kept()?,
+            (Provider::Oidc(oidc), Getting::Kept) => oidc.kept().ok_or(CredentialError::NotKept)?,
+            (Provider::Oidc(oidc), Getting::Waits | Getting::Unattended) => {
+                oidc.credential().await?
+            }
         })
     }
 

@@ -1,7 +1,9 @@
 //! The credential Twigo gets on each request (ARCHITECTURE 6.2): its token
 //! as the bearer, a plugin's certificate offered at the next handshake, and
 //! on a 401 the provider's rejection and, when that gets another
-//! credential, one retry. client-go only refreshes for the next request
+//! credential, one retry, but for a request that takes only a kept
+//! credential, which leaves the 401 to those that may get another.
+//! client-go only refreshes for the next request
 //! (`plugin/pkg/client/auth/exec/exec.go`, `RoundTrip`).
 
 use std::future::Future;
@@ -17,27 +19,26 @@ use tower::{BoxError, Layer, Service, ServiceExt};
 
 use super::identity::Identity;
 use super::retry::copy;
-use crate::credentials::{Credential, Provider};
+use crate::credentials::{Credential, Getting, Provider};
 
 #[derive(Clone)]
 pub struct AuthLayer {
     provider: Provider,
     identity: Arc<Identity>,
-    /// Whether a request may wait for the person to sign in.
-    waits: bool,
+    getting: Getting,
 }
 
 impl AuthLayer {
-    pub fn new(provider: Provider, identity: Arc<Identity>, waits: bool) -> Self {
+    pub fn new(provider: Provider, identity: Arc<Identity>, getting: Getting) -> Self {
         Self {
             provider,
             identity,
-            waits,
+            getting,
         }
     }
 
     async fn authorize<B>(&self, request: &mut Request<B>) -> Result<Arc<Credential>, BoxError> {
-        let credential = self.provider.credential(self.waits).await?;
+        let credential = self.provider.credential(self.getting).await?;
         if let Some(token) = &credential.token {
             let mut value = HeaderValue::try_from(format!("Bearer {}", token.expose_secret()))?;
             value.set_sensitive(true);
@@ -89,7 +90,7 @@ where
             let again = copy(&request);
             let used = layer.authorize(&mut request).await?;
             let response = inner.clone().oneshot(request).await.map_err(Into::into)?;
-            if response.status() != StatusCode::UNAUTHORIZED {
+            if response.status() != StatusCode::UNAUTHORIZED || layer.getting == Getting::Kept {
                 return Ok(response);
             }
             layer.provider.reject(&used);

@@ -56,7 +56,7 @@ use retry::RetryLayer;
 use user_agent::UserAgentLayer;
 use watches::Routed;
 
-use crate::credentials::{Provider, token_or_basic};
+use crate::credentials::{Getting, Provider, token_or_basic};
 
 /// client-go's: its dialer's keepalive (`transport/cache.go`) and its
 /// HTTP/2 health check (`ReadIdleTimeout` and `PingTimeout` in
@@ -107,8 +107,8 @@ pub struct Clients {
 }
 
 /// Builds the two kube clients of a gate over the context's shared ones,
-/// whose requests wait for the person to sign in where told to.
-type Stack = Arc<dyn Fn(&Gate, bool) -> (Client, Client) + Send + Sync>;
+/// whose requests get their credential as told to.
+type Stack = Arc<dyn Fn(&Gate, Getting) -> (Client, Client) + Send + Sync>;
 
 /// Which clients these are: every [`Clients`] built takes one of its own, so
 /// what was learnt over clients a rebuild replaced, which may reach another
@@ -228,7 +228,7 @@ where
     A::Error: Into<tower::BoxError>,
     S: Connect + Clone + Send + Sync + 'static,
 {
-    fn clients(&self, gate: &Gate, waits: bool) -> (Client, Client) {
+    fn clients(&self, gate: &Gate, getting: Getting) -> (Client, Client) {
         let config = &self.config;
         let outer = ServiceBuilder::new()
             .layer(gate.layer())
@@ -236,7 +236,7 @@ where
             .option_layer(self.auth.as_ref())
             .option_layer(self.provider.as_ref().map(|provider| {
                 let identity = Arc::clone(&self.identity);
-                AuthLayer::new(provider.clone(), identity, waits)
+                AuthLayer::new(provider.clone(), identity, getting)
             }))
             .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
@@ -263,12 +263,12 @@ fn party(actor: Actor) -> Party {
     }
 }
 
-/// Whether the actor's requests may wait for the person to sign in: an
-/// agent's never do, so a call of its never waits for a person.
-fn waits(actor: Actor) -> bool {
+/// How the actor's requests get their credential: an agent's never wait for
+/// the person to sign in, so a call of its never waits for a person.
+fn getting(actor: Actor) -> Getting {
     match actor {
-        Actor::Ui | Actor::Terminal => true,
-        Actor::Mcp(_) => false,
+        Actor::Ui | Actor::Terminal => Getting::Waits,
+        Actor::Mcp(_) => Getting::Unattended,
     }
 }
 
@@ -404,7 +404,7 @@ impl Clients {
             connections: connections.clone(),
         };
         let gate = gate.reaching(cluster.digest());
-        let (api, sessions) = shared.clients(&gate, waits(gate.actor()));
+        let (api, sessions) = shared.clients(&gate, getting(gate.actor()));
         Ok(Clients {
             api,
             sessions,
@@ -414,7 +414,7 @@ impl Clients {
             connections,
             gate,
             reader: OnceLock::new(),
-            stack: Arc::new(move |gate, waits| shared.clients(gate, waits)),
+            stack: Arc::new(move |gate, getting| shared.clients(gate, getting)),
         })
     }
 
@@ -440,7 +440,7 @@ impl Clients {
             Actor::Ui => &self.api,
             actor => self
                 .reader
-                .get_or_init(|| (self.stack)(&self.gate.of(Actor::Ui), waits(actor)).0),
+                .get_or_init(|| (self.stack)(&self.gate.of(Actor::Ui), getting(actor)).0),
         }
     }
 
@@ -463,8 +463,21 @@ impl Clients {
         self.gated(steward.masked(&self.gate, read))
     }
 
+    /// These clients for reads in the background, whose requests carry only
+    /// the credential the context's provider keeps: they run no plugin,
+    /// refresh no token and wait for no sign-in, and a `401` leaves the
+    /// credential to the requests that may get another.
+    pub fn kept(&self) -> Self {
+        self.stacked(self.gate.clone(), Getting::Kept)
+    }
+
     fn gated(&self, gate: Gate) -> Self {
-        let (api, sessions) = (self.stack)(&gate, waits(gate.actor()));
+        let getting = getting(gate.actor());
+        self.stacked(gate, getting)
+    }
+
+    fn stacked(&self, gate: Gate, getting: Getting) -> Self {
+        let (api, sessions) = (self.stack)(&gate, getting);
         Self {
             api,
             sessions,

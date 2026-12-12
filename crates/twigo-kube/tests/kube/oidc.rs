@@ -492,6 +492,24 @@ async fn without_a_refresh_token_an_expired_token_is_an_error() {
     );
 }
 
+#[tokio::test]
+async fn the_kept_token_is_one_that_lasts_and_never_a_refresh() {
+    let issuer = Issuer::start("r1").await;
+    let expired = kubeconfig(&issuer, &jwt(SignedDuration::from_secs(-60), 0), Some("r1"));
+    let setup = setup(&expired);
+    assert!(setup.oidc.kept().is_none());
+    assert!(issuer.grants().is_empty());
+    assert_eq!(std::fs::read_to_string(&setup.file).unwrap(), expired);
+
+    let valid = jwt(SignedDuration::from_hours(1), 0);
+    let setup = self::setup(&kubeconfig(&issuer, &valid, Some("r1")));
+    let kept = setup.oidc.kept().unwrap();
+    assert_eq!(token(&kept), valid);
+    setup.oidc.reject(&kept);
+    assert!(setup.oidc.kept().is_none(), "a rejection asks for another");
+    assert!(issuer.grants().is_empty());
+}
+
 fn lock(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".lock");

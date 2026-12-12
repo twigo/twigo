@@ -263,17 +263,23 @@ impl Oidc {
         reason = "joined at once through twigo_panic::joined, and runs on when the asker is dropped"
     )]
     pub async fn credential(self: &Arc<Self>) -> Result<Arc<Credential>, OidcError> {
-        let pending = {
-            let state = self.state();
-            state.reread || state.retry.is_some()
-        };
-        if !pending && let Some(credential) = self.valid() {
+        if let Some(credential) = self.kept() {
             return Ok(credential);
         }
         // The refresh goes on when the request that wanted it is dropped,
         // since the issuer may have rotated the refresh token already.
         let oidc = Arc::clone(self);
         twigo_panic::joined(tokio::spawn(async move { oidc.refreshed().await }).await)
+    }
+
+    /// The id-token while it lasts and no rejection asks for another, with
+    /// nothing read, refreshed or written.
+    pub fn kept(&self) -> Option<Arc<Credential>> {
+        let pending = {
+            let state = self.state();
+            state.reread || state.retry.is_some()
+        };
+        if pending { None } else { self.valid() }
     }
 
     /// A token from the file, else one refreshed after a rejection or on

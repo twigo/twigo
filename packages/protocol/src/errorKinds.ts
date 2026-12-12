@@ -29,6 +29,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "credentials.unusable": "unauthorized",
   "credentials.sign-in-needed": "unauthorized",
   "credentials.plugin-denied": "unauthorized",
+  "credentials.not-kept": "unauthorized",
   "kuberc.unreadable": "invalidInput",
   "kubeconfig.unreadable": "invalidInput",
   "kubeconfig.unparsable": "invalidInput",
