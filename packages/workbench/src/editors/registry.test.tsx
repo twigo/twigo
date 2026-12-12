@@ -1071,6 +1071,42 @@ test("a restored editor is called what the editor was called, not the words its 
   });
 });
 
+test("a tab its space brings back never reads its editor's name without the namespaces it owns", async () => {
+  const view = await placed(threeSpaces(), { current: OWN });
+  act(() => {
+    view.workbench.editors.open(PLACED);
+  });
+  await act(() => Promise.resolve());
+  act(() => {
+    view.workbench.spaces.select("staging");
+  });
+  await act(() => Promise.resolve());
+  const names: (string | null)[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      if ((record.target as HTMLElement).dataset.tabPanelId !== PLACED)
+        continue;
+      names.push(
+        record.oldValue,
+        (record.target as HTMLElement).getAttribute("aria-label"),
+      );
+    }
+  });
+  observer.observe(document.body, {
+    attributes: true,
+    subtree: true,
+    attributeFilter: ["aria-label"],
+    attributeOldValue: true,
+  });
+  act(() => {
+    view.workbench.spaces.select("prod-eu");
+  });
+  await act(() => Promise.resolve());
+  observer.disconnect();
+  expect(names).not.toContain("a");
+  expect(readings(view).tab).toBe("a · payments");
+});
+
 test("a restored tab drops the namespaces as its editor's scope goes, as a fresh one does", async () => {
   const scope: { current: EditorScope | undefined } = { current: OWN };
   const { second } = await restarted(scope);

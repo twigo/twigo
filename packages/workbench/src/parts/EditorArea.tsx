@@ -175,7 +175,7 @@ export function SpaceDock({
     const saved = workbench.spaces.state(space)[key];
     if (saved) {
       try {
-        ready.fromJSON(saved);
+        ready.fromJSON(workbench.editors.loaded(saved));
       } catch (error) {
         // Dockview 8.8 clears what a failed load added before it rethrows.
         workbench.report(error);

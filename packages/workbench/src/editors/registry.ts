@@ -571,6 +571,31 @@ export class Editors {
    * is called, not the words its tab shows, which {@link attach} makes again
    * from that title and the editor's scope as the layout comes back.
    */
+  /**
+   * The layout a dock loads: each panel named by the title it was saved
+   * with, unless its editor has named it since, and its tab given the words
+   * it shows from that name and the editor's scope, so a tab its space brings
+   * back reads them from its first paint.
+   */
+  loaded(saved: SerializedDockview): SerializedDockview {
+    const panels = Object.fromEntries(
+      Object.entries(saved.panels).map(([uri, panel]) => {
+        if (!this.#names.has(uri) && panel.title !== undefined) {
+          this.#names.set(uri, panel.title);
+        }
+        const name = this.#names.get(uri);
+        const provider = this.resolve(uri);
+        return [
+          uri,
+          name !== undefined && provider
+            ? { ...panel, title: this.#shown(provider, uri, name) }
+            : panel,
+        ];
+      }),
+    );
+    return { ...saved, panels };
+  }
+
   layout(api: DockviewApi): SerializedDockview {
     const layout = api.toJSON();
     for (const [uri, panel] of Object.entries(layout.panels)) {
