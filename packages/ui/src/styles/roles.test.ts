@@ -449,7 +449,7 @@ test.each(THEMES)(
   },
 );
 
-const SELECTION_APART: Record<Theme, number> = { light: 1.08, dark: 1.26 };
+const SELECTION_APART: Record<Theme, number> = { light: 1.088, dark: 1.263 };
 
 test.each(THEMES)(
   "%s: the editor's text selection stands apart from the highlight of its other occurrences by the brand tint's step, in the direction of the theme's fills, and the content and support roles read at 4.5:1 on it",
