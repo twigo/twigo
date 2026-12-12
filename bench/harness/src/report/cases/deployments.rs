@@ -3,8 +3,8 @@
 //! reads are the list's own (`apps/desktop/bench/case.ts`).
 
 use super::{
-    DEPLOYMENTS, Measured, PODS, REPLICASETS, all_parts_ready, core_percent, cpu_percent,
-    median_mb, requests,
+    DEPLOYMENTS, Listed, PODS, REPLICASETS, all_parts_ready, core_percent, cpu_percent, median_mb,
+    requests,
 };
 
 pub const LABELS: [&str; 9] = [
@@ -19,8 +19,8 @@ pub const LABELS: [&str; 9] = [
     "Idle CPU, window hidden",
 ];
 
-pub fn values(case: &Measured) -> Vec<String> {
-    let Measured {
+pub fn values(case: &Listed) -> Vec<String> {
+    let Listed {
         results,
         memory,
         visible,

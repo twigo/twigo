@@ -3,6 +3,7 @@
 //! directory. They are shown beside the judged rows and never judged.
 
 mod deployments;
+mod home;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -17,12 +18,13 @@ use crate::stats::Spread;
 /// The cases of one pod list, which share their rows.
 const LISTS: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
 
-pub const NAMES: [&str; 5] = [
+pub const NAMES: [&str; 6] = [
     "five",
     "reader-30",
     "reader-100",
     "reader-300",
     "deployments",
+    "home",
 ];
 
 /// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
@@ -73,7 +75,8 @@ pub struct Connections {
     pub established: u32,
 }
 
-pub struct Measured {
+/// What a pod list's case left, which the pod lists and `deployments` share.
+pub struct Listed {
     pub results: Results,
     pub launch: Launch,
     pub memory: Vec<Sample>,
@@ -84,17 +87,31 @@ pub struct Measured {
     pub apiserver: (String, String),
 }
 
+pub enum Measured {
+    List(Box<Listed>),
+    Home(home::Home),
+}
+
 pub struct Case {
     pub name: &'static str,
     pub measured: Result<Measured, String>,
 }
 
 impl Measured {
-    fn read(dir: &Path) -> Result<Self, String> {
+    fn read(name: &str, dir: &Path) -> Result<Self, String> {
         if let Some(message) = stopped(dir, "failure.json") {
             return Err(format!("the run stopped: {message}"));
         }
-        Ok(Measured {
+        match name {
+            "home" => home::Home::read(dir).map(Measured::Home),
+            _ => Listed::read(dir).map(|listed| Measured::List(Box::new(listed))),
+        }
+    }
+}
+
+impl Listed {
+    fn read(dir: &Path) -> Result<Self, String> {
+        Ok(Listed {
             results: read(dir, "case.json")?,
             launch: read(dir, "launch.json")?,
             memory: read_memory(dir)?,
@@ -119,7 +136,7 @@ pub fn read_all(dir: &Path) -> Vec<Case> {
         .filter(|name| cases.join(name).is_dir())
         .map(|name| Case {
             name,
-            measured: Measured::read(&cases.join(name)),
+            measured: Measured::read(name, &cases.join(name)),
         })
         .collect()
 }
@@ -149,6 +166,18 @@ const DEPLOYMENTS: Of = Of {
     group: "apps",
     resource: "deployments",
     kind: "Deployment",
+};
+
+const NODES: Of = Of {
+    group: "",
+    resource: "nodes",
+    kind: "Node",
+};
+
+const EVENTS: Of = Of {
+    group: "",
+    resource: "events",
+    kind: "Event",
 };
 
 impl Of {
@@ -364,8 +393,8 @@ fn megabytes(bytes: f64) -> String {
     format!("{:.1} MB", bytes / super::MB)
 }
 
-fn values(name: &str, case: &Measured) -> Vec<String> {
-    let Measured {
+fn values(name: &str, case: &Listed) -> Vec<String> {
+    let Listed {
         results,
         launch,
         memory,
@@ -420,11 +449,13 @@ pub struct CaseReport {
 pub fn report(case: &Case) -> CaseReport {
     let labels: &[&'static str] = match case.name {
         "deployments" => &deployments::LABELS,
+        "home" => &home::LABELS,
         _ => &LABELS,
     };
     let values = match &case.measured {
-        Ok(measured) if case.name == "deployments" => deployments::values(measured),
-        Ok(measured) => values(case.name, measured),
+        Ok(Measured::List(listed)) if case.name == "deployments" => deployments::values(listed),
+        Ok(Measured::List(listed)) => values(case.name, listed),
+        Ok(Measured::Home(held)) => home::values(held),
         Err(why) => std::iter::once(format!("not measured: {why}"))
             .chain(std::iter::repeat_n("-".to_owned(), labels.len() - 1))
             .collect(),
@@ -930,5 +961,115 @@ apiserver_watch_list_duration_seconds_count{group="apps",resource="deployments",
             );
         }
         assert_eq!(cell(&case, "Rows"), "5692");
+    }
+
+    fn home_case(run: &Path, snapshots: (&str, &str), items: u32) -> std::path::PathBuf {
+        let dir = run.join("cases").join("home");
+        std::fs::create_dir_all(&dir).unwrap();
+        put(
+            &dir,
+            "case.json",
+            serde_json::json!({ "attentionMs": 1830.0, "items": items }),
+        );
+        for (n, footprint) in [70, 71, 72, 73, 74].into_iter().enumerate() {
+            put(
+                &dir,
+                &format!("memory-{}.json", n + 1),
+                sampled(0.0, footprint, footprint + 40, 0),
+            );
+        }
+        std::fs::write(dir.join("apiserver-before.txt"), snapshots.0).unwrap();
+        std::fs::write(dir.join("apiserver-after.txt"), snapshots.1).unwrap();
+        dir
+    }
+
+    const HOME_BEFORE: &str = r#"apiserver_longrunning_requests{group="",resource="nodes",scope="cluster",verb="WATCH"} 40
+apiserver_longrunning_requests{group="",resource="events",scope="cluster",verb="WATCH"} 0
+apiserver_watch_list_duration_seconds_count{group="",resource="nodes",scope="cluster"} 16
+"#;
+
+    const HOME_AFTER: &str = r#"apiserver_longrunning_requests{group="",resource="pods",scope="cluster",verb="WATCH"} 1
+apiserver_longrunning_requests{group="",resource="nodes",scope="cluster",verb="WATCH"} 41
+apiserver_longrunning_requests{group="metrics.k8s.io",resource="nodes",scope="cluster",verb="WATCH"} 9
+apiserver_longrunning_requests{group="",resource="events",scope="cluster",verb="WATCH"} 1
+apiserver_longrunning_requests{group="events.k8s.io",resource="events",scope="cluster",verb="WATCH"} 5
+apiserver_longrunning_requests{group="apps",resource="deployments",scope="cluster",verb="WATCH"} 1
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster"} 1
+apiserver_watch_list_duration_seconds_count{group="",resource="nodes",scope="cluster"} 17
+apiserver_watch_list_duration_seconds_count{group="",resource="events",scope="cluster"} 2
+apiserver_watch_list_duration_seconds_count{group="events.k8s.io",resource="events",scope="cluster"} 4
+apiserver_watch_list_duration_seconds_count{group="apps",resource="deployments",scope="cluster"} 1
+"#;
+
+    #[test]
+    fn the_home_case_reads_when_its_attention_was_painted_and_what_each_resource_it_tallies_cost() {
+        let run = tempfile::tempdir().unwrap();
+        home_case(run.path(), (HOME_BEFORE, HOME_AFTER), 0);
+        let case = read_case(run.path(), "home");
+        let labels: Vec<&str> = case.rows.iter().map(|row| row.metric).collect();
+        assert_eq!(labels, home::LABELS);
+        assert_eq!(
+            cell(&case, "Space opened → Needs attention painted"),
+            "1830 ms, its words that nothing needs attention"
+        );
+        assert_eq!(
+            cell(&case, "Core footprint, 45 to 60 s after the space opened"),
+            "72 MB"
+        );
+        let pods = "Pods: streaming lists; paged LIST requests; WATCHes held";
+        assert_eq!(
+            cell(&case, pods),
+            "1 streaming; 0 paged LIST requests, 0.0 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "Nodes: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "1 streaming; 0 paged LIST requests, 0.0 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "Events: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "2 streaming; 0 paged LIST requests, 0.0 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope",
+            "the events of events.k8s.io are another resource's"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "ReplicaSets: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "0 streaming; 0 paged LIST requests, 0.0 MB after compression; 0 WATCHes held at cluster scope, 0 at namespace scope"
+        );
+    }
+
+    #[test]
+    fn the_home_case_says_how_many_rows_its_attention_drew() {
+        let run = tempfile::tempdir().unwrap();
+        for (items, drew) in [(1, "1 row"), (3, "3 rows")] {
+            home_case(run.path(), (HOME_BEFORE, HOME_AFTER), items);
+            let case = read_case(run.path(), "home");
+            assert_eq!(
+                cell(&case, "Space opened → Needs attention painted"),
+                format!("1830 ms, {drew}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_home_case_without_what_the_driver_writes_says_which_file_is_missing() {
+        let run = tempfile::tempdir().unwrap();
+        let dir = home_case(run.path(), (HOME_BEFORE, HOME_AFTER), 0);
+        std::fs::remove_file(dir.join("case.json")).unwrap();
+        let case = read_case(run.path(), "home");
+        assert!(
+            case.rows[0].value.starts_with("not measured: case.json: "),
+            "{}",
+            case.rows[0].value
+        );
+        assert_eq!(case.rows.len(), home::LABELS.len());
+        assert!(case.rows[1..].iter().all(|row| row.value == "-"));
     }
 }

@@ -83,7 +83,7 @@ function whileVisible<T>(work: () => Promise<T>): Promise<T> {
 /** The one context TWIGO_KUBECONFIG names, the harness's cluster or a reader's, and its space. */
 async function benchSpace(
   workbench: Workbench,
-): Promise<{ space: string; context: string }> {
+): Promise<{ space: string; context: string; openedAt: number }> {
   const deadline = performance.now() + CATALOG_WAIT_MS;
   while (workbench.catalog.list === undefined) {
     if (performance.now() > deadline) throw new Error("no catalog");
@@ -95,9 +95,11 @@ async function benchSpace(
       `the bench needs one context, its cluster's; the catalog lists ${String(workbench.catalog.list.length)}`,
     );
   }
+  const openedAt = performance.now();
   return {
     space: (await workbench.spaces.open(context.name)).id,
     context: context.name,
+    openedAt,
   };
 }
 
@@ -164,12 +166,13 @@ async function run(container: HTMLElement) {
       <WorkbenchView workbench={workbench} />
     </StrictMode>,
   );
-  const { space, context } = await benchSpace(workbench);
+  const { space, context, openedAt } = await benchSpace(workbench);
   if (name !== null) {
     const results = await whileVisible(() =>
       driveCase(workbench, probe, {
         name,
         space,
+        openedAt,
         steady: () => write("steady", {}),
         visible: () => write("visible", {}),
         lowPowerMode,

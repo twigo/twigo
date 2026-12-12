@@ -129,7 +129,7 @@ function rendered(): Promise<number> {
 }
 
 /** Checks `ready` on every frame, and resolves when the first frame where it holds is rendered. */
-async function paintedWhen(
+export async function paintedWhen(
   ready: () => boolean,
   what: string,
   waitMs = WAIT_MS,

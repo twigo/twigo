@@ -69,32 +69,34 @@ test("a list of another resource is addressed by its group and found on screen b
   const probe = {
     next: () => Promise.resolve(new ListProbe()),
   } as unknown as Probe;
-  const later = setTimeout(() => {
-    const row = document.createElement("div");
-    row.setAttribute("role", "row");
-    row.setAttribute("aria-rowindex", "2");
-    const cell = document.createElement("div");
-    cell.setAttribute("role", "gridcell");
-    cell.setAttribute("data-column", "Name");
-    cell.textContent = "checkout-api";
-    row.append(cell);
-    document.querySelector('[aria-label="Deployments"]')?.append(row);
-  }, 120);
+  let frames = 0;
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
+    frames++;
+    if (frames === 3) {
+      const row = document.createElement("div");
+      row.setAttribute("role", "row");
+      row.setAttribute("aria-rowindex", "2");
+      const cell = document.createElement("div");
+      cell.setAttribute("role", "gridcell");
+      cell.setAttribute("data-column", "Name");
+      cell.textContent = "checkout-api";
+      row.append(cell);
+      document.querySelector('[aria-label="Deployments"]')?.append(row);
+    }
+    setTimeout(() => {
+      draw(frames * 16);
+    }, 0);
+    return frames;
+  });
   try {
-    const { firstPaintMs } = await open(
-      workbench,
-      probe,
-      "kind-bench",
-      undefined,
-      deployments,
-    );
+    await open(workbench, probe, "kind-bench", undefined, deployments);
     expect(opened).toEqual(["twigo://kind-bench/list/apps/v1/deployments"]);
     expect(
-      firstPaintMs,
+      frames,
       "the pods' rows on screen are not the Deployments' first rows",
-    ).toBeGreaterThanOrEqual(100);
+    ).toBeGreaterThanOrEqual(3);
   } finally {
-    clearTimeout(later);
+    vi.unstubAllGlobals();
     document.body.innerHTML = "";
   }
 });

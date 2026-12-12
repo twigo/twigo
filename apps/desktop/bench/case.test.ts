@@ -4,6 +4,7 @@ import type { Workbench } from "@twigo/workbench";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allReady, CASES, driveCase, settled } from "./case";
+import { attentionRows } from "./home";
 import { filters, LOW_POWER_MODE, open, sleep } from "./driver";
 import { ListProbe, type Probe } from "./probe";
 
@@ -105,6 +106,7 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
   } as unknown as Probe;
   const steps = {
     space: "kind-bench",
+    openedAt: 0,
     steady: () => Promise.resolve(),
     visible: () => Promise.resolve(),
   };
@@ -130,6 +132,13 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
       }),
     ).rejects.toBe(opened);
   }
+  await expect(
+    driveCase({} as unknown as Workbench, probe, {
+      ...steps,
+      name: "home",
+      lowPowerMode: () => Promise.resolve(true),
+    }),
+  ).rejects.toThrow(LOW_POWER_MODE);
 });
 
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
@@ -163,6 +172,7 @@ async function drivenSteps(name: string, clicked: number, now: number) {
   const results = await driveCase(workbench, probe, {
     name,
     space: "kind-bench",
+    openedAt: 0,
     steady: () => {
       steps.push("steady");
       return Promise.resolve();
@@ -228,4 +238,88 @@ test("the harness runs the cases the driver knows, in one list", () => {
   );
   const listed = /^CASES="([^"]*)"$/m.exec(script)?.[1]?.split(" ");
   expect(listed).toEqual(Object.keys(CASES));
+});
+
+function attention(...children: HTMLElement[]): HTMLElement {
+  const section = document.createElement("section");
+  section.setAttribute("aria-label", "Needs attention");
+  const heading = document.createElement("h2");
+  heading.textContent = "Needs attention";
+  section.append(heading, ...children);
+  document.body.append(section);
+  return section;
+}
+
+function element(tag: string, text?: string): HTMLElement {
+  const created = document.createElement(tag);
+  if (text) created.textContent = text;
+  return created;
+}
+
+test("the home's Needs attention is painted at its first rows, or at its words that nothing needs it, and not before", () => {
+  try {
+    expect(attentionRows(), "no section yet").toBeUndefined();
+    const section = attention();
+    expect(attentionRows(), "the heading alone").toBeUndefined();
+    section.append(element("p", "Nothing needs attention."));
+    expect(attentionRows()).toBe(0);
+    section.replaceChildren(element("h2", "Needs attention"), element("ul"));
+    section.querySelector("ul")?.append(element("li"), element("li"));
+    expect(attentionRows()).toBe(2);
+  } finally {
+    document.body.replaceChildren();
+  }
+});
+
+test("the home case times its Needs attention from the space's opening, holds the home until the harness's samples fall 45 to 55 s after it, and reports what was drawn", async () => {
+  vi.spyOn(performance, "now").mockReturnValue(20_000);
+  const steps: string[] = [];
+  vi.mocked(sleep).mockImplementation((ms) => {
+    steps.push(`sleep ${String(ms)}`);
+    return Promise.resolve();
+  });
+  const section = attention();
+  let frames = 0;
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
+    frames++;
+    if (frames === 3) {
+      section.append(element("p", "Nothing needs attention."));
+    }
+    setTimeout(() => {
+      draw(frames * 16);
+    }, 0);
+    return frames;
+  });
+  try {
+    const results = await driveCase(
+      {} as unknown as Workbench,
+      {} as unknown as Probe,
+      {
+        name: "home",
+        space: "kind-bench",
+        openedAt: 2_000,
+        steady: () => {
+          steps.push("steady");
+          return Promise.resolve();
+        },
+        visible: () => {
+          steps.push("visible");
+          return Promise.resolve();
+        },
+        lowPowerMode: () => Promise.resolve(false),
+      },
+    );
+    expect(results).toEqual({ attentionMs: 18_000, items: 0 });
+    expect(steps).toEqual([
+      "sleep 17000",
+      "steady",
+      "sleep 25000",
+      "visible",
+      "sleep 30000",
+    ]);
+    expect(frames, "not at the heading alone").toBe(3);
+  } finally {
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  }
 });
