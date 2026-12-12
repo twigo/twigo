@@ -704,6 +704,112 @@ It read 0.45 % and 0.32 % in the two CPU rows, the highest of the five; whether 
 - **In these runs, before a list's share, `five` read the cluster to show five namespaces.**
   Its one cluster-wide list sent 20,133 to 20,136 events at 20,000 pods and 50,135 to 50,138 at 50,000, for 835 and 2,500 rows, and its core footprint read 83 to 84 MB and 148 to 150 MB, against 43 to 45 MB and 54 to 58 MB for `reader-30`'s 24 namespaces with 2,118 and 5,060 rows.
 
+### Watch connections and a list's share, before and after
+
+`bench/harness.sh --pods N <kubeconfig>` from each side's checkout in turn, five counted runs a side ([decision](decisions/bench-comparisons.md)), on one kind 1.37 cluster with 60 kwok nodes that `bench/cluster.sh up` made on 2026-12-11 at 17:13 UTC and `twigo-bench fixture apply` brought to 5,000 and then 20,000 pods, on an Apple M4 Max (48 GB, macOS 27.2.1) with the screen unlocked.
+The sides were release builds of three commits:
+
+- **before**: 08a4b376, the head of #126, whose context held 24 watches of pods on one connection;
+- **after**: b7b7f52d, the code #127 merged, which differs from its head a89a4cb8 in `docs/bench.md` and `TODO.md` alone: watches on connections of their own, sized to what the server allows ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched));
+- **share**: b3443967, the code #128 merged, which differs from its head 97f51b2b in `docs/bench.md` alone: a list of several namespaces takes an upstream for each within its share of its context's watches.
+
+`share` ran at 20,000 pods only, where the cases run, since its change shows only in them.
+At 5,000 pods the runs went from 17:17 to 18:52 UTC on 2026-12-11.
+At 20,000 they went from 18:53 to 20:52 UTC that day, stopped, and went on on 2026-12-12 from 17:42 to 19:36 UTC on the same cluster, after a `fixture apply` at 20,000 that changed nothing and one more run left out.
+
+Left out: the first run after each of the three `fixture apply`, and the third run of `after` at 20,000 pods, during which the window server's log shows the built-in trackpad and keyboard in use at 20:44 UTC and from 20:50 to 20:52 UTC; a sixth run of `after` took its place.
+Every run counted ended with its report, and its change window drew at full speed, its longest frame 23 to 54 ms, the page never visually idle.
+The harness exited 1 in 8 of the 15 counted runs at 20,000 pods, each on a target it missed (below), and in none at 5,000; a run counts by its report and its frames.
+
+Each cell is the range of a side's five counted runs.
+
+| Metric                               | 5,000 before   | 5,000 after    | 20,000 before  | 20,000 after   | 20,000 share   |
+| ------------------------------------ | -------------- | -------------- | -------------- | -------------- | -------------- |
+| First paint after the space connects | 468–475 ms     | 421–475 ms     | 1,008–1,180 ms | 1,124–1,177 ms | 1,116–1,187 ms |
+| Launch → first rows                  | 1,504–1,590 ms | 1,501–1,613 ms | 2,125–2,293 ms | 2,214–2,282 ms | 2,196–2,295 ms |
+| Change → painted cell, p95           | 65.3–69.7 ms   | 65.0–67.4 ms   | 61.7–74.8 ms   | 61.6–72.3 ms   | 66.2–74.0 ms   |
+| Scroll                               | 59.9–60.0 fps  | 59.9–60.0 fps  | 59.9–60.2 fps  | 59.3–60.0 fps  | 59.9–60.1 fps  |
+| Sort, p95                            | 36–38 ms       | 37–43 ms       | 64–71 ms       | 66–71 ms       | 66–71 ms       |
+| Key → painted: End, p50              | 72–74 ms       | 72–74 ms       | 72–74 ms       | 70–73 ms       | 72–75 ms       |
+| Key → painted: Home, p50             | 66–73 ms       | 65–68 ms       | 63–68 ms       | 64–66 ms       | 64–66 ms       |
+| Filter → painted, p50                | 29–34 ms       | 26–33 ms       | 39–46 ms       | 40–45 ms       | 41–46 ms       |
+| Filter cleared → painted, p50        | 30–37 ms       | 32–36 ms       | 74–78 ms       | 73–76 ms       | 76–78 ms       |
+| Core footprint                       | 57–68 MB       | 61–68 MB       | 119–149 MB     | 121–148 MB     | 118–150 MB     |
+| Webview memory                       | 255–275 MB     | 268–271 MB     | 221–254 MB     | 222–255 MB     | 222–259 MB     |
+| Total memory                         | 553–589 MB     | 568–592 MB     | 577–628 MB     | 579–648 MB     | 576–671 MB     |
+| Visible CPU                          | 6.63–10.14 %   | 6.82–9.31 %    | 6.94–8.94 %    | 6.87–8.90 %    | 7.03–8.84 %    |
+| Idle CPU                             | 0.81–1.21 %    | 0.99–1.21 %    | 0.98–1.25 %    | 1.01–1.03 %    | 0.97–1.29 %    |
+
+No row differs between the sides at either size: every pair of ranges overlaps.
+
+- **The core's footprint at 20,000 pods read two levels, by time, not by side.**
+  It read 148 to 150 MB in the first four runs after the resize, two of `before` and one each of `after` and `share` (2026-12-11, 19:11 to 20:04 UTC), and 118 to 126 MB in the eleven after them.
+  Those four missed the target of < 140 MB.
+  What the core held more in the first hour after the resize was not looked into.
+- **Sort read slower than on 2026-12-09, on every side.**
+  At 20,000 pods it read 64 to 71 ms, against 55 to 61 ms in [the runs above](#results-on-the-fixture), and missed the target of < 70 ms in five of the fifteen runs, two of `before`, one of `after` and two of `share`; at 5,000 it read 36 to 43 ms against 23 to 29 ms, under its target of < 50 ms.
+  Whether the machine, the cluster or the commits between 7ddee85c and 08a4b376 moved the row was not measured.
+- **A reader's list now finishes.**
+  `before` held 24 watches of pods on one connection, as the runs above did, and 6, 76 and 276 parts were still queued at 120 s.
+  `after` and `share` held 30, 100 and 300 watches at namespace scope over 2, 3 and 5 connections to the API server, and every part was ready within 0.8 s.
+  The core's footprint grew with the rows it now holds.
+- **`five` showed no change**, on any side: the home's cluster-wide upstream, which `five`'s list borrows ([the cases](#the-cases)), held its one watch at cluster scope.
+
+The cases at 20,000 pods, each cell the range of five launches, the events' cells but for the launches whose snapshots show a list at cluster scope beyond the case's own ([the limits](#the-limits-of-the-cases)):
+
+| `reader-30`                        | before                 | after       | share       |
+| ---------------------------------- | ---------------------- | ----------- | ----------- |
+| Rows                               | 2,118                  | 2,178       | 2,178       |
+| All parts ready                    | no: 24 ready, 6 queued | 0.2–0.3 s   | 0.2–0.3 s   |
+| Pod WATCHes held, namespace scope  | 24                     | 30          | 30          |
+| Connections to the API server      | 1                      | 2           | 2           |
+| First paint                        | 155–204 ms             | 197–247 ms  | 196–203 ms  |
+| Core footprint                     | 44–46 MB               | 50–53 MB    | 50–52 MB    |
+| Core CPU at rest, window on screen | 0.41–0.45 %            | 0.40–0.52 % | 0.40–0.45 % |
+| Idle CPU, window hidden            | 0.33–0.35 %            | 0.32–0.34 % | 0.33–0.36 % |
+| Pod events sent                    | 2,210, two launches    | 2,210–2,213 | 2,211–2,216 |
+| Their bytes before compression     | 6.6 MB                 | 6.8 MB      | 6.8 MB      |
+
+| `reader-100`                       | before                  | after       | share       |
+| ---------------------------------- | ----------------------- | ----------- | ----------- |
+| Rows                               | 4,310                   | 5,070       | 5,070       |
+| All parts ready                    | no: 24 ready, 76 queued | 0.3–0.5 s   | 0.3–0.5 s   |
+| Pod WATCHes held, namespace scope  | 24                      | 100         | 100         |
+| Connections to the API server      | 1                       | 3           | 3           |
+| First paint                        | 158–204 ms              | 200–252 ms  | 158–217 ms  |
+| Core footprint                     | 54–56 MB                | 67–71 MB    | 68–70 MB    |
+| Core CPU at rest, window on screen | 0.52–0.59 %             | 0.47–0.52 % | 0.47–0.52 % |
+| Idle CPU, window hidden            | 0.44–0.51 %             | 0.39–0.51 % | 0.37–0.44 % |
+| Pod events sent                    | 4,400–4,411             | 5,173–5,274 | 5,172–5,272 |
+| Their bytes before compression     | 13.3 MB                 | 15.8 MB     | 15.8 MB     |
+
+| `reader-300`                       | before                   | after                        | share         |
+| ---------------------------------- | ------------------------ | ---------------------------- | ------------- |
+| Rows                               | 11,507–11,508            | 15,030                       | 15,030        |
+| All parts ready                    | no: 24 ready, 276 queued | 0.6–0.7 s                    | 0.6–0.8 s     |
+| Pod WATCHes held, namespace scope  | 24                       | 300                          | 300           |
+| Connections to the API server      | 1                        | 5                            | 5             |
+| First paint                        | 200–263 ms               | 199–206 ms                   | 200–207 ms    |
+| Core footprint                     | 82–86 MB                 | 132–139 MB                   | 130–144 MB    |
+| Core CPU at rest, window on screen | 0.81–0.89 %              | 0.67–0.94 %                  | 0.66–0.73 %   |
+| Idle CPU, window hidden            | 0.68–0.75 %              | 0.57–0.62 %                  | 0.59–0.86 %   |
+| Pod events sent                    | 11,597–11,621            | 15,335–15,551, four launches | 15,362–15,626 |
+| Their bytes before compression     | 35.3–35.4 MB             | 46.8–46.9 MB                 | 46.9–47.0 MB  |
+
+| `five`                          | before        | after         | share         |
+| ------------------------------- | ------------- | ------------- | ------------- |
+| Rows                            | 835           | 835           | 835           |
+| All parts ready                 | 0.8–0.9 s     | 0.8–0.9 s     | 0.8 s         |
+| Pod WATCHes held, cluster scope | 1             | 1             | 1             |
+| Connections to the API server   | 1             | 2             | 2             |
+| First paint                     | 830–902 ms    | 825–884 ms    | 829–873 ms    |
+| Core footprint                  | 83–115 MB     | 88–116 MB     | 88–116 MB     |
+| Pod events sent                 | 20,135–20,140 | 20,134–20,138 | 20,134–20,137 |
+| Their bytes before compression  | 61.4 MB       | 61.4 MB       | 61.4 MB       |
+
+`before`'s `reader-30` read 22,341 to 22,351 events in three launches with a list at cluster scope beyond its own, and `after`'s `reader-300` 35,762 in one; neither case makes such a list ([the limits](#the-limits-of-the-cases)).
+`five`'s footprint read 115 and 116 MB in one launch of each side, each among the first four runs after the resize, and 83 to 90 MB in the others.
+
 ## Results at 5k pods
 
 These are runs before [the fixture](#the-fixture), on a cluster that `bench/pods.sh` scaled: the pods of one Deployment in one namespace.
@@ -962,8 +1068,9 @@ Measured on 2026-11-07 with WebKit 22625.2.8.11.9, on the commits before a row's
 
 ## What is left
 
-- **A reader's list past 24 watches.**
-  The runs of a reader's case held 24 watches, the budget before watch connections ([the cases](#the-cases-at-20000-and-50000-pods)), and none has run since, so what a list of 30, 100 or 300 namespaces costs the app and the API server is not measured, and no case has a target.
+- **The cases at 50,000 pods past 24 watches**, and a target for any case: [before and after](#watch-connections-and-a-lists-share-before-and-after) ran the readers at 20,000 pods only, and nothing judges a case.
+- **Sort and the core's footprint at 20,000 pods against their targets.**
+  In [before and after](#watch-connections-and-a-lists-share-before-and-after) both missed their targets in runs of every side, sort read slower than when the targets were set, and the footprint read 148 to 150 MB in the first hour after the resize against 118 to 126 MB after it; neither cause was looked into, and the targets stay as set.
 - **The cases on 1.33 to 1.36**, where the app pages its lists: no case has run there ([the limits](#the-limits-of-the-cases)).
 - **The replays of other clients' failures** that [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) lists, a ConfigMap with 2,000 keys and packet loss on the one HTTP/2 connection: neither is built.
 - **What the runs on the fixture left open and what the bench does not measure**, 200,000 pods, a WAN, a Linux desktop, a slower machine and a 120 Hz display: each with its reason in [TODO](../TODO.md).
