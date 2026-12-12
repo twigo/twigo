@@ -449,6 +449,30 @@ test.each(THEMES)(
   },
 );
 
+const SELECTION_APART: Record<Theme, number> = { light: 1.08, dark: 1.26 };
+
+test.each(THEMES)(
+  "%s: the editor's text selection stands apart from the highlight of its other occurrences by the brand tint's step, in the direction of the theme's fills, and the content and support roles read at 4.5:1 on it",
+  (theme) => {
+    const selection = fillOn("selection", theme, "editor");
+    const found = [
+      reading(
+        "selection over row-active on editor",
+        stepOver(selection, fillOn("row-active", theme, "editor"), theme),
+        SELECTION_APART[theme],
+      ),
+      ...(["content", "support"] as const).map((name) =>
+        reading(
+          `${name} on selection on editor`,
+          textOn(name, theme, selection),
+          4.5,
+        ),
+      ),
+    ];
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
 test.each(THEMES)(
   "%s: every role reads at 4.5:1 or more on the selected fill over the shell, a card and a popover, as it does over the editor",
   (theme) => {

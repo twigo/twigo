@@ -63,12 +63,15 @@
   --ring: var(--brand);
 
   /* States are ALPHA overlays so they composite over any surface (not a solid
-     fill that only works on one). Selection is neutral, a step above the
-     active state: the brand is for matches, focus and primary actions. */
+     fill that only works on one). A row's selection is neutral, a step above
+     the active state: the brand is for matches, focus and primary actions.
+     An editor's text selection is the one blue selection, --selection, which
+     stands apart from the highlight of its other occurrences (--row-active). */
   --row-hover: oklch(0 0 0 / 4%);
   --row-active: oklch(0 0 0 / 7%);
   --selected: oklch(0 0 0 / 11.5%);
   --selected-unfocused: oklch(0 0 0 / 6%);
+  --selection: color-mix(in oklab, var(--brand) 18%, transparent);
   --row-hover-layer: linear-gradient(var(--row-hover), var(--row-hover));
 
   /* A problem row's band: its tone over the surface the row sits on. */
@@ -214,6 +217,7 @@
   --row-active: oklch(1 0 0 / 8%);
   --selected: oklch(1 0 0 / 12%);
   --selected-unfocused: oklch(1 0 0 / 8%);
+  --selection: color-mix(in oklab, var(--brand) 26%, transparent);
   --row-hover-layer: linear-gradient(var(--row-hover), var(--row-hover));
 
   --band-error: color-mix(in oklab, var(--error) 9%, transparent);
@@ -305,6 +309,7 @@
   --color-row-active: var(--row-active);
   --color-selected: var(--selected);
   --color-selected-unfocused: var(--selected-unfocused);
+  --color-selection: var(--selection);
   --color-well: var(--well);
   --color-well-hover: var(--well-hover);
   --color-plate: var(--plate);

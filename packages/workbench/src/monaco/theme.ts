@@ -31,7 +31,7 @@ function themeData(
       "editorGutter.background": hex("editor"),
       "editorLineNumber.foreground": hex("quiet"),
       "editorLineNumber.activeForeground": hex("support"),
-      "editor.selectionBackground": hex("selected"),
+      "editor.selectionBackground": hex("selection"),
       "editor.inactiveSelectionBackground": hex("selected-unfocused"),
       "editor.selectionHighlightBackground": hex("row-active"),
       "editor.lineHighlightBackground": hex("row-hover"),
