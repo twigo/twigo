@@ -62,3 +62,37 @@ pub enum ContextColor {
     Blue,
     Purple,
 }
+
+/// What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
+/// its scope, and the space the person has active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TroubleQuery {
+    /// Read again where a failed credential or a `401` stopped its count.
+    pub active: Option<String>,
+    pub spaces: Vec<SpaceScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SpaceScope {
+    pub space: String,
+    /// The namespaces of its scope; every namespace where none.
+    pub namespaces: Vec<String>,
+}
+
+/// A connected space's count, or why it has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SpaceTrouble {
+    pub space: String,
+    pub trouble: Trouble,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Trouble {
+    /// The pods of its scope whose Status the pod list calls Danger.
+    Counted { failing: u32 },
+    /// Why it is not counted: until the space is active again for a failed
+    /// credential or a `401`, while the context's clients last for a `403`,
+    /// else until the next read.
+    Failed { error: IpcError },
+}

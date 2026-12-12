@@ -104,7 +104,10 @@ pub use shell::{
     OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,
     ShellMessage, ShellPod, ShellResize, ShellTarget,
 };
-pub use space::{Catalog, CatalogFailure, Context, ContextColor, Space};
+pub use space::{
+    Catalog, CatalogFailure, Context, ContextColor, Space, SpaceScope, SpaceTrouble, Trouble,
+    TroubleQuery,
+};
 pub use state::{StateEntry, StateSnapshot};
 pub use terminal::{
     AnswerKubeconfigOffer, KubeconfigNames, KubeconfigOffer, KubeconfigOfferAnswer,

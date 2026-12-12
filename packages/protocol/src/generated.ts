@@ -2678,6 +2678,17 @@ export type Space = { id: string, name: string,
  */
 contexts: Array<string>, };
 
+export type SpaceScope = { space: string, 
+/**
+ * The namespaces of its scope; every namespace where none.
+ */
+namespaces: Array<string>, };
+
+/**
+ * A connected space's count, or why it has none.
+ */
+export type SpaceTrouble = { space: string, trouble: Trouble, };
+
 export type Span = { "type": "text", text: string, } | { "type": "ago", at: string, } | { "type": "until", at: string, };
 
 export type StartForward = { target: ForwardTarget, 
@@ -2769,6 +2780,18 @@ key: string,
 label: string, value: TreeValue, };
 
 export type TreeValue = { "type": "scalar", text: string, } | { "type": "map", entries: Array<TreeNode>, } | { "type": "list", items: Array<TreeNode>, };
+
+export type Trouble = { "state": "counted", failing: number, } | { "state": "failed", error: IpcError, };
+
+/**
+ * What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
+ * its scope, and the space the person has active.
+ */
+export type TroubleQuery = { 
+/**
+ * Read again where a failed credential or a `401` stopped its count.
+ */
+active: string | null, spaces: Array<SpaceScope>, };
 
 export type UnreadDocument = { document: number, 
 /**
@@ -2916,6 +2939,7 @@ export type Commands = {
   rollback_preview: { request: RollbackRequest; response: RollbackPreviewed; message: null };
   space_open: { request: string; response: Space; message: null };
   resources_watch: { request: string; response: null; message: Discovered };
+  trouble_watch: { request: TroubleQuery; response: null; message: Array<SpaceTrouble> };
   namespaces_list: { request: string; response: Array<string>; message: null };
   cluster_version: { request: string; response: ClusterVersion; message: null };
   list_subscribe: { request: ListQuery; response: SubscriptionId; message: ListBatch };

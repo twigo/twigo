@@ -20,8 +20,9 @@ use crate::{
     Report, ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile,
     SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
     SetView, SetWindow, Settings, ShellAck, ShellContainers, ShellEnvironment, ShellInput,
-    ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot,
-    SubscriptionId, TerminalSession, UserFile, UserFileSaved, UserFileText, WorkloadRef,
+    ShellMessage, ShellPod, ShellResize, Space, SpaceTrouble, StartForward, StateEntry,
+    StateSnapshot, SubscriptionId, TerminalSession, TroubleQuery, UserFile, UserFileSaved,
+    UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -74,6 +75,7 @@ macro_rules! commands {
             $crate::command::RollbackPreview,
             $crate::command::SpaceOpen,
             $crate::command::ResourcesWatch,
+            $crate::command::TroubleWatch,
             $crate::command::NamespacesList,
             $crate::command::ClusterVersionGet,
             $crate::command::ListSubscribe,
@@ -296,6 +298,20 @@ impl Command for ResourcesWatch {
     type Request = String;
     type Response = ();
     type Message = Discovered;
+}
+
+/// Follows the rail's count of the failing pods of each space it names whose
+/// context has its clients (ARCHITECTURE 4.2): answers at once, then sends
+/// the counts once a read ends and again whenever they change, each space read
+/// once a minute at most whatever pages follow it. A later follower of the
+/// same page replaces an earlier one.
+pub struct TroubleWatch;
+
+impl Command for TroubleWatch {
+    const NAME: &'static str = "trouble_watch";
+    type Request = TroubleQuery;
+    type Response = ();
+    type Message = Vec<SpaceTrouble>;
 }
 
 /// A context's Kubernetes version, by the context's name.

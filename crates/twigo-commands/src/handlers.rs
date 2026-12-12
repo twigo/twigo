@@ -20,8 +20,8 @@ use twigo_ipc::command::{
     ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
     SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
     ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen, UserFileReveal,
-    UserFileSave, UserFileWatch,
+    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, TroubleWatch, UrlOpen,
+    UserFileReveal, UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -345,6 +345,24 @@ impl Handler for ResourcesWatch {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
             core.follow_resources(&window, &space, move |resources| sink.send(resources))
+                .await;
+            Ok(())
+        })
+    }
+}
+
+impl Handler for TroubleWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        query: Self::Request,
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            core.follow_trouble(&window, query, move |troubles| sink.send(troubles))
                 .await;
             Ok(())
         })

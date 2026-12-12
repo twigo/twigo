@@ -98,6 +98,7 @@ pub(crate) enum Follows {
     Problems,
     Auth,
     Resources,
+    Trouble,
     Environment,
     Keyboard,
     Agents,

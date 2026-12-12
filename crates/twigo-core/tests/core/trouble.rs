@@ -1,0 +1,322 @@
+//! The rail's count of each connected space's failing pods, read from a
+//! script that answers each namespace's pods as a Table without objects and
+//! notes when each read came.
+//!
+//! cargo test -p twigo-core --test core trouble::
+
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use twigo_core::testing::{self, Script, TestCore};
+use twigo_core::{Started, Window, Windows};
+use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery};
+
+/// What each namespace's pods answer: their statuses, or a status code.
+#[derive(Clone)]
+enum Pods {
+    Statuses(Vec<&'static str>),
+    Refused(u16),
+}
+
+#[derive(Clone, Default)]
+struct Server {
+    pods: Arc<Mutex<HashMap<String, Pods>>>,
+    /// Each read of a namespace's pods, and when it came.
+    reads: Arc<Mutex<Vec<(Instant, String)>>>,
+}
+
+const PODS: &str = "/pods?includeObject=None&limit=500";
+
+impl Server {
+    fn answer(&self, namespace: &str, pods: Pods) {
+        self.pods.lock().unwrap().insert(namespace.to_owned(), pods);
+    }
+
+    fn script(&self, holds: impl Fn(&str) -> bool + Send + Sync + 'static) -> Script {
+        let server = self.clone();
+        Script::holding(
+            move |line, _| {
+                if line == "GET /version" {
+                    return (200, r#"{"gitVersion": "v1.37.0"}"#.to_owned());
+                }
+                let Some(namespace) = line
+                    .strip_prefix("GET /api/v1/namespaces/")
+                    .and_then(|rest| rest.strip_suffix(PODS))
+                else {
+                    return (404, String::new());
+                };
+                server
+                    .reads
+                    .lock()
+                    .unwrap()
+                    .push((Instant::now(), namespace.to_owned()));
+                match server.pods.lock().unwrap().get(namespace).cloned() {
+                    Some(Pods::Statuses(statuses)) => (200, table(&statuses)),
+                    Some(Pods::Refused(code)) => (code, refusal(code)),
+                    None => (404, refusal(404)),
+                }
+            },
+            holds,
+        )
+    }
+
+    fn reads(&self) -> Vec<(Instant, String)> {
+        self.reads.lock().unwrap().clone()
+    }
+
+    fn of(&self, namespace: &str) -> Vec<Instant> {
+        self.reads()
+            .into_iter()
+            .filter(|(_, read)| read == namespace)
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+fn table(statuses: &[&str]) -> String {
+    let rows: Vec<String> = statuses
+        .iter()
+        .enumerate()
+        .map(|(at, status)| {
+            format!(r#"{{"cells": ["p{at}", "0/1", "{status}", "0", "1m"], "object": null}}"#)
+        })
+        .collect();
+    format!(
+        r#"{{"kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": {{"resourceVersion": "1"}},
+        "columnDefinitions": [{{"name": "Name", "type": "string"}}, {{"name": "Ready", "type": "string"}},
+        {{"name": "Status", "type": "string"}}, {{"name": "Restarts", "type": "string"}}, {{"name": "Age", "type": "string"}}],
+        "rows": [{}]}}"#,
+        rows.join(",")
+    )
+}
+
+fn refusal(code: u16) -> String {
+    format!(r#"{{"kind": "Status", "apiVersion": "v1", "status": "Failure", "code": {code}}}"#)
+}
+
+async fn core(kubeconfig: &str, data: &Path, script: &Script) -> (Started, Windows) {
+    let (core, windows) = TestCore::new(data)
+        .kubeconfig(kubeconfig)
+        .serving(script.pipe())
+        .start();
+    core.catalog().contexts().await;
+    (core, windows)
+}
+
+fn query(active: Option<&str>, spaces: &[(&str, &str)]) -> TroubleQuery {
+    TroubleQuery {
+        active: active.map(str::to_owned),
+        spaces: spaces
+            .iter()
+            .map(|(space, namespace)| SpaceScope {
+                space: (*space).to_owned(),
+                namespaces: vec![(*namespace).to_owned()],
+            })
+            .collect(),
+    }
+}
+
+async fn follow(
+    core: &Started,
+    window: &Window,
+    query: TroubleQuery,
+) -> mpsc::UnboundedReceiver<Vec<SpaceTrouble>> {
+    let (send, sent) = mpsc::unbounded_channel();
+    core.follow_trouble(window, query, move |troubles| send.send(troubles).is_ok())
+        .await;
+    sent
+}
+
+fn counted(space: &str, failing: u32) -> SpaceTrouble {
+    SpaceTrouble {
+        space: space.to_owned(),
+        trouble: Trouble::Counted { failing },
+    }
+}
+
+fn code(troubles: &[SpaceTrouble], space: &str) -> Option<ErrorCode> {
+    troubles
+        .iter()
+        .find(|trouble| trouble.space == space)
+        .and_then(|trouble| match &trouble.trouble {
+            Trouble::Failed { error } => Some(error.code),
+            Trouble::Counted { .. } => None,
+        })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_with_clients_is_read_once_a_minute_whatever_pages_follow_and_one_without_never() {
+    let server = Server::default();
+    server.answer(
+        "a",
+        Pods::Statuses(vec!["CrashLoopBackOff", "Running", "Error"]),
+    );
+    server.answer("b", Pods::Statuses(vec!["ImagePullBackOff"]));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+    }
+    core.cluster_version("kind-a").await.unwrap();
+    let spaces = [("kind-a", "a"), ("kind-b", "b")];
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 2)]);
+
+    let second = windows.open("second");
+    let mut also = follow(&core, &second, query(None, &spaces)).await;
+    assert_eq!(testing::next(&mut also).await, [counted("kind-a", 2)]);
+    assert_eq!(server.of("a").len(), 1, "the second page reads nothing");
+
+    server.answer("a", Pods::Statuses(vec!["Running"]));
+    tokio::time::sleep(Duration::from_secs(150)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 0)]);
+    let reads = server.of("a");
+    assert_eq!(reads.len(), 3, "{reads:?}");
+    assert!(
+        reads
+            .windows(2)
+            .all(|two| two[1] - two[0] >= Duration::from_secs(60))
+    );
+    assert!(server.of("b").is_empty(), "no clients, no read");
+
+    core.cluster_version("kind-b").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(server.of("b").len(), 1);
+
+    windows.end("main");
+    windows.end("second");
+    let before = server.reads().len();
+    tokio::time::sleep(Duration::from_secs(300)).await;
+    assert_eq!(
+        server.reads().len(),
+        before,
+        "a page that ended reads nothing"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_spaces_are_never_read_at_once_whatever_pages_follow_them() {
+    let server = Server::default();
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    let script = server.script(|line| line.starts_with("GET /api/v1/namespaces/a/"));
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    let arrived = |namespace: &str| {
+        let path = format!("GET /api/v1/namespaces/{namespace}{PODS}");
+        script.lines().contains(&path)
+    };
+    let main = windows.open("main");
+    let mut both = follow(
+        &core,
+        &main,
+        query(None, &[("kind-a", "a"), ("kind-b", "b")]),
+    )
+    .await;
+    testing::until("the read of a arrives", || arrived("a")).await;
+    let second = windows.open("second");
+    let mut b = follow(&core, &second, query(None, &[("kind-b", "b")])).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(!arrived("b"), "b waits for a's read");
+
+    script.release();
+    assert_eq!(testing::next(&mut b).await, [counted("kind-b", 1)]);
+    assert_eq!(
+        testing::next(&mut both).await,
+        [counted("kind-a", 1), counted("kind-b", 1)]
+    );
+    assert_eq!(server.of("b").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_401_stops_a_space_until_it_is_active_again_and_a_403_stops_it_for_its_clients() {
+    let server = Server::default();
+    server.answer("a", Pods::Refused(401));
+    server.answer("b", Pods::Refused(403));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    let spaces = [("kind-a", "a"), ("kind-b", "b")];
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(None, &spaces)).await;
+    let first = testing::next(&mut sent).await;
+    assert_eq!(code(&first, "kind-a"), Some(ErrorCode::ServerUnauthorized));
+    assert_eq!(code(&first, "kind-b"), Some(ErrorCode::ServerForbidden));
+
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    tokio::time::sleep(Duration::from_secs(180)).await;
+    assert_eq!(server.of("a").len(), 1);
+    assert_eq!(server.of("b").len(), 1);
+
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    let read = testing::next(&mut sent).await;
+    assert_eq!(read[0], counted("kind-a", 1));
+    assert_eq!(code(&read, "kind-b"), Some(ErrorCode::ServerForbidden));
+    let mut sent = follow(&core, &main, query(Some("kind-b"), &spaces)).await;
+    testing::next(&mut sent).await;
+    tokio::time::sleep(Duration::from_secs(180)).await;
+    assert_eq!(
+        server.of("b").len(),
+        1,
+        "a 403 holds while the clients last"
+    );
+}
+
+#[tokio::test]
+async fn a_count_runs_no_credential_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = dir.path().join("plugin");
+    std::fs::write(
+        &plugin,
+        format!(
+            "#!/bin/sh\necho run >> '{}'\nprintf '{{\"apiVersion\":\"client.authentication.k8s.io/v1\",\"kind\":\"ExecCredential\",\"status\":{{\"token\":\"t\",\"expirationTimestamp\":\"2020-01-01T00:00:00Z\"}}}}'\n",
+            dir.path().join("runs").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runs = || {
+        std::fs::read_to_string(dir.path().join("runs"))
+            .map(|runs| runs.lines().count())
+            .unwrap_or(0)
+    };
+    let server = Server::default();
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let kubeconfig = testing::kubeconfig(&[], Some(&plugin));
+    let (core, windows) = core(&kubeconfig, data.path(), &script).await;
+    core.space_open("kind-p").await.unwrap();
+    let review = core.review().await;
+    core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
+        .unwrap();
+    windows.focus("main", true);
+    core.cluster_version("kind-p").await.unwrap();
+    assert_eq!(runs(), 1);
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-p"), &[("kind-p", "a")])).await;
+    let troubles = testing::next(&mut sent).await;
+    assert_eq!(
+        code(&troubles, "kind-p"),
+        Some(ErrorCode::CredentialsNotKept)
+    );
+    assert_eq!(runs(), 1, "the expired credential is not got again");
+    assert!(server.reads().is_empty());
+}

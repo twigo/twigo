@@ -34,6 +34,7 @@ mod state;
 mod terminal;
 #[cfg(feature = "test-util")]
 pub mod testing;
+mod trouble;
 mod trust;
 mod usage;
 mod windows;
@@ -127,6 +128,8 @@ pub struct Core {
     agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
+    /// The rail's counts of each space's failing pods.
+    trouble: trouble::Counts,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -283,6 +286,7 @@ impl Core {
                 agent_work: agent::Work::default(),
                 agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
+                trouble: trouble::Counts::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
