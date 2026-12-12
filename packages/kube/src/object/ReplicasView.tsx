@@ -1,6 +1,6 @@
 import type { ObjectRef, Replicas } from "@twigo/protocol";
 import { SegmentBar, TonedText, type BarRun } from "@twigo/ui";
-import { podsOf, readyText, revisionText } from "./replicas";
+import { desiredText, readyText, revisionText, wantedPods } from "./replicas";
 import { TONE } from "./tone";
 import { ValueView } from "./values";
 
@@ -12,13 +12,14 @@ import { ValueView } from "./values";
  * reader; the tone of the pods not ready is the line's colour only.
  */
 export function ReplicasView({
-  replicas: { desired, groups },
+  replicas,
   onOpen,
 }: {
   replicas: Replicas;
   onOpen: (target: ObjectRef) => void;
 }) {
-  const wanted = groups.reduce((sum, group) => sum + podsOf(group), 0);
+  const { desired, groups } = replicas;
+  const wanted = wantedPods(groups);
   const bar: BarRun[][] = [
     ...groups.map((group): BarRun[] => [
       { count: group.ready, tone: "ok" },
@@ -27,6 +28,7 @@ export function ReplicasView({
     ]),
     [{ count: Math.max(0, desired - wanted) }],
   ];
+  const note = desiredText(replicas);
   return (
     <div className="flex flex-col gap-2">
       <SegmentBar groups={bar} />
@@ -54,10 +56,8 @@ export function ReplicasView({
           </li>
         ))}
       </ul>
-      {(wanted !== desired || desired === 0) && (
-        <p className="text-label text-support tabular-nums">
-          {String(desired)} desired
-        </p>
+      {note !== undefined && (
+        <p className="text-label text-support tabular-nums">{note}</p>
       )}
     </div>
   );

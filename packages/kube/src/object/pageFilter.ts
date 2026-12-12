@@ -10,7 +10,7 @@ import {
   type TreeNode,
   type Value,
 } from "@twigo/protocol";
-import { readyText, revisionText } from "./replicas";
+import { desiredText, readyText, revisionText } from "./replicas";
 
 /** The title of the usage section, which the Overview draws apart from its document. */
 export const USAGE_TITLE = "Usage";
@@ -292,14 +292,17 @@ function narrowBlock(
     case "list":
       return filter.keeps(context) ? { block, matches: 1 } : undefined;
     case "replicas": {
-      const matches = block.groups.filter((group) =>
-        filter.keeps([
-          ...context,
-          revisionText(group),
-          group.replicaSet.name,
-          readyText(group),
-        ]),
-      ).length;
+      const note = desiredText(block);
+      const matches =
+        block.groups.filter((group) =>
+          filter.keeps([
+            ...context,
+            revisionText(group),
+            group.replicaSet.name,
+            readyText(group),
+          ]),
+        ).length +
+        (note !== undefined && filter.keeps([...context, note]) ? 1 : 0);
       return matches === 0 ? undefined : { block, matches };
     }
   }
