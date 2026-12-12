@@ -57,17 +57,38 @@ pub fn next_start(finished: &str, message: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        cases: Vec<Case>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        status: String,
+        tone: String,
+    }
+
     #[test]
-    fn a_status_takes_the_pod_lists_tone() {
-        assert_eq!(status_tone("Running"), Tone::Neutral);
-        assert_eq!(status_tone("Completed"), Tone::Neutral);
-        assert_eq!(status_tone("Init:ExitCode:0"), Tone::Neutral);
-        assert_eq!(status_tone("ContainerCreating"), Tone::Warning);
-        assert_eq!(status_tone("Init:1/3"), Tone::Warning);
-        assert_eq!(status_tone("Terminating"), Tone::Warning);
-        assert_eq!(status_tone("CrashLoopBackOff"), Tone::Danger);
-        assert_eq!(status_tone("Init:CrashLoopBackOff"), Tone::Danger);
-        assert_eq!(status_tone("OutOfcpu"), Tone::Danger);
+    fn a_status_takes_the_tone_the_shared_cases_say() {
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../packages/protocol/src/pod-status-cases.json"
+        ))
+        .unwrap();
+        let wrong: Vec<&str> = cases
+            .cases
+            .iter()
+            .filter(|case| {
+                let tone = match status_tone(&case.status) {
+                    Tone::Neutral => "neutral",
+                    Tone::Warning => "warning",
+                    Tone::Danger => "danger",
+                    _ => "other",
+                };
+                tone != case.tone
+            })
+            .map(|case| case.status.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 
     #[test]

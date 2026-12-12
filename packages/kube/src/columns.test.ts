@@ -13,12 +13,23 @@ import {
   statusColumn,
   worstHealth,
 } from "./columns";
+import CASES from "../../protocol/src/pod-status-cases.json";
 import { PODS } from "./kinds";
 
 const column = (name: string, kind: Column["kind"] = "string"): Column => ({
   name,
   kind,
   priority: 0,
+});
+
+test("a pod's Status takes the tone the shared cases say", () => {
+  const tones = { neutral: undefined, warning: "warn", danger: "error" };
+  expect(
+    CASES.cases.filter(
+      ({ status, tone }) =>
+        cellTone(PODS, "Status", status) !== tones[tone as keyof typeof tones],
+    ),
+  ).toEqual([]);
 });
 
 test("a column's rule comes from its kind, then its name, then its resource", () => {
