@@ -1,4 +1,5 @@
 import { act, cleanup, render } from "@testing-library/react";
+import { House } from "lucide-react";
 import { afterEach, expect, test } from "vitest";
 import { createFake, context, type FakeBackend } from "@twigo/protocol/testing";
 import { testWorkbench } from "../fake";
@@ -107,6 +108,36 @@ test("a recent editor whose address does not parse is not listed, and the others
       ],
     }));
   });
+  expect(workbench.recent.list("prod-eu")).toEqual([
+    { uri: "twigo://prod-eu/note/a", title: "a" },
+  ]);
+});
+
+test("a permanent editor is no recent editor, however often it is the active one", async () => {
+  const workbench = await testWorkbench(createFake());
+  workbench.editors.register({
+    kind: "note",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+  workbench.editors.register({
+    kind: "home",
+    title: () => "Home",
+    icon: ({ className }) => <House className={className} />,
+    permanent: (space) => `twigo://${space}/home`,
+    component: () => <p>the home</p>,
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
+  expect(workbench.recent.list("prod-eu")).toEqual([]);
+
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/note/a");
+  });
+  act(() => {
+    workbench.editors.activate("twigo://prod-eu/home");
+  });
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
   expect(workbench.recent.list("prod-eu")).toEqual([
     { uri: "twigo://prod-eu/note/a", title: "a" },
   ]);
