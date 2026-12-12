@@ -22,10 +22,7 @@ pub(super) async fn server(clients: &Clients, group: &str, version: &str) -> Opt
     }
     let name = api_service(group, version);
     let api = Api::<APIService>::all(clients.reader().clone());
-    let read = api.get(&name).await.ok()?;
-    let spec = read
-        .spec
-        .filter(|_| read.metadata.name.as_deref() == Some(&*name))?;
+    let spec = api.get(&name).await.ok()?.spec?;
     let server = match spec.service {
         None => Server::Itself,
         Some(_) => Server::Aggregated,
