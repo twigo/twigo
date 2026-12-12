@@ -71,7 +71,7 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 
 Open a space on `$base`, then quick access (`⌘P`) with `:pods`.
 The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
-`:pods bench` narrows it to the Deployment's 5,000: the namespace chip `bench`, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
+`:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
 
 ### A list still loading
 

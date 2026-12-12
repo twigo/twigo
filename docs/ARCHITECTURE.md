@@ -1593,7 +1593,6 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   They take no row of their own, so a table sits under three bars: title, tabs, header.
   Each open list keeps its own; a count in the status bar picks the same health.
   A list's namespaces are not in its actions: the title bar's scope crumb says them, those of the space's scope for a list that follows it and those of its URI for a list that has some of its own (4.2).
-  A list whose URI names namespaces of its own shows them as a label, one tab stop with no click and no close mark, its tooltip shown on focus as on hover, and an accessible name that says the list shows them whatever the space's scope is.
   The tabs come first: the actions take what the strip leaves beside its tabs, each at the width it asks for (4.9), less the 4 px before the first tab, the 2 px between tabs, the 28 px of dockview's overflow button with the space after it, and the 6 px after the actions.
   Where that is too little they give way one stage at a time ([decision](decisions/parts-give-way-by-width.md)): the field's key hint, the Group button's label, the field for an icon that opens it in a popover, which `/` opens too and whose first Escape clears the text and the next closes it, and the health control for a menu named by its choice.
   Each health count keeps room for the most digits it had while the text was empty, with an invisible copy of that many figures, written in zeros and grouped as the count is (`data-reserve`), so a text that lowers the counts moves no stage.
