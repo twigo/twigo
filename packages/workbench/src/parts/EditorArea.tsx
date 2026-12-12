@@ -443,7 +443,7 @@ export function GroupActions({
   );
 }
 
-function EditorTab(props: IDockviewPanelHeaderProps) {
+export function EditorTab(props: IDockviewPanelHeaderProps) {
   return (
     <PanelBoundary
       label={props.api.title ?? "Tab"}
@@ -466,15 +466,21 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const state = params && provider?.session?.state(params.uri);
   if (params && provider?.icon && editors.isPermanent(params.uri)) {
     const Icon = provider.icon;
+    const overflow = tabLocation === "headerOverflow";
     return (
       <TabTooltip
         tooltip={() => provider.tooltip?.(new URL(params.uri))}
         className="twigo-tab-permanent flex h-full items-center gap-2 text-body"
       >
-        <span role="img" aria-label={api.title ?? ""} className="flex">
+        <span
+          {...(overflow
+            ? { "aria-hidden": true }
+            : { role: "img", "aria-label": api.title ?? "" })}
+          className="flex"
+        >
           <Icon uri={params.uri} className="size-4 shrink-0 text-support" />
         </span>
-        {tabLocation === "headerOverflow" && <span>{api.title}</span>}
+        {overflow && <span>{api.title}</span>}
       </TabTooltip>
     );
   }

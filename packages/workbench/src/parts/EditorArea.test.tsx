@@ -9,7 +9,10 @@ import {
   within,
 } from "@testing-library/react";
 import { House } from "lucide-react";
-import type { SerializedDockview } from "dockview-react";
+import type {
+  IDockviewPanelHeaderProps,
+  SerializedDockview,
+} from "dockview-react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { context, createFake, space } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
@@ -17,8 +20,9 @@ import type { SessionState } from "../editors/registry";
 import { useActionRoom } from "../react";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
-import { nameOf, stripOf, tabOf, tabsIn } from "../testing";
+import { inWorkbench, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
+import { EditorTab } from "./EditorArea";
 import { PERMANENT_TAB, stripKept, TAB_MAX, TITLE_FLOOR } from "./strip";
 
 afterEach(() => {
@@ -1063,4 +1067,29 @@ test("an editor shares its group with the permanent editor while it is in the gr
   expect(workbench.editors.sharesGroupWithPermanent("twigo://x/note/z")).toBe(
     false,
   );
+});
+
+test("the permanent editor's row in the tab overflow list is named once, by its words, and its tab by its icon", async () => {
+  const workbench = await testWorkbench(createFake());
+  withHome(workbench);
+  const row = (tabLocation: IDockviewPanelHeaderProps["tabLocation"]) =>
+    render(
+      <EditorTab
+        {...({
+          api: { id: HOME, title: "Home" },
+          params: { uri: HOME, preview: false },
+          tabLocation,
+        } as unknown as IDockviewPanelHeaderProps)}
+      />,
+      { wrapper: inWorkbench(workbench) },
+    );
+  const overflow = row("headerOverflow");
+  expect(overflow.container.textContent).toBe("Home");
+  expect(within(overflow.container).queryAllByRole("img")).toHaveLength(0);
+  overflow.unmount();
+  const header = row("header");
+  expect(header.container.textContent).toBe("");
+  expect(
+    within(header.container).getAllByRole("img", { name: "Home" }),
+  ).toHaveLength(1);
 });
