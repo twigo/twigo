@@ -15,7 +15,9 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
-import { confirmAsking, inWorkbench, nameOf } from "../testing";
+import { Changes } from "../changes";
+import type { EditorScope } from "../editors/registry";
+import { confirmAsking, inWorkbench, nameOf, tabOf } from "../testing";
 import { EditorArea } from "./EditorArea";
 import { TitleBar } from "./TitleBar";
 
@@ -150,7 +152,7 @@ test("the breadcrumb follows the space and its namespace scope", async () => {
   ).toBe("payments");
 });
 
-test("several namespaces read as the scope chip does, the first name and how many follow, with every name in the tooltip and a name that holds what is shown", async () => {
+test("several namespaces read as the first name and how many follow, with every name in the tooltip and a name that holds what is shown", async () => {
   const { workbench, container } = await mounted();
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
@@ -640,11 +642,21 @@ test("with no active space the bar shows Go to whole, whatever the last space's 
   expect(goTo().textContent).toBe("Go to⌘P");
 });
 
+let shown: EditorScope | undefined;
+const scoped = new Changes();
+
 async function withEditors() {
   const workbench = await testWorkbench(threeSpaces());
   workbench.editors.register({
     kind: "note",
     title: nameOf,
+    component: ({ uri }) => <p>{uri}</p>,
+  });
+  workbench.editors.register({
+    kind: "placed",
+    title: nameOf,
+    scope: () => shown,
+    scopeChanges: scoped,
     component: ({ uri }) => <p>{uri}</p>,
   });
   const view = render(
@@ -715,4 +727,79 @@ test("the editor's title is cut in the middle at its floor, its end staying, and
   });
   expect(shown()).toEqual([]);
   expect(editorCrumb(container)?.textContent).toBe("pods");
+});
+
+const PLACED = "twigo://prod-eu/placed/deployments";
+const SAYS = "This list shows payments, auth whatever the space's scope is";
+
+test("an editor with namespaces of its own puts them in the breadcrumb as a fact marked with a pin, in place of the space's scope, and its tab says them", async () => {
+  shown = { namespaces: ["payments", "auth"], tooltip: SAYS, own: true };
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const fact = screen.getByRole("group", { name: SAYS });
+  expect(fact.textContent).toBe("payments+1");
+  expect(fact.querySelector("svg")).not.toBeNull();
+  expect(fact.tabIndex).toBe(0);
+  expect(
+    screen.queryByRole("button", { name: /^Select namespace/ }),
+  ).toBeNull();
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments · payments, auth",
+  );
+  expect(
+    screen.getByRole("button", { name: "Close deployments · payments, auth" }),
+  ).toBeTruthy();
+
+  fireEvent.click(fact);
+  expect(workbench.quickAccess.session).toBeUndefined();
+  act(() => {
+    fact.focus();
+  });
+  expect(screen.getByRole("tooltip").textContent).toBe(SAYS);
+});
+
+test("an editor whose namespaces are where its subject is says them with no pin and leaves its title as it is", async () => {
+  shown = {
+    namespaces: ["payments"],
+    tooltip: "checkout-api is in payments",
+    own: false,
+  };
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const fact = screen.getByRole("group", {
+    name: "checkout-api is in payments",
+  });
+  expect(fact.textContent).toBe("payments");
+  expect(fact.querySelector("svg")).toBeNull();
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments",
+  );
+});
+
+test("the scope crumb is the space's again where the editor says nothing of its own or another editor is active, and follows what the editor says as it changes", async () => {
+  shown = undefined;
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const picker = () =>
+    screen.queryByRole("button", { name: "Select namespace, All namespaces" });
+  expect(picker()).not.toBeNull();
+
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  act(() => {
+    scoped.emit();
+  });
+  expect(picker()).toBeNull();
+  expect(screen.getByRole("group", { name: SAYS })).toBeTruthy();
+
+  act(() => {
+    workbench.editors.open(NOTE("pods"));
+  });
+  expect(picker()).not.toBeNull();
+  expect(screen.queryByRole("group", { name: SAYS })).toBeNull();
 });

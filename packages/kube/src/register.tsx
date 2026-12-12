@@ -1,5 +1,6 @@
 import { Bot, FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
 import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
+import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { KUBE_KEYS } from "./contextKeys";
 import { Explorer, EXPLORER_VIEW } from "./explorer/Explorer";
@@ -122,6 +123,8 @@ export function registerKube(workbench: Workbench): void {
       return resource.charAt(0).toUpperCase() + resource.slice(1);
     },
     tooltip: (uri) => paths.list(uri.href),
+    scope: (uri) => listScope(services.discovery, uri),
+    scopeChanges: services.discovery.changes,
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
@@ -130,6 +133,8 @@ export function registerKube(workbench: Workbench): void {
     kind: HELM_LIST_KIND,
     title: () => "Helm Releases",
     tooltip: (uri) => paths.list(uri.href),
+    scope: (uri) => listScope(services.discovery, uri),
+    scopeChanges: services.discovery.changes,
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
@@ -155,6 +160,7 @@ export function registerKube(workbench: Workbench): void {
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     titleEndTells: true,
     tooltip: (uri) => paths.object(uri.href),
+    scope: objectScope,
     icon: ObjectIcon,
     component: ({ uri }) => (
       <ObjectEditor

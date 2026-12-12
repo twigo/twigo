@@ -9,7 +9,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  ScopeChip,
   SearchField,
   Segmented,
   StatusDot,
@@ -18,7 +17,6 @@ import {
   type SegmentedItem,
 } from "@twigo/ui";
 import {
-  scopeWords,
   STRIP_KEPT,
   useActionRoom,
   useChanges,
@@ -32,42 +30,23 @@ import {
   statusColumn,
   type Health,
 } from "../columns";
-import { servedAs, useResources } from "../discovery";
-import { kindIcon, NAMESPACES } from "../kinds";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
 import { pinOf } from "./pin";
-import { namespacesOf } from "./scope";
-import { chipFor, stageFor, WHOLE, type Chip } from "./stages";
+import { stageFor } from "./stages";
 
 const ORDER: readonly Health[] = ["error", "warn", "ok"];
 
 /**
  * What the actions give up as their room narrows, one more at each stage:
  * the filter field's key hint, the Group button's label, the filter field
- * for an icon button, the health filter for the choice it is on. Past the
- * last stage the scope chip gives way: it cuts its name down to the head and
- * tail it keeps, then folds to its glyph and how many more follow, then to
- * its glyph alone.
+ * for an icon button, the health filter for the choice it is on.
  */
 const STAGES = { keys: 1, group: 2, filter: 3, health: 4 } as const;
-
-/** The row's `gap-2`. */
-const GAP = 8;
-
-const NOTHING = () => undefined;
 
 /** A health choice with its count written as the trigger shows it: `Failing 3`. */
 const counted = ({ label, count }: SegmentedItem<Health | "all">) =>
   `${label} ${(count ?? 0).toLocaleString("en")}`;
-
-/** The chip at its natural size in the forms it takes, in the order `chipFor` reads them. */
-const COPIES = [
-  { key: "whole" },
-  { key: "floor", maxWidth: 0 },
-  { key: "count", fold: "count" },
-  { key: "glyph", fold: "glyph" },
-] as const;
 
 const ICON_BUTTON =
   "flex size-6 shrink-0 items-center justify-center rounded-md text-support outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover";
@@ -89,41 +68,6 @@ export function ListActions({
   return <Actions uri={uri} input={input} services={services} />;
 }
 
-function Scope({
-  names,
-  own,
-  onOpen,
-  onClear,
-  ...props
-}: {
-  names: readonly string[];
-  own: boolean;
-  maxWidth?: number | undefined;
-  fold?: Chip["fold"];
-  onOpen?: (() => void) | undefined;
-  onClear: () => void;
-}) {
-  const scope = scopeWords(names);
-  return (
-    <ScopeChip
-      icon={kindIcon(NAMESPACES)}
-      name={scope.name}
-      more={scope.more}
-      tooltip={scope.tooltip}
-      label={
-        own
-          ? `This list shows ${scope.all} whatever the space's scope is`
-          : scope.label
-      }
-      {...(!own && {
-        onOpen,
-        clear: { label: "Show all namespaces", run: onClear },
-      })}
-      {...props}
-    />
-  );
-}
-
 function Actions({
   uri,
   input,
@@ -133,8 +77,8 @@ function Actions({
   input: ListInput;
   services: ListServices;
 }) {
-  const { editors, keybindings, spaces, quickAccess } = useWorkbench();
-  const { states, statuses, presets, pinned, discovery } = services;
+  const { keybindings, spaces } = useWorkbench();
+  const { states, statuses, presets, pinned } = services;
   useChanges(states.changes);
   useChanges(states.strip);
   useChanges(statuses.changes);
@@ -164,14 +108,6 @@ function Actions({
   const find = keybindings.primary("list.find");
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
-  const resources = useResources(discovery, input.space);
-  const namespaces = namespacesOf(spaces, input);
-  const several = namespaces.length > 1;
-  const own = input.namespaces !== undefined;
-  const scoped =
-    namespaces.length > 0 &&
-    resources.state === "ready" &&
-    servedAs(resources.value, gvr)?.namespaced === true;
 
   const digits = states.countDigits(uri);
   const items: SegmentedItem<Health | "all">[] = counts
@@ -217,12 +153,9 @@ function Actions({
   });
 
   const [row, setRow] = useState<HTMLDivElement | null>(null);
-  const chipBox = useRef<HTMLSpanElement>(null);
-  const chipCopies = useRef<HTMLSpanElement>(null);
-  // What each stage's row takes besides the scope chip, which gives way last.
+  // What each stage's row takes.
   const rests = useRef<number[]>([]);
   const [stage, setStage] = useState(0);
-  const [chip, setChip] = useState(WHOLE);
   const [filtering, setFiltering] = useState(false);
   const [focusMoves, setFocusMoves] = useState(0);
   const iconFilter = stage >= STAGES.filter;
@@ -235,7 +168,6 @@ function Actions({
     current?.value,
     preset.group,
     groupable.length > 0,
-    scoped && namespaces,
   ]);
   const taken = useWidth(row);
   // What the last stage shows once the list shows its rows: the health
@@ -250,50 +182,19 @@ function Actions({
   // A stage's width is read as it shows, before it paints. While the field
   // or its Clear button has the focus no stage moves, since the text changes
   // the counts' width and a stage that moved would shift the field under the
-  // caret, or replace it and take the focus with it. The same holds while
-  // the focus is in the scope chip, whose close mark a fold would unmount and
-  // drop the focus with. While the filter's popover is open the filter stays
-  // an icon, wherever the focus is in it.
+  // caret, or replace it and take the focus with it. While the filter's
+  // popover is open the filter stays an icon, wherever the focus is in it.
   // The last stage's width is the least a list beside docked details keeps
   // for its strip, so it is read as soon as the row shows what it will, on a
   // turn to that stage and back that never paints, once nothing in the row
   // has the focus that the turn would take.
   useLayoutEffect(() => {
     if (room === undefined || !row) return;
-    const gap = scoped ? GAP : 0;
-    const shown = chipBox.current?.offsetWidth ?? 0;
-    rests.current[stage] = row.offsetWidth - shown - gap;
+    rests.current[stage] = row.offsetWidth;
     if (stage === STAGES.health && shows) lastMeasured.current = last;
     const rest = rests.current[STAGES.health];
-    const [whole = 0, floor = 0, count = 0, glyph = 0] = [
-      ...(chipCopies.current?.children ?? []),
-    ].map((copy) =>
-      copy.firstElementChild instanceof HTMLElement
-        ? copy.firstElementChild.offsetWidth
-        : 0,
-    );
-    if (rest !== undefined) {
-      states.setStripMin(uri, STRIP_KEPT + rest + gap + glyph);
-    }
-    const left = room - inspector - (rest ?? 0) - gap;
-    const inField = fieldBox.current?.contains(document.activeElement) === true;
-    const inChip = chipBox.current?.contains(document.activeElement) === true;
-    const focused = inField || inChip;
-    setChip((was) =>
-      inChip
-        ? was
-        : scoped && stage === STAGES.health && rest !== undefined
-          ? chipFor(
-              left,
-              {
-                full: whole,
-                floor,
-                count: several ? count : undefined,
-              },
-              was,
-            )
-          : WHOLE,
-    );
+    if (rest !== undefined) states.setStripMin(uri, STRIP_KEPT + rest);
+    const focused = fieldBox.current?.contains(document.activeElement) === true;
     if (back.current !== undefined) {
       setStage(back.current);
       back.current = undefined;
@@ -305,9 +206,8 @@ function Actions({
       setStage(STAGES.health);
       return;
     }
-    const full = gap + whole;
     const next = stageFor(
-      rests.current.map((taken) => taken + full),
+      rests.current,
       stage,
       room - inspector,
       STAGES.health,
@@ -330,8 +230,6 @@ function Actions({
     shows,
     last,
     wanted,
-    scoped,
-    several,
     states,
     uri,
   ]);
@@ -376,45 +274,6 @@ function Actions({
       }}
       className="relative flex shrink-0 items-center gap-2"
     >
-      {scoped && (
-        <>
-          <span ref={chipBox} className="flex shrink-0">
-            <Scope
-              names={namespaces}
-              own={own}
-              maxWidth={chip.max}
-              fold={chip.fold}
-              onOpen={() => {
-                quickAccess.show("ns ");
-              }}
-              onClear={() => {
-                editors.focus.request(uri);
-                spaces.update(input.space, (state) => ({
-                  ...state,
-                  namespaces: [],
-                }));
-              }}
-            />
-          </span>
-          <span
-            ref={chipCopies}
-            aria-hidden
-            inert
-            className="invisible absolute top-0 left-0 h-0 overflow-hidden"
-          >
-            {COPIES.map(({ key, ...form }) => (
-              <span key={key} className="flex">
-                <Scope
-                  names={namespaces}
-                  own={own}
-                  onClear={NOTHING}
-                  {...form}
-                />
-              </span>
-            ))}
-          </span>
-        </>
-      )}
       {shows &&
         counts &&
         current &&

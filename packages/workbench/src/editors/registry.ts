@@ -23,6 +23,18 @@ export interface SessionStates {
 }
 
 /**
+ * The namespaces an editor shows where they are not the space's scope
+ * (ARCHITECTURE 4.2): what the title bar's scope crumb says in their place.
+ */
+export interface EditorScope {
+  readonly namespaces: readonly string[];
+  /** What the crumb says on hover and by name. */
+  readonly tooltip: string;
+  /** The namespaces were chosen for the editor, as a pinned list's are, and are not where its object lives: the crumb marks them and the tab says them. */
+  readonly own: boolean;
+}
+
+/**
  * An editor pane for a kind of address (ARCHITECTURE 4.3). The resolver takes
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
@@ -37,6 +49,10 @@ export interface EditorProvider {
   readonly titleEndTells?: boolean;
   /** What the tab's tooltip says: where the editor's subject is, from its context down. */
   readonly tooltip?: (uri: URL) => string | undefined;
+  /** The namespaces the editor shows where they are not the space's scope; none where it shows the space's. */
+  readonly scope?: (uri: URL) => EditorScope | undefined;
+  /** Fires where an answer of `scope` may have changed. */
+  readonly scopeChanges?: Changes;
   /** For an editor that is a session, such as logs or a shell: what its tab says of how the session stands. */
   readonly session?: SessionStates;
   /** The tab's icon, which may depend on the URI (the kind of a list). */

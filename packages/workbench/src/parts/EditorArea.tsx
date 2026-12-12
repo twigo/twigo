@@ -28,7 +28,7 @@ import {
   StatusDot,
   UnsavedMark,
 } from "@twigo/ui";
-import { Changes } from "../changes";
+import { NEVER } from "../changes";
 import { parseAddress } from "../editors/address";
 import {
   EDITOR_COMPONENT,
@@ -43,6 +43,7 @@ import {
   useChanges,
   useWorkbench,
 } from "../react";
+import { scopeWords } from "../spaces/scope";
 import { KubeconfigFailures } from "./KubeconfigFailures";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import {
@@ -437,9 +438,6 @@ export function GroupActions({
   );
 }
 
-/** What `useChanges` watches for an editor that is no session. */
-const NO_SESSIONS = new Changes();
-
 function EditorTab(props: IDockviewPanelHeaderProps) {
   return (
     <PanelBoundary
@@ -459,8 +457,15 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
   const params = readParams(raw);
   const provider = params && editors.resolve(params.uri);
   const dirty = params !== undefined && editors.isDirty(params.uri);
-  useChanges(provider?.session?.changes ?? NO_SESSIONS);
+  useChanges(provider?.session?.changes ?? NEVER);
+  useChanges(provider?.scopeChanges ?? NEVER);
   const state = params && provider?.session?.state(params.uri);
+  const scope = params && provider?.scope?.(new URL(params.uri));
+  const title = scope?.own
+    ? `${api.title ?? ""} · ${scopeWords(scope.namespaces).all}`
+    : (api.title ?? "");
+  const cutInTheMiddle =
+    provider?.titleEndTells === true || scope?.own === true;
   return (
     <TabTooltip
       tooltip={() => params && provider?.tooltip?.(new URL(params.uri))}
@@ -481,17 +486,17 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
       )}
       <span
         data-preview={params?.preview ?? false}
-        data-cut={provider?.titleEndTells === true ? "middle" : "end"}
+        data-cut={cutInTheMiddle ? "middle" : "end"}
         className="twigo-tab-title"
       >
-        {provider?.titleEndTells === true ? (
+        {cutInTheMiddle ? (
           <CutInTheMiddle
-            text={api.title ?? ""}
+            text={title}
             floor={TITLE_FLOOR}
             separator={TITLE_SEPARATOR}
           />
         ) : (
-          api.title
+          title
         )}
       </span>
       {state === "ended" && (
@@ -508,7 +513,7 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
           No tabindex either, not even -1: axe fails a focusable control inside a tab. */}
       <div
         role="button"
-        aria-label={`Close ${api.title ?? ""}`}
+        aria-label={`Close ${title}`}
         data-dirty={dirty}
         onPointerDown={(event) => {
           event.preventDefault();

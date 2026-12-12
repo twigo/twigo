@@ -10,14 +10,13 @@ export function scopeNames(names: readonly string[]): string[] {
 
 /**
  * What a scope says: its first name and how many follow it, those two as a
- * chip prints them and named as its control is, every name in one line, and
+ * crumb prints them and named as its control is, every name in one line, and
  * that line as a tooltip says it.
  */
 export function scopeWords(namespaces: readonly string[]): {
   readonly name: string;
   readonly more: number;
   readonly shown: string;
-  readonly label: string;
   readonly all: string;
   readonly tooltip: string;
 } {
@@ -27,7 +26,6 @@ export function scopeWords(namespaces: readonly string[]): {
       name: ALL_NAMESPACES,
       more: 0,
       shown: ALL_NAMESPACES,
-      label: ALL_NAMESPACES,
       all: ALL_NAMESPACES,
       tooltip: ALL_NAMESPACES,
     };
@@ -39,7 +37,6 @@ export function scopeWords(namespaces: readonly string[]): {
     name: first,
     more: rest.length,
     shown,
-    label: `${noun}: ${shown}`,
     all,
     tooltip: `${noun}: ${all}`,
   };

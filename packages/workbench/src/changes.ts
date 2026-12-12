@@ -20,3 +20,6 @@ export class Changes {
     for (const listener of this.#listeners) listener();
   }
 }
+
+/** What `useChanges` watches where there is nothing to watch: it never fires. */
+export const NEVER = new Changes();

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Pin, Search } from "lucide-react";
 import {
   cn,
   CutInTheMiddle,
@@ -9,6 +9,8 @@ import {
   TooltipTrigger,
   useWidth,
 } from "@twigo/ui";
+import { NEVER } from "../changes";
+import type { EditorScope } from "../editors/registry";
 import { useChanges, useWorkbench } from "../react";
 import { scopeWords } from "../spaces/scope";
 import { ModeChip, ModeChipCopy } from "./ModeChip";
@@ -19,6 +21,8 @@ const NAME_FLOOR = 28;
 const SCOPE_FLOOR = 16;
 
 const BREADCRUMB = "flex items-center gap-0.5";
+/** The scope and the editor's title share what the name leaves them, and are cut before it. */
+const SHARES = "max-w-max flex-1 basis-0";
 const GO_TO = "Go to";
 const GO_TO_BUTTON =
   "flex h-6 items-center gap-2 rounded-md pr-1 pl-2 text-xs text-support";
@@ -36,10 +40,10 @@ const GO_TO_BUTTON =
  * then takes nothing, whatever its copy last measured.
  */
 export function TitleBar() {
-  const { spaces, colors, editors } = useWorkbench();
+  const { spaces, colors } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(colors.changes);
-  useChanges(editors.changes);
+  const editor = useActiveEditor();
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [words, setWords] = useState<HTMLElement | null>(null);
   const [whole, setWhole] = useState<HTMLElement | null>(null);
@@ -48,12 +52,6 @@ export function TitleBar() {
   const color = space && colors.ofSpace(space);
   const name = space?.contexts.join(" + ") ?? "";
   const namespaces = space ? spaces.state(space.id).namespaces : [];
-  const active = editors.active;
-  const title =
-    active === undefined
-      ? undefined
-      : (editors.title(active) ??
-        editors.resolve(active)?.title(new URL(active)));
   const width = useWidth(bar);
   const crumbs = useWidth(words);
   const { goToFolded, chipFolded } = titleBarStage(width, {
@@ -84,7 +82,7 @@ export function TitleBar() {
           <Breadcrumb
             name={name}
             namespaces={namespaces}
-            title={title}
+            editor={editor}
             chipFolded={chipFolded}
           />
         )}
@@ -103,7 +101,7 @@ export function TitleBar() {
             <Breadcrumb
               name={name}
               namespaces={namespaces}
-              title={title}
+              editor={editor}
               copy
             />
           )}
@@ -123,16 +121,35 @@ export function TitleBar() {
   );
 }
 
+/**
+ * What the active editor tells the breadcrumb: its title as its tab says it,
+ * and the namespaces it shows where they are not the space's scope.
+ */
+function useActiveEditor():
+  { title: string; scope: EditorScope | undefined } | undefined {
+  const { editors } = useWorkbench();
+  useChanges(editors.changes);
+  const uri = editors.active;
+  const provider = uri === undefined ? undefined : editors.resolve(uri);
+  useChanges(provider?.scopeChanges ?? NEVER);
+  if (uri === undefined || !provider) return undefined;
+  const url = new URL(uri);
+  return {
+    title: editors.title(uri) ?? provider.title(url),
+    scope: provider.scope?.(url),
+  };
+}
+
 function Breadcrumb({
   name,
   namespaces,
-  title,
+  editor,
   chipFolded = false,
   copy = false,
 }: {
   name: string;
   namespaces: readonly string[];
-  title: string | undefined;
+  editor: ReturnType<typeof useActiveEditor>;
   chipFolded?: boolean;
   copy?: boolean;
 }) {
@@ -155,30 +172,29 @@ function Breadcrumb({
       </Crumb>
       {copy ? <ModeChipCopy /> : <ModeChip folded={chipFolded} />}
       <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />
-      <Crumb
-        label={`Select namespace, ${scope.shown}`}
-        tooltip={scope.more > 0 ? scope.tooltip : undefined}
-        onClick={opening("ns ")}
-        className={cn(!copy && "max-w-max flex-1 basis-0")}
-      >
-        <CutInTheMiddle text={scope.name} floor={SCOPE_FLOOR} separator="-" />
-        {scope.more > 0 && (
-          <span className="shrink-0 text-label text-support tabular-nums">
-            +{scope.more}
-          </span>
-        )}
-      </Crumb>
-      {title !== undefined && (
+      {editor?.scope ? (
+        <ScopeFact scope={editor.scope} copy={copy} />
+      ) : (
+        <Crumb
+          label={`Select namespace, ${scope.shown}`}
+          tooltip={scope.more > 0 ? scope.tooltip : undefined}
+          onClick={opening("ns ")}
+          className={cn(!copy && SHARES)}
+        >
+          <ScopeNames name={scope.name} more={scope.more} />
+        </Crumb>
+      )}
+      {editor && (
         <>
           <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />
           <span
             className={cn(
               "flex h-6 items-center px-1.5 text-body font-medium text-strong",
-              !copy && "max-w-max flex-1 basis-0",
+              !copy && SHARES,
             )}
           >
             <CutInTheMiddle
-              text={title}
+              text={editor.title}
               floor={TITLE_FLOOR}
               separator={TITLE_SEPARATOR}
             />
@@ -186,6 +202,62 @@ function Breadcrumb({
         </>
       )}
     </>
+  );
+}
+
+function ScopeNames({ name, more }: { name: string; more: number }) {
+  return (
+    <>
+      <CutInTheMiddle text={name} floor={SCOPE_FLOOR} separator="-" />
+      {more > 0 && (
+        <span className="shrink-0 text-label text-support tabular-nums">
+          +{more}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * The namespaces of what the active editor shows, as a fact: where they are
+ * the editor's own, a pin marks them, and the tooltip says what they are.
+ */
+function ScopeFact({
+  scope: { namespaces, tooltip, own },
+  copy,
+}: {
+  scope: EditorScope;
+  copy: boolean;
+}) {
+  const { name, more } = scopeWords(namespaces);
+  const classes = cn(
+    "flex h-6 items-center gap-1.5 rounded-md px-1.5 text-body",
+    !copy && SHARES,
+  );
+  const face = (
+    <>
+      {own && <Pin aria-hidden className="size-3 shrink-0 text-quiet" />}
+      <ScopeNames name={name} more={more} />
+    </>
+  );
+  if (copy) return <span className={classes}>{face}</span>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="group"
+          tabIndex={0}
+          aria-label={tooltip}
+          className={cn(
+            classes,
+            "outline-none focus-visible:shadow-[var(--focus-ring)]",
+          )}
+        >
+          {face}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="wrap-anywhere">{tooltip}</TooltipContent>
+    </Tooltip>
   );
 }
 

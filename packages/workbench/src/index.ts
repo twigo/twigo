@@ -23,6 +23,7 @@ export {
 export type {
   EditorProps,
   EditorProvider,
+  EditorScope,
   SessionState,
 } from "./editors/registry";
 export type { RecentEditor, RecentEditors } from "./editors/recent";
