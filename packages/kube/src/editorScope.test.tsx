@@ -70,8 +70,10 @@ test("a cluster-scoped object leaves the space's scope as it is", () => {
   ).toBeUndefined();
 });
 
+const HOME = "twigo://prod-eu/home";
 const OWN = "twigo://prod-eu/list/v1/pods?ns=payments";
-const tab = () => document.querySelector("[role=tab][data-tab-panel-id]");
+const tab = () =>
+  document.querySelector("[role=tab][data-tab-panel-id]:not(:first-child)");
 
 test("a list with a scope of its own says it in its tab and in the title bar, which says what the space's scope would not", async () => {
   const workbench = await openList(serving(createFake()), OWN);
@@ -82,7 +84,7 @@ test("a list with a scope of its own says it in its tab and in the title bar, wh
     }));
   });
   await settle(1);
-  expect(tabsIn("editor")).toEqual([OWN]);
+  expect(tabsIn("editor")).toEqual([HOME, OWN]);
   expect(tab()?.textContent).toBe("Pods · payments");
   const fact = screen.getByRole("group", {
     name: "This list shows payments whatever the space's scope is",
