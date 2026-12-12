@@ -894,6 +894,10 @@ export class Editors {
     this.#active = uri;
     this.keys.set("editor.open", uri !== undefined);
     this.keys.set(
+      "editor.permanent",
+      uri !== undefined && this.isPermanent(uri),
+    );
+    this.keys.set(
       "editor.type",
       uri === undefined ? undefined : this.resolve(uri)?.kind,
     );

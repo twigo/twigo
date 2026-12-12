@@ -44,6 +44,11 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
     description: "An editor is open in the editor area.",
   },
   {
+    key: "editor.permanent",
+    description:
+      "The active editor is its space's permanent one, which never closes or moves.",
+  },
+  {
     key: "editor.type",
     description:
       "The kind of the active editor's address: `list`, `object`, `diff`, `logs`.",

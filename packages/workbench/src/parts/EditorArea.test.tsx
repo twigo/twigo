@@ -1004,3 +1004,40 @@ test("nothing that closes an editor closes the permanent one: close, dismiss, th
   expect(tabsIn("editor")).toEqual([HOME]);
   expect(workbench.editors.active).toBe(HOME);
 });
+
+const FOR_THE_ACTIVE_EDITOR = [
+  "workbench.action.closeActiveEditor",
+  "workbench.action.keepEditor",
+  "workbench.action.moveEditorToRightGroup",
+  "workbench.action.moveEditorToBelowGroup",
+];
+
+test("the commands that close, keep or move the active editor are off while the permanent editor is active and no panel has the focus, and on for any other editor", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  const enabled = () =>
+    FOR_THE_ACTIVE_EDITOR.map((id) =>
+      workbench.commands.enabled(id, workbench.keys.lookup(null)),
+    );
+  expect(workbench.editors.active).toBe(HOME);
+  expect(enabled()).toEqual([false, false, false, false]);
+
+  act(() => {
+    workbench.keys.set("panelFocus", true);
+  });
+  expect(enabled()).toEqual([true, true, true, true]);
+  act(() => {
+    workbench.keys.set("panelFocus", undefined);
+  });
+
+  act(() => {
+    workbench.editors.open(A);
+  });
+  expect(enabled()).toEqual([true, true, true, true]);
+  act(() => {
+    workbench.editors.activate(HOME);
+  });
+  expect(enabled()).toEqual([false, false, false, false]);
+});
