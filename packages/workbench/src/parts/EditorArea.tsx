@@ -203,6 +203,7 @@ export function SpaceDock({
         [key]: ready.toJSON(),
       }));
     }
+    workbench.editors.addPermanent(ready, area, space);
     if (area === "panel" && ready.groups.length === 0) ready.addGroup();
     setApi(ready);
   };
@@ -244,6 +245,7 @@ export function SpaceDock({
         rightHeaderActionsComponent={actions}
         watermarkComponent={watermark}
         noPanelsOverlay={area === "panel" ? "emptyGroup" : undefined}
+        disableFloatingGroups={area === "editor"}
         disableAutoResizing
         onReady={onReady}
       />
@@ -451,7 +453,7 @@ function EditorTab(props: IDockviewPanelHeaderProps) {
   );
 }
 
-function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
+function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const { editors } = useWorkbench();
   useChanges(editors.changes);
   const params = readParams(raw);
@@ -460,6 +462,20 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
   useChanges(provider?.session?.changes ?? NEVER);
   useChanges(provider?.scopeChanges ?? NEVER);
   const state = params && provider?.session?.state(params.uri);
+  if (params && provider?.icon && editors.isPermanent(params.uri)) {
+    const Icon = provider.icon;
+    return (
+      <TabTooltip
+        tooltip={() => provider.tooltip?.(new URL(params.uri))}
+        className="twigo-tab-permanent flex h-full items-center gap-2 text-body"
+      >
+        <span role="img" aria-label={api.title ?? ""} className="flex">
+          <Icon uri={params.uri} className="size-4 shrink-0 text-support" />
+        </span>
+        {tabLocation === "headerOverflow" && <span>{api.title}</span>}
+      </TabTooltip>
+    );
+  }
   const scope = params && provider?.scope?.(new URL(params.uri));
   const title = scope?.own
     ? `${api.title ?? ""} · ${scopeWords(scope.namespaces).all}`

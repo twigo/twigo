@@ -57,6 +57,13 @@ export interface EditorProvider {
   readonly session?: SessionStates;
   /** The tab's icon, which may depend on the URI (the kind of a list). */
   readonly icon?: ComponentType<{ uri: string; className?: string }>;
+  /**
+   * The editor a space always has, as the first tab of its editor area's first
+   * group (ARCHITECTURE 4.3): its address in a space, or none where the space
+   * has none. Its tab draws its `icon` alone, and nothing drags it, drops a tab
+   * before it or closes it.
+   */
+  readonly permanent?: (space: string) => string | undefined;
   readonly component: ComponentType<EditorProps>;
   /** What the editor shows at the right of its group's tab strip while it is the group's active one. */
   readonly actions?: ComponentType<EditorProps>;
@@ -248,6 +255,36 @@ export class Editors {
     };
   }
 
+  /** Whether the editor is its space's permanent one (see {@link EditorProvider.permanent}). */
+  isPermanent(uri: string): boolean {
+    const space = parseAddress(uri)?.space;
+    return space !== undefined && this.resolve(uri)?.permanent?.(space) === uri;
+  }
+
+  /**
+   * Puts the permanent editors of `area` that `space` has, and `api` lacks,
+   * first in its first group, as the area's layout is made. With no editor in
+   * the layout the first becomes the active one, as at a first start; a layout
+   * saved without it keeps its own active editor.
+   */
+  addPermanent(api: DockviewApi, area: Area, space: string): void {
+    for (const provider of this.#providers) {
+      const uri =
+        (provider.area ?? "editor") === area
+          ? provider.permanent?.(space)
+          : undefined;
+      if (uri === undefined || api.getPanel(uri)) continue;
+      const [group] = api.groups;
+      api.addPanel({
+        ...panelOf(uri, provider, false),
+        ...(group && {
+          position: { referenceGroup: group, index: 0 },
+          inactive: api.panels.length > 0,
+        }),
+      });
+    }
+  }
+
   /**
    * An area's dockview while it is mounted, and the space it shows. What
    * waited for the space opens in it; what waited for another is forgotten,
@@ -278,6 +315,20 @@ export class Editors {
             this.changes.emit();
           })
         : undefined;
+    const dragged = api.onWillDragPanel(({ nativeEvent, panel }) => {
+      if (this.isPermanent(panel.id)) nativeEvent.preventDefault();
+    });
+    const draggedGroup = api.onWillDragGroup(({ nativeEvent, group }) => {
+      if (group.panels.some((panel) => this.isPermanent(panel.id))) {
+        nativeEvent.preventDefault();
+      }
+    });
+    const dropped = api.onWillDrop((event) => {
+      const [first] = event.group?.panels ?? [];
+      if (event.index === 0 && first && this.isPermanent(first.id)) {
+        event.preventDefault();
+      }
+    });
     const focusin = (event: FocusEvent) => {
       const { target } = event;
       if (
@@ -309,6 +360,9 @@ export class Editors {
       active.dispose();
       removal.dispose();
       added?.dispose();
+      dragged.dispose();
+      draggedGroup.dispose();
+      dropped.dispose();
       if (area === "panel") document.removeEventListener("focusin", focusin);
       if (this.#apis.get(area) === api) {
         this.#apis.delete(area);
@@ -375,10 +429,10 @@ export class Editors {
    * Adds an editor as a tab that is not active, in the active group of its
    * area in its space, and moves nothing on screen and not the focus, as an
    * agent's open does while the person works (ARCHITECTURE 4.3). Where that
-   * group is on screen and holds no tab, as under a space's home, or the
-   * space is not shown, the tab waits until the group holds one or the space
-   * shows, and is its area's active editor then if the area has no other. An
-   * editor already open stays as it is.
+   * group is on screen and holds no tab, as in a space with no permanent
+   * editor, or the space is not shown, the tab waits until the group holds
+   * one or the space shows, and is its area's active editor then if the area
+   * has no other. An editor already open stays as it is.
    */
   add(uri: string): void {
     const provider = this.resolve(uri);
@@ -582,7 +636,9 @@ export class Editors {
   /** Moves an area's active editor into a new group beside its own. */
   moveActive(side: "right" | "bottom", area: Area = "editor"): void {
     const panel = this.#apis.get(area)?.activePanel;
-    if (!panel || panel.group.panels.length < 2) return;
+    if (!panel || panel.group.panels.length < 2 || this.isPermanent(panel.id)) {
+      return;
+    }
     panel.api.moveTo({ group: panel.group, position: side });
     this.keepFocus(area);
   }
