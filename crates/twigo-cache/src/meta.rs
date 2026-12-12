@@ -11,7 +11,7 @@ use crate::decode::{
     self, Decode, DecodeError, Event, EventKind, Kind, ListMeta, Page, RawEvent, nullable,
     peek_kind,
 };
-use crate::table::Row;
+use crate::table::{Cell, Row};
 
 pub type Labels = Box<[(Box<str>, Box<str>)]>;
 
@@ -71,10 +71,38 @@ pub struct Owner {
     pub controller: bool,
 }
 
+/// What a Deployment's controller numbers its ReplicaSets by, in their annotations.
+const REVISION: &str = "deployment.kubernetes.io/revision";
+
 /// Decodes `PartialObjectMetadata` lists and events into rows without
-/// cells, and the full objects of a server that sends no metadata.
+/// cells, and the full objects of a server that sends no metadata. A
+/// ReplicaSet's row keeps its revision as its one cell, so that what groups
+/// pods by revision reads it from held rows, and no other kind's row keeps
+/// anything.
 #[derive(Debug, Default)]
-pub struct MetaDecoder;
+pub struct MetaDecoder {
+    revisions: bool,
+}
+
+impl MetaDecoder {
+    /// A decoder of `resource`'s metadata, as kubectl names it: `pods`,
+    /// `replicasets.apps`.
+    pub fn new(resource: &str) -> Self {
+        Self {
+            revisions: resource == "replicasets.apps",
+        }
+    }
+
+    fn row(&self, meta: Meta, revision: Option<Box<str>>) -> Row {
+        match revision.filter(|_| self.revisions) {
+            Some(revision) => Row {
+                meta,
+                cells: Box::new([Cell::Text(revision)]),
+            },
+            None => Row::without_cells(meta),
+        }
+    }
+}
 
 impl Decode for MetaDecoder {
     type Item = Row;
@@ -88,7 +116,12 @@ impl Decode for MetaDecoder {
                 let rows = list
                     .items
                     .into_iter()
-                    .map(|item| item.metadata.into_meta(received).map(Row::without_cells))
+                    .map(|mut item| {
+                        let revision = item.metadata.annotations.revision.take();
+                        item.metadata
+                            .into_meta(received)
+                            .map(|meta| self.row(meta, revision))
+                    })
                     .collect::<Result<_, _>>()?;
                 Ok(list.metadata.into_page(rows))
             }
@@ -102,10 +135,11 @@ impl Decode for MetaDecoder {
             Kind::Status => Ok(Event::Error(decode::status(body)?)),
             Kind::Table => Err(DecodeError::UnexpectedKind("Table".into())),
             Kind::Other(kind) => {
-                let object: RawObject = serde_json::from_slice(body)?;
+                let mut object: RawObject = serde_json::from_slice(body)?;
+                let revision = object.metadata.annotations.revision.take();
                 object
                     .metadata
-                    .into_event(event.kind, &kind, received, Row::without_cells)
+                    .into_event(event.kind, &kind, received, |meta| self.row(meta, revision))
             }
         }
     }
@@ -141,12 +175,16 @@ pub(crate) struct RawMeta {
     owner_references: Vec<RawOwner>,
     #[serde(default, deserialize_with = "timestamp")]
     creation_timestamp: Option<Timestamp>,
-    #[serde(
-        default,
-        rename = "annotations",
-        deserialize_with = "initial_events_end"
-    )]
+    #[serde(default, deserialize_with = "annotations")]
+    pub annotations: Annotations,
+}
+
+/// The annotations a row reads: whether it ends a streaming list, and its
+/// revision, which only a ReplicaSet's decoder keeps.
+#[derive(Default)]
+pub(crate) struct Annotations {
     pub initial_events_end: bool,
+    pub revision: Option<Box<str>>,
 }
 
 impl RawMeta {
@@ -182,7 +220,7 @@ impl RawMeta {
         match kind {
             EventKind::Bookmark => Ok(Event::Bookmark {
                 resource_version: decode::non_empty(self.resource_version)?,
-                initial_events_end: self.initial_events_end,
+                initial_events_end: self.annotations.initial_events_end,
             }),
             EventKind::Added | EventKind::Modified => {
                 self.into_meta(received).map(item).map(Event::Upsert)
@@ -323,27 +361,31 @@ fn timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Timest
 
 const INITIAL_EVENTS_END: &str = "k8s.io/initial-events-end";
 
-fn initial_events_end<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+fn annotations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Annotations, D::Error> {
     struct AnnotationsVisitor;
 
     impl<'de> Visitor<'de> for AnnotationsVisitor {
-        type Value = bool;
+        type Value = Annotations;
 
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
             f.write_str("an annotation map")
         }
 
-        fn visit_unit<E>(self) -> Result<bool, E> {
-            Ok(false)
+        fn visit_unit<E>(self) -> Result<Annotations, E> {
+            Ok(Annotations::default())
         }
 
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
-            let mut found = false;
-            while let Some(matches) = map.next_key_seed(StrIs(INITIAL_EVENTS_END))? {
-                if matches {
-                    found = map.next_value_seed(StrIs("true"))?;
-                } else {
-                    map.next_value::<IgnoredAny>()?;
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Annotations, A::Error> {
+            let mut found = Annotations::default();
+            while let Some(key) = map.next_key_seed(WantedKey)? {
+                match key {
+                    Wanted::InitialEventsEnd => {
+                        found.initial_events_end = map.next_value_seed(StrIs("true"))?;
+                    }
+                    Wanted::Revision => found.revision = Some(map.next_value()?),
+                    Wanted::Other => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
                 }
             }
             Ok(found)
@@ -351,6 +393,40 @@ fn initial_events_end<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool
     }
 
     deserializer.deserialize_any(AnnotationsVisitor)
+}
+
+/// Which of the annotations a row reads a key is, told without allocating it.
+#[derive(Clone, Copy)]
+enum Wanted {
+    InitialEventsEnd,
+    Revision,
+    Other,
+}
+
+struct WantedKey;
+
+impl<'de> DeserializeSeed<'de> for WantedKey {
+    type Value = Wanted;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Wanted, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for WantedKey {
+    type Value = Wanted;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a string")
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Wanted, E> {
+        Ok(match v {
+            INITIAL_EVENTS_END => Wanted::InitialEventsEnd,
+            REVISION => Wanted::Revision,
+            _ => Wanted::Other,
+        })
+    }
 }
 
 /// Compares a string with an expected value without allocating it.

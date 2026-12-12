@@ -205,7 +205,7 @@ impl TableDecoder {
                             .resource_version
                             .or(table.metadata.resource_version),
                     )?,
-                    initial_events_end: metadata.initial_events_end,
+                    initial_events_end: metadata.annotations.initial_events_end,
                 })
             }
             EventKind::Added | EventKind::Modified => {

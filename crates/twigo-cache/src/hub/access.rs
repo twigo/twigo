@@ -71,7 +71,7 @@ impl Hub {
             &self.inner.clock,
             &collection,
             &resource.name(),
-            MetaDecoder,
+            MetaDecoder::new(&resource.name()),
         )
         .await?;
         let mut names: Vec<String> = rows.iter().map(|row| row.meta.name.to_string()).collect();

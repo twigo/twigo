@@ -331,7 +331,14 @@ async fn stored(
         format: Format::Metadata,
         selectors,
     };
-    let read = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
+    let read = once::paged_in(
+        clients,
+        &collection,
+        &mut MetaDecoder::new("secrets"),
+        usize::MAX,
+        jobs,
+    )
+    .await?;
     Ok(read
         .items
         .into_iter()

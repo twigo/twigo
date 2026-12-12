@@ -1368,7 +1368,7 @@ struct Printing {
 impl Printing {
     fn new(restarts: &Restarts) -> Self {
         Self {
-            meta: MetaDecoder,
+            meta: MetaDecoder::new("pods"),
             columns: Arc::new([Column {
                 name: "Restarts".into(),
                 kind: ColumnKind::String,

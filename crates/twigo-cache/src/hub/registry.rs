@@ -299,7 +299,9 @@ impl Spawn<Row> for Hub {
             Format::Table => {
                 self.start(key, TableDecoder::new(&key.resource.name()), upstream, run)
             }
-            Format::Metadata => self.start(key, MetaDecoder, upstream, run),
+            Format::Metadata => {
+                self.start(key, MetaDecoder::new(&key.resource.name()), upstream, run)
+            }
             Format::Object => unreachable!("an Object upstream keeps objects"),
         }
     }

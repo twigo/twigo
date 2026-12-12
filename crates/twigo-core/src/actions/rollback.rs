@@ -886,7 +886,14 @@ async fn replaced(
         format: Format::Metadata,
         selectors: &selectors,
     };
-    let read = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, &Here).await?;
+    let read = once::paged_in(
+        clients,
+        &collection,
+        &mut MetaDecoder::new("pods"),
+        usize::MAX,
+        &Here,
+    )
+    .await?;
     let runs = kept.and_then(|kept| revisions::pods_label(kind, kept));
     Ok(read
         .items
