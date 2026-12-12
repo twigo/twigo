@@ -1,9 +1,25 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { ListBatch, PartState, ViewState } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
-import { allReady, driveCase, settled } from "./case";
-import { LOW_POWER_MODE } from "./driver";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { allReady, CASES, driveCase, settled } from "./case";
+import { filters, LOW_POWER_MODE, open, sleep } from "./driver";
 import { ListProbe, type Probe } from "./probe";
+
+vi.mock("./driver", async (original) => {
+  const actual = await original<typeof import("./driver")>();
+  return {
+    ...actual,
+    open: vi.fn(actual.open),
+    sleep: vi.fn(actual.sleep),
+    filters: vi.fn(actual.filters),
+  };
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function queued(count: number): PartState[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -92,7 +108,13 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
     steady: () => Promise.resolve(),
     visible: () => Promise.resolve(),
   };
-  for (const name of ["five", "reader-30", "reader-100", "reader-300"]) {
+  for (const name of [
+    "five",
+    "reader-30",
+    "reader-100",
+    "reader-300",
+    "deployments",
+  ]) {
     await expect(
       driveCase({} as unknown as Workbench, probe, {
         ...steps,
@@ -108,4 +130,102 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
       }),
     ).rejects.toBe(opened);
   }
+});
+
+const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
+
+async function drivenSteps(name: string, clicked: number, now: number) {
+  const list = new ListProbe();
+  list.record(4500, { ...batch(1, []), total: 5692 });
+  const steps: string[] = [];
+  vi.mocked(open).mockResolvedValueOnce({
+    list,
+    clicked,
+    firstPaintMs: 410,
+    firstRowsAt: 8000,
+  });
+  vi.mocked(sleep).mockImplementation((ms) => {
+    steps.push(`sleep ${String(ms)}`);
+    return Promise.resolve();
+  });
+  vi.mocked(filters).mockImplementation(() => {
+    steps.push("filter");
+    return Promise.resolve({
+      filterMs: [],
+      clearMs: [],
+      filterError: null,
+      clearError: null,
+    });
+  });
+  vi.spyOn(performance, "now").mockReturnValue(now);
+  const workbench = {} as unknown as Workbench;
+  const probe = {} as unknown as Probe;
+  const results = await driveCase(workbench, probe, {
+    name,
+    space: "kind-bench",
+    steady: () => {
+      steps.push("steady");
+      return Promise.resolve();
+    },
+    visible: () => {
+      steps.push("visible");
+      return Promise.resolve();
+    },
+    lowPowerMode: () => Promise.resolve(false),
+  });
+  return { results, steps, opened: vi.mocked(open).mock.lastCall };
+}
+
+test("the deployments case opens the Deployments list of the space's scope, and holds it until the home's upstreams are gone before it says it is settled", async () => {
+  const { results, steps, opened } = await drivenSteps(
+    "deployments",
+    1_000,
+    11_000,
+  );
+  expect(opened?.slice(2)).toEqual(["kind-bench", undefined, DEPLOYMENTS]);
+  expect(steps).toEqual([
+    "sleep 55000",
+    "steady",
+    "sleep 25000",
+    "visible",
+    "sleep 30000",
+  ]);
+  expect(results).toMatchObject({
+    rows: 5692,
+    firstPaintMs: 410,
+    readyMs: 3500,
+    filter: null,
+  });
+});
+
+test("a list that waited out the home's upstreams already needs no more time, and no other case waits for them", async () => {
+  const late = await drivenSteps("deployments", 1_000, 90_000);
+  expect(late.steps[0], "no negative sleep").toBe("sleep 0");
+  vi.restoreAllMocks();
+  const pods = await drivenSteps("reader-30", 1_000, 11_000);
+  expect(pods.opened?.slice(2)).toEqual(["kind-bench", undefined, undefined]);
+  expect(pods.steps).toEqual([
+    "steady",
+    "sleep 25000",
+    "visible",
+    "sleep 30000",
+  ]);
+  vi.restoreAllMocks();
+  const five = await drivenSteps("five", 1_000, 11_000);
+  expect(five.steps).toEqual([
+    "filter",
+    "steady",
+    "sleep 25000",
+    "visible",
+    "sleep 30000",
+  ]);
+});
+
+test("the harness runs the cases the driver knows, in one list", () => {
+  const script = readFileSync(
+    join(import.meta.dirname, "../../../bench/harness.sh"),
+    "utf8",
+  );
+  const listed = /^CASES="([^"]*)"$/m.exec(script)?.[1]?.split(" ");
+  expect(listed).toEqual(Object.keys(CASES));
 });

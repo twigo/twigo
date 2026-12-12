@@ -6,13 +6,15 @@ import {
   cursorRow,
   filters,
   keys,
+  listOf,
+  open,
   podsUri,
   shownSort,
   shows,
   topRows,
   touch,
 } from "./driver";
-import { ListProbe } from "./probe";
+import { ListProbe, type Probe } from "./probe";
 
 function table(rows: (readonly [string, string] | null)[]): HTMLElement {
   const grid = document.createElement("div");
@@ -47,6 +49,54 @@ test("the pods' address encodes the space's id, which a context's name may fill 
   expect(podsUri("arn:aws:eks:eu-west-1:1:cluster/prod")).toBe(
     "twigo://arn%3Aaws%3Aeks%3Aeu-west-1%3A1%3Acluster%2Fprod/list/v1/pods",
   );
+});
+
+test("a list of another resource is addressed by its group and found on screen by its own name", async () => {
+  const deployments = { group: "apps", version: "v1", resource: "deployments" };
+  expect(listOf("kind-bench", deployments)).toBe(
+    "twigo://kind-bench/list/apps/v1/deployments",
+  );
+  document.body.innerHTML =
+    '<div role="grid" aria-label="Pods"><div role="row" aria-rowindex="2"><div role="gridcell" data-column="Name">api-1</div></div></div><div role="grid" aria-label="Deployments"></div>';
+  const opened: string[] = [];
+  const workbench = {
+    editors: {
+      open: (uri: string) => {
+        opened.push(uri);
+      },
+    },
+  } as unknown as Workbench;
+  const probe = {
+    next: () => Promise.resolve(new ListProbe()),
+  } as unknown as Probe;
+  const later = setTimeout(() => {
+    const row = document.createElement("div");
+    row.setAttribute("role", "row");
+    row.setAttribute("aria-rowindex", "2");
+    const cell = document.createElement("div");
+    cell.setAttribute("role", "gridcell");
+    cell.setAttribute("data-column", "Name");
+    cell.textContent = "checkout-api";
+    row.append(cell);
+    document.querySelector('[aria-label="Deployments"]')?.append(row);
+  }, 120);
+  try {
+    const { firstPaintMs } = await open(
+      workbench,
+      probe,
+      "kind-bench",
+      undefined,
+      deployments,
+    );
+    expect(opened).toEqual(["twigo://kind-bench/list/apps/v1/deployments"]);
+    expect(
+      firstPaintMs,
+      "the pods' rows on screen are not the Deployments' first rows",
+    ).toBeGreaterThanOrEqual(100);
+  } finally {
+    clearTimeout(later);
+    document.body.innerHTML = "";
+  }
 });
 
 test("a header's sort is read from the column header around its button", () => {

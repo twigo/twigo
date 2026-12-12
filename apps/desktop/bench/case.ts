@@ -1,4 +1,4 @@
-import type { Parts } from "@twigo/protocol";
+import type { Gvr, Parts } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import {
   filters,
@@ -14,19 +14,33 @@ import type { ListProbe, Probe } from "./probe";
 const READY_CAP_MS = 120_000;
 /** Longer than the harness's settling and its five samples of memory, 18 s together, which nothing checks. */
 const MEMORY_MS = 25_000;
+/**
+ * From the click that opens the list until the upstreams of the home, which
+ * hides then, are gone: the hub keeps an upstream 60 s after its last
+ * subscriber leaves (`LINGER` in `crates/twigo-cache/src/hub.rs`), and 5 s
+ * more cover the timer.
+ */
+const HOME_LINGERED_OUT_MS = 65_000;
 
 interface Spec {
+  /** The list's resource, the pods' where none is named. */
+  gvr?: Gvr;
   /** The namespaces the list is opened on, else the space's own scope. */
   namespaces?: readonly string[];
   /** A text to filter the list by and clear, shown only by the case that measures it. */
   filter?: string;
+  /**
+   * Holds the list until the home's upstreams have lingered out before it
+   * reports it settled, so that the memory sampled is the list's own.
+   */
+  homeLingeredOut?: boolean;
 }
 
 /**
  * What `TWIGO_BENCH_CASE` may name. The reader cases open the space of the
  * reader's own kubeconfig, which the harness writes, on its scope.
  */
-const CASES: Record<string, Spec> = {
+export const CASES: Record<string, Spec> = {
   five: {
     namespaces: [
       "scale-008",
@@ -40,6 +54,10 @@ const CASES: Record<string, Spec> = {
   "reader-30": {},
   "reader-100": {},
   "reader-300": {},
+  deployments: {
+    gvr: { group: "apps", version: "v1", resource: "deployments" },
+    homeLingeredOut: true,
+  },
 };
 
 /** The parts of the list at one moment, the ones that are not ready by their state. */
@@ -92,11 +110,11 @@ export function allReady(list: ListProbe, ms: number): Promise<number | null> {
 }
 
 /**
- * Opens a pod list for the case, times its first rows and the wait for every
- * part to be ready, filters it if the case does, and holds it for the harness
- * to sample memory and CPU: `steady` runs once the list is settled, `visible`
- * once the driver only sleeps. It fails where Low Power Mode is on before it
- * measures anything.
+ * Opens the case's list, a pod list unless the case names another, times its
+ * first rows and the wait for every part to be ready, filters it if the case
+ * does, and holds it for the harness to sample memory and CPU: `steady` runs
+ * once the list is settled, `visible` once the driver only sleeps. It fails
+ * where Low Power Mode is on before it measures anything.
  */
 export async function driveCase(
   workbench: Workbench,
@@ -123,6 +141,7 @@ export async function driveCase(
     probe,
     space,
     spec.namespaces,
+    spec.gvr,
   );
   const readyAt = await allReady(
     list,
@@ -135,6 +154,11 @@ export async function driveCase(
     spec.filter === undefined
       ? null
       : await filters(workbench, list, spec.filter);
+  if (spec.homeLingeredOut) {
+    await sleep(
+      Math.max(0, HOME_LINGERED_OUT_MS - (performance.now() - clicked)),
+    );
+  }
   await steady();
   await sleep(MEMORY_MS);
   await visible();

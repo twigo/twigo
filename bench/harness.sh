@@ -11,8 +11,9 @@
 # watches the pods through the policy proxy and straight to the cluster, and the sessions again
 # once that watch is stopped. At 20,000 and 50,000 it stops the churn instead and runs the cases,
 # each a fresh launch of the app with TWIGO_BENCH_CASE: five, the admin's list of five
-# namespaces, and reader-30, reader-100 and reader-300, the list of a ServiceAccount that may
-# read that many; the report shows them and never judges them. Last it reads WebKit's own record
+# namespaces, reader-30, reader-100 and reader-300, the list of a ServiceAccount that may read
+# that many, and deployments, the admin's Deployments list of every namespace; the report shows
+# them and never judges them. Last it reads WebKit's own record
 # of the full run's page, each change of its activity state, from the unified log into
 # activity.ndjson, which the report reads how long the page was visually idle from, and prints the
 # report. Without a kubeconfig it creates the cluster (bench/cluster.sh up bench with the nodes the
@@ -34,7 +35,7 @@ WINDOWS=4
 SESSIONS_NAMESPACE=bench-sessions
 FORWARD_PORT=8080
 # As many as the driver's CASES (apps/desktop/bench/case.ts).
-CASES="five reader-30 reader-100 reader-300"
+CASES="five reader-30 reader-100 reader-300 deployments"
 READERS_NAMESPACE=bench-readers
 
 usage() {

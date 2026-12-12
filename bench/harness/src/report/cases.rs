@@ -2,6 +2,8 @@
 //! `bench/harness.sh` drives with `TWIGO_BENCH_CASE`, into `cases/<name>` of the run's
 //! directory. They are shown beside the judged rows and never judged.
 
+mod deployments;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -12,7 +14,16 @@ use crate::process::{Launch, Sample};
 use crate::sessions::{core_percent, series};
 use crate::stats::Spread;
 
-pub const NAMES: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
+/// The cases of one pod list, which share their rows.
+const LISTS: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
+
+pub const NAMES: [&str; 5] = [
+    "five",
+    "reader-30",
+    "reader-100",
+    "reader-300",
+    "deployments",
+];
 
 /// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
 const READY_CAP_SECONDS: u32 = 120;
@@ -113,32 +124,70 @@ pub fn read_all(dir: &Path) -> Vec<Case> {
         .collect()
 }
 
-/// A series of the core group's pods. The watch events' series name them by `resource`, and by
-/// `kind` on 1.33, whose `k8s.io/apiserver` v0.33.12 labels them group, version and kind where
-/// v0.34.11 has group, version and resource (`endpoints/metrics/metrics.go`).
-fn of_pods(labels: &HashMap<&str, &str>) -> bool {
-    labels.get("group") == Some(&"")
-        && (labels.get("resource") == Some(&"pods") || labels.get("kind") == Some(&"Pod"))
+/// The resource a series is of. The watch events' series name it by `resource`, and by `kind` on
+/// 1.33, whose `k8s.io/apiserver` v0.33.12 labels them group, version and kind where v0.34.11 has
+/// group, version and resource (`endpoints/metrics/metrics.go`).
+struct Of {
+    group: &'static str,
+    resource: &'static str,
+    kind: &'static str,
 }
 
-fn grew(apiserver: &(String, String), name: &str, wanted: &[(&str, &str)]) -> f64 {
-    let pods = |metrics: &str| {
+const PODS: Of = Of {
+    group: "",
+    resource: "pods",
+    kind: "Pod",
+};
+
+const REPLICASETS: Of = Of {
+    group: "apps",
+    resource: "replicasets",
+    kind: "ReplicaSet",
+};
+
+const DEPLOYMENTS: Of = Of {
+    group: "apps",
+    resource: "deployments",
+    kind: "Deployment",
+};
+
+impl Of {
+    fn matches(&self, labels: &HashMap<&str, &str>) -> bool {
+        labels.get("group") == Some(&self.group)
+            && (labels.get("resource") == Some(&self.resource)
+                || labels.get("kind") == Some(&self.kind))
+    }
+}
+
+/// The growth of a series of `of` whose labels include `wanted`, and of any scope where `scope`
+/// names none.
+fn grew(
+    apiserver: &(String, String),
+    of: &Of,
+    name: &str,
+    scope: Option<&str>,
+    wanted: &[(&str, &str)],
+) -> f64 {
+    let read = |metrics: &str| {
         series(metrics, name, |labels| {
-            of_pods(labels)
+            of.matches(labels)
+                && scope.is_none_or(|scope| labels.get("scope") == Some(&scope))
                 && wanted
                     .iter()
                     .all(|(key, value)| labels.get(key) == Some(value))
         })
     };
-    pods(&apiserver.1) - pods(&apiserver.0)
+    read(&apiserver.1) - read(&apiserver.0)
 }
 
-/// Pod WATCHes that `apiserver_longrunning_requests` held in a scope while the case ran.
-pub fn watches(apiserver: &(String, String), scope: &str) -> f64 {
+/// WATCHes that `apiserver_longrunning_requests` held of `of` in a scope while the case ran.
+fn watches(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> f64 {
     grew(
         apiserver,
+        of,
         "apiserver_longrunning_requests",
-        &[("verb", "WATCH"), ("scope", scope)],
+        scope,
+        &[("verb", "WATCH")],
     )
 }
 
@@ -154,6 +203,15 @@ fn restarted(apiserver: &(String, String)) -> bool {
     started(&apiserver.0) != started(&apiserver.1)
 }
 
+/// What a row built from the two snapshots says where they cannot be compared.
+fn compared(apiserver: &(String, String), value: String) -> String {
+    if restarted(apiserver) {
+        "not comparable: the API server restarted between the snapshots".to_owned()
+    } else {
+        value
+    }
+}
+
 struct Lists {
     streaming: f64,
     paged: f64,
@@ -164,13 +222,15 @@ struct Lists {
 /// LIST's counters do not move, and `apiserver_request_total` counts a WATCH only when it ends,
 /// after the second snapshot. A streaming list is counted when its initial events end, by
 /// `apiserver_watch_list_duration_seconds`.
-fn lists(apiserver: &(String, String), scope: &str) -> Lists {
-    let paged = |name| grew(apiserver, name, &[("verb", "LIST"), ("scope", scope)]);
+fn lists(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> Lists {
+    let paged = |name| grew(apiserver, of, name, scope, &[("verb", "LIST")]);
     Lists {
         streaming: grew(
             apiserver,
+            of,
             "apiserver_watch_list_duration_seconds_count",
-            &[("scope", scope)],
+            scope,
+            &[],
         ),
         paged: paged("apiserver_request_total"),
         paged_bytes: paged("apiserver_response_sizes_sum"),
@@ -178,8 +238,8 @@ fn lists(apiserver: &(String, String), scope: &str) -> Lists {
 }
 
 /// A paged list is one LIST request for each page, so the two are told apart and never added.
-fn listed(apiserver: &(String, String), scope: &str) -> String {
-    let lists = lists(apiserver, scope);
+fn listed(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> String {
+    let lists = lists(apiserver, of, scope);
     format!(
         "{:.0} streaming; {:.0} paged LIST {}, {} after compression",
         lists.streaming,
@@ -193,6 +253,21 @@ fn listed(apiserver: &(String, String), scope: &str) -> String {
     )
 }
 
+/// What the API server counted of one resource, whoever asked: its streaming lists and paged LIST
+/// requests with their bytes, and the WATCHes held at the second snapshot by scope.
+fn requests(apiserver: &(String, String), of: &Of) -> String {
+    let held = |scope| watches(apiserver, of, Some(scope)).max(0.0);
+    let (cluster, namespace) = (held("cluster"), held("namespace"));
+    compared(
+        apiserver,
+        format!(
+            "{}; {cluster:.0} {} held at cluster scope, {namespace:.0} at namespace scope",
+            listed(apiserver, of, None),
+            if cluster == 1.0 { "WATCH" } else { "WATCHes" },
+        ),
+    )
+}
+
 /// The pod events sent and their bytes. Where the series name pods by `kind`, the size is of
 /// another thing: v0.33.12 observes an object's bytes once for each serialization that the
 /// watchers share (`endpoints/handlers/response.go`, `storage/cacher/caching_object.go`), so there
@@ -203,8 +278,9 @@ fn listed(apiserver: &(String, String), scope: &str) -> String {
 fn events(apiserver: &(String, String)) -> (f64, Option<f64>) {
     const SIZES: &str = "apiserver_watch_events_sizes_sum";
     (
-        grew(apiserver, "apiserver_watch_events_total", &[]),
-        (grew(apiserver, SIZES, &[("kind", "Pod")]) == 0.0).then(|| grew(apiserver, SIZES, &[])),
+        grew(apiserver, &PODS, "apiserver_watch_events_total", None, &[]),
+        (grew(apiserver, &PODS, SIZES, None, &[("kind", "Pod")]) == 0.0)
+            .then(|| grew(apiserver, &PODS, SIZES, None, &[])),
     )
 }
 
@@ -221,7 +297,8 @@ fn sent(apiserver: &(String, String)) -> String {
         Some(bytes) => format!("{events} events, {} before compression", megabytes(bytes)),
         None => format!("{events} events; this server does not count their bytes for each watcher"),
     };
-    if lists(apiserver, "cluster").streaming > watches(apiserver, "cluster").max(0.0) {
+    let cluster = Some("cluster");
+    if lists(apiserver, &PODS, cluster).streaming > watches(apiserver, &PODS, cluster).max(0.0) {
         format!(
             "{sent}; more cluster-wide streaming lists than watches held, so the events may not be the case's alone"
         )
@@ -297,14 +374,7 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
         connections,
         apiserver,
     } = case;
-    let restarted = restarted(apiserver);
-    let counted = |value: String| {
-        if restarted {
-            "not comparable: the API server restarted between the snapshots".to_owned()
-        } else {
-            value
-        }
-    };
+    let counted = |value: String| compared(apiserver, value);
     let filter = |pick: fn(&Filters) -> (&[f64], &Option<String>)| {
         results.filter.as_ref().map_or("-".into(), |filter| {
             let (samples, error) = pick(filter);
@@ -317,14 +387,17 @@ fn values(name: &str, case: &Measured) -> Vec<String> {
         format!("{:.0} ms", results.first_rows_at - launch.spawned_at_ms),
         format!("{:.0} ms", results.first_paint_ms),
         all_parts_ready(results),
-        counted(format!("{:.0}", watches(apiserver, "namespace"))),
-        counted(format!("{:.0}", watches(apiserver, "cluster"))),
+        counted(format!(
+            "{:.0}",
+            watches(apiserver, &PODS, Some("namespace"))
+        )),
+        counted(format!("{:.0}", watches(apiserver, &PODS, Some("cluster")))),
         connections.established.to_string(),
         format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
         format!("{:.2} %", core_percent(&visible.0, &visible.1)),
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),
-        counted(listed(apiserver, "namespace")),
-        counted(listed(apiserver, "cluster")),
+        counted(listed(apiserver, &PODS, Some("namespace"))),
+        counted(listed(apiserver, &PODS, Some("cluster"))),
         counted(sent(apiserver)),
         filter(|f| (&f.filter_ms, &f.filter_error)),
         filter(|f| (&f.clear_ms, &f.clear_error)),
@@ -345,40 +418,68 @@ pub struct CaseReport {
 
 /// The rows of one case, every one of them though the case stopped: the first then says why.
 pub fn report(case: &Case) -> CaseReport {
+    let labels: &[&'static str] = match case.name {
+        "deployments" => &deployments::LABELS,
+        _ => &LABELS,
+    };
     let values = match &case.measured {
+        Ok(measured) if case.name == "deployments" => deployments::values(measured),
         Ok(measured) => values(case.name, measured),
         Err(why) => std::iter::once(format!("not measured: {why}"))
-            .chain(std::iter::repeat_n("-".to_owned(), LABELS.len() - 1))
+            .chain(std::iter::repeat_n("-".to_owned(), labels.len() - 1))
             .collect(),
     };
     CaseReport {
         name: case.name,
-        rows: LABELS
-            .into_iter()
+        rows: labels
+            .iter()
+            .copied()
             .zip(values)
             .map(|(metric, value)| CaseRow { metric, value })
             .collect(),
     }
 }
 
+/// The pod lists' cases side by side, one column each, and every other case in a table of its own,
+/// whose rows are its own.
 pub fn table(cases: &[CaseReport]) -> String {
     use std::fmt::Write as _;
 
+    let (lists, others): (Vec<&CaseReport>, Vec<&CaseReport>) =
+        cases.iter().partition(|case| LISTS.contains(&case.name));
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "Cases, each a fresh launch of the app; shown, never judged"
-    );
-    let _ = writeln!(out);
-    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
-    let _ = writeln!(out, "| Metric | {} |", names.join(" | "));
-    let _ = writeln!(out, "| --- |{}", " --- |".repeat(names.len()));
-    for (i, metric) in LABELS.into_iter().enumerate() {
-        let cells: Vec<&str> = cases
-            .iter()
-            .map(|case| case.rows[i].value.as_str())
-            .collect();
-        let _ = writeln!(out, "| {metric} | {} |", cells.join(" | "));
+    if !lists.is_empty() {
+        let _ = writeln!(
+            out,
+            "Cases, each a fresh launch of the app; shown, never judged"
+        );
+        let _ = writeln!(out);
+        let names: Vec<&str> = lists.iter().map(|case| case.name).collect();
+        let _ = writeln!(out, "| Metric | {} |", names.join(" | "));
+        let _ = writeln!(out, "| --- |{}", " --- |".repeat(names.len()));
+        for (i, metric) in LABELS.into_iter().enumerate() {
+            let cells: Vec<&str> = lists
+                .iter()
+                .map(|case| case.rows[i].value.as_str())
+                .collect();
+            let _ = writeln!(out, "| {metric} | {} |", cells.join(" | "));
+        }
+    }
+    for case in others {
+        if !out.is_empty() {
+            let _ = writeln!(out);
+        }
+        let _ = writeln!(
+            out,
+            "Case {}, a fresh launch of the app; shown, never judged",
+            case.name
+        );
+        let _ = writeln!(out);
+        let _ = writeln!(out, "| Metric | {} |", case.name);
+        let _ = writeln!(out, "| --- | --- |");
+        for row in &case.rows {
+            let _ = writeln!(out, "| {} | {} |", row.metric, row.value);
+        }
     }
     out
 }
@@ -437,10 +538,10 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
     #[test]
     fn the_pod_watches_lists_and_events_a_case_made_are_read_from_the_snapshots() {
         let apiserver = snapshots();
-        assert_eq!(watches(&apiserver, "namespace"), 24.0);
-        assert_eq!(watches(&apiserver, "cluster"), 0.0);
+        assert_eq!(watches(&apiserver, &PODS, Some("namespace")), 24.0);
+        assert_eq!(watches(&apiserver, &PODS, Some("cluster")), 0.0);
         let counted = |scope| {
-            let lists = lists(&apiserver, scope);
+            let lists = lists(&apiserver, &PODS, Some(scope));
             (lists.streaming, lists.paged, lists.paged_bytes)
         };
         assert_eq!(counted("namespace"), (24.0, 6.0, 5_000_000.0));
@@ -452,11 +553,11 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
     fn streaming_lists_and_paged_requests_are_told_apart_and_never_added() {
         let apiserver = snapshots();
         assert_eq!(
-            listed(&apiserver, "namespace"),
+            listed(&apiserver, &PODS, Some("namespace")),
             "24 streaming; 6 paged LIST requests, 5.0 MB after compression"
         );
         assert_eq!(
-            listed(&apiserver, "cluster"),
+            listed(&apiserver, &PODS, Some("cluster")),
             "1 streaming; 1 paged LIST request, 215.5 MB after compression"
         );
     }
@@ -595,5 +696,239 @@ apiserver_watch_events_sizes_sum{group="",kind="Pod",version="v1"} 1.0277035462e
             all_parts_ready(&results(None, parts(24, 276))),
             "not within 120 s: 24 ready, 276 queued"
         );
+    }
+
+    use crate::process::Process;
+
+    #[test]
+    fn the_report_reads_the_cases_the_harness_runs_in_the_order_it_runs_them() {
+        let script =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../harness.sh")).unwrap();
+        let listed = script
+            .lines()
+            .find_map(|line| line.strip_prefix("CASES=\""))
+            .and_then(|line| line.strip_suffix('"'))
+            .expect("the harness lists its cases");
+        assert_eq!(listed.split(' ').collect::<Vec<_>>(), NAMES);
+    }
+
+    fn put(dir: &Path, name: &str, value: serde_json::Value) {
+        std::fs::write(dir.join(name), value.to_string()).unwrap();
+    }
+
+    fn sampled(at_ms: f64, footprint_mb: u64, rss_mb: u64, cpu_ns: u64) -> serde_json::Value {
+        serde_json::to_value(Sample {
+            at_ms,
+            app: Process {
+                pid: 700,
+                responsible: 700,
+                name: "twigo".to_owned(),
+                rss: rss_mb * 1_000_000,
+                footprint: footprint_mb * 1_000_000,
+                cpu_ns,
+            },
+            webkit: vec![],
+            other_webkit: vec![],
+        })
+        .unwrap()
+    }
+
+    fn list_case(
+        run: &Path,
+        name: &str,
+        footprint_mb: u64,
+        snapshots: (&str, &str),
+    ) -> std::path::PathBuf {
+        let dir = run.join("cases").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        put(
+            &dir,
+            "case.json",
+            serde_json::json!({
+                "rows": 5692, "firstPaintMs": 410.0, "firstRowsAt": 8000.0, "readyMs": 900.0,
+                "parts": { "count": 1, "omitted": 0, "unready": {} }, "filter": null,
+            }),
+        );
+        put(
+            &dir,
+            "launch.json",
+            serde_json::json!({ "spawnedAtMs": 5000.0 }),
+        );
+        for (n, footprint) in [footprint_mb - 2, footprint_mb, footprint_mb + 3]
+            .into_iter()
+            .enumerate()
+        {
+            put(
+                &dir,
+                &format!("memory-{}.json", n + 1),
+                sampled(0.0, footprint, footprint + 40, 0),
+            );
+        }
+        put(&dir, "visible-start.json", sampled(0.0, 1, 1, 0));
+        put(
+            &dir,
+            "visible-end.json",
+            sampled(20_000.0, 1, 1, 100_000_000),
+        );
+        put(&dir, "idle-start.json", sampled(0.0, 1, 1, 0));
+        put(&dir, "idle-end.json", sampled(30_000.0, 1, 1, 60_000_000));
+        put(
+            &dir,
+            "connections.json",
+            serde_json::json!({ "established": 1 }),
+        );
+        std::fs::write(dir.join("apiserver-before.txt"), snapshots.0).unwrap();
+        std::fs::write(dir.join("apiserver-after.txt"), snapshots.1).unwrap();
+        dir
+    }
+
+    fn read_case(run: &Path, name: &str) -> CaseReport {
+        let cases = read_all(run);
+        report(cases.iter().find(|case| case.name == name).unwrap())
+    }
+
+    fn cell<'a>(case: &'a CaseReport, metric: &str) -> &'a str {
+        &case
+            .rows
+            .iter()
+            .find(|row| row.metric == metric)
+            .unwrap_or_else(|| panic!("no row {metric:?}"))
+            .value
+    }
+
+    const DEPLOYMENTS_BEFORE: &str = r#"apiserver_longrunning_requests{group="",resource="pods",scope="cluster",verb="WATCH"} 2
+apiserver_longrunning_requests{group="apps",resource="deployments",scope="cluster",verb="WATCH"} 0
+apiserver_longrunning_requests{group="apps",resource="replicasets",scope="cluster",verb="WATCH"} 0
+apiserver_request_total{code="200",group="apps",resource="deployments",scope="cluster",verb="LIST"} 4
+apiserver_response_sizes_sum{group="apps",resource="deployments",scope="cluster",verb="LIST"} 1000000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster"} 5
+apiserver_watch_list_duration_seconds_count{group="apps",resource="deployments",scope="cluster"} 3
+"#;
+
+    const DEPLOYMENTS_AFTER: &str = r#"apiserver_longrunning_requests{group="",resource="pods",scope="cluster",verb="WATCH"} 3
+apiserver_longrunning_requests{group="metrics.k8s.io",resource="pods",scope="namespace",verb="WATCH"} 9
+apiserver_longrunning_requests{group="apps",resource="deployments",scope="cluster",verb="WATCH"} 1
+apiserver_longrunning_requests{group="apps",resource="deployments",scope="namespace",verb="WATCH"} 2
+apiserver_longrunning_requests{group="apps",resource="replicasets",scope="cluster",verb="WATCH"} 1
+apiserver_request_total{code="200",group="apps",resource="deployments",scope="cluster",verb="LIST"} 7
+apiserver_request_total{code="200",group="apps",resource="replicasets",scope="cluster",verb="LIST"} 12
+apiserver_response_sizes_sum{group="apps",resource="deployments",scope="cluster",verb="LIST"} 3500000
+apiserver_response_sizes_sum{group="apps",resource="replicasets",scope="cluster",verb="LIST"} 920000
+apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="cluster"} 6
+apiserver_watch_list_duration_seconds_count{group="apps",resource="deployments",scope="cluster"} 4
+"#;
+
+    #[test]
+    fn the_deployments_case_reads_what_each_resource_it_holds_cost_the_api_server_and_the_core() {
+        let run = tempfile::tempdir().unwrap();
+        list_case(
+            run.path(),
+            "deployments",
+            100,
+            (DEPLOYMENTS_BEFORE, DEPLOYMENTS_AFTER),
+        );
+        let case = read_case(run.path(), "deployments");
+        let labels: Vec<&str> = case.rows.iter().map(|row| row.metric).collect();
+        assert_eq!(labels, deployments::LABELS);
+        assert_eq!(cell(&case, "Rows"), "5692");
+        assert_eq!(cell(&case, "First paint"), "410 ms");
+        assert_eq!(cell(&case, "All parts ready"), "0.9 s");
+        assert_eq!(
+            cell(&case, "Core footprint, and resident size"),
+            "100 MB footprint, 140 MB resident"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "Pods: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "1 streaming; 0 paged LIST requests, 0.0 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "ReplicaSets: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "0 streaming; 12 paged LIST requests, 0.9 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "Deployments: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "1 streaming; 3 paged LIST requests, 2.5 MB after compression; 1 WATCH held at cluster scope, 2 at namespace scope"
+        );
+        assert_eq!(cell(&case, "Core CPU at rest, window on screen"), "0.50 %");
+        assert_eq!(cell(&case, "Idle CPU, window hidden"), "0.20 %");
+    }
+
+    #[test]
+    fn the_deployments_case_has_a_table_of_its_own_beside_the_pod_lists() {
+        let run = tempfile::tempdir().unwrap();
+        for name in ["reader-30", "deployments"] {
+            list_case(
+                run.path(),
+                name,
+                100,
+                (DEPLOYMENTS_BEFORE, DEPLOYMENTS_AFTER),
+            );
+        }
+        let reports: Vec<CaseReport> = read_all(run.path()).iter().map(report).collect();
+        let table = table(&reports);
+        let (lists, deployments) = table
+            .split_once("\nCase deployments, a fresh launch of the app; shown, never judged\n")
+            .expect("a table of its own");
+        assert!(lists.contains("| Metric | reader-30 |"), "{lists}");
+        assert!(!lists.contains("Deployments:"), "{lists}");
+        assert!(
+            deployments.contains("| Metric | deployments |"),
+            "{deployments}"
+        );
+        assert!(deployments.contains("| Rows | 5692 |"), "{deployments}");
+    }
+
+    #[test]
+    fn a_deployments_case_that_stopped_says_why_in_its_first_row_and_leaves_the_others_empty() {
+        let run = tempfile::tempdir().unwrap();
+        let dir = list_case(
+            run.path(),
+            "deployments",
+            100,
+            (DEPLOYMENTS_BEFORE, DEPLOYMENTS_AFTER),
+        );
+        put(
+            &dir,
+            "failure.json",
+            serde_json::json!({ "message": "no first rows" }),
+        );
+        let case = read_case(run.path(), "deployments");
+        assert_eq!(case.rows.len(), deployments::LABELS.len());
+        assert_eq!(
+            case.rows[0].value,
+            "not measured: the run stopped: no first rows"
+        );
+        assert!(case.rows[1..].iter().all(|row| row.value == "-"));
+    }
+
+    #[test]
+    fn the_deployments_case_does_not_compare_snapshots_of_a_restarted_api_server() {
+        let run = tempfile::tempdir().unwrap();
+        list_case(
+            run.path(),
+            "deployments",
+            100,
+            (
+                &format!("{DEPLOYMENTS_BEFORE}process_start_time_seconds 1.7e9\n"),
+                &format!("{DEPLOYMENTS_AFTER}process_start_time_seconds 1.8e9\n"),
+            ),
+        );
+        let case = read_case(run.path(), "deployments");
+        for label in &deployments::LABELS[4..7] {
+            assert!(
+                cell(&case, label).contains("not comparable: the API server restarted"),
+                "{label}"
+            );
+        }
+        assert_eq!(cell(&case, "Rows"), "5692");
     }
 }

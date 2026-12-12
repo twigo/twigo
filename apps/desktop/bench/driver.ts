@@ -1,5 +1,5 @@
 import { listUri } from "@twigo/kube";
-import { toIpcError, type Sort } from "@twigo/protocol";
+import { toIpcError, type Gvr, type Sort } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import type { ListProbe, Probe } from "./probe";
 
@@ -22,6 +22,7 @@ export const SORTS: readonly Sort[] = [
   { column, descending: true },
 ]);
 const TOP_ROWS = 10;
+const PODS: Gvr = { group: "", version: "v1", resource: "pods" };
 const RESTARTS = "Restarts";
 /** The DOM carries no row ids, so rows are told apart by these cells. */
 const KEYS = ["Namespace", "Name"];
@@ -145,11 +146,11 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function grid(): HTMLElement {
+function grid(resource = PODS.resource): HTMLElement {
   const found = [
     ...document.querySelectorAll<HTMLElement>('[role="grid"]'),
-  ].find((g) => g.getAttribute("aria-label")?.toLowerCase() === "pods");
-  if (!found) throw new Error("the pod list is not on screen");
+  ].find((g) => g.getAttribute("aria-label")?.toLowerCase() === resource);
+  if (!found) throw new Error(`the ${resource} list is not on screen`);
   return found;
 }
 
@@ -270,34 +271,40 @@ async function openEditor(workbench: Workbench, uri: string): Promise<number> {
   }
 }
 
+export function listOf(
+  space: string,
+  gvr: Gvr,
+  namespaces?: readonly string[],
+): string {
+  return listUri({ space, gvr, ...(namespaces && { namespaces }) });
+}
+
 export function podsUri(space: string, namespaces?: readonly string[]): string {
-  return listUri({
-    space,
-    gvr: { group: "", version: "v1", resource: "pods" },
-    ...(namespaces && { namespaces }),
-  });
+  return listOf(space, PODS, namespaces);
 }
 
 /**
- * Opens the space's pod list, of `namespaces` or of the space's scope: from
- * the click to its first rows painted.
+ * Opens the space's list of `gvr`, the pods' where it names none, of
+ * `namespaces` or of the space's scope: from the click to its first rows
+ * painted.
  */
 export async function open(
   workbench: Workbench,
   probe: Probe,
   space: string,
   namespaces?: readonly string[],
+  gvr: Gvr = PODS,
 ) {
   const opened = probe.next();
-  const clicked = await openEditor(workbench, podsUri(space, namespaces));
+  const clicked = await openEditor(workbench, listOf(space, gvr, namespaces));
   const list = await within(
     opened,
     FIRST_PAINT_WAIT_MS,
-    "list subscription for the pods",
+    `list subscription for the ${gvr.resource}`,
   );
   const paintedAt = await paintedWhen(
     () => {
-      const row = rowAt(grid(), 0);
+      const row = rowAt(grid(gvr.resource), 0);
       return row !== null && cellText(row, 0) !== undefined;
     },
     "first rows",
