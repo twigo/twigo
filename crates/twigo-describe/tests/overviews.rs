@@ -702,6 +702,40 @@ fn a_replica_set_that_made_some_of_its_pods_draws_the_rest_as_missing() {
 }
 
 #[test]
+fn a_replica_set_without_a_revision_is_drawn_first_as_the_oldest_and_says_no_number() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let (old, new) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
+    run(replica_set(&mut recorded, "1"), 1, 1, 1);
+    replica_set(&mut recorded, "1")["metadata"]["annotations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("deployment.kubernetes.io/revision");
+    let overview = edited_from(recorded);
+    assert_eq!(
+        groups(replicas(&overview)),
+        [
+            (None, old, [1, 0, 0], Tone::Success),
+            (Some(2), new, [2, 0, 0], Tone::Success)
+        ]
+    );
+}
+
+#[test]
+fn a_deployment_scaled_to_zero_wants_none_and_draws_no_replica_set() {
+    let overview = edited("deployment", |recorded| {
+        recorded.object["spec"]["replicas"] = 0.into();
+        recorded.object["status"]["replicas"] = 0.into();
+        recorded.object["status"]["readyReplicas"] = 0.into();
+        recorded.object["status"]["updatedReplicas"] = 0.into();
+        run(replica_set(recorded, "1"), 0, 0, 0);
+        run(replica_set(recorded, "2"), 0, 0, 0);
+    });
+    let rollout = replicas(&overview);
+    assert_eq!(rollout.desired, 0);
+    assert!(rollout.groups.is_empty(), "{:?}", rollout.groups);
+}
+
+#[test]
 fn a_rolled_back_deployment_draws_the_highest_revision_last_whichever_replica_set_is_older() {
     let mut recorded = recorded().remove("deployment").unwrap();
     let (old, new) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
