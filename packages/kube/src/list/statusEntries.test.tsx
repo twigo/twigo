@@ -1,4 +1,10 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   IpcError,
@@ -10,6 +16,7 @@ import {
   createFake,
   listBatch,
   RESOURCES,
+  wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -124,6 +131,65 @@ test.each([
     );
   },
 );
+
+const inBar = (text: string) =>
+  within(screen.getByRole("contentinfo")).getByText(text).closest("[title]");
+
+test("with the home active, a space whose discovery has not answered says Connecting, and Connected with the version once it does", async () => {
+  const fake = listing();
+  fake.reply("resources_watch", () => null);
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe(HOME);
+  const connecting = inBar("Connecting");
+  expect(connecting?.getAttribute("title")).toBe(
+    `Connecting · Kubernetes ${VERSION}`,
+  );
+  expect(
+    connecting?.querySelector(
+      ".shadow-\\[inset_0_0_0_1\\.5px_var\\(--warn\\)\\]",
+    ),
+  ).not.toBeNull();
+
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "ready",
+      cluster: "https://prod-eu.example:6443",
+      resources: [...RESOURCES],
+    });
+  });
+  await settle();
+  expect(inBar(CONNECTED)?.getAttribute("title")).toBe(
+    `Connected · Kubernetes ${VERSION}`,
+  );
+  expect(
+    within(screen.getByRole("contentinfo")).queryByText("Connecting"),
+  ).toBeNull();
+});
+
+test("with the home active, a space whose discovery failed says why in the word a failed list does, with the error in its tooltip", async () => {
+  const fake = listing();
+  fake.reply("resources_watch", (_space, stream) => {
+    stream.push({
+      state: "failed",
+      error: wire(
+        "connect.refused",
+        "The cluster refused the connection: Connection refused (os error 61)",
+      ),
+    });
+    return null;
+  });
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe(HOME);
+  const failed = inBar("Unreachable");
+  expect(failed?.getAttribute("title")).toBe(
+    [
+      `Unreachable · Kubernetes ${VERSION}`,
+      "The cluster refused the connection: Connection refused (os error 61)",
+      "connect.refused",
+    ].join("\n"),
+  );
+  expect(failed?.querySelector(".bg-error")).not.toBeNull();
+});
 
 test("a list in a worse state than its space says so while it is active, and the space reads Connected again once another editor is", async () => {
   const workbench = await mountKube(
