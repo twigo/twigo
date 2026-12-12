@@ -38,6 +38,13 @@ test.each([
   [EKS(""), "AA"],
   ["gke_acme_europe-west1_", "GA"],
   ["kind", "KI"],
+  ["kind--", "KI"],
+  ["kind-_", "KI"],
+  ["gke_proj_europe-west1_-", "GP"],
+  ["kind-1", "K1"],
+  ["kind-a", "KA"],
+  ["kwok-x", "KX"],
+  [EKS("x"), "AA"],
 ])("%s is %s", (name, letters) => {
   expect(initials(name)).toBe(letters);
 });

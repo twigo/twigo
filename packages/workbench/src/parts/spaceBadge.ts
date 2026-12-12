@@ -11,19 +11,23 @@ const OWN_NAME = [
   /^gke_[^_]+_[^_]+_(.+)$/,
 ];
 
-/**
- * Two letters for a space: the first of the first two words of its name, or
- * its first two, the name taken without what every context of its kind of
- * cluster shares; a name that is nothing but that keeps its letters.
- */
-export function initials(name: string): string {
-  const own =
-    OWN_NAME.map((shared) => shared.exec(name)?.[1]).find(
-      (found) => found !== undefined,
-    ) ?? name;
-  const words = own.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const [first = "", second] = words;
+const lettersOf = (text: string): string => {
+  const [first = "", second] = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return (
     second ? `${first.charAt(0)}${second.charAt(0)}` : first.slice(0, 2)
   ).toUpperCase();
+};
+
+/**
+ * Two letters for a space: the first of the first two words of its name, or
+ * its first two, the name taken without what every context of its kind of
+ * cluster shares; a name that is nothing but that, or whose own part gives
+ * fewer than two, keeps the letters of the whole name.
+ */
+export function initials(name: string): string {
+  const own = OWN_NAME.map((shared) => shared.exec(name)?.[1]).find(
+    (found) => found !== undefined,
+  );
+  const letters = own === undefined ? "" : lettersOf(own);
+  return letters.length < 2 ? lettersOf(name) : letters;
 }
