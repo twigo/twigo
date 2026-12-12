@@ -156,7 +156,7 @@ export function SpaceDock({
     const save = () => {
       workbench.spaces.update(space, (state) => ({
         ...state,
-        [key]: api.toJSON(),
+        [key]: workbench.editors.layout(api),
       }));
     };
     const changes = api.onDidLayoutChange(save);
@@ -199,7 +199,7 @@ export function SpaceDock({
     if (unparsed.length > 0) {
       workbench.spaces.update(space, (state) => ({
         ...state,
-        [key]: ready.toJSON(),
+        [key]: workbench.editors.layout(ready),
       }));
     }
     workbench.editors.addPermanent(ready, area, space);

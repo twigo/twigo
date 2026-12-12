@@ -1,5 +1,9 @@
 import type { ComponentType } from "react";
-import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import type {
+  DockviewApi,
+  IDockviewPanel,
+  SerializedDockview,
+} from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
 import { scopeWords } from "../spaces/scope";
@@ -163,9 +167,9 @@ export class Editors {
     { readonly space: string; readonly area: Area }
   >();
   /**
-   * What each editor is called, as its provider or the editor says it: its tab
-   * adds the namespaces the editor owns. A restored layout's editors set theirs
-   * before their dock is attached.
+   * What each editor is called, as its provider or the editor says it, without
+   * the namespaces its tab adds when the editor owns them. A saved layout holds
+   * these names ({@link layout}), and {@link attach} reads them back from it.
    */
   readonly #names = new Map<string, string>();
   #closing: Closed[] = [];
@@ -331,9 +335,11 @@ export class Editors {
       this.#notifyClosed(panel.id);
       if (area === "panel") this.changes.emit();
     });
-    for (const uri of this.#names.keys()) {
-      const panel = api.getPanel(uri);
-      if (panel && this.#retitle(panel)) this.changes.emit();
+    for (const panel of api.panels) {
+      if (!this.#names.has(panel.id)) {
+        this.#names.set(panel.id, panel.title ?? panel.id);
+      }
+      if (this.#retitle(panel)) this.changes.emit();
     }
     const added =
       area === "panel"
@@ -557,8 +563,21 @@ export class Editors {
 
   /** What an open editor is called, without the namespaces its tab adds when they are its own. */
   title(uri: string): string | undefined {
-    const panel = this.#find(uri)?.panel;
-    return panel && (this.#names.get(uri) ?? panel.title);
+    return this.#find(uri) && this.#names.get(uri);
+  }
+
+  /**
+   * An area's layout as its space keeps it: each panel holds what its editor
+   * is called, not the words its tab shows, which {@link attach} makes again
+   * from that title and the editor's scope as the layout comes back.
+   */
+  layout(api: DockviewApi): SerializedDockview {
+    const layout = api.toJSON();
+    for (const [uri, panel] of Object.entries(layout.panels)) {
+      const name = this.#names.get(uri);
+      if (name !== undefined) panel.title = name;
+    }
+    return layout;
   }
 
   /**

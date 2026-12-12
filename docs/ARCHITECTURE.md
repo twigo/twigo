@@ -1198,6 +1198,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   An editor's registration can say the namespaces it shows instead (`scope(uri)`, and `scopeChanges` for an answer that depends on what the editor learns later), and `kube` does for lists and objects.
   A list whose URI names namespaces of its own, of a kind that has namespaces, shows them as a fact with a pin; its tooltip says it shows them whatever the space's scope is, and its tab says them after its title, `Deployments · payments`, cut in the middle as a title that ends in what tells tabs apart is.
   The workbench gives the panel that title, so dockview names the tab by the words it shows, and two such lists of one kind in different namespaces are told apart by name too.
+  A space's saved layout holds each editor's own title instead, without the namespaces, and the tab's words are made again from it and the scope as the layout comes back, so a restored editor reads as one just opened and loses its namespaces when its scope goes.
   An object's page shows its namespace as a fact with no pin, and its tooltip says `checkout-api is in payments`; a cluster-scoped object leaves the crumb as the space's.
   The space's scope stays reachable while such an editor is active through the `ns ` prefix of quick access.
   Where the bar is too narrow, the scope is among the last of the bar's parts to give way, cut in the middle (4.1).
