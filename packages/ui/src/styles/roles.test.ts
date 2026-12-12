@@ -401,6 +401,136 @@ test.each(THEMES)(
   },
 );
 
+const SELECTED_STEP = 1.1;
+const fillOn = (name: string, theme: Theme, on: Surface) =>
+  over(colour(`var(--${name})`, theme), surface(on, theme));
+
+test.each(THEMES)("%s: the selected row's fill takes no brand", (theme) => {
+  expect(tokens[theme].get("selected")).not.toContain("brand");
+  expect(colour("var(--selected)", theme).to("oklch").coords[1]).toBe(0);
+  expect(tokens[theme].get("selected-unfocused")).not.toContain("brand");
+});
+
+const stepOver = (fill: Color, other: Color, theme: Theme) => {
+  const ratio = fill.contrast(other, "WCAG21");
+  const further =
+    theme === "light"
+      ? fill.luminance < other.luminance
+      : fill.luminance > other.luminance;
+  return further ? ratio : -ratio;
+};
+
+test.each(THEMES)(
+  "%s: the selected fill lies at least a step over the active and the hovered fill, and the unfocused selection at least a step under it, in the direction the theme's fills move from the surface, over the shell, the editor, a card and a popover",
+  (theme) => {
+    const found = WELLED.flatMap((on) => {
+      const selected = fillOn("selected", theme, on);
+      const beyond = (name: string) =>
+        stepOver(selected, fillOn(name, theme, on), theme);
+      return [
+        reading(
+          `selected over row-active on ${on}`,
+          beyond("row-active"),
+          SELECTED_STEP,
+        ),
+        reading(
+          `selected over row-hover on ${on}`,
+          beyond("row-hover"),
+          SELECTED_STEP,
+        ),
+        reading(
+          `selected over selected-unfocused on ${on}`,
+          beyond("selected-unfocused"),
+          HOVER_STEP,
+        ),
+      ];
+    });
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
+const SELECTION_APART: Record<Theme, number> = { light: 1.088, dark: 1.263 };
+
+test.each(THEMES)(
+  "%s: the editor's text selection stands apart from the highlight of its other occurrences by the brand tint's step, in the direction of the theme's fills, and the content and support roles read at 4.5:1 on it",
+  (theme) => {
+    const selection = fillOn("selection", theme, "editor");
+    const found = [
+      reading(
+        "selection over row-active on editor",
+        stepOver(selection, fillOn("row-active", theme, "editor"), theme),
+        SELECTION_APART[theme],
+      ),
+      ...(["content", "support"] as const).map((name) =>
+        reading(
+          `${name} on selection on editor`,
+          textOn(name, theme, selection),
+          4.5,
+        ),
+      ),
+    ];
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
+test.each(THEMES)(
+  "%s: every role reads at 4.5:1 or more on the selected fill over the shell, a card and a popover, as it does over the editor",
+  (theme) => {
+    const found = ["shell", "card", "popover"].flatMap((on) => {
+      const selected = fillOn("selected", theme, on as Surface);
+      return ROLES.map((name) =>
+        reading(
+          `${name} on selected on ${on}`,
+          selected.contrast(
+            eightBit(colour(`var(--${name})`, theme, underTint)),
+            "WCAG21",
+          ),
+          4.5,
+        ),
+      );
+    });
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
+const LINK = "../components/link-button.tsx";
+const linkText = classOf(LINK, /\btext-(strong|content|support|quiet)\b/);
+const linkRule = classOf(LINK, /\bdecoration-(strong|content|support|quiet)\b/);
+const linkHover = classOf(
+  LINK,
+  /\bhover:decoration-(strong|content|support|quiet)\b/,
+);
+const NON_TEXT = 3;
+
+test("a link is content text underlined in the quiet role, which takes the content's colour on hover", () => {
+  expect([linkText, linkRule, linkHover]).toEqual([
+    "content",
+    "quiet",
+    "content",
+  ]);
+});
+
+test.each(THEMES)(
+  "%s: a link's text reads at 4.5:1 or more and its underline at 3:1 or more, at rest and hovered, on every surface it sits on",
+  (theme) => {
+    const found = SURFACES.flatMap((on) => [
+      reading(
+        `${linkText} text on ${on}`,
+        ratio(linkText as (typeof ROLES)[number], theme, on),
+        4.5,
+      ),
+      ...[linkRule, linkHover].map((name) =>
+        reading(
+          `${name} underline on ${on}`,
+          ratio(name as (typeof ROLES)[number], theme, on),
+          NON_TEXT,
+        ),
+      ),
+    ]);
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
 const UNDER_A_KEYCAP = [
   "well",
   "well-hover",

@@ -274,6 +274,36 @@ pub enum Block {
     },
     /// A live resource list, such as a workload's pods.
     List(EmbeddedList),
+    /// A Deployment's pods by the ReplicaSet that runs them.
+    Replicas(Replicas),
+}
+
+/// What a Deployment wants and what its ReplicaSets run of it, which the page
+/// draws as a bar of one segment for each pod and a line for each ReplicaSet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Replicas {
+    /// The Deployment's `spec.replicas`.
+    pub desired: u32,
+    /// The ReplicaSets that have pods or want them, oldest revision first.
+    pub groups: Vec<ReplicaSetPods>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplicaSetPods {
+    /// Its `deployment.kubernetes.io/revision`; none where it has none.
+    pub revision: Option<u64>,
+    pub replica_set: ObjectRef,
+    /// Its pods that are ready.
+    pub ready: u32,
+    /// Its pods that exist and are not ready.
+    pub unready: u32,
+    /// The pods it wants and has not made.
+    pub missing: u32,
+    /// Success while every pod it wants is ready; else Warning, or Danger
+    /// where a finding says the rollout is stuck. The tone of its pods that
+    /// are not ready and of its count.
+    pub tone: Tone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

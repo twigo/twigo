@@ -1,4 +1,10 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   IpcError,
@@ -10,6 +16,7 @@ import {
   createFake,
   listBatch,
   RESOURCES,
+  wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -32,6 +39,7 @@ afterEach(() => {
 });
 
 const VERSION = "v1.33.4";
+const CONNECTED = `Connected · ${VERSION}`;
 
 function listing(): FakeBackend {
   const fake = serving(createFake());
@@ -82,22 +90,125 @@ test("the cluster's version comes once its credential does", async () => {
   await act(() => workbench.credentials.start());
   await act(() => vi.advanceTimersByTimeAsync(100));
   expect(screen.queryByText(VERSION)).toBeNull();
+  expect(screen.queryByText(CONNECTED)).toBeNull();
 
   const { auth } = workbench.credentials;
   if (auth.state !== "untrusted") throw new Error(auth.state);
   await act(() => workbench.credentials.trust(auth.plugin.digest));
   await act(() => vi.advanceTimersByTimeAsync(7000));
-  expect(await screen.findByText(VERSION)).toBeTruthy();
+  expect(await screen.findByText(CONNECTED)).toBeTruthy();
 });
 
 const entry = (text: string) => screen.getByText(text).closest("[title]");
 
-test("while connected only the version shows", async () => {
+test("while connected it reads Connected and the version", async () => {
   await openList(listing());
-  expect(entry(VERSION)?.getAttribute("title")).toBe(
+  expect(entry(CONNECTED)?.getAttribute("title")).toBe(
     `Connected · Kubernetes ${VERSION}`,
   );
-  expect(screen.queryByText("Connected")).toBeNull();
+});
+
+const HOME = "twigo://prod-eu/home";
+
+test.each([
+  ["the home", HOME],
+  [
+    "an object's page",
+    "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+  ],
+  ["a list", "twigo://prod-eu/list/v1/pods"],
+])(
+  "with %s active, a connected space's cluster entry reads Connected and the version",
+  async (_, uri) => {
+    const workbench = await mountKube(serving(listing()));
+    act(() => {
+      workbench.editors.open(uri);
+    });
+    await settle();
+    expect(workbench.editors.active).toBe(uri);
+    expect(entry(CONNECTED)?.getAttribute("title")).toBe(
+      `Connected · Kubernetes ${VERSION}`,
+    );
+  },
+);
+
+const inBar = (text: string) =>
+  within(screen.getByRole("contentinfo")).getByText(text).closest("[title]");
+
+test("with the home active, a space whose discovery has not answered says Connecting, and Connected with the version once it does", async () => {
+  const fake = listing();
+  fake.reply("resources_watch", () => null);
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe(HOME);
+  const connecting = inBar("Connecting");
+  expect(connecting?.getAttribute("title")).toBe(
+    `Connecting · Kubernetes ${VERSION}`,
+  );
+  expect(
+    connecting?.querySelector(
+      ".shadow-\\[inset_0_0_0_1\\.5px_var\\(--warn\\)\\]",
+    ),
+  ).not.toBeNull();
+
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "ready",
+      cluster: "https://prod-eu.example:6443",
+      resources: [...RESOURCES],
+    });
+  });
+  await settle();
+  expect(inBar(CONNECTED)?.getAttribute("title")).toBe(
+    `Connected · Kubernetes ${VERSION}`,
+  );
+  expect(
+    within(screen.getByRole("contentinfo")).queryByText("Connecting"),
+  ).toBeNull();
+});
+
+test("with the home active, a space whose discovery failed says why in the word a failed list does, with the error in its tooltip", async () => {
+  const fake = listing();
+  fake.reply("resources_watch", (_space, stream) => {
+    stream.push({
+      state: "failed",
+      error: wire(
+        "connect.refused",
+        "The cluster refused the connection: Connection refused (os error 61)",
+      ),
+    });
+    return null;
+  });
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe(HOME);
+  const failed = inBar("Unreachable");
+  expect(failed?.getAttribute("title")).toBe(
+    [
+      `Unreachable · Kubernetes ${VERSION}`,
+      "The cluster refused the connection: Connection refused (os error 61)",
+      "connect.refused",
+    ].join("\n"),
+  );
+  expect(failed?.querySelector(".bg-error")).not.toBeNull();
+});
+
+test("a list in a worse state than its space says so while it is active, and the space reads Connected again once another editor is", async () => {
+  const workbench = await mountKube(
+    answering(listing(), listBatch({ status: { state: "stale" } })),
+  );
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  expect(entry("No updates · reconnecting")?.getAttribute("title")).toBe(
+    `Reconnecting · Kubernetes ${VERSION}`,
+  );
+  act(() => {
+    workbench.editors.open(HOME);
+  });
+  await settle();
+  expect(entry(CONNECTED)?.getAttribute("title")).toBe(
+    `Connected · Kubernetes ${VERSION}`,
+  );
 });
 
 test.each([
@@ -105,7 +216,7 @@ test.each([
   [{ state: "connecting" }, "Connecting…", "Connecting"],
   [{ state: "syncing", loaded: 1850 }, "Loading · 1,850", "Syncing"],
   [{ state: "stale" }, "No updates · reconnecting", "Reconnecting"],
-  [{ state: "relisting" }, VERSION, "Connected"],
+  [{ state: "relisting" }, CONNECTED, "Connected"],
 ] as const)(
   "a %o list's cluster entry reads %s",
   async (status, text, connection) => {
@@ -235,7 +346,7 @@ test("a list of all namespaces that leaves some out says how many it reads of ho
     ].join("\n"),
   );
   expect(cluster?.className).toContain("text-quiet");
-  expect(screen.queryByText(VERSION)).toBeNull();
+  expect(screen.queryByText(CONNECTED)).toBeNull();
 });
 
 test("a list of all namespaces says connecting while the core works out which it reads, with no refusal and no count of one, and then how many it reads", async () => {
@@ -269,7 +380,7 @@ test("a selection, which leaves none out, keeps the cluster's version", async ()
     "twigo://prod-eu/list/v1/pods?ns=default",
   );
   await settle(30);
-  expect(entry(VERSION)?.className).not.toContain("text-quiet");
+  expect(entry(CONNECTED)?.className).not.toContain("text-quiet");
   expect(screen.queryByText(/ of \d+ namespaces$/)).toBeNull();
 });
 

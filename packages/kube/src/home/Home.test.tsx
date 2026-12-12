@@ -8,15 +8,17 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ValueCount } from "@twigo/protocol";
 import {
+  context,
   createFake,
   listBatch,
   REPORT,
+  space,
   wire,
   type FakeBackend,
   type Pushed,
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
-import { carriesCode } from "@twigo/workbench/testing";
+import { carriesCode, tabOf, tabsIn } from "@twigo/workbench/testing";
 import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
@@ -210,27 +212,55 @@ test("a list that Twigo's own code stopped says so in its tile, with its code, R
   expect(queried(fake, "nodes").length).toBeGreaterThan(before);
 });
 
-test("the home leaves when an editor opens and comes back when the last closes", async () => {
-  const workbench = await mountKube(counting());
+const HOME = "twigo://prod-eu/home";
+
+test("the home is the editor area's first tab, named Home, and asks Rust for its counts only while it shows", async () => {
+  const fake = counting();
+  const workbench = await mountKube(fake);
+  expect(tabsIn("editor")).toEqual([HOME]);
+  expect(workbench.editors.active).toBe(HOME);
+  expect(tabOf(HOME).getAttribute("aria-label")).toBe("Home");
+  expect(tabOf(HOME).textContent).toBe("");
+  expect(workbench.editors.resolve(HOME)?.tooltip?.(new URL(HOME))).toBe(
+    "Home of prod-eu",
+  );
   expect(attention()).not.toBeNull();
+  expect(queried(fake, "nodes")).toHaveLength(1);
+  expect(fake.requests("list_unsubscribe")).toHaveLength(0);
+
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   expect(attention()).toBeNull();
+  expect(tabsIn("editor")).toEqual([HOME, "twigo://prod-eu/list/v1/pods"]);
+  expect(fake.requests("list_unsubscribe")).toHaveLength(4);
+
   act(() => {
-    workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
+    workbench.editors.activate(HOME);
   });
+  await settle(2);
+  expect(attention()).not.toBeNull();
+  expect(queried(fake, "nodes")).toHaveLength(2);
+
   act(() => {
     workbench.editors.close("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
-  expect(attention()).toBeNull();
-  act(() => {
-    workbench.editors.close("twigo://prod-eu/list/apps/v1/deployments");
-  });
-  await settle(2);
+  expect(tabsIn("editor")).toEqual([HOME]);
   expect(attention()).not.toBeNull();
+});
+
+test("a space of several contexts has no home, and its empty editor area shows the key hints", async () => {
+  const fake = counting();
+  fake.contexts(context("staging"));
+  fake.reply("spaces_list", [space("duo", ["prod-eu", "staging"])]);
+  const workbench = await mountKube(fake);
+  expect(workbench.spaces.active?.id).toBe("duo");
+  expect(tabsIn("editor")).toEqual([]);
+  expect(attention()).toBeNull();
+  expect(screen.getByText("Go to resource")).toBeTruthy();
+  expect(fake.streams("list_subscribe")).toEqual([]);
 });
 
 test("the home lists the space's recent editors, each opening again", async () => {

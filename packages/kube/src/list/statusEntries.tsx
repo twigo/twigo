@@ -27,7 +27,7 @@ import {
 import { inText, singularTitle } from "../kinds";
 import type { ListServices } from "../services";
 import { parseListUri } from "../uri";
-import { caused, statusWord } from "./errorWords";
+import { caused, statusWord, type Failure } from "./errorWords";
 import { stateLabel, type ListStatus, type ListStatuses } from "./listStatus";
 import { namespaceWords } from "./scope";
 
@@ -187,20 +187,36 @@ function spoken({ status, parts }: ListStatus): ViewState {
 }
 
 /**
+ * What the entry says of a space when no list does: `Connected` while the rail's
+ * tile is ok, else the tile's own words, `Connecting`, or the word a failed
+ * list would say for the error that stopped discovery.
+ */
+function ofSpace(
+  { tone, label }: { tone: Tone; label: string },
+  unreachable: Failure | undefined,
+): { tone: Tone; text: string } {
+  if (tone === "ok") return CONNECTION.ready;
+  return { tone, text: unreachable ? statusWord(unreachable) : label };
+}
+
+/**
  * The active space's cluster after the space's own entry: its connection
- * as the active list sees it, and its Kubernetes version when the space
- * has one context. While connected only the version shows; otherwise the
- * state says itself in words.
+ * as the active list sees it, else as the rail's tile does, and its
+ * Kubernetes version when the space has one context. While connected it reads
+ * `Connected · v1.37.0`, whatever editor is active, and while it is not,
+ * `Connecting` or why it cannot; a list in a worse state says it while it is
+ * the active one.
  */
 export function clusterEntries(
   statuses: ListStatuses,
   discovery: Discovery,
 ): () => readonly StatusEntry[] {
   return function useClusterEntries() {
-    const { spaces, editors } = useWorkbench();
+    const { spaces, editors, spaceStatus } = useWorkbench();
     useChanges(spaces.changes);
     useChanges(editors.changes);
     useChanges(statuses.changes);
+    useChanges(spaceStatus.changes);
     const [only, ...more] = spaces.active?.contexts ?? [];
     const known = useClusterVersion(
       discovery,
@@ -223,10 +239,15 @@ export function clusterEntries(
       ];
     }
     const state = list && spoken(list);
-    const connection = state && connectionOf(state);
+    const reach = spaces.active && spaceStatus.get(spaces.active.id);
+    const found = spaces.active && discovery.last(spaces.active.id);
+    const unreachable = found?.state === "failed" ? found.error : undefined;
+    const connection = state
+      ? connectionOf(state)
+      : reach && ofSpace(reach, unreachable);
     if (!connection && !known) return [];
     const healthy = !connection || connection.tone === "ok";
-    const failure = state && failureOf(state);
+    const failure = state ? failureOf(state) : unreachable;
     const tooltip = [
       [connection?.text, known && `Kubernetes ${known}`]
         .filter(Boolean)
@@ -245,7 +266,7 @@ export function clusterEntries(
         text: left
           ? `${String(left.count)} of ${String(left.count + left.omitted)} namespaces`
           : healthy && known
-            ? known
+            ? [connection?.text, known].filter(Boolean).join(" · ")
             : ((state && stateLabel(state)) ?? connection?.text ?? ""),
         ...(left && { quiet: true }),
         ...(connection && { tone: connection.tone }),

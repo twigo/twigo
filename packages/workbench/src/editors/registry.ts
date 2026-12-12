@@ -1,7 +1,12 @@
 import type { ComponentType } from "react";
-import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import type {
+  DockviewApi,
+  IDockviewPanel,
+  SerializedDockview,
+} from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
+import { scopeWords } from "../spaces/scope";
 import { KIND, parseAddress, SHARE } from "./address";
 import { EditorFocus } from "./focus";
 
@@ -23,6 +28,18 @@ export interface SessionStates {
 }
 
 /**
+ * The namespaces an editor shows where they are not the space's scope
+ * (ARCHITECTURE 4.2): what the title bar's scope crumb says in their place.
+ */
+export interface EditorScope {
+  readonly namespaces: readonly string[];
+  /** What the crumb says on hover and by name. */
+  readonly tooltip: string;
+  /** The namespaces were chosen for the editor, as a pinned list's are, and are not where its object lives: the crumb marks them and the tab says them. */
+  readonly own: boolean;
+}
+
+/**
  * An editor pane for a kind of address (ARCHITECTURE 4.3). The resolver takes
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
@@ -37,10 +54,21 @@ export interface EditorProvider {
   readonly titleEndTells?: boolean;
   /** What the tab's tooltip says: where the editor's subject is, from its context down. */
   readonly tooltip?: (uri: URL) => string | undefined;
+  /** The namespaces the editor shows where they are not the space's scope; none where it shows the space's. */
+  readonly scope?: (uri: URL) => EditorScope | undefined;
+  /** Fires where an answer of `scope` may have changed. */
+  readonly scopeChanges?: Changes;
   /** For an editor that is a session, such as logs or a shell: what its tab says of how the session stands. */
   readonly session?: SessionStates;
   /** The tab's icon, which may depend on the URI (the kind of a list). */
   readonly icon?: ComponentType<{ uri: string; className?: string }>;
+  /**
+   * The editor a space always has, as the first tab of its editor area's first
+   * group (ARCHITECTURE 4.3): its address in a space, or none where the space
+   * has none. Its tab draws its `icon` alone, and nothing drags it, drops a tab
+   * before it or closes it.
+   */
+  readonly permanent?: (space: string) => string | undefined;
   readonly component: ComponentType<EditorProps>;
   /** What the editor shows at the right of its group's tab strip while it is the group's active one. */
   readonly actions?: ComponentType<EditorProps>;
@@ -138,8 +166,12 @@ export class Editors {
     string,
     { readonly space: string; readonly area: Area }
   >();
-  /** Titles editors set before their dock was attached, which a restored layout's panels do. */
-  readonly #titles = new Map<string, string>();
+  /**
+   * What each editor is called, as its provider or the editor says it, without
+   * the namespaces its tab adds when the editor owns them. A saved layout holds
+   * these names ({@link layout}), and {@link attach} reads them back from it.
+   */
+  readonly #names = new Map<string, string>();
   #closing: Closed[] = [];
   /** The last element outside the panel to hold the focus: where it goes back to when the panel hides. */
   #outside: HTMLElement | undefined;
@@ -166,8 +198,20 @@ export class Editors {
       throw new Error(`${provider.kind} is not a kind`);
     }
     this.#providers.add(provider);
+    const rescoped = provider.scopeChanges?.subscribe(() => {
+      let moved = false;
+      for (const api of this.#apis.values()) {
+        for (const panel of api.panels) {
+          if (this.resolve(panel.id) === provider) {
+            moved = this.#retitle(panel) || moved;
+          }
+        }
+      }
+      if (moved) this.changes.emit();
+    });
     this.changes.emit();
     return () => {
+      rescoped?.();
       this.#providers.delete(provider);
       this.changes.emit();
     };
@@ -232,6 +276,44 @@ export class Editors {
     };
   }
 
+  /** Whether the editor is its space's permanent one (see {@link EditorProvider.permanent}). */
+  isPermanent(uri: string): boolean {
+    const space = parseAddress(uri)?.space;
+    return space !== undefined && this.resolve(uri)?.permanent?.(space) === uri;
+  }
+
+  sharesGroupWithPermanent(uri: string): boolean {
+    return (
+      this.#find(uri)?.panel.group.panels.some((panel) =>
+        this.isPermanent(panel.id),
+      ) ?? false
+    );
+  }
+
+  /**
+   * Puts the permanent editors of `area` that `space` has, and `api` lacks,
+   * first in its first group, as the area's layout is made. With no editor in
+   * the layout the first becomes the active one, as at a first start; a layout
+   * saved without it keeps its own active editor.
+   */
+  addPermanent(api: DockviewApi, area: Area, space: string): void {
+    for (const provider of this.#providers) {
+      const uri =
+        (provider.area ?? "editor") === area
+          ? provider.permanent?.(space)
+          : undefined;
+      if (uri === undefined || api.getPanel(uri)) continue;
+      const [group] = api.groups;
+      api.addPanel({
+        ...this.#panelOf(uri, provider, false),
+        ...(group && {
+          position: { referenceGroup: group, index: 0 },
+          inactive: api.panels.length > 0,
+        }),
+      });
+    }
+  }
+
   /**
    * An area's dockview while it is mounted, and the space it shows. What
    * waited for the space opens in it; what waited for another is forgotten,
@@ -253,8 +335,11 @@ export class Editors {
       this.#notifyClosed(panel.id);
       if (area === "panel") this.changes.emit();
     });
-    for (const [uri, title] of [...this.#titles]) {
-      if (api.getPanel(uri)) this.setTitle(uri, title);
+    for (const panel of api.panels) {
+      if (!this.#names.has(panel.id)) {
+        this.#names.set(panel.id, panel.title ?? panel.id);
+      }
+      if (this.#retitle(panel)) this.changes.emit();
     }
     const added =
       area === "panel"
@@ -262,6 +347,20 @@ export class Editors {
             this.changes.emit();
           })
         : undefined;
+    const dragged = api.onWillDragPanel(({ nativeEvent, panel }) => {
+      if (this.isPermanent(panel.id)) nativeEvent.preventDefault();
+    });
+    const draggedGroup = api.onWillDragGroup(({ nativeEvent, group }) => {
+      if (group.panels.some((panel) => this.isPermanent(panel.id))) {
+        nativeEvent.preventDefault();
+      }
+    });
+    const dropped = api.onWillDrop((event) => {
+      const [first] = event.group?.panels ?? [];
+      if (event.index === 0 && first && this.isPermanent(first.id)) {
+        event.preventDefault();
+      }
+    });
     const focusin = (event: FocusEvent) => {
       const { target } = event;
       if (
@@ -293,6 +392,9 @@ export class Editors {
       active.dispose();
       removal.dispose();
       added?.dispose();
+      dragged.dispose();
+      draggedGroup.dispose();
+      dropped.dispose();
       if (area === "panel") document.removeEventListener("focusin", focusin);
       if (this.#apis.get(area) === api) {
         this.#apis.delete(area);
@@ -339,7 +441,7 @@ export class Editors {
         ? group?.panels.find((panel) => paramsOf(panel)?.preview)
         : undefined;
     const panel = api.addPanel({
-      ...panelOf(uri, provider, previewed),
+      ...this.#panelOf(uri, provider, previewed),
       ...(group && {
         position: side
           ? { referenceGroup: group, direction: "right" }
@@ -359,10 +461,10 @@ export class Editors {
    * Adds an editor as a tab that is not active, in the active group of its
    * area in its space, and moves nothing on screen and not the focus, as an
    * agent's open does while the person works (ARCHITECTURE 4.3). Where that
-   * group is on screen and holds no tab, as under a space's home, or the
-   * space is not shown, the tab waits until the group holds one or the space
-   * shows, and is its area's active editor then if the area has no other. An
-   * editor already open stays as it is.
+   * group is on screen and holds no tab, as in a space with no permanent
+   * editor, or the space is not shown, the tab waits until the group holds
+   * one or the space shows, and is its area's active editor then if the area
+   * has no other. An editor already open stays as it is.
    */
   add(uri: string): void {
     const provider = this.resolve(uri);
@@ -459,32 +561,70 @@ export class Editors {
     return this.#symbols.get(uri) ?? [];
   }
 
+  /** What an open editor is called, without the namespaces its tab adds when they are its own. */
   title(uri: string): string | undefined {
-    return this.#find(uri)?.panel.title;
+    return this.#find(uri) && this.#names.get(uri);
   }
 
   /**
-   * Renames an open editor's tab, once the editor knows a better title. A
-   * restored layout's editors mount before their dock is attached, so a title
-   * set then waits for the attach.
+   * An area's layout as its space keeps it: each panel holds what its editor
+   * is called, not the words its tab shows, which {@link attach} makes again
+   * from that title and the editor's scope as the layout comes back.
+   */
+  /**
+   * The layout a dock loads: each panel named by the title it was saved
+   * with, unless its editor has named it since, and its tab given the words
+   * it shows from that name and the editor's scope, so a tab its space brings
+   * back reads them from its first paint.
+   */
+  loaded(saved: SerializedDockview): SerializedDockview {
+    const panels = Object.fromEntries(
+      Object.entries(saved.panels).map(([uri, panel]) => {
+        if (!this.#names.has(uri) && panel.title !== undefined) {
+          this.#names.set(uri, panel.title);
+        }
+        const name = this.#names.get(uri);
+        const provider = this.resolve(uri);
+        return [
+          uri,
+          name !== undefined && provider
+            ? { ...panel, title: this.#shown(provider, uri, name) }
+            : panel,
+        ];
+      }),
+    );
+    return { ...saved, panels };
+  }
+
+  layout(api: DockviewApi): SerializedDockview {
+    const layout = api.toJSON();
+    for (const [uri, panel] of Object.entries(layout.panels)) {
+      const name = this.#names.get(uri);
+      if (name !== undefined) panel.title = name;
+    }
+    return layout;
+  }
+
+  /**
+   * Renames an open editor, once the editor knows a better title: its tab
+   * says the new name, with the namespaces the editor owns after it, and is
+   * named by those words. A restored layout's editors mount before their dock
+   * is attached, so a title set then waits for the attach.
    */
   setTitle(uri: string, title: string): void {
+    const renamed = this.#names.get(uri) !== title;
+    this.#names.set(uri, title);
     const panel = this.#find(uri)?.panel;
-    if (!panel) {
-      this.#titles.set(uri, title);
-      return;
-    }
-    this.#titles.delete(uri);
-    if (panel.title === title) return;
-    panel.api.setTitle(title);
-    this.changes.emit();
+    if (panel && (this.#retitle(panel) || renamed)) this.changes.emit();
   }
 
   /**
-   * Closes an editor. One that belongs to another space than its area shows
-   * closes when that space's dock is mounted, as an open for it waits.
+   * Closes an editor, unless it is its space's permanent one. One that belongs
+   * to another space than its area shows closes when that space's dock is
+   * mounted, as an open for it waits.
    */
   close(uri: string): void {
+    if (this.isPermanent(uri)) return;
     this.#waiting.delete(uri);
     const open = this.#find(uri);
     if (open) {
@@ -506,9 +646,10 @@ export class Editors {
    * leaves its maximize, and gives the focus back to the element that held it
    * before the panel took it, else to the editor area's active editor; closed
    * by the app, as {@link close} does, the panel stays as it is. The editor
-   * can be brought back with {@link reopen}.
+   * can be brought back with {@link reopen}. A permanent editor stays.
    */
   dismiss(uri: string): void {
+    if (this.isPermanent(uri)) return;
     const open = this.#find(uri);
     if (!open) {
       this.close(uri);
@@ -566,7 +707,9 @@ export class Editors {
   /** Moves an area's active editor into a new group beside its own. */
   moveActive(side: "right" | "bottom", area: Area = "editor"): void {
     const panel = this.#apis.get(area)?.activePanel;
-    if (!panel || panel.group.panels.length < 2) return;
+    if (!panel || panel.group.panels.length < 2 || this.isPermanent(panel.id)) {
+      return;
+    }
     panel.api.moveTo({ group: panel.group, position: side });
     this.keepFocus(area);
   }
@@ -690,7 +833,7 @@ export class Editors {
   #place(api: DockviewApi, uri: string, provider: EditorProvider): void {
     const group = api.activeGroup;
     api.addPanel({
-      ...panelOf(uri, provider, false),
+      ...this.#panelOf(uri, provider, false),
       ...(group && { position: { referenceGroup: group }, inactive: true }),
     });
   }
@@ -761,8 +904,36 @@ export class Editors {
     return undefined;
   }
 
+  #panelOf(uri: string, provider: EditorProvider, preview: boolean) {
+    const name = provider.title(new URL(uri));
+    this.#names.set(uri, name);
+    const params: EditorParams = { uri, preview };
+    return {
+      id: uri,
+      component: EDITOR_COMPONENT,
+      tabComponent: EDITOR_TAB,
+      title: this.#shown(provider, uri, name),
+      params,
+    };
+  }
+
+  #shown(provider: EditorProvider, uri: string, name: string): string {
+    const scope = provider.scope?.(new URL(uri));
+    return scope?.own ? `${name} · ${scopeWords(scope.namespaces).all}` : name;
+  }
+
+  #retitle(panel: IDockviewPanel): boolean {
+    const name = this.#names.get(panel.id);
+    const provider = this.resolve(panel.id);
+    if (name === undefined || !provider) return false;
+    const shown = this.#shown(provider, panel.id, name);
+    if (panel.title === shown) return false;
+    panel.api.setTitle(shown);
+    return true;
+  }
+
   #notifyClosed(uri: string): void {
-    this.#titles.delete(uri);
+    this.#names.delete(uri);
     this.focus.closed(uri);
     for (const closed of this.#closed) closed(uri);
   }
@@ -773,22 +944,15 @@ export class Editors {
     this.#active = uri;
     this.keys.set("editor.open", uri !== undefined);
     this.keys.set(
+      "editor.permanent",
+      uri !== undefined && this.isPermanent(uri),
+    );
+    this.keys.set(
       "editor.type",
       uri === undefined ? undefined : this.resolve(uri)?.kind,
     );
     this.changes.emit();
   }
-}
-
-function panelOf(uri: string, provider: EditorProvider, preview: boolean) {
-  const params: EditorParams = { uri, preview };
-  return {
-    id: uri,
-    component: EDITOR_COMPONENT,
-    tabComponent: EDITOR_TAB,
-    title: provider.title(new URL(uri)),
-    params,
-  };
 }
 
 /** Whether a saved layout holds a panel; it is read back unchecked, so it is checked. */

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import type { ExecPlugin } from "@twigo/protocol";
-import { Button } from "@twigo/ui";
+import { Button, LinkButton } from "@twigo/ui";
 import { ErrorMessage } from "../../ErrorMessage";
 import { useWorkbench } from "../../react";
 import { hints, plain, remedy } from "./output";
@@ -140,17 +140,16 @@ function Link({ url }: { url: string }) {
   const workbench = useWorkbench();
   return (
     <div className="flex items-center gap-1">
-      <button
-        type="button"
-        className="min-w-0 truncate font-mono text-2xs text-brand underline-offset-2 hover:underline"
+      <LinkButton
+        className="min-w-0 truncate font-mono text-2xs"
         title={`Open ${url}`}
         onClick={() => {
           workbench.openUrl(url);
         }}
       >
         {url}
-      </button>
-      <ExternalLink aria-hidden className="size-3 shrink-0 text-brand" />
+      </LinkButton>
+      <ExternalLink aria-hidden className="size-3 shrink-0 text-support" />
       <CopyButton text={url} label="Copy link" />
     </div>
   );

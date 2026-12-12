@@ -12,8 +12,8 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 
 - A control has one edge: a fill or an outline, never both.
   - A field rests on a fill, `--well`, takes `--well-hover` under the pointer, and shows a ring only while it has the focus.
-  - A toolbar picker that shows its choice (`TriggerButton`) takes the same fills, and stays lit while its menu is open.
-  - The list's Group button and `TabBar`'s More are bare, in support, with `--row-hover` under the pointer and while their menu is open; the scope chip sits on `--row-active`, as the shown view's plate does.
+  - A toolbar picker that shows its choice (`TriggerButton`) takes the same fills, and stays lit while its menu is open; so does the title bar's Go to button, as the search field it replaced did (2026-12-12).
+  - The list's Group button and `TabBar`'s More are bare, in support, with `--row-hover` under the pointer and while their menu is open.
   - A keycap is a fill of its own, `--keycap`; the mode chip is its context's tint alone.
   - `Segmented`, for options and filters, is a track on `--well` with 2 px of padding and its pressed choice a plate on `--plate`, its label in the strong role.
 - The fills a control rests and hovers on are overlays, as a row's hover and selection are, so they differ from every surface they sit on: the shell, the editor, a card, a popover, a dialog.
@@ -48,12 +48,12 @@ The owner chose the full hairline for the sashes over the subtle one, and the fu
 
 - Text on a fill is held at 4.5:1 by `packages/ui/src/styles/roles.test.ts`, which resolves the stylesheets: every role on the well and the hovered well, on the track and the pressed plate, and a keycap's text over a hovered field, on each surface they sit on.
 - A text field that is not `SearchField` takes `bg-well` itself, as the confirm dialog's typed name does.
-- A width that a removed outline changed by 2 px moves the stages that measure it (the title bar's search, the mode chip, a list's actions), which read widths from the elements themselves and follow by themselves.
+- A width that a removed outline changed by 2 px moves the stages that measure it (the title bar's Go to, the mode chip, a list's actions), which read widths from the elements themselves and follow by themselves.
 
 ## Where it is implemented
 
 - The tokens: `--well`, `--well-hover`, `--plate`, `--keycap` and the radii in [`packages/ui/src/styles/theme.css`](../../packages/ui/src/styles/theme.css).
-- The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx), [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) and [`scope-chip.tsx`](../../packages/ui/src/components/scope-chip.tsx) in `packages/ui/src/components`, and the title bar's search in [`packages/workbench/src/parts/TitleBar.tsx`](../../packages/workbench/src/parts/TitleBar.tsx).
+- The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx) and [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) in `packages/ui/src/components`, and the title bar's Go to in [`packages/workbench/src/parts/TitleBar.tsx`](../../packages/workbench/src/parts/TitleBar.tsx).
 - The plates in full-size hit boxes: [`packages/ui/src/tree/Tree.tsx`](../../packages/ui/src/tree/Tree.tsx) and [`packages/workbench/src/parts/StatusBar.tsx`](../../packages/workbench/src/parts/StatusBar.tsx).
 - The tabs and the sashes: [`packages/workbench/src/styles.css`](../../packages/workbench/src/styles.css).
 - The rule [`.claude/rules/shapes.md`](../../.claude/rules/shapes.md) holds it for work in the frontend packages.

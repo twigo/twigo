@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 
-/** Text that opens something, in the brand's colour: a link to another object. */
+/** Text that opens something: a link to another object, in the content role, underlined in the quiet one. */
 export function LinkButton({
   onClick,
   title,
@@ -23,7 +23,7 @@ export function LinkButton({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "rounded-sm text-left text-brand outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]",
+        "rounded-sm text-left text-content underline decoration-quiet decoration-1 underline-offset-3 outline-none hover:decoration-content focus-visible:decoration-content focus-visible:shadow-[var(--focus-ring)]",
         className,
       )}
     >

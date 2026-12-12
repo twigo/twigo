@@ -85,7 +85,7 @@ export const test = base.extend({
 });
 
 export async function openList(page: Page, kind: string) {
-  await page.getByRole("button", { name: /^Search / }).click();
+  await page.getByRole("button", { name: "Go to" }).click();
   await page
     .getByRole("combobox", { name: "Quick access" })
     .fill(`:${kind} ${NAMESPACE}`);
@@ -113,7 +113,7 @@ const TYPES = { Staging: "Staging · guarded", None: "Not marked" };
 export async function setType(page: Page, type: keyof typeof TYPES) {
   const chip = page.getByRole("button", { name: /^Mode of kind-/ });
   if ((await chip.getAttribute("aria-label"))?.endsWith(TYPES[type])) return;
-  await page.getByRole("button", { name: /^Search / }).click();
+  await page.getByRole("button", { name: "Go to" }).click();
   await page
     .getByRole("combobox", { name: "Quick access" })
     .fill(">Set Environment Type");

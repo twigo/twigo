@@ -35,6 +35,7 @@ import {
   execUri,
   forwardUri,
   helmUri,
+  homeUri,
   logsUri,
   manifestUri,
   objectUri,
@@ -115,6 +116,10 @@ function fileOnDisk(fake: FakeBackend): void {
 }
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {
+  home: {
+    script: serving,
+    open: (workbench) => opening(workbench, homeUri({ space: "prod-eu" })),
+  },
   list: {
     script: serving,
     open: (workbench) => opening(workbench, "twigo://prod-eu/list/v1/pods"),

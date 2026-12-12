@@ -2,20 +2,28 @@ import { useState } from "react";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
-import type { SerializedDockview } from "dockview-react";
-import { afterEach, expect, test, vi } from "vitest";
-import { createFake } from "@twigo/protocol/testing";
+import { House } from "lucide-react";
+import type {
+  IDockviewPanelHeaderProps,
+  SerializedDockview,
+} from "dockview-react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { context, createFake, space } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import type { SessionState } from "../editors/registry";
 import { useActionRoom } from "../react";
 import { testWorkbench, threeSpaces } from "../fake";
-import { nameOf } from "../testing";
+import type { Workbench } from "../services";
+import { inWorkbench, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
-import { STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
+import { EditorTab } from "./EditorArea";
+import { PERMANENT_TAB, stripKept, TAB_MAX, TITLE_FLOOR } from "./strip";
 
 afterEach(() => {
   cleanup();
@@ -480,23 +488,25 @@ test("a group's actions get the strip's width less its tabs, the space before an
   }
 });
 
-test("a strip as wide as what it keeps besides its actions, and a stage of theirs, leaves them that stage beside an active tab at its widest", async () => {
+test("a strip as wide as what it keeps besides its actions, and a stage of theirs, leaves them that stage beside the permanent editor's tab and an active tab at its widest", async () => {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get(this: HTMLElement) {
       return this.classList.contains("dv-tabs-and-actions-container")
-        ? STRIP_KEPT + 300
+        ? stripKept(true) + 300
         : 0;
     },
   });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.dataset.tabPanelId === undefined ? 0 : TAB_MAX;
+      const panel = this.dataset.tabPanelId;
+      return panel === undefined ? 0 : panel === HOME ? PERMANENT_TAB : TAB_MAX;
     },
   });
   try {
     const workbench = await testWorkbench(createFake());
+    withHome(workbench);
     workbench.editors.register({
       kind: "note",
       title: nameOf,
@@ -740,4 +750,349 @@ test("the tooltip closes as the pointer leaves the tab, with no move after it", 
   expect(shown()).toBe(1);
   fireEvent.pointerLeave(tab, MOUSE);
   expect(shown()).toBe(0);
+});
+
+const HOME = "twigo://prod-eu/home";
+const A = "twigo://prod-eu/note/a";
+const B = "twigo://prod-eu/note/b";
+
+function withNotes(workbench: Workbench): void {
+  workbench.editors.register({
+    kind: "note",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+}
+
+function withHome(workbench: Workbench): void {
+  workbench.editors.register({
+    kind: "home",
+    title: () => "Home",
+    tooltip: (uri) => `Home of ${uri.host}`,
+    icon: ({ className }) => <House className={className} />,
+    permanent: (id) =>
+      workbench.spaces.get(id)?.contexts.length === 1
+        ? `twigo://${id}/home`
+        : undefined,
+    component: ({ uri }) => <p>the home at {uri}</p>,
+  });
+}
+
+test("a space opens with its permanent editor first and active, and what opens after it stays behind it", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  expect(tabsIn("editor")).toEqual([HOME]);
+  expect(workbench.editors.active).toBe(HOME);
+  expect(screen.getByText(`the home at ${HOME}`)).toBeTruthy();
+  expect(screen.queryByText("Go to resource")).toBeNull();
+
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/note/a");
+    workbench.editors.open("twigo://prod-eu/note/b", { side: false });
+  });
+  expect(tabsIn("editor")).toEqual([
+    HOME,
+    "twigo://prod-eu/note/a",
+    "twigo://prod-eu/note/b",
+  ]);
+  expect(workbench.editors.active).toBe("twigo://prod-eu/note/b");
+});
+
+test("a layout saved without the permanent editor gains it first and keeps its active editor, and one saved with it loads as it was", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  const first = render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/note/a");
+    workbench.editors.open("twigo://prod-eu/note/b");
+    workbench.editors.open("twigo://prod-eu/note/a");
+  });
+  first.unmount();
+
+  withHome(workbench);
+  for (let start = 0; start < 2; start++) {
+    const shown = render(<WorkbenchView workbench={workbench} />);
+    expect(tabsIn("editor")).toEqual([
+      HOME,
+      "twigo://prod-eu/note/a",
+      "twigo://prod-eu/note/b",
+    ]);
+    expect(workbench.editors.active).toBe("twigo://prod-eu/note/a");
+    shown.unmount();
+  }
+});
+
+test("a space of several contexts has no permanent editor, its empty editor area shows the key hints, and an editor opened in it shares its group with none", async () => {
+  const fake = createFake();
+  fake.contexts(context("dev"), context("qa"));
+  fake.reply("spaces_list", [space("duo", ["dev", "qa"])]);
+  const workbench = await testWorkbench(fake);
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  expect(workbench.spaces.active?.id).toBe("duo");
+  expect(tabsIn("editor")).toEqual([]);
+  expect(screen.getByText("Go to resource")).toBeTruthy();
+  act(() => {
+    workbench.editors.open("twigo://duo/note/a");
+  });
+  expect(tabsIn("editor")).toEqual(["twigo://duo/note/a"]);
+  expect(workbench.editors.sharesGroupWithPermanent("twigo://duo/note/a")).toBe(
+    false,
+  );
+});
+
+function dragStarted(element: HTMLElement): boolean {
+  const event = createEvent.dragStart(element);
+  fireEvent(element, event);
+  return event.defaultPrevented;
+}
+
+test("the permanent editor's tab and its group are not dragged, and the tabs of the others are", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/note/a");
+  });
+  expect(dragStarted(tabOf(HOME))).toBe(true);
+  expect(dragStarted(stripOf("editor"))).toBe(true);
+  expect(dragStarted(tabOf("twigo://prod-eu/note/a"))).toBe(false);
+});
+
+describe("a tab dropped on the permanent editor's tab", () => {
+  const stubbed = (): (() => void) => {
+    const sized = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("dv-tab")
+          ? new DOMRect(0, 0, 100, 28)
+          : new DOMRect();
+      });
+    for (const [property, size] of [
+      ["offsetWidth", 100],
+      ["offsetHeight", 28],
+    ] as const) {
+      Object.defineProperty(HTMLElement.prototype, property, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.classList.contains("dv-tab") ? size : 0;
+        },
+      });
+    }
+    return () => {
+      sized.mockRestore();
+      Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+      Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+    };
+  };
+
+  test.each([
+    ["before it is refused", 10, [HOME, A, B]],
+    ["after it lands in front of the others", 90, [HOME, B, A]],
+  ])("%s", async (_where, clientX, order) => {
+    const restore = stubbed();
+    try {
+      const workbench = await testWorkbench(createFake());
+      withNotes(workbench);
+      withHome(workbench);
+      render(<WorkbenchView workbench={workbench} />);
+      act(() => {
+        workbench.editors.open(A);
+        workbench.editors.open(B);
+      });
+      const dragged = tabOf(B);
+      fireEvent.dragStart(dragged);
+      for (const make of [
+        createEvent.dragEnter,
+        createEvent.dragOver,
+        createEvent.drop,
+      ]) {
+        const event = make(tabOf(HOME));
+        Object.defineProperties(event, {
+          clientX: { value: clientX },
+          clientY: { value: 14 },
+        });
+        fireEvent(tabOf(HOME), event);
+      }
+      fireEvent.dragEnd(dragged);
+      expect(tabsIn("editor")).toEqual(order);
+    } finally {
+      restore();
+    }
+  });
+});
+
+test("the permanent editor does not move into a group of its own, nor float, by a command or a shift press", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open(A);
+  });
+  const groups = () => document.querySelectorAll(".dv-groupview").length;
+  const before = groups();
+  const move = () =>
+    act(async () => {
+      await workbench.commands.execute(
+        "workbench.action.moveEditorToRightGroup",
+        workbench.keys.lookup(null),
+      );
+    });
+  act(() => {
+    workbench.editors.activate(HOME);
+  });
+  await move();
+  expect(groups()).toBe(before);
+  fireEvent.pointerDown(tabOf(HOME), { button: 0, shiftKey: true });
+  expect(document.querySelector(".dv-resize-container")).toBeNull();
+  act(() => {
+    workbench.editors.activate(A);
+  });
+  await move();
+  expect(groups()).toBe(before + 1);
+  expect(tabsIn("editor")).toEqual([HOME, A]);
+});
+
+test("nothing that closes an editor closes the permanent one: close, dismiss, the command and its key, a middle click and Delete on its tab", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open(A);
+    workbench.editors.open(B);
+  });
+  const middleClick = (inTab: HTMLElement) =>
+    fireEvent(
+      inTab,
+      new MouseEvent("auxclick", {
+        button: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+  act(() => {
+    workbench.editors.close(HOME);
+    workbench.editors.dismiss(HOME);
+    middleClick(within(tabOf(HOME)).getByRole("img", { name: "Home" }));
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  act(() => {
+    fireEvent.keyDown(tabOf(HOME), { key: "Delete" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  act(() => {
+    fireEvent.keyDown(tabOf(HOME), { key: "Backspace" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+
+  act(() => {
+    workbench.editors.activate(HOME);
+  });
+  await act(async () => {
+    await workbench.commands.execute(
+      "workbench.action.closeActiveEditor",
+      workbench.keys.lookup(null),
+    );
+  });
+  expect(tabsIn("editor")).toEqual([HOME, A, B]);
+  expect(workbench.editors.lastClosed("prod-eu")).toBeUndefined();
+
+  act(() => {
+    middleClick(within(tabOf(A)).getByText("a"));
+    fireEvent.keyDown(tabOf(B), { key: "Delete" });
+  });
+  expect(tabsIn("editor")).toEqual([HOME]);
+  expect(workbench.editors.active).toBe(HOME);
+});
+
+const FOR_THE_ACTIVE_EDITOR = [
+  "workbench.action.closeActiveEditor",
+  "workbench.action.keepEditor",
+  "workbench.action.moveEditorToRightGroup",
+  "workbench.action.moveEditorToBelowGroup",
+];
+
+test("the commands that close, keep or move the active editor are off while the permanent editor is active and no panel has the focus, and on for any other editor", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  const enabled = () =>
+    FOR_THE_ACTIVE_EDITOR.map((id) =>
+      workbench.commands.enabled(id, workbench.keys.lookup(null)),
+    );
+  expect(workbench.editors.active).toBe(HOME);
+  expect(enabled()).toEqual([false, false, false, false]);
+
+  act(() => {
+    workbench.keys.set("panelFocus", true);
+  });
+  expect(enabled()).toEqual([true, true, true, true]);
+  act(() => {
+    workbench.keys.set("panelFocus", undefined);
+  });
+
+  act(() => {
+    workbench.editors.open(A);
+  });
+  expect(enabled()).toEqual([true, true, true, true]);
+  act(() => {
+    workbench.editors.activate(HOME);
+  });
+  expect(enabled()).toEqual([false, false, false, false]);
+});
+
+test("an editor shares its group with the permanent editor while it is in the group that holds it, and not in a group of its own or when it is not open", async () => {
+  const workbench = await testWorkbench(createFake());
+  withNotes(workbench);
+  withHome(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open(A);
+  });
+  expect(workbench.editors.sharesGroupWithPermanent(A)).toBe(true);
+  expect(workbench.editors.sharesGroupWithPermanent(HOME)).toBe(true);
+  await act(async () => {
+    await workbench.commands.execute(
+      "workbench.action.moveEditorToRightGroup",
+      workbench.keys.lookup(null),
+    );
+  });
+  expect(workbench.editors.sharesGroupWithPermanent(A)).toBe(false);
+  expect(workbench.editors.sharesGroupWithPermanent(HOME)).toBe(true);
+  expect(workbench.editors.sharesGroupWithPermanent("twigo://x/note/z")).toBe(
+    false,
+  );
+});
+
+test("the permanent editor's row in the tab overflow list is named once, by its words, and its tab by its icon", async () => {
+  const workbench = await testWorkbench(createFake());
+  withHome(workbench);
+  const row = (tabLocation: IDockviewPanelHeaderProps["tabLocation"]) =>
+    render(
+      <EditorTab
+        {...({
+          api: { id: HOME, title: "Home" },
+          params: { uri: HOME, preview: false },
+          tabLocation,
+        } as unknown as IDockviewPanelHeaderProps)}
+      />,
+      { wrapper: inWorkbench(workbench) },
+    );
+  const overflow = row("headerOverflow");
+  expect(overflow.container.textContent).toBe("Home");
+  expect(within(overflow.container).queryAllByRole("img")).toHaveLength(0);
+  overflow.unmount();
+  const header = row("header");
+  expect(header.container.textContent).toBe("");
+  expect(
+    within(header.container).getAllByRole("img", { name: "Home" }),
+  ).toHaveLength(1);
 });

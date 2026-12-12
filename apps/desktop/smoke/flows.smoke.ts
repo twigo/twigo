@@ -92,7 +92,7 @@ test("an object page shows the deployment, its pods, its events and its revision
     /1\/1 ready/,
   );
   await expect(object.getByRole("region", { name: "Rollout" })).toContainText(
-    "1 desired",
+    "1 of 1 ready",
   );
   await expect(
     object

@@ -1,6 +1,6 @@
 # Text takes one of four roles and a size from the scale
 
-Decided 2026-11-14 with the owner; the roles' lightness and the font smoothing settled on 2026-11-15 from live variants in the app's window (ARCHITECTURE 4.9; [research](../research/typography.md)).
+Decided 2026-11-14 with the owner; the roles' lightness and the font smoothing settled on 2026-11-15 from live variants in the app's window; links left the brand on 2026-12-12 (ARCHITECTURE 4.9; [research](../research/typography.md)).
 
 ## Decision
 
@@ -9,7 +9,9 @@ Decided 2026-11-14 with the owner; the roles' lightness and the font smoothing s
   - content for names, values, messages and log lines;
   - support for property labels, table headers and secondary columns;
   - quiet for timestamps, units, a zero count, placeholders and hints, but a field's placeholder, which lies on the field's fill, in support.
-- Besides the roles and the tones, the brand marks links, matches and accents such as a pod that joined a logs tab, a filled surface takes its own foreground token, as `text-primary-foreground` on `bg-primary`, and a log line keeps its ANSI colours.
+- Besides the roles and the tones, the brand marks matches, the focus ring, the cell flash, primary actions and accents such as a pod that joined a logs tab, a filled surface takes its own foreground token, as `text-primary-foreground` on `bg-primary`, and a log line keeps its ANSI colours.
+- A link is `text-content` with a 1 px underline in the quiet role, 3 px off the text, which takes the content colour on hover and focus, and where the quiet role reads as support, in a selected row and on a problem row's band, so does the underline.
+  The selected row's fill is neutral, a step above the active state, so that blue is left to matches, focus and the primary action: a context coloured blue is nearly the brand's hue and lightness, and blue said both "this space" and "this is selected or a link".
 - Each role is 4.5:1 or more by WCAG 2 on the shell, the editor, the side bar, a card, a popover, a selected row and a problem row's band, where quiet takes support's colour.
   `packages/ui/src/styles/roles.test.ts` resolves `theme.css` and holds that, and the WCAG and APCA figures the comment over the roles states.
 - Two adjacent pieces of text in different roles differ by 25 Lc or more, or by a second cue: a size step or the other weight.

@@ -575,3 +575,93 @@ test("a container's groups draw open only where the filter narrowed their rows: 
   expect(narrowed("!db_host")).toEqual([env]);
   expect(narrowed("containers")).toEqual([]);
 });
+
+test("a filter keeps the bar of a Deployment's ReplicaSets whole and counts the lines that match", () => {
+  const replicaSet = (name: string) => ({
+    group: "apps",
+    version: "v1",
+    kind: "ReplicaSet",
+    namespace: "payments",
+    name,
+  });
+  const rollout: Section = {
+    id: "core.rollout",
+    title: "Rollout",
+    summary: [],
+    tone: null,
+    fold: "open",
+    blocks: [
+      {
+        type: "replicas",
+        desired: 5,
+        groups: [
+          {
+            revision: 3,
+            replicaSet: replicaSet("checkout-api-6c8d"),
+            ready: 3,
+            unready: 0,
+            missing: 0,
+            tone: "success",
+          },
+          {
+            revision: 4,
+            replicaSet: replicaSet("checkout-api-7d9f"),
+            ready: 0,
+            unready: 2,
+            missing: 0,
+            tone: "danger",
+          },
+        ],
+      },
+    ],
+  };
+  const byRevision = viewOf(rollout, filterOf("revision 4"), false);
+  expect(byRevision.matches).toBe(1);
+  expect(byRevision.blocks).toEqual(rollout.blocks);
+  expect(viewOf(rollout, filterOf("6c8d"), false).matches).toBe(1);
+  expect(viewOf(rollout, filterOf("0 of 2"), false).matches).toBe(1);
+  expect(viewOf(rollout, filterOf("checkout"), false).matches).toBe(2);
+  expect(viewOf(rollout, filterOf("nothing"), false).blocks).toEqual([]);
+});
+
+test("a filter finds the note of how many pods a Deployment wants, where the block draws it, and counts it as a line", () => {
+  const replicaSet = {
+    group: "apps",
+    version: "v1",
+    kind: "ReplicaSet",
+    namespace: "payments",
+    name: "checkout-api-6c8d",
+  };
+  const rollout = (desired: number, ready: number): Section => ({
+    id: "core.rollout",
+    title: "Rollout",
+    summary: [],
+    tone: null,
+    fold: "open",
+    blocks: [
+      {
+        type: "replicas",
+        desired,
+        groups:
+          ready === 0
+            ? []
+            : [
+                {
+                  revision: 3,
+                  replicaSet,
+                  ready,
+                  unready: 0,
+                  missing: 0,
+                  tone: "success",
+                },
+              ],
+      },
+    ],
+  });
+  expect(viewOf(rollout(5, 3), filterOf("desired"), false).matches).toBe(1);
+  expect(viewOf(rollout(5, 3), filterOf("5 desired"), false).matches).toBe(1);
+  expect(viewOf(rollout(0, 0), filterOf("0 desired"), false).matches).toBe(1);
+  expect(viewOf(rollout(3, 3), filterOf("desired"), false).blocks).toEqual([]);
+  expect(viewOf(rollout(5, 3), filterOf("checkout"), false).matches).toBe(1);
+  expect(viewOf(rollout(5, 3), filterOf("e"), false).matches).toBe(2);
+});

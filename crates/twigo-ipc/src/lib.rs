@@ -86,8 +86,8 @@ pub use object::{
     Block, Condition, Container, ContainerRole, ContainerState, ContainerUsage, DataEntry,
     EmbeddedList, EventList, Field, Finding, FindingLogs, Fold, GetValues, Header, Label, Measure,
     ObjectBatch, ObjectEvent, ObjectParts, ObjectQuery, ObjectRef, OpenObject, Overview, Printed,
-    Related, RelatedObject, Section, SetParts, Span, Tone, TreeNode, TreeValue, Usage, Value,
-    Vital,
+    Related, RelatedObject, ReplicaSetPods, Replicas, Section, SetParts, Span, Tone, TreeNode,
+    TreeValue, Usage, Value, Vital,
 };
 pub use page::{PageId, SEND_HEADER};
 pub use report::{Fact, FactId, Hidden, OpenIssue, Report, SaveReport};

@@ -82,6 +82,7 @@ test("an agent's open of a pod in the space whose list has the keys leaves the l
   const { workbench, grid, open } = await keysInPods();
   await open("prod-eu", POD);
   expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/home",
     "twigo://prod-eu/list/v1/pods",
     "twigo://prod-eu/object//v1/pods/default/web-1",
   ]);
@@ -104,6 +105,7 @@ test("an agent's open of a draft adds its tab and leaves the list in front with 
   fake.reply("schema_get", "{}");
   await open("prod-eu", { kind: "draft", id });
   expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/home",
     "twigo://prod-eu/list/v1/pods",
     `twigo://prod-eu/draft/${id}`,
   ]);
@@ -203,5 +205,8 @@ test("an agent's open in another space leaves the space, the list and the keys a
     workbench.spaces.select("staging");
   });
   await settle();
-  expect(tabsIn("editor")).toEqual(["twigo://staging/list/v1/pods"]);
+  expect(tabsIn("editor")).toEqual([
+    "twigo://staging/home",
+    "twigo://staging/list/v1/pods",
+  ]);
 });

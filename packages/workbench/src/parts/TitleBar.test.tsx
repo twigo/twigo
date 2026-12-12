@@ -15,7 +15,10 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
-import { confirmAsking, inWorkbench } from "../testing";
+import { Changes } from "../changes";
+import type { EditorScope } from "../editors/registry";
+import { confirmAsking, inWorkbench, nameOf, tabOf } from "../testing";
+import { EditorArea } from "./EditorArea";
 import { TitleBar } from "./TitleBar";
 
 const unsized = globalThis.ResizeObserver;
@@ -48,7 +51,7 @@ afterEach(() => {
   globalThis.ResizeObserver = unsized;
 });
 
-const COPIES = { words: 400, search: 60 };
+const COPIES = { words: 400, goTo: 110, goToFolded: 60 };
 
 function measure(width: number, copies: Partial<typeof COPIES> = COPIES) {
   const sizes: Record<string, number> = { ...COPIES, ...copies };
@@ -149,7 +152,7 @@ test("the breadcrumb follows the space and its namespace scope", async () => {
   ).toBe("payments");
 });
 
-test("several namespaces read as the scope chip does, the first name and how many follow, with every name in the tooltip and a name that holds what is shown", async () => {
+test("several namespaces read as the first name and how many follow, with every name in the tooltip and a name that holds what is shown", async () => {
   const { workbench, container } = await mounted();
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
@@ -198,9 +201,9 @@ test("the bar is tinted with the active context's colour, an automatic or a chos
   });
 });
 
-test("the search opens quick access, and the bar has no part toggles", async () => {
+test("Go to opens quick access with an empty field, and the bar has no part toggles", async () => {
   const { workbench } = await mounted();
-  fireEvent.click(screen.getByRole("button", { name: /Search prod-eu/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Go to" }));
   expect(workbench.quickAccess.session?.value).toBe("");
   expect(screen.queryByRole("button", { name: /Toggle/ })).toBeNull();
 });
@@ -476,34 +479,34 @@ test("a type other than Production has its chip", async () => {
   ).toBeTruthy();
 });
 
-test("the search folds to an icon that keeps its key hint and still opens quick access", async () => {
+test("Go to folds to its icon and its key, which still open quick access", async () => {
   const { workbench } = await mounted();
-  const search = () => screen.getByRole("button", { name: "Search prod-eu" });
+  const goTo = () => screen.getByRole("button", { name: "Go to" });
   measure(1280);
-  expect(search().textContent).toBe("Search prod-eu⌘P");
+  expect(goTo().textContent).toBe("Go to⌘P");
 
-  measure(1100);
-  expect(search().textContent).toBe("⌘P");
-  fireEvent.click(search());
+  measure(590);
+  expect(goTo().textContent).toBe("⌘P");
+  fireEvent.click(goTo());
   expect(workbench.quickAccess.session?.value).toBe("");
 
   measure(1280);
-  expect(search().textContent).toBe("Search prod-eu⌘P");
+  expect(goTo().textContent).toBe("Go to⌘P");
 });
 
-test("the search is named by what it shows, its text or, folded, its icon as an image, and its keys are a shortcut that aria-keyshortcuts says", async () => {
+test("Go to is named by what it shows, its text or, folded, its icon as an image, and its keys are a shortcut that aria-keyshortcuts says", async () => {
   await mounted();
-  const search = () => screen.getByRole("button", { name: "Search prod-eu" });
-  for (const width of [1280, 1100]) {
+  const goTo = () => screen.getByRole("button", { name: "Go to" });
+  for (const width of [1280, 590]) {
     measure(width);
-    expect(search().hasAttribute("aria-label")).toBe(false);
-    expect(search().getAttribute("aria-keyshortcuts")).toBe("Meta+P");
-    expect(search().querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
+    expect(goTo().hasAttribute("aria-label")).toBe(false);
+    expect(goTo().getAttribute("aria-keyshortcuts")).toBe("Meta+P");
+    expect(goTo().querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
       "true",
     );
   }
-  expect(search().querySelector("[role=img]")?.getAttribute("aria-label")).toBe(
-    "Search prod-eu",
+  expect(goTo().querySelector("[role=img]")?.getAttribute("aria-label")).toBe(
+    "Go to",
   );
 });
 
@@ -516,7 +519,7 @@ test("the chip folds to its icon last, its words kept for the tooltip and the po
     });
   measure(1100);
   expect(chip().textContent).toBe("Production · read-only");
-  measure(700);
+  measure(590);
   expect(chip().textContent).toBe("Production · read-only");
 
   measure(500);
@@ -544,38 +547,28 @@ test("a folded chip of a type with no icon of its own still shows one", async ()
   expect(chip.querySelector("svg")).toBeNull();
 });
 
-test("the search leaves the middle before the chip folds, and comes back to it as the bar widens", async () => {
-  const { container } = await mounted();
+test("Go to folds before the chip does, and both come back as the bar widens", async () => {
+  await mounted();
   await settled();
-  const columns = () =>
-    container.querySelector("header")?.style.gridTemplateColumns;
+  const goTo = () => screen.getByRole("button", { name: "Go to" }).textContent;
   const words = () =>
     screen.getByRole("button", { name: /^Mode of prod-eu/ }).textContent;
   measure(1440);
-  const centred = columns();
-  measure(1100);
-  expect(columns()).toBe(centred);
-  measure(700);
-  expect(columns()).not.toBe(centred);
-  expect(
-    columns()
-      ?.replace(/\([^)]*\)/g, "()")
-      .split(" "),
-  ).toHaveLength(2);
-  expect(words()).toBe("Production · read-only");
+  expect([goTo(), words()]).toEqual(["Go to⌘P", "Production · read-only"]);
+  measure(590);
+  expect([goTo(), words()]).toEqual(["⌘P", "Production · read-only"]);
   measure(500);
-  expect(words()).toBe("");
+  expect([goTo(), words()]).toEqual(["⌘P", ""]);
   measure(1440);
-  expect(columns()).toBe(centred);
-  expect(words()).toBe("Production · read-only");
+  expect([goTo(), words()]).toEqual(["Go to⌘P", "Production · read-only"]);
 });
 
-test("a bar that has not been measured shows the search and the chip whole", async () => {
+test("a bar that has not been measured shows Go to and the chip whole", async () => {
   await mounted();
   await settled();
-  expect(
-    screen.getByRole("button", { name: "Search prod-eu" }).textContent,
-  ).toBe("Search prod-eu⌘P");
+  expect(screen.getByRole("button", { name: "Go to" }).textContent).toBe(
+    "Go to⌘P",
+  );
   expect(
     screen.getByRole("button", { name: /^Mode of prod-eu/ }).textContent,
   ).toBe("Production · read-only");
@@ -635,16 +628,236 @@ test("the first namespace is cut in the middle too, its end staying, and All nam
   ]);
 });
 
-test("with no active space the bar shows the search whole, whatever the last space's breadcrumb took", async () => {
+test("with no active space the bar shows Go to whole, whatever the last space's breadcrumb took", async () => {
   const { workbench } = await mounted();
-  const search = () => screen.getByRole("button", { name: /^Search / });
-  measure(1100);
-  expect(search().textContent).toBe("⌘P");
+  const goTo = () => screen.getByRole("button", { name: "Go to" });
+  measure(590);
+  expect(goTo().textContent).toBe("⌘P");
   vi.spyOn(workbench.spaces, "active", "get").mockReturnValue(undefined);
   act(() => {
     workbench.spaces.changes.emit();
   });
-  measure(1100);
+  measure(590);
   expect(screen.queryByRole("button", { name: /^Switch space/ })).toBeNull();
-  expect(search().textContent).toBe("Search Twigo⌘P");
+  expect(goTo().textContent).toBe("Go to⌘P");
+});
+
+let shown: EditorScope | undefined;
+const scoped = new Changes();
+
+async function withEditors() {
+  const workbench = await testWorkbench(threeSpaces());
+  workbench.editors.register({
+    kind: "note",
+    title: nameOf,
+    component: ({ uri }) => <p>{uri}</p>,
+  });
+  workbench.editors.register({
+    kind: "placed",
+    title: nameOf,
+    scope: () => shown,
+    scopeChanges: scoped,
+    component: ({ uri }) => <p>{uri}</p>,
+  });
+  const view = render(
+    <>
+      <TitleBar />
+      <EditorArea />
+    </>,
+    { wrapper: inWorkbench(workbench) },
+  );
+  return { workbench, ...view };
+}
+
+const NOTE = (name: string) => `twigo://prod-eu/note/${name}`;
+
+const editorCrumb = (container: HTMLElement) =>
+  container.querySelector("header > div:first-child > span");
+
+const lastCrumb = (container: HTMLElement) =>
+  container.querySelector("header > div:first-child > span:last-child");
+
+test("the breadcrumb ends with the active editor's title, a fact in the strong role that follows the active editor and its renames", async () => {
+  const { workbench, container } = await withEditors();
+  expect(editorCrumb(container)).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Select namespace, All namespaces" })
+      .nextElementSibling,
+  ).toBeNull();
+
+  act(() => {
+    workbench.editors.open(NOTE("deployments"));
+  });
+  const crumb = editorCrumb(container);
+  expect(crumb?.textContent).toBe("deployments");
+  expect(crumb?.tagName).toBe("SPAN");
+  expect(crumb?.classList.contains("text-strong")).toBe(true);
+  expect(crumb?.classList.contains("font-medium")).toBe(true);
+  expect(crumb?.previousElementSibling?.tagName).toBe("svg");
+
+  act(() => {
+    workbench.editors.open(NOTE("pods"));
+  });
+  expect(editorCrumb(container)?.textContent).toBe("pods");
+
+  act(() => {
+    workbench.editors.setTitle(NOTE("pods"), "Pods · checkout");
+  });
+  expect(editorCrumb(container)?.textContent).toBe("Pods · checkout");
+
+  act(() => {
+    workbench.editors.close(NOTE("pods"));
+    workbench.editors.close(NOTE("deployments"));
+  });
+  expect(editorCrumb(container)).toBeNull();
+});
+
+test("the editor's title is cut in the middle at its floor, its end staying, and a short one is whole", async () => {
+  const { workbench, container } = await withEditors();
+  act(() => {
+    workbench.editors.open(NOTE("checkout-api-7f9d8c6b5-x2x9z"));
+  });
+  const shown = () => [
+    ...(editorCrumb(container)?.firstElementChild?.children ?? []),
+  ];
+  expect(shown().map((part) => part.textContent)).toEqual([
+    "checkout-ap",
+    "i-7f9d8c6b5-",
+    "x2x9z",
+  ]);
+  act(() => {
+    workbench.editors.open(NOTE("pods"));
+  });
+  expect(shown()).toEqual([]);
+  expect(editorCrumb(container)?.textContent).toBe("pods");
+});
+
+const PLACED = "twigo://prod-eu/placed/deployments";
+const SAYS = "This list shows payments, auth whatever the space's scope is";
+
+test("an editor with namespaces of its own puts them in the breadcrumb as a fact marked with a pin, in place of the space's scope, and its tab says them", async () => {
+  shown = { namespaces: ["payments", "auth"], tooltip: SAYS, own: true };
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const fact = screen.getByRole("group", { name: SAYS });
+  expect(fact.textContent).toBe("payments+1");
+  expect(fact.querySelector("svg")).not.toBeNull();
+  expect(fact.tabIndex).toBe(0);
+  expect(
+    screen.queryByRole("button", { name: /^Select namespace/ }),
+  ).toBeNull();
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments · payments, auth",
+  );
+  expect(
+    screen.getByRole("tab", { name: "deployments · payments, auth" }),
+  ).toBe(tabOf(PLACED));
+  expect(
+    screen.getByRole("button", { name: "Close deployments · payments, auth" }),
+  ).toBeTruthy();
+
+  fireEvent.click(fact);
+  expect(workbench.quickAccess.session).toBeUndefined();
+  act(() => {
+    fact.focus();
+  });
+  expect(screen.getByRole("tooltip").textContent).toBe(SAYS);
+});
+
+test("an editor whose namespaces are where its subject is says them with no pin and leaves its title as it is", async () => {
+  shown = {
+    namespaces: ["payments"],
+    tooltip: "checkout-api is in payments",
+    own: false,
+  };
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const fact = screen.getByRole("group", {
+    name: "checkout-api is in payments",
+  });
+  expect(fact.textContent).toBe("payments");
+  expect(fact.querySelector("svg")).toBeNull();
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments",
+  );
+});
+
+test("the scope crumb is the space's again where the editor says nothing of its own or another editor is active, and follows what the editor says as it changes", async () => {
+  shown = undefined;
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  const picker = () =>
+    screen.queryByRole("button", { name: "Select namespace, All namespaces" });
+  expect(picker()).not.toBeNull();
+
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  act(() => {
+    scoped.emit();
+  });
+  expect(picker()).toBeNull();
+  expect(screen.getByRole("group", { name: SAYS })).toBeTruthy();
+
+  act(() => {
+    workbench.editors.open(NOTE("pods"));
+  });
+  expect(picker()).not.toBeNull();
+  expect(screen.queryByRole("group", { name: SAYS })).toBeNull();
+});
+
+test("a tab's name is the words it shows, and the breadcrumb ends with the title without the namespaces its scope crumb says", async () => {
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  const { workbench, container } = await withEditors();
+  const other = "twigo://prod-eu/placed/pods";
+  act(() => {
+    workbench.editors.open(PLACED);
+    workbench.editors.open(other);
+  });
+  expect(screen.getByRole("tab", { name: "deployments · payments" })).toBe(
+    tabOf(PLACED),
+  );
+  expect(screen.getByRole("tab", { name: "pods · payments" })).toBe(
+    tabOf(other),
+  );
+  expect(lastCrumb(container)?.textContent).toBe("pods");
+  expect(workbench.editors.title(PLACED)).toBe("deployments");
+
+  act(() => {
+    workbench.editors.setTitle(other, "Pods");
+  });
+  expect(screen.getByRole("tab", { name: "Pods · payments" })).toBe(
+    tabOf(other),
+  );
+  expect(lastCrumb(container)?.textContent).toBe("Pods");
+});
+
+test("a tab takes the namespaces into its name as its editor's scope changes, and drops them when the scope is the space's", async () => {
+  shown = undefined;
+  const { workbench } = await withEditors();
+  act(() => {
+    workbench.editors.open(PLACED);
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe("deployments");
+
+  shown = { namespaces: ["payments"], tooltip: SAYS, own: true };
+  act(() => {
+    scoped.emit();
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe(
+    "deployments · payments",
+  );
+  expect(tabOf(PLACED).querySelector(".twigo-tab-title")?.textContent).toBe(
+    "deployments · payments",
+  );
+
+  shown = undefined;
+  act(() => {
+    scoped.emit();
+  });
+  expect(tabOf(PLACED).getAttribute("aria-label")).toBe("deployments");
 });

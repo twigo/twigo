@@ -11,7 +11,8 @@ use serde_json::Value;
 use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
-    IpcError, ObjectEvent, Overview, RevisionPods, Section, Span, Tone, Value as Shown, Vital,
+    IpcError, ObjectEvent, Overview, Replicas, RevisionPods, Section, Span, Tone, Value as Shown,
+    Vital,
 };
 
 #[derive(Deserialize)]
@@ -519,18 +520,21 @@ fn a_deployment_shows_its_rollout_and_lists_the_pods_of_its_replica_sets() {
     let new = pod["metadata"]["ownerReferences"][0]["name"]
         .as_str()
         .unwrap();
-    let rollout = fields(overview, "core.rollout");
+    let rollout = replicas(overview);
+    assert_eq!(rollout.desired, 2);
     assert_eq!(
-        shown(field(rollout, "New ReplicaSet")),
-        format!("{new} (2/2 replicas created)")
+        groups(rollout),
+        [(Some(2), new.to_owned(), [2, 0, 0], Tone::Success)],
+        "the ReplicaSet scaled to zero is the History view's"
     );
-    assert_eq!(shown(field(rollout, "Old ReplicaSets")), "none");
-    assert!(
-        section(overview, "core.rollout")
-            .blocks
-            .iter()
-            .all(|block| matches!(block, Block::Fields { .. })),
-        "its revisions are the History view's"
+    let target = &rollout.groups[0].replica_set;
+    assert_eq!(
+        (target.group.as_str(), target.kind.as_str()),
+        ("apps", "ReplicaSet")
+    );
+    assert_eq!(
+        target.namespace,
+        pod["metadata"]["namespace"].as_str().map(str::to_owned)
     );
     let recorded = recorded().remove("deployment").unwrap();
     let Found::Listed { objects } = &recorded.facts[0].found else {
@@ -575,11 +579,176 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         .iter()
         .map(|field| field.label.as_str())
         .collect();
+    assert_eq!(labels, ["Replicas"], "no ReplicaSet to draw yet");
+}
+
+fn replicas(overview: &Overview) -> &Replicas {
+    match &section(overview, "core.rollout").blocks[..] {
+        [Block::Replicas(replicas)] => replicas,
+        blocks => panic!("no replicas in the rollout: {blocks:?}"),
+    }
+}
+
+type Group = (Option<u64>, String, [u32; 3], Tone);
+
+fn groups(replicas: &Replicas) -> Vec<Group> {
+    replicas
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.revision,
+                group.replica_set.name.clone(),
+                [group.ready, group.unready, group.missing],
+                group.tone,
+            )
+        })
+        .collect()
+}
+
+fn replica_set<'a>(recorded: &'a mut Recorded, revision: &str) -> &'a mut Value {
+    let deployment = recorded.object["metadata"]["uid"].clone();
+    let Found::Listed { objects } = &mut recorded.facts[0].found else {
+        panic!("listed ReplicaSets");
+    };
+    objects
+        .iter_mut()
+        .find(|rs| {
+            rs["metadata"]["ownerReferences"][0]["uid"] == deployment
+                && rs["metadata"]["annotations"]["deployment.kubernetes.io/revision"] == revision
+        })
+        .unwrap_or_else(|| panic!("no ReplicaSet of revision {revision}"))
+}
+
+fn name_of(recorded: &mut Recorded, revision: &str) -> String {
+    replica_set(recorded, revision)["metadata"]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn run(replica_set: &mut Value, wanted: u64, made: u64, ready: u64) {
+    replica_set["spec"]["replicas"] = wanted.into();
+    replica_set["status"]["replicas"] = made.into();
+    replica_set["status"]["readyReplicas"] = ready.into();
+}
+
+fn rolling_out(recorded: &mut Recorded) {
+    recorded.object["spec"]["replicas"] = 5.into();
+    recorded.object["status"]["replicas"] = 5.into();
+    recorded.object["status"]["updatedReplicas"] = 2.into();
+    recorded.object["status"]["readyReplicas"] = 3.into();
+    run(replica_set(recorded, "1"), 3, 3, 3);
+    run(replica_set(recorded, "2"), 2, 2, 0);
+}
+
+#[test]
+fn a_rollout_in_flight_draws_each_replica_set_s_pods_oldest_revision_first() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let (old, new) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
+    rolling_out(&mut recorded);
+    let overview = edited_from(recorded);
+    let rollout = replicas(&overview);
+    assert_eq!(rollout.desired, 5);
     assert_eq!(
-        labels,
-        ["Replicas", "Revision"],
-        "no ReplicaSet to name yet"
+        groups(rollout),
+        [
+            (Some(1), old, [3, 0, 0], Tone::Success),
+            (Some(2), new, [0, 2, 0], Tone::Warning)
+        ]
     );
+    let rollout = section(&overview, "core.rollout");
+    assert_eq!(
+        (rollout.tone, text(&rollout.summary)),
+        (None, "2/5 updated".to_owned()),
+        "the section says what it said before the bar"
+    );
+}
+
+#[test]
+fn a_stuck_rollout_turns_the_pods_that_are_not_ready_to_danger() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    recorded.object["status"]["conditions"] = serde_json::json!([
+        { "type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded" },
+    ]);
+    let overview = edited_from(recorded);
+    let tones: Vec<Tone> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| group.tone)
+        .collect();
+    assert_eq!(tones, [Tone::Success, Tone::Danger]);
+    assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
+#[test]
+fn a_replica_set_that_made_some_of_its_pods_draws_the_rest_as_missing() {
+    let overview = edited("deployment", |recorded| {
+        recorded.object["spec"]["replicas"] = 5.into();
+        run(replica_set(recorded, "1"), 5, 5, 5);
+        run(replica_set(recorded, "2"), 3, 1, 0);
+    });
+    let rollout = replicas(&overview);
+    assert_eq!(
+        rollout
+            .groups
+            .iter()
+            .map(|group| ([group.ready, group.unready, group.missing], group.tone))
+            .collect::<Vec<_>>(),
+        [([5, 0, 0], Tone::Success), ([0, 1, 2], Tone::Warning)],
+        "8 pods are wanted of 5 desired, which the page says beside the bar"
+    );
+}
+
+#[test]
+fn a_replica_set_without_a_revision_is_drawn_first_as_the_oldest_and_says_no_number() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let (old, new) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
+    run(replica_set(&mut recorded, "1"), 1, 1, 1);
+    replica_set(&mut recorded, "1")["metadata"]["annotations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("deployment.kubernetes.io/revision");
+    let overview = edited_from(recorded);
+    assert_eq!(
+        groups(replicas(&overview)),
+        [
+            (None, old, [1, 0, 0], Tone::Success),
+            (Some(2), new, [2, 0, 0], Tone::Success)
+        ]
+    );
+}
+
+#[test]
+fn a_deployment_scaled_to_zero_wants_none_and_draws_no_replica_set() {
+    let overview = edited("deployment", |recorded| {
+        recorded.object["spec"]["replicas"] = 0.into();
+        recorded.object["status"]["replicas"] = 0.into();
+        recorded.object["status"]["readyReplicas"] = 0.into();
+        recorded.object["status"]["updatedReplicas"] = 0.into();
+        run(replica_set(recorded, "1"), 0, 0, 0);
+        run(replica_set(recorded, "2"), 0, 0, 0);
+    });
+    let rollout = replicas(&overview);
+    assert_eq!(rollout.desired, 0);
+    assert!(rollout.groups.is_empty(), "{:?}", rollout.groups);
+}
+
+#[test]
+fn a_rolled_back_deployment_draws_the_highest_revision_last_whichever_replica_set_is_older() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let (old, new) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
+    run(replica_set(&mut recorded, "1"), 1, 1, 1);
+    replica_set(&mut recorded, "1")["metadata"]["annotations"]["deployment.kubernetes.io/revision"] =
+        "3".into();
+    let overview = edited_from(recorded);
+    let order: Vec<(Option<u64>, String)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| (group.revision, group.replica_set.name.clone()))
+        .collect();
+    assert_eq!(order, [(Some(2), new), (Some(3), old)]);
 }
 
 #[test]
@@ -755,6 +924,10 @@ fn a_claim_names_the_pods_that_use_it() {
 fn edited(name: &str, edit: impl FnOnce(&mut Recorded)) -> Overview {
     let mut recorded = recorded().remove(name).unwrap();
     edit(&mut recorded);
+    edited_from(recorded)
+}
+
+fn edited_from(recorded: Recorded) -> Overview {
     describe(Input {
         object: &recorded.object,
         printed: &recorded.printed,
@@ -803,9 +976,15 @@ fn what_cannot_be_listed_says_so_and_lists_no_pods() {
         "{:?}",
         ids(&deployment)
     );
+    let rollout = fields(&deployment, "core.rollout");
     assert_eq!(
-        shown(field(fields(&deployment, "core.rollout"), "ReplicaSets")),
+        shown(field(rollout, "ReplicaSets")),
         "You may not list them."
+    );
+    assert_eq!(
+        shown(field(rollout, "Replicas")),
+        "2 desired | 2 updated | 2 total | 2 available | 0 unavailable",
+        "the Deployment's own counts stand in for what its ReplicaSets would say"
     );
     let service = edited("service", unavailable);
     let (_, rows) = table(&service, "core.ports");

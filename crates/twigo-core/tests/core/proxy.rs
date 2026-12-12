@@ -290,6 +290,15 @@ async fn answer(
 
 fn api_service(name: &str) -> Response<FakeBody> {
     let (version, group) = name.split_once('.').unwrap();
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    {
+        let status = json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure", "code": 404, "reason": "NotFound" });
+        let mut response = Response::new(body(status.to_string()));
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        return response;
+    }
     if group == "example.com" {
         let status = json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure", "code": 403, "reason": "Forbidden" });
         let mut response = Response::new(body(status.to_string()));
@@ -1072,7 +1081,7 @@ async fn a_dry_run_kube_apiserver_may_not_serve_itself_is_a_write_and_no_ask_dry
 }
 
 #[tokio::test]
-async fn a_dry_run_to_a_group_whose_name_cuts_the_apiservice_url_short_stays_a_write() {
+async fn a_dry_run_to_a_group_a_url_would_cut_short_reads_its_own_apiservice_and_stays_a_write() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = core(dir.path(), &fake).await;
@@ -1099,8 +1108,8 @@ async fn a_dry_run_to_a_group_whose_name_cuts_the_apiservice_url_short_stays_a_w
         .collect();
     assert_eq!(
         seen,
-        ["GET /apis/apiregistration.k8s.io/v1/apiservices/v1.x?y"],
-        "the read was of another APIService, whose answer is not the group's"
+        ["GET /apis/apiregistration.k8s.io/v1/apiservices/v1.x%3Fy"],
+        "the read is of the group's own APIService, which cannot exist"
     );
 }
 

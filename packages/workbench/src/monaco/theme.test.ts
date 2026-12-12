@@ -20,7 +20,7 @@ const COLOURS = {
   "editor.foreground": "content",
   "editorLineNumber.foreground": "quiet",
   "editorLineNumber.activeForeground": "support",
-  "editor.selectionBackground": "selected",
+  "editor.selectionBackground": "selection",
   "editor.lineHighlightBackground": "row-hover",
   "editorIndentGuide.background1": "border-subtle",
   "editorCursor.foreground": "content",

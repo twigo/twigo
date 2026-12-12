@@ -14,7 +14,8 @@ const SIZE = 20;
  * The editors each space opened, newest first, kept in the space's state
  * (ARCHITECTURE 4.5, 4.8): an editor counts each time it becomes the
  * active one, as VS Code's editor history counts it, and again when its
- * title changes meanwhile.
+ * title changes meanwhile. A permanent editor is never one: it is always one
+ * click away.
  */
 export class RecentEditors {
   /** The active editor and its title as last recorded. */
@@ -47,7 +48,9 @@ export class RecentEditors {
     const seen = this.#seen;
     if (seen?.uri === uri && seen?.title === title) return;
     this.#seen =
-      uri === undefined || title === undefined ? undefined : { uri, title };
+      uri === undefined || title === undefined || this.editors.isPermanent(uri)
+        ? undefined
+        : { uri, title };
     const space = this.spaces.active;
     if (!this.#seen || !space) return;
     const entry = this.#seen;

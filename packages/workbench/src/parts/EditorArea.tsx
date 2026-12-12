@@ -28,7 +28,7 @@ import {
   StatusDot,
   UnsavedMark,
 } from "@twigo/ui";
-import { Changes } from "../changes";
+import { NEVER } from "../changes";
 import { parseAddress } from "../editors/address";
 import {
   EDITOR_COMPONENT,
@@ -51,6 +51,7 @@ import {
   TABS_GAP,
   TABS_START,
   TITLE_FLOOR,
+  TITLE_SEPARATOR,
 } from "./strip";
 import { TabTooltip } from "./TabTooltip";
 import { useInertWhile } from "./useInertWhile";
@@ -155,7 +156,7 @@ export function SpaceDock({
     const save = () => {
       workbench.spaces.update(space, (state) => ({
         ...state,
-        [key]: api.toJSON(),
+        [key]: workbench.editors.layout(api),
       }));
     };
     const changes = api.onDidLayoutChange(save);
@@ -174,7 +175,7 @@ export function SpaceDock({
     const saved = workbench.spaces.state(space)[key];
     if (saved) {
       try {
-        ready.fromJSON(saved);
+        ready.fromJSON(workbench.editors.loaded(saved));
       } catch (error) {
         // Dockview 8.8 clears what a failed load added before it rethrows.
         workbench.report(error);
@@ -198,9 +199,10 @@ export function SpaceDock({
     if (unparsed.length > 0) {
       workbench.spaces.update(space, (state) => ({
         ...state,
-        [key]: ready.toJSON(),
+        [key]: workbench.editors.layout(ready),
       }));
     }
+    workbench.editors.addPermanent(ready, area, space);
     if (area === "panel" && ready.groups.length === 0) ready.addGroup();
     setApi(ready);
   };
@@ -226,7 +228,11 @@ export function SpaceDock({
         const uri = pressedEditor(api, target);
         if (uri === undefined) return;
         event.preventDefault();
+        // Dockview's tab strip closes a focused tab on these keys by the
+        // panel's own api, past the editor service, so a permanent tab stops
+        // the press here too.
         event.stopPropagation();
+        if (workbench.editors.isPermanent(uri)) return;
         const next = neighbourTab(api, target);
         const dock = event.currentTarget;
         workbench.editors.dismiss(uri);
@@ -242,6 +248,7 @@ export function SpaceDock({
         rightHeaderActionsComponent={actions}
         watermarkComponent={watermark}
         noPanelsOverlay={area === "panel" ? "emptyGroup" : undefined}
+        disableFloatingGroups={area === "editor"}
         disableAutoResizing
         onReady={onReady}
       />
@@ -436,10 +443,7 @@ export function GroupActions({
   );
 }
 
-/** What `useChanges` watches for an editor that is no session. */
-const NO_SESSIONS = new Changes();
-
-function EditorTab(props: IDockviewPanelHeaderProps) {
+export function EditorTab(props: IDockviewPanelHeaderProps) {
   return (
     <PanelBoundary
       label={props.api.title ?? "Tab"}
@@ -452,14 +456,38 @@ function EditorTab(props: IDockviewPanelHeaderProps) {
   );
 }
 
-function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
+function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const { editors } = useWorkbench();
   useChanges(editors.changes);
   const params = readParams(raw);
   const provider = params && editors.resolve(params.uri);
   const dirty = params !== undefined && editors.isDirty(params.uri);
-  useChanges(provider?.session?.changes ?? NO_SESSIONS);
+  useChanges(provider?.session?.changes ?? NEVER);
   const state = params && provider?.session?.state(params.uri);
+  if (params && provider?.icon && editors.isPermanent(params.uri)) {
+    const Icon = provider.icon;
+    const overflow = tabLocation === "headerOverflow";
+    return (
+      <TabTooltip
+        tooltip={() => provider.tooltip?.(new URL(params.uri))}
+        className="twigo-tab-permanent flex h-full items-center gap-2 text-body"
+      >
+        <span
+          {...(overflow
+            ? { "aria-hidden": true }
+            : { role: "img", "aria-label": api.title ?? "" })}
+          className="flex"
+        >
+          <Icon uri={params.uri} className="size-4 shrink-0 text-support" />
+        </span>
+        {overflow && <span>{api.title}</span>}
+      </TabTooltip>
+    );
+  }
+  const scope = params && provider?.scope?.(new URL(params.uri));
+  const title = api.title ?? "";
+  const cutInTheMiddle =
+    provider?.titleEndTells === true || scope?.own === true;
   return (
     <TabTooltip
       tooltip={() => params && provider?.tooltip?.(new URL(params.uri))}
@@ -480,17 +508,17 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
       )}
       <span
         data-preview={params?.preview ?? false}
-        data-cut={provider?.titleEndTells === true ? "middle" : "end"}
+        data-cut={cutInTheMiddle ? "middle" : "end"}
         className="twigo-tab-title"
       >
-        {provider?.titleEndTells === true ? (
+        {cutInTheMiddle ? (
           <CutInTheMiddle
-            text={api.title ?? ""}
+            text={title}
             floor={TITLE_FLOOR}
             separator={TITLE_SEPARATOR}
           />
         ) : (
-          api.title
+          title
         )}
       </span>
       {state === "ended" && (
@@ -507,7 +535,7 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
           No tabindex either, not even -1: axe fails a focusable control inside a tab. */}
       <div
         role="button"
-        aria-label={`Close ${api.title ?? ""}`}
+        aria-label={`Close ${title}`}
         data-dirty={dirty}
         onPointerDown={(event) => {
           event.preventDefault();
@@ -530,7 +558,7 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
 
 /**
  * What an empty editor area shows: the first watermark a feature registered
- * whose `when` holds, such as the cluster's home, else how to open something.
+ * whose `when` holds, else how to open something.
  */
 function Watermark() {
   const { views, keys, spaces, keybindings } = useWorkbench();
@@ -565,8 +593,6 @@ const HINTS: readonly { command: string; label: string }[] = [
   { command: "workbench.action.showCommands", label: "Show all commands" },
   { command: "workbench.action.quickOpenHelp", label: "Quick access help" },
 ];
-
-const TITLE_SEPARATOR = /[-:/]/;
 
 const COMPONENTS = { [EDITOR_COMPONENT]: EditorPanel };
 const TABS = { [EDITOR_TAB]: EditorTab };

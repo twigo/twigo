@@ -196,6 +196,13 @@
       "fields": { "n": 2 }
     },
     {
+      "name": "a space's home, with an empty rest",
+      "address": "twigo://prod-eu/home",
+      "space": "prod-eu",
+      "kind": "home",
+      "fields": {}
+    },
+    {
       "name": "a change an agent proposed, by the id the core gave it",
       "address": "twigo://prod-eu/draft/0123456789abcdef0123456789abcdef",
       "space": "prod-eu",
@@ -426,6 +433,10 @@
       "address": "twigo://prod-eu/manifest/manifest-1"
     },
     {
+      "name": "a home with a path",
+      "address": "twigo://prod-eu/home/payments"
+    },
+    {
       "name": "a draft whose id has a capital",
       "address": "twigo://prod-eu/draft/0123456789ABCDEF0123456789abcdef"
     },
@@ -472,6 +483,10 @@
     {
       "name": "a shared link to a diff",
       "address": "twigo:///share/diff/apply?editor=twigo%3A%2F%2Fprod-eu%2Fmanifest%2F1&cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a space's home",
+      "address": "twigo:///share/home?cluster=https%3A%2F%2F10.0.0.1%3A6443"
     },
     {
       "name": "a shared link to a draft, which holds a proposal and no more of the cluster",

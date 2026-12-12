@@ -10,6 +10,8 @@ Decided 2026-10-31, in step 5 of M0 (ARCHITECTURE 4.9).
   - in CSS: hex colours, colour functions and named colours, also in custom properties, and palette utilities in `@apply`.
 - `var(--token)` and `color-mix()` over tokens stay allowed.
 - A new colour is a new token, with both themes, in `theme.css`.
+- An editor's text selection, Monaco's in the YAML and diff editors, takes `--selection`, a tint of the brand, and not the list's neutral `--selected`: it is selected text, which is neither a link nor a selected row, so blue is fine there, and the rule that leaves the brand to matches, focus and primary actions is about text.
+  It stands apart from `--row-active`, the fill Monaco draws on the other occurrences of the selected text, by at least the step the brand tint of the row's selection gave before it went neutral, 1.088 in light and 1.263 in dark over the editor (WCAG 2 ratio, colorjs.io 0.7.1 on the tokens of `origin/main` at `2cc73b59`, 2026-12-12); `packages/ui/src/styles/roles.test.ts` holds that and the content and support roles at 4.5:1 on it.
 
 ## Why
 

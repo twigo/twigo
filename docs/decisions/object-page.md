@@ -1,6 +1,6 @@
 # An object's page says each thing once, never folds a finding away, and holds still as the selection moves
 
-Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19 (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
+Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19; a Deployment's Rollout by ReplicaSet on 2026-12-12 (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
 
 ## Context
 
@@ -13,6 +13,8 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
 
 - **The page says a thing once.**
   - A pod's phase and readiness are the pill and the vitals, not rows; its node, addresses, class and scheduling are in Placement, its volumes in Storage and its policies in Configuration; no section of a pod, a Deployment, a StatefulSet, a DaemonSet or a node is named after the kind, where a Job's, a CronJob's, a Service's, an Ingress's and a claim's first section is.
+  - A Deployment's Rollout says which revision runs where, once: a bar of its desired pods grouped by the ReplicaSet that runs them, and a line for each ReplicaSet with its revision, its link and its pods ready.
+    It holds no kubectl line of counts, no `Revision` field that repeats the vital and no fields naming the new and the old ReplicaSets.
   - A condition is a chip, and says why in a line only where it is wrong and no finding explains it (`Condition.explained`).
   - A pod's usage is its vitals' CPU and Memory and a line on each container, never a section; a node's has one.
   - A sentence in the header is the first finding's title, else the vitals in words, and the pill's word is the list's own, so the page and the list never say two things.
@@ -78,8 +80,8 @@ The driver is in no commit.
 
 ## Where it is implemented
 
-- The contract: `Header`, `Section.summary`, `tone` and `fold`, `Field.default`, `Condition.explained`, `EventList.listed` and `Value::Spans` in [`crates/twigo-ipc/src/object.rs`](../../crates/twigo-ipc/src/object.rs).
+- The contract: `Header`, `Section.summary`, `tone` and `fold`, `Field.default`, `Condition.explained`, `EventList.listed`, `Value::Spans` and `Block::Replicas` in [`crates/twigo-ipc/src/object.rs`](../../crates/twigo-ipc/src/object.rs).
 - The core: the kinds' layouts, summaries, findings, sentences and vitals in [`crates/twigo-describe/src`](../../crates/twigo-describe/src), `layout.rs` for the order, tones and folds, `header.rs` for the owner and the sentence.
-- The page: [`packages/kube/src/object`](../../packages/kube/src/object), and [`Details.tsx`](../../packages/kube/src/Details.tsx) for the inspector: `Overview.tsx`, `outline.ts` and `overviewStates.ts` for folds, `pageFilter.ts` and `pageStates.ts` for the filter and the place, `HeaderLines.tsx`, `Vitals.tsx`, `verdict.ts`, `ObjectEditor.tsx` and `pageStage.ts`.
+- The page: [`packages/kube/src/object`](../../packages/kube/src/object), and [`Details.tsx`](../../packages/kube/src/Details.tsx) for the inspector: `Overview.tsx`, `outline.ts` and `overviewStates.ts` for folds, `pageFilter.ts` and `pageStates.ts` for the filter and the place, `ReplicasView.tsx` for a Deployment's rollout, `HeaderLines.tsx`, `Vitals.tsx`, `verdict.ts`, `ObjectEditor.tsx` and `pageStage.ts`.
 - The fixture the webview's tests read: [`objects.json`](../../packages/protocol/src/testing/fixtures/objects.json), written by the core's `overviews` test.
 - The rule [`.claude/rules/object-page.md`](../../.claude/rules/object-page.md) holds it for work in these files.
