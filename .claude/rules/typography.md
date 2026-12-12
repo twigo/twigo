@@ -7,7 +7,7 @@ paths:
 # Typography
 
 - Colour text only through the four roles and the tones ([decision](../../docs/decisions/text-roles-and-type-scale.md)): `text-strong` for titles and the row in hand, `text-content` for names, values and messages, `text-support` for labels, headers and secondary columns, `text-quiet` for timestamps, units, zeros and hints; a field's placeholder on its well is `text-support`, since the well takes quiet under 4.5:1.
-  Beyond them only the brand for matches and accents, a filled surface's own foreground token, and a log's ANSI colours.
+  Beyond them only the brand for matches, primary actions and accents, a filled surface's own foreground token, and a log's ANSI colours.
   A link is `text-content` underlined 1 px in the quiet role, 3 px off the text, and the underline takes the content colour on hover and focus (`LinkButton`); never the brand.
 - Two adjacent texts in different roles differ by 25 Lc or by a second cue: a size step or the other weight.
   Of neighbouring roles only content and support in dark part by lightness alone; in the light theme content and support are 20.5 Lc apart and support and quiet 8.8, and no light values give both steps 25 Lc while quiet keeps 4.5:1 on the shell, so there the second cue carries the rule.
