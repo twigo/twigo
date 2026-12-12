@@ -14,6 +14,7 @@ import {
 } from "./background";
 import { held, type Marks } from "./hold";
 import { driveHome, type HomeResults } from "./home";
+import { drivePalette, type PaletteResults } from "./palette";
 import type { ListProbe, Probe } from "./probe";
 
 /** From the click that opens the list, as long as a part may take to be ready before the case reports it unready. */
@@ -49,7 +50,11 @@ interface BackgroundSpec {
   kind: "background";
 }
 
-type Spec = ListSpec | HomeSpec | BackgroundSpec;
+interface PaletteSpec {
+  kind: "palette";
+}
+
+type Spec = ListSpec | HomeSpec | BackgroundSpec | PaletteSpec;
 
 /**
  * What `TWIGO_BENCH_CASE` may name. The reader cases open the space of the
@@ -77,6 +82,7 @@ export const CASES: Record<string, Spec> = {
   },
   home: { kind: "home" },
   background: { kind: "background" },
+  palette: { kind: "palette" },
 };
 
 /** How many contexts the case's kubeconfig lists: the cluster's, and for `background` a copy of it. */
@@ -161,7 +167,7 @@ export async function driveCase(
     openedAt: number;
     lowPowerMode: () => Promise<boolean>;
   },
-): Promise<CaseResults | HomeResults | BackgroundResults> {
+): Promise<CaseResults | HomeResults | BackgroundResults | PaletteResults> {
   const spec = CASES[name];
   if (!spec) throw new Error(`no case ${name}`);
   await refuseLowPowerMode(lowPowerMode);
@@ -170,6 +176,8 @@ export async function driveCase(
       return driveBackground(workbench, { space, steady });
     case "home":
       return driveHome({ openedAt, steady, visible });
+    case "palette":
+      return drivePalette(workbench, { steady, visible });
     case "list":
       return driveList(workbench, probe, space, spec, { steady, visible });
   }

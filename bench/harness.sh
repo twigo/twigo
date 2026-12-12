@@ -14,14 +14,14 @@
 # namespaces, reader-30, reader-100 and reader-300, the list of a ServiceAccount that may read
 # that many, deployments, the admin's Deployments list of every namespace, home, the admin's
 # space with its home held for a minute, and background, a copy of the admin's context opened as a
-# space and left behind the first's home while the window is hidden for 3 minutes; the report
-# shows them and never judges them. Last it reads WebKit's own record of the full run's page, each
-# change of its activity state, from the unified log into activity.ndjson, which the report reads
-# how long the page was visually idle from, and prints the report. Without a kubeconfig it creates
-# the cluster (bench/cluster.sh up bench with the nodes the count needs, then twigo-bench fixture
-# apply) and deletes it at the end; a given one must be the fixture for the count already, which
-# twigo-bench fixture check says first. The terminal runs the kubectl of PATH. report.json and the
-# files it is built from land in $TWIGO_BENCH_DIR/harness.
+# space and left behind the first's home while the window is hidden for 3 minutes, and palette,
+# ⌘P opened on the home twice; the report shows them and never judges them. Last it reads WebKit's
+# own record of the full run's page, each change of its activity state, from the unified log into
+# activity.ndjson, which the report reads how long the page was visually idle from, and prints the
+# report. Without a kubeconfig it creates the cluster (bench/cluster.sh up bench with the nodes the
+# count needs, then twigo-bench fixture apply) and deletes it at the end; a given one must be the
+# fixture for the count already, which twigo-bench fixture check says first. The terminal runs the
+# kubectl of PATH. report.json and the files it is built from land in $TWIGO_BENCH_DIR/harness.
 set -euo pipefail
 
 RATE=100
@@ -42,7 +42,7 @@ WINDOWS=4
 SESSIONS_NAMESPACE=bench-sessions
 FORWARD_PORT=8080
 # As many as the driver's CASES (apps/desktop/bench/case.ts).
-CASES="five reader-30 reader-100 reader-300 deployments home background"
+CASES="five reader-30 reader-100 reader-300 deployments home background palette"
 READERS_NAMESPACE=bench-readers
 
 usage() {
@@ -510,9 +510,9 @@ hidden_window() {
   cpu_sample "$IDLE_SETTLE" "$BACKGROUND_SAMPLE" idle apiserver-idle || return 1
 }
 
-# One case, a fresh launch of the app on clean app data, with the API server's /metrics
-# around it and the connections the app held once it settled. A step that fails ends the case,
-# and the next one runs.
+# One case, a fresh launch of the app on clean app data, with the API server's /metrics around it
+# and at steady.json, and the connections the app held once it settled. A step that fails ends the
+# case, and the next one runs.
 case_phase() {
   local kubeconfig_of_case=$kubeconfig status=0
   work=$out/cases/$1
@@ -534,6 +534,7 @@ case_phase() {
     { fail "the API server's metrics could not be read" || return 1; }
   launch_app TWIGO_KUBECONFIG="$kubeconfig_of_case" TWIGO_BENCH_CASE="$1"
   wait_for steady.json 240 || return 1
+  metrics apiserver-steady || return 1
   jq -n --argjson established "$(connections "$port")" '{established: $established}' \
     >"$work/connections.json" || return 1
   case $1 in

@@ -140,7 +140,7 @@ test("every case asks for Low Power Mode before it opens the list, and goes on w
       }),
     ).rejects.toBe(opened);
   }
-  for (const name of ["home", "background"]) {
+  for (const name of ["home", "background", "palette"]) {
     await expect(
       driveCase({} as unknown as Workbench, probe, {
         ...steps,
@@ -454,7 +454,7 @@ test("the background case needs the copy of the context, and the case's contexts
     document.body.replaceChildren();
   }
   expect(Object.keys(CASES).map((name) => contextsOf(name))).toEqual([
-    1, 1, 1, 1, 1, 1, 2,
+    1, 1, 1, 1, 1, 1, 2, 1,
   ]);
   expect(contextsOf(null)).toBe(1);
   expect(Object.keys(CASES).map((name) => hiddenFor(name))).toEqual([
@@ -465,8 +465,134 @@ test("the background case needs the copy of the context, and the case's contexts
     undefined,
     undefined,
     195,
+    undefined,
   ]);
   expect(foregroundOf(["kind-bench-background", "kind-bench"])).toBe(
     "kind-bench",
   );
+});
+
+function showPalette(rows: number): void {
+  const field = element("input");
+  field.setAttribute("role", "combobox");
+  field.setAttribute("aria-label", "Quick access");
+  const list = element("div");
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Suggestions");
+  for (let row = 0; row < rows; row++) {
+    const option = element("div");
+    option.setAttribute("role", "option");
+    list.append(option);
+  }
+  for (const part of [field, list]) {
+    part.setAttribute("data-palette", "");
+    document.body.append(part);
+  }
+}
+
+test("the palette case presses the key quick access is bound to on the home, twice, 5 s apart, and times the first rows of each", async () => {
+  const clock = stubbedFrames();
+  const steps: string[] = [];
+  vi.mocked(sleep).mockImplementation((ms) => {
+    steps.push(`sleep ${String(ms)}`);
+    return Promise.resolve();
+  });
+  let opens = 0;
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      steps.push("Escape");
+      clock.schedule(clock.frames() + 1, () => {
+        document.querySelectorAll("[data-palette]").forEach((part) => {
+          part.remove();
+        });
+      });
+    } else if (event.code === "KeyP" && event.metaKey && !event.ctrlKey) {
+      opens++;
+      steps.push("⌘P");
+      const rows = opens === 1 ? 3 : 4;
+      clock.schedule(clock.frames() + (opens === 1 ? 2 : 1), () => {
+        showPalette(rows);
+      });
+    }
+  };
+  window.addEventListener("keydown", onKey);
+  home("kind-bench");
+  const workbench = {
+    keybindings: {
+      primary: (command: string) =>
+        command === "workbench.action.quickOpen"
+          ? {
+              presses: [
+                {
+                  code: "KeyP",
+                  ctrl: false,
+                  shift: false,
+                  alt: false,
+                  meta: true,
+                },
+              ],
+            }
+          : undefined,
+    },
+  } as unknown as Workbench;
+  try {
+    const results = await driveCase(workbench, {} as unknown as Probe, {
+      name: "palette",
+      space: "kind-bench",
+      openedAt: 0,
+      steady: () => {
+        steps.push("steady");
+        return Promise.resolve();
+      },
+      visible: () => {
+        steps.push("visible");
+        return Promise.resolve();
+      },
+      lowPowerMode: () => Promise.resolve(false),
+    });
+    expect(steps).toEqual([
+      "steady",
+      "sleep 3000",
+      "⌘P",
+      "Escape",
+      "sleep 5000",
+      "⌘P",
+      "Escape",
+      "sleep 25000",
+      "visible",
+      "sleep 30000",
+    ]);
+    expect(results).toEqual({
+      cold: { firstRowsMs: 200, rows: 3 },
+      warm: { firstRowsMs: 100, rows: 4 },
+    });
+  } finally {
+    window.removeEventListener("keydown", onKey);
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  }
+});
+
+test("the palette case says that quick access has no key where nothing opens it", async () => {
+  stubbedFrames();
+  home("kind-bench");
+  try {
+    await expect(
+      driveCase(
+        { keybindings: { primary: () => undefined } } as unknown as Workbench,
+        {} as unknown as Probe,
+        {
+          name: "palette",
+          space: "kind-bench",
+          openedAt: 0,
+          steady: () => Promise.resolve(),
+          visible: () => Promise.resolve(),
+          lowPowerMode: () => Promise.resolve(false),
+        },
+      ),
+    ).rejects.toThrow("workbench.action.quickOpen has no key");
+  } finally {
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  }
 });

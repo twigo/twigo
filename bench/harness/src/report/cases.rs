@@ -5,6 +5,7 @@
 mod background;
 mod deployments;
 mod home;
+mod palette;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -19,7 +20,7 @@ use crate::stats::Spread;
 /// The cases of one pod list, which share their rows.
 const LISTS: [&str; 4] = ["five", "reader-30", "reader-100", "reader-300"];
 
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 8] = [
     "five",
     "reader-30",
     "reader-100",
@@ -27,6 +28,7 @@ pub const NAMES: [&str; 7] = [
     "deployments",
     "home",
     "background",
+    "palette",
 ];
 
 /// As long as `apps/desktop/bench/case.ts` waits for every part of the list to be ready.
@@ -93,6 +95,7 @@ pub enum Measured {
     List(Box<Listed>),
     Home(home::Home),
     Background(background::Background),
+    Palette(palette::Palette),
 }
 
 pub struct Case {
@@ -108,6 +111,7 @@ impl Measured {
         match name {
             "home" => home::Home::read(dir).map(Measured::Home),
             "background" => background::Background::read(dir).map(Measured::Background),
+            "palette" => palette::Palette::read(dir).map(Measured::Palette),
             _ => Listed::read(dir).map(|listed| Measured::List(Box::new(listed))),
         }
     }
@@ -455,6 +459,7 @@ pub fn report(case: &Case) -> CaseReport {
         "deployments" => &deployments::LABELS,
         "home" => &home::LABELS,
         "background" => &background::LABELS,
+        "palette" => &palette::LABELS,
         _ => &LABELS,
     };
     let values = match &case.measured {
@@ -462,6 +467,7 @@ pub fn report(case: &Case) -> CaseReport {
         Ok(Measured::List(listed)) => values(case.name, listed),
         Ok(Measured::Home(held)) => home::values(held),
         Ok(Measured::Background(left)) => background::values(left),
+        Ok(Measured::Palette(opened)) => palette::values(opened),
         Err(why) => std::iter::once(format!("not measured: {why}"))
             .chain(std::iter::repeat_n("-".to_owned(), labels.len() - 1))
             .collect(),
@@ -1187,5 +1193,84 @@ apiserver_watch_list_duration_seconds_count{group="",resource="pods",scope="clus
             "{}",
             case.rows[0].value
         );
+    }
+
+    fn palette_case(run: &Path, snapshots: (&str, &str)) -> std::path::PathBuf {
+        let dir = run.join("cases").join("palette");
+        std::fs::create_dir_all(&dir).unwrap();
+        put(
+            &dir,
+            "case.json",
+            serde_json::json!({
+                "cold": { "firstRowsMs": 412.0, "rows": 50 },
+                "warm": { "firstRowsMs": 38.0, "rows": 1 },
+            }),
+        );
+        std::fs::write(dir.join("apiserver-steady.txt"), snapshots.0).unwrap();
+        std::fs::write(dir.join("apiserver-after.txt"), snapshots.1).unwrap();
+        dir
+    }
+
+    const PALETTE_STEADY: &str = r#"apiserver_request_total{code="200",group="",resource="pods",scope="cluster",verb="LIST"} 2
+apiserver_longrunning_requests{group="apps",resource="replicasets",scope="cluster",verb="WATCH"} 0
+"#;
+
+    const PALETTE_AFTER: &str = r#"apiserver_request_total{code="200",group="",resource="pods",scope="cluster",verb="LIST"} 43
+apiserver_request_total{code="200",group="apps",resource="replicasets",scope="cluster",verb="LIST"} 12
+apiserver_response_sizes_sum{group="",resource="pods",scope="cluster",verb="LIST"} 3460000
+apiserver_response_sizes_sum{group="apps",resource="replicasets",scope="cluster",verb="LIST"} 920000
+apiserver_longrunning_requests{group="apps",resource="replicasets",scope="cluster",verb="WATCH"} 1
+"#;
+
+    #[test]
+    fn the_palette_case_reads_each_open_and_what_the_opens_asked_of_the_api_server() {
+        let run = tempfile::tempdir().unwrap();
+        palette_case(run.path(), (PALETTE_STEADY, PALETTE_AFTER));
+        let case = read_case(run.path(), "palette");
+        let labels: Vec<&str> = case.rows.iter().map(|row| row.metric).collect();
+        assert_eq!(labels, palette::LABELS);
+        assert_eq!(
+            cell(&case, "⌘P cold → first rows painted"),
+            "412 ms, 50 rows"
+        );
+        assert_eq!(cell(&case, "⌘P warm → first rows painted"), "38 ms, 1 row");
+        assert_eq!(
+            cell(
+                &case,
+                "Pods: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "0 streaming; 41 paged LIST requests, 3.5 MB after compression; 0 WATCHes held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "ReplicaSets: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "0 streaming; 12 paged LIST requests, 0.9 MB after compression; 1 WATCH held at cluster scope, 0 at namespace scope"
+        );
+        assert_eq!(
+            cell(
+                &case,
+                "Deployments: streaming lists; paged LIST requests; WATCHes held"
+            ),
+            "0 streaming; 0 paged LIST requests, 0.0 MB after compression; 0 WATCHes held at cluster scope, 0 at namespace scope"
+        );
+    }
+
+    #[test]
+    fn a_palette_case_without_the_snapshot_at_steady_says_which_file_is_missing() {
+        let run = tempfile::tempdir().unwrap();
+        let dir = palette_case(run.path(), (PALETTE_STEADY, PALETTE_AFTER));
+        std::fs::remove_file(dir.join("apiserver-steady.txt")).unwrap();
+        let case = read_case(run.path(), "palette");
+        assert!(
+            case.rows[0]
+                .value
+                .starts_with("not measured: apiserver-steady.txt: "),
+            "{}",
+            case.rows[0].value
+        );
+        assert_eq!(case.rows.len(), palette::LABELS.len());
+        assert!(case.rows[1..].iter().all(|row| row.value == "-"));
     }
 }

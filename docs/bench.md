@@ -2,7 +2,7 @@
 
 M0 step 7, 2026-11-01; on the Rust list path since M1 step 7, 2026-11-02.
 The harness measures the six budgets of [ARCHITECTURE 3.8](ARCHITECTURE.md#38-performance-budgets-and-the-benchmark) at 5,000, 20,000 and 50,000 pods in the real Tauri app, the cluster's pods coming through the watch hub, the query view and the batcher ([the fixture](#the-fixture), [the results](#results-on-the-fixture)).
-At 20,000 and 50,000 pods it runs seven cases of what a view reads in place of the sessions ([the cases](#the-cases)).
+At 20,000 and 50,000 pods it runs eight cases of what a view reads in place of the sessions ([the cases](#the-cases)).
 
 - Run: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS, with the screen unlocked, Low Power Mode off and `kubectl` on `PATH`.
   It reads WebKit's record of the page with `log show`, as an account in the `admin` group in every run so far; whether an account outside it may read those entries was not tried ([the window](#the-window)).
@@ -55,7 +55,7 @@ Steps 8 to 10, the sessions, run at 5,000 pods only, and step 11 runs the cases 
 10. The driver calls `idle` again, which writes `idle-sessions.json` and quits the app 45 s later.
     The harness waits 5 s, then samples CPU time at the start and the end of 30 s.
 11. The harness stops the churn once the app has quit.
-    At 20,000 and 50,000 pods it then runs the seven cases one after another, with the churn stopped ([the cases](#the-cases)).
+    At 20,000 and 50,000 pods it then runs the eight cases one after another, with the churn stopped ([the cases](#the-cases)).
     Last, at every size, it reads WebKit's record of the full run's page into `activity.ndjson` ([the window](#the-window)) and runs `twigo-bench report`.
 
 ### What a failure does
@@ -214,10 +214,10 @@ The container's memory is `docker stats --no-stream` of the control plane's cont
 
 ## The cases
 
-At 20,000 and 50,000 pods the harness runs seven cases after the main run, with the churn stopped, and the report prints them in tables of their own under the main one: "shown, never judged".
+At 20,000 and 50,000 pods the harness runs eight cases after the main run, with the churn stopped, and the report prints them in tables of their own under the main one: "shown, never judged".
 A case is a fresh launch of the app that opens one list and holds it for the harness to sample.
-`five` and the readers ask what a list of a few namespaces and a list of a reader's namespaces cost the API server and the app on a cluster of that size, `deployments` what the Deployments list does, `home` what the space's home does, and `background` what a space costs that is left in the background.
-The four pod lists' results of 2026-12-09 are in [the results](#the-cases-at-20000-and-50000-pods); `deployments`, `home` and `background` have none yet.
+`five` and the readers ask what a list of a few namespaces and a list of a reader's namespaces cost the API server and the app on a cluster of that size, `deployments` what the Deployments list does, `home` what the space's home does, `background` what a space costs that is left in the background, and `palette` what ⌘P costs.
+The four pod lists' results of 2026-12-09 are in [the results](#the-cases-at-20000-and-50000-pods); `deployments`, `home`, `background` and `palette` have none yet.
 
 - **`five`**: the admin's list of `scale-008` to `scale-012`, the first five medium namespaces, which hold 835 pods at 20,000 and 2,500 at 50,000 (by `Shape::new`, computed on 2026-12-09).
   Five namespaces are within a list's share of its context's watches, a quarter of them, which is 250 with the default budget, before a watch connection says what its server allows and after it where that is 43 streams or more, so the hub sends no access review and leaves each namespace to an upstream of its own (`SHARE` in `crates/twigo-cache/src/hub.rs`, [ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched), `settling` in `crates/twigo-cache/src/hub/subscription.rs`).
@@ -245,21 +245,28 @@ The four pod lists' results of 2026-12-09 are in [the results](#the-cases-at-200
   It asks what a space that is left behind costs, in the lists the API server counts and in the core's CPU, with nothing on screen to explain either.
   By the hub's rules (ARCHITECTURE 3.2, 4.2) a space whose views are all hidden holds no upstream once they have lingered out, so it is expected to cost the API server no list; nothing has measured it yet.
   A space that is read in the background shows as paged LIST requests of pods at the interval it is read at.
+- **`palette`**: ⌘P opened on the space's home, the first open of the launch and again 5 s after its rows.
+  It asks how long quick access takes to draw its first rows with an empty filter, which is what it shows before anything is typed, how many rows that is, and what the two opens asked of the API server.
+  The driver waits for the home's Needs attention to paint, which is the space connected and its first tallies counted, writes `steady.json`, and 3 s later, once the harness has read `/metrics` into `apiserver-steady.txt`, presses the key that `workbench.action.quickOpen` is bound to as the shell's listener takes it, a `keydown` on the focused element, with the press of the binding that `Keybindings.primary` gives.
+  It times that press to the first frame in which the widget's list holds a row, closes the widget with Escape in its field, and 5 s after those rows does it all again.
+  The API server's reads are the window from `steady.json` to `visible.json`, which the second open ends well before.
+  The home is open under the palette, so its upstreams are held: an open that reads what the home holds already asks the API server for nothing, and the case does not show what an open costs on a space whose home has lingered out, which a person sees who comes back to a space from an object page.
 
 ### How a case runs
 
-`case_phase` in `bench/harness.sh` runs one case at a time, in the order `five`, `reader-30`, `reader-100`, `reader-300`, `deployments`, `home`, `background`, each in `cases/<name>` of the run's directory.
+`case_phase` in `bench/harness.sh` runs one case at a time, in the order `five`, `reader-30`, `reader-100`, `reader-300`, `deployments`, `home`, `background`, `palette`, each in `cases/<name>` of the run's directory.
 
 1. For a reader it makes the token with `kubectl create token reader-K --duration 2h` in `bench-readers` and writes a kubeconfig of its own: the admin's server and certificate authority, the token as the user, and one context named after the admin's context and `-reader-K`.
    The name keeps the `kind-` or `kwok-` that a bench build requires of a context to list it, and the app lists that context alone.
    The harness deletes the file when the case ends.
-   `five`, `deployments` and `home` take the admin's kubeconfig, and `background` the admin's with a second context, a copy of the first under the name `-background` after it, which the bench build lists because it starts with `kind-` or `kwok-`.
-2. It reads the API server's `/metrics` into `apiserver-before.txt`.
+   `five`, `deployments`, `home` and `palette` take the admin's kubeconfig, and `background` the admin's with a second context, a copy of the first under the name `-background` after it, which the bench build lists because it starts with `kind-` or `kwok-`.
+2. It reads the API server's `/metrics` into `apiserver-before.txt`, and again into `apiserver-steady.txt` once `steady.json` is there.
 3. It starts the app on clean app data (the bench app's window state and `state.json` deleted) with `TWIGO_BENCH_CASE` naming the case and no `TWIGO_BENCH_SESSIONS`, and waits up to 240 s for `steady.json`.
 4. The driver (`apps/desktop/bench/case.ts`) asks the app whether Low Power Mode is on and fails the case where it is ([the window](#the-window)), then opens the list: of the five namespaces for `five`, of the context's own scope for a reader, and the Deployments list of the context's own scope for `deployments`; `home` opens none.
    It times the first rows, then waits for the list to be ready with every part, at most 120 s counted from the click (`READY_CAP_MS`), and reads the rows and the parts.
    `five` then filters the list by `scale-010` and clears it, three times, and `deployments` waits until 65 s after its click.
    `home` opens nothing: its driver times the home that shows, and holds it until 35 s after the space was asked to open.
+   `palette` opens nothing: its driver waits for the home and presses the key.
    `background` opens the copy of the context, as above, and then writes `steady.json` and returns: it writes `case.json` and hides the window for 195 s, which the app's `idle` command takes as a number of seconds where the other cases leave it at 45.
    The driver writes `steady.json`, sleeps 25 s, writes `visible.json`, sleeps 30 s and writes `case.json`, and then calls `idle`, which hides the window, writes `idle.json` and has the app quit 45 s later.
 5. When `steady.json` is there, the harness counts the app's established TCP connections to the API server's port (`connections.json`), waits 10 s and samples the app's memory five times, 2 s apart.
@@ -270,7 +277,8 @@ The four pod lists' results of 2026-12-09 are in [the results](#the-cases-at-200
    The report then prints `not measured: the run stopped: <reason>` in that case's first row and `-` in the others, whatever else the case left; a case whose files are not all there reads `not measured:` and what could not be read.
    A case the harness never reached has no column.
 
-The cases add to the harness's run: a pod list's case lives about 105 s from its launch to the app's quit, the driver's sleeps of 25 s and 30 s, the hidden 45 s and about 5 s to open and settle, `deployments` about 170 s, its wait of 65 s over the others', `home` about 135 s: 35 s to `steady.json`, 25 s and 30 s more, and the hidden 45 s, and `background` about 205 s: about 10 s to open the two spaces, and the hidden 195 s.
+The cases add to the harness's run: a pod list's case lives about 105 s from its launch to the app's quit, the driver's sleeps of 25 s and 30 s, the hidden 45 s and about 5 s to open and settle, `deployments` about 170 s, its wait of 65 s over the others', `home` about 135 s: 35 s to `steady.json`, 25 s and 30 s more, and the hidden 45 s, and `background` about 205 s: about 10 s to open the two spaces, and the hidden 195 s, and `palette` about 120 s: 37 s from `steady.json` to the end of the second open and the sleeps that follow, 30 s more, and the hidden 45 s.
+Together the four new cases add about 630 s, a little over 10 minutes, to a run at 20,000 or 50,000 pods, where the four pod lists' cases take about 7 minutes (4 × 105 s) of the 17 that [a comparison](decisions/bench-comparisons.md) counts for a run at 50,000 pods, so that a comparison of eleven runs there takes about two hours longer.
 These are estimates from the steps above, not timed.
 
 ### The rows
@@ -316,6 +324,13 @@ The rows of `background`; its files are `case.json`, `idle-start.json` and `idle
 | Background space's home painted                 | From asking the app to open the copy of the context to its home's Needs attention painted                                                                               | `case.json`, `homeMs`                                                                                                                   | It proves that the space was opened and counted before it was left, nothing of what it does after.                                                                                                                                                              |
 | Pod lists over the hidden window, whoever asked | `N paged LIST requests in S s, M a minute, X MB after compression; K streaming`, of core pods in every scope, and the streaming lists as the pod lists' rows count them | `apiserver-idle-start.txt` and `apiserver-idle-end.txt`, taken beside the two samples of CPU, 5 s and 185 s after the window was hidden | Every client's, kwok's, the first space's and the copy's alike ([the limits](#the-limits-of-the-cases)); the minute's rate is the whole window's count over its seconds, so a read once a minute reads as that, and a count under one read reads as a fraction. |
 | Core CPU over the hidden window                 | The app process's CPU time between the two samples, as a share of one core, and the seconds between them                                                                | `idle-start.json` and `idle-end.json`, through `core_percent`                                                                           | The app alone, not the WebKit processes, which the idle row of the pod lists adds; the first space's home is its page's only work.                                                                                                                              |
+
+The rows of `palette`; its files are `case.json` and the snapshots `apiserver-steady.txt` and `apiserver-after.txt`:
+
+| Row                                                                                   | What it measures                                                                                                                                  | From                                                                                                                                                               | What it does not mean                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ⌘P cold → first rows painted and ⌘P warm → first rows painted                         | `N ms, M rows`: from the key's `keydown` to the end of the first frame in which the widget's list holds a row, and the rows it held in that frame | `case.json`, `cold` and `warm`: `performance.now()` before the event is dispatched and the frame's end; the rows are the `option`s of the list named `Suggestions` | Rows that come after the first frame are not counted, and a widget that draws a heading or a hint as an option reads as rows. The first open is a first of the launch, not of an app that has been used for hours. |
+| Pods, ReplicaSets and Deployments: streaming lists; paged LIST requests; WATCHes held | As the `deployments` rows, over the window from `steady.json` to `visible.json`, the two opens and the 25 s after them                            | `apiserver-steady.txt` and `apiserver-after.txt`                                                                                                                   | Everything that asked in the window, the home's own reads among them; a read the home already holds is no read.                                                                                                    |
 
 ### The limits of the cases
 
