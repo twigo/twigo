@@ -2630,7 +2630,7 @@ interface Command extends CommandDescriptor {
   - `resource.selected`: a command of a resource has an object to act on, the list's selected row, or an object editor's once discovery names its resource, and false in a list inside an Overview
   - `resource.cordoned`, `resource.suspended`, `resource.ended`: what the selected row's cells say, or an object editor's printed cells (`header.printed`) once its Overview has come, so a menu offers Uncordon only on a cordoned node, Resume only on a suspended Job or CronJob, and neither Suspend nor Resume on a Job that ended
   - `resource.noContainerRuns`: on the scope of the details and of an object editor, true only while the object's Overview lists containers and none of them runs, on every view (4.6)
-  - `editor.open`, `editor.permanent`, `editor.type`: an editor is open, the active one is its space's permanent one (Close, Keep and Move Editor are off while it is, unless the panel has the focus), and the kind of the active editor's address (`list`, `object`, `diff`, `logs`, …)
+  - `editor.open`, `editor.permanent`, `editor.type`: an editor is open, the active one is its space's permanent one (Close, Keep and Move Editor are off while it is, unless the panel has the focus or a maximized panel covers it), and the kind of the active editor's address (`list`, `object`, `diff`, `logs`, …)
   - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
   - `logsFocus`, `logs.lines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
   - `panelFocus`: the focus is in the panel

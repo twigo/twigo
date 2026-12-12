@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { PanelBottom } from "lucide-react";
+import { House, PanelBottom } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
@@ -843,6 +843,53 @@ test("closing the active editor closes the panel's while a maximized panel cover
   await act(close);
   expect(tabsIn("panel")).toEqual([]);
   expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/a"]);
+  outside.remove();
+});
+
+test("Close, Keep and Move Editor act on the panel's active editor while a maximized panel covers the home, whatever has the focus", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  workbench.editors.register({
+    kind: "home",
+    title: () => "Home",
+    icon: ({ className }) => <House className={className} />,
+    permanent: (space) => `twigo://${space}/home`,
+    component: ({ uri }) => <p>home {uri}</p>,
+  });
+  workbench.editors.register({
+    kind: "session",
+    area: "panel",
+    title: nameOf,
+    component: ({ uri }) => <p>session {uri}</p>,
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/session/x");
+  });
+  await act(() =>
+    workbench.commands.execute(
+      "workbench.action.maximizePanel",
+      workbench.keys.lookup(null),
+    ),
+  );
+  const outside = document.body.appendChild(document.createElement("button"));
+  act(() => {
+    outside.focus();
+  });
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
+  const lookup = () => workbench.keys.lookup(document.activeElement);
+  for (const id of [
+    "workbench.action.closeActiveEditor",
+    "workbench.action.keepEditor",
+    "workbench.action.moveEditorToRightGroup",
+    "workbench.action.moveEditorToBelowGroup",
+  ]) {
+    expect(workbench.commands.enabled(id, lookup()), id).toBe(true);
+  }
+  await act(() =>
+    workbench.commands.execute("workbench.action.closeActiveEditor", lookup()),
+  );
+  expect(tabsIn("panel")).toEqual([]);
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/home"]);
   outside.remove();
 });
 

@@ -327,7 +327,8 @@ export function registerCore(workbench: Workbench): void {
       id,
       title,
       category: "Editor",
-      enablement: "(editor.open && !editor.permanent) || panelFocus",
+      enablement:
+        "(editor.open && !editor.permanent) || panelFocus || panelMaximized",
       run: (_args, lookup) => {
         // The panel's editors take the commands while it has the focus, or
         // covers the editor area, whose editors nobody sees.
