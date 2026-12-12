@@ -4,7 +4,6 @@ import type { ReplicaSetPods, Replicas } from "@twigo/protocol";
 export const podsOf = (group: ReplicaSetPods) =>
   group.ready + group.unready + group.missing;
 
-/** The pods all of a Deployment's ReplicaSets run or want. */
 export const wantedPods = (groups: readonly ReplicaSetPods[]) =>
   groups.reduce((sum, group) => sum + podsOf(group), 0);
 

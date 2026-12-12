@@ -278,7 +278,6 @@ export class Editors {
     return space !== undefined && this.resolve(uri)?.permanent?.(space) === uri;
   }
 
-  /** Whether the editor's group holds its space's permanent editor, whose tab is first in it. */
   sharesGroupWithPermanent(uri: string): boolean {
     return (
       this.#find(uri)?.panel.group.panels.some((panel) =>
@@ -874,13 +873,11 @@ export class Editors {
     };
   }
 
-  /** What a tab says, and is named by: the editor's name, then the namespaces it owns. */
   #shown(provider: EditorProvider, uri: string, name: string): string {
     const scope = provider.scope?.(new URL(uri));
     return scope?.own ? `${name} · ${scopeWords(scope.namespaces).all}` : name;
   }
 
-  /** Whether the panel's title moved to what its tab should say. */
   #retitle(panel: IDockviewPanel): boolean {
     const name = this.#names.get(panel.id);
     const provider = this.resolve(panel.id);
