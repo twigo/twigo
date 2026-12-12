@@ -179,7 +179,7 @@ impl QueryView {
                 &tracked.row,
                 Joins {
                     sample: tracked.sample.as_deref(),
-                    health: tracked.health,
+                    health: entry.health,
                 },
             );
             if moved != entry.key {

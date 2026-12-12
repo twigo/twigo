@@ -45,6 +45,8 @@ pub(super) struct Entry {
     descending: bool,
     /// A row without a sample is no zero, so it comes last whichever the direction.
     empty_last: bool,
+    /// Held here, where padding is free: a field of `Tracked` makes it 168 bytes of 160.
+    pub(super) health: Health,
 }
 
 impl Ord for Entry {
@@ -81,7 +83,6 @@ impl Eq for Entry {}
 pub(super) struct Tracked {
     pub(super) row: Arc<Row>,
     pub(super) sample: Option<Arc<Sample>>,
-    pub(super) health: Health,
     pub(super) id: Arc<str>,
     count: Option<Box<str>>,
     group: Option<GroupKey>,
@@ -149,7 +150,7 @@ impl QueryView {
                 &tracked.row,
                 Joins {
                     sample: tracked.sample.as_deref(),
-                    health: tracked.health,
+                    health: entry.health,
                 },
             );
             entry.descending = layout.descending;
@@ -235,6 +236,7 @@ impl QueryView {
             row: key.clone(),
             descending: layout.descending,
             empty_last: layout.sort_metric,
+            health,
         });
         if let Some(entry) = &entry {
             self.index.insert(entry.clone());
@@ -254,7 +256,6 @@ impl QueryView {
             Tracked {
                 row,
                 sample,
-                health,
                 id,
                 count,
                 group,

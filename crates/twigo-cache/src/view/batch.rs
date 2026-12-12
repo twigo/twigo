@@ -126,7 +126,7 @@ impl QueryView {
                     &tracked.row,
                     Joins {
                         sample: tracked.sample.as_deref(),
-                        health: tracked.health,
+                        health: entry.health,
                     },
                     &tracked.id,
                 )
@@ -192,21 +192,21 @@ impl QueryView {
                     .is_some_and(|(sent, sent_usage, sent_health)| {
                         unchanged(sent, &tracked.row)
                             && *sent_usage == usage
-                            && *sent_health == tracked.health
+                            && *sent_health == entry.health
                     });
             if !same {
                 upserts.push(self.layout.wire_row(
                     &tracked.row,
                     Joins {
                         sample: tracked.sample.as_deref(),
-                        health: tracked.health,
+                        health: entry.health,
                     },
                     &tracked.id,
                 ));
             }
             rows.insert(
                 Arc::clone(&entry.id),
-                (Arc::clone(&tracked.row), usage, tracked.health),
+                (Arc::clone(&tracked.row), usage, entry.health),
             );
         }
         let total = self.total();

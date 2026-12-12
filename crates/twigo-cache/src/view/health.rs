@@ -107,7 +107,11 @@ impl QueryView {
             let Some(tracked) = self.rows.get(&key) else {
                 continue;
             };
-            if self.health_of(&tracked.row) == tracked.health {
+            if tracked
+                .entry
+                .as_ref()
+                .is_some_and(|entry| entry.health == self.health_of(&tracked.row))
+            {
                 continue;
             }
             let row = Arc::clone(&tracked.row);
