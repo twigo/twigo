@@ -31,7 +31,6 @@ struct List {
     namespaced: bool,
     columns: Vec<twigo_ipc::Column>,
     rows: Vec<CaseRow>,
-    /// The pods of the list's rows, which a list of a kind that owns pods joins.
     #[serde(default)]
     pods: Vec<CasePod>,
     cases: Vec<Case>,
@@ -39,7 +38,6 @@ struct List {
 
 #[derive(Deserialize)]
 struct CasePod {
-    /// The name of the row whose pod it is.
     of: String,
     status: String,
 }
@@ -170,7 +168,6 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
     }
 }
 
-/// The Table rows of a list's pods, each controlled by the row it is `of`.
 fn pods(list: &List) -> Delta<Row> {
     let columns: Arc<[Column]> = ["Name", "Ready", "Status"]
         .into_iter()

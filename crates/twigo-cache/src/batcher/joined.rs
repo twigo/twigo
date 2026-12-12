@@ -146,8 +146,6 @@ fn pod(fake: &Fake, name: &str, of: (&str, &str), status: &str) {
     );
 }
 
-/// `checkout-api`, whose revision 4 crashes on two pods while three pods of revision 3 run, and
-/// `search`, which runs.
 fn checkout(fake: &Fake) {
     workload(fake, "apps", "deployments", "checkout-api", json!("3/5"));
     workload(fake, "apps", "deployments", "search", json!("2/2"));
@@ -203,7 +201,6 @@ fn query(group: &str, resource: &str, namespaces: &[&str]) -> ListQuery {
     }
 }
 
-/// What the webview holds of a list: its batches applied.
 struct Joined {
     fake: Fake,
     hub: Hub,
@@ -254,7 +251,6 @@ impl Joined {
         }
     }
 
-    /// Applies batches, acknowledging each, until `wanted` holds of what they say.
     async fn until(&mut self, wanted: impl Fn(&Self) -> bool) {
         let waited = async {
             while !wanted(self) {

@@ -31,7 +31,6 @@ impl Health {
     }
 }
 
-/// What a list that joins its rows' pods knows of them.
 pub(super) struct Pods {
     owners: Owners,
     state: PodsJoin,

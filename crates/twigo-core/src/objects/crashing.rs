@@ -33,8 +33,6 @@ fn put(fake: &Fake, group: &str, resource: &str, object: Value) {
     fake.put(group, resource, Some(NAMESPACE), object);
 }
 
-/// `checkout-api`, whose revision 4 wants two pods and has none ready, while the three pods of
-/// revision 3 run.
 fn rolling_out(fake: &Fake) {
     put(
         fake,
@@ -195,7 +193,6 @@ impl Page {
         }
     }
 
-    /// Reads batches until the header's sentence is `wanted`.
     async fn until_it_says(&mut self, wanted: &str) -> Overview {
         let waited = async {
             loop {

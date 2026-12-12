@@ -182,7 +182,6 @@ pub(super) struct Joins<'a> {
     pub(super) health: Health,
 }
 
-/// Whether a list that joins the pods of its rows reads them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reads {
     Pods,
@@ -194,7 +193,6 @@ pub(super) enum Reads {
 pub(super) struct Layout {
     pub(super) server: Arc<[Column]>,
     pub(super) metrics: bool,
-    /// The list has a Health column.
     pub(super) health: bool,
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,

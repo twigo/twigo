@@ -335,7 +335,6 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
   return { ...rule, figures: numeric || FIGURE_CELLS.has(rule.cell) };
 }
 
-/** The column of a resource whose rule `is` says so, by its name. */
 function ruleColumn(
   gvr: Gvr,
   is: (rule: Partial<ColumnRule>) => boolean,

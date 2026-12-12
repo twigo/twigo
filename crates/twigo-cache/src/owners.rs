@@ -97,7 +97,6 @@ impl Tally {
 /// The uids of the workloads whose [`Tally`] changed.
 pub type Changed = HashSet<Box<str>>;
 
-/// A pod that fails or waits.
 struct Unwell {
     controller: Box<str>,
     status: Box<str>,
@@ -106,7 +105,6 @@ struct Unwell {
 
 #[derive(Default)]
 pub struct Owners {
-    /// Where the pods' Status is among their cells.
     status_at: Option<usize>,
     /// By pod uid.
     pods: HashMap<Box<str>, Unwell>,

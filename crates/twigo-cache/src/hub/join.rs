@@ -46,7 +46,6 @@ enum Opened {
     Refused(IpcError),
 }
 
-/// What a list reads of its join at one moment.
 pub struct Read {
     /// What changed in the pods' Table rows and in the ReplicaSets' Metadata rows since the last
     /// read; none before they are opened or where the list needs no ReplicaSets.
@@ -55,7 +54,6 @@ pub struct Read {
     pub state: PodsJoin,
 }
 
-/// A list's pods and ReplicaSets.
 pub struct Join {
     state: PodsJoin,
     opening: Option<BoxFuture<'static, Opened>>,

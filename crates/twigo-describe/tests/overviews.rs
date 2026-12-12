@@ -21,7 +21,6 @@ struct Recorded {
     printed: Vec<Printed>,
     events: Vec<ObjectEvent>,
     facts: Vec<Fact>,
-    /// What the pods of its namespace that fail or wait say, for a kind that owns pods.
     #[serde(default)]
     pods: Vec<Controlled>,
 }
@@ -734,8 +733,6 @@ fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and
 
 const WAITS_FOR_THE_RECORDING: &str = "waits for the recording of deployment-crashing, which `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-core --example record_objects` makes and the main session runs, then `TWIGO_UPDATE_OBJECTS=1 cargo test -p twigo-describe --test overviews`";
 
-/// The recorded `checkout-api`: five replicas, the newest revision crash-looping on two pods
-/// while three of the one before it run.
 fn recorded_crash() -> (Overview, u64) {
     let recorded = recorded().remove("deployment-crashing").unwrap();
     let revision = recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]

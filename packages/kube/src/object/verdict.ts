@@ -12,7 +12,6 @@ export interface Verdict {
   readonly finished: boolean;
 }
 
-/** The graver of two tones; none is the least. */
 function worse(a: Tone | undefined, b: Tone | undefined): Tone | undefined {
   return a === "error" || b === "error" ? "error" : (a ?? b);
 }
