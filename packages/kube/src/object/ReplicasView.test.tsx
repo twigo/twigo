@@ -80,7 +80,7 @@ test("a pod wanted and not made is an empty segment, in its ReplicaSet's group o
   });
   expect(made.fills()).toEqual(["ok", "ok", "ok", "empty", "empty"]);
   expect(screen.getAllByRole("listitem")[0]?.textContent).toBe(
-    "revision 4 checkout-api-r4 0 of 2 ready",
+    "revision 4 checkout-api-r4 0 of 2 ready, 2 not made yet",
   );
   cleanup();
   const none = view({ desired: 5, groups: [group(3, [3, 0, 0], "success")] });
@@ -113,4 +113,24 @@ test("hundreds of pods are drawn in proportion, a run of each tone for each Repl
     ],
   });
   expect(fills()).toEqual(["ok", "ok", "warn"]);
+});
+
+test("the lines tell pods not ready from pods not made, which the bar draws as filled and outlined segments", () => {
+  const unready = view({
+    desired: 2,
+    groups: [group(4, [0, 2, 0], "warning")],
+  });
+  const unreadyLine = screen.getAllByRole("listitem")[0]?.textContent;
+  expect(unready.fills()).toEqual(["warn", "warn"]);
+  cleanup();
+  const missing = view({
+    desired: 2,
+    groups: [group(4, [0, 0, 2], "warning")],
+  });
+  const missingLine = screen.getAllByRole("listitem")[0]?.textContent;
+  expect(missing.fills()).toEqual(["empty", "empty"]);
+  expect(unreadyLine).toBe("revision 4 checkout-api-r4 0 of 2 ready");
+  expect(missingLine).toBe(
+    "revision 4 checkout-api-r4 0 of 2 ready, 2 not made yet",
+  );
 });

@@ -7,8 +7,9 @@ import { ValueView } from "./values";
 /**
  * A Deployment's desired pods as a bar of one segment for each, grouped by
  * the ReplicaSet that runs them, the newest revision last, and a line for
- * each ReplicaSet, the newest first. The lines say all the bar draws, so the
- * bar is hidden from a screen reader.
+ * each ReplicaSet, the newest first. The lines say each ReplicaSet's pods
+ * ready, not ready and not made yet, so the bar is hidden from a screen
+ * reader; the tone of the pods not ready is the line's colour only.
  */
 export function ReplicasView({
   replicas: { desired, groups },
