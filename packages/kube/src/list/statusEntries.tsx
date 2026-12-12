@@ -188,19 +188,21 @@ function spoken({ status, parts }: ListStatus): ViewState {
 
 /**
  * The active space's cluster after the space's own entry: its connection
- * as the active list sees it, and its Kubernetes version when the space
- * has one context. While connected it reads `Connected · v1.37.0`; otherwise
- * the state says itself in words.
+ * as the active list sees it, else as the rail's tile does, and its
+ * Kubernetes version when the space has one context. While connected it reads
+ * `Connected · v1.37.0`, whatever editor is active; a list in a worse state
+ * says it while it is the active one.
  */
 export function clusterEntries(
   statuses: ListStatuses,
   discovery: Discovery,
 ): () => readonly StatusEntry[] {
   return function useClusterEntries() {
-    const { spaces, editors } = useWorkbench();
+    const { spaces, editors, spaceStatus } = useWorkbench();
     useChanges(spaces.changes);
     useChanges(editors.changes);
     useChanges(statuses.changes);
+    useChanges(spaceStatus.changes);
     const [only, ...more] = spaces.active?.contexts ?? [];
     const known = useClusterVersion(
       discovery,
@@ -223,7 +225,13 @@ export function clusterEntries(
       ];
     }
     const state = list && spoken(list);
-    const connection = state && connectionOf(state);
+    const connected =
+      spaces.active && spaceStatus.get(spaces.active.id)?.tone === "ok";
+    const connection = state
+      ? connectionOf(state)
+      : connected
+        ? CONNECTION.ready
+        : undefined;
     if (!connection && !known) return [];
     const healthy = !connection || connection.tone === "ok";
     const failure = state && failureOf(state);

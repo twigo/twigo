@@ -83,18 +83,63 @@ test("the cluster's version comes once its credential does", async () => {
   await act(() => workbench.credentials.start());
   await act(() => vi.advanceTimersByTimeAsync(100));
   expect(screen.queryByText(VERSION)).toBeNull();
+  expect(screen.queryByText(CONNECTED)).toBeNull();
 
   const { auth } = workbench.credentials;
   if (auth.state !== "untrusted") throw new Error(auth.state);
   await act(() => workbench.credentials.trust(auth.plugin.digest));
   await act(() => vi.advanceTimersByTimeAsync(7000));
-  expect(await screen.findByText(VERSION)).toBeTruthy();
+  expect(await screen.findByText(CONNECTED)).toBeTruthy();
 });
 
 const entry = (text: string) => screen.getByText(text).closest("[title]");
 
 test("while connected it reads Connected and the version", async () => {
   await openList(listing());
+  expect(entry(CONNECTED)?.getAttribute("title")).toBe(
+    `Connected · Kubernetes ${VERSION}`,
+  );
+});
+
+const HOME = "twigo://prod-eu/home";
+
+test.each([
+  ["the home", HOME],
+  [
+    "an object's page",
+    "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+  ],
+  ["a list", "twigo://prod-eu/list/v1/pods"],
+])(
+  "with %s active, a connected space's cluster entry reads Connected and the version",
+  async (_, uri) => {
+    const workbench = await mountKube(serving(listing()));
+    act(() => {
+      workbench.editors.open(uri);
+    });
+    await settle();
+    expect(workbench.editors.active).toBe(uri);
+    expect(entry(CONNECTED)?.getAttribute("title")).toBe(
+      `Connected · Kubernetes ${VERSION}`,
+    );
+  },
+);
+
+test("a list in a worse state than its space says so while it is active, and the space reads Connected again once another editor is", async () => {
+  const workbench = await mountKube(
+    answering(listing(), listBatch({ status: { state: "stale" } })),
+  );
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  expect(entry("No updates · reconnecting")?.getAttribute("title")).toBe(
+    `Reconnecting · Kubernetes ${VERSION}`,
+  );
+  act(() => {
+    workbench.editors.open(HOME);
+  });
+  await settle();
   expect(entry(CONNECTED)?.getAttribute("title")).toBe(
     `Connected · Kubernetes ${VERSION}`,
   );
