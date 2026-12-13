@@ -86,6 +86,9 @@ impl Kind {
     }
 }
 
+/// The annotation a Deployment's controller numbers its ReplicaSets' revisions by.
+pub const REVISION: &str = "deployment.kubernetes.io/revision";
+
 pub const PODS: Kind = Kind {
     group: "",
     version: "v1",

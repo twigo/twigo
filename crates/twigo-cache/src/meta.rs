@@ -6,6 +6,7 @@ use std::fmt;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+use twigo_kinds::REVISION;
 
 use crate::decode::{
     self, Decode, DecodeError, Event, EventKind, Kind, ListMeta, Page, RawEvent, nullable,
@@ -71,9 +72,6 @@ pub struct Owner {
     pub uid: Box<str>,
     pub controller: bool,
 }
-
-/// What a Deployment's controller numbers its ReplicaSets by, in their annotations.
-const REVISION: &str = "deployment.kubernetes.io/revision";
 
 /// Decodes `PartialObjectMetadata` lists and events into rows without
 /// cells, and the full objects of a server that sends no metadata.

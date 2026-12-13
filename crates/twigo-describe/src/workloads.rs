@@ -6,10 +6,11 @@ use serde_json::Value;
 use twigo_ipc::{
     Block, Finding, ReplicaSetPods, Replicas, Section, Span, Tone, Value as Shown, Vital,
 };
+use twigo_kinds::REVISION;
 
 use crate::changes;
 use crate::crash::{self, Crash};
-use crate::revisions::{self, REVISION, controlled, same_template};
+use crate::revisions::{self, controlled, same_template};
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, object_ref, plain, said, section,
     toned,
