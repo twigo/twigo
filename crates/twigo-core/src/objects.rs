@@ -15,6 +15,7 @@ use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::owners::Owners;
 use twigo_cache::request::{Selectors, field_value};
+use twigo_cache::store::RowKey;
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_describe::{
     Controlled, Fact, Found, Input, Need, Printed, Unwell, absent, usage, waiting,
@@ -308,6 +309,11 @@ struct PodRows {
     rows: Subscription<Row>,
     replica_sets: Option<Subscription<Row>>,
     owners: Owners,
+    /// The uids of the controllers whose pods the page tells of: its object and the object's
+    /// ReplicaSets.
+    watched: HashSet<Box<str>>,
+    /// The uids of the pods of `watched` that neither fail nor wait, as the page last told them.
+    well: HashSet<Box<str>>,
     /// Whether what the pods say changed since the page was last told, and the ReplicaSets that
     /// say which of them fail were not yet listed to tell it.
     unsent: bool,
@@ -519,6 +525,7 @@ impl Batches for Open {
                 &mut held.pods,
                 self.parts.overview,
                 json,
+                uid,
                 &self.hub,
                 &self.target,
             )
@@ -814,16 +821,17 @@ pub(crate) fn overview(
 }
 
 /// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
-/// owns pods, and says them by controller, those that fail or wait and for a Deployment the uids
-/// of the others: when which fail or wait changes, and for a Deployment at any change of a pod of
-/// the namespace; none until then, and nothing, as for a page that cannot read them, where it
-/// does not. A Deployment's and a ReplicaSet's say it once the namespace's ReplicaSets are
-/// listed or refused, as a pod that fails and that its ReplicaSet replaced is no pod of theirs
-/// that fails.
+/// owns pods, and says those of the object and of its ReplicaSets by controller, those that fail
+/// or wait and for a Deployment the uids of the others: when which fail or wait changes, and for a
+/// Deployment at any change of one of those pods; none until then, and nothing, as for a page that
+/// cannot read them, where it does not. A Deployment's and a ReplicaSet's say it once the
+/// namespace's ReplicaSets are listed or refused, as a pod that fails and that its ReplicaSet
+/// replaced is no pod of theirs that fails.
 async fn follow_pods(
     held: &mut Option<PodRows>,
     shown: bool,
     object: &Value,
+    uid: &str,
     hub: &Hub,
     target: &Target,
 ) -> Option<Vec<Controlled>> {
@@ -859,6 +867,8 @@ async fn follow_pods(
                 None
             },
             owners: Owners::default(),
+            watched: HashSet::from([uid.into()]),
+            well: HashSet::new(),
             unsent: false,
         });
     }
@@ -868,16 +878,35 @@ async fn follow_pods(
         .replica_sets
         .as_ref()
         .map(|replica_sets| replica_sets.drain_shown(false));
+    let mut changed = pods.owners.pods(&drained.delta);
+    if let Some(replica_sets) = &replica_sets {
+        changed.extend(pods.owners.replica_sets(&replica_sets.delta));
+        if moved(&replica_sets.delta) {
+            let watched = std::iter::once(uid.into())
+                .chain(
+                    pods.owners
+                        .replica_sets_of(uid)
+                        .filter_map(|replica_set| replica_set.meta.uid.clone()),
+                )
+                .collect();
+            pods.unsent |= watched != pods.watched;
+            pods.watched = watched;
+        }
+    }
     let counts_events = object["kind"] == "Deployment";
     let stirred = counts_events
         && match &drained.delta {
             Delta::Reset { .. } => true,
-            Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
+            Delta::Changed { upserted, removed } => {
+                upserted.iter().any(|pod| {
+                    twigo_cache::owners::controller(&pod.meta)
+                        .is_some_and(|controller| pods.watched.contains(controller))
+                }) || removed
+                    .iter()
+                    .any(|key| matches!(key, RowKey::Uid(uid) if pods.well.contains(uid)))
+            }
         };
-    pods.unsent |= !pods.owners.pods(&drained.delta).is_empty() || stirred;
-    if let Some(replica_sets) = &replica_sets {
-        pods.unsent |= !pods.owners.replica_sets(&replica_sets.delta).is_empty();
-    }
+    pods.unsent |= stirred || changed.iter().any(|uid| pods.watched.contains(uid));
     let settled = replica_sets.as_ref().is_none_or(|shown| shown.settled());
     (pods.unsent && settled).then(|| {
         pods.unsent = false;
@@ -886,24 +915,37 @@ async fn follow_pods(
         } else {
             Vec::new()
         };
-        controlled(&pods.owners, &running)
+        let told = controlled(&pods.owners, &running, |uid| pods.watched.contains(uid));
+        pods.well = told
+            .iter()
+            .flat_map(|told| &told.well)
+            .map(|uid| uid.as_str().into())
+            .collect();
+        told
     })
 }
 
 /// The pods that fail or wait, by controller, as the describers read them, and the uids of the
-/// pods of `rows` that do neither.
-pub fn controlled(owners: &Owners, rows: &[Arc<Row>]) -> Vec<Controlled> {
+/// pods of `rows` that do neither, for the controllers that `watched` says.
+pub fn controlled(
+    owners: &Owners,
+    rows: &[Arc<Row>],
+    watched: impl Fn(&str) -> bool,
+) -> Vec<Controlled> {
     let mut unwell: HashMap<&str, Vec<Unwell>> = HashMap::new();
     for (uid, controller, restarts) in owners.unwell() {
-        unwell.entry(controller).or_default().push(Unwell {
-            uid: uid.to_owned(),
-            restarts,
-        });
+        if watched(controller) {
+            unwell.entry(controller).or_default().push(Unwell {
+                uid: uid.to_owned(),
+                restarts,
+            });
+        }
     }
     let mut well: HashMap<&str, Vec<String>> = HashMap::new();
     for pod in rows {
         if let (Some(uid), Some(controller)) =
             (&pod.meta.uid, twigo_cache::owners::controller(&pod.meta))
+            && watched(controller)
             && !owners.is_unwell(uid)
         {
             well.entry(controller).or_default().push(uid.to_string());
@@ -911,6 +953,7 @@ pub fn controlled(owners: &Owners, rows: &[Arc<Row>]) -> Vec<Controlled> {
     }
     let mut controlled: Vec<Controlled> = owners
         .tallies()
+        .filter(|(uid, _)| watched(uid))
         .map(|(uid, tally)| Controlled {
             controller: uid.to_owned(),
             failing: tally.failing,
@@ -938,12 +981,16 @@ pub fn controlled(owners: &Owners, rows: &[Arc<Row>]) -> Vec<Controlled> {
     controlled
 }
 
-/// Drains a subscription, saying whether anything changed.
-fn drained<T: twigo_cache::store::Item>(subscription: &Subscription<T>) -> bool {
-    match subscription.drain() {
+fn moved<T>(delta: &Delta<T>) -> bool {
+    match delta {
         Delta::Reset { .. } => true,
         Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
     }
+}
+
+/// Drains a subscription, saying whether anything changed.
+fn drained<T: twigo_cache::store::Item>(subscription: &Subscription<T>) -> bool {
+    moved(&subscription.drain())
 }
 
 /// The cells the server printed for the object, as text: Name, Namespace

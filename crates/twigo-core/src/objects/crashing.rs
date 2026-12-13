@@ -531,6 +531,56 @@ async fn a_pod_row_that_moves_nothing_the_page_says_sends_no_new_overview() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pod_of_another_workload_in_the_namespace_sends_the_page_no_new_batch() {
+    let mut page = Page::open(cluster());
+    page.until_it_counts("none left · 2 pods restarted 12 and 9 times")
+        .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    while let Ok(batch) = page.batches.try_recv() {
+        page.opened.ack(batch.seq);
+    }
+    let other = |page: &Page, status: &str, restarts: &str| {
+        pod(
+            &page.fake,
+            "billing-api-1-0",
+            "billing-api-1",
+            status,
+            restarts,
+        );
+    };
+    other(&page, "Running", "0");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(page.batches.try_recv().is_err(), "a pod came");
+    other(&page, "CrashLoopBackOff", "3 (5s ago)");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(page.batches.try_recv().is_err(), "a pod failed");
+    other(&page, "CrashLoopBackOff", "4 (1s ago)");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(page.batches.try_recv().is_err(), "a pod restarted");
+    page.fake.delete("pods", Some(NAMESPACE), "billing-api-1-0");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(page.batches.try_recv().is_err(), "a pod went");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_of_one_of_its_replica_sets_that_comes_is_counted_by_the_page() {
+    let fake = cluster();
+    back_off(&fake, "checkout-api-3-0", 5, "2026-12-01T10:12:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("none left · 2 pods restarted 12 and 9 times")
+        .await;
+    pod(
+        &page.fake,
+        "checkout-api-3-0",
+        "checkout-api-3",
+        "Running",
+        "0",
+    );
+    page.until_it_counts("×5 · 1 pod · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_deployment_whose_back_off_events_are_gone_says_how_often_its_pods_restarted() {
     let mut page = Page::open(cluster());
     page.until_it_counts("none left · 2 pods restarted 12 and 9 times")
@@ -688,11 +738,15 @@ async fn a_deployment_does_not_count_a_failed_pod_its_replica_set_replaced() {
 
 async fn pods_of(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Vec<Controlled>> {
     let object = json!({ "apiVersion": "apps/v1", "kind": kind });
+    let uid = match kind {
+        "Deployment" => "uid-checkout-api",
+        _ => "uid-checkout-api-1",
+    };
     let target = Target {
         context: "kind-test".to_owned(),
         namespace: Some(NAMESPACE.to_owned()),
     };
-    follow_pods(held, true, &object, hub, &target).await
+    follow_pods(held, true, &object, uid, hub, &target).await
 }
 
 fn failing(pods: &[Controlled]) -> u32 {
@@ -752,7 +806,7 @@ async fn replica_sets_the_cluster_refuses_let_the_pods_be_told_at_once() {
     pods_of("Deployment", &mut held, &hub).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
-    assert_eq!(failing(&said), 1, "{said:?}");
+    assert!(said.is_empty(), "{said:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -764,7 +818,7 @@ async fn a_namespace_with_no_replica_sets_lets_the_pods_be_told() {
     pods_of("Deployment", &mut held, &hub).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
-    assert_eq!(well(&said), 3, "{said:?}");
+    assert!(said.is_empty(), "{said:?}");
 }
 
 #[tokio::test(start_paused = true)]
