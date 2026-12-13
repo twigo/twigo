@@ -124,7 +124,7 @@ async fn read(clients: &Clients, namespaces: &[String]) -> Result<u32, IpcError>
 
 /// Decodes each page on the blocking pool, off the async workers the
 /// window's reads share.
-struct Pool;
+pub(crate) struct Pool;
 
 impl Jobs for Pool {
     fn run<T: Send + 'static>(

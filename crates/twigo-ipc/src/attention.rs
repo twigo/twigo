@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Finding, ObjectRef, PodsJoin, ViewState};
+use crate::{Finding, IpcError, ObjectRef, PodsJoin, ViewState};
 
 /// The scope of a space's attention: the namespaces its home counts, none for every namespace the
 /// person may list, as a list's `namespaces` say.
@@ -28,6 +28,8 @@ pub struct Attention {
     /// The first 20, the worst first: the workloads whose pods fail, the most failing pods
     /// first, then the Deployments short of ready that have no pod that fails.
     pub causes: Vec<Cause>,
+    /// What the last hour wrote into the scope's workloads, where the item reads it.
+    pub changes: Changes,
 }
 
 /// A workload that needs attention, and why.
@@ -44,6 +46,39 @@ pub struct Cause {
     pub failing: u32,
     /// Up to three of them, the oldest first; none where the workload is a pod.
     pub pods: Vec<ObjectRef>,
+}
+
+/// The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
+/// from the last hour (ARCHITECTURE 4.1), read at most once a minute for an open item and not at
+/// all for a query.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Changes {
+    /// Not read yet, or not asked for.
+    Reading,
+    Read {
+        /// How many writes there are, those left out of `writes` included.
+        total: u32,
+        /// The newest 20 and the writes marked as before a cause, the newest first.
+        writes: Vec<Change>,
+    },
+    /// The cluster refused every list the writes are read from.
+    Refused { error: IpcError },
+}
+
+/// A write to a workload, as its managedFields remember it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Change {
+    pub workload: ObjectRef,
+    /// The revision whose ReplicaSet the controller made right after the write; none where the
+    /// write made none, or where the ReplicaSets are not read.
+    pub revision: Option<u64>,
+    pub manager: String,
+    /// When the manager last changed a field it owns, as an RFC 3339 time.
+    pub at: String,
+    /// The latest write to the workload at or before the start of its cause: after it the pods
+    /// began to fail.
+    pub cause: bool,
 }
 
 /// One flush of the open attention. Rust sends the next only after the webview acknowledged this

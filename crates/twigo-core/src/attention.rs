@@ -4,6 +4,7 @@
 //! quick access reads it once.
 
 mod causes;
+mod changes;
 mod lines;
 
 use std::collections::{HashMap, HashSet};
@@ -17,10 +18,12 @@ use twigo_cache::owners::{Owners, controller};
 use twigo_cache::request::Selectors;
 use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
-use twigo_ipc::{Attention, AttentionBatch, IpcError, PodsJoin, ViewState};
+use twigo_ipc::{Attention, AttentionBatch, Changes, IpcError, PodsJoin, ViewState};
 use twigo_kinds::DEPLOYMENTS;
 
 use causes::{Folded, Short, fold as fold_causes};
+pub(crate) use changes::Hours;
+use changes::Recent;
 use lines::Lines;
 
 const READY: &str = "Ready";
@@ -64,6 +67,8 @@ pub(crate) struct Reading {
     folded: Folded,
     /// The reads of the lines under the causes, which only an open attention makes.
     lines: Option<Lines>,
+    /// The writes of the last hour, which only an open attention reads.
+    changes: Option<Recent>,
     arrived: bool,
 }
 
@@ -72,18 +77,21 @@ impl Reading {
         hub: &Hub,
         context: String,
         namespaces: Vec<String>,
-        reading_lines: bool,
+        hours: Option<Arc<Hours>>,
     ) -> Result<Self, IpcError> {
-        let lines = reading_lines.then(|| Lines::new(hub.clone(), context.clone()));
+        let lines = hours
+            .is_some()
+            .then(|| Lines::new(hub.clone(), context.clone()));
         let query = Query {
-            context,
+            context: context.clone(),
             resource: DEPLOYMENTS.resource(),
             format: RowFormat::Table,
-            namespaces,
+            namespaces: namespaces.clone(),
             selectors: Selectors::default(),
         };
         let join = hub.join(&query, Through::ReplicaSets);
         let deployments = hub.rows(query).await?;
+        let changes = hours.map(|hours| Recent::new(hours, hub.clone(), context, namespaces));
         Ok(Self {
             deployments,
             join,
@@ -96,6 +104,7 @@ impl Reading {
             settled: false,
             folded: Folded::default(),
             lines,
+            changes,
             arrived: false,
         })
     }
@@ -133,17 +142,37 @@ impl Reading {
                 lines.fill(&mut self.folded);
             }
         }
+        if let Some(changes) = &mut self.changes
+            && (changes.take_fresh() || fold)
+        {
+            changes.fold(&self.owners, &self.folded.started);
+        }
         changed | std::mem::take(&mut self.arrived)
     }
 
-    /// Completes once a line under a cause has been read and put there; pending while none is
-    /// on its way.
+    /// Completes once a line under a cause has been read and put there, or the writes of the last
+    /// hour have been read; pending while none is on its way.
     async fn arrive(&mut self) {
-        let Some(lines) = &mut self.lines else {
-            return std::future::pending().await;
+        let line = async {
+            match &mut self.lines {
+                Some(lines) => lines.arrive().await,
+                None => std::future::pending().await,
+            }
         };
-        lines.arrive().await;
-        lines.fill(&mut self.folded);
+        let writes = async {
+            match &mut self.changes {
+                Some(changes) => changes.arrive().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = line => {
+                if let Some(lines) = &self.lines {
+                    lines.fill(&mut self.folded);
+                }
+            }
+            () = writes => {}
+        }
         self.arrived = true;
     }
 
@@ -194,6 +223,10 @@ impl Reading {
             joined: self.joined.clone(),
             total: self.folded.total,
             causes: self.folded.causes.clone(),
+            changes: self
+                .changes
+                .as_ref()
+                .map_or(Changes::Reading, |changes| changes.shown().clone()),
         }
     }
 }
@@ -221,7 +254,7 @@ pub(crate) async fn read_once(
     namespaces: Vec<String>,
 ) -> Result<Attention, IpcError> {
     let until = Instant::now() + SETTLE;
-    let mut reading = Reading::open(hub, context, namespaces, false).await?;
+    let mut reading = Reading::open(hub, context, namespaces, None).await?;
     loop {
         reading.drain();
         let now = Instant::now();
@@ -279,6 +312,7 @@ impl Batches for Open {
                 joined: self.reading.joined.clone(),
                 total: 0,
                 causes: Vec::new(),
+                changes: Changes::Reading,
             },
         }
     }

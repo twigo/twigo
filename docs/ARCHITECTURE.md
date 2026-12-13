@@ -470,6 +470,9 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     They go through the context's clients as they take only the credential kept (6.2), so no client is built and no plugin runs for them.
     A failed credential or a `401` stops a space's reads until it is active again, and a `403` while the context keeps the clients that met it; any other failure is tried at the next minute.
     At the bench fixture's 20,131 pods that is 41 pages a minute per space; their bytes are not measured.
+  - The home's What changed · last hour (4.1) is read the same way, with no upstream and no watch: when the home opens its attention, and no sooner than a minute after the last read of the same context and scope began, the Deployments, StatefulSets and DaemonSets of the scope are read once in pages of 500 as Metadata, a kind after another and a namespace after another where the scope names some, each page decoded as writes (3.3) on the blocking pool.
+    What a read found is held for the context, as the last hour's writes only, until its minute has passed and the home asks again, so a home that hides and shows again within the minute reads nothing.
+    A kind whose list the cluster refuses is left out while another's was read.
 - **Scope follows the namespace selection.**
   - One upstream per selected namespace, so looking at 200 pods in one namespace never watches the cluster's 50k.
   - A selection of two or more namespaces takes an upstream for each while it names no more than its **share**: a quarter of the watches its context may hold when the list settles, rounded down.

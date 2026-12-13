@@ -223,7 +223,11 @@ total: number,
  * The first 20, the worst first: the workloads whose pods fail, the most failing pods
  * first, then the Deployments short of ready that have no pod that fails.
  */
-causes: Array<Cause>, };
+causes: Array<Cause>, 
+/**
+ * What the last hour wrote into the scope's workloads, where the item reads it.
+ */
+changes: Changes, };
 
 /**
  * One flush of the open attention. Rust sends the next only after the webview acknowledged this
@@ -311,6 +315,40 @@ failing: number,
 pods: Array<ObjectRef>, };
 
 export type Cell = null | boolean | number | number | string;
+
+/**
+ * A write to a workload, as its managedFields remember it.
+ */
+export type Change = { workload: ObjectRef, 
+/**
+ * The revision whose ReplicaSet the controller made right after the write; none where the
+ * write made none, or where the ReplicaSets are not read.
+ */
+revision: number | null, manager: string, 
+/**
+ * When the manager last changed a field it owns, as an RFC 3339 time.
+ */
+at: string, 
+/**
+ * The latest write to the workload at or before the start of its cause: after it the pods
+ * began to fail.
+ */
+cause: boolean, };
+
+/**
+ * The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
+ * from the last hour (ARCHITECTURE 4.1), read at most once a minute for an open item and not at
+ * all for a query.
+ */
+export type Changes = { "state": "reading" } | { "state": "read", 
+/**
+ * How many writes there are, those left out of `writes` included.
+ */
+total: number, 
+/**
+ * The newest 20 and the writes marked as before a cause, the newest first.
+ */
+writes: Array<Change>, } | { "state": "refused", error: IpcError, };
 
 /**
  * What the API server says about itself, from `/version`.

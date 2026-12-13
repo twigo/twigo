@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Hub, LINGER};
-use twigo_ipc::{Cause, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
+use twigo_ipc::{Cause, Change, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
@@ -183,9 +184,18 @@ impl Attended {
     }
 
     async fn open_in(fake: &Fake, budgets: Budgets, namespaces: &[&str]) -> Self {
+        Self::open_with(fake, budgets, namespaces, Arc::default()).await
+    }
+
+    async fn open_with(
+        fake: &Fake,
+        budgets: Budgets,
+        namespaces: &[&str],
+        hours: Arc<Hours>,
+    ) -> Self {
         let (hub, clients) = fake.hub(budgets);
         let namespaces = namespaces.iter().map(|name| (*name).to_owned()).collect();
-        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces, true)
+        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces, Some(hours))
             .await
             .unwrap();
         let (sender, batches) = mpsc::unbounded_channel();
@@ -688,7 +698,13 @@ async fn the_query_answers_the_causes_the_open_attention_sends() {
     let answer = read_once(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()])
         .await
         .unwrap();
-    assert_eq!(answer, sent);
+    assert_eq!(
+        answer,
+        Attention {
+            changes: Changes::Reading,
+            ..sent
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -983,4 +999,466 @@ async fn a_query_beside_an_open_attention_reads_nothing_again_and_answers_at_onc
         finding.logs = None;
         finding
     });
+}
+
+fn ago(seconds: i64) -> String {
+    let now = Timestamp::now().as_second();
+    Timestamp::from_second(now - seconds).unwrap().to_string()
+}
+
+fn minutes(count: i64) -> String {
+    ago(count * 60)
+}
+
+fn managed(
+    manager: &str,
+    operation: &str,
+    subresource: Option<&str>,
+    time: &str,
+    template: bool,
+) -> Value {
+    let mut entry = json!({
+        "manager": manager,
+        "operation": operation,
+        "apiVersion": "apps/v1",
+        "time": time,
+        "fieldsType": "FieldsV1",
+        "fieldsV1": if template {
+            json!({ "f:spec": { "f:replicas": {}, "f:template": { "f:spec": {} } } })
+        } else {
+            json!({ "f:spec": { "f:replicas": {} } })
+        },
+    });
+    if let Some(subresource) = subresource {
+        entry["subresource"] = json!(subresource);
+    }
+    entry
+}
+
+fn written(fake: &Fake, group: &str, resource: &str, name: &str, entries: Vec<Value>) {
+    let path = format!("/apis/{group}/v1/namespaces/{NAMESPACE}/{resource}/{name}");
+    let mut object = fake.object(&path).unwrap_or_else(|| {
+        json!({
+            "apiVersion": "apps/v1",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "creationTimestamp": "2026-12-01T10:00:00Z",
+            },
+            "spec": { "replicas": 1 },
+            "status": { "readyReplicas": 1 },
+        })
+    });
+    object["metadata"]["managedFields"] = json!(entries);
+    put(fake, group, resource, object);
+}
+
+fn made(fake: &Fake, name: &str, deployment: &str, revision: u64, created: &str) {
+    replica_set(fake, name, Some(deployment), revision);
+    let path = format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets/{name}");
+    let mut object = fake.object(&path).unwrap();
+    object["metadata"]["creationTimestamp"] = json!(created);
+    put(fake, "apps", "replicasets", object);
+}
+
+fn read(attention: &Attention) -> (u32, &[Change]) {
+    match &attention.changes {
+        Changes::Read { total, writes } => (*total, writes),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn managers(writes: &[Change]) -> Vec<&str> {
+    writes.iter().map(|write| write.manager.as_str()).collect()
+}
+
+async fn changes_of(fake: &Fake) -> Attention {
+    let mut attended = Attended::open(fake).await;
+    attended
+        .until("the writes", |attention| {
+            matches!(attention.changes, Changes::Read { .. })
+        })
+        .await
+}
+
+fn metadata_reads(fake: &Fake, resource: &str) -> usize {
+    let path = format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}?limit=500");
+    fake.state()
+        .requests
+        .iter()
+        .filter(|(_, uri)| *uri == path)
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_hours_writes_of_deployments_statefulsets_and_daemonsets_come_newest_first_without_a_status_write()
+ {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("old-pipeline", "Apply", None, &minutes(90), true),
+            managed(
+                "kube-controller-manager",
+                "Update",
+                Some("status"),
+                &minutes(1),
+                false,
+            ),
+            managed(
+                "kubectl-client-side-apply",
+                "Update",
+                None,
+                &minutes(30),
+                true,
+            ),
+        ],
+    );
+    written(
+        &fake,
+        "apps",
+        "statefulsets",
+        "db",
+        vec![managed("helm", "Update", None, &minutes(10), true)],
+    );
+    written(
+        &fake,
+        "apps",
+        "daemonsets",
+        "agent",
+        vec![managed("argocd", "Apply", None, &minutes(5), false)],
+    );
+    let attention = changes_of(&fake).await;
+    let (total, writes) = read(&attention);
+    assert_eq!(total, 3);
+    assert_eq!(
+        managers(writes),
+        ["argocd", "helm", "kubectl-client-side-apply"]
+    );
+    assert_eq!(
+        writes[0].workload,
+        reference("apps", "v1", "DaemonSet", "agent")
+    );
+    assert_eq!(
+        writes[1].workload,
+        reference("apps", "v1", "StatefulSet", "db")
+    );
+    assert_eq!(
+        writes[2].workload,
+        reference("apps", "v1", "Deployment", "checkout-api")
+    );
+    assert_eq!(writes[2].at, minutes(30));
+    assert!(writes.iter().all(|write| !write.cause));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_names_the_revision_whose_replica_set_the_controller_made_right_after_it_and_else_says_nothing()
+ {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("ci-deploy", "Apply", None, &minutes(10), true),
+            managed("kubectl", "Update", Some("scale"), &minutes(5), false),
+            managed("slow-pipeline", "Update", None, &minutes(20), true),
+            managed("helm", "Update", None, &minutes(40), true),
+        ],
+    );
+    made(
+        &fake,
+        "checkout-api-2",
+        "checkout-api",
+        2,
+        &ago(60 * 10 + 5),
+    );
+    made(
+        &fake,
+        "checkout-api-3",
+        "checkout-api",
+        3,
+        &ago(60 * 40 - 1),
+    );
+    made(
+        &fake,
+        "checkout-api-4",
+        "checkout-api",
+        4,
+        &ago(60 * 10 - 2),
+    );
+    made(&fake, "checkout-api-5", "checkout-api", 5, &ago(60 * 5 - 1));
+    made(
+        &fake,
+        "checkout-api-6",
+        "checkout-api",
+        6,
+        &ago(60 * 20 - 90),
+    );
+    let attention = changes_of(&fake).await;
+    let (_, writes) = read(&attention);
+    let said: Vec<(&str, Option<u64>)> = writes
+        .iter()
+        .map(|write| (write.manager.as_str(), write.revision))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("kubectl", None),
+            ("ci-deploy", Some(4)),
+            ("slow-pipeline", None),
+            ("helm", Some(3)),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_latest_write_at_or_before_the_start_of_a_cause_is_marked_and_none_after_it() {
+    let fake = cluster();
+    crashing(&fake);
+    for (at, created) in [(0, minutes(10)), (1, minutes(9))] {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            Some(("ReplicaSet", "checkout-api-4")),
+            "CrashLoopBackOff",
+            &created,
+        );
+    }
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("old", "Apply", None, &minutes(40), true),
+            managed("ci-deploy", "Apply", None, &minutes(12), true),
+            managed("late", "Update", None, &minutes(3), false),
+        ],
+    );
+    made(
+        &fake,
+        "checkout-api-4",
+        "checkout-api",
+        4,
+        &ago(60 * 12 - 1),
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("the mark", |attention| {
+            matches!(&attention.changes, Changes::Read { writes, .. }
+                if writes.iter().any(|write| write.cause))
+        })
+        .await;
+    let (total, writes) = read(&attention);
+    assert_eq!(total, 3);
+    let marks: Vec<(&str, bool)> = writes
+        .iter()
+        .map(|write| (write.manager.as_str(), write.cause))
+        .collect();
+    assert_eq!(
+        marks,
+        [("late", false), ("ci-deploy", true), ("old", false)]
+    );
+    assert_eq!(writes[1].revision, Some(4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_write_is_marked_where_every_write_came_after_the_cause_began() {
+    let fake = cluster();
+    crashing(&fake);
+    for at in 0..2 {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            Some(("ReplicaSet", "checkout-api-4")),
+            "CrashLoopBackOff",
+            &minutes(30),
+        );
+    }
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("a", "Apply", None, &minutes(10), true),
+            managed("b", "Update", None, &minutes(3), true),
+        ],
+    );
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("the cause", |attention| !attention.causes.is_empty())
+        .await;
+    let attention = attended
+        .until("the writes", |attention| {
+            matches!(attention.changes, Changes::Read { .. })
+        })
+        .await;
+    let (total, writes) = read(&attention);
+    assert_eq!(total, 2);
+    assert!(writes.iter().all(|write| !write.cause));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_carries_the_newest_twenty_writes_and_the_one_before_a_cause_however_old_it_is() {
+    let fake = cluster();
+    for at in 1..=25 {
+        let name = format!("s{at}");
+        written(
+            &fake,
+            "apps",
+            "statefulsets",
+            &name,
+            vec![managed("ci-deploy", "Apply", None, &minutes(at), false)],
+        );
+    }
+    pod(
+        &fake,
+        "s25-0",
+        Some(("StatefulSet", "s25")),
+        "CrashLoopBackOff",
+        &ago(60 * 25 - 30),
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("the mark", |attention| {
+            matches!(&attention.changes, Changes::Read { writes, .. }
+                if writes.iter().any(|write| write.cause))
+        })
+        .await;
+    let (total, writes) = read(&attention);
+    assert_eq!(total, 25);
+    assert_eq!(writes.len(), 21);
+    let names: Vec<&str> = writes
+        .iter()
+        .map(|write| write.workload.name.as_str())
+        .collect();
+    assert_eq!(names[0], "s1");
+    assert_eq!(names[19], "s20");
+    assert_eq!(names[20], "s25");
+    assert_eq!(
+        writes.iter().filter(|write| write.cause).count(),
+        1,
+        "only s25's"
+    );
+    assert!(writes[20].cause);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scope_whose_lists_all_refuse_says_so_and_one_whose_other_lists_answer_keeps_their_writes()
+ {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    for resource in ["statefulsets", "daemonsets"] {
+        fake.state()
+            .forbidden
+            .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}"));
+    }
+    let attention = changes_of(&fake).await;
+    assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
+
+    let refused = cluster();
+    for resource in ["deployments", "statefulsets", "daemonsets"] {
+        refused
+            .state()
+            .forbidden
+            .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}"));
+    }
+    let mut attended = Attended::open(&refused).await;
+    let attention = attended
+        .until("refused", |attention| {
+            matches!(attention.changes, Changes::Refused { .. })
+        })
+        .await;
+    let Changes::Refused { error } = &attention.changes else {
+        unreachable!();
+    };
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_writes_are_read_at_most_once_a_minute_for_a_scope_however_often_it_opens() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let hours = Arc::new(Hours::default());
+    let open = |namespaces: &'static [&'static str]| {
+        Attended::open_with(&fake, Budgets::default(), namespaces, Arc::clone(&hours))
+    };
+    let writes = |attention: &Attention| matches!(attention.changes, Changes::Read { .. });
+
+    let mut first = open(&[NAMESPACE]).await;
+    let mut beside = open(&[NAMESPACE]).await;
+    first.until("the writes", writes).await;
+    beside.until("the writes", writes).await;
+    assert_eq!(
+        metadata_reads(&fake, "deployments"),
+        1,
+        "two items, one read"
+    );
+    drop((first, beside));
+
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    let mut again = open(&[NAMESPACE]).await;
+    let attention = again.until("the writes", writes).await;
+    assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
+    assert_eq!(metadata_reads(&fake, "deployments"), 1, "40 s later");
+    drop(again);
+
+    tokio::time::sleep(Duration::from_secs(21)).await;
+    let mut later = open(&[NAMESPACE]).await;
+    later.until("the writes", writes).await;
+    assert_eq!(metadata_reads(&fake, "deployments"), 2, "61 s later");
+    drop(later);
+
+    let mut elsewhere = open(&["other"]).await;
+    elsewhere.until("the writes", writes).await;
+    assert_eq!(
+        metadata_reads(&fake, "deployments"),
+        2,
+        "another scope reads its own namespace"
+    );
+    assert_eq!(
+        fake.state()
+            .requests
+            .iter()
+            .filter(|(_, uri)| uri == "/apis/apps/v1/namespaces/other/deployments?limit=500")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_query_reads_no_writes() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let answer = read_once(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(answer.changes, Changes::Reading);
+    assert_eq!(metadata_reads(&fake, "deployments"), 0);
 }

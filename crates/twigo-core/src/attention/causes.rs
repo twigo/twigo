@@ -12,7 +12,7 @@ use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STAT
 
 use super::lines::Chosen;
 
-const MOST: usize = 20;
+pub(super) const MOST: usize = 20;
 
 const NAMED: usize = 3;
 
@@ -26,6 +26,9 @@ pub(super) struct Folded {
     /// The ReplicaSets of the Deployments among the causes: a change of their pods that run
     /// changes what a cause says of the revisions that still run.
     pub watched: HashSet<Box<str>>,
+    /// When the pods of each failing cause began to fail, by the uid of its workload: the earliest
+    /// creation of its failing pods.
+    pub started: HashMap<Box<str>, Timestamp>,
 }
 
 /// A Deployment whose Ready says that fewer of its pods are ready than it wants.
@@ -108,6 +111,10 @@ pub(super) fn fold(
     });
     let total = u32::try_from(groups.len() + shorts.len()).unwrap_or(u32::MAX);
     groups.truncate(MOST);
+    let started = groups
+        .iter()
+        .filter_map(|group| Some((Box::from(group.workload.uid), earliest(&group.pods)?)))
+        .collect();
     let (running, watched) = runs(owners, &groups, pods);
     let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Chosen>>) = groups
         .into_iter()
@@ -122,6 +129,7 @@ pub(super) fn fold(
         causes,
         chosen,
         watched,
+        started,
     }
 }
 
@@ -193,7 +201,7 @@ fn runs(
     (running, watched)
 }
 
-fn reference(kind: Kind, namespace: Option<&str>, name: &str) -> ObjectRef {
+pub(super) fn reference(kind: Kind, namespace: Option<&str>, name: &str) -> ObjectRef {
     ObjectRef {
         group: kind.group.to_owned(),
         version: kind.version.to_owned(),
@@ -290,12 +298,7 @@ fn failing_cause(
         .find(|pod| failed.is_none() || revision_of(pod) == failed)
         .and_then(Chosen::of);
     let mut detail = vec![span(format!("{sentence}."))];
-    let since = pods
-        .iter()
-        .filter_map(|pod| pod.pod.meta.created)
-        .min()
-        .and_then(|created| Timestamp::from_millisecond(created).ok());
-    if let Some(since) = since {
+    if let Some(since) = earliest(&pods) {
         detail = vec![
             span(format!("{sentence}. Failing since ")),
             Span::Ago {
@@ -324,6 +327,14 @@ fn failing_cause(
         },
     };
     (cause, chosen)
+}
+
+/// When the earliest of `pods` was created.
+fn earliest(pods: &[Failing<'_>]) -> Option<Timestamp> {
+    pods.iter()
+        .filter_map(|pod| pod.pod.meta.created)
+        .min()
+        .and_then(|created| Timestamp::from_millisecond(created).ok())
 }
 
 /// Which revisions of the Deployment `uid` other than `failed` still run pods.

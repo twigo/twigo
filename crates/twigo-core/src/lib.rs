@@ -133,6 +133,7 @@ pub struct Core {
     pages: Pages,
     /// The rail's counts of each space's failing pods.
     trouble: trouble::Counts,
+    hours: Arc<attention::Hours>,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -290,6 +291,7 @@ impl Core {
                 agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
+                hours: Arc::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
@@ -912,7 +914,13 @@ impl Core {
         send: impl FnMut(AttentionBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
         let context = self.context(&query.space)?;
-        let reading = attention::Reading::open(&self.hub, context, query.namespaces, true).await?;
+        let reading = attention::Reading::open(
+            &self.hub,
+            context,
+            query.namespaces,
+            Some(Arc::clone(&self.hours)),
+        )
+        .await?;
         window.keep(attention::Opened::spawn(reading, send))
     }
 
