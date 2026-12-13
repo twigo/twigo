@@ -883,6 +883,42 @@ const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
     "server.forbidden",
   ],
   [
+    "the credentials refused for every read",
+    {
+      joined: {
+        state: "refused",
+        error: wire(
+          "server.unauthorized",
+          "The cluster does not accept the credentials.",
+        ),
+      },
+      status: { state: "unauthorized" },
+    },
+    [SHORT_ROW, "The cluster does not accept the credentials."],
+    "server.unauthorized",
+  ],
+  [
+    "the credential plugin failed for every read",
+    {
+      joined: {
+        state: "refused",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+      status: {
+        state: "error",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+    },
+    [SHORT_ROW, "The credential plugin failed."],
+    "credentials.plugin-failed",
+  ],
+  [
     "a read that has not listed",
     { status: { state: "connecting" }, total: 0, causes: [] },
     ["Not listed yet."],

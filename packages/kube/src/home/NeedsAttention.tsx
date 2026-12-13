@@ -15,8 +15,10 @@ import {
   PAST_SHARE,
   PODS_NOT_LISTED,
   podsNotListedIn,
+  podsUnread,
   STILL_LISTING,
   unit,
+  type PodsUnread,
 } from "./attention";
 
 /** What the nodes add to what needs attention, which the home counts itself. */
@@ -41,8 +43,9 @@ export function NeedsAttention({
   nodes: NodesNotReady | undefined;
   onShow: (workload: ObjectRef) => void;
 }) {
-  const { causes, joined } = attention;
+  const { causes } = attention;
   const rows = causes.length + (nodes && nodes.count > 0 ? 1 : 0);
+  const unread = podsUnread(attention);
   const note = noteOf(attention, rows, nodes !== undefined);
   return (
     <section aria-label="Needs attention" className="grid gap-2">
@@ -64,9 +67,9 @@ export function NeedsAttention({
           {`The first ${String(causes.length)} of ${attention.total.toLocaleString("en")} are shown.`}
         </p>
       )}
-      {joined.state !== "read" && (
+      {unread && (
         <p className="text-xs text-support">
-          <Unread joined={joined} />
+          <Unread joined={unread} />
         </p>
       )}
       {note && <p className="text-xs text-support">{note}</p>}
@@ -99,7 +102,7 @@ function noteOf(
     : undefined;
 }
 
-function Unread({ joined }: { joined: Attention["joined"] }) {
+function Unread({ joined }: { joined: PodsUnread }) {
   switch (joined.state) {
     case "pastShare":
       return `${PODS_NOT_LISTED}${PAST_SHARE}`;
@@ -112,8 +115,6 @@ function Unread({ joined }: { joined: Attention["joined"] }) {
           lead={podsNotListedIn(joined.namespaces)}
         />
       );
-    case "read":
-      return null;
   }
 }
 

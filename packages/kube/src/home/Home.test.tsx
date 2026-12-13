@@ -549,6 +549,40 @@ test.each([
       "You may not list deployments.",
     ],
   ],
+  [
+    "the credentials refused for every read",
+    {
+      status: { state: "unauthorized" },
+      joined: {
+        state: "refused",
+        error: wire(
+          "server.unauthorized",
+          "The cluster does not accept the credentials.",
+        ),
+      },
+    },
+    ["The cluster does not accept the credentials."],
+  ],
+  [
+    "the credential plugin failed for every read",
+    {
+      status: {
+        state: "error",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+      joined: {
+        state: "refused",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+    },
+    ["The credential plugin failed."],
+  ],
 ] satisfies [string, Partial<Attention>, string[]][])(
   "with %s the home says each refusal once, in a note of its own",
   async (_, rest, refusals) => {
@@ -569,7 +603,7 @@ test.each([
     );
     expect(notes).toHaveLength(refusals.length);
     for (const [at, refusal] of refusals.entries()) {
-      expect(notes[at]).toContain(refusal);
+      expect(notes[at]?.startsWith(refusal), notes[at] ?? "").toBe(true);
     }
   },
 );

@@ -37,6 +37,7 @@ import {
   PAST_SHARE,
   PODS_NOT_LISTED,
   podsNotListedIn,
+  podsUnread,
   STILL_LISTING,
 } from "./home/attention";
 import {
@@ -389,7 +390,9 @@ const notice = (id: string, label: string): QuickPickItem => ({
   disabled: true,
 });
 
-function podsLeftOut({ joined }: Attention): QuickPickItem | undefined {
+function podsLeftOut(answered: Attention): QuickPickItem | undefined {
+  const joined = podsUnread(answered);
+  if (!joined) return undefined;
   const id = `${ATTENTION}pods`;
   switch (joined.state) {
     case "pastShare":
@@ -412,8 +415,6 @@ function podsLeftOut({ joined }: Attention): QuickPickItem | undefined {
         },
         NEEDS_ATTENTION,
       );
-    case "read":
-      return undefined;
   }
 }
 
