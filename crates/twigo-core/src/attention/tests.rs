@@ -1432,6 +1432,101 @@ async fn a_pod_with_no_container_to_read_is_read_once_however_often_the_causes_f
     assert_eq!(pod_reads(&fake, "gone-0"), 1);
 }
 
+fn errored(fake: &Fake, name: &str) {
+    put(
+        fake,
+        "",
+        "pods",
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "creationTimestamp": "2026-12-01T10:00:00Z",
+            },
+            "status": {
+                "printed": "Error",
+                "containerStatuses": [{
+                    "name": "job",
+                    "restartCount": 0,
+                    "state": { "terminated": { "exitCode": 1 } },
+                }],
+            },
+        }),
+    );
+}
+
+async fn read_again_after(failed: &str, fail: impl Fn(&Fake), reads: (usize, usize)) {
+    let fake = cluster();
+    fake.log(stamped(PANIC));
+    let kept = Arc::new(Kept::default());
+    let mut first =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    first
+        .until("ready", |attention| {
+            attention.status == ViewState::Ready && !matches!(attention.changes, Changes::Reading)
+        })
+        .await;
+    fail(&fake);
+    errored(&fake, "batch-0");
+    first
+        .until("its cause", |attention| {
+            cause_of(attention, "batch-0").is_some()
+        })
+        .await;
+    first.drain_for(Duration::from_secs(5)).await;
+    fake.state().no_endpoints.clear();
+    errored(&fake, "batch-1");
+    first.drain_for(Duration::from_secs(5)).await;
+    let last = first.said.last().unwrap();
+    assert_eq!(last.causes.len(), 2, "{failed}");
+    assert_eq!(
+        cause_of(last, "batch-0")
+            .and_then(logs_of)
+            .and_then(|logs| logs.last_line.as_deref()),
+        None,
+        "{failed}"
+    );
+    assert_eq!(
+        (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
+        reads,
+        "{failed} is not read again as the causes fold"
+    );
+    drop(first);
+
+    let mut again =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    again
+        .until("its line", |attention| {
+            cause_of(attention, "batch-0")
+                .and_then(logs_of)
+                .and_then(|logs| logs.last_line.as_deref())
+                == Some(PANIC[0])
+        })
+        .await;
+    assert_eq!(
+        (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
+        (2, reads.1 + 1),
+        "{failed}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_whose_read_failed_is_read_again_by_the_next_home_and_not_at_each_fold() {
+    read_again_after("the pod", |fake| fake.state().unavailable = 1, (1, 0)).await;
+    let log = format!("/api/v1/namespaces/{NAMESPACE}/pods/batch-0/log");
+    read_again_after(
+        "the log",
+        |fake| {
+            fake.state().no_endpoints.insert(log.clone());
+        },
+        (1, 1),
+    )
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_query_reads_no_pod_for_a_line_and_no_log() {
     let fake = cluster();

@@ -9,9 +9,14 @@ const TAIL: i64 = 20;
 /// What the lines that start a crash report begin with, as a runtime prints them as it dies.
 const MARKERS: &[&str] = &["panic:", "fatal error:", "Traceback", "Exception", "Error:"];
 
+/// A read that the cluster did not answer: the context's clients could not be had, or the request
+/// failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unanswered;
+
 /// The line of the container's instance that ended last, without its escapes: the last line of its
-/// last [`TAIL`] that begins with a marker, else its last; None when it wrote none or it cannot
-/// be read.
+/// last [`TAIL`] that begins with a marker, else its last; None when it wrote none or the kubelet
+/// could not read it.
 ///
 /// The kubelet keeps one ended instance of a container, so that one is read: the previous instance
 /// while a new one runs, else the one the kubelet reads without `previous`, the ended current one
@@ -25,8 +30,8 @@ pub(crate) async fn read(
     pod: &str,
     container: &str,
     running: bool,
-) -> Option<String> {
-    let clients = hub.clients(context).await.ok()?;
+) -> Result<Option<String>, Unanswered> {
+    let clients = hub.clients(context).await.map_err(|_| Unanswered)?;
     let params = kube::api::LogParams {
         container: Some(container.to_owned()),
         previous: running,
@@ -38,9 +43,13 @@ pub(crate) async fn read(
     let request =
         kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
             .logs(pod, &params)
-            .ok()?;
-    let text = clients.api.request_text(request).await.ok()?;
-    choose(&text)
+            .map_err(|_| Unanswered)?;
+    let text = clients
+        .api
+        .request_text(request)
+        .await
+        .map_err(|_| Unanswered)?;
+    Ok(choose(&text))
 }
 
 fn choose(text: &str) -> Option<String> {
@@ -148,9 +157,9 @@ mod tests {
         ]));
         let (hub, _clients) = fake.hub(Budgets::default());
         let line = read(&hub, "kind-test", "shop", "api-0", "api", false).await;
-        assert_eq!(line.as_deref(), Some("panic: boom"));
+        assert_eq!(line, Ok(Some("panic: boom".to_owned())));
         let line = read(&hub, "kind-test", "shop", "api-0", "api", true).await;
-        assert_eq!(line.as_deref(), Some("panic: boom"));
+        assert_eq!(line, Ok(Some("panic: boom".to_owned())));
         let asked = fake.state().requests.clone();
         let uris: Vec<&str> = asked.iter().map(|(_, uri)| uri.as_str()).collect();
         assert_eq!(uris.len(), 2);

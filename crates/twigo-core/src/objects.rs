@@ -716,8 +716,10 @@ impl LastLines {
                     reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
                 )]
                 tokio::spawn(async move {
-                    let line =
-                        last_line::read(&hub, &context, &namespace, &name, &key.1, running).await;
+                    let line = last_line::read(&hub, &context, &namespace, &name, &key.1, running)
+                        .await
+                        .ok()
+                        .flatten();
                     // The object may have closed meanwhile.
                     let _ = sent.send((key, line));
                 });

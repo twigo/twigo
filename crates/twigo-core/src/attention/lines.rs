@@ -23,7 +23,7 @@ use twigo_kinds::{PODS, Scope};
 
 use super::Kept;
 use super::causes::Folded;
-use crate::last_line;
+use crate::last_line::{self, Unanswered};
 
 /// How long an answer that no fold has asked for stays, until the next answer comes.
 const KEPT: Duration = Duration::from_secs(600);
@@ -60,7 +60,7 @@ struct Answer {
     used: Instant,
 }
 
-type Read = BoxFuture<'static, Option<FindingLogs>>;
+type Read = BoxFuture<'static, Result<Option<FindingLogs>, Unanswered>>;
 
 #[derive(Default)]
 struct Held {
@@ -72,7 +72,8 @@ struct Held {
 
 /// What the reads found, by context and pod: the last answer of each pod, which every item that
 /// opens takes as it is, and which is read again only when the pod's restart count moves; and the
-/// reads on their way, so that items that want the same one run it once.
+/// reads on their way, so that items that want the same one run it once. A read that failed is no
+/// answer, so an item that opens later makes it again.
 #[derive(Default)]
 pub(super) struct Answers {
     held: Mutex<Held>,
@@ -118,9 +119,10 @@ impl Answers {
         Some(read)
     }
 
-    /// Takes in what a read of the pod answered, which is nothing where it found no container
-    /// to read, and lets go of the answers that no fold has asked for in [`KEPT`].
-    fn put(&self, context: &str, key: Key, logs: Option<FindingLogs>) {
+    /// Takes in what a read of the pod came to, of which it holds only an answer, which is nothing
+    /// where it found no container to read, and lets go of the answers that no fold has asked for
+    /// in [`KEPT`].
+    fn put(&self, context: &str, key: Key, read: &Result<Option<FindingLogs>, Unanswered>) {
         let now = Instant::now();
         let mut held = self.lock();
         held.answers.retain(|_, pods| {
@@ -130,14 +132,16 @@ impl Answers {
         let (context, (uid, restarts)) = (context.to_owned(), key);
         held.reading
             .remove(&(context.clone(), (uid.clone(), restarts)));
-        held.answers.entry(context).or_default().insert(
-            uid,
-            Answer {
-                restarts,
-                logs,
-                used: now,
-            },
-        );
+        if let Ok(logs) = read {
+            held.answers.entry(context).or_default().insert(
+                uid,
+                Answer {
+                    restarts,
+                    logs: logs.clone(),
+                    used: now,
+                },
+            );
+        }
     }
 }
 
@@ -145,9 +149,11 @@ pub(super) struct Lines {
     hub: Hub,
     context: String,
     kept: Arc<Kept>,
-    /// What this item asked for and is waiting for.
-    reading: HashSet<Key>,
-    pending: FuturesUnordered<BoxFuture<'static, Key>>,
+    /// What this item asked for that no answer came to: the reads on their way, and those that
+    /// failed, which it does not make again.
+    asked: HashSet<Key>,
+    /// The reads on their way, each with whether it answered.
+    pending: FuturesUnordered<BoxFuture<'static, (Key, bool)>>,
 }
 
 impl Lines {
@@ -156,16 +162,16 @@ impl Lines {
             hub,
             context,
             kept,
-            reading: HashSet::new(),
+            asked: HashSet::new(),
             pending: FuturesUnordered::new(),
         }
     }
 
-    /// Asks for what the core holds no answer to and no read of this item is on its way for.
+    /// Asks for what the core holds no answer to and this item has not asked for.
     pub(super) fn want(&mut self, chosen: &[Option<Chosen>]) {
         for pod in chosen.iter().flatten() {
             let key = pod.key();
-            if self.reading.contains(&key) {
+            if self.asked.contains(&key) {
                 continue;
             }
             let Some(read) = self
@@ -175,14 +181,9 @@ impl Lines {
             else {
                 continue;
             };
-            self.reading.insert(key.clone());
-            self.pending.push(
-                async move {
-                    read.await;
-                    key
-                }
-                .boxed(),
-            );
+            self.asked.insert(key.clone());
+            self.pending
+                .push(async move { (key, read.await.is_ok()) }.boxed());
         }
     }
 
@@ -195,9 +196,9 @@ impl Lines {
             pod.clone(),
         );
         async move {
-            let found = logs(&hub, &context, &pod).await;
-            kept.lines.put(&context, pod.key(), found.clone());
-            found
+            let read = logs(&hub, &context, &pod).await;
+            kept.lines.put(&context, pod.key(), &read);
+            read
         }
         .boxed()
     }
@@ -214,19 +215,24 @@ impl Lines {
     /// Completes once a read has answered, which a later [`Lines::fill`] shows; pending while
     /// none is on its way.
     pub(super) async fn arrive(&mut self) {
-        let Some(key) = self.pending.next().await else {
-            return std::future::pending().await;
-        };
-        self.reading.remove(&key);
+        loop {
+            let Some((key, answered)) = self.pending.next().await else {
+                return std::future::pending().await;
+            };
+            if answered {
+                self.asked.remove(&key);
+                return;
+            }
+        }
     }
 }
 
-async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Option<FindingLogs> {
-    let clients = hub.clients(context).await.ok()?;
+async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<FindingLogs>, Unanswered> {
+    let clients = hub.clients(context).await.map_err(|_| Unanswered)?;
     let path = PODS
         .resource()
         .path(&Scope::Namespace(pod.namespace.to_string()));
-    let read = once::named(
+    let Some(read) = once::named(
         &clients,
         &path,
         Format::Object,
@@ -235,9 +241,14 @@ async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Option<FindingLogs> {
         &Here,
     )
     .await
-    .ok()??;
-    let object: Value = serde_json::from_str(read.json.get()).ok()?;
-    let crashed = crashed(&object)?;
+    .map_err(|_| Unanswered)?
+    else {
+        return Ok(None);
+    };
+    let object: Value = serde_json::from_str(read.json.get()).map_err(|_| Unanswered)?;
+    let Some(crashed) = crashed(&object) else {
+        return Ok(None);
+    };
     let last_line = if crashed.ended {
         last_line::read(
             hub,
@@ -247,15 +258,15 @@ async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Option<FindingLogs> {
             &crashed.container,
             false,
         )
-        .await
+        .await?
     } else {
         None
     };
-    Some(FindingLogs {
+    Ok(Some(FindingLogs {
         container: crashed.container,
         previous: crashed.previous,
         last_line,
-    })
+    }))
 }
 
 struct Crashed {
@@ -310,12 +321,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_no_fold_asked_for_in_ten_minutes_goes_with_the_next_one() {
         let answers = Answers::default();
-        answers.put("kind-a", ("shown".into(), 1), logs("api"));
-        answers.put("kind-a", ("unshown".into(), 1), logs("api"));
+        answers.put("kind-a", ("shown".into(), 1), &Ok(logs("api")));
+        answers.put("kind-a", ("unshown".into(), 1), &Ok(logs("api")));
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert!(answers.of("kind-a", "shown").is_some());
         tokio::time::sleep(Duration::from_secs(301)).await;
-        answers.put("kind-b", ("other".into(), 1), logs("web"));
+        answers.put("kind-b", ("other".into(), 1), &Ok(logs("web")));
         assert!(answers.of("kind-a", "shown").is_some(), "shown 301 s ago");
         assert!(
             answers.of("kind-a", "unshown").is_none(),
@@ -332,7 +343,7 @@ mod tests {
         let first = answers.read("kind-a", key.clone(), || {
             async move {
                 gate.await.unwrap();
-                logs("api")
+                Ok(logs("api"))
             }
             .boxed()
         });
@@ -343,15 +354,15 @@ mod tests {
         release.send(()).unwrap();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(1), second.unwrap()).await,
-            Ok(logs("api"))
+            Ok(Ok(logs("api")))
         );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_read_that_found_no_container_answers_for_its_restart_count_with_no_line() {
         let answers = Answers::default();
-        answers.put("kind-a", ("p".into(), 1), logs("api"));
-        answers.put("kind-a", ("p".into(), 2), None);
+        answers.put("kind-a", ("p".into(), 1), &Ok(logs("api")));
+        answers.put("kind-a", ("p".into(), 2), &Ok(None));
         assert_eq!(answers.of("kind-a", "p"), Some((2, None)));
     }
 }
