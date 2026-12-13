@@ -86,7 +86,11 @@ fn pod_ready(
     let owners: Vec<Value> = owner
         .map(|(kind, owner)| {
             json!({
-                "apiVersion": if kind == "Job" { "batch/v1" } else { "apps/v1" },
+                "apiVersion": match kind {
+                    "Job" => "batch/v1",
+                    "Node" => "v1",
+                    _ => "apps/v1",
+                },
                 "kind": kind,
                 "name": owner,
                 "uid": format!("uid-{owner}"),
@@ -450,6 +454,33 @@ async fn a_pod_with_no_controller_is_its_own_cause_and_names_no_pods() {
     );
     assert!(attention.causes.iter().all(|cause| cause.pods.is_empty()));
     assert_eq!(attention.causes[0].failing, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_static_pod_whose_controller_is_its_node_is_its_own_cause_and_not_the_nodes() {
+    let fake = cluster();
+    for name in ["kube-scheduler-cp-1", "etcd-cp-1"] {
+        pod(
+            &fake,
+            name,
+            Some(("Node", "cp-1")),
+            "CrashLoopBackOff",
+            "2026-12-01T10:00:00Z",
+        );
+    }
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("two causes", |attention| attention.causes.len() == 2)
+        .await;
+    assert_eq!(
+        titles(&attention),
+        ["etcd-cp-1 can't start", "kube-scheduler-cp-1 can't start"]
+    );
+    assert_eq!(
+        attention.causes[0].workload,
+        reference("", "v1", "Pod", "etcd-cp-1")
+    );
+    assert!(attention.causes.iter().all(|cause| cause.pods.is_empty()));
 }
 
 #[tokio::test(start_paused = true)]

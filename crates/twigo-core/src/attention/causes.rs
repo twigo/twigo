@@ -75,10 +75,14 @@ struct Workload<'a> {
 
 impl<'a> Workload<'a> {
     /// What `failing` is a cause of: the workload that the pod-owner index counts it under, else
-    /// the pod itself.
+    /// the pod itself. A kind that makes no pods is no workload: the kubelet makes a Node the
+    /// controller of its static pods' mirrors.
     fn of(failing: &Failing<'a>) -> Option<Self> {
         let pod = &failing.pod.meta;
-        Some(match failing.workload {
+        let workload = failing
+            .workload
+            .filter(|owner| owner.known().is_none_or(|kind| kind.reach().is_some()));
+        Some(match workload {
             Some(owner) => Self {
                 uid: &owner.uid,
                 name: &owner.name,
