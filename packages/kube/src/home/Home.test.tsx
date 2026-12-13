@@ -14,6 +14,7 @@ import {
   createFake,
   listBatch,
   REPORT,
+  RESOURCES,
   space,
   wire,
   type FakeBackend,
@@ -245,6 +246,32 @@ test("a tile opens its list with its filter, and a Show the workload of a cause 
   });
   expect(workbench.editors.active).toBe(
     "twigo://prod-eu/list/v1/nodes?h=error",
+  );
+});
+
+test("a Show of a cause opens the workload when discovery answers only after the home mounted", async () => {
+  const fake = counting();
+  fake.reply("resources_watch", () => null);
+  const workbench = await mountKube(fake);
+  const show = () =>
+    screen.getByRole("button", {
+      name: "Show",
+      description: "checkout-api can't start on revision 4",
+    });
+  expect(show()).toBeTruthy();
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "ready",
+      cluster: "https://prod-eu.example:6443",
+      resources: [...RESOURCES],
+    });
+  });
+  await settle();
+  act(() => {
+    fireEvent.click(show());
+  });
+  expect(workbench.editors.active).toBe(
+    "twigo://prod-eu/object/apps/v1/deployments/payments/checkout-api",
   );
 });
 
@@ -530,6 +557,70 @@ test("the row of the waiting pods names the three Statuses most of them print an
   );
   expect(needs()?.textContent).toContain(
     "They print Pending, Terminating, ContainerCreating or 2 other Statuses.",
+  );
+});
+
+const rowsOf = () =>
+  [...(needs()?.querySelectorAll("li") ?? [])].map((row) => row.textContent);
+
+test("the row of the waiting pods follows the tally of the pods: their count, and the Statuses they print", async () => {
+  const fake = ready(attentionBatch(), WAITING_ONLY);
+  await mountKube(fake);
+  expect(rowsOf()).toEqual([
+    "Waiting · 5 podsThey print Pending or ContainerCreating.Show",
+  ]);
+  const pods = (counts: readonly ValueCount[]) => {
+    act(() => {
+      fake
+        .stream("list_subscribe", ({ gvr }) => gvr.resource === "pods")
+        .push(counted(100, counts));
+    });
+    return settle();
+  };
+  await pods([
+    { value: "Running", count: 91 },
+    { value: "Pending", count: 6 },
+    { value: "ContainerCreating", count: 3 },
+  ]);
+  expect(rowsOf()).toEqual([
+    "Waiting · 9 podsThey print Pending or ContainerCreating.Show",
+  ]);
+  await pods([
+    { value: "Running", count: 91 },
+    { value: "Pending", count: 6 },
+    { value: "Terminating", count: 3 },
+  ]);
+  expect(rowsOf()).toEqual([
+    "Waiting · 9 podsThey print Pending or Terminating.Show",
+  ]);
+});
+
+test("the row of the nodes not ready follows the tally of the nodes", async () => {
+  const fake = ready(attentionBatch(), WAITING_ONLY);
+  await mountKube(fake);
+  expect(rowsOf()).toHaveLength(1);
+  const nodes = async (counts: readonly ValueCount[]) => {
+    act(() => {
+      fake
+        .stream("list_subscribe", ({ gvr }) => gvr.resource === "nodes")
+        .push(counted(6, counts));
+    });
+    await settle();
+  };
+  await nodes([
+    { value: "Ready", count: 4 },
+    { value: "NotReady", count: 2 },
+  ]);
+  expect(rowsOf()).toEqual([
+    "Not ready · 2 nodesTheir kubelet reports them not ready, or stopped reporting.Show",
+    "Waiting · 5 podsThey print Pending or ContainerCreating.Show",
+  ]);
+  await nodes([
+    { value: "Ready", count: 3 },
+    { value: "NotReady", count: 3 },
+  ]);
+  expect(rowsOf()[0]).toBe(
+    "Not ready · 3 nodesTheir kubelet reports them not ready, or stopped reporting.Show",
   );
 });
 
