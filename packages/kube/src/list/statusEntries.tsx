@@ -290,7 +290,7 @@ const ORDER: readonly Health[] = ["error", "warn"];
 export function unreadPods(joined: PodsJoin | null): string | undefined {
   switch (joined?.state) {
     case "pastShare":
-      return "Pods were not read: the list names more namespaces than its share of the cluster's watches.";
+      return "Pods were not read: the list reads more namespaces than its share of the cluster's watches.";
     case "refused":
       return `Pods were not read: ${errorOneLine(joined.error)}`;
     case "refusedIn":

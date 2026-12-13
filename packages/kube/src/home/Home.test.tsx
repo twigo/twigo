@@ -505,7 +505,7 @@ test("past its share the home says that failing pods are not listed, and still s
   );
   expect(needs()?.querySelectorAll("li")).toHaveLength(1);
   expect(needs()?.textContent).toContain(
-    "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.",
+    "Failing pods are not listed: the scope reads more namespaces than its share of the cluster's watches.",
   );
   expect(needs()?.textContent).not.toContain("Nothing needs attention");
 });

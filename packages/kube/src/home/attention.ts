@@ -14,6 +14,6 @@ export function podsNotListedIn(namespaces: readonly string[]): string {
   return `Failing pods of ${namespaces.join(", ")} are not listed: `;
 }
 export const PAST_SHARE =
-  "the scope names more namespaces than its share of the cluster's watches.";
+  "the scope reads more namespaces than its share of the cluster's watches.";
 export const NOT_LISTED_YET = "Not listed yet.";
 export const STILL_LISTING = "Still listing, more may follow.";

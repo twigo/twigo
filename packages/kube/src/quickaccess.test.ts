@@ -801,7 +801,7 @@ const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
     { joined: { state: "pastShare" } },
     [
       SHORT_ROW,
-      "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.",
+      "Failing pods are not listed: the scope reads more namespaces than its share of the cluster's watches.",
     ],
     undefined,
   ],

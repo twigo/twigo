@@ -462,7 +462,7 @@ test("a list that reads no pods says why in the tooltip of its rows, and the hea
   expect(await tooltips({ state: "read" })).toEqual([names, null]);
   expect(await tooltips({ state: "pastShare" })).toEqual([
     names,
-    "Pods were not read: the list names more namespaces than its share of the cluster's watches.",
+    "Pods were not read: the list reads more namespaces than its share of the cluster's watches.",
   ]);
 });
 
@@ -483,7 +483,7 @@ test("a list that reads no pods says so in the tooltip of its rows even where it
   expect(await tooltip(undefined)).toBeNull();
   expect(await tooltip({ state: "read" })).toBeNull();
   expect(await tooltip({ state: "pastShare" })).toBe(
-    "Pods were not read: the list names more namespaces than its share of the cluster's watches.",
+    "Pods were not read: the list reads more namespaces than its share of the cluster's watches.",
   );
 });
 
