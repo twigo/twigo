@@ -2,10 +2,9 @@
 //! until the upstreams of the home that showed first have lingered out, so that its memory and its
 //! reads are the list's own (`apps/desktop/bench/case.ts`).
 
-use super::{
-    DEPLOYMENTS, Listed, PODS, REPLICASETS, all_parts_ready, core_percent, cpu_percent, median_mb,
-    requests,
-};
+use twigo_kinds::{DEPLOYMENTS, PODS, REPLICA_SETS};
+
+use super::{Listed, all_parts_ready, core_percent, cpu_percent, median_mb, requests};
 
 pub const LABELS: [&str; 9] = [
     "Rows",
@@ -38,7 +37,7 @@ pub fn values(case: &Listed) -> Vec<String> {
             median_mb(memory, |s| s.app.rss)
         ),
         requests(apiserver, &PODS),
-        requests(apiserver, &REPLICASETS),
+        requests(apiserver, &REPLICA_SETS),
         requests(apiserver, &DEPLOYMENTS),
         format!("{:.2} %", core_percent(&visible.0, &visible.1)),
         format!("{:.2} %", cpu_percent(&idle.0, &idle.1)),

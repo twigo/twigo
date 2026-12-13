@@ -2,10 +2,9 @@
 //! (`apps/desktop/bench/home.ts`).
 
 use serde::Deserialize;
+use twigo_kinds::{DEPLOYMENTS, NODES, PODS, REPLICA_SETS};
 
-use super::{
-    DEPLOYMENTS, EVENTS, NODES, PODS, REPLICASETS, median_mb, read, read_memory, requests, text,
-};
+use super::{EVENTS, median_mb, read, read_memory, requests, text};
 use crate::process::Sample;
 use std::path::Path;
 
@@ -65,7 +64,7 @@ pub fn values(case: &Home) -> Vec<String> {
         ),
         format!("{:.0} MB", median_mb(memory, |s| s.app.footprint)),
         requests(apiserver, &PODS),
-        requests(apiserver, &REPLICASETS),
+        requests(apiserver, &REPLICA_SETS),
         requests(apiserver, &DEPLOYMENTS),
         requests(apiserver, &NODES),
         requests(apiserver, &EVENTS),

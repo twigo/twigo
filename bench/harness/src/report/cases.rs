@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use twigo_kinds::{Kind, PODS};
 
 use super::{Filters, cpu_percent, median_mb, read, read_memory, stopped, text};
 use crate::process::{Launch, Sample};
@@ -149,65 +150,37 @@ pub fn read_all(dir: &Path) -> Vec<Case> {
         .collect()
 }
 
-/// The resource a series is of. The watch events' series name it by `resource`, and by `kind` on
+/// The core `v1` events, which the home tallies; `twigo_kinds::EVENTS` is `events.k8s.io`.
+const EVENTS: Kind = Kind {
+    group: "",
+    version: "v1",
+    plural: "events",
+    kind: "Event",
+    namespaced: true,
+    makes: &[],
+    retention: &[],
+};
+
+/// Whether a series is of `of`. The watch events' series name it by `resource`, and by `kind` on
 /// 1.33, whose `k8s.io/apiserver` v0.33.12 labels them group, version and kind where v0.34.11 has
 /// group, version and resource (`endpoints/metrics/metrics.go`).
-struct Of {
-    group: &'static str,
-    resource: &'static str,
-    kind: &'static str,
-}
-
-const PODS: Of = Of {
-    group: "",
-    resource: "pods",
-    kind: "Pod",
-};
-
-const REPLICASETS: Of = Of {
-    group: "apps",
-    resource: "replicasets",
-    kind: "ReplicaSet",
-};
-
-const DEPLOYMENTS: Of = Of {
-    group: "apps",
-    resource: "deployments",
-    kind: "Deployment",
-};
-
-const NODES: Of = Of {
-    group: "",
-    resource: "nodes",
-    kind: "Node",
-};
-
-const EVENTS: Of = Of {
-    group: "",
-    resource: "events",
-    kind: "Event",
-};
-
-impl Of {
-    fn matches(&self, labels: &HashMap<&str, &str>) -> bool {
-        labels.get("group") == Some(&self.group)
-            && (labels.get("resource") == Some(&self.resource)
-                || labels.get("kind") == Some(&self.kind))
-    }
+fn is_of(of: &Kind, labels: &HashMap<&str, &str>) -> bool {
+    labels.get("group") == Some(&of.group)
+        && (labels.get("resource") == Some(&of.plural) || labels.get("kind") == Some(&of.kind))
 }
 
 /// The growth of a series of `of` whose labels include `wanted`, and of any scope where `scope`
 /// names none.
 fn grew(
     apiserver: &(String, String),
-    of: &Of,
+    of: &Kind,
     name: &str,
     scope: Option<&str>,
     wanted: &[(&str, &str)],
 ) -> f64 {
     let read = |metrics: &str| {
         series(metrics, name, |labels| {
-            of.matches(labels)
+            is_of(of, labels)
                 && scope.is_none_or(|scope| labels.get("scope") == Some(&scope))
                 && wanted
                     .iter()
@@ -218,7 +191,7 @@ fn grew(
 }
 
 /// WATCHes that `apiserver_longrunning_requests` held of `of` in a scope while the case ran.
-fn watches(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> f64 {
+fn watches(apiserver: &(String, String), of: &Kind, scope: Option<&str>) -> f64 {
     grew(
         apiserver,
         of,
@@ -259,7 +232,7 @@ struct Lists {
 /// LIST's counters do not move, and `apiserver_request_total` counts a WATCH only when it ends,
 /// after the second snapshot. A streaming list is counted when its initial events end, by
 /// `apiserver_watch_list_duration_seconds`.
-fn lists(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> Lists {
+fn lists(apiserver: &(String, String), of: &Kind, scope: Option<&str>) -> Lists {
     let paged = |name| grew(apiserver, of, name, scope, &[("verb", "LIST")]);
     Lists {
         streaming: grew(
@@ -275,7 +248,7 @@ fn lists(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> Lists {
 }
 
 /// A paged list is one LIST request for each page, so the two are told apart and never added.
-fn listed(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> String {
+fn listed(apiserver: &(String, String), of: &Kind, scope: Option<&str>) -> String {
     let lists = lists(apiserver, of, scope);
     format!(
         "{:.0} streaming; {:.0} paged LIST {}, {} after compression",
@@ -292,7 +265,7 @@ fn listed(apiserver: &(String, String), of: &Of, scope: Option<&str>) -> String 
 
 /// What the API server counted of one resource, whoever asked: its streaming lists and paged LIST
 /// requests with their bytes, and the WATCHes held at the second snapshot by scope.
-fn requests(apiserver: &(String, String), of: &Of) -> String {
+fn requests(apiserver: &(String, String), of: &Kind) -> String {
     let held = |scope| watches(apiserver, of, Some(scope)).max(0.0);
     let (cluster, namespace) = (held("cluster"), held("namespace"));
     compared(

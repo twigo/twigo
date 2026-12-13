@@ -4,8 +4,9 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use twigo_kinds::{DEPLOYMENTS, PODS, REPLICA_SETS};
 
-use super::{DEPLOYMENTS, PODS, REPLICASETS, read, requests, text};
+use super::{read, requests, text};
 
 pub const LABELS: [&str; 5] = [
     "⌘P cold → first rows painted",
@@ -63,7 +64,7 @@ pub fn values(case: &Palette) -> Vec<String> {
         opened(&results.cold),
         opened(&results.warm),
         requests(apiserver, &PODS),
-        requests(apiserver, &REPLICASETS),
+        requests(apiserver, &REPLICA_SETS),
         requests(apiserver, &DEPLOYMENTS),
     ]
 }
