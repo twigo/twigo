@@ -908,6 +908,11 @@ async fn follow_pods(
                 upserted.iter().any(|pod| {
                     twigo_cache::owners::controller(&pod.meta)
                         .is_some_and(|controller| pods.watched.contains(controller))
+                        || pod
+                            .meta
+                            .uid
+                            .as_ref()
+                            .is_some_and(|uid| pods.well.contains(uid))
                 }) || removed
                     .iter()
                     .any(|key| matches!(key, RowKey::Uid(uid) if pods.well.contains(uid)))

@@ -476,6 +476,40 @@ async fn a_deployment_stops_counting_the_back_off_events_of_a_pod_that_ran_again
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_deployment_stops_counting_the_back_off_events_of_a_pod_that_ran_again_once_it_leaves() {
+    let fake = cluster();
+    pod(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "Running",
+        "9 (30s ago)",
+    );
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+    put(
+        &page.fake,
+        "",
+        "pods",
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "checkout-api-4-1",
+                "namespace": NAMESPACE,
+                "uid": "uid-checkout-api-4-1",
+            },
+            "status": { "printed": "Running", "restarts": "9 (30s ago)" },
+        }),
+    );
+    page.until_it_counts("×7 · 1 pod · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_pod_row_that_moves_nothing_the_page_says_sends_no_new_overview() {
     let fake = cluster();
     pod(
