@@ -1581,6 +1581,59 @@ async fn a_log_read_the_cluster_refuses_answers_with_the_container_and_no_line_w
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_read_that_fails_after_a_restart_leaves_the_line_of_the_restart_before_until_the_next_answer()
+ {
+    let fake = cluster();
+    crashing(&fake);
+    let restart = |restarts| {
+        crash(
+            &fake,
+            "checkout-api-4-1",
+            "checkout-api-4",
+            "2026-12-01T10:03:00Z",
+            restarts,
+        );
+    };
+    let line = |attention: &Attention| {
+        cause_of(attention, "checkout-api")
+            .and_then(logs_of)
+            .and_then(|logs| logs.last_line.clone())
+    };
+    restart(3);
+    fake.log(stamped(PANIC));
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("its line", |attention| line(attention).is_some())
+        .await;
+
+    let log = format!("/api/v1/namespaces/{NAMESPACE}/pods/checkout-api-4-1/log");
+    fake.state().no_endpoints.insert(log.clone());
+    fake.log(stamped(&["panic: the next one"]));
+    restart(4);
+    attended.drain_for(Duration::from_secs(30)).await;
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 2);
+    pod(
+        &fake,
+        "other-0",
+        Some(("StatefulSet", "other")),
+        "CrashLoopBackOff",
+        "2026-12-01T10:05:00Z",
+    );
+    let later = attended
+        .until("the next fold", |attention| attention.causes.len() == 2)
+        .await;
+    assert_eq!(line(&later).as_deref(), Some(PANIC[0]));
+
+    fake.state().no_endpoints.remove(&log);
+    restart(5);
+    attended
+        .until("the next answer", |attention| {
+            line(attention).as_deref() == Some("panic: the next one")
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_query_reads_no_pod_for_a_line_and_no_log() {
     let fake = cluster();
     crashing(&fake);
