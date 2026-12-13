@@ -568,14 +568,7 @@ fn restarted(counts: &[u32]) -> Option<String> {
     let (most, _) = counts.split_first()?;
     let pods = counted(counts.len(), "pod");
     Some(match counts {
-        [only] => format!(
-            "{pods} restarted {}",
-            if *only == 1 {
-                "1 time".to_owned()
-            } else {
-                format!("{only} times")
-            }
-        ),
+        [only] => format!("{pods} restarted {}", counted(*only as usize, "time")),
         [init @ .., last] if counts.len() <= RESTARTS => format!(
             "{pods} restarted {} and {last} times",
             init.iter()
