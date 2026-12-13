@@ -529,6 +529,51 @@ test("with the pods refused the home says why and never that nothing needs atten
   expect(needs()?.textContent).not.toContain("Nothing needs attention");
 });
 
+test.each([
+  [
+    "the pods refused and the Deployments read",
+    {},
+    ["Failing pods are not listed: You may not list pods."],
+  ],
+  [
+    "the pods and the Deployments both refused",
+    {
+      status: {
+        state: "forbidden",
+        verb: "list",
+        resource: "deployments",
+      },
+    },
+    [
+      "Failing pods are not listed: You may not list pods.",
+      "You may not list deployments.",
+    ],
+  ],
+] satisfies [string, Partial<Attention>, string[]][])(
+  "with %s the home says each refusal once, in a note of its own",
+  async (_, rest, refusals) => {
+    await mountKube(
+      ready(
+        attentionBatch({
+          joined: {
+            state: "refused",
+            error: wire("server.forbidden", "You may not list pods."),
+          },
+          ...rest,
+        }),
+        NO_NODES,
+      ),
+    );
+    const notes = [...(needs()?.querySelectorAll("p") ?? [])].map(
+      (note) => note.textContent,
+    );
+    expect(notes).toHaveLength(refusals.length);
+    for (const [at, refusal] of refusals.entries()) {
+      expect(notes[at]).toContain(refusal);
+    }
+  },
+);
+
 test("with the pods refused in some namespaces the home names them beside the causes of the others", async () => {
   await mountKube(
     ready(

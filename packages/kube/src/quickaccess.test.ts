@@ -867,6 +867,22 @@ const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
     "server.forbidden",
   ],
   [
+    "pods and Deployments that were both refused",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "forbidden", verb: "list", resource: "deployments" },
+    },
+    [
+      SHORT_ROW,
+      "Failing pods are not listed: You may not list pods.",
+      "You may not list deployments.",
+    ],
+    "server.forbidden",
+  ],
+  [
     "a read that has not listed",
     { status: { state: "connecting" }, total: 0, causes: [] },
     ["Not listed yet."],
