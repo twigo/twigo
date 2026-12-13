@@ -224,8 +224,9 @@ pub struct ListBatch {
 pub enum PodsJoin {
     /// It reads them, in the scope of the list: its Health column says what they say.
     Read,
-    /// The list names more namespaces than its share of its context's watches, so it reads no
-    /// pods, and its health comes from its own columns alone.
+    /// The list reads more namespaces than its share of its context's watches, those it names or,
+    /// for all namespaces, those the person may list, so it reads no pods, and its health comes
+    /// from its own columns alone.
     PastShare,
     /// The cluster refused the pods, or the ReplicaSets that say whose pods they are, or opening
     /// them panicked (`internal.panic`), so the list reads none.
