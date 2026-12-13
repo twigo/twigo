@@ -67,7 +67,8 @@ pub struct Input<'a> {
     /// and then a describer says what it did without them.
     pub pods: &'a [Controlled],
     /// Why the page did not read the pods of its namespace, where the cluster refused them or the
-    /// ReplicaSets that say whose they are: the refusal's message.
+    /// ReplicaSets that say whose they are: the refusal's message, which the Diagnostics leave out
+    /// where a need says the same.
     pub pods_unread: Option<&'a str>,
 }
 
@@ -313,7 +314,10 @@ pub fn describe(input: Input<'_>) -> Overview {
             findings: findings.clone(),
         });
     }
-    if let Some(message) = input.pods_unread {
+    if let Some(message) = input
+        .pods_unread
+        .filter(|message| !refused(input.facts, message))
+    {
         triage.push(Block::Fields {
             fields: vec![Field {
                 default: false,
@@ -364,6 +368,14 @@ pub fn describe(input: Input<'_>) -> Overview {
         },
         sections,
     }
+}
+
+/// Whether a need says that the cluster refused it with `message`, as a Deployment's Rollout says
+/// of its ReplicaSets.
+fn refused(facts: &[Fact], message: &str) -> bool {
+    facts
+        .iter()
+        .any(|fact| matches!(&fact.found, Found::Unavailable { message: said } if said == message))
 }
 
 fn describer(object: &Value) -> Option<&'static Describer> {

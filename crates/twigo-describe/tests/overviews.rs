@@ -1166,6 +1166,39 @@ fn a_workload_whose_pods_were_not_read_says_so_in_its_diagnostics() {
 }
 
 #[test]
+fn a_refusal_a_need_already_says_is_not_said_again_as_the_pods_not_read() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    unavailable(&mut recorded);
+    let described = |pods_unread| {
+        describe(Input {
+            object: &recorded.object,
+            printed: &recorded.printed,
+            events: &EventList::default(),
+            facts: &recorded.facts,
+            pods: &[],
+            pods_unread: Some(pods_unread),
+        })
+    };
+
+    let same = described("You may not list them.");
+    assert_eq!(
+        shown(field(fields(&same, "core.rollout"), "ReplicaSets")),
+        "You may not list them."
+    );
+    assert!(
+        !ids(&same).contains(&"core.diagnostics"),
+        "{:?}",
+        ids(&same)
+    );
+
+    let other = described("You may not list pods.");
+    assert_eq!(
+        shown(field(&all_fields(&other, "core.diagnostics"), "Pods")),
+        "not read: You may not list pods."
+    );
+}
+
+#[test]
 fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
     for name in ["statefulset", "daemonset", "replicaset", "job"] {
         let (mut recorded, uid) = controlled_by_uid(name);

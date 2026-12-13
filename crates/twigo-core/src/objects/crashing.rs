@@ -203,13 +203,17 @@ struct Page {
 }
 
 fn unread(overview: &Overview) -> Option<String> {
+    field_text(overview, "core.diagnostics", "Pods")
+}
+
+fn field_text(overview: &Overview, section: &str, label: &str) -> Option<String> {
     overview
         .sections
         .iter()
-        .filter(|section| section.id == "core.diagnostics")
+        .filter(|found| found.id == section)
         .flat_map(|section| &section.blocks)
         .find_map(|block| match block {
-            Block::Fields { fields } => fields.iter().find(|field| field.label == "Pods"),
+            Block::Fields { fields } => fields.iter().find(|field| field.label == label),
             _ => None,
         })
         .and_then(|field| match &field.value {
@@ -309,13 +313,18 @@ impl Page {
             .unwrap_or_else(|_| panic!("the page said {:?}, not {wanted:?}", self.sentence))
     }
 
-    async fn sentences_until_it_rests(&mut self) -> Vec<String> {
+    async fn overviews_until_it_rests(&mut self) -> Vec<Overview> {
         let mut said = Vec::new();
         while let Ok(Some(batch)) = timeout(Duration::from_secs(30), self.batches.recv()).await {
             self.opened.ack(batch.seq);
-            said.extend(batch.overview.as_ref().map(sentence));
+            said.extend(batch.overview);
         }
         said
+    }
+
+    async fn sentences_until_it_rests(&mut self) -> Vec<String> {
+        let said = self.overviews_until_it_rests().await;
+        said.iter().map(sentence).collect()
     }
 
     async fn until_it_says(&mut self, wanted: &str) -> Overview {
@@ -471,14 +480,23 @@ async fn a_deployment_whose_pods_the_cluster_refuses_says_they_were_not_read() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_deployment_whose_replica_sets_the_cluster_refuses_says_its_pods_were_not_read() {
+async fn a_deployment_whose_replica_sets_the_cluster_refuses_says_so_once() {
     let fake = cluster();
     fake.state()
         .forbidden
         .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"));
     let mut page = Page::open(fake);
-    page.until_unread("not read: You may not watch replicasets.apps.")
-        .await;
+    let said = page.overviews_until_it_rests().await;
+    assert_eq!(
+        said.last()
+            .and_then(|overview| field_text(overview, "core.rollout", "ReplicaSets"))
+            .as_deref(),
+        Some("You may not watch replicasets.apps.")
+    );
+    assert_eq!(
+        said.iter().filter_map(unread).collect::<Vec<_>>(),
+        Vec::<String>::new()
+    );
 }
 
 #[tokio::test(start_paused = true)]
