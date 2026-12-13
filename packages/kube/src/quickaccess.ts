@@ -34,11 +34,9 @@ import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import {
   NOT_LISTED_YET,
-  PAST_SHARE,
-  PODS_NOT_LISTED,
-  podsNotListedIn,
   podsUnread,
   STILL_LISTING,
+  unreadLead,
 } from "./home/attention";
 import {
   DEPLOYMENTS,
@@ -394,28 +392,17 @@ function podsLeftOut(answered: Attention): QuickPickItem | undefined {
   const joined = podsUnread(answered);
   if (!joined) return undefined;
   const id = `${ATTENTION}pods`;
-  switch (joined.state) {
-    case "pastShare":
-      return notice(id, `${PODS_NOT_LISTED}${PAST_SHARE}`);
-    case "refused":
-      return problemRow(
+  const lead = unreadLead(joined);
+  return joined.state === "pastShare"
+    ? notice(id, lead)
+    : problemRow(
         id,
         {
           code: joined.error.code,
-          message: `${PODS_NOT_LISTED}${joined.error.message}`,
+          message: `${lead}${joined.error.message}`,
         },
         NEEDS_ATTENTION,
       );
-    case "refusedIn":
-      return problemRow(
-        id,
-        {
-          code: joined.error.code,
-          message: `${podsNotListedIn(joined.namespaces)}${joined.error.message}`,
-        },
-        NEEDS_ATTENTION,
-      );
-  }
 }
 
 function statusLeftOut({

@@ -13,13 +13,10 @@ import { viewProblem } from "../viewProblem";
 import { Sentence } from "../object/values";
 import {
   NOT_LISTED_YET,
-  PAST_SHARE,
-  PODS_NOT_LISTED,
-  podsNotListedIn,
   podsUnread,
   STILL_LISTING,
   unit,
-  type PodsUnread,
+  unreadLead,
 } from "./attention";
 
 /** What the nodes add to what needs attention, which the home counts itself. */
@@ -93,7 +90,11 @@ export function NeedsAttention({
       )}
       {unread && (
         <p className="text-xs text-support">
-          <Unread joined={unread} />
+          {unread.state === "pastShare" ? (
+            unreadLead(unread)
+          ) : (
+            <ErrorMessage error={unread.error} lead={unreadLead(unread)} />
+          )}
         </p>
       )}
       {replaced > 0 && (
@@ -130,22 +131,6 @@ function noteOf(
   return rows === 0 && replaced === 0 && counted && joined.state === "read"
     ? "Nothing needs attention."
     : undefined;
-}
-
-function Unread({ joined }: { joined: PodsUnread }) {
-  switch (joined.state) {
-    case "pastShare":
-      return `${PODS_NOT_LISTED}${PAST_SHARE}`;
-    case "refused":
-      return <ErrorMessage error={joined.error} lead={PODS_NOT_LISTED} />;
-    case "refusedIn":
-      return (
-        <ErrorMessage
-          error={joined.error}
-          lead={podsNotListedIn(joined.namespaces)}
-        />
-      );
-  }
 }
 
 function CauseRow({

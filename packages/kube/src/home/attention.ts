@@ -11,16 +11,29 @@ export function exactly(text: string): string {
 }
 
 /** What the home and quick access say where the causes leave something out. */
-export const PODS_NOT_LISTED = "Failing pods are not listed: ";
-export function podsNotListedIn(namespaces: readonly string[]): string {
-  return `Failing pods of ${namespaces.join(", ")} are not listed: `;
-}
-export const PAST_SHARE =
+const PODS_NOT_LISTED = "Failing pods are not listed: ";
+const PAST_SHARE =
   "the scope reads more namespaces than its share of the cluster's watches.";
 export const NOT_LISTED_YET = "Not listed yet.";
 export const STILL_LISTING = "Still listing, more may follow.";
 
 export type PodsUnread = Exclude<PodsJoin, { state: "read" }>;
+
+/**
+ * What leads the sentence about the pods that were not read: the whole
+ * sentence where the scope is past its share, else the lead of the error
+ * that says why.
+ */
+export function unreadLead(joined: PodsUnread): string {
+  switch (joined.state) {
+    case "pastShare":
+      return `${PODS_NOT_LISTED}${PAST_SHARE}`;
+    case "refused":
+      return PODS_NOT_LISTED;
+    case "refusedIn":
+      return `Failing pods of ${joined.namespaces.join(", ")} are not listed: `;
+  }
+}
 
 /**
  * Why the pods were not read, which the home and quick access say beside the
