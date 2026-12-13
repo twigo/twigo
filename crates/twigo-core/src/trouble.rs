@@ -43,10 +43,10 @@ struct Counted {
 }
 
 impl Counted {
-    fn stopped(&self, active: bool, build: Build, kept: &Option<Vec<String>>) -> bool {
+    fn stopped(&self, active: bool, build: Build, namespaces: &[String]) -> bool {
         match &self.stop {
             Some(Stop::UntilActive) => !active,
-            Some(Stop::Forbidden(held, at)) => *held == build && at == kept,
+            Some(Stop::Forbidden(held, at)) => *held == build && at == namespaces,
             None => false,
         }
     }
@@ -59,9 +59,10 @@ enum Stop {
     /// read would only meet again until the person uses the space: while it is not the active
     /// one.
     UntilActive,
-    /// A `403`: while the context has the clients that met it and the hub keeps what it kept then,
-    /// the namespaces the person may list pods in that a scope of all namespaces is read as, or none.
-    Forbidden(Build, Option<Vec<String>>),
+    /// A `403`: while the context has the clients that met it and the space is read in the same
+    /// namespaces, which are those the scope names, or for a scope of all namespaces the ones the
+    /// person may list pods in that the hub kept, or none.
+    Forbidden(Build, Vec<String>),
 }
 
 impl Stop {
@@ -93,6 +94,12 @@ fn kept_for(scope: &SpaceScope, kept: impl FnOnce() -> Option<Vec<String>>) -> O
     }
 }
 
+/// The namespaces a read of `scope` covers: what the hub kept for a scope of every namespace, else
+/// those the scope names, none for the cluster.
+fn covered<'a>(scope: &'a SpaceScope, kept: &'a Option<Vec<String>>) -> &'a [String] {
+    kept.as_deref().unwrap_or(&scope.namespaces)
+}
+
 impl Counts {
     /// What the last read of the space left, worded as its next read would word it, which reads
     /// nothing; none for a space not read yet.
@@ -104,10 +111,11 @@ impl Counts {
         kept: impl FnOnce() -> Option<Vec<String>>,
     ) -> Option<Trouble> {
         let kept = kept_for(scope, kept);
+        let namespaces = covered(scope, &kept);
         let spaces = self.spaces.lock().expect("counts lock");
         let counted = spaces.get(&scope.space)?;
         let trouble = counted.trouble.clone()?;
-        Some(if counted.stopped(active, clients.build(), &kept) {
+        Some(if counted.stopped(active, clients.build(), namespaces) {
             trouble
         } else {
             waiting(trouble)
@@ -130,6 +138,7 @@ impl Counts {
         let _reading = self.reading.lock().await;
         let now = Instant::now();
         let kept = kept_for(scope, kept);
+        let namespaces = covered(scope, &kept);
         {
             let mut spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
@@ -137,7 +146,7 @@ impl Counts {
                 trouble: None,
                 stop: None,
             });
-            if counted.stopped(active, clients.build(), &kept) {
+            if counted.stopped(active, clients.build(), namespaces) {
                 return (counted.trouble.clone(), now + EVERY);
             }
             if now < counted.next {
@@ -151,7 +160,10 @@ impl Counts {
             Err(error) => {
                 let (stop, stopped) = match twigo_kube::errors::class(error.code) {
                     Class::Credential { .. } => (Some(Stop::UntilActive), !active),
-                    Class::Forbidden => (Some(Stop::Forbidden(clients.build(), kept)), true),
+                    Class::Forbidden => (
+                        Some(Stop::Forbidden(clients.build(), namespaces.to_vec())),
+                        true,
+                    ),
                     _ => (None, false),
                 };
                 let until = stop.as_ref().map_or(TroubleUntil::NextRead, Stop::until);
@@ -620,6 +632,78 @@ mod tests {
             tokio::time::sleep(EVERY).await;
         }
         assert_eq!(reads(&fake).len(), 1);
+    }
+
+    fn in_namespaces(namespaces: &[&str]) -> SpaceScope {
+        SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_named_scope_that_met_a_403_is_read_again_once_the_person_names_other_namespaces() {
+        let fake = Fake::default();
+        fake.print_pods();
+        for name in ["a", "b"] {
+            failing_pod(&fake, name);
+        }
+        fake.state()
+            .forbidden
+            .insert("/api/v1/namespaces/a/pods".to_owned());
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let (trouble, _) = counts
+            .count(&in_namespaces(&["a"]), &clients, true, || None)
+            .await;
+        assert!(
+            matches!(trouble, Some(Trouble::Failed { .. })),
+            "{trouble:?}"
+        );
+
+        tokio::time::sleep(EVERY).await;
+        let (trouble, _) = counts
+            .count(&in_namespaces(&["b"]), &clients, true, || None)
+            .await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 1,
+                refused: Vec::new()
+            })
+        );
+        assert_eq!(reads(&fake).len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_named_scope_that_met_a_403_says_what_the_next_read_waits_for_once_the_person_names_other_namespaces()
+     {
+        let fake = Fake::default();
+        fake.print_pods();
+        fake.state()
+            .forbidden
+            .insert("/api/v1/namespaces/a/pods".to_owned());
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        counts
+            .count(&in_namespaces(&["a"]), &clients, true, || None)
+            .await;
+        let held = counts.held(&in_namespaces(&["a"]), &clients, true, || None);
+        assert!(matches!(
+            held,
+            Some(Trouble::Failed {
+                until: TroubleUntil::NewClients,
+                ..
+            })
+        ));
+        let held = counts.held(&in_namespaces(&["b"]), &clients, true, || None);
+        assert!(matches!(
+            held,
+            Some(Trouble::Failed {
+                until: TroubleUntil::NextRead,
+                ..
+            })
+        ));
     }
 
     #[tokio::test(start_paused = true)]

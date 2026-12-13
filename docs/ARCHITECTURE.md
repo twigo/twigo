@@ -476,6 +476,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     A scope that names more than 30 namespaces is not read, and its tooltip says how many it names, since each would be a read of its own every minute; one that names up to 30 is read in turn.
     A scope of every namespace is read by one request across the cluster; where the cluster refuses it with a `403` and the hub keeps the namespaces it resolved as allowed for the context's pods (below), the rail reads those in turn instead, under the same 30, and its tooltip says so where there are more.
     It takes the set as the clients keep it, however old, and sends no request or review of its own, builds no client and runs no credential plugin for it, so a space whose home or lists never resolved it keeps the refusal, and a set kept later, or another set than the one that met a `403` in every namespace of it, ends that stop at the next minute.
+    A scope that names other namespaces than the scope that met that `403` ends the stop at the next minute as well.
     That is up to 30 reads a minute for each connected space, each of `ceil(pods / 500)` pages, the spaces one after another under the one lock of the reads.
     The count is of pods, as the pod list's Failing filter counts them, not of workloads, so a failed pod that its ReplicaSet replaced (3.4) counts there for as long as it stays.
     At the bench fixture's 20,131 pods that is 41 pages a minute per space; their bytes are not measured.
