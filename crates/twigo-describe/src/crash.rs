@@ -74,6 +74,7 @@ pub(crate) struct Crash<'a> {
     pub revision: Option<u64>,
     pods: &'a Controlled,
     made: u64,
+    ready: u64,
     uid: &'a str,
 }
 
@@ -91,6 +92,9 @@ impl<'a> Crash<'a> {
                     revision: revision(replica_set),
                     pods: failing(pods, uid)?,
                     made: replica_set["status"]["replicas"]
+                        .as_u64()
+                        .unwrap_or_default(),
+                    ready: replica_set["status"]["readyReplicas"]
                         .as_u64()
                         .unwrap_or_default(),
                     uid,
@@ -123,7 +127,7 @@ impl<'a> Crash<'a> {
         }
     }
 
-    /// The sentence of the header: what fails, and how many pods of the others still run.
+    /// The sentence of the header: what fails, and how many pods run, of which revisions.
     pub(crate) fn sentence(
         &self,
         owned: &[&Value],
@@ -143,13 +147,23 @@ impl<'a> Crash<'a> {
             })
             .filter(|(_, ready)| *ready > 0)
             .collect();
-        let running: u64 = others.iter().map(|(_, ready)| ready).sum();
+        let running = self.ready + others.iter().map(|(_, ready)| ready).sum::<u64>();
+        let earlier = |other: Option<u64>| matches!((other, self.revision), (Some(other), Some(own)) if other < own);
         let tail = match others.as_slice() {
-            [] => "no pod runs.".to_owned(),
-            [(Some(revision), _)] => {
-                format!("{running} of {desired} pods still run revision {revision}.")
+            _ if running == 0 => "no pod runs.".to_owned(),
+            _ if self.ready > 0 => format!("{running} of {desired} pods run."),
+            [(Some(other), _)] => format!(
+                "{running} of {desired} pods {} revision {other}.",
+                if earlier(Some(*other)) {
+                    "still run"
+                } else {
+                    "run"
+                }
+            ),
+            _ if others.iter().all(|(other, _)| earlier(*other)) => {
+                format!("{running} of {desired} pods still run an earlier revision.")
             }
-            _ => format!("{running} of {desired} pods still run an earlier revision."),
+            _ => format!("{running} of {desired} pods run other revisions."),
         };
         vec![Span::Text {
             text: format!("{}; {tail}", self.title()),

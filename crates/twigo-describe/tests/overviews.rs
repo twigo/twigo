@@ -982,6 +982,62 @@ fn a_crash_with_no_pod_of_another_revision_running_says_none_runs() {
 }
 
 #[test]
+fn a_crash_of_some_pods_of_the_only_revision_counts_the_pods_of_that_revision_that_run() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 0, 0);
+    run(replica_set(&mut recorded, "2"), 5, 5, 4);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; 4 of 5 pods run."
+    );
+}
+
+#[test]
+fn a_crash_of_an_older_revision_does_not_say_a_newer_one_still_runs() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 1, 0);
+    run(replica_set(&mut recorded, "2"), 5, 5, 5);
+    let old = replica_set(&mut recorded, "1")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&old, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 1 crashes on start; 5 of 5 pods run revision 2."
+    );
+}
+
+#[test]
+fn a_crash_beside_pods_of_several_revisions_says_which_are_earlier() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let mut third = replica_set(&mut recorded, "2").clone();
+    third["metadata"]["uid"] = "rs-3".into();
+    third["metadata"]["name"] = "rs-3".into();
+    third["metadata"]["annotations"]["deployment.kubernetes.io/revision"] = "3".into();
+    run(&mut third, 5, 5, 0);
+    let Found::Listed { objects } = &mut recorded.facts[0].found else {
+        panic!("listed ReplicaSets");
+    };
+    objects.push(third);
+    run(replica_set(&mut recorded, "2"), 2, 2, 2);
+    run(replica_set(&mut recorded, "1"), 3, 3, 3);
+    let overview = edited_with(recorded, &[failing("rs-3", 5, "CrashLoopBackOff", 5)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 3 crashes on start; 5 of 5 pods still run an earlier revision."
+    );
+}
+
+#[test]
 fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_always_did() {
     let words = |pods: &[Controlled]| {
         let mut recorded = recorded().remove("deployment").unwrap();
