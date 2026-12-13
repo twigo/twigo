@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import type { ObjectRef, Resource } from "@twigo/protocol";
 import {
   Count,
@@ -27,7 +27,7 @@ import { StoppedActions } from "../StoppedActions";
 import { useReopen } from "../useReopen";
 import { listUri, parseHomeUri } from "../uri";
 import { refUri } from "../object/useObject";
-import { exactly, unit } from "./attention";
+import { exactly, statusesOf, unit } from "./attention";
 import { NeedsAttention } from "./NeedsAttention";
 import { useAttention } from "./useAttention";
 import { useTally, type Tally } from "./useTally";
@@ -93,7 +93,6 @@ function HomeCounts({
     services.discovery,
     more.length === 0 ? only : undefined,
   )?.gitVersion;
-  if (!space) return null;
 
   const open = (
     tally: Tally,
@@ -117,31 +116,45 @@ function HomeCounts({
       ? (events.counts.find((value) => value.value === WARNING)?.count ?? 0)
       : 0;
 
-  const show = (target: ObjectRef) => {
-    if (resources.state !== "ready") return;
-    const uri = refUri(id, resources.value, target);
-    if (uri) editors.open(uri);
-  };
-  const nodesNotReady = nodes.state === "counted" && {
-    count: notReady,
-    show: () => {
-      editors.open(
-        listUri({ space: id, gvr: nodes.resource.gvr, health: "error" }),
-      );
+  const show = useCallback(
+    (target: ObjectRef) => {
+      if (resources.state !== "ready") return;
+      const uri = refUri(id, resources.value, target);
+      if (uri) editors.open(uri);
     },
-  };
-  const podsWaiting =
-    pods.state === "counted" && podHealth
-      ? {
-          count: pending,
-          statuses: podHealth.warn.values,
-          show: () => {
-            editors.open(
-              listUri({ space: id, gvr: pods.resource.gvr, health: "warn" }),
-            );
-          },
-        }
-      : undefined;
+    [resources, id, editors],
+  );
+  const nodesResource = nodes.state === "counted" ? nodes.resource : undefined;
+  const nodesNotReady = useMemo(
+    () =>
+      nodesResource && {
+        count: notReady,
+        show: () => {
+          editors.open(
+            listUri({ space: id, gvr: nodesResource.gvr, health: "error" }),
+          );
+        },
+      },
+    [nodesResource, notReady, editors, id],
+  );
+  const podsResource = pods.state === "counted" ? pods.resource : undefined;
+  const waitingStatuses = podHealth && statusesOf(podHealth.warn.values);
+  const podsWaiting = useMemo(
+    () =>
+      podsResource && waitingStatuses !== undefined
+        ? {
+            count: pending,
+            statuses: waitingStatuses,
+            show: () => {
+              editors.open(
+                listUri({ space: id, gvr: podsResource.gvr, health: "warn" }),
+              );
+            },
+          }
+        : undefined,
+    [podsResource, waitingStatuses, pending, editors, id],
+  );
+  if (!space) return null;
 
   return (
     <div
@@ -249,7 +262,7 @@ function HomeCounts({
         <div className="grid items-start gap-6 @3xl:grid-cols-[1.6fr_1fr]">
           <NeedsAttention
             attention={attention}
-            nodes={nodesNotReady || undefined}
+            nodes={nodesNotReady}
             waiting={podsWaiting}
             onShow={show}
           />

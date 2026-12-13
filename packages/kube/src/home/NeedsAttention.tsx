@@ -1,11 +1,10 @@
-import { useId, type ReactNode } from "react";
+import { memo, useId, type ReactNode } from "react";
 import { CircleX, Clock } from "lucide-react";
 import {
   isRefused,
   showsRows,
   type Attention,
   type ObjectRef,
-  type ValueCount,
 } from "@twigo/protocol";
 import { Button, cn, Count, TonedText, type Tone } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
@@ -29,11 +28,11 @@ interface NodesNotReady {
 /**
  * What the pods that only wait add to what needs attention, which the home
  * counts itself: the pods the Pods tile counts as pending, and the Statuses
- * it counts them by.
+ * it counts them by in words (`statusesOf`).
  */
 interface PodsWaiting {
   readonly count: number;
-  readonly statuses: readonly ValueCount[];
+  readonly statuses: string;
   readonly show: () => void;
 }
 
@@ -44,7 +43,7 @@ interface PodsWaiting {
  * and it says that nothing needs attention only once it has, the pods were
  * read, and the nodes and the pods are counted.
  */
-export function NeedsAttention({
+export const NeedsAttention = memo(function NeedsAttention({
   attention,
   nodes,
   waiting,
@@ -110,7 +109,7 @@ export function NeedsAttention({
               onShow={waiting.show}
             >
               <span className="truncate text-xs text-support">
-                {`They print ${statusesOf(waiting.statuses)}.`}
+                {`They print ${waiting.statuses}.`}
               </span>
             </Row>
           )}
@@ -138,7 +137,7 @@ export function NeedsAttention({
       {note && <p className="text-xs text-support">{note}</p>}
     </section>
   );
-}
+});
 
 /**
  * What the section says beside its rows and beside why the pods are not read,
@@ -244,22 +243,4 @@ function Row({
       </Button>
     </li>
   );
-}
-
-/** At most this many of the Statuses the waiting pods print are named. */
-const NAMED_STATUSES = 3;
-
-/** `Pending, ContainerCreating or Terminating`, the commonest first, then how many more there are. */
-function statusesOf(statuses: readonly ValueCount[]): string {
-  const named = [...statuses]
-    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
-    .map(({ value }) => value);
-  const more = named.length - NAMED_STATUSES;
-  const words = named.slice(0, NAMED_STATUSES);
-  if (more > 0)
-    words.push(`${String(more)} other ${unit(more, "Status", "Statuses")}`);
-  const last = words.pop();
-  return words.length > 0
-    ? `${words.join(", ")} or ${last ?? ""}`
-    : (last ?? "");
 }

@@ -1,8 +1,31 @@
-import { refusal, type Attention, type PodsJoin } from "@twigo/protocol";
+import {
+  refusal,
+  type Attention,
+  type PodsJoin,
+  type ValueCount,
+} from "@twigo/protocol";
 
 /** `1 pod`, `2 pods`: the unit by its count. */
 export function unit(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
+}
+
+/** At most this many of the Statuses the waiting pods print are named. */
+const NAMED_STATUSES = 3;
+
+/** `Pending, ContainerCreating or Terminating`, the commonest first, then how many more there are. */
+export function statusesOf(statuses: readonly ValueCount[]): string {
+  const named = [...statuses]
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+    .map(({ value }) => value);
+  const more = named.length - NAMED_STATUSES;
+  const words = named.slice(0, NAMED_STATUSES);
+  if (more > 0)
+    words.push(`${String(more)} other ${unit(more, "Status", "Statuses")}`);
+  const last = words.pop();
+  return words.length > 0
+    ? `${words.join(", ")} or ${last ?? ""}`
+    : (last ?? "");
 }
 
 /** A regex text filter that keeps the cells that read exactly `text`, in any case. */

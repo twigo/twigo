@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { Change, Changes, ObjectRef } from "@twigo/protocol";
 import { cn } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
@@ -21,7 +21,11 @@ const ROUNDED = 1;
  * (ARCHITECTURE 4.1): what each did, where, who wrote it and when, and the
  * write after which a cause began marked in the error tone.
  */
-export function WhatChanged({ changes }: { changes: Changes }) {
+export const WhatChanged = memo(function WhatChanged({
+  changes,
+}: {
+  changes: Changes;
+}) {
   const [room, setRoom] = useState<HTMLElement | null>(null);
   const [widest, setWidest] = useState<HTMLElement | null>(null);
   const natural = useClientWidth(widest);
@@ -97,7 +101,7 @@ export function WhatChanged({ changes }: { changes: Changes }) {
       )}
     </section>
   );
-}
+});
 
 const keyOf = ({ workload, manager, at }: Change) =>
   `${workload.kind}/${workload.namespace ?? ""}/${workload.name}/${manager}/${at}`;

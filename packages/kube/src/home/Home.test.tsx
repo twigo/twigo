@@ -24,6 +24,18 @@ import { carriesCode, tabOf, tabsIn } from "@twigo/workbench/testing";
 import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
+import { useFits } from "../object/pageStage";
+import { podsUnread } from "./attention";
+
+vi.mock("../object/pageStage", async (original) => {
+  const actual = await original<typeof import("../object/pageStage")>();
+  return { ...actual, useFits: vi.fn(actual.useFits) };
+});
+
+vi.mock("./attention", async (original) => {
+  const actual = await original<typeof import("./attention")>();
+  return { ...actual, podsUnread: vi.fn(actual.podsUnread) };
+});
 
 const layout = withScreenSize();
 
@@ -441,6 +453,30 @@ test("while the attention has not listed it says so, and says that nothing needs
   });
   expect(needs()?.textContent).toBe("Needs attentionNothing needs attention.");
   expect(needs()?.querySelectorAll("li")).toHaveLength(0);
+});
+
+test("a batch of the pods' tally that moves neither what needs attention nor what changed draws neither again", async () => {
+  const fake = counting();
+  await mountKube(fake);
+  const drawn = () => [
+    vi.mocked(podsUnread).mock.calls.length,
+    vi.mocked(useFits).mock.calls.length,
+  ];
+  const before = drawn();
+  expect(tile("Pods")?.textContent).toBe("Pods5,000240 failing · 60 pending");
+  act(() => {
+    fake
+      .stream("list_subscribe", ({ gvr }) => gvr.resource === "pods")
+      .push(
+        counted(POD_TOTAL + 1, [
+          { value: "Running", count: 4701 },
+          ...POD_COUNTS.slice(1),
+        ]),
+      );
+  });
+  await settle();
+  expect(tile("Pods")?.textContent).toBe("Pods5,001240 failing · 60 pending");
+  expect(drawn()).toEqual(before);
 });
 
 const WAITING_ONLY = {
