@@ -130,6 +130,18 @@ function HomeCounts({
       );
     },
   };
+  const podsWaiting =
+    pods.state === "counted" && podHealth
+      ? {
+          count: pending,
+          statuses: podHealth.warn.values,
+          show: () => {
+            editors.open(
+              listUri({ space: id, gvr: pods.resource.gvr, health: "warn" }),
+            );
+          },
+        }
+      : undefined;
 
   return (
     <div
@@ -238,6 +250,7 @@ function HomeCounts({
           <NeedsAttention
             attention={attention}
             nodes={nodesNotReady || undefined}
+            waiting={podsWaiting}
             onShow={show}
           />
           <aside className="grid gap-2">

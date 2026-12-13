@@ -178,6 +178,7 @@ test("the home shows the space's counts, asking for them without a row, and the 
     "checkout-api can't start on revision 4",
     "web is short of ready",
     "Not ready · 1 node",
+    "Waiting · 60 pods",
   ]);
   const [cause] = rows;
   expect(cause?.textContent).toContain(
@@ -188,6 +189,9 @@ test("the home shows the space's counts, asking for them without a row, and the 
   );
   expect(line.className).toContain("font-mono");
   expect(rows[1]?.textContent).toContain("payments · 2 of 3 pods are ready.");
+  expect(rows[3]?.textContent).toContain(
+    "They print Pending or ContainerCreating.",
+  );
   expect(needs()?.textContent).not.toContain("Nothing needs attention");
 });
 
@@ -330,11 +334,12 @@ test("a list that Twigo's own code stopped says so in its tile, with its code, R
 test("every Show is named by its own text, and its row's title describes it", async () => {
   await mountKube(counting());
   const shows = screen.getAllByRole("button", { name: "Show" });
-  expect(shows).toHaveLength(3);
+  expect(shows).toHaveLength(4);
   for (const [at, title] of [
     "checkout-api can't start on revision 4",
     "web is short of ready",
     "Not ready · 1 node",
+    "Waiting · 60 pods",
   ].entries()) {
     expect(
       screen.getByRole("button", { name: "Show", description: title }),
@@ -437,14 +442,15 @@ const ready = (
   stopped: Readonly<Record<string, Pushed<"list_subscribe">>> = {},
 ) => counting(stopped, attending);
 
-const NO_NODES = {
+const ALL_WELL = {
   nodes: counted(6, [{ value: "Ready", count: 6 }]),
+  pods: counted(40, [{ value: "Running", count: 40 }]),
 };
 
 test("while the attention has not listed it says so, and says that nothing needs attention only once it has", async () => {
   const fake = ready(
     attentionBatch({ status: { state: "connecting" } }),
-    NO_NODES,
+    ALL_WELL,
   );
   await mountKube(fake);
   expect(needs()?.textContent).toBe("Needs attentionNot listed yet.");
@@ -455,13 +461,86 @@ test("while the attention has not listed it says so, and says that nothing needs
   expect(needs()?.querySelectorAll("li")).toHaveLength(0);
 });
 
+const WAITING_ONLY = {
+  nodes: counted(6, [{ value: "Ready", count: 6 }]),
+  pods: counted(100, [
+    { value: "Running", count: 95 },
+    { value: "Pending", count: 3 },
+    { value: "ContainerCreating", count: 2 },
+  ]),
+};
+
+test("pods that only wait draw a row of their own, and the section never says that nothing needs attention beside them", async () => {
+  await mountKube(ready(attentionBatch(), WAITING_ONLY));
+  expect(tile("Pods")?.textContent).toBe("Pods1000 failing · 5 pending");
+  const rows = [...(needs()?.querySelectorAll("li") ?? [])];
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Waiting · 5 podsThey print Pending or ContainerCreating.Show",
+  ]);
+  expect(rows[0]?.querySelector("svg")?.getAttribute("class")).toContain(
+    "text-warn-foreground",
+  );
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
+});
+
+test("the row of the waiting pods opens the pods list on what the Pods tile's pending count opens", async () => {
+  const workbench = await mountKube(ready(attentionBatch(), WAITING_ONLY));
+  act(() => {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show",
+        description: "Waiting · 5 pods",
+      }),
+    );
+  });
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods?h=warn");
+});
+
+test("the row of the waiting pods names the three Statuses most of them print and counts the others", async () => {
+  await mountKube(
+    ready(attentionBatch(), {
+      ...WAITING_ONLY,
+      pods: counted(100, [
+        { value: "Running", count: 80 },
+        { value: "Terminating", count: 5 },
+        { value: "Init:0/2", count: 1 },
+        { value: "Pending", count: 9 },
+        { value: "ContainerCreating", count: 4 },
+        { value: "PodInitializing", count: 1 },
+      ]),
+    }),
+  );
+  expect(needs()?.textContent).toContain(
+    "They print Pending, Terminating, ContainerCreating or 2 other Statuses.",
+  );
+});
+
+test("with no pod waiting there is no row for them", async () => {
+  await mountKube(ready(attentionBatch(), ALL_WELL));
+  expect(needs()?.querySelectorAll("li")).toHaveLength(0);
+  expect(needs()?.textContent).toBe("Needs attentionNothing needs attention.");
+});
+
+test("while the pods are not counted the section does not say that nothing needs attention", async () => {
+  await mountKube(
+    ready(attentionBatch(), {
+      ...ALL_WELL,
+      pods: listBatch({
+        status: { state: "forbidden", verb: "list", resource: "pods" },
+      }),
+    }),
+  );
+  expect(needs()?.querySelectorAll("li")).toHaveLength(0);
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
+});
+
 test.each([
   [1, "1 failed pod was replaced by its ReplicaSet."],
   [3, "3 failed pods were replaced by their ReplicaSets."],
 ])(
   "%i replaced pods are one note under the rows, with no row and no button, and all the section says where nothing else needs attention",
   async (replaced, words) => {
-    await mountKube(ready(attentionBatch({ replaced }), NO_NODES));
+    await mountKube(ready(attentionBatch({ replaced }), ALL_WELL));
     expect(needs()?.textContent).toBe(`Needs attention${words}`);
     expect(needs()?.querySelectorAll("li, button")).toHaveLength(0);
   },
@@ -471,7 +550,7 @@ test("the note of the replaced pods stands under the rows beside the causes", as
   await mountKube(
     ready(
       attentionBatch({ total: 1, causes: [CRASHING], replaced: 2 }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.querySelectorAll("li")).toHaveLength(1);
@@ -488,7 +567,7 @@ test("causes that come before everything has listed show with a line that more m
         total: 1,
         causes: [SHORT],
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.querySelectorAll("li")).toHaveLength(1);
@@ -503,7 +582,7 @@ test("causes past the batch's first 20 say how many there are, and a batch that 
     }));
   const fake = ready(
     attentionBatch({ total: 1035, causes: some(20) }),
-    NO_NODES,
+    ALL_WELL,
   );
   await mountKube(fake);
   expect(needs()?.querySelectorAll("li")).toHaveLength(20);
@@ -525,7 +604,7 @@ test("past its share the home says that failing pods are not listed, and still s
         total: 1,
         causes: [SHORT],
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.querySelectorAll("li")).toHaveLength(1);
@@ -544,7 +623,7 @@ test("with the pods refused the home says why and never that nothing needs atten
           error: wire("server.forbidden", "You may not list pods."),
         },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.textContent).toContain(
@@ -620,7 +699,7 @@ test.each([
           },
           ...rest,
         }),
-        NO_NODES,
+        ALL_WELL,
       ),
     );
     const notes = [...(needs()?.querySelectorAll("p") ?? [])].map(
@@ -645,7 +724,7 @@ test("with the pods refused in some namespaces the home names them beside the ca
         total: 1,
         causes: [CRASHING],
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.querySelectorAll("li")).toHaveLength(1);
@@ -679,7 +758,7 @@ test.each([
           },
           ...rest,
         }),
-        NO_NODES,
+        ALL_WELL,
       ),
     );
     const notes = [...(needs()?.querySelectorAll("p") ?? [])].map(
@@ -700,7 +779,7 @@ test("a Deployment list the credentials may not read says so in the section", as
       attentionBatch({
         status: { state: "forbidden", verb: "list", resource: "deployments" },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(needs()?.textContent).toContain("You may not list deployments.");
@@ -752,7 +831,7 @@ test("what changed lists the last hour's writes as they come, each with what, wh
           ],
         },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   expect(writes()).toEqual([
@@ -788,7 +867,7 @@ test("what changed draws its rows wide only where the section has room for its l
           ],
         },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   const list = changed()?.querySelector("ul[data-stage]");
@@ -820,7 +899,7 @@ test("what changed measures each manager beside its workload, so a row folds bef
           writes: [write({ manager })],
         },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   const list = changed()?.querySelector("ul[data-stage]");
@@ -847,7 +926,7 @@ test("what changed gives the age of a folded row the room of the wide row's, so 
       attentionBatch({
         changes: { state: "read", total: 1, refused: null, writes: [write()] },
       }),
-      NO_NODES,
+      ALL_WELL,
     ),
   );
   const list = changed()?.querySelector("ul[data-stage]");
@@ -871,7 +950,7 @@ test("what changed does not call a write shown for the cause it began one of the
         writes: [write(), write({ cause: true })],
       },
     }),
-    NO_NODES,
+    ALL_WELL,
   );
   await mountKube(fake);
   expect(changed()?.textContent).toContain(
@@ -890,7 +969,7 @@ test("what changed says how many of the writes it shows, and why it has none", a
         refused: null,
       },
     }),
-    NO_NODES,
+    ALL_WELL,
   );
   await mountKube(fake);
   expect(changed()?.textContent).toContain("The newest 1 of 25 are shown.");
@@ -932,7 +1011,7 @@ test("what changed says which lists were not read, and not that nothing was writ
     attentionBatch({
       changes: { state: "read", total: 0, writes: [], refused },
     }),
-    NO_NODES,
+    ALL_WELL,
   );
   await mountKube(fake);
   expect(changed()?.textContent).toContain(
