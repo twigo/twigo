@@ -26,9 +26,11 @@ fn replica_sets(object: &Value) -> Vec<Need> {
 }
 
 pub(crate) fn deployment_needs(object: &Value) -> Vec<Need> {
-    let mut needs = replica_sets(object);
-    needs.extend(changes::back_off_need(object));
-    needs
+    replica_sets(object)
+}
+
+pub(crate) fn deployment_pod_needs(object: &Value) -> Vec<Need> {
+    changes::back_off_need(object).into_iter().collect()
 }
 
 /// Pods that are ready or updated against the ones wanted, short of them

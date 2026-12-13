@@ -501,7 +501,11 @@ impl Batches for Open {
                     self.dirty.events = true;
                 }
             }
-            let wanted = self.parts.overview.then(|| twigo_describe::needs(json));
+            let wanted = self.parts.overview.then(|| {
+                let mut needs = twigo_describe::needs(json);
+                needs.extend(twigo_describe::pod_needs(json));
+                needs
+            });
             if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
                 self.facts = found;
                 self.dirty.overview = true;

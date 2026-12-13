@@ -192,7 +192,10 @@ async fn main() {
             .collect();
         twigo_describe::newest_first(&mut events);
         let mut facts = Vec::new();
-        for need in twigo_describe::needs(&json) {
+        for need in twigo_describe::needs(&json)
+            .into_iter()
+            .chain(twigo_describe::pod_needs(&json))
+        {
             let mut objects = hub
                 .selected(
                     &context,

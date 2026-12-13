@@ -356,6 +356,20 @@ fn recorded_object(name: &str) -> Value {
 }
 
 #[test]
+fn the_events_that_say_a_deployments_pods_back_off_are_a_need_of_a_reader_of_its_pods_only() {
+    let object = recorded_object("deployment");
+    let resources = |needs: Vec<twigo_describe::Need>| -> Vec<String> {
+        needs
+            .into_iter()
+            .map(|need| need.resource.resource)
+            .collect()
+    };
+    assert_eq!(resources(twigo_describe::needs(&object)), ["replicasets"]);
+    assert_eq!(resources(twigo_describe::pod_needs(&object)), ["events"]);
+    assert!(twigo_describe::pod_needs(&recorded_object("pod-pending")).is_empty());
+}
+
+#[test]
 fn a_crashing_container_says_how_it_ended_and_when_it_starts_again() {
     let described = described();
     let overview = &described["pod-crashing"];

@@ -145,6 +145,7 @@ struct Describer {
     group: &'static str,
     kind: &'static str,
     needs: fn(&Value) -> Vec<Need>,
+    pod_needs: fn(&Value) -> Vec<Need>,
     describe: fn(&Input<'_>) -> Described,
     layout: &'static Layout,
 }
@@ -159,6 +160,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Pod",
         needs: pod::needs,
+        pod_needs: nothing,
         describe: pod::describe,
         layout: &layout::POD,
     },
@@ -166,6 +168,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "Deployment",
         needs: workloads::deployment_needs,
+        pod_needs: workloads::deployment_pod_needs,
         describe: workloads::deployment,
         layout: &layout::WORKLOAD,
     },
@@ -173,6 +176,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "StatefulSet",
         needs: nothing,
+        pod_needs: nothing,
         describe: workloads::stateful_set,
         layout: &layout::WORKLOAD,
     },
@@ -180,6 +184,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "DaemonSet",
         needs: nothing,
+        pod_needs: nothing,
         describe: workloads::daemon_set,
         layout: &layout::WORKLOAD,
     },
@@ -187,6 +192,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "ReplicaSet",
         needs: nothing,
+        pod_needs: nothing,
         describe: workloads::replica_set,
         layout: &layout::OTHER,
     },
@@ -194,6 +200,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "batch",
         kind: "Job",
         needs: nothing,
+        pod_needs: nothing,
         describe: batch::job,
         layout: &layout::JOB,
     },
@@ -201,6 +208,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "batch",
         kind: "CronJob",
         needs: nothing,
+        pod_needs: nothing,
         describe: batch::cron_job,
         layout: &layout::OTHER,
     },
@@ -208,6 +216,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Service",
         needs: network::service_needs,
+        pod_needs: nothing,
         describe: network::service,
         layout: &layout::OTHER,
     },
@@ -215,6 +224,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "networking.k8s.io",
         kind: "Ingress",
         needs: network::ingress_needs,
+        pod_needs: nothing,
         describe: network::ingress,
         layout: &layout::OTHER,
     },
@@ -222,6 +232,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Node",
         needs: node::needs,
+        pod_needs: nothing,
         describe: node::describe,
         layout: &layout::NODE,
     },
@@ -229,6 +240,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "PersistentVolumeClaim",
         needs: storage::needs,
+        pod_needs: nothing,
         describe: storage::describe,
         layout: &layout::OTHER,
     },
@@ -236,6 +248,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "ConfigMap",
         needs: nothing,
+        pod_needs: nothing,
         describe: data::config_map,
         layout: &layout::OTHER,
     },
@@ -243,6 +256,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Secret",
         needs: nothing,
+        pod_needs: nothing,
         describe: data::secret,
         layout: &layout::OTHER,
     },
@@ -251,6 +265,12 @@ const DESCRIBERS: &[Describer] = &[
 /// The objects the describer of `object`'s kind reads besides it.
 pub fn needs(object: &Value) -> Vec<Need> {
     describer(object).map_or_else(Vec::new, |describer| (describer.needs)(object))
+}
+
+/// The objects it reads besides those of [`needs`], for a reader that holds the pods of the
+/// namespace as well: the events that say a Deployment's pods back off count only against them.
+pub fn pod_needs(object: &Value) -> Vec<Need> {
+    describer(object).map_or_else(Vec::new, |describer| (describer.pod_needs)(object))
 }
 
 pub fn describe(input: Input<'_>) -> Overview {
