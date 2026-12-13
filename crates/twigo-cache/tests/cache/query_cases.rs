@@ -323,6 +323,8 @@ fn the_query_cases_pass() {
                     pods: Some(pods(list)),
                     replica_sets: None,
                     state: PodsJoin::Read,
+                    status: ViewState::Ready,
+                    settled: true,
                 });
             }
             view.apply(Delta::Reset {

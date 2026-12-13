@@ -1032,6 +1032,53 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
     .expect("the object ended with its window");
 }
 
+fn attention(space: &str) -> twigo_ipc::AttentionQuery {
+    twigo_ipc::AttentionQuery {
+        space: space.to_owned(),
+        namespaces: vec!["default".to_owned()],
+    }
+}
+
+#[tokio::test]
+async fn a_window_reaches_only_its_own_attention_and_a_reload_closes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let other = windows.open("other");
+    let space = core.state.open_space("kind-test").id;
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = core
+        .attention_open(&window, attention(&space), move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first.attention.status,
+        ViewState::Connecting { cause: None }
+    );
+    let ack = Ack { id, seq: first.seq };
+    window.attention_ack(ack).unwrap();
+    for refused in [other.attention_ack(ack), other.attention_close(id)] {
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
+    }
+
+    windows.open("main");
+    assert_eq!(
+        window.attention_ack(ack).unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while batches.recv().await.is_some() {}
+    })
+    .await
+    .expect("the attention ended with its window");
+}
+
 #[tokio::test]
 async fn a_namespaced_object_without_a_namespace_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -1348,14 +1395,22 @@ async fn an_id_of_another_kind_is_not_found_and_no_page_reuses_an_id() {
         .object_open(&window, pod(&space), |_| true)
         .await
         .unwrap();
+    let attended = core
+        .attention_open(&window, attention(&space), |_| true)
+        .await
+        .unwrap();
     assert_ne!(list, object);
+    assert_ne!(list, attended);
     let not_found = twigo_ipc::ErrorCode::SubscriptionNotFound;
     let refused = window.object_ack(Ack { id: list, seq: 1 }).unwrap_err();
     assert_eq!(refused.code, not_found);
     assert_eq!(window.object_close(list).unwrap_err().code, not_found);
     assert_eq!(window.list_unsubscribe(object).unwrap_err().code, not_found);
+    assert_eq!(window.attention_close(object).unwrap_err().code, not_found);
+    assert_eq!(window.object_close(attended).unwrap_err().code, not_found);
     window.list_unsubscribe(list).unwrap();
     window.object_close(object).unwrap();
+    window.attention_close(attended).unwrap();
 
     let reloaded = windows.open("main");
     let next = core
@@ -1376,6 +1431,9 @@ async fn a_page_s_end_ends_every_item_and_follower_it_holds() {
         .await
         .unwrap();
     core.object_open(&window, pod(&space), follow(&mut sent))
+        .await
+        .unwrap();
+    core.attention_open(&window, attention(&space), follow(&mut sent))
         .await
         .unwrap();
     core.logs_open(&window, logs(&space, "", "pods"), follow(&mut sent))

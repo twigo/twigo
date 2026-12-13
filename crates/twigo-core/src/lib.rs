@@ -8,6 +8,7 @@ mod actions;
 mod agent;
 mod agents;
 mod approvals;
+mod attention;
 mod auth;
 mod bus;
 #[cfg(feature = "test-util")]
@@ -57,11 +58,12 @@ use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
-    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
-    ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError, ListBatch, ListQuery,
-    ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan,
-    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest,
-    SchemaQuery, ShellContainers, ShellPod, SubscriptionId, ViewState, WorkloadRef,
+    Attention, AttentionBatch, AttentionQuery, ClusterVersion, CompareRevisions,
+    CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows,
+    History, IpcError, ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs,
+    OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch,
+    ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery, ShellContainers, ShellPod,
+    SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -898,6 +900,25 @@ impl Core {
             metrics,
             send,
         ))
+    }
+
+    /// What needs attention in a space for a page (ARCHITECTURE 3.6): the workloads whose pods
+    /// fail, folded by cause, whose batches go through `send` until it says the page is gone.
+    pub async fn attention_open(
+        &self,
+        window: &Window,
+        query: AttentionQuery,
+        send: impl FnMut(AttentionBatch) -> bool + Send + 'static,
+    ) -> Result<SubscriptionId, IpcError> {
+        let context = self.context(&query.space)?;
+        let reading = attention::Reading::open(&self.hub, context, query.namespaces).await?;
+        window.keep(attention::Opened::spawn(reading, send))
+    }
+
+    /// What needs attention in a space, read once ([`attention::read_once`], ARCHITECTURE 3.4).
+    pub async fn attention_query(&self, query: AttentionQuery) -> Result<Attention, IpcError> {
+        let context = self.context(&query.space)?;
+        attention::read_once(&self.hub, context, query.namespaces).await
     }
 
     /// A logs tab's session for a page (ARCHITECTURE 4.6): a pod, or a

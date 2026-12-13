@@ -201,6 +201,42 @@ export type ApprovalEvent = { "event": "asked", ask: ApprovalAsk, } | { "event":
 
 export type ApprovalId = number;
 
+/**
+ * What needs attention now.
+ */
+export type Attention = { 
+/**
+ * The least ready of what it reads: a state other than `ready` says that the causes are not
+ * all known yet or why they cannot be.
+ */
+status: ViewState, 
+/**
+ * Whether it reads the pods, as a list of a kind that owns them says; without them it has
+ * no cause of failing pods and says why here.
+ */
+joined: PodsJoin, 
+/**
+ * How many causes there are, those left out of `causes` included.
+ */
+total: number, 
+/**
+ * The first 20, the worst first: the workloads whose pods fail, the most failing pods
+ * first, then the Deployments short of ready that have no pod that fails.
+ */
+causes: Array<Cause>, };
+
+/**
+ * One flush of the open attention. Rust sends the next only after the webview acknowledged this
+ * one's `seq`, and coalesces changes meanwhile.
+ */
+export type AttentionBatch = { seq: number, attention: Attention, };
+
+/**
+ * The scope of a space's attention: the namespaces its home counts, none for every namespace the
+ * person may list, as a list's `namespaces` say.
+ */
+export type AttentionQuery = { space: string, namespaces: Array<string>, };
+
 export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "conditions", conditions: Array<Condition>, } | { "type": "data", entries: Array<DataEntry>, 
 /**
  * Whether [`GetValues`] sends their values: a ConfigMap's text
@@ -249,6 +285,30 @@ export type CatalogFailure = {
  * The file, as a person names it: `~/.kube/config`.
  */
 source: string, error: IpcError, };
+
+/**
+ * A workload that needs attention, and why.
+ */
+export type Cause = { 
+/**
+ * What Show opens: the workload whose pods fail, the pod itself where it has no controller
+ * the core knows, or a Deployment short of ready.
+ */
+workload: ObjectRef, 
+/**
+ * Danger while pods of the workload fail, Warning for a Deployment short of ready that has
+ * none. Its detail says since when, and its logs the container whose last line the finding
+ * carries, once the core has read it.
+ */
+finding: Finding, 
+/**
+ * How many of its pods fail; none for a Deployment short of ready.
+ */
+failing: number, 
+/**
+ * Up to three of them, the oldest first; none where the workload is a pod.
+ */
+pods: Array<ObjectRef>, };
 
 export type Cell = null | boolean | number | number | string;
 
@@ -2953,6 +3013,10 @@ export type Commands = {
   object_ack: { request: Ack; response: null; message: null };
   object_values: { request: GetValues; response: Array<string | null>; message: null };
   object_close: { request: SubscriptionId; response: null; message: null };
+  attention_open: { request: AttentionQuery; response: SubscriptionId; message: AttentionBatch };
+  attention_ack: { request: Ack; response: null; message: null };
+  attention_close: { request: SubscriptionId; response: null; message: null };
+  attention_query: { request: AttentionQuery; response: Attention; message: null };
   revisions_get: { request: WorkloadRef; response: History; message: null };
   revisions_compare: { request: CompareWorkloadRevisions; response: ComparedTemplates; message: null };
   helm_list_subscribe: { request: ReleaseListQuery; response: SubscriptionId; message: ListBatch };

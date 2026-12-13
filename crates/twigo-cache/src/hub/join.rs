@@ -5,10 +5,10 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use twigo_ipc::{IpcError, PodsJoin};
+use twigo_ipc::{IpcError, PodsJoin, ViewState};
 use twigo_kinds::{PODS, REPLICA_SETS, Reach};
 
-use super::{Delta, Hub, Query, RowFormat, Subscription};
+use super::{Delta, Hub, Query, RowFormat, Shown, Subscription, combine};
 use crate::request::Selectors;
 use crate::table::Row;
 use crate::upstream::backoff;
@@ -52,6 +52,11 @@ pub struct Read {
     pub pods: Option<Delta<Row>>,
     pub replica_sets: Option<Delta<Row>>,
     pub state: PodsJoin,
+    /// The least ready of the pods and the ReplicaSets it reads, `connecting` while it opens them.
+    pub status: ViewState,
+    /// What it reads has listed or been refused, so nothing more is on its way; true where it
+    /// reads none.
+    pub settled: bool,
 }
 
 pub struct Join {
@@ -75,10 +80,17 @@ impl Join {
             }
         }
         let Some(held) = &self.held else {
+            let opening = self.state == PodsJoin::Read;
             return Read {
                 pods: None,
                 replica_sets: None,
                 state: self.state.clone(),
+                status: if opening {
+                    ViewState::Connecting { cause: None }
+                } else {
+                    ViewState::Ready
+                },
+                settled: !opening,
             };
         };
         let pods = held.pods.drain_shown(false);
@@ -92,11 +104,28 @@ impl Join {
                 .and_then(|replica_sets| replica_sets.status.refusal())
         });
         self.state = refusal.map_or(PodsJoin::Read, |error| PodsJoin::Refused { error });
+        let status = combine(
+            [
+                Some(&pods.status),
+                replica_sets.as_ref().map(|shown| &shown.status),
+            ]
+            .into_iter()
+            .flatten()
+            .cloned(),
+        );
+        let settled = pods.settled() && replica_sets.as_ref().is_none_or(Shown::settled);
         Read {
             pods: Some(pods.delta),
             replica_sets: replica_sets.map(|shown| shown.delta),
             state: self.state.clone(),
+            status,
+            settled,
         }
+    }
+
+    /// The pods it reads, once it has opened them.
+    pub fn pods(&self) -> Option<&Subscription<Row>> {
+        self.held.as_ref().map(|held| &held.pods)
     }
 }
 

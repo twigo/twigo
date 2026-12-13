@@ -9,20 +9,20 @@ use ts_rs::TS;
 
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
-    ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions,
-    CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth, DiagnosticsEntry,
-    Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview, Execute, FirstRows, Forward,
-    ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, History,
-    IpcError, KeybindingsFile, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
-    ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
-    Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease,
-    OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
-    Report, ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile,
-    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
-    SetView, SetWindow, Settings, ShellAck, ShellContainers, ShellEnvironment, ShellInput,
-    ShellMessage, ShellPod, ShellResize, Space, SpaceTrouble, StartForward, StateEntry,
-    StateSnapshot, SubscriptionId, TerminalSession, TroubleQuery, UserFile, UserFileSaved,
-    UserFileText, WorkloadRef,
+    ApplyRequest, ApprovalEvent, Attention, AttentionBatch, AttentionQuery, Catalog,
+    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
+    ComparedTemplates, ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, DraftId,
+    DraftOpened, ExecReview, Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts,
+    ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout,
+    KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
+    MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
+    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
+    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
+    RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings,
+    ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize,
+    Space, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
+    TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -89,6 +89,10 @@ macro_rules! commands {
             $crate::command::ObjectAck,
             $crate::command::ObjectValues,
             $crate::command::ObjectClose,
+            $crate::command::AttentionOpen,
+            $crate::command::AttentionAck,
+            $crate::command::AttentionClose,
+            $crate::command::AttentionQueryOnce,
             $crate::command::RevisionsGet,
             $crate::command::RevisionsCompare,
             $crate::command::HelmListSubscribe,
@@ -440,6 +444,48 @@ impl Command for ObjectClose {
     const NAME: &'static str = "object_close";
     type Request = SubscriptionId;
     type Response = ();
+    type Message = NoChannel;
+}
+
+/// Opens what needs attention in a space for the home, whose batches come over the channel until
+/// it closes: the workloads whose pods fail, folded by cause (ARCHITECTURE 3.6).
+pub struct AttentionOpen;
+
+impl Command for AttentionOpen {
+    const NAME: &'static str = "attention_open";
+    type Request = AttentionQuery;
+    type Response = SubscriptionId;
+    type Message = AttentionBatch;
+}
+
+pub struct AttentionAck;
+
+impl Command for AttentionAck {
+    const NAME: &'static str = "attention_ack";
+    type Request = Ack;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+pub struct AttentionClose;
+
+impl Command for AttentionClose {
+    const NAME: &'static str = "attention_close";
+    type Request = SubscriptionId;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Reads what needs attention once, with no subscription, channel or acknowledgement, as
+/// `list_query` reads rows: it waits until the pods and the Deployments have listed or been
+/// refused, 3 s at most from the call, and answers with what it holds then, leaving its upstreams
+/// to linger.
+pub struct AttentionQueryOnce;
+
+impl Command for AttentionQueryOnce {
+    const NAME: &'static str = "attention_query";
+    type Request = AttentionQuery;
+    type Response = Attention;
     type Message = NoChannel;
 }
 

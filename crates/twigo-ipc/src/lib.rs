@@ -6,6 +6,7 @@ mod access;
 mod action;
 mod apply;
 mod approval;
+mod attention;
 mod channel;
 pub mod command;
 mod credentials;
@@ -48,6 +49,7 @@ pub use apply::{
 pub use approval::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId, NoDiff,
 };
+pub use attention::{Attention, AttentionBatch, AttentionQuery, Cause};
 pub use channel::{Frame, Message, NoChannel};
 pub use command::NAMES;
 pub use credentials::{
