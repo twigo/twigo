@@ -225,6 +225,11 @@ total: number,
  */
 causes: Array<Cause>, 
 /**
+ * How many pods that failed their ReplicaSet replaced, which are no cause: its pods are all
+ * ready without them.
+ */
+replaced: number, 
+/**
  * What the last hour wrote into the scope's workloads, where the item reads it.
  */
 changes: Changes, };

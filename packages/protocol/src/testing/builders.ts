@@ -197,6 +197,7 @@ export function attention(rest: Partial<Attention> = {}): Attention {
     joined: { state: "read" },
     total: 0,
     causes: [],
+    replaced: 0,
     changes: { state: "reading" },
     ...rest,
   };

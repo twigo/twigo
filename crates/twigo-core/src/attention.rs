@@ -251,6 +251,7 @@ impl Reading {
             joined: self.joined.clone(),
             total: self.folded.total,
             causes: self.folded.causes.clone(),
+            replaced: self.folded.replaced,
             changes: self
                 .changes
                 .as_ref()
@@ -340,6 +341,7 @@ impl Batches for Open {
                 joined: self.reading.joined.clone(),
                 total: 0,
                 causes: Vec::new(),
+                replaced: 0,
                 changes: Changes::Reading,
             },
         }

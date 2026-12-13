@@ -28,6 +28,9 @@ pub struct Attention {
     /// The first 20, the worst first: the workloads whose pods fail, the most failing pods
     /// first, then the Deployments short of ready that have no pod that fails.
     pub causes: Vec<Cause>,
+    /// How many pods that failed their ReplicaSet replaced, which are no cause: its pods are all
+    /// ready without them.
+    pub replaced: u32,
     /// What the last hour wrote into the scope's workloads, where the item reads it.
     pub changes: Changes,
 }

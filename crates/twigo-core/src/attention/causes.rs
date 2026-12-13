@@ -22,6 +22,7 @@ const NAMED: usize = 3;
 pub(super) struct Folded {
     pub total: u32,
     pub causes: Vec<Cause>,
+    pub replaced: u32,
     /// The pod of each cause whose container's line is read, if it has one.
     pub chosen: Vec<Option<Chosen>>,
     /// The ReplicaSets of the Deployments among the causes: a change of their pods that run
@@ -130,9 +131,15 @@ pub(super) fn fold(
         causes.push(short_cause(short));
         chosen.push(None);
     }
+    let replaced = if reading_pods {
+        u32::try_from(owners.replaced()).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
     Folded {
         total,
         causes,
+        replaced,
         chosen,
         watched,
         started,

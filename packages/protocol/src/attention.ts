@@ -9,6 +9,7 @@ export const INITIAL_ATTENTION: Attention = {
   joined: { state: "read" },
   total: 0,
   causes: [],
+  replaced: 0,
   changes: { state: "reading" },
 };
 

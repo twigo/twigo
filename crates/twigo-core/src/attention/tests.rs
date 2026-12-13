@@ -972,6 +972,109 @@ async fn the_query_answers_the_causes_the_open_attention_sends() {
     );
 }
 
+fn replicas_printed(fake: &Fake) {
+    fake.print(
+        "apps",
+        "replicasets",
+        &[
+            ("Name", "string"),
+            ("Desired", "integer"),
+            ("Current", "integer"),
+            ("Ready", "integer"),
+        ],
+        |object| {
+            vec![
+                object["metadata"]["name"].clone(),
+                object["spec"]["replicas"].clone(),
+                object["spec"]["replicas"].clone(),
+                object["status"]["readyReplicas"].clone(),
+            ]
+        },
+    );
+}
+
+fn replicas_ready(fake: &Fake, name: &str, deployment: &str, desired: u64, ready: u64) {
+    put(
+        fake,
+        "apps",
+        "replicasets",
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "ReplicaSet",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "annotations": { "deployment.kubernetes.io/revision": "1" },
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": deployment,
+                    "uid": format!("uid-{deployment}"),
+                    "controller": true,
+                }],
+            },
+            "spec": { "replicas": desired },
+            "status": { "readyReplicas": ready },
+        }),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_pod_its_replica_set_replaced_is_no_cause_and_is_counted_until_the_replica_set_falls_short()
+ {
+    let fake = cluster();
+    replicas_printed(&fake);
+    deployment(&fake, "web", 3, 3);
+    replicas_ready(&fake, "web-1", "web", 3, 3);
+    for at in 0..3 {
+        pod(
+            &fake,
+            &format!("web-1-{at}"),
+            Some(("ReplicaSet", "web-1")),
+            "Running",
+            "2026-12-01T09:00:00Z",
+        );
+    }
+    pod(
+        &fake,
+        "web-1-evicted",
+        Some(("ReplicaSet", "web-1")),
+        "Evicted",
+        "2026-12-01T09:00:00Z",
+    );
+    let mut attended = Attended::open(&fake).await;
+    let replaced = attended
+        .until("the pod replaced", |attention| {
+            attention.status == ViewState::Ready && attention.replaced == 1
+        })
+        .await;
+    assert_eq!((replaced.total, replaced.causes.len()), (0, 0));
+    assert_eq!(replaced.joined, PodsJoin::Read);
+
+    replicas_ready(&fake, "web-1", "web", 3, 2);
+    let failing = attended
+        .until("the cause", |attention| {
+            titles(attention) == ["web has failing pods on revision 1"]
+        })
+        .await;
+    assert_eq!(failing.replaced, 0);
+
+    replicas_ready(&fake, "web-1", "web", 3, 3);
+    let again = attended
+        .until("the pod replaced again", |attention| {
+            attention.replaced == 1
+        })
+        .await;
+    assert!(again.causes.is_empty());
+
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let answer = read_once(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(answer.replaced, 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refusal_after_the_pods_were_read_takes_their_causes_away() {
     let fake = cluster();
