@@ -107,6 +107,7 @@ impl QueryView {
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {
+        self.take_replica_sets(&delta);
         match &delta {
             Delta::Changed { upserted, removed } if upserted.is_empty() && removed.is_empty() => {
                 return;

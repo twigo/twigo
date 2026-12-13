@@ -48,6 +48,8 @@ pub struct Spec {
     /// The list reads all namespaces from the cluster-wide upstream, so the
     /// cluster's metrics may be asked for them too.
     pub(super) cluster_wide: bool,
+    /// The rows are ReplicaSets, whose own cells say which of their pods they replaced.
+    pub(super) replica_sets: bool,
 }
 
 impl Spec {
@@ -77,6 +79,8 @@ impl Spec {
             )?,
             metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
             cluster_wide: query.namespaced && query.namespaces.is_empty(),
+            replica_sets: twigo_kinds::by_plural(&query.gvr.group, &query.gvr.resource)
+                .is_some_and(|kind| *kind == twigo_kinds::REPLICA_SETS),
         })
     }
 

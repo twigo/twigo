@@ -316,7 +316,7 @@ async fn pods_of(
                 format: Format::Metadata,
                 selectors: Selectors::NONE,
             };
-            let mut decoder = MetaDecoder::new(&kind.resource().name());
+            let mut decoder = MetaDecoder;
             let rows = once::paged_in(clients, &collection, &mut decoder, usize::MAX, jobs).await?;
             Some(rows.items.into_iter().map(Arc::new).collect::<Vec<_>>())
         }
@@ -334,14 +334,7 @@ async fn pods_of(
         format: Format::Metadata,
         selectors: &picked,
     };
-    let listed = once::paged_in(
-        clients,
-        &collection,
-        &mut MetaDecoder::new("pods"),
-        usize::MAX,
-        jobs,
-    )
-    .await?;
+    let listed = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
     let mut pods = controlled_pods(
         &object,
         controlled.as_deref(),

@@ -4,7 +4,7 @@ use twigo_cache::meta::MetaDecoder;
 const RECEIVED: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
 fn events(fixture: &str) -> Vec<Event> {
-    let mut decoder = MetaDecoder::new("namespaces");
+    let mut decoder = MetaDecoder;
     fixture
         .lines()
         .map(|line| decoder.decode_event(line.as_bytes(), RECEIVED).unwrap())
@@ -35,7 +35,7 @@ fn summary(events: &[Event]) -> Vec<(&'static str, String)> {
 
 #[test]
 fn a_metadata_list_keeps_meta_lite_and_no_cells() {
-    let page = MetaDecoder::new("namespaces")
+    let page = MetaDecoder
         .decode_list(
             include_bytes!("../fixtures/namespaces-metadata-list.json"),
             RECEIVED,
@@ -118,7 +118,7 @@ fn a_metadata_watch_carries_each_change() {
 
 #[test]
 fn pods_say_where_the_cluster_generated_their_names() {
-    let page = MetaDecoder::new("pods")
+    let page = MetaDecoder
         .decode_list(
             include_bytes!("../fixtures/pods-metadata-controllers.json"),
             RECEIVED,
@@ -143,7 +143,7 @@ fn pods_say_where_the_cluster_generated_their_names() {
 #[test]
 fn a_metadata_row_takes_the_time_its_response_arrived() {
     let at = jiff::Timestamp::from_second(10).unwrap();
-    let page = MetaDecoder::new("namespaces")
+    let page = MetaDecoder
         .decode_list(
             include_bytes!("../fixtures/namespaces-metadata-list.json"),
             at,
@@ -183,12 +183,11 @@ fn cells(page: &twigo_cache::decode::Page) -> Vec<Vec<twigo_cache::table::Cell>>
 }
 
 #[test]
-fn a_replica_set_s_metadata_row_keeps_its_revision_as_its_one_cell() {
-    use twigo_cache::table::Cell;
-    let page = MetaDecoder::new("replicasets.apps")
+fn a_metadata_row_keeps_no_cell_whatever_its_annotations_say() {
+    let page = MetaDecoder
         .decode_list(&revisions_list(), RECEIVED)
         .unwrap();
-    assert_eq!(cells(&page), [vec![Cell::Text("4".into())], vec![], vec![]]);
+    assert!(cells(&page).iter().all(Vec::is_empty));
     let line = serde_json::json!({
         "type": "MODIFIED",
         "object": {
@@ -202,24 +201,8 @@ fn a_replica_set_s_metadata_row_keeps_its_revision_as_its_one_cell() {
         },
     })
     .to_string();
-    let Event::Upsert(row) = MetaDecoder::new("replicasets.apps")
-        .decode_event(line.as_bytes(), RECEIVED)
-        .unwrap()
-    else {
+    let Event::Upsert(row) = MetaDecoder.decode_event(line.as_bytes(), RECEIVED).unwrap() else {
         unreachable!()
     };
-    assert_eq!(row.cells.to_vec(), [Cell::Text("5".into())]);
-}
-
-#[test]
-fn no_other_kind_s_metadata_row_keeps_a_cell() {
-    for resource in ["deployments.apps", "pods", "replicasets.extensions"] {
-        let page = MetaDecoder::new(resource)
-            .decode_list(&revisions_list(), RECEIVED)
-            .unwrap();
-        assert!(
-            cells(&page).iter().all(Vec::is_empty),
-            "{resource} keeps a cell"
-        );
-    }
+    assert!(row.cells.is_empty());
 }

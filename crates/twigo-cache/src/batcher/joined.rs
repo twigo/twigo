@@ -955,3 +955,124 @@ async fn the_join_of_a_deployments_list_is_made_of_pods_and_replica_sets_it_name
         assert_eq!(Through::of(group, plural), None, "{plural}");
     }
 }
+
+fn printing_replicas(fake: &Fake) {
+    fake.print(
+        "apps",
+        "replicasets",
+        &[
+            ("Name", "string"),
+            ("Desired", "integer"),
+            ("Current", "integer"),
+            ("Ready", "integer"),
+        ],
+        |object| {
+            vec![
+                object["metadata"]["name"].clone(),
+                object["spec"]["replicas"].clone(),
+                object["spec"]["replicas"].clone(),
+                object["status"]["readyReplicas"].clone(),
+            ]
+        },
+    );
+}
+
+fn sized(fake: &Fake, name: &str, of: Option<&str>, desired: u64, ready: u64) {
+    let owners: Vec<Value> = of
+        .map(|deployment| {
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": deployment,
+                "uid": format!("uid-{deployment}"),
+                "controller": true,
+            })
+        })
+        .into_iter()
+        .collect();
+    fake.put(
+        "apps",
+        "replicasets",
+        Some(NAMESPACE),
+        json!({
+            "kind": "PartialObjectMetadata",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "ownerReferences": owners,
+            },
+            "spec": { "replicas": desired },
+            "status": { "readyReplicas": ready },
+        }),
+    );
+}
+
+fn web(fake: &Fake, ready: u64) {
+    workload(fake, "apps", "deployments", "web", json!("3/3"));
+    sized(fake, "web-1", Some("web"), 3, ready);
+    for at in 0..3 {
+        pod(
+            fake,
+            &format!("web-1-{at}"),
+            ("ReplicaSet", "web-1"),
+            "Running",
+        );
+    }
+    pod(fake, "web-1-evicted", ("ReplicaSet", "web-1"), "Evicted");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_at_its_ready_whose_replica_set_replaced_an_evicted_pod_is_healthy_until_the_replica_set_falls_short()
+ {
+    let fake = cluster();
+    printing_replicas(&fake);
+    web(&fake, 2);
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1)])).await;
+
+    sized(&list.fake, "web-1", Some("web"), 3, 3);
+    list.until(counts_are(&[("healthy", 1)])).await;
+
+    sized(&list.fake, "web-1", Some("web"), 3, 2);
+    list.until(counts_are(&[("failing", 1)])).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_set_that_replaced_its_failed_pod_or_was_scaled_to_none_is_healthy_in_its_own_list()
+ {
+    let fake = cluster();
+    printing_replicas(&fake);
+    sized(&fake, "full", None, 3, 3);
+    sized(&fake, "short", None, 3, 2);
+    sized(&fake, "none", None, 0, 0);
+    for name in ["full", "short", "none"] {
+        pod(
+            &fake,
+            &format!("{name}-evicted"),
+            ("ReplicaSet", name),
+            "Evicted",
+        );
+    }
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "replicasets", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("healthy", 2), ("failing", 1)]))
+        .await;
+
+    sized(&list.fake, "short", None, 3, 3);
+    list.until(counts_are(&[("healthy", 3)])).await;
+
+    sized(&list.fake, "full", None, 3, 2);
+    list.until(counts_are(&[("healthy", 2), ("failing", 1)]))
+        .await;
+}

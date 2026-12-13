@@ -95,11 +95,16 @@ impl Row {
 /// of its watch connections. The server sends column definitions only in the
 /// first object of each response, so the decoder keeps them across pages and
 /// reconnects.
+///
+/// A ReplicaSet's row has one cell more than the server's columns: its revision,
+/// which a Deployment's controller numbers it by in an annotation, or a null where it has none,
+/// so that what groups pods by revision reads it from held rows.
 #[derive(Debug, Default)]
 pub struct TableDecoder {
     resource: Box<str>,
     columns: Option<Arc<[Column]>>,
     synthetic: bool,
+    revisions: bool,
 }
 
 impl TableDecoder {
@@ -110,7 +115,17 @@ impl TableDecoder {
             resource: resource.into(),
             columns: None,
             synthetic: false,
+            revisions: resource == "replicasets.apps",
         }
+    }
+
+    fn with_revision(&self, cells: Box<[Cell]>, revision: Option<Box<str>>) -> Box<[Cell]> {
+        if !self.revisions {
+            return cells;
+        }
+        let mut cells = cells.into_vec();
+        cells.push(revision.map_or(Cell::Null, Cell::Text));
+        cells.into()
     }
 
     pub(crate) fn update_columns(&mut self, definitions: Option<Vec<RawColumn>>) {
@@ -153,10 +168,11 @@ impl TableDecoder {
 
     fn table_row(&self, row: RawRow, received: Timestamp) -> Result<Row, DecodeError> {
         let cells = self.cells(row.cells)?;
-        let object = row.object.ok_or(DecodeError::Missing("object"))?;
+        let mut object = row.object.ok_or(DecodeError::Missing("object"))?;
+        let revision = object.metadata.annotations.revision.take();
         Ok(Row {
             meta: object.metadata.into_meta(received)?,
-            cells,
+            cells: self.with_revision(cells, revision),
         })
     }
 
@@ -178,9 +194,12 @@ impl TableDecoder {
             .collect()
     }
 
-    fn raw_row(&mut self, meta: Meta) -> Row {
+    fn raw_row(&mut self, meta: Meta, revision: Option<Box<str>>) -> Row {
         let cells = self.raw_cells(&meta);
-        Row { meta, cells }
+        Row {
+            meta,
+            cells: self.with_revision(cells, revision),
+        }
     }
 
     fn table_event(
@@ -237,7 +256,10 @@ impl Decode for TableDecoder {
                 let rows = list
                     .items
                     .into_iter()
-                    .map(|item| Ok(self.raw_row(item.metadata.into_meta(received)?)))
+                    .map(|mut item| {
+                        let revision = item.metadata.annotations.revision.take();
+                        Ok(self.raw_row(item.metadata.into_meta(received)?, revision))
+                    })
                     .collect::<Result<_, DecodeError>>()?;
                 Ok(list.metadata.into_page(rows))
             }
@@ -263,13 +285,14 @@ impl Decode for TableDecoder {
                 self.table_event(event.kind, table, received)
             }
             Kind::Other(kind) => {
-                let object: RawObject = serde_json::from_slice(body)?;
+                let mut object: RawObject = serde_json::from_slice(body)?;
+                let revision = object.metadata.annotations.revision.take();
                 let event = object
                     .metadata
                     .into_event(event.kind, &kind, received, |meta| meta)?;
                 Ok(match event {
-                    Event::Upsert(meta) => Event::Upsert(self.raw_row(meta)),
-                    Event::Delete(meta) => Event::Delete(self.raw_row(meta)),
+                    Event::Upsert(meta) => Event::Upsert(self.raw_row(meta, revision)),
+                    Event::Delete(meta) => Event::Delete(self.raw_row(meta, revision)),
                     Event::Bookmark {
                         resource_version,
                         initial_events_end,

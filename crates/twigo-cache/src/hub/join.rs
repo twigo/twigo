@@ -68,7 +68,7 @@ enum Opening {
 
 pub struct Read {
     /// What changed in the pods' Table rows, but those of the namespaces whose ReplicaSets the
-    /// cluster refused, and in the ReplicaSets' Metadata rows since the last read; none before
+    /// cluster refused, and in the ReplicaSets' Table rows since the last read; none before
     /// they are opened or where the list needs no ReplicaSets.
     pub pods: Option<Delta<Row>>,
     pub replica_sets: Option<Delta<Row>>,
@@ -271,7 +271,7 @@ impl Hub {
         };
         let pods = query(&PODS, RowFormat::Table);
         let replica_sets =
-            (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS, RowFormat::Metadata));
+            (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS, RowFormat::Table));
         Join {
             state: PodsJoin::Read,
             opening: Some(Opening::Asked(

@@ -11,7 +11,7 @@ use crate::decode::{
     self, Decode, DecodeError, Event, EventKind, Kind, ListMeta, Page, RawEvent, nullable,
     peek_kind,
 };
-use crate::table::{Cell, Row};
+use crate::table::Row;
 
 pub type Labels = Box<[(Box<str>, Box<str>)]>;
 
@@ -75,34 +75,9 @@ pub struct Owner {
 const REVISION: &str = "deployment.kubernetes.io/revision";
 
 /// Decodes `PartialObjectMetadata` lists and events into rows without
-/// cells, and the full objects of a server that sends no metadata. A
-/// ReplicaSet's row keeps its revision as its one cell, so that what groups
-/// pods by revision reads it from held rows, and no other kind's row keeps
-/// anything.
+/// cells, and the full objects of a server that sends no metadata.
 #[derive(Debug, Default)]
-pub struct MetaDecoder {
-    revisions: bool,
-}
-
-impl MetaDecoder {
-    /// A decoder of `resource`'s metadata, as kubectl names it: `pods`,
-    /// `replicasets.apps`.
-    pub fn new(resource: &str) -> Self {
-        Self {
-            revisions: resource == "replicasets.apps",
-        }
-    }
-
-    fn row(&self, meta: Meta, revision: Option<Box<str>>) -> Row {
-        match revision.filter(|_| self.revisions) {
-            Some(revision) => Row {
-                meta,
-                cells: Box::new([Cell::Text(revision)]),
-            },
-            None => Row::without_cells(meta),
-        }
-    }
-}
+pub struct MetaDecoder;
 
 impl Decode for MetaDecoder {
     type Item = Row;
@@ -116,12 +91,7 @@ impl Decode for MetaDecoder {
                 let rows = list
                     .items
                     .into_iter()
-                    .map(|mut item| {
-                        let revision = item.metadata.annotations.revision.take();
-                        item.metadata
-                            .into_meta(received)
-                            .map(|meta| self.row(meta, revision))
-                    })
+                    .map(|item| item.metadata.into_meta(received).map(Row::without_cells))
                     .collect::<Result<_, _>>()?;
                 Ok(list.metadata.into_page(rows))
             }
@@ -135,11 +105,10 @@ impl Decode for MetaDecoder {
             Kind::Status => Ok(Event::Error(decode::status(body)?)),
             Kind::Table => Err(DecodeError::UnexpectedKind("Table".into())),
             Kind::Other(kind) => {
-                let mut object: RawObject = serde_json::from_slice(body)?;
-                let revision = object.metadata.annotations.revision.take();
+                let object: RawObject = serde_json::from_slice(body)?;
                 object
                     .metadata
-                    .into_event(event.kind, &kind, received, |meta| self.row(meta, revision))
+                    .into_event(event.kind, &kind, received, Row::without_cells)
             }
         }
     }
@@ -180,7 +149,7 @@ pub(crate) struct RawMeta {
 }
 
 /// The annotations a row reads: whether it ends a streaming list, and its
-/// revision, which only a ReplicaSet's decoder keeps.
+/// revision, which only a ReplicaSet's Table decoder keeps.
 #[derive(Default)]
 pub(crate) struct Annotations {
     pub initial_events_end: bool,
