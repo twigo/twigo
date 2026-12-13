@@ -1,8 +1,8 @@
 //! The writes of the last hour that the managedFields of a list's objects remember (ARCHITECTURE
 //! 3.3), read once from a Metadata list for the home's What changed: each entry keeps its manager,
-//! its operation, its time and whether its fields hold `spec.template`, and the fields themselves,
-//! which are most of the list's bytes, are skipped as they are read. Nothing is kept of an object
-//! that was not written in the hour.
+//! its time and whether its fields hold `spec.template`, and the fields themselves, which are most
+//! of the list's bytes, are skipped as they are read. Nothing is kept of an object that was not
+//! written in the hour.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -10,7 +10,7 @@ use std::fmt;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
-use twigo_kinds::managed::{Operation, Write};
+use twigo_kinds::managed::{Write, is_write};
 
 use crate::decode::{Decode, DecodeError, Event, ListMeta, Page, nullable};
 use crate::meta::{StrIs, timestamp};
@@ -18,8 +18,7 @@ use crate::meta::{StrIs, timestamp};
 /// How far back a write counts, from the moment the page it was read from arrived.
 pub const HOUR: SignedDuration = SignedDuration::from_hours(1);
 
-/// An object written in the last hour, with its writes: those of a status subresource are left
-/// out, being what a controller reports of what it saw.
+/// An object written in the last hour, with its writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub namespace: Option<Box<str>>,
@@ -79,20 +78,14 @@ struct RawEntry<'a> {
 
 impl RawEntry<'_> {
     fn write(self, since: Timestamp) -> Option<Write> {
-        let operation = match self.operation.as_deref()? {
-            "Apply" => Operation::Apply,
-            "Update" => Operation::Update,
-            _ => return None,
-        };
-        let subresource = self.subresource.filter(|name| !name.is_empty());
-        let write = Write {
+        if !is_write(self.operation.as_deref()?, self.subresource.as_deref()) {
+            return None;
+        }
+        Some(Write {
             manager: self.manager.filter(|name| !name.is_empty())?.into_owned(),
-            operation,
-            subresource: subresource.map(Cow::into_owned),
-            time: self.time.filter(|time| *time >= since),
+            time: Some(self.time.filter(|time| *time >= since)?),
             template: self.fields_v1,
-        };
-        (write.time.is_some() && !write.is_status()).then_some(write)
+        })
     }
 }
 
@@ -283,8 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_keeps_each_entrys_manager_operation_subresource_and_time_and_whether_it_owns_the_template()
-     {
+    fn an_object_keeps_each_entrys_manager_and_time_and_whether_it_owns_the_template() {
         let written = decode(vec![object(
             "checkout-api",
             vec![
@@ -307,22 +299,16 @@ mod tests {
                 writes: vec![
                     Write {
                         manager: "kubectl-client-side-apply".to_owned(),
-                        operation: Operation::Update,
-                        subresource: None,
                         time: Some("2026-12-12T11:50:00Z".parse().unwrap()),
                         template: true,
                     },
                     Write {
                         manager: "kubectl".to_owned(),
-                        operation: Operation::Update,
-                        subresource: Some("scale".to_owned()),
                         time: Some("2026-12-12T11:55:00Z".parse().unwrap()),
                         template: false,
                     },
                     Write {
                         manager: "ci-deploy".to_owned(),
-                        operation: Operation::Apply,
-                        subresource: None,
                         time: Some("2026-12-12T11:59:00Z".parse().unwrap()),
                         template: false,
                     },

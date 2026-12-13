@@ -46,7 +46,6 @@ fn entries(object: &Value) -> Vec<(Write, &Value)> {
         .into_iter()
         .flatten()
         .filter_map(|entry| Some((Write::read(entry)?, &entry["fieldsV1"])))
-        .filter(|(write, _)| !write.is_status())
         .collect();
     entries.sort_by_key(|(write, _)| Reverse(write.time));
     entries

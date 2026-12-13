@@ -6,50 +6,34 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Operation {
-    Apply,
-    Update,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
     pub manager: String,
-    pub operation: Operation,
-    pub subresource: Option<String>,
     /// When the manager last changed a field it owns.
     pub time: Option<Timestamp>,
     /// Whether the fields it owns hold `spec.template`.
     pub template: bool,
 }
 
+/// Whether an entry of this operation and subresource is a write: an apply or an update, and none
+/// through the status subresource, where a controller reports what it saw.
+pub fn is_write(operation: &str, subresource: Option<&str>) -> bool {
+    matches!(operation, "Apply" | "Update") && subresource != Some("status")
+}
+
 impl Write {
     /// The entry `entry` of an object's managedFields, none where it has no manager or
-    /// an operation other than an apply or an update.
+    /// is no [`is_write`].
     pub fn read(entry: &Value) -> Option<Self> {
-        let operation = match entry["operation"].as_str()? {
-            "Apply" => Operation::Apply,
-            "Update" => Operation::Update,
-            _ => return None,
-        };
-        let text = |value: &Value| {
-            value
-                .as_str()
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
+        if !is_write(entry["operation"].as_str()?, entry["subresource"].as_str()) {
+            return None;
+        }
+        let manager = entry["manager"].as_str().filter(|text| !text.is_empty())?;
         Some(Self {
-            manager: text(&entry["manager"])?,
-            operation,
-            subresource: text(&entry["subresource"]),
+            manager: manager.to_owned(),
             time: entry["time"].as_str().and_then(|time| time.parse().ok()),
             template: entry["fieldsV1"]["f:spec"]["f:template"].is_object(),
         })
-    }
-
-    /// Whether it wrote through the status subresource, as a controller reports what it saw.
-    pub fn is_status(&self) -> bool {
-        self.subresource.as_deref() == Some("status")
     }
 }
 
@@ -87,17 +71,18 @@ mod tests {
             write,
             Write {
                 manager: "ci-deploy".to_owned(),
-                operation: Operation::Apply,
-                subresource: None,
                 time: Some("2026-12-01T11:00:00Z".parse().unwrap()),
                 template: true,
             }
         );
-        let status =
-            Write::read(&entry("Update", Some("status"), json!({ "f:status": {} }))).unwrap();
-        assert!(!status.template);
-        assert!(status.is_status());
-        assert!(!write.is_status());
+        let scale = Write::read(&entry("Update", Some("scale"), json!({ "f:spec": {} }))).unwrap();
+        assert!(!scale.template);
+    }
+
+    #[test]
+    fn an_entry_through_the_status_subresource_is_none() {
+        assert!(Write::read(&entry("Update", Some("status"), json!({ "f:status": {} }))).is_none());
+        assert!(Write::read(&entry("Apply", Some("status"), json!({}))).is_none());
     }
 
     #[test]
