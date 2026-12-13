@@ -133,8 +133,8 @@ pub struct Owners {
     /// By the uid of the workloads that have pods which fail or wait: the controllers of those
     /// pods, and the controllers of those controllers where they are ReplicaSets.
     tallies: HashMap<Box<str>, Tally>,
-    /// A pod that fails or waits came, changed or went, or a ReplicaSet's controller or revision
-    /// changed, since [`Owners::take_moved`].
+    /// A pod that fails or waits came or went, or changed its Status, controller or restarts, or a
+    /// ReplicaSet's controller or revision changed, since [`Owners::take_moved`].
     moved: bool,
 }
 
@@ -181,7 +181,7 @@ impl Owners {
     }
 
     /// Whether what [`Owners::failing`] and [`Owners::replica_set`] say changed since the last
-    /// call, which a pod's changed row, its restarts, counts as.
+    /// call, which a pod's restarts count as and a row that changed in nothing else does not.
     pub fn take_moved(&mut self) -> bool {
         std::mem::take(&mut self.moved)
     }
@@ -293,7 +293,6 @@ impl Owners {
         if same {
             if let Some(held) = self.pods.get_mut(uid) {
                 held.row = Arc::clone(row);
-                self.moved = true;
             }
             return;
         }
@@ -635,6 +634,32 @@ mod tests {
         assert_eq!(owners.failing().next().map(|f| f.restarts), Some(4));
         owners.pods(&changed(vec![pod("p9", Some("rs-4"), "Running")], &[]));
         assert!(!owners.take_moved(), "a pod that runs moves nothing");
+    }
+
+    #[test]
+    fn a_failing_pod_whose_row_changed_in_nothing_the_index_reads_moves_nothing() {
+        let mut owners = owners(vec![set("rs-4", Some("api"))]);
+        owners.pods(&reset(vec![restarted(
+            "p1",
+            Some("rs-4"),
+            "CrashLoopBackOff",
+            "3 (5m ago)",
+        )]));
+        assert!(owners.take_moved());
+        let ready = row(
+            "p1",
+            Some("rs-4"),
+            vec![
+                Cell::Text("p1".into()),
+                Cell::Text("1/2".into()),
+                Cell::Text("CrashLoopBackOff".into()),
+                Cell::Text("3 (6m ago)".into()),
+            ],
+        );
+        let said = owners.pods(&changed(vec![ready], &[]));
+        assert!(said.is_empty());
+        assert!(!owners.take_moved(), "its Ready and its last restart's age");
+        assert_eq!(owners.failing().next().map(|f| f.restarts), Some(3));
     }
 
     #[test]
