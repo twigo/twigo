@@ -1298,7 +1298,7 @@ fn made(fake: &Fake, name: &str, deployment: &str, revision: u64, created: &str)
 
 fn read(attention: &Attention) -> (u32, &[Change]) {
     match &attention.changes {
-        Changes::Read { total, writes } => (*total, writes),
+        Changes::Read { total, writes, .. } => (*total, writes),
         other => panic!("{other:?}"),
     }
 }
@@ -1389,6 +1389,10 @@ async fn the_last_hours_writes_of_deployments_statefulsets_and_daemonsets_come_n
     );
     assert_eq!(writes[2].at, thirty);
     assert!(writes.iter().all(|write| !write.cause));
+    assert!(matches!(
+        attention.changes,
+        Changes::Read { refused: None, .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1604,6 +1608,13 @@ async fn a_scope_whose_lists_all_refuse_says_so_and_one_whose_other_lists_answer
     }
     let attention = changes_of(&fake).await;
     assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
+    let Changes::Read { refused, .. } = &attention.changes else {
+        unreachable!();
+    };
+    assert_eq!(
+        refused.as_ref().map(|error| error.code),
+        Some(ErrorCode::ServerForbidden)
+    );
 
     let refused = cluster();
     for resource in ["deployments", "statefulsets", "daemonsets"] {

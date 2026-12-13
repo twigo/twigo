@@ -46,6 +46,13 @@ pub(super) struct Item {
 
 type Read = Result<Arc<[Item]>, IpcError>;
 
+/// What a read of a scope found: its writes, and the first refusal of a list that was left out.
+#[derive(Clone)]
+pub(super) struct Found {
+    items: Arc<[Item]>,
+    refused: Option<IpcError>,
+}
+
 /// What each list's last read found, by context and path, the newest write first.
 #[derive(Default)]
 pub(crate) struct Hours {
@@ -66,7 +73,12 @@ impl Hours {
     /// a minute ago or was never read, of the kinds of [`KINDS`], a namespace after another where
     /// the scope names some, the newest first. What a list refused is left out while another's was
     /// read.
-    pub(super) async fn of(&self, hub: &Hub, context: &str, namespaces: &[String]) -> Read {
+    pub(super) async fn of(
+        &self,
+        hub: &Hub,
+        context: &str,
+        namespaces: &[String],
+    ) -> Result<Found, IpcError> {
         let scopes: Vec<Scope> = if namespaces.is_empty() {
             vec![Scope::Cluster]
         } else {
@@ -91,9 +103,12 @@ impl Hours {
         }
         match refused {
             Some(error) if !listed => Err(error),
-            _ => {
+            refused => {
                 items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
-                Ok(items.into())
+                Ok(Found {
+                    items: items.into(),
+                    refused,
+                })
             }
         }
     }
@@ -170,8 +185,8 @@ async fn list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read
 /// What an open attention says of the writes: its read, which the item polls, and the fold of what
 /// the read found with the causes and the ReplicaSets.
 pub(super) struct Recent {
-    reading: Option<BoxFuture<'static, Read>>,
-    read: Option<Read>,
+    reading: Option<BoxFuture<'static, Result<Found, IpcError>>>,
+    read: Option<Result<Found, IpcError>>,
     fresh: bool,
     shown: Changes,
 }
@@ -198,7 +213,8 @@ impl Recent {
         }
         let now = Instant::now();
         let next = match &self.read {
-            Some(Ok(items)) => items
+            Some(Ok(found)) => found
+                .items
                 .iter()
                 .map(|item| item.until)
                 .filter(|at| *at > now)
@@ -230,7 +246,7 @@ impl Recent {
             Some(Err(error)) => Changes::Refused {
                 error: error.clone(),
             },
-            Some(Ok(items)) => fold(items, owners, started, Instant::now()),
+            Some(Ok(found)) => fold(found, owners, started, Instant::now()),
         };
     }
 }
@@ -238,12 +254,12 @@ impl Recent {
 /// The newest [`MOST`] writes of the last hour and, for each cause, the latest write to its
 /// workload at or before its start, the newest first.
 fn fold(
-    items: &[Item],
+    found: &Found,
     owners: &Owners,
     started: &HashMap<Box<str>, Timestamp>,
     now: Instant,
 ) -> Changes {
-    let items: Vec<&Item> = items.iter().filter(|item| item.until > now).collect();
+    let items: Vec<&Item> = found.items.iter().filter(|item| item.until > now).collect();
     let mut before = HashSet::new();
     let mut seen = HashSet::new();
     for (at, item) in items.iter().enumerate() {
@@ -270,6 +286,7 @@ fn fold(
     Changes::Read {
         total: u32::try_from(items.len()).unwrap_or(u32::MAX),
         writes,
+        refused: found.refused.clone(),
     }
 }
 

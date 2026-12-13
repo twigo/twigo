@@ -348,7 +348,12 @@ total: number,
 /**
  * The newest 20 and the writes marked as before a cause, the newest first.
  */
-writes: Array<Change>, } | { "state": "refused", error: IpcError, };
+writes: Array<Change>, 
+/**
+ * The first refusal of a list that was left out while another's was read, so that the
+ * writes are not all of them.
+ */
+refused: IpcError | null, } | { "state": "refused", error: IpcError, };
 
 /**
  * What the API server says about itself, from `/version`.

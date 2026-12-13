@@ -61,6 +61,9 @@ pub enum Changes {
         total: u32,
         /// The newest 20 and the writes marked as before a cause, the newest first.
         writes: Vec<Change>,
+        /// The first refusal of a list that was left out while another's was read, so that the
+        /// writes are not all of them.
+        refused: Option<IpcError>,
     },
     /// The cluster refused every list the writes are read from.
     Refused { error: IpcError },

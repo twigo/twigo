@@ -519,6 +519,7 @@ test("what changed lists the last hour's writes as they come, each with what, wh
         changes: {
           state: "read",
           total: 3,
+          refused: null,
           writes: [
             write({
               workload: { ...CRASHING.workload, name: "web" },
@@ -568,18 +569,23 @@ test("what changed lists the last hour's writes as they come, each with what, wh
 test("what changed says how many of the writes it shows, and why it has none", async () => {
   const fake = ready(
     attentionBatch({
-      changes: { state: "read", total: 25, writes: [write()] },
+      changes: {
+        state: "read",
+        total: 25,
+        writes: [write()],
+        refused: null,
+      },
     }),
     NO_NODES,
   );
   await mountKube(fake);
   expect(changed()?.textContent).toContain("The newest 1 of 25 are shown.");
   act(() => {
-    fake
-      .stream("attention_open")
-      .push(
-        attentionBatch({ changes: { state: "read", total: 0, writes: [] } }),
-      );
+    fake.stream("attention_open").push(
+      attentionBatch({
+        changes: { state: "read", total: 0, writes: [], refused: null },
+      }),
+    );
   });
   expect(changed()?.textContent).toBe(
     "What changed · last hourNo workload was written in the last hour.",
@@ -600,5 +606,35 @@ test("what changed says how many of the writes it shows, and why it has none", a
   });
   expect(changed()?.textContent).toContain(
     "Not read: You may not list deployments.",
+  );
+});
+
+test("what changed says which lists were not read, and not that nothing was written, where some were refused", async () => {
+  const refused = wire(
+    "server.forbidden",
+    "You may not list statefulsets.apps.",
+  );
+  const fake = ready(
+    attentionBatch({
+      changes: { state: "read", total: 0, writes: [], refused },
+    }),
+    NO_NODES,
+  );
+  await mountKube(fake);
+  expect(changed()?.textContent).toContain(
+    "No write was found in the lists that were read.Some lists were not read: You may not list statefulsets.apps.",
+  );
+  expect(changed()?.textContent).not.toContain("No workload was written");
+  act(() => {
+    fake.stream("attention_open").push(
+      attentionBatch({
+        changes: { state: "read", total: 1, writes: [write()], refused },
+      }),
+    );
+  });
+  expect(writes()).toHaveLength(1);
+  expect(changed()?.textContent).not.toContain("No write was found");
+  expect(changed()?.textContent).toContain(
+    "Some lists were not read: You may not list statefulsets.apps.",
   );
 });

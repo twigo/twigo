@@ -35,7 +35,17 @@ export function WhatChanged({ changes }: { changes: Changes }) {
       )}
       {changes.state === "read" && changes.writes.length === 0 && (
         <p className="text-xs text-support">
-          No workload was written in the last hour.
+          {changes.refused
+            ? "No write was found in the lists that were read."
+            : "No workload was written in the last hour."}
+        </p>
+      )}
+      {changes.state === "read" && changes.refused && (
+        <p className="text-xs text-support">
+          <ErrorMessage
+            error={changes.refused}
+            lead="Some lists were not read: "
+          />
         </p>
       )}
       {changes.state === "reading" && (
