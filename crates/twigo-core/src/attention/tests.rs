@@ -174,6 +174,7 @@ struct Attended {
     opened: Opened,
     batches: mpsc::UnboundedReceiver<AttentionBatch>,
     numbers: Vec<u32>,
+    said: Vec<Attention>,
 }
 
 impl Attended {
@@ -195,6 +196,7 @@ impl Attended {
             opened,
             batches,
             numbers: Vec::new(),
+            said: Vec::new(),
         }
     }
 
@@ -204,6 +206,7 @@ impl Attended {
                 let batch = self.batches.recv().await.expect("the attention runs");
                 self.opened.ack(batch.seq);
                 self.numbers.push(batch.seq);
+                self.said.push(batch.attention.clone());
                 if done(&batch.attention) {
                     return batch.attention;
                 }
@@ -874,6 +877,19 @@ async fn a_pods_line_is_read_once_per_restart_count_and_again_when_that_moves() 
             log_reads(&fake, "checkout-api-4-1")
         ),
         (2, 2)
+    );
+    let first = attended
+        .said
+        .iter()
+        .position(|attention| attention.causes.first().and_then(logs_of).is_some())
+        .unwrap();
+    assert!(
+        attended.said[first..].iter().all(|attention| attention
+            .causes
+            .first()
+            .and_then(logs_of)
+            .is_some()),
+        "the line stays under its cause while the next is read"
     );
 }
 

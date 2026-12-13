@@ -46,15 +46,14 @@ impl Chosen {
 /// A pod by its uid and its restart count, which a read answers for.
 type Key = (Box<str>, u32);
 
-enum Read {
-    Asked,
-    Done(Option<FindingLogs>),
-}
-
 pub(super) struct Lines {
     hub: Hub,
     context: String,
-    reads: HashMap<Key, Read>,
+    /// What was asked for, and whether it answered.
+    reads: HashMap<Key, bool>,
+    /// What the latest read of each pod answered, which stays under its cause until the next
+    /// read of that pod answers.
+    shown: HashMap<Box<str>, FindingLogs>,
     pending: FuturesUnordered<BoxFuture<'static, (Key, Option<FindingLogs>)>>,
 }
 
@@ -64,6 +63,7 @@ impl Lines {
             hub,
             context,
             reads: HashMap::new(),
+            shown: HashMap::new(),
             pending: FuturesUnordered::new(),
         }
     }
@@ -73,13 +73,15 @@ impl Lines {
     pub(super) fn want(&mut self, chosen: &[Option<Chosen>]) {
         let wanted: HashSet<Key> = chosen.iter().flatten().map(Chosen::key).collect();
         self.reads
-            .retain(|key, read| wanted.contains(key) || matches!(read, Read::Asked));
+            .retain(|key, answered| wanted.contains(key) || !*answered);
+        let pods: HashSet<&str> = chosen.iter().flatten().map(|pod| &*pod.uid).collect();
+        self.shown.retain(|uid, _| pods.contains(&**uid));
         for pod in chosen.iter().flatten() {
             let key = pod.key();
             if self.reads.contains_key(&key) {
                 continue;
             }
-            self.reads.insert(key.clone(), Read::Asked);
+            self.reads.insert(key.clone(), false);
             let (hub, context, pod) = (self.hub.clone(), self.context.clone(), pod.clone());
             self.pending
                 .push(async move { (key, logs(&hub, &context, &pod).await) }.boxed());
@@ -88,24 +90,24 @@ impl Lines {
 
     pub(super) fn fill(&self, folded: &mut Folded) {
         for (cause, chosen) in folded.causes.iter_mut().zip(&folded.chosen) {
-            if let Some(Read::Done(Some(logs))) = chosen
+            cause.finding.logs = chosen
                 .as_ref()
-                .and_then(|chosen| self.reads.get(&chosen.key()))
-            {
-                cause.finding.logs = Some(logs.clone());
-            }
+                .and_then(|chosen| self.shown.get(&chosen.uid))
+                .cloned();
         }
     }
 
     /// Completes once a read has answered, which a later [`Lines::fill`] shows; pending while
     /// none is on its way.
     pub(super) async fn arrive(&mut self) {
-        match self.pending.next().await {
-            Some((key, logs)) => {
-                self.reads.insert(key, Read::Done(logs));
-            }
-            None => std::future::pending().await,
-        }
+        let Some((key, logs)) = self.pending.next().await else {
+            return std::future::pending().await;
+        };
+        self.reads.insert(key.clone(), true);
+        match logs {
+            Some(logs) => self.shown.insert(key.0, logs),
+            None => self.shown.remove(&key.0),
+        };
     }
 }
 

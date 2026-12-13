@@ -1178,6 +1178,7 @@ It folds when what it reads changed, not on each tick.
 - A cause is a finding, phrased in Rust as the describers phrase theirs (4.3) and sent as the same type, with the workload that Show opens, how many of its pods fail and up to three of them, the oldest first.
   Its title says what the workload cannot do by the Status most of its failing pods print, and for a Deployment on which revision, `checkout-api can't start on revision 4`; its detail says how many pods print that Status, for a Deployment how many pods still run which earlier revision, and since when, the earliest creation of its failing pods.
 - The line under a cause is read for its oldest failing pod, of the failing revision for a Deployment, again only when that pod's restart count moves: one read of the pod finds the container that waits, and one read of that container's log takes its line by the rule of the object page (4.6).
+  The line stays under the cause while the read after a restart is on its way.
   A pod whose container never ran has no line to read, so its log is not asked for.
   The reads are futures of the item, polled in its own task, so a panic in one ends the item as any item's panic does (2.1); the query reads none.
 - A batch carries the first 20 causes, the failing ones before those short of ready and the most failing pods first, and how many there are; its `status` is the least ready of what the item reads, so a home that has not listed yet says so and not that nothing needs attention.
