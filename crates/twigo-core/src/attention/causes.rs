@@ -10,6 +10,8 @@ use twigo_cache::table::{Cell, Row};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
 
+use super::lines::Chosen;
+
 /// How many causes a batch carries.
 const MOST: usize = 20;
 
@@ -21,6 +23,8 @@ const NAMED: usize = 3;
 pub(super) struct Folded {
     pub total: u32,
     pub causes: Vec<Cause>,
+    /// The pod of each cause whose container's line is read, if it has one.
+    pub chosen: Vec<Option<Chosen>>,
     /// The ReplicaSets of the Deployments among the causes: a change of their pods that run
     /// changes what a cause says of the revisions that still run.
     pub watched: HashSet<Box<str>>,
@@ -109,19 +113,18 @@ pub(super) fn fold(
     let total = u32::try_from(groups.len() + shorts.len()).unwrap_or(u32::MAX);
     groups.truncate(MOST);
     let (running, watched) = runs(owners, &groups, pods);
-    let mut causes: Vec<Cause> = groups
+    let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Chosen>>) = groups
         .into_iter()
         .map(|group| failing_cause(owners, group, &running))
-        .collect();
-    causes.extend(
-        shorts
-            .into_iter()
-            .take(MOST.saturating_sub(causes.len()))
-            .map(short_cause),
-    );
+        .unzip();
+    for short in shorts.into_iter().take(MOST.saturating_sub(causes.len())) {
+        causes.push(short_cause(short));
+        chosen.push(None);
+    }
     Folded {
         total,
         causes,
+        chosen,
         watched,
     }
 }
@@ -244,7 +247,11 @@ fn printed<'a>(pods: &[Failing<'a>]) -> (&'a str, u32) {
         .unwrap_or_default()
 }
 
-fn failing_cause(owners: &Owners, group: Group<'_>, running: &HashMap<Box<str>, u32>) -> Cause {
+fn failing_cause(
+    owners: &Owners,
+    group: Group<'_>,
+    running: &HashMap<Box<str>, u32>,
+) -> (Cause, Option<Chosen>) {
     let Group { workload, mut pods } = group;
     pods.sort_by(|a, b| {
         (a.pod.meta.created, &a.pod.meta.name).cmp(&(b.pod.meta.created, &b.pod.meta.name))
@@ -260,21 +267,27 @@ fn failing_cause(owners: &Owners, group: Group<'_>, running: &HashMap<Box<str>, 
         (false, _) => format!("{} fail, most print {status}", pods_of(failing)),
     };
     let mut title = format!("{} {}", workload.name, cannot(status));
-    if workload.kind == DEPLOYMENTS {
-        let failed = pods
-            .iter()
-            .filter_map(|pod| controller(&pod.pod.meta))
-            .filter_map(|uid| owners.replica_set(uid))
-            .filter_map(revision)
-            .max();
-        if let Some(failed) = failed {
-            title = format!("{title} on revision {failed}");
-            sentence = format!(
-                "{sentence}; {}",
-                still_running(owners, workload.uid, failed, running)
-            );
-        }
+    let revision_of = |pod: &Failing<'_>| {
+        controller(&pod.pod.meta)
+            .and_then(|uid| owners.replica_set(uid))
+            .and_then(revision)
+    };
+    let failed = pods
+        .iter()
+        .filter_map(revision_of)
+        .max()
+        .filter(|_| workload.kind == DEPLOYMENTS);
+    if let Some(failed) = failed {
+        title = format!("{title} on revision {failed}");
+        sentence = format!(
+            "{sentence}; {}",
+            still_running(owners, workload.uid, failed, running)
+        );
     }
+    let chosen = pods
+        .iter()
+        .find(|pod| failed.is_none() || revision_of(pod) == failed)
+        .and_then(Chosen::of);
     let mut detail = vec![span(format!("{sentence}."))];
     let since = pods
         .iter()
@@ -290,7 +303,7 @@ fn failing_cause(owners: &Owners, group: Group<'_>, running: &HashMap<Box<str>, 
             span(".".to_owned()),
         ];
     }
-    Cause {
+    let cause = Cause {
         workload: reference(workload.kind, namespace, workload.name),
         finding: Finding {
             tone: Tone::Danger,
@@ -308,7 +321,8 @@ fn failing_cause(owners: &Owners, group: Group<'_>, running: &HashMap<Box<str>, 
                 .map(|pod| reference(PODS, namespace, &pod.pod.meta.name))
                 .collect()
         },
-    }
+    };
+    (cause, chosen)
 }
 
 /// Which revisions of the Deployment `uid` other than `failed` still run pods.

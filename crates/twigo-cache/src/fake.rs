@@ -89,6 +89,8 @@ pub struct State {
     pub no_endpoints: HashSet<String>,
     /// Resources the server cannot watch, as ComponentStatus.
     pub unwatchable: HashSet<String>,
+    /// What every container's log holds, as the kubelet writes it with timestamps.
+    logs: Bytes,
     /// How the server prints the resources a test gave a printer, by group and resource.
     printers: HashMap<(String, String), Printer>,
     /// What access reviews are answered yes to; any other is answered no.
@@ -587,6 +589,11 @@ impl Fake {
             .insert((group.to_owned(), resource.to_owned()), printer);
     }
 
+    /// From now on every container's log holds `text`, which the log requests answer whole.
+    pub fn log(&self, text: impl Into<Bytes>) {
+        self.state().logs = text.into();
+    }
+
     pub fn add(&self, resource: &str, namespace: Option<&str>, name: &str) {
         self.add_to("", resource, namespace, name);
     }
@@ -1006,6 +1013,9 @@ impl Fake {
         }
         if path == "/api" || path == "/apis" {
             return state.discovery(path == "/api", if_none_match.as_deref());
+        }
+        if path.ends_with("/log") {
+            return Response::new(Full::new(state.logs.clone()).boxed_unsync());
         }
         let target = target(&path).with_selectors(param("labelSelector"), param("fieldSelector"));
         let gzip = accepts_gzip(&request_headers);

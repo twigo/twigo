@@ -23,6 +23,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::{EVENTS, PODS};
 
+use crate::last_line;
 use crate::usage::{figures, subject};
 
 #[cfg(test)]
@@ -708,7 +709,8 @@ impl LastLines {
                     reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
                 )]
                 tokio::spawn(async move {
-                    let line = last_line(&hub, &context, &namespace, &name, &key.1, running).await;
+                    let line =
+                        last_line::read(&hub, &context, &namespace, &name, &key.1, running).await;
                     // The object may have closed meanwhile.
                     let _ = sent.send((key, line));
                 });
@@ -728,43 +730,6 @@ fn restarts(pod: &Value, container: &str) -> u64 {
     status(pod, container)
         .and_then(|status| status["restartCount"].as_u64())
         .unwrap_or_default()
-}
-
-/// The last line the container's instance that ended last wrote, without
-/// its escapes; None when it wrote none or it cannot be read.
-///
-/// The kubelet keeps one ended instance of a container, so that one is
-/// read: the previous instance while a new one runs, else the one the
-/// kubelet reads without `previous`, the ended current one or, in a crash
-/// loop's back-off, the last (`validateContainerLogStatus`, kubernetes
-/// v1.37.0). With `previous` there a quick crash loop's status may still
-/// name an instance the kubelet removed. A body it cannot read says why in
-/// a line without a time.
-async fn last_line(
-    hub: &Hub,
-    context: &str,
-    namespace: &str,
-    pod: &str,
-    container: &str,
-    running: bool,
-) -> Option<String> {
-    let clients = hub.clients(context).await.ok()?;
-    let params = kube::api::LogParams {
-        container: Some(container.to_owned()),
-        previous: running,
-        tail_lines: Some(1),
-        timestamps: true,
-        ..kube::api::LogParams::default()
-    };
-    let pods = twigo_kinds::PODS.resource();
-    let request =
-        kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
-            .logs(pod, &params)
-            .ok()?;
-    let text = clients.api.request_text(request).await.ok()?;
-    let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
-    line.at?;
-    Some(line.text).filter(|text| !text.is_empty())
 }
 
 /// What a batch is made of.

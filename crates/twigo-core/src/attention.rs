@@ -4,6 +4,7 @@
 //! quick access reads it once.
 
 mod causes;
+mod lines;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use twigo_ipc::{Attention, AttentionBatch, IpcError, PodsJoin, ViewState};
 use twigo_kinds::DEPLOYMENTS;
 
 use causes::{Folded, Short, fold as fold_causes};
+use lines::Lines;
 
 /// The column of a Deployments Table that holds how many of its pods are ready.
 const READY: &str = "Ready";
@@ -61,6 +63,10 @@ pub(crate) struct Reading {
     pods_read: bool,
     settled: bool,
     folded: Folded,
+    /// The reads of the lines under the causes, which only an open attention makes.
+    lines: Option<Lines>,
+    /// A line arrived since the last batch.
+    arrived: bool,
 }
 
 impl Reading {
@@ -68,7 +74,9 @@ impl Reading {
         hub: &Hub,
         context: String,
         namespaces: Vec<String>,
+        reading_lines: bool,
     ) -> Result<Self, IpcError> {
+        let lines = reading_lines.then(|| Lines::new(hub.clone(), context.clone()));
         let query = Query {
             context,
             resource: DEPLOYMENTS.resource(),
@@ -89,6 +97,8 @@ impl Reading {
             pods_read: false,
             settled: false,
             folded: Folded::default(),
+            lines,
+            arrived: false,
         })
     }
 
@@ -120,8 +130,23 @@ impl Reading {
                     .map(Subscription::items)
                     .unwrap_or_default()
             });
+            if let Some(lines) = &mut self.lines {
+                lines.want(&self.folded.chosen);
+                lines.fill(&mut self.folded);
+            }
         }
-        changed
+        changed | std::mem::take(&mut self.arrived)
+    }
+
+    /// Completes once a line under a cause has been read and put there; pending while none is
+    /// on its way.
+    async fn arrive(&mut self) {
+        let Some(lines) = &mut self.lines else {
+            return std::future::pending().await;
+        };
+        lines.arrive().await;
+        lines.fill(&mut self.folded);
+        self.arrived = true;
     }
 
     /// Whether the Deployments short of ready changed.
@@ -200,7 +225,7 @@ pub(crate) async fn read_once(
     namespaces: Vec<String>,
 ) -> Result<Attention, IpcError> {
     let until = Instant::now() + SETTLE;
-    let mut reading = Reading::open(hub, context, namespaces).await?;
+    let mut reading = Reading::open(hub, context, namespaces, false).await?;
     loop {
         reading.drain();
         let now = Instant::now();
@@ -232,6 +257,10 @@ impl Batches for Open {
 
     fn take(&mut self, (): ()) -> bool {
         false
+    }
+
+    async fn wake(&mut self) {
+        self.reading.arrive().await;
     }
 
     async fn batch(&mut self, seq: u32) -> Option<AttentionBatch> {

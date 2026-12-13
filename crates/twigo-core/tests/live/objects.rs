@@ -1049,7 +1049,7 @@ async fn a_crashing_containers_finding_has_its_previous_instances_last_line() {
                 "name": "app",
                 "image": image,
                 "imagePullPolicy": "Never",
-                "command": ["sh", "-c", "echo starting; echo $'\\e[31mpanic: boom\\e[0m'; exit 1"],
+                "command": ["sh", "-c", "echo starting; echo $'\\e[31mpanic: boom\\e[0m'; echo 'goroutine 1 [running]:'; exit 1"],
             }],
         },
     }))

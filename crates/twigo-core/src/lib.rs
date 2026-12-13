@@ -25,6 +25,7 @@ mod grants;
 mod helm;
 mod kept;
 mod kuberc;
+mod last_line;
 pub mod objects;
 mod opening;
 mod proxy;
@@ -911,7 +912,7 @@ impl Core {
         send: impl FnMut(AttentionBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
         let context = self.context(&query.space)?;
-        let reading = attention::Reading::open(&self.hub, context, query.namespaces).await?;
+        let reading = attention::Reading::open(&self.hub, context, query.namespaces, true).await?;
         window.keep(attention::Opened::spawn(reading, send))
     }
 

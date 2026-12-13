@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Hub, LINGER};
-use twigo_ipc::{Cause, ErrorCode, ObjectRef, Span, Tone};
+use twigo_ipc::{Cause, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
@@ -69,7 +69,6 @@ fn replica_set(fake: &Fake, name: &str, deployment: Option<&str>, revision: u64)
     );
 }
 
-/// A pod printing `status`, made at `created`, controlled by a `kind` named `owner`.
 fn pod(fake: &Fake, name: &str, owner: Option<(&str, &str)>, status: &str, created: &str) {
     let owners: Vec<Value> = owner
         .map(|(kind, owner)| {
@@ -142,8 +141,6 @@ fn cluster() -> Fake {
     fake
 }
 
-/// The scenario of the screenshots: revision 4 of `checkout-api` crash-loops on 2 pods, and 3 pods
-/// of revision 3 still run.
 fn crashing(fake: &Fake) {
     deployment(fake, "checkout-api", 5, 3);
     replica_set(fake, "checkout-api-3", Some("checkout-api"), 3);
@@ -187,7 +184,7 @@ impl Attended {
     async fn open_in(fake: &Fake, budgets: Budgets, namespaces: &[&str]) -> Self {
         let (hub, clients) = fake.hub(budgets);
         let namespaces = namespaces.iter().map(|name| (*name).to_owned()).collect();
-        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces)
+        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces, true)
             .await
             .unwrap();
         let (sender, batches) = mpsc::unbounded_channel();
@@ -706,4 +703,235 @@ async fn a_refusal_after_the_pods_were_read_takes_their_causes_away() {
         })
         .await;
     assert_eq!(titles(&refused), ["checkout-api is short of ready"]);
+}
+
+fn crash(fake: &Fake, name: &str, owner: &str, created: &str, restarts: u32) {
+    put(
+        fake,
+        "",
+        "pods",
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": name,
+                "namespace": NAMESPACE,
+                "uid": format!("uid-{name}"),
+                "creationTimestamp": created,
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "ReplicaSet",
+                    "name": owner,
+                    "uid": format!("uid-{owner}"),
+                    "controller": true,
+                }],
+            },
+            "status": {
+                "printed": "CrashLoopBackOff",
+                "restarts": format!("{restarts} (5m ago)"),
+                "containerStatuses": [
+                    { "name": "proxy", "ready": true, "state": { "running": {} } },
+                    {
+                        "name": "api",
+                        "restartCount": restarts,
+                        "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                        "lastState": { "terminated": { "exitCode": 2 } },
+                    },
+                ],
+            },
+        }),
+    );
+}
+
+fn stamped(lines: &[&str]) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| format!("2026-12-04T10:00:{at:02}.000000000Z {line}\n"))
+        .collect()
+}
+
+const PANIC: &[&str] = &[
+    "panic: PAYMENTS_DB_URL is not set",
+    "",
+    "goroutine 1 [running]:",
+    "main.main()",
+    "\t/app/main.go:12 +0x1d",
+];
+
+fn logs_of(cause: &Cause) -> Option<&FindingLogs> {
+    cause.finding.logs.as_ref()
+}
+
+fn pod_reads(fake: &Fake, name: &str) -> usize {
+    fake.count(&format!("metadata.name%3D{name}"))
+}
+
+fn log_reads(fake: &Fake, name: &str) -> usize {
+    fake.count(&format!("/pods/{name}/log"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_line_under_a_cause_is_the_panic_of_the_container_that_waits_in_its_failing_revision() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-0",
+        "checkout-api-4",
+        "2026-12-01T10:04:00Z",
+        3,
+    );
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("its line", |attention| {
+            attention.causes.first().and_then(logs_of).is_some()
+        })
+        .await;
+    assert_eq!(
+        logs_of(&attention.causes[0]),
+        Some(&FindingLogs {
+            container: "api".to_owned(),
+            previous: true,
+            last_line: Some("panic: PAYMENTS_DB_URL is not set".to_owned()),
+        })
+    );
+    assert_eq!(pod_reads(&fake, "checkout-api-4-1"), 1);
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 1);
+    assert_eq!(fake.count("/log"), 1, "one log read for the cause");
+    assert!(
+        fake.count("container=api&tailLines=20&timestamps=true") == 1,
+        "{:?}",
+        fake.state().requests
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pods_line_is_read_once_per_restart_count_and_again_when_that_moves() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("its line", |attention| {
+            attention.causes.first().and_then(logs_of).is_some()
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(
+        (
+            pod_reads(&fake, "checkout-api-4-1"),
+            log_reads(&fake, "checkout-api-4-1")
+        ),
+        (1, 1),
+        "a write that moved no restart reads nothing"
+    );
+
+    fake.log(stamped(&["panic: the next one"]));
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        4,
+    );
+    attended
+        .until("the next line", |attention| {
+            attention
+                .causes
+                .first()
+                .and_then(logs_of)
+                .and_then(|logs| logs.last_line.as_deref())
+                == Some("panic: the next one")
+        })
+        .await;
+    assert_eq!(
+        (
+            pod_reads(&fake, "checkout-api-4-1"),
+            log_reads(&fake, "checkout-api-4-1")
+        ),
+        (2, 2)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_never_ran_names_its_container_and_has_no_line_to_read() {
+    let fake = cluster();
+    put(
+        &fake,
+        "",
+        "pods",
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "web-0", "namespace": NAMESPACE, "uid": "uid-web-0" },
+            "status": {
+                "printed": "ImagePullBackOff",
+                "containerStatuses": [{
+                    "name": "web",
+                    "state": { "waiting": { "reason": "ImagePullBackOff" } },
+                }],
+            },
+        }),
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("its container", |attention| {
+            attention.causes.first().and_then(logs_of).is_some()
+        })
+        .await;
+    assert_eq!(
+        logs_of(&attention.causes[0]),
+        Some(&FindingLogs {
+            container: "web".to_owned(),
+            previous: false,
+            last_line: None,
+        })
+    );
+    assert_eq!(fake.count("/log"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_query_reads_no_pod_for_a_line_and_no_log() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let answer = read_once(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(answer.causes.len(), 1);
+    assert_eq!(logs_of(&answer.causes[0]), None);
+    assert_eq!(pod_reads(&fake, "checkout-api-4-1"), 0);
+    assert_eq!(fake.count("/log"), 0);
 }
