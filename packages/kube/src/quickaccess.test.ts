@@ -782,6 +782,61 @@ test("with the field empty and discovery that does not come, the causes are aske
   }
 });
 
+test("with the field empty and discovery that comes at 2.9 s, the answer still follows after 3 s, with the totals that came and the other lists by their word alone", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  fake.reply("list_query", ({ query }) =>
+    query.gvr.resource === "pods"
+      ? listed([], { total: TOTALS.pods ?? 0 })
+      : new Promise<ListedRows>(() => undefined),
+  );
+  const { workbench } = await kube(fake);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [{ uri: DEPLOYMENT, title: "auth-api" }],
+  }));
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let items: readonly QuickPickItem[] | undefined;
+    void Promise.resolve(resolved.provider.items("", opening())).then(
+      (answer) => {
+        items = answer;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(2_900);
+    act(() => {
+      fake.stream("resources_watch").push({
+        state: "ready",
+        cluster: "https://prod-eu.example:6443",
+        resources: [...DISCOVERY],
+      });
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fake.requests("list_query")).toHaveLength(4);
+    expect(items).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(
+      items?.map((item) => [item.group, item.label, item.description]),
+    ).toEqual([
+      ["Needs attention", "checkout-api can't start on revision 4", "payments"],
+      ["Needs attention", "checkout-api-4-1", "payments"],
+      ["Needs attention", "checkout-api-4-0", "payments"],
+      ["Recent", "auth-api", "auth"],
+      ["Lists", "Nodes", ":no"],
+      ["Lists", "Pods", "5,000 · :po"],
+      ["Lists", "Deployments", ":deploy"],
+      ["Lists", "Events", ":ev"],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const SHORT_ROW = "web is short of ready";
 
 const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [

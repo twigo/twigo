@@ -377,8 +377,8 @@ const NEEDS_ATTENTION = "Needs attention";
 /** How many causes the empty field shows, each with its pods. */
 const CAUSES = 5;
 
-/** How long the empty field waits for discovery: as long as `list_query` waits for a list that has not listed (ARCHITECTURE 4.5). */
-const DISCOVERY_WAIT = 3_000;
+/** How long the empty field waits from its open, for discovery and the totals together: as long as `list_query` waits for a list that has not listed (ARCHITECTURE 4.5). */
+const EMPTY_WAIT = 3_000;
 
 const notice = (id: string, label: string): QuickPickItem => ({
   id,
@@ -472,17 +472,14 @@ export function resourceProvider(
   >();
   const lists = new WeakMap<QuickPickItem, { space: string; gvr: Gvr }>();
 
-  const discovered = (space: string): Promise<readonly Resource[]> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([
+  const discovered = (
+    space: string,
+    expired: Promise<undefined>,
+  ): Promise<readonly Resource[]> =>
+    Promise.race([
       discovery.resources(space).catch((): readonly Resource[] => []),
-      new Promise<readonly Resource[]>((resolve) => {
-        timer = setTimeout(resolve, DISCOVERY_WAIT, []);
-      }),
-    ]).finally(() => {
-      clearTimeout(timer);
-    });
-  };
+      expired.then((): readonly Resource[] => []),
+    ]);
 
   const needingAttention = async (
     space: string,
@@ -544,6 +541,7 @@ export function resourceProvider(
   const homeLists = async (
     space: string,
     known: Promise<readonly Resource[]>,
+    expired: Promise<undefined>,
   ): Promise<QuickPickItem[]> => {
     const resources = await known;
     const namespaces = [...spaces.state(space).namespaces];
@@ -552,20 +550,23 @@ export function resourceProvider(
     );
     return Promise.all(
       served.map(async (resource) => {
-        const total = await backend
-          .invoke("list_query", {
-            query: listQuery({
-              space,
-              gvr: resource.gvr,
-              namespaced: resource.namespaced,
-              namespaces,
-            }),
-            rows: 0,
-          })
-          .then(
-            (listed) => (showsRows(listed.status) ? listed.total : undefined),
-            () => undefined,
-          );
+        const total = await Promise.race([
+          backend
+            .invoke("list_query", {
+              query: listQuery({
+                space,
+                gvr: resource.gvr,
+                namespaced: resource.namespaced,
+                namespaces,
+              }),
+              rows: 0,
+            })
+            .then(
+              (listed) => (showsRows(listed.status) ? listed.total : undefined),
+              () => undefined,
+            ),
+          expired,
+        ]);
         const item: QuickPickItem = {
           id: `${LIST}${gvrId(resource)}`,
           label: pluralTitle(resource.kind, resource.gvr.resource),
@@ -599,13 +600,21 @@ export function resourceProvider(
           filter,
         );
       if (filter.trim() === "") {
-        const known = discovered(space.id);
-        const [attention, resources, home] = await Promise.all([
-          needingAttention(space.id, known),
-          known,
-          homeLists(space.id, known),
-        ]);
-        return [...attention, ...recentFor(resources), ...home];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<undefined>((resolve) => {
+          timer = setTimeout(resolve, EMPTY_WAIT, undefined);
+        });
+        try {
+          const known = discovered(space.id, expired);
+          const [attention, resources, home] = await Promise.all([
+            needingAttention(space.id, known),
+            known,
+            homeLists(space.id, known, expired),
+          ]);
+          return [...attention, ...recentFor(resources), ...home];
+        } finally {
+          clearTimeout(timer);
+        }
       }
       const served = discovery.last(space.id);
       const resources = served?.state === "ready" ? served.value : [];
