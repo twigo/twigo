@@ -18,6 +18,8 @@ type Null = {
 /** What tells an open stream something, opens a terminal, or gives up a plan: it answers null where the test scripts nothing, and the fake keeps what the stream is told. */
 export const PLUMBING = [
   "command_cancel",
+  "attention_ack",
+  "attention_close",
   "list_set_window",
   "list_set_view",
   "list_ack",
@@ -45,6 +47,7 @@ type IdOpen = {
 }[SubscriptionCommand];
 
 export const ID_OPENS = [
+  "attention_open",
   "list_subscribe",
   "helm_list_subscribe",
   "object_open",

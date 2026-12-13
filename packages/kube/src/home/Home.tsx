@@ -1,8 +1,6 @@
 import type { ReactNode } from "react";
-import { CircleX, Clock } from "lucide-react";
-import type { Gvr, Resource } from "@twigo/protocol";
+import type { Gvr, ObjectRef, Resource } from "@twigo/protocol";
 import {
-  Button,
   Count,
   KeyHints,
   StatTile,
@@ -28,8 +26,12 @@ import { recentRow } from "../quickaccess";
 import { StoppedActions } from "../StoppedActions";
 import { useReopen } from "../useReopen";
 import { listUri, parseHomeUri } from "../uri";
-import { exactly, podStatusWords, unit, type Attention } from "./attention";
+import { refUri } from "../object/useObject";
+import { exactly, unit } from "./attention";
+import { NeedsAttention } from "./NeedsAttention";
+import { useAttention } from "./useAttention";
 import { useTally, type Tally } from "./useTally";
+import { WhatChanged } from "./WhatChanged";
 
 const NODES: Gvr = { group: "", version: "v1", resource: "nodes" };
 const DEPLOYMENTS: Gvr = {
@@ -92,6 +94,7 @@ function HomeCounts({
     scope,
   );
   const events = useTally(id, resources, EVENTS, "Type", scope);
+  const attention = useAttention(id, scope);
   const [only, ...more] = space?.contexts ?? [];
   const version = useClusterVersion(
     services.discovery,
@@ -122,77 +125,19 @@ function HomeCounts({
       ? (events.counts.find((value) => value.value === WARNING)?.count ?? 0)
       : 0;
 
-  const attention: (Attention & { show: () => void })[] = [
-    ...(pods.state === "counted" && podHealth
-      ? (["error", "warn"] as const)
-          .flatMap((tone) =>
-            podHealth[tone].values.map(({ value, count }) => ({
-              id: `pods/${value}`,
-              tone,
-              title: value,
-              count,
-              unit: unit(count, "pod", "pods"),
-              words: podStatusWords(value),
-              show: () => {
-                editors.open(
-                  listUri({
-                    space: id,
-                    gvr: pods.resource.gvr,
-                    text: exactly(value),
-                  }),
-                );
-              },
-            })),
-          )
-          .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title))
-      : []),
-    ...(nodes.state === "counted" && notReady > 0
-      ? [
-          {
-            id: "nodes",
-            tone: "error" as const,
-            title: "Not ready",
-            count: notReady,
-            unit: unit(notReady, "node", "nodes"),
-            words:
-              "Their kubelet reports them not ready, or stopped reporting.",
-            show: () => {
-              editors.open(
-                listUri({
-                  space: id,
-                  gvr: nodes.resource.gvr,
-                  health: "error",
-                }),
-              );
-            },
-          },
-        ]
-      : []),
-    ...(deployments.state === "counted" && short > 0
-      ? [
-          {
-            id: "deployments",
-            tone: shortHealth,
-            title: "Short of ready",
-            count: short,
-            unit: unit(short, "deployment", "deployments"),
-            words: "Fewer of their pods are ready than they ask for.",
-            show: () => {
-              editors.open(
-                listUri({
-                  space: id,
-                  gvr: deployments.resource.gvr,
-                  health: shortHealth,
-                }),
-              );
-            },
-          },
-        ]
-      : []),
-  ];
-  const settled = [nodes, pods, deployments].every(
-    (tally) => tally.state === "counted",
-  );
+  const show = (target: ObjectRef) => {
+    if (resources.state !== "ready") return;
+    const uri = refUri(id, resources.value, target);
+    if (uri) editors.open(uri);
+  };
+  const nodesNotReady = nodes.state === "counted" && {
+    count: notReady,
+    show: () => {
+      editors.open(
+        listUri({ space: id, gvr: nodes.resource.gvr, health: "error" }),
+      );
+    },
+  };
 
   return (
     <div
@@ -295,72 +240,18 @@ function HomeCounts({
           </Tile>
         </section>
         <div className="grid items-start gap-6 @3xl:grid-cols-[1.6fr_1fr]">
-          <section aria-label="Needs attention" className="grid gap-2">
-            <h2 className="text-2xs font-semibold text-support">
-              Needs attention
-            </h2>
-            {attention.length > 0 ? (
-              <ul className="grid">
-                {attention.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-center gap-3 border-b border-border-subtle py-[9px]"
-                  >
-                    {item.tone === "error" ? (
-                      <CircleX
-                        aria-hidden
-                        className="size-4 shrink-0 text-error"
-                      />
-                    ) : (
-                      <Clock
-                        aria-hidden
-                        className="size-4 shrink-0 text-warn-foreground"
-                      />
-                    )}
-                    <div className="grid min-w-0 flex-1 gap-0.5">
-                      <span className="truncate">
-                        <span
-                          className={
-                            item.tone === "error"
-                              ? "font-semibold text-error"
-                              : "font-semibold text-warn-foreground"
-                          }
-                        >
-                          {item.title}
-                        </span>{" "}
-                        <span className="text-support">
-                          · <Count value={item.count} /> {item.unit}
-                        </span>
-                      </span>
-                      {item.words && (
-                        <span className="truncate text-xs text-support">
-                          {item.words}
-                        </span>
-                      )}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Show ${item.title}`}
-                      onClick={item.show}
-                    >
-                      Show
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              settled && (
-                <p className="text-xs text-support">Nothing needs attention.</p>
-              )
-            )}
-          </section>
+          <NeedsAttention
+            attention={attention}
+            nodes={nodesNotReady || undefined}
+            onShow={show}
+          />
           <aside className="grid gap-2">
             <Recent space={id} resources={resources} />
             <h2 className="text-2xs font-semibold text-support">Keys</h2>
             <Keys />
           </aside>
         </div>
+        <WhatChanged changes={attention.changes} />
       </div>
     </div>
   );

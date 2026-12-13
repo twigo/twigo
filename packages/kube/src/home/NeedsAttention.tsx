@@ -1,0 +1,174 @@
+import { CircleX, Clock } from "lucide-react";
+import {
+  isRefused,
+  showsRows,
+  type Attention,
+  type ObjectRef,
+} from "@twigo/protocol";
+import { Button, Count } from "@twigo/ui";
+import { ErrorMessage } from "@twigo/workbench";
+import { viewProblem } from "../viewProblem";
+import { Sentence } from "../object/values";
+import { unit } from "./attention";
+
+/** What the nodes add to what needs attention, which the home counts itself. */
+export interface NodesNotReady {
+  readonly count: number;
+  readonly show: () => void;
+}
+
+/**
+ * What needs attention in a space (ARCHITECTURE 4.1): one row for each cause
+ * Rust folded from the pods and the Deployments, then the nodes that are not
+ * ready. Before the item has listed it says so, and it says that nothing
+ * needs attention only once it has, and the pods were read.
+ */
+export function NeedsAttention({
+  attention,
+  nodes,
+  onShow,
+}: {
+  attention: Attention;
+  /** None until the nodes are counted. */
+  nodes: NodesNotReady | undefined;
+  onShow: (workload: ObjectRef) => void;
+}) {
+  const { causes } = attention;
+  const rows = causes.length + (nodes && nodes.count > 0 ? 1 : 0);
+  const note = noteOf(attention, rows, nodes !== undefined);
+  return (
+    <section aria-label="Needs attention" className="grid gap-2">
+      <h2 className="text-2xs font-semibold text-support">Needs attention</h2>
+      {rows > 0 && (
+        <ul className="grid">
+          {causes.map((cause) => (
+            <CauseRow
+              key={`${cause.workload.kind}/${cause.workload.namespace ?? ""}/${cause.workload.name}`}
+              cause={cause}
+              onShow={onShow}
+            />
+          ))}
+          {nodes && nodes.count > 0 && <NodesRow nodes={nodes} />}
+        </ul>
+      )}
+      {note && <p className="text-xs text-support">{note}</p>}
+    </section>
+  );
+}
+
+/**
+ * What the section says beside its rows, if anything: why the pods are not
+ * read, that the item has not listed yet, or, once it has and the nodes are
+ * counted, that nothing needs attention.
+ */
+function noteOf(
+  { joined, status }: Attention,
+  rows: number,
+  nodesCounted: boolean,
+) {
+  if (joined.state !== "read") return <Unread joined={joined} />;
+  if (isRefused(status)) {
+    const problem = viewProblem(status, "what needs attention");
+    return (
+      problem && <ErrorMessage error={problem.error} message={problem.body} />
+    );
+  }
+  if (!showsRows(status)) {
+    return rows > 0 ? "Still listing, more may follow." : "Not listed yet.";
+  }
+  return rows === 0 && nodesCounted ? "Nothing needs attention." : undefined;
+}
+
+/** Why the pods of the scope are not read, so that no workload's pods are said to fail. */
+function Unread({ joined }: { joined: Attention["joined"] }) {
+  switch (joined.state) {
+    case "pastShare":
+      return "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.";
+    case "refused":
+      return (
+        <ErrorMessage
+          error={joined.error}
+          lead="Failing pods are not listed: "
+        />
+      );
+    case "read":
+      return null;
+  }
+}
+
+function CauseRow({
+  cause,
+  onShow,
+}: {
+  cause: Attention["causes"][number];
+  onShow: (workload: ObjectRef) => void;
+}) {
+  const { finding, workload } = cause;
+  const failing = finding.tone === "danger";
+  return (
+    <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
+      {failing ? (
+        <CircleX aria-hidden className="size-4 shrink-0 text-error" />
+      ) : (
+        <Clock aria-hidden className="size-4 shrink-0 text-warn-foreground" />
+      )}
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span
+          className={
+            failing
+              ? "truncate font-semibold text-error"
+              : "truncate font-semibold text-warn-foreground"
+          }
+        >
+          {finding.title}
+        </span>
+        <span className="text-xs text-support">
+          {workload.namespace && `${workload.namespace} · `}
+          <Sentence spans={finding.detail} />
+        </span>
+        {finding.logs?.lastLine && (
+          <span className="truncate font-mono text-xs text-support">
+            {finding.logs.lastLine}
+          </span>
+        )}
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`Show ${finding.title}`}
+        onClick={() => {
+          onShow(workload);
+        }}
+      >
+        Show
+      </Button>
+    </li>
+  );
+}
+
+function NodesRow({ nodes }: { nodes: NodesNotReady }) {
+  return (
+    <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
+      <CircleX aria-hidden className="size-4 shrink-0 text-error" />
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span className="truncate">
+          <span className="font-semibold text-error">Not ready</span>{" "}
+          <span className="text-support">
+            · <Count value={nodes.count} /> {unit(nodes.count, "node", "nodes")}
+          </span>
+        </span>
+        <span className="truncate text-xs text-support">
+          Their kubelet reports them not ready, or stopped reporting.
+        </span>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label="Show Not ready"
+        onClick={nodes.show}
+      >
+        Show
+      </Button>
+    </li>
+  );
+}

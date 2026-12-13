@@ -15,6 +15,12 @@ export type {
   AccessQuery,
   Affected,
   AnswerApproval,
+  Attention,
+  AttentionBatch,
+  AttentionQuery,
+  Cause,
+  Change,
+  Changes,
   ApplyConflict,
   ApplyPreviewed,
   ApplyRequest,
@@ -245,6 +251,7 @@ export {
   TAB_STREAMS,
   type LogsSnapshot,
 } from "./logs";
+export { AttentionView, INITIAL_ATTENTION } from "./attention";
 export { INITIAL_OBJECT, ObjectView, type ObjectSnapshot } from "./object";
 export type { Stream } from "./stream";
 export { CLUSTER_SESSIONS, ShellSession, type ShellOutput } from "./shell";

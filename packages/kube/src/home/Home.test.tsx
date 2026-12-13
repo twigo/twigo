@@ -6,8 +6,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ValueCount } from "@twigo/protocol";
+import type { Cause, Change, ValueCount } from "@twigo/protocol";
 import {
+  attentionBatch,
   context,
   createFake,
   listBatch,
@@ -22,7 +23,6 @@ import { carriesCode, tabOf, tabsIn } from "@twigo/workbench/testing";
 import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
-import { parseListUri } from "../uri";
 
 withScreenSize();
 
@@ -55,10 +55,71 @@ const TALLIES: Readonly<Record<string, Pushed<"list_subscribe">>> = {
   ]),
 };
 
+const CRASHING: Cause = {
+  workload: {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "payments",
+    name: "checkout-api",
+  },
+  finding: {
+    tone: "danger",
+    title: "checkout-api can't start on revision 4",
+    detail: [
+      {
+        type: "text",
+        text: "2 pods print CrashLoopBackOff; 3 pods still run revision 3. Failing since ",
+      },
+      { type: "ago", at: "2026-12-01T10:03:00Z" },
+      { type: "text", text: "." },
+    ],
+    message: null,
+    logs: {
+      container: "api",
+      previous: true,
+      lastLine: "panic: PAYMENTS_DB_URL is not set",
+    },
+  },
+  failing: 2,
+  pods: [],
+};
+
+const SHORT: Cause = {
+  workload: {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "payments",
+    name: "web",
+  },
+  finding: {
+    tone: "warning",
+    title: "web is short of ready",
+    detail: [{ type: "text", text: "2 of 3 pods are ready." }],
+    message: null,
+    logs: null,
+  },
+  failing: 0,
+  pods: [],
+};
+
+const ATTENTION = attentionBatch({
+  total: 2,
+  causes: [CRASHING, SHORT],
+});
+
 function counting(
   stopped: Readonly<Record<string, Pushed<"list_subscribe">>> = {},
+  attending: Pushed<"attention_open"> = ATTENTION,
 ): FakeBackend {
   const fake = createFake();
+  fake.reply("attention_open", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(attending);
+    });
+    return fake.streams("attention_open").length;
+  });
   fake.reply("list_subscribe", (query, stream) => {
     queueMicrotask(() => {
       stream.push(
@@ -82,10 +143,12 @@ const tile = (label: string) =>
   within(screen.getByRole("region", { name: "Counts" })).getByText(label, {
     selector: "span",
   }).parentElement;
-const attention = () =>
-  screen.queryByRole("region", { name: "Needs attention" });
+const needs = () => screen.queryByRole("region", { name: "Needs attention" });
+const changed = () =>
+  screen.queryByRole("region", { name: "What changed · last hour" });
 
-test("the home shows the space's counts, asking for them without a row", async () => {
+test("the home shows the space's counts, asking for them without a row, and the causes that Rust folded", async () => {
+  vi.setSystemTime(new Date("2026-12-01T10:15:00Z"));
   const fake = counting();
   await mountKube(fake);
   expect(queried(fake, "nodes").pop()?.countBy).toBe("Status");
@@ -107,22 +170,28 @@ test("the home shows the space's counts, asking for them without a row", async (
     "Warning events30of 400 events",
   );
 
-  const rows = [...(attention()?.querySelectorAll("li") ?? [])].map(
-    (row) => row.textContent,
-  );
-  expect(rows.map((row) => row.split(" · ")[0])).toEqual([
-    "CrashLoopBackOff",
-    "ImagePullBackOff",
-    "Error",
-    "Pending",
-    "ContainerCreating",
-    "Not ready",
-    "Short of ready",
+  expect(fake.requests("attention_open")).toEqual([
+    { space: "prod-eu", namespaces: [] },
   ]);
-  expect(rows[0]).toContain("· 120 pods");
+  const rows = [...(needs()?.querySelectorAll("li") ?? [])];
+  expect(rows.map((row) => row.querySelector("span")?.textContent)).toEqual([
+    "checkout-api can't start on revision 4",
+    "web is short of ready",
+    "Not ready · 1 node",
+  ]);
+  const [cause] = rows;
+  expect(cause?.textContent).toContain(
+    "payments · 2 pods print CrashLoopBackOff; 3 pods still run revision 3. Failing since 12m ago.",
+  );
+  const line = within(cause as HTMLElement).getByText(
+    "panic: PAYMENTS_DB_URL is not set",
+  );
+  expect(line.className).toContain("font-mono");
+  expect(rows[1]?.textContent).toContain("payments · 2 of 3 pods are ready.");
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
 });
 
-test("a tile opens its list with its filter, and a Show the pods of one status", async () => {
+test("a tile opens its list with its filter, and a Show the workload of a cause or the nodes that are not ready", async () => {
   const fake = counting();
   const workbench = await mountKube(fake);
   act(() => {
@@ -153,15 +222,26 @@ test("a tile opens its list with its filter, and a Show the pods of one status",
     workbench.editors.close(workbench.editors.active ?? "");
   });
   await settle(2);
-  const [first] = screen.getAllByRole("button", { name: /^Show / });
-  const status = first?.getAttribute("aria-label")?.slice("Show ".length);
   act(() => {
-    if (first) fireEvent.click(first);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show checkout-api can't start on revision 4",
+      }),
+    );
   });
-  expect(parseListUri(workbench.editors.active ?? "x:")).toMatchObject({
-    gvr: { resource: "pods" },
-    text: `/^${status ?? "?"}$/`,
+  expect(workbench.editors.active).toBe(
+    "twigo://prod-eu/object/apps/v1/deployments/payments/checkout-api",
+  );
+  act(() => {
+    workbench.editors.close(workbench.editors.active ?? "");
   });
+  await settle(2);
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Show Not ready" }));
+  });
+  expect(workbench.editors.active).toBe(
+    "twigo://prod-eu/list/v1/nodes?h=error",
+  );
 });
 
 test("a Deployment that fails counts with those short of ready, and the tile opens the failing ones", async () => {
@@ -249,31 +329,35 @@ test("the home is the editor area's first tab, named Home, and asks Rust for its
   expect(workbench.editors.resolve(HOME)?.tooltip?.(new URL(HOME))).toBe(
     "Home of prod-eu",
   );
-  expect(attention()).not.toBeNull();
+  expect(needs()).not.toBeNull();
   expect(queried(fake, "nodes")).toHaveLength(1);
   expect(fake.requests("list_unsubscribe")).toHaveLength(0);
+  expect(fake.requests("attention_open")).toHaveLength(1);
+  expect(fake.requests("attention_close")).toHaveLength(0);
 
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
-  expect(attention()).toBeNull();
+  expect(needs()).toBeNull();
   expect(tabsIn("editor")).toEqual([HOME, "twigo://prod-eu/list/v1/pods"]);
   expect(fake.requests("list_unsubscribe")).toHaveLength(4);
+  expect(fake.requests("attention_close")).toEqual([1]);
 
   act(() => {
     workbench.editors.activate(HOME);
   });
   await settle(2);
-  expect(attention()).not.toBeNull();
+  expect(needs()).not.toBeNull();
   expect(queried(fake, "nodes")).toHaveLength(2);
+  expect(fake.requests("attention_open")).toHaveLength(2);
 
   act(() => {
     workbench.editors.close("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   expect(tabsIn("editor")).toEqual([HOME]);
-  expect(attention()).not.toBeNull();
+  expect(needs()).not.toBeNull();
 });
 
 test("a space of several contexts has no home, and its empty editor area shows the key hints", async () => {
@@ -283,7 +367,7 @@ test("a space of several contexts has no home, and its empty editor area shows t
   const workbench = await mountKube(fake);
   expect(workbench.spaces.active?.id).toBe("duo");
   expect(tabsIn("editor")).toEqual([]);
-  expect(attention()).toBeNull();
+  expect(needs()).toBeNull();
   expect(screen.getByText("Go to resource")).toBeTruthy();
   expect(fake.streams("list_subscribe")).toEqual([]);
 });
@@ -303,4 +387,196 @@ test("the home lists the space's recent editors, each opening again", async () =
   fireEvent.click(within(recent).getByRole("button", { name: /^Pods/ }));
   await settle(2);
   expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
+});
+
+const ready = (
+  attending: Pushed<"attention_open">,
+  stopped: Readonly<Record<string, Pushed<"list_subscribe">>> = {},
+) => counting(stopped, attending);
+
+const NO_NODES = {
+  nodes: counted(6, [{ value: "Ready", count: 6 }]),
+};
+
+test("while the attention has not listed it says so, and says that nothing needs attention only once it has", async () => {
+  const fake = ready(
+    attentionBatch({ status: { state: "connecting" } }),
+    NO_NODES,
+  );
+  await mountKube(fake);
+  expect(needs()?.textContent).toBe("Needs attentionNot listed yet.");
+  act(() => {
+    fake.stream("attention_open").push(attentionBatch());
+  });
+  expect(needs()?.textContent).toBe("Needs attentionNothing needs attention.");
+  expect(needs()?.querySelectorAll("li")).toHaveLength(0);
+});
+
+test("causes that come before everything has listed show with a line that more may follow", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        status: { state: "syncing", loaded: 40 },
+        total: 1,
+        causes: [SHORT],
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.querySelectorAll("li")).toHaveLength(1);
+  expect(needs()?.textContent).toContain("Still listing, more may follow.");
+});
+
+test("past its share the home says that failing pods are not listed, and still shows the Deployments short of ready", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        joined: { state: "pastShare" },
+        total: 1,
+        causes: [SHORT],
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.querySelectorAll("li")).toHaveLength(1);
+  expect(needs()?.textContent).toContain(
+    "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.",
+  );
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
+});
+
+test("with the pods refused the home says why and never that nothing needs attention", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        joined: {
+          state: "refused",
+          error: wire("server.forbidden", "You may not list pods."),
+        },
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.textContent).toContain(
+    "Failing pods are not listed: You may not list pods.",
+  );
+  expect(needs()?.textContent).toContain("server.forbidden");
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
+});
+
+test("a Deployment list the credentials may not read says so in the section", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        status: { state: "forbidden", verb: "list", resource: "deployments" },
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.textContent).toContain("You may not list deployments.");
+  expect(needs()?.textContent).not.toContain("Nothing needs attention");
+});
+
+const write = (rest: Partial<Change> = {}): Change => ({
+  workload: CRASHING.workload,
+  revision: null,
+  manager: "ci-deploy",
+  at: "2026-12-01T10:03:00Z",
+  cause: false,
+  ...rest,
+});
+
+const writes = () =>
+  [...(changed()?.querySelectorAll("li") ?? [])].map((row) => row.textContent);
+
+test("what changed lists the last hour's writes as they come, each with what, where, who and when, and marks the one before a cause", async () => {
+  vi.setSystemTime(new Date("2026-12-01T10:15:00Z"));
+  await mountKube(
+    ready(
+      attentionBatch({
+        changes: {
+          state: "read",
+          total: 3,
+          writes: [
+            write({
+              workload: { ...CRASHING.workload, name: "web" },
+              manager: "kubectl",
+              at: "2026-12-01T10:12:00Z",
+            }),
+            write({
+              revision: 4,
+              manager: "kubectl-client-side-apply",
+              at: "2026-12-01T10:03:00Z",
+              cause: true,
+            }),
+            write({
+              revision: 3,
+              workload: {
+                ...CRASHING.workload,
+                kind: "StatefulSet",
+                name: "db",
+              },
+              at: "2026-12-01T09:30:00Z",
+            }),
+          ],
+        },
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(writes()).toEqual([
+    "changedweb paymentsby kubectl3m ago",
+    "Pods began to fail after this change: revision 4checkout-api paymentsby kubectl-client-side-apply12m ago",
+    "revision 3db paymentsby ci-deploy45m ago",
+  ]);
+  const [first, marked] = [...(changed()?.querySelectorAll("li") ?? [])];
+  expect(marked?.getAttribute("title")).toBe(
+    "Pods began to fail after this change",
+  );
+  expect(marked?.querySelector(".text-error")?.textContent).toContain(
+    "revision 4",
+  );
+  expect(first?.querySelector(".text-error")).toBeNull();
+  expect(changed()?.textContent).toContain(
+    "The API server keeps each manager's last write only",
+  );
+  expect(changed()?.textContent).not.toContain("are shown");
+});
+
+test("what changed says how many of the writes it shows, and why it has none", async () => {
+  const fake = ready(
+    attentionBatch({
+      changes: { state: "read", total: 25, writes: [write()] },
+    }),
+    NO_NODES,
+  );
+  await mountKube(fake);
+  expect(changed()?.textContent).toContain("The newest 1 of 25 are shown.");
+  act(() => {
+    fake
+      .stream("attention_open")
+      .push(
+        attentionBatch({ changes: { state: "read", total: 0, writes: [] } }),
+      );
+  });
+  expect(changed()?.textContent).toBe(
+    "What changed · last hourNo workload was written in the last hour.",
+  );
+  act(() => {
+    fake.stream("attention_open").push(attentionBatch());
+  });
+  expect(changed()?.textContent).toBe("What changed · last hourNot read yet.");
+  act(() => {
+    fake.stream("attention_open").push(
+      attentionBatch({
+        changes: {
+          state: "refused",
+          error: wire("server.forbidden", "You may not list deployments."),
+        },
+      }),
+    );
+  });
+  expect(changed()?.textContent).toContain(
+    "Not read: You may not list deployments.",
+  );
 });

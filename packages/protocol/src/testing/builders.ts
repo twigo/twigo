@@ -1,4 +1,5 @@
 import type {
+  Attention,
   Catalog,
   Cell,
   Column,
@@ -188,6 +189,23 @@ export function firstBatch(
     upserts: [...rows],
     ...rest,
   });
+}
+
+export function attention(rest: Partial<Attention> = {}): Attention {
+  return {
+    status: { state: "ready" },
+    joined: { state: "read" },
+    total: 0,
+    causes: [],
+    changes: { state: "reading" },
+    ...rest,
+  };
+}
+
+export function attentionBatch(
+  rest: Partial<Attention> = {},
+): Pushed<"attention_open"> {
+  return { attention: attention(rest) };
 }
 
 export function objectBatch(

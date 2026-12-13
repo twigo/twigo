@@ -7,6 +7,7 @@ import type {
 import type { ShellMessage } from "../generated";
 
 const BATCH_COMMANDS = [
+  "attention_open",
   "list_subscribe",
   "helm_list_subscribe",
   "object_open",
