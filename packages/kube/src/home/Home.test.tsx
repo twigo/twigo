@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Cause, Change, ValueCount } from "@twigo/protocol";
+import type { Attention, Cause, Change, ValueCount } from "@twigo/protocol";
 import {
   attentionBatch,
   context,
@@ -550,6 +550,45 @@ test("with the pods refused in some namespaces the home names them beside the ca
   );
   expect(needs()?.textContent).toContain("server.forbidden");
 });
+
+test.each([
+  [
+    "causes that came before the item listed",
+    { status: { state: "syncing", loaded: 40 }, total: 1, causes: [CRASHING] },
+    "Still listing, more may follow.",
+  ],
+  [
+    "nothing that has listed",
+    { status: { state: "connecting" } },
+    "Not listed yet.",
+  ],
+] satisfies [string, Partial<Attention>, string][])(
+  "beside pods that were refused in some namespaces the home still says, for %s, that more may follow",
+  async (_, rest, listing) => {
+    await mountKube(
+      ready(
+        attentionBatch({
+          joined: {
+            state: "refusedIn",
+            namespaces: ["ledger"],
+            error: wire("server.forbidden", "You may not list pods."),
+          },
+          ...rest,
+        }),
+        NO_NODES,
+      ),
+    );
+    const notes = [...(needs()?.querySelectorAll("p") ?? [])].map(
+      (note) => note.textContent,
+    );
+    expect(notes).toEqual([
+      expect.stringContaining(
+        "Failing pods of ledger are not listed: You may not list pods.",
+      ),
+      listing,
+    ]);
+  },
+);
 
 test("a Deployment list the credentials may not read says so in the section", async () => {
   await mountKube(

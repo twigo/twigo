@@ -823,6 +823,37 @@ const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
     [SHORT_ROW, "Still listing, more may follow."],
     undefined,
   ],
+  [
+    "pods refused in some namespaces and a read that is still listing",
+    {
+      joined: {
+        state: "refusedIn",
+        namespaces: ["ledger"],
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "syncing", loaded: 40 },
+    },
+    [
+      SHORT_ROW,
+      "Failing pods of ledger are not listed: You may not list pods.",
+      "Still listing, more may follow.",
+    ],
+    undefined,
+  ],
+  [
+    "pods that were refused and a read that has not listed",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "connecting" },
+      total: 0,
+      causes: [],
+    },
+    ["Failing pods are not listed: You may not list pods.", "Not listed yet."],
+    undefined,
+  ],
 ];
 
 test.each(LEFT_OUT)(

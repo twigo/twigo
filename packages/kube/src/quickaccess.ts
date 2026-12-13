@@ -380,28 +380,21 @@ const CAUSES = 5;
 /** How long the empty field waits for discovery: as long as `list_query` waits for a list that has not listed (ARCHITECTURE 4.5). */
 const DISCOVERY_WAIT = 3_000;
 
-/**
- * The row under the causes that says what they leave out, as the home's note
- * does and in its order: pods not read, a refusal of the item's own reads, or
- * that they have not listed. None where everything was read.
- */
-function leftOut({
-  joined,
-  status,
-  causes,
-}: Attention): QuickPickItem | undefined {
-  const id = `${ATTENTION}left-out`;
-  const notice = (label: string): QuickPickItem => ({
-    id,
-    label,
-    icon: TriangleAlert,
-    iconTone: "warn",
-    group: NEEDS_ATTENTION,
-    disabled: true,
-  });
+const notice = (id: string, label: string): QuickPickItem => ({
+  id,
+  label,
+  icon: TriangleAlert,
+  iconTone: "warn",
+  group: NEEDS_ATTENTION,
+  disabled: true,
+});
+
+/** The row that says why the pods are not read, in the home's words. */
+function podsLeftOut({ joined }: Attention): QuickPickItem | undefined {
+  const id = `${ATTENTION}pods`;
   switch (joined.state) {
     case "pastShare":
-      return notice(`${PODS_NOT_LISTED}${PAST_SHARE}`);
+      return notice(id, `${PODS_NOT_LISTED}${PAST_SHARE}`);
     case "refused":
       return problemRow(
         id,
@@ -421,8 +414,16 @@ function leftOut({
         NEEDS_ATTENTION,
       );
     case "read":
-      break;
+      return undefined;
   }
+}
+
+/** The row that says the item's own reads were refused, or that it has not listed or still lists. */
+function statusLeftOut({
+  status,
+  causes,
+}: Attention): QuickPickItem | undefined {
+  const id = `${ATTENTION}status`;
   const problem = viewProblem(status, "what needs attention");
   if (problem?.error) {
     return problemRow(
@@ -432,7 +433,19 @@ function leftOut({
     );
   }
   if (showsRows(status)) return undefined;
-  return notice(causes.length > 0 ? STILL_LISTING : NOT_LISTED_YET);
+  return notice(id, causes.length > 0 ? STILL_LISTING : NOT_LISTED_YET);
+}
+
+/**
+ * The rows under the causes that say what they leave out, as the home's notes
+ * do and in their order: pods not read, then a refusal of the item's own
+ * reads, or that it has not listed or still lists. None where everything was
+ * read.
+ */
+function leftOut(answered: Attention): QuickPickItem[] {
+  return [podsLeftOut(answered), statusLeftOut(answered)].filter(
+    (row) => row !== undefined,
+  );
 }
 
 /** The lists the home counts, which the empty field shows with their totals. */
@@ -509,7 +522,6 @@ export function resourceProvider(
       objects.set(item, { space, target });
       return item;
     };
-    const left = leftOut(answered);
     const causes = answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
       const { workload, finding, failing, pods } = cause;
       const shown = icon(workload);
@@ -528,7 +540,7 @@ export function resourceProvider(
         ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
       ];
     });
-    return left ? [...causes, left] : causes;
+    return [...causes, ...leftOut(answered)];
   };
 
   const homeLists = async (

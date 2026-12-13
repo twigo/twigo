@@ -41,7 +41,7 @@ export function NeedsAttention({
   nodes: NodesNotReady | undefined;
   onShow: (workload: ObjectRef) => void;
 }) {
-  const { causes } = attention;
+  const { causes, joined } = attention;
   const rows = causes.length + (nodes && nodes.count > 0 ? 1 : 0);
   const note = noteOf(attention, rows, nodes !== undefined);
   return (
@@ -64,14 +64,20 @@ export function NeedsAttention({
           {`The first ${String(causes.length)} of ${attention.total.toLocaleString("en")} are shown.`}
         </p>
       )}
+      {joined.state !== "read" && (
+        <p className="text-xs text-support">
+          <Unread joined={joined} />
+        </p>
+      )}
       {note && <p className="text-xs text-support">{note}</p>}
     </section>
   );
 }
 
 /**
- * What the section says beside its rows, if anything: why the pods are not
- * read, that the item has not listed yet, or, once it has and the nodes are
+ * What the section says beside its rows and beside why the pods are not read,
+ * if anything: why the item's own reads were refused, that it has not listed
+ * or still lists, or, once it has, the pods were read and the nodes are
  * counted, that nothing needs attention.
  */
 function noteOf(
@@ -79,7 +85,6 @@ function noteOf(
   rows: number,
   nodesCounted: boolean,
 ) {
-  if (joined.state !== "read") return <Unread joined={joined} />;
   if (isRefused(status)) {
     const problem = viewProblem(status, "what needs attention");
     return (
@@ -89,7 +94,9 @@ function noteOf(
   if (!showsRows(status)) {
     return rows > 0 ? STILL_LISTING : NOT_LISTED_YET;
   }
-  return rows === 0 && nodesCounted ? "Nothing needs attention." : undefined;
+  return rows === 0 && nodesCounted && joined.state === "read"
+    ? "Nothing needs attention."
+    : undefined;
 }
 
 function Unread({ joined }: { joined: Attention["joined"] }) {
