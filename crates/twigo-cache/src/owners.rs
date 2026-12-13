@@ -132,9 +132,37 @@ struct ReplicaSets {
     desired_at: Option<usize>,
     ready_at: Option<usize>,
     rows: HashMap<Box<str>, Arc<Row>>,
+    /// The uids of the ReplicaSets of each controller, by its uid.
+    by_controller: HashMap<Box<str>, HashSet<Box<str>>>,
 }
 
 impl ReplicaSets {
+    fn set(&mut self, uid: &str, row: Option<Arc<Row>>) {
+        let held = match row {
+            Some(row) => self.rows.insert(uid.into(), row),
+            None => self.rows.remove(uid),
+        };
+        let before = held.as_deref().and_then(|held| controller(&held.meta));
+        let now = self.rows.get(uid).and_then(|row| controller(&row.meta));
+        if before == now {
+            return;
+        }
+        if let Some(before) = before
+            && let Some(uids) = self.by_controller.get_mut(before)
+        {
+            uids.remove(uid);
+            if uids.is_empty() {
+                self.by_controller.remove(before);
+            }
+        }
+        if let Some(now) = now {
+            self.by_controller
+                .entry(now.into())
+                .or_default()
+                .insert(uid.into());
+        }
+    }
+
     /// Whether the row says that all the replicas it wants are ready, none included; a row with no
     /// such columns says no.
     fn complete(&self, row: &Row) -> bool {
@@ -223,9 +251,11 @@ impl Owners {
 
     pub fn replica_sets_of<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Row> {
         self.replica_sets
-            .rows
-            .values()
-            .filter(move |row| controller(&row.meta) == Some(uid))
+            .by_controller
+            .get(uid)
+            .into_iter()
+            .flatten()
+            .filter_map(|uid| self.replica_sets.rows.get(uid))
             .map(|row| &**row)
     }
 
@@ -300,10 +330,13 @@ impl Owners {
                     self.replica_sets.desired_at = at(DESIRED);
                     self.replica_sets.ready_at = at(READY);
                 }
-                self.replica_sets.rows = rows
-                    .iter()
-                    .filter_map(|row| Some((row.meta.uid.clone()?, Arc::clone(row))))
-                    .collect();
+                self.replica_sets.rows.clear();
+                self.replica_sets.by_controller.clear();
+                for row in rows {
+                    if let Some(uid) = &row.meta.uid {
+                        self.replica_sets.set(uid, Some(Arc::clone(row)));
+                    }
+                }
                 changed.extend(self.tallies.drain().map(|(uid, _)| uid));
                 for unwell in self.pods.values_mut() {
                     unwell.replaced = self.replica_sets.replaces(unwell);
@@ -428,14 +461,7 @@ impl Owners {
             }
         }
         self.moved |= moves || revised;
-        match row {
-            Some(row) => {
-                self.replica_sets.rows.insert(uid.into(), Arc::clone(row));
-            }
-            None => {
-                self.replica_sets.rows.remove(uid);
-            }
-        }
+        self.replica_sets.set(uid, row.map(Arc::clone));
     }
 }
 
@@ -804,10 +830,13 @@ mod tests {
         assert_eq!(names(&said), ["api", "web"]);
         assert_eq!(owners.standing("api"), None);
         assert_eq!(owners.standing("web"), Some(Standing::Failing));
+        assert_eq!(owners.replica_sets_of("api").count(), 0);
+        assert_eq!(owners.replica_sets_of("web").count(), 1);
         let said = owners.replica_sets(&changed(Vec::new(), &["rs-4"]));
         assert_eq!(names(&said), ["web"]);
         assert_eq!(owners.standing("web"), None);
         assert_eq!(owners.standing("rs-4"), Some(Standing::Failing));
+        assert_eq!(owners.replica_sets_of("web").count(), 0);
     }
 
     #[test]
