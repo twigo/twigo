@@ -1006,6 +1006,24 @@ fn what_a_revision_does_depends_on_the_status_its_pods_print() {
 }
 
 #[test]
+fn a_line_counts_no_more_failing_pods_than_its_replica_set_has_not_ready() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "2"), 2, 2, 1);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 2, "CrashLoopBackOff", 2)]);
+    let crashing: Vec<(Option<u64>, u32)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| (group.revision, group.crashing))
+        .collect();
+    assert_eq!(crashing, [(Some(1), 0), (Some(2), 1)]);
+}
+
+#[test]
 fn a_crash_with_no_pod_of_another_revision_running_says_none_runs() {
     let mut recorded = recorded().remove("deployment").unwrap();
     rolling_out(&mut recorded);
