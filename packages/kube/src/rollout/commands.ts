@@ -149,6 +149,16 @@ export function registerRollout(
       if (previous !== undefined) compare(editor, previous, name);
     },
   );
+  menus.append("rollout/changes", {
+    command: "k8s.rollout.revision.compareWithPrevious",
+    group: "navigation",
+    order: 0,
+  });
+  menus.append("rollout/changes", {
+    command: "k8s.resource.rollBack",
+    group: "navigation",
+    order: 1,
+  });
   revision(
     "k8s.rollout.revision.open",
     "Open Revision",

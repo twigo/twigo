@@ -668,3 +668,32 @@ test("a filter finds the note of how many pods a Deployment wants, where the blo
   expect(viewOf(rollout(5, 3), filterOf("checkout"), false).matches).toBe(1);
   expect(viewOf(rollout(5, 3), filterOf("e"), false).matches).toBe(2);
 });
+
+test("a filter keeps the actions of What changed beside a row that matches, and counts them as none", () => {
+  const replicaSet = (name: string) => ({
+    group: "apps",
+    version: "v1",
+    kind: "ReplicaSet",
+    namespace: "payments",
+    name,
+  });
+  const changes: Section = {
+    id: "core.changes",
+    title: "What changed",
+    summary: [],
+    tone: null,
+    fold: "open",
+    blocks: [
+      { type: "fields", fields: [field("Written by", "ci-deploy")] },
+      {
+        type: "revisions",
+        current: replicaSet("checkout-api-7d9f"),
+        previous: replicaSet("checkout-api-6c8d"),
+      },
+    ],
+  };
+  const found = viewOf(changes, filterOf("ci-deploy"), false);
+  expect(found.matches).toBe(1);
+  expect(found.blocks.map(({ type }) => type)).toEqual(["fields", "revisions"]);
+  expect(viewOf(changes, filterOf("nobody"), false).matches).toBe(0);
+});

@@ -264,6 +264,18 @@ fn fields<'a>(overview: &'a Overview, id: &str) -> &'a [Field] {
         .unwrap_or_else(|| panic!("no fields in {id}"))
 }
 
+fn all_fields(overview: &Overview, id: &str) -> Vec<Field> {
+    section(overview, id)
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Fields { fields } => Some(fields.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 fn field<'a>(fields: &'a [Field], label: &str) -> &'a Shown {
     &fields
         .iter()
@@ -701,13 +713,14 @@ fn a_recorded_deployment_names_its_revision_when_it_was_made_who_wrote_it_and_wh
         .as_str()
         .unwrap()
         .to_owned();
+    let (oldest, newest) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
     let overview = edited_from(recorded);
-    let changes = fields(&overview, "core.changes");
-    assert_eq!(shown(field(changes, "Revision")), "2");
-    assert_eq!(shown(field(changes, "When")), created);
-    assert_eq!(shown(field(changes, "Written by")), "twigo-record");
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "Revision")), "2");
+    assert_eq!(shown(field(&changes, "When")), created);
+    assert_eq!(shown(field(&changes, "Written by")), "twigo-record");
     assert_eq!(
-        shown(field(changes, "Changed")),
+        shown(field(&changes, "Changed")),
         "spec.template.metadata.annotations.twigo.io/revision",
         "the one field its template changed"
     );
@@ -716,17 +729,32 @@ fn a_recorded_deployment_names_its_revision_when_it_was_made_who_wrote_it_and_wh
         "revision 2 · <ago> · twigo-record"
     );
     assert_eq!(section(&overview, "core.changes").fold, Fold::Open);
+    let revisions: Vec<(&str, &str)> = section(&overview, "core.changes")
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Revisions { current, previous } => {
+                Some((current.name.as_str(), previous.name.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        revisions,
+        [(newest.as_str(), oldest.as_str())],
+        "the ReplicaSets of revision 2 and revision 1, which the page compares and rolls back to"
+    );
 }
 
 #[test]
 fn a_stateful_set_and_a_daemon_set_say_who_wrote_their_template_and_compare_nothing() {
     for name in ["statefulset", "daemonset"] {
         let overview = &described()[name];
-        let changes = fields(overview, "core.changes");
+        let changes = all_fields(overview, "core.changes");
         let labels: Vec<&str> = changes.iter().map(|field| field.label.as_str()).collect();
         assert_eq!(labels, ["Written by", "Limits"], "{name}");
         assert!(
-            shown(field(changes, "Written by")).starts_with("twigo-record · "),
+            shown(field(&changes, "Written by")).starts_with("twigo-record · "),
             "{name}"
         );
     }
@@ -876,15 +904,15 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
         "ci-deploy wrote after revision {revision}: {later} {made}"
     );
     let overview = edited_from(recorded);
-    let changes = fields(&overview, "core.changes");
-    assert_eq!(shown(field(changes, "Revision")), revision.to_string());
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "Revision")), revision.to_string());
     assert_eq!(
-        shown(field(changes, "When")),
+        shown(field(&changes, "When")),
         made,
         "{WAITS_FOR_THE_RECORDING}"
     );
-    assert_eq!(shown(field(changes, "Written by")), "twigo-record");
-    let changed = shown(field(changes, "Changed"));
+    assert_eq!(shown(field(&changes, "Written by")), "twigo-record");
+    let changed = shown(field(&changes, "Changed"));
     assert!(
         changed.contains("spec.template.spec.containers[api].command"),
         "{changed}"
@@ -895,14 +923,14 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
 #[ignore = "waits for the recording of deployment-crashing"]
 fn a_recorded_crash_loop_says_the_back_off_events_of_its_two_pods() {
     let (overview, _) = recorded_crash();
-    let changes = fields(&overview, "core.changes");
-    let said = shown(field(changes, "BackOff"));
+    let changes = all_fields(&overview, "core.changes");
+    let said = shown(field(&changes, "BackOff"));
     assert!(
         said.starts_with('×') && said.contains(" · 2 pods · last "),
         "{said}: {WAITS_FOR_THE_RECORDING}"
     );
     assert_eq!(
-        shown(field(changes, "Limits")),
+        shown(field(&changes, "Limits")),
         "Events live an hour; managedFields keep each manager's last write."
     );
 }
@@ -1385,7 +1413,7 @@ fn what_cannot_be_listed_says_so_and_lists_no_pods() {
         "2 desired | 2 updated | 2 total | 2 available | 0 unavailable",
         "the Deployment's own counts stand in for what its ReplicaSets would say"
     );
-    let changes = fields(&deployment, "core.changes");
+    let changes = all_fields(&deployment, "core.changes");
     assert_eq!(
         changes
             .iter()

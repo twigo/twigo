@@ -81,6 +81,7 @@ test("an object that cannot be read says its code under the message too", () => 
       scroller={createRef()}
       uri="twigo://test/object"
       object="a"
+      address="twigo://test/object"
       tab="yaml"
       space="dev"
       states={{} as never}

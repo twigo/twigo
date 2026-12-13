@@ -276,6 +276,12 @@ pub enum Block {
     List(EmbeddedList),
     /// A Deployment's pods by the ReplicaSet that runs them.
     Replicas(Replicas),
+    /// A Deployment's newest revision and the one before it, by their ReplicaSets, which the page
+    /// offers to compare and to roll back to.
+    Revisions {
+        current: ObjectRef,
+        previous: ObjectRef,
+    },
 }
 
 /// What a Deployment wants and what its ReplicaSets run of it, which the page

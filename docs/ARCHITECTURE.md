@@ -2607,7 +2607,7 @@ interface Command extends CommandDescriptor {
   - `edit/toolbar`, `edit/changed`, `edit/conflicts`, `edit/immutable`, `edit/diff`, `edit/answer` (the YAML editor's toolbar and the bars of what an apply answered, 4.3, 6.5)
   - `edit/server`, `edit/preview` (the bars of the server's diff and of a ready preview)
   - `helm/marked`, `helm/revision`, `helm/revisions`, `helm/text` (a release's marked bar, a revision's menu, the comparisons of History and the bar over a text, 4.3)
-  - `rollout/revision`, `rollout/marked`, `rollout/diff` (a workload revision's menu, the bar of its marked revisions, and the bar of a rollback's tab, 4.3)
+  - `rollout/revision`, `rollout/changes`, `rollout/marked`, `rollout/diff` (a workload revision's menu, the actions of What changed, the bar of its marked revisions, and the bar of a rollback's tab, 4.3)
   - `space/context`
   - `menubar/file`, `menubar/edit`, `menubar/view`, `menubar/go`, `menubar/window`, `menubar/help` (the native menu bar)
   - `statusBar`, `explorer/kind` (declared; nothing is in them yet)

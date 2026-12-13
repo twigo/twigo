@@ -242,7 +242,7 @@ export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "con
  * Whether [`GetValues`] sends their values: a ConfigMap's text
  * values, never a Secret's.
  */
-readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas;
+readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas | { "type": "revisions", current: ObjectRef, previous: ObjectRef, };
 
 /**
  * Why the gate stopped it.

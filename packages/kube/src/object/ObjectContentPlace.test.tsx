@@ -80,6 +80,7 @@ function shown(pages: PageStates, object: string, ids = ["a", "b", "c"]) {
       scroller={scroller}
       uri={URI}
       object={object}
+      address={URI}
       snapshot={{
         ...INITIAL_OBJECT,
         status: { state: "ready" },

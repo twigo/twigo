@@ -246,7 +246,11 @@ fn held(blocks: &[Block], layout: Option<&Layout>) -> Option<Tone> {
                 )
             }),
             Block::Diagnostics { findings } => worst(findings),
-            Block::Data { .. } | Block::Tree { .. } | Block::List(_) | Block::Replicas(_) => None,
+            Block::Data { .. }
+            | Block::Tree { .. }
+            | Block::List(_)
+            | Block::Replicas(_)
+            | Block::Revisions { .. } => None,
         };
         worse(tone, found)
     })

@@ -1106,7 +1106,29 @@
                     "text": "spec.template.metadata.annotations.twigo.io/revision"
                   },
                   "default": false
-                },
+                }
+              ]
+            },
+            {
+              "type": "revisions",
+              "current": {
+                "group": "apps",
+                "version": "v1",
+                "kind": "ReplicaSet",
+                "namespace": "overview",
+                "name": "web-54454cf656"
+              },
+              "previous": {
+                "group": "apps",
+                "version": "v1",
+                "kind": "ReplicaSet",
+                "namespace": "overview",
+                "name": "web-6db7bd6549"
+              }
+            },
+            {
+              "type": "fields",
+              "fields": [
                 {
                   "label": "Limits",
                   "value": {

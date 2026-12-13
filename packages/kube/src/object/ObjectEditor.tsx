@@ -330,6 +330,7 @@ function ObjectPage({
               scroller={scroller}
               uri={uri}
               object={`${input.namespace ?? ""}/${input.name}`}
+              address={uri}
               snapshot={snapshot}
               values={values}
               reveal={reveal}

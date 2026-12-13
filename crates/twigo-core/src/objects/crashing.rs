@@ -179,10 +179,11 @@ fn back_off_row(overview: &Overview) -> Option<String> {
         .sections
         .iter()
         .find(|section| section.id == "core.changes")?;
-    let [Block::Fields { fields }] = &changes.blocks[..] else {
-        panic!("What changed's rows: {:?}", changes.blocks);
-    };
-    match &fields.iter().find(|field| field.label == "BackOff")?.value {
+    let rows = changes.blocks.iter().filter_map(|block| match block {
+        Block::Fields { fields } => Some(fields),
+        _ => None,
+    });
+    match &rows.flatten().find(|field| field.label == "BackOff")?.value {
         twigo_ipc::Value::Text { text } => Some(text.clone()),
         twigo_ipc::Value::Spans { spans } => Some(
             spans

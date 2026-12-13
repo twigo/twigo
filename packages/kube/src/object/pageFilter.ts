@@ -305,6 +305,8 @@ function narrowBlock(
         (note !== undefined && filter.keeps([...context, note]) ? 1 : 0);
       return matches === 0 ? undefined : { block, matches };
     }
+    case "revisions":
+      return { block, matches: 0 };
   }
 }
 

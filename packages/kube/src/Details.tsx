@@ -264,6 +264,7 @@ function Panel({
             scroller={scroller}
             uri={uri}
             object={`${namespace ?? ""}/${name}`}
+            address={object}
             snapshot={snapshot}
             values={values}
             reveal={reveal}

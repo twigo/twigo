@@ -18,7 +18,7 @@ use twigo_kinds::EVENTS;
 
 use crate::events::{event, newest_first};
 use crate::revisions::normalised;
-use crate::show::{Fields, Summary, code, counted, list, plain, section};
+use crate::show::{Fields, REPLICA_SET, Summary, code, counted, list, object_ref, plain, section};
 use crate::workloads::revision_of;
 use crate::{Controlled, Found, Need, Unwell, text};
 
@@ -322,28 +322,39 @@ pub(crate) fn deployment(
             .map(|write| write.manager),
     };
     let created = text(&new["metadata"]["creationTimestamp"]);
-    let mut rows = Fields::default();
-    rows.add("Revision", plain(number.to_string()));
-    rows.maybe("When", created.clone().map(|at| Shown::Time { at }));
-    rows.add(
+    let mut facts = Fields::default();
+    facts.add("Revision", plain(number.to_string()));
+    facts.maybe("When", created.clone().map(|at| Shown::Time { at }));
+    facts.add(
         "Written by",
         plain(by.clone().unwrap_or_else(|| "not known".to_owned())),
     );
-    rows.maybe("Changed", list(said(&changed)));
+    facts.maybe("Changed", list(said(&changed)));
+    let mut rest = Fields::default();
     let limits = limits(back_off.is_some());
-    rows.maybe("BackOff", back_off);
-    rows.add("Limits", plain(limits));
+    rest.maybe("BackOff", back_off);
+    rest.add("Limits", plain(limits));
+    let namespace = text(&object["metadata"]["namespace"]);
+    let named = |replica_set: &Value| {
+        object_ref(
+            REPLICA_SET,
+            namespace.as_deref(),
+            replica_set["metadata"]["name"].as_str().unwrap_or_default(),
+        )
+    };
+    let mut blocks = vec![Block::Fields { fields: facts.0 }];
+    blocks.extend(previous.map(|previous| Block::Revisions {
+        current: named(new),
+        previous: named(previous),
+    }));
+    blocks.push(Block::Fields { fields: rest.0 });
     let mut summary = Summary::default().part(format!("revision {number}"));
     if let Some(at) = created {
         summary = summary.ago("", at);
     }
     Some(Section {
         summary: summary.part(by.unwrap_or_default()).done(),
-        ..section(
-            "core.changes",
-            "What changed",
-            vec![Block::Fields { fields: rows.0 }],
-        )
+        ..section("core.changes", "What changed", blocks)
     })
 }
 
@@ -548,11 +559,14 @@ mod tests {
     }
 
     fn row<'a>(section: &'a Section, label: &str) -> Option<&'a Shown> {
-        let [Block::Fields { fields }] = &section.blocks[..] else {
-            panic!("fields: {:?}", section.blocks);
-        };
-        fields
+        section
+            .blocks
             .iter()
+            .filter_map(|block| match block {
+                Block::Fields { fields } => Some(fields),
+                _ => None,
+            })
+            .flatten()
             .find(|field| field.label == label)
             .map(|field| &field.value)
     }
@@ -745,6 +759,50 @@ mod tests {
         };
         assert_eq!(items.len(), FIELDS + 1);
         assert_eq!(items[FIELDS], plain("and 2 more"));
+    }
+
+    fn named_block(name: &str) -> twigo_ipc::ObjectRef {
+        object_ref(REPLICA_SET, Some("payments"), name)
+    }
+
+    #[test]
+    fn the_section_names_the_two_replica_sets_the_page_offers_to_compare_and_to_roll_back_to() {
+        let object = json!({
+            "metadata": { "name": "api", "namespace": "payments" },
+            "spec": { "template": template("api:4") }
+        });
+        let (old, new) = (
+            replica_set("3", template("api:3")),
+            replica_set("4", template("api:4")),
+        );
+        let section = deployment(&object, &[&old, &new], Some(&new), None).unwrap();
+        assert_eq!(
+            section
+                .blocks
+                .iter()
+                .map(|block| match block {
+                    Block::Fields { .. } => "fields",
+                    Block::Revisions { .. } => "revisions",
+                    _ => "other",
+                })
+                .collect::<Vec<_>>(),
+            ["fields", "revisions", "fields"]
+        );
+        assert_eq!(
+            section.blocks[1],
+            Block::Revisions {
+                current: named_block("api-4"),
+                previous: named_block("api-3"),
+            }
+        );
+        let first = deployment(&object, &[&new], Some(&new), None).unwrap();
+        assert!(
+            first
+                .blocks
+                .iter()
+                .all(|block| matches!(block, Block::Fields { .. })),
+            "a first revision has none to compare or to roll back to"
+        );
     }
 
     #[test]
