@@ -301,8 +301,8 @@ export type Cause = {
 workload: ObjectRef, 
 /**
  * Danger while pods of the workload fail, Warning for a Deployment short of ready that has
- * none. Its detail says since when, and its logs the container whose last line the finding
- * carries, once the core has read it.
+ * none. Its detail says when the oldest failing pod was created, and its logs the container
+ * whose last line the finding carries, once the core has read it.
  */
 finding: Finding, 
 /**

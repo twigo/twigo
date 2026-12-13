@@ -39,8 +39,8 @@ pub struct Cause {
     /// the core knows, or a Deployment short of ready.
     pub workload: ObjectRef,
     /// Danger while pods of the workload fail, Warning for a Deployment short of ready that has
-    /// none. Its detail says since when, and its logs the container whose last line the finding
-    /// carries, once the core has read it.
+    /// none. Its detail says when the oldest failing pod was created, and its logs the container
+    /// whose last line the finding carries, once the core has read it.
     pub finding: Finding,
     /// How many of its pods fail; none for a Deployment short of ready.
     pub failing: u32,

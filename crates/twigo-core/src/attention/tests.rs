@@ -362,7 +362,7 @@ async fn two_crashing_pods_of_a_deployment_fold_into_one_cause_with_its_revision
     );
     assert_eq!(
         said(&cause.finding.detail),
-        "2 pods print CrashLoopBackOff; 3 pods still run revision 3. Failing since [2026-12-01T10:03:00Z]."
+        "2 pods print CrashLoopBackOff; 3 pods still run revision 3. Oldest failing pod created [2026-12-01T10:03:00Z]."
     );
     assert_eq!(cause.failing, 2);
     assert_eq!(named(cause), ["checkout-api-4-1", "checkout-api-4-0"]);
@@ -427,11 +427,11 @@ async fn a_statefulset_a_daemonset_and_a_job_whose_pods_crash_fold_into_their_ow
     );
     assert_eq!(
         said(&attention.causes[0].finding.detail),
-        "3 pods print Error. Failing since [2026-12-01T10:02:00Z]."
+        "3 pods print Error. Oldest failing pod created [2026-12-01T10:02:00Z]."
     );
     assert_eq!(
         said(&attention.causes[2].finding.detail),
-        "1 pod prints ImagePullBackOff. Failing since [2026-12-01T10:01:00Z]."
+        "1 pod prints ImagePullBackOff. Oldest failing pod created [2026-12-01T10:01:00Z]."
     );
 }
 
@@ -556,7 +556,7 @@ async fn the_three_oldest_failing_pods_are_named_and_all_of_them_counted() {
     assert_eq!(named(cause), ["db-4", "db-3", "db-2"]);
     assert_eq!(
         said(&cause.finding.detail),
-        "5 pods fail, most print CrashLoopBackOff. Failing since [2026-12-01T10:01:00Z]."
+        "5 pods fail, most print CrashLoopBackOff. Oldest failing pod created [2026-12-01T10:01:00Z]."
     );
 }
 

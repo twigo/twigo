@@ -69,7 +69,7 @@ const CRASHING: Cause = {
     detail: [
       {
         type: "text",
-        text: "2 pods print CrashLoopBackOff; 3 pods still run revision 3. Failing since ",
+        text: "2 pods print CrashLoopBackOff; 3 pods still run revision 3. Oldest failing pod created ",
       },
       { type: "ago", at: "2026-12-01T10:03:00Z" },
       { type: "text", text: "." },
@@ -181,7 +181,7 @@ test("the home shows the space's counts, asking for them without a row, and the 
   ]);
   const [cause] = rows;
   expect(cause?.textContent).toContain(
-    "payments · 2 pods print CrashLoopBackOff; 3 pods still run revision 3. Failing since 12m ago.",
+    "payments · 2 pods print CrashLoopBackOff; 3 pods still run revision 3. Oldest failing pod created 12m ago.",
   );
   const line = within(cause as HTMLElement).getByText(
     "panic: PAYMENTS_DB_URL is not set",

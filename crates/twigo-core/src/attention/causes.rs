@@ -26,8 +26,7 @@ pub(super) struct Folded {
     /// The ReplicaSets of the Deployments among the causes: a change of their pods that run
     /// changes what a cause says of the revisions that still run.
     pub watched: HashSet<Box<str>>,
-    /// When the pods of each failing cause began to fail, by the uid of its workload: the earliest
-    /// creation of its failing pods.
+    /// The earliest creation of the failing pods of each failing cause, by the uid of its workload.
     pub started: HashMap<Box<str>, Timestamp>,
 }
 
@@ -300,7 +299,7 @@ fn failing_cause(
     let mut detail = vec![span(format!("{sentence}."))];
     if let Some(since) = earliest(&pods) {
         detail = vec![
-            span(format!("{sentence}. Failing since ")),
+            span(format!("{sentence}. Oldest failing pod created ")),
             Span::Ago {
                 at: since.to_string(),
             },
