@@ -276,6 +276,12 @@ pub enum Block {
     List(EmbeddedList),
     /// A Deployment's pods by the ReplicaSet that runs them.
     Replicas(Replicas),
+    /// A Deployment's newest revision and the one before it, by their ReplicaSets, which the page
+    /// offers to compare and to roll back to.
+    Revisions {
+        current: ObjectRef,
+        previous: ObjectRef,
+    },
 }
 
 /// What a Deployment wants and what its ReplicaSets run of it, which the page
@@ -300,9 +306,13 @@ pub struct ReplicaSetPods {
     pub unready: u32,
     /// The pods it wants and has not made.
     pub missing: u32,
+    /// Of its pods that exist and are not ready, those that fail, as a pod
+    /// in `CrashLoopBackOff` or `ImagePullBackOff` does; none where the
+    /// core does not know its pods' Status.
+    pub crashing: u32,
     /// Success while every pod it wants is ready; else Warning, or Danger
-    /// where a finding says the rollout is stuck. The tone of its pods that
-    /// are not ready and of its count.
+    /// where a finding says the rollout is stuck or a pod of it fails. The
+    /// tone of its pods that are not ready and of its count.
     pub tone: Tone,
 }
 

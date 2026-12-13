@@ -15,7 +15,7 @@ paths:
 - A fold never hides a finding.
   A section that holds what is wrong carries its tone and a summary that names it, one that holds a finding the Diagnostics section does not explain is `finding` and opens over what the person chose, and the full page keeps the rule.
 - The core says what is wrong and the webview how it looks.
-  Findings, a section's `summary`, `tone` and `fold`, `Field.default`, `Condition.explained`, the sentence and the vitals are `twigo-describe`'s; the pill's word and tone are the list's rule for its health column, with the core's finding tone only where that rule calls the word healthy.
+  Findings, a section's `summary`, `tone` and `fold`, `Field.default`, `Condition.explained`, the sentence and the vitals are `twigo-describe`'s; the pill's word is the list's rule's word, and its tone the worse of that rule's tone, the findings' and its row's joined health.
 - Each line of the header that is drawn, the vitals strip and a container's CPU and Memory line keep their height whatever the object, the state of its usage or the stage: draw a dash or an empty meter where an answer is still to come, never nothing, and never measure per row.
   A kind with no health column and no vitals (a Job, a Service, an Ingress, a claim, a ConfigMap) has its third line only with a sentence, which the core gives only with a finding, held until its object comes and no longer.
 - Folds are kept per kind (`OverviewStates`), apart for the full page, and a finding's for its object; the filter's text and the place are kept by the editor's URI (`PageStates`).

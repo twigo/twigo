@@ -1126,6 +1126,60 @@ test("a failing row carries its tone, a name reads in its parts, and restarts re
   expect(pending?.getAttribute("data-tone")).toBe("warn");
 });
 
+test("a Deployments list takes each row's health from the column the core joins: the row carries the tone, its Ready the same, the counts count it, and nothing draws the column", async () => {
+  const columns = [
+    { name: "Name", kind: "string", priority: 0 },
+    { name: "Ready", kind: "string", priority: 0 },
+    { name: "Health", kind: "health", priority: 1 },
+  ] as const;
+  const fake = answering(
+    createFake(),
+    firstBatch(
+      [...columns],
+      [
+        row("checkout-api", ["checkout-api", "3/5", "failing"]),
+        row("search", ["search", "1/2", "pending"]),
+        row("web", ["web", "2/2", "healthy"]),
+      ],
+      {
+        counts: [
+          { value: "healthy", count: 1 },
+          { value: "failing", count: 1 },
+          { value: "pending", count: 1 },
+        ],
+      },
+    ),
+  );
+  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
+  expect([
+    ...new Set(
+      fake
+        .streams("list_subscribe")
+        .filter(({ request }) => request.gvr.resource === "deployments")
+        .map(({ request }) => request.countBy),
+    ),
+  ]).toEqual(["Health"]);
+  expect(screen.queryByRole("columnheader", { name: "Health" })).toBeNull();
+  const named = (name: string) =>
+    rows().find((each) => textOf(each, "Name") === name);
+  expect(named("checkout-api")?.getAttribute("data-tone")).toBe("error");
+  expect(named("search")?.getAttribute("data-tone")).toBe("warn");
+  expect(named("web")?.hasAttribute("data-tone")).toBe(false);
+  expect(
+    cellOf(named("checkout-api"), "Ready")?.querySelector(".text-error")
+      ?.textContent,
+  ).toBe("3/5");
+  expect(
+    cellOf(named("search"), "Ready")?.querySelector(".text-warn-foreground")
+      ?.textContent,
+  ).toBe("1/2");
+  expect(cellOf(named("web"), "Health")).toBeUndefined();
+  openMenu(screen.getByRole("button", { name: "Choose columns" }));
+  expect(
+    screen.getAllByRole("menuitem").map((item) => item.textContent),
+  ).toEqual(["Ready"]);
+});
+
 test("a pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
   const send = await listening();
   const pod = (id: string, ready: string) =>

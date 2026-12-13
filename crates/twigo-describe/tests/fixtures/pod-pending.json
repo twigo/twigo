@@ -3,8 +3,8 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:08:31Z",
-      "last": "2026-11-17T21:08:31Z",
+      "first": "2026-12-13T06:15:11Z",
+      "last": "2026-12-13T06:15:11Z",
       "message": "0/11 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 10 node(s) had untolerated taint(s). preemption: 0/11 nodes are available: 11 Preemption is not helpful for scheduling.",
       "reason": "FailedScheduling",
       "source": "default-scheduler",
@@ -16,7 +16,7 @@
     "apiVersion": "v1",
     "kind": "Pod",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:15:11Z",
       "generation": 1,
       "managedFields": [
         {
@@ -36,7 +36,7 @@
           },
           "manager": "twigo-record",
           "operation": "Apply",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:15:11Z"
         },
         {
           "apiVersion": "v1",
@@ -61,13 +61,13 @@
           "manager": "kube-scheduler",
           "operation": "Update",
           "subresource": "status",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:15:11Z"
         }
       ],
       "name": "pending",
       "namespace": "overview",
-      "resourceVersion": "1067",
-      "uid": "26cf9f6b-b05e-4024-a4c1-30da439eed3e"
+      "resourceVersion": "1750",
+      "uid": "6116dace-1620-4df1-a29d-dcb95fb7daab"
     },
     "spec": {
       "containers": [
@@ -81,7 +81,7 @@
           "volumeMounts": [
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-m5rqj",
+              "name": "kube-api-access-rdrnh",
               "readOnly": true
             }
           ]
@@ -116,7 +116,7 @@
       ],
       "volumes": [
         {
-          "name": "kube-api-access-m5rqj",
+          "name": "kube-api-access-rdrnh",
           "projected": {
             "defaultMode": 420,
             "sources": [
@@ -159,7 +159,7 @@
       "conditions": [
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:15:11Z",
           "message": "0/11 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 10 node(s) had untolerated taint(s). preemption: 0/11 nodes are available: 11 Preemption is not helpful for scheduling.",
           "observedGeneration": 1,
           "reason": "Unschedulable",

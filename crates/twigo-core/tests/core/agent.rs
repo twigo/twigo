@@ -2587,6 +2587,35 @@ async fn a_describe_says_what_the_object_page_says_and_the_revisions_its_history
 }
 
 #[tokio::test]
+async fn a_describe_of_a_deployment_lists_no_back_off_events_for_pods_it_does_not_read() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.deployment();
+    cluster.sent();
+
+    agent(&core, mine, 1)
+        .describe(describe("deployment", Some("a"), "web"))
+        .await
+        .unwrap();
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().any(|request| request.contains("/replicasets")),
+        "{sent:?}"
+    );
+    assert!(
+        sent.iter().all(|request| !request.contains("BackOff")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn events_come_newest_first_from_where_the_grant_reads() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

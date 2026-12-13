@@ -5,7 +5,10 @@ use twigo_ipc::{
     self as ipc, ColumnValues, Grouping, Gvr, ListBatch, ListQuery, MetricsState, Part, PartState,
     Parts, RowGroup, SetView, Sort, ValueCount, ViewState,
 };
+use twigo_kinds::REVISION;
 
+use super::health::Health;
+use super::layout::Joins;
 use super::sort::natural;
 use super::*;
 use crate::meta::Meta;
@@ -399,6 +402,43 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
         "Ready",
         "none under one namespace"
     );
+}
+
+#[test]
+fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
+    let mut rig = Rig::new(&query());
+    let mut columns = pod_columns().to_vec();
+    columns.push(column(REVISION, ColumnKind::Annotation, 0));
+    rig.store.set_columns(Some(&columns.into()));
+    let mut numbered = pod("a", "web-1", "Running", "0");
+    numbered.cells = numbered
+        .cells
+        .iter()
+        .cloned()
+        .chain([Cell::Text("4".into())])
+        .collect();
+    rig.store.upsert(numbered);
+    let batch = rig.flush().unwrap();
+    let names: Vec<_> = batch
+        .columns
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Name",
+            "Namespace",
+            "Ready",
+            "Status",
+            "Restarts",
+            "Age",
+            "IP"
+        ]
+    );
+    assert_eq!(batch.upserts[0].cells.len(), names.len());
 }
 
 #[test]
@@ -1006,7 +1046,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         a.is_empty().cmp(&b.is_empty()).then_with(|| natural(a, b))
     }
     let spec = Spec::new("kind-test", query).unwrap();
-    let layout = Layout::new(&spec, pod_columns(), false);
+    let layout = Layout::new(&spec, pod_columns(), false, None);
     let mut kept = Vec::new();
     let mut counts: HashMap<String, u32> = HashMap::new();
     let mut groups: HashMap<String, (u32, HashMap<String, u32>)> = HashMap::new();
@@ -1018,15 +1058,20 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         {
             continue;
         }
-        let texts = layout.text.iter().map(|&at| layout.text(row, at));
+        let texts = layout
+            .text
+            .iter()
+            .map(|&at| layout.text(row, Health::default(), at));
         if spec.shape.text.as_ref().is_some_and(|t| !t.keeps(texts)) {
             continue;
         }
-        let count = layout.count.map(|at| layout.text(row, at).into_owned());
+        let count = layout
+            .count
+            .map(|at| layout.text(row, Health::default(), at).into_owned());
         let group = layout
             .group
             .as_ref()
-            .map(|(at, _)| layout.text(row, *at).into_owned());
+            .map(|(at, _)| layout.text(row, Health::default(), *at).into_owned());
         if let Some(count) = &count {
             *counts.entry(count.clone()).or_default() += 1;
         }
@@ -1037,7 +1082,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             }
         }
         if let Some((at, values)) = &layout.values
-            && !values.contains(&*layout.text(row, *at))
+            && !values.contains(&*layout.text(row, Health::default(), *at))
         {
             continue;
         }
@@ -1049,7 +1094,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             row.meta.namespace.as_deref().unwrap(),
             row.meta.name
         );
-        kept.push((group, layout.sort_key(row, None), id));
+        kept.push((group, layout.sort_key(row, Joins::default()), id));
     }
     kept.sort_by(|(g, a, x), (h, b, y)| {
         let order = a.cmp(b);
@@ -1257,7 +1302,7 @@ fn random_change_sets(
             );
             for id in &mirror.ids {
                 let key = id.trim_start_matches("kind-test/");
-                let wire = rig.view.layout.wire_row(&rows[key], None, id);
+                let wire = rig.view.layout.wire_row(&rows[key], Joins::default(), id);
                 assert_eq!(mirror.rows.get(id), Some(&wire.cells), "seed {seed}: {id}");
             }
         }

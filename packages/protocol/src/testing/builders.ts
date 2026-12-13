@@ -1,5 +1,7 @@
 import type {
+  Attention,
   Catalog,
+  Cause,
   Cell,
   Column,
   Context,
@@ -188,6 +190,48 @@ export function firstBatch(
     upserts: [...rows],
     ...rest,
   });
+}
+
+export function attention(rest: Partial<Attention> = {}): Attention {
+  return {
+    status: { state: "ready" },
+    joined: { state: "read" },
+    total: 0,
+    causes: [],
+    replaced: 0,
+    changes: { state: "reading" },
+    ...rest,
+  };
+}
+
+export function cause(rest: Partial<Cause> = {}): Cause {
+  const workload = rest.workload ?? {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "payments",
+    name: "checkout-api",
+  };
+  return {
+    workload,
+    uid: `uid-${workload.group}/${workload.kind}/${workload.namespace ?? ""}/${workload.name}`,
+    finding: {
+      tone: "danger",
+      title: "checkout-api can't start on revision 4",
+      detail: [],
+      message: null,
+      logs: null,
+    },
+    failing: 2,
+    pods: [],
+    ...rest,
+  };
+}
+
+export function attentionBatch(
+  rest: Partial<Attention> = {},
+): Pushed<"attention_open"> {
+  return { attention: attention(rest) };
 }
 
 export function objectBatch(

@@ -81,6 +81,16 @@ export interface ColumnRule {
   readonly problem: boolean;
   /** Its words narrow at their last `-`, so that the tail that tells them apart stays and the tooltip has the whole word. */
   readonly cutInMiddle: boolean;
+  /**
+   * The core joins it to the rows from the pods of their workloads, outside the
+   * server's columns: its words say each row's health, as the list counts and
+   * filters by, and the column is drawn nowhere.
+   */
+  readonly joined: boolean;
+  /** Its ratio draws in the tone of its row's health, which another column says, in place of its own. */
+  readonly followsRow: boolean;
+  /** Its cell is the word the object's page names its health by, where the kind's health column is not printed. */
+  readonly word: boolean;
 }
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
@@ -115,6 +125,13 @@ const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
       metric: true,
       flash: false,
       drop: DROP.memory,
+    },
+    health: {
+      cell: "text",
+      health: true,
+      joined: true,
+      tone: joinedHealth,
+      drop: DROP.health,
     },
   };
 
@@ -165,6 +182,12 @@ function podStatus(text: string): Tone | undefined {
   return POD_WAITING.has(state) ? "warn" : "error";
 }
 
+/** What a list that joins the pods of its rows says of one: `failing`, `pending`, else `healthy`. */
+function joinedHealth(text: string): Tone | undefined {
+  if (text === HEALTH.error.name) return "error";
+  return text === HEALTH.warn.name ? "warn" : undefined;
+}
+
 /** A ratio such as Ready's `1/2` is pending until both sides match. */
 function ratio(text: string): Tone | undefined {
   const [ready, total] = text.split("/");
@@ -198,6 +221,22 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
   Context: { width: 120, secondary: true, groups: true, drop: DROP.namespace },
   Node: { width: 200, identifier: true, groups: true, drop: DROP.node },
 };
+
+/** The column the core joins to the list of a kind that owns pods. */
+const JOINED_COLUMN = "Health";
+
+/** The kinds whose lists the core joins to their rows' pods, by `group/resource`, as `joined-kinds-cases.json` says. */
+export const JOINING: ReadonlySet<string> = new Set([
+  "apps/deployments",
+  "apps/statefulsets",
+  "apps/daemonsets",
+  "apps/replicasets",
+  "batch/jobs",
+]);
+
+function joins(gvr: Gvr): boolean {
+  return JOINING.has(`${gvr.group}/${gvr.resource}`);
+}
 
 /** Rules for one resource's column, by `group/resource/column`, over those by name. */
 const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
@@ -250,9 +289,10 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
     cell: "ratio",
     width: 64,
     align: "end",
-    health: true,
     tone: ratio,
     recedes: true,
+    followsRow: true,
+    word: true,
     drop: DROP.health,
   },
 };
@@ -294,6 +334,9 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
     coverable: true,
     problem: false,
     cutInMiddle: false,
+    joined: false,
+    followsRow: false,
+    word: false,
     ...BY_KIND[column.kind],
     ...BY_NAME[column.name],
     ...BY_RESOURCE[key(gvr, column.name)],
@@ -301,13 +344,30 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
   return { ...rule, figures: numeric || FIGURE_CELLS.has(rule.cell) };
 }
 
-/** The column that carries a resource's health, which its list counts and filters by. */
-export function statusColumn(gvr: Gvr): string | undefined {
+function ruleColumn(
+  gvr: Gvr,
+  is: (rule: Partial<ColumnRule>) => boolean,
+): string | undefined {
   const prefix = `${gvr.group}/${gvr.resource}/`;
   const found = Object.entries(BY_RESOURCE).find(
-    ([id, rule]) => id.startsWith(prefix) && rule.health === true,
+    ([id, rule]) => id.startsWith(prefix) && is(rule),
   );
   return found?.[0].slice(prefix.length);
+}
+
+/** The column that carries a resource's health, which its list counts and filters by. */
+export function statusColumn(gvr: Gvr): string | undefined {
+  return joins(gvr)
+    ? JOINED_COLUMN
+    : ruleColumn(gvr, (rule) => rule.health === true);
+}
+
+/** The column whose printed cell is the word an object's page names its health by: a status column the server prints, or the ratio a Deployment's rule names; none for a kind whose health is joined and prints none. */
+export function wordColumn(gvr: Gvr): string | undefined {
+  return (
+    ruleColumn(gvr, (rule) => rule.word === true) ??
+    ruleColumn(gvr, (rule) => rule.health === true)
+  );
 }
 
 /** The tone of a value in a column, if it is abnormal. */
@@ -316,7 +376,9 @@ export function cellTone(
   column: string,
   text: string,
 ): Tone | undefined {
-  return BY_RESOURCE[key(gvr, column)]?.tone?.(text);
+  return column === JOINED_COLUMN && joins(gvr)
+    ? joinedHealth(text)
+    : BY_RESOURCE[key(gvr, column)]?.tone?.(text);
 }
 
 function healthText(

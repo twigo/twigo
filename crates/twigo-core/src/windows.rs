@@ -28,7 +28,7 @@ use twigo_sessions::logs::Session;
 use crate::bus::Plans;
 use crate::objects::Opened;
 use crate::terminal::Shell;
-use crate::{Core, helm, report};
+use crate::{Core, attention, helm, report};
 use sent::Sent;
 
 /// What opens, finds and ends the pages of the core it came with, and
@@ -98,6 +98,7 @@ pub(crate) enum Follows {
     Problems,
     Auth,
     Resources,
+    Trouble,
     Environment,
     Keyboard,
     Agents,
@@ -158,6 +159,7 @@ macro_rules! items {
 items! {
     List(Batcher) = "list",
     Object(Opened) = "object",
+    Attention(attention::Opened) = "attention",
     Release(helm::Opened) = "release",
     Logs(Session) = "logs",
     Shell(Shell) = "shell",
@@ -459,6 +461,15 @@ impl Window {
 
     pub fn object_close(&self, id: SubscriptionId) -> Result<(), IpcError> {
         self.remove::<Opened>(id)
+    }
+
+    pub fn attention_ack(&self, request: Ack) -> Result<(), IpcError> {
+        self.held::<attention::Opened>(request.id)?.ack(request.seq);
+        Ok(())
+    }
+
+    pub fn attention_close(&self, id: SubscriptionId) -> Result<(), IpcError> {
+        self.remove::<attention::Opened>(id)
     }
 
     pub fn logs_set_source(&self, request: SetLogSource) -> Result<(), IpcError> {

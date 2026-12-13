@@ -7,21 +7,27 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
+use futures::future::BoxFuture;
+use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
-use tokio::sync::mpsc;
 use twigo_cache::flush::{Batches, Running};
-use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
+use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
+use twigo_cache::owners::Owners;
 use twigo_cache::request::{Selectors, field_value};
+use twigo_cache::store::RowKey;
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Printed, absent, usage, waiting};
+use twigo_describe::{
+    Controlled, Fact, Found, Input, Need, Printed, Unwell, absent, usage, waiting,
+};
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::EVENTS;
+use twigo_kinds::{EVENTS, PODS, REPLICA_SETS};
 
+use crate::last_line::{self, Instance};
 use crate::usage::{figures, subject};
 
 #[cfg(test)]
@@ -54,11 +60,20 @@ impl Opened {
         object: Subscription<Object>,
         parts: ObjectParts,
         metrics: Option<Opening>,
+        last_lines: Arc<last_line::Cache>,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Self {
         let context = target.context.as_str().into();
         let latest = Arc::new(Latest::default());
-        let open = Open::new(hub, target, object, parts, metrics, Arc::clone(&latest));
+        let open = Open::new(
+            hub,
+            target,
+            object,
+            parts,
+            metrics,
+            last_lines,
+            Arc::clone(&latest),
+        );
         Self {
             context,
             running: Running::spawn("object", open, send),
@@ -291,8 +306,27 @@ struct Around {
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
+    /// The pods of its namespace, while the Overview part is asked, where its kind owns pods.
+    pods: Option<PodRows>,
     /// What its revisions are listed from, while the History part is asked.
     revisions: Option<Vec<Held>>,
+}
+
+/// The namespace's pods as Table rows, the upstream its list of pods holds, and which of them
+/// fail or wait; and, where the page's kind has pods a ReplicaSet may have replaced, the
+/// namespace's ReplicaSets as Table rows, the upstream its list holds, which say it.
+struct PodRows {
+    rows: Subscription<Row>,
+    replica_sets: Option<Subscription<Row>>,
+    owners: Owners,
+    /// The uids of the controllers whose pods the page tells of: its object and the object's
+    /// ReplicaSets.
+    watched: HashSet<Box<str>>,
+    /// The uids of the pods of `watched` that neither fail nor wait, as the page last told them.
+    well: HashSet<Box<str>>,
+    /// Whether what the pods say changed since the page was last told, and the ReplicaSets that
+    /// say which of them fail were not yet listed to tell it.
+    unsent: bool,
 }
 
 /// A need of the object's describer, followed, and what it found so far.
@@ -321,6 +355,8 @@ struct Open {
     events: EventList,
     related: Related,
     facts: Vec<Fact>,
+    /// The pods of its workload's namespace that fail or wait, once they are read.
+    pods: Vec<Controlled>,
     /// Its revisions once listed, for the History part.
     history: Option<History>,
     last_lines: LastLines,
@@ -334,6 +370,7 @@ impl Open {
         object: Subscription<Object>,
         parts: ObjectParts,
         opening: Option<Opening>,
+        last_lines: Arc<last_line::Cache>,
         latest: Arc<Latest>,
     ) -> Self {
         Self {
@@ -354,8 +391,9 @@ impl Open {
             events: EventList::default(),
             related: Related::default(),
             facts: Vec::new(),
+            pods: Vec::new(),
             history: None,
-            last_lines: LastLines::new(),
+            last_lines: LastLines::new(last_lines),
             used: Used::new(),
         }
     }
@@ -379,10 +417,7 @@ impl Batches for Open {
     }
 
     async fn wake(&mut self) {
-        let Some((key, line)) = self.last_lines.read.recv().await else {
-            return std::future::pending().await;
-        };
-        self.last_lines.lines.insert(key, line);
+        self.last_lines.arrive().await;
         self.dirty.overview = true;
     }
 
@@ -436,6 +471,7 @@ impl Batches for Open {
             self.events = EventList::default();
             self.related = Related::default();
             self.facts = Vec::new();
+            self.pods = Vec::new();
             self.history = None;
             self.dirty.overview = true;
             self.dirty.events = true;
@@ -448,6 +484,7 @@ impl Batches for Open {
                 events: None,
                 owned: None,
                 facts: None,
+                pods: None,
                 revisions: None,
             });
             if wants_events && held.events.is_none() {
@@ -483,9 +520,27 @@ impl Batches for Open {
                     self.dirty.events = true;
                 }
             }
-            let wanted = self.parts.overview.then(|| twigo_describe::needs(json));
+            let wanted = self.parts.overview.then(|| {
+                let mut needs = twigo_describe::needs(json);
+                needs.extend(twigo_describe::pod_needs(json));
+                needs
+            });
             if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
                 self.facts = found;
+                self.dirty.overview = true;
+            }
+            if let Some(pods) = follow_pods(
+                &mut held.pods,
+                self.parts.overview,
+                json,
+                uid,
+                &self.hub,
+                &self.target,
+            )
+            .await
+            .filter(|pods| *pods != self.pods)
+            {
+                self.pods = pods;
                 self.dirty.overview = true;
             }
             let source = self.parts.history.then(|| {
@@ -558,6 +613,7 @@ impl Batches for Open {
             events: &self.events,
             related: &self.related,
             facts: &self.facts,
+            pods: &self.pods,
             history: self.history.as_ref(),
             usage: if usage_withdrawn {
                 Some(absent())
@@ -604,27 +660,21 @@ impl Batches for Open {
     }
 }
 
-/// A container's previous instance, by its pod's uid, its name and its
-/// restart count, so a restart reads it again.
-type Previous = (Box<str>, String, u64);
-
-/// The last lines of the previous instances that a pod's findings name,
-/// read once each with `tailLines=1&previous=true`.
+/// The last lines of the instances that a pod's findings name, which the core reads once each
+/// for every page and attention that shows them (`last_line::Cache`); the reads are polled here,
+/// so they end with the page.
 struct LastLines {
-    lines: HashMap<Previous, Option<String>>,
-    asked: HashSet<Previous>,
-    sent: mpsc::UnboundedSender<(Previous, Option<String>)>,
-    read: mpsc::UnboundedReceiver<(Previous, Option<String>)>,
+    cache: Arc<last_line::Cache>,
+    asked: HashSet<Instance>,
+    pending: FuturesUnordered<BoxFuture<'static, Instance>>,
 }
 
 impl LastLines {
-    fn new() -> Self {
-        let (sent, read) = mpsc::unbounded_channel();
+    fn new(cache: Arc<last_line::Cache>) -> Self {
         Self {
-            lines: HashMap::new(),
+            cache,
             asked: HashSet::new(),
-            sent,
-            read,
+            pending: FuturesUnordered::new(),
         }
     }
 
@@ -651,13 +701,16 @@ impl LastLines {
             let Some(logs) = finding.logs.as_mut().filter(|logs| logs.previous) else {
                 continue;
             };
-            let key = (
-                uid.into(),
-                logs.container.clone(),
-                restarts(pod, &logs.container),
-            );
-            if let Some(line) = self.lines.get(&key) {
-                logs.last_line.clone_from(line);
+            let instance = Instance {
+                context: target.context.clone(),
+                uid: uid.into(),
+                container: logs.container.clone(),
+                restarts: restarts(pod, &logs.container),
+                running: status(pod, &logs.container)
+                    .is_some_and(|status| status["state"]["running"].is_object()),
+            };
+            if let Some(line) = self.cache.of(&instance) {
+                logs.last_line = line;
                 continue;
             }
             let (Some(namespace), Some(name)) =
@@ -665,25 +718,30 @@ impl LastLines {
             else {
                 continue;
             };
-            if self.asked.insert(key.clone()) {
-                let (hub, context, namespace, name) = (
-                    hub.clone(),
-                    target.context.clone(),
-                    namespace.clone(),
-                    name.to_owned(),
+            if self.asked.insert(instance.clone()) {
+                let read = self.cache.read(hub, instance.clone(), namespace, name);
+                self.pending.push(
+                    async move {
+                        drop(read.await);
+                        instance
+                    }
+                    .boxed(),
                 );
-                let sent = self.sent.clone();
-                let running = status(pod, &logs.container)
-                    .is_some_and(|status| status["state"]["running"].is_object());
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
-                )]
-                tokio::spawn(async move {
-                    let line = last_line(&hub, &context, &namespace, &name, &key.1, running).await;
-                    // The object may have closed meanwhile.
-                    let _ = sent.send((key, line));
-                });
+            }
+        }
+    }
+
+    /// Completes once a read has answered, which a later [`LastLines::fill`] shows; a read the
+    /// cluster did not answer for now is asked again at the next fill. Pending while none is on
+    /// its way.
+    async fn arrive(&mut self) {
+        loop {
+            let Some(instance) = self.pending.next().await else {
+                return std::future::pending().await;
+            };
+            self.asked.remove(&instance);
+            if self.cache.of(&instance).is_some() {
+                return;
             }
         }
     }
@@ -702,43 +760,6 @@ fn restarts(pod: &Value, container: &str) -> u64 {
         .unwrap_or_default()
 }
 
-/// The last line the container's instance that ended last wrote, without
-/// its escapes; None when it wrote none or it cannot be read.
-///
-/// The kubelet keeps one ended instance of a container, so that one is
-/// read: the previous instance while a new one runs, else the one the
-/// kubelet reads without `previous`, the ended current one or, in a crash
-/// loop's back-off, the last (`validateContainerLogStatus`, kubernetes
-/// v1.37.0). With `previous` there a quick crash loop's status may still
-/// name an instance the kubelet removed. A body it cannot read says why in
-/// a line without a time.
-async fn last_line(
-    hub: &Hub,
-    context: &str,
-    namespace: &str,
-    pod: &str,
-    container: &str,
-    running: bool,
-) -> Option<String> {
-    let clients = hub.clients(context).await.ok()?;
-    let params = kube::api::LogParams {
-        container: Some(container.to_owned()),
-        previous: running,
-        tail_lines: Some(1),
-        timestamps: true,
-        ..kube::api::LogParams::default()
-    };
-    let pods = twigo_kinds::PODS.resource();
-    let request =
-        kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
-            .logs(pod, &params)
-            .ok()?;
-    let text = clients.api.request_text(request).await.ok()?;
-    let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
-    line.at?;
-    Some(line.text).filter(|text| !text.is_empty())
-}
-
 /// What a batch is made of.
 struct Shown<'a> {
     parts: ObjectParts,
@@ -748,6 +769,7 @@ struct Shown<'a> {
     events: &'a EventList,
     related: &'a Related,
     facts: &'a [Fact],
+    pods: &'a [Controlled],
     history: Option<&'a History>,
     usage: Option<Usage>,
 }
@@ -763,6 +785,7 @@ impl Shown<'_> {
             events,
             related,
             facts,
+            pods,
             history,
             usage,
         } = self;
@@ -772,7 +795,7 @@ impl Shown<'_> {
             exists: object.is_some(),
             overview: object
                 .filter(|_| parts.overview && dirty.overview)
-                .map(|object| overview(object, printed, events, facts)),
+                .map(|object| overview(object, printed, events, facts, pods)),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -791,23 +814,195 @@ pub(crate) fn overview(
     printed: &[Printed],
     events: &EventList,
     facts: &[Fact],
+    pods: &[Controlled],
 ) -> Overview {
     let mut overview = twigo_describe::describe(Input {
         object,
         printed,
         events,
         facts,
+        pods,
     });
     overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
     overview
 }
 
-/// Drains a subscription, saying whether anything changed.
-fn drained<T: twigo_cache::store::Item>(subscription: &Subscription<T>) -> bool {
-    match subscription.drain() {
+/// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
+/// owns pods, and says those of the object and of its ReplicaSets by controller, those that fail
+/// or wait and for a Deployment the uids of the others: when which fail or wait changes, and for a
+/// Deployment at any change of one of those pods; none until then, and nothing, as for a page that
+/// cannot read them, where it does not. A Deployment's and a ReplicaSet's say it once the
+/// namespace's ReplicaSets are listed or refused, as a pod that fails and that its ReplicaSet
+/// replaced is no pod of theirs that fails.
+async fn follow_pods(
+    held: &mut Option<PodRows>,
+    shown: bool,
+    object: &Value,
+    uid: &str,
+    hub: &Hub,
+    target: &Target,
+) -> Option<Vec<Controlled>> {
+    let (group, _) = twigo_kinds::group_version(object);
+    let kind = object["kind"]
+        .as_str()
+        .and_then(|kind| twigo_kinds::by_kind(group, kind));
+    let owns = kind.is_some_and(|kind| Through::of(group, kind.plural).is_some());
+    let namespace = target.namespace.as_ref().filter(|_| shown && owns);
+    let Some(namespace) = namespace else {
+        return held.take().map(|_| Vec::new());
+    };
+    if held.is_none() {
+        let query = Query {
+            context: target.context.clone(),
+            resource: PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: vec![namespace.clone()],
+            selectors: Selectors::default(),
+        };
+        let replaceable = kind.is_some_and(|kind| {
+            *kind == REPLICA_SETS || Through::of(group, kind.plural) == Some(Through::ReplicaSets)
+        });
+        let replica_sets = Query {
+            resource: REPLICA_SETS.resource(),
+            ..query.clone()
+        };
+        *held = Some(PodRows {
+            rows: hub.rows(query).await.ok()?,
+            replica_sets: if replaceable {
+                hub.rows(replica_sets).await.ok()
+            } else {
+                None
+            },
+            owners: Owners::default(),
+            watched: HashSet::from([uid.into()]),
+            well: HashSet::new(),
+            unsent: false,
+        });
+    }
+    let pods = held.as_mut()?;
+    let drained = pods.rows.drain_shown(false);
+    let replica_sets = pods
+        .replica_sets
+        .as_ref()
+        .map(|replica_sets| replica_sets.drain_shown(false));
+    let mut changed = pods.owners.pods(&drained.delta);
+    if let Some(replica_sets) = &replica_sets {
+        changed.extend(pods.owners.replica_sets(&replica_sets.delta));
+        if moved(&replica_sets.delta) {
+            let watched = std::iter::once(uid.into())
+                .chain(
+                    pods.owners
+                        .replica_sets_of(uid)
+                        .filter_map(|replica_set| replica_set.meta.uid.clone()),
+                )
+                .collect();
+            pods.unsent |= watched != pods.watched;
+            pods.watched = watched;
+        }
+    }
+    let counts_events = object["kind"] == "Deployment";
+    let stirred = counts_events
+        && match &drained.delta {
+            Delta::Reset { .. } => true,
+            Delta::Changed { upserted, removed } => {
+                upserted.iter().any(|pod| {
+                    twigo_cache::owners::controller(&pod.meta)
+                        .is_some_and(|controller| pods.watched.contains(controller))
+                        || pod
+                            .meta
+                            .uid
+                            .as_ref()
+                            .is_some_and(|uid| pods.well.contains(uid))
+                }) || removed
+                    .iter()
+                    .any(|key| matches!(key, RowKey::Uid(uid) if pods.well.contains(uid)))
+            }
+        };
+    pods.unsent |= stirred || changed.iter().any(|uid| pods.watched.contains(uid));
+    let settled = replica_sets.as_ref().is_none_or(|shown| shown.settled());
+    (pods.unsent && settled).then(|| {
+        pods.unsent = false;
+        let running = if counts_events {
+            pods.rows.items()
+        } else {
+            Vec::new()
+        };
+        let told = controlled(&pods.owners, &running, |uid| pods.watched.contains(uid));
+        pods.well = told
+            .iter()
+            .flat_map(|told| &told.well)
+            .map(|uid| uid.as_str().into())
+            .collect();
+        told
+    })
+}
+
+/// The pods that fail or wait, by controller, as the describers read them, and the uids of the
+/// pods of `rows` that do neither, for the controllers that `watched` says.
+pub fn controlled(
+    owners: &Owners,
+    rows: &[Arc<Row>],
+    watched: impl Fn(&str) -> bool,
+) -> Vec<Controlled> {
+    let mut unwell: HashMap<&str, Vec<Unwell>> = HashMap::new();
+    for (uid, controller, restarts) in owners.unwell() {
+        if watched(controller) {
+            unwell.entry(controller).or_default().push(Unwell {
+                uid: uid.to_owned(),
+                restarts,
+            });
+        }
+    }
+    let mut well: HashMap<&str, Vec<String>> = HashMap::new();
+    for pod in rows {
+        if let (Some(uid), Some(controller)) =
+            (&pod.meta.uid, twigo_cache::owners::controller(&pod.meta))
+            && watched(controller)
+            && !owners.is_unwell(uid)
+        {
+            well.entry(controller).or_default().push(uid.to_string());
+        }
+    }
+    let mut controlled: Vec<Controlled> = owners
+        .tallies()
+        .filter(|(uid, _)| watched(uid))
+        .map(|(uid, tally)| Controlled {
+            controller: uid.to_owned(),
+            failing: tally.failing,
+            waiting: tally.waiting,
+            status: tally
+                .failing_status()
+                .map(|(status, count)| (status.to_owned(), count)),
+            pods: unwell.remove(uid).unwrap_or_default(),
+            well: well.remove(uid).unwrap_or_default(),
+        })
+        .collect();
+    controlled.extend(well.into_iter().map(|(uid, well)| Controlled {
+        controller: uid.to_owned(),
+        failing: 0,
+        waiting: 0,
+        status: None,
+        pods: Vec::new(),
+        well,
+    }));
+    controlled.sort_by(|a, b| a.controller.cmp(&b.controller));
+    for controlled in &mut controlled {
+        controlled.pods.sort_by(|a, b| a.uid.cmp(&b.uid));
+        controlled.well.sort();
+    }
+    controlled
+}
+
+pub(crate) fn moved<T>(delta: &Delta<T>) -> bool {
+    match delta {
         Delta::Reset { .. } => true,
         Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
     }
+}
+
+/// Drains a subscription, saying whether anything changed.
+fn drained<T: twigo_cache::store::Item>(subscription: &Subscription<T>) -> bool {
+    moved(&subscription.drain())
 }
 
 /// The cells the server printed for the object, as text: Name, Namespace
@@ -1088,11 +1283,14 @@ fn owned_by(
 }
 
 #[cfg(test)]
+mod crashing;
+#[cfg(test)]
 mod metered;
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tokio::sync::mpsc;
     use twigo_ipc::ErrorKind;
 
     use super::*;
@@ -1114,6 +1312,7 @@ mod tests {
                 history: false,
             },
             None,
+            Arc::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let rest = async |batches: &mut mpsc::UnboundedReceiver<ObjectBatch>| {
@@ -1186,9 +1385,15 @@ mod tests {
     async fn a_part_shown_again_goes_again() {
         let (_fake, (hub, _clients), object) = listed_object();
         let (sender, mut batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(hub, target(), object, SHOWN, None, move |batch| {
-            sender.send(batch).is_ok()
-        });
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            SHOWN,
+            None,
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
         let mut settle = async || {
             let mut sent = Vec::new();
             while let Ok(Some(batch)) =
@@ -1229,22 +1434,164 @@ mod tests {
         assert!(again.iter().any(|batch| batch.events.is_some()));
     }
 
+    fn stamped(line: &str) -> String {
+        format!("2026-12-04T10:00:00.000000000Z {line}\n")
+    }
+
+    fn pod_restarted(restarts: u64) -> Value {
+        json!({
+            "metadata": { "name": "api-0" },
+            "status": { "containerStatuses": [{ "name": "api", "restartCount": restarts }] },
+        })
+    }
+
+    fn crashed_overview() -> Overview {
+        Overview {
+            header: twigo_ipc::Header::default(),
+            sections: vec![twigo_ipc::Section {
+                id: "core.diagnostics".to_owned(),
+                title: "Diagnostics".to_owned(),
+                summary: Vec::new(),
+                tone: None,
+                fold: twigo_ipc::Fold::Open,
+                blocks: vec![Block::Diagnostics {
+                    findings: vec![twigo_ipc::Finding {
+                        tone: twigo_ipc::Tone::Danger,
+                        title: "Container api keeps crashing".to_owned(),
+                        detail: Vec::new(),
+                        message: None,
+                        logs: Some(twigo_ipc::FindingLogs {
+                            container: "api".to_owned(),
+                            previous: true,
+                            last_line: None,
+                        }),
+                    }],
+                }],
+            }],
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_last_line_that_is_read_sends_the_overview_again() {
-        let (_fake, (hub, _clients), object) = listed_object();
-        let mut open = Open::new(hub, target(), object, SHOWN, None, Arc::default());
+        let (fake, (hub, _clients), object) = listed_object();
+        fake.log(stamped("panic: boom"));
+        let mut open = Open::new(
+            hub,
+            target(),
+            object,
+            SHOWN,
+            None,
+            Arc::default(),
+            Arc::default(),
+        );
         open.dirty = Dirty::default();
-        let key: Previous = ("5c2f".into(), "api".to_owned(), 3);
-        open.last_lines
-            .sent
-            .send((key.clone(), Some("panic: boom".to_owned())))
-            .unwrap();
+        open.last_lines.fill(
+            &mut crashed_overview(),
+            &pod_restarted(3),
+            "5c2f",
+            &open.hub,
+            &open.target,
+        );
         open.wake().await;
         assert!(open.dirty.overview);
-        assert_eq!(
-            open.last_lines.lines.get(&key),
-            Some(&Some("panic: boom".to_owned()))
+        let mut shown = crashed_overview();
+        open.last_lines.fill(
+            &mut shown,
+            &pod_restarted(3),
+            "5c2f",
+            &open.hub,
+            &open.target,
         );
+        assert_eq!(line_of(&shown).as_deref(), Some("panic: boom"));
+    }
+
+    fn crashing_pod(touched: &str) -> Value {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "api-0",
+                "namespace": "a",
+                "uid": "5c2f",
+                "labels": { "touched": touched },
+            },
+            "status": {
+                "containerStatuses": [{
+                    "name": "api",
+                    "restartCount": 3,
+                    "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                    "lastState": { "terminated": { "exitCode": 2 } },
+                }],
+            },
+        })
+    }
+
+    fn line_of(overview: &Overview) -> Option<String> {
+        overview
+            .sections
+            .iter()
+            .flat_map(|section| &section.blocks)
+            .find_map(|block| match block {
+                Block::Diagnostics { findings } => findings
+                    .iter()
+                    .find_map(|finding| finding.logs.as_ref())
+                    .and_then(|logs| logs.last_line.clone()),
+                _ => None,
+            })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_last_line_the_cluster_did_not_answer_for_now_is_read_again_by_the_page() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.put("", "pods", Some("a"), crashing_pod("no"));
+        fake.log(stamped("panic: boom"));
+        let log = "/api/v1/namespaces/a/pods/api-0/log".to_owned();
+        fake.state().no_endpoints.insert(log);
+        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
+        let object = hub
+            .object(
+                "kind-test",
+                twigo_kinds::PODS.resource(),
+                Some("a".to_owned()),
+                "api-0",
+            )
+            .unwrap();
+        let (sender, mut batches) = mpsc::unbounded_channel();
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            ObjectParts {
+                overview: true,
+                ..HIDDEN
+            },
+            None,
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
+        let mut lines = async || {
+            let mut seen = Vec::new();
+            while let Ok(Some(batch)) =
+                tokio::time::timeout(std::time::Duration::from_secs(30), batches.recv()).await
+            {
+                opened.ack(batch.seq);
+                seen.extend(batch.overview.as_ref().map(line_of));
+            }
+            seen
+        };
+        assert!(lines().await.iter().all(Option::is_none));
+        let refused = fake.count("/log");
+        assert!(refused >= 1);
+
+        fake.state().no_endpoints.clear();
+        fake.put("", "pods", Some("a"), crashing_pod("yes"));
+        let seen = lines().await;
+        assert_eq!(
+            seen.last(),
+            Some(&Some("panic: boom".to_owned())),
+            "{seen:?}"
+        );
+        assert_eq!(fake.count("/log"), refused + 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1255,9 +1602,15 @@ mod tests {
             panic!("a metrics bug")
         });
         let (sender, mut batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(hub, target(), object, HIDDEN, Some(opening), move |batch| {
-            sender.send(batch).is_ok()
-        });
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            HIDDEN,
+            Some(opening),
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
         let mut sent = Vec::new();
         let last = loop {
             let batch = batches.recv().await.unwrap();
@@ -1313,6 +1666,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         };
@@ -1354,6 +1708,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         }
@@ -1419,6 +1774,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
+            pods: &[],
             usage: None,
             history: None,
         }
@@ -1481,76 +1837,31 @@ mod tests {
         assert!(held.is_none(), "let go once the Overview hides");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_crashed_containers_last_line_is_read_once_per_restart() {
-        let connect: twigo_cache::hub::Connect = Arc::new(|_context| {
-            Box::pin(async {
-                Err(twigo_cache::hub::ConnectError::new(
-                    IpcError::new(ErrorCode::ConnectOther, "no cluster".to_owned()),
-                    twigo_kube::errors::Class::Refused,
-                ))
-            })
-        });
-        let hub = Hub::new(connect);
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped("panic: boom"));
+        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
         let target = Target {
             context: "kind-test".to_owned(),
             namespace: Some("shop".to_owned()),
         };
-        let pod = |restarts: u64| {
-            json!({
-                "metadata": { "name": "api-0" },
-                "status": { "containerStatuses": [{ "name": "api", "restartCount": restarts }] },
-            })
-        };
-        let overview = || Overview {
-            header: twigo_ipc::Header::default(),
-            sections: vec![twigo_ipc::Section {
-                id: "core.diagnostics".to_owned(),
-                title: "Diagnostics".to_owned(),
-                summary: Vec::new(),
-                tone: None,
-                fold: twigo_ipc::Fold::Open,
-                blocks: vec![Block::Diagnostics {
-                    findings: vec![twigo_ipc::Finding {
-                        tone: twigo_ipc::Tone::Danger,
-                        title: "Container api keeps crashing".to_owned(),
-                        detail: Vec::new(),
-                        message: None,
-                        logs: Some(twigo_ipc::FindingLogs {
-                            container: "api".to_owned(),
-                            previous: true,
-                            last_line: None,
-                        }),
-                    }],
-                }],
-            }],
-        };
-        let last_line = |overview: &Overview| {
-            let Block::Diagnostics { findings } = &overview.sections[0].blocks[0] else {
-                unreachable!();
-            };
-            findings[0].logs.as_ref().unwrap().last_line.clone()
-        };
-        let mut lines = LastLines::new();
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(3), "5c2f", &hub, &target);
-        let (key, read) = lines.read.recv().await.unwrap();
-        assert_eq!(
-            (key.clone(), read),
-            (("5c2f".into(), "api".to_owned(), 3), None)
-        );
-        lines.lines.insert(key, Some("panic: boom".to_owned()));
+        let mut lines = LastLines::new(Arc::default());
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(3), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown), None);
+        lines.arrive().await;
 
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(3), "5c2f", &hub, &target);
-        assert_eq!(last_line(&shown).as_deref(), Some("panic: boom"));
-        assert!(lines.read.try_recv().is_err(), "read once");
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(3), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown).as_deref(), Some("panic: boom"));
+        assert_eq!(fake.count("/log"), 1, "read once");
 
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(4), "5c2f", &hub, &target);
-        assert_eq!(last_line(&shown), None);
-        let (key, _) = lines.read.recv().await.unwrap();
-        assert_eq!(key.2, 4, "read again after a restart");
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(4), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown), None);
+        lines.arrive().await;
+        assert_eq!(fake.count("/log"), 2, "read again after a restart");
     }
 
     #[test]

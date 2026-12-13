@@ -105,6 +105,247 @@ test("a space whose discovery failed shows an error dot, active or not", async (
   expect(dot("prod-eu")).toBe("ok");
 });
 
+test("the rail asks Rust to count the failing pods of its spaces in their scopes, again when the active space changes, and shows the latest answer, a failed credential's waiting for the space to open only in the background", async () => {
+  const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
+  const workbench = await mountKube(fake);
+  await settle(1);
+  const latest = () => fake.stream("trouble_watch").request;
+  expect(latest()).toEqual({
+    active: "prod-eu",
+    spaces: [
+      { space: "prod-eu", namespaces: [] },
+      { space: "staging", namespaces: ["payments"] },
+    ],
+  });
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "staging",
+        trouble: {
+          state: "counted",
+          failing: 2,
+          refused: ["ledger", "search"],
+        },
+      },
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "failed",
+          error: wire("server.unauthorized", "Unauthorized"),
+          until: "nextRead",
+        },
+      },
+    ]);
+  });
+  fireEvent.focus(tile("staging 2 pods failing"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "2 pods failingPods of ledger, search not counted: you may not list them",
+  );
+  fireEvent.blur(tile("staging 2 pods failing"));
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: Unauthorized · server.unauthorized",
+  );
+  fireEvent.blur(tile("prod-eu"));
+
+  act(() => {
+    workbench.spaces.select("staging");
+  });
+  await settle(1);
+  expect(latest().active).toBe("staging");
+  const before = fake.stream(
+    "trouble_watch",
+    ({ active }) => active === "prod-eu",
+  );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "staging",
+        trouble: {
+          state: "failed",
+          error: wire("server.forbidden", "pods is forbidden"),
+          until: "newClients",
+        },
+      },
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "failed",
+          error: wire("server.unauthorized", "Unauthorized"),
+          until: "opened",
+        },
+      },
+    ]);
+    before.push([
+      {
+        space: "staging",
+        trouble: { state: "counted", failing: 7, refused: [] },
+      },
+    ]);
+  });
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: you may not list them",
+  );
+  fireEvent.blur(tile("staging"));
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted until you open the space: Unauthorized · server.unauthorized",
+  );
+});
+
+test("a count of none draws no mark and no words, and only the namespaces it leaves out when there are some", async () => {
+  const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
+  await mountKube(fake);
+  await settle(1);
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 0, refused: [] },
+      },
+      {
+        space: "staging",
+        trouble: { state: "counted", failing: 0, refused: ["ledger"] },
+      },
+    ]);
+  });
+  expect(
+    within(tile("prod-eu")).queryByRole("img", { name: /failing/ }),
+  ).toBeNull();
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).not.toContain("not counted");
+  expect(screen.getByRole("tooltip").textContent).not.toContain("failing");
+  fireEvent.blur(tile("prod-eu"));
+  expect(
+    within(tile("staging")).queryByRole("img", { name: /failing/ }),
+  ).toBeNull();
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods of ledger not counted: you may not list them",
+  );
+  expect(screen.getByRole("tooltip").textContent).not.toContain("failing");
+});
+
+test("a failed count says what the core says it waits for, a plugin's timeout the opening of the space and a panic the next read", async () => {
+  const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
+  await mountKube(fake);
+  await settle(1);
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "failed",
+          error: wire("internal.panic", "Twigo stopped this read"),
+          until: "nextRead",
+        },
+      },
+      {
+        space: "staging",
+        trouble: {
+          state: "failed",
+          error: wire("credentials.plugin-timeout", "the plugin timed out"),
+          until: "opened",
+        },
+      },
+    ]);
+  });
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: Twigo stopped this read · internal.panic",
+  );
+  fireEvent.blur(tile("prod-eu"));
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted until you open the space: the plugin timed out · credentials.plugin-timeout",
+  );
+});
+
+test("a space the rail does not read for the namespaces it would have to read says how many, and whose they are", async () => {
+  const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
+  await mountKube(fake);
+  await settle(1);
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "tooManyNamespaces",
+          namespaces: 41,
+          limit: 30,
+          allowed: false,
+        },
+      },
+      {
+        space: "staging",
+        trouble: {
+          state: "tooManyNamespaces",
+          namespaces: 1234,
+          limit: 30,
+          allowed: true,
+        },
+      },
+    ]);
+  });
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: the space names 41 namespaces, more than the 30 counted",
+  );
+  fireEvent.blur(tile("prod-eu"));
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: you may list pods in 1,234 namespaces, more than the 30 counted",
+  );
+});
+
+test("a change of the spaces that leaves the rail's query as it was asks for no new count", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(1);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      recent: [{ uri: "twigo://prod-eu/list/v1/pods", title: "Pods" }],
+    }));
+  });
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(1);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: ["payments"],
+    }));
+  });
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(2);
+});
+
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
   const fake = createFake();
   fake.contexts(context("staging"));

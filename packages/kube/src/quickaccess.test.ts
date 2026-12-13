@@ -1,18 +1,27 @@
 import { act } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { listQuery, type ListedRows, type Resource } from "@twigo/protocol";
 import {
+  IpcError,
+  listQuery,
+  type Attention,
+  type ListedRows,
+  type Resource,
+} from "@twigo/protocol";
+import {
+  attention,
+  cause,
   context,
   createFake,
   podRow,
   POD_COLUMNS,
   RESOURCES,
+  wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import type { QuickAccessContext } from "@twigo/workbench";
+import type { QuickAccessContext, QuickPickItem } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
-import { PODS } from "./kinds";
+import { DEPLOYMENTS, kindIcon, PODS } from "./kinds";
 import { registerKube } from "./register";
 import { namespacesOf } from "./quickaccess";
 import { listUri, objectUri } from "./uri";
@@ -69,6 +78,7 @@ function scripted(): FakeBackend {
   fake.reply("cluster_version", { gitVersion: "v1.33.4" });
   fake.reply("namespaces_list", NAMESPACES);
   fake.reply("list_query", () => listed(AUTH_PODS));
+  fake.reply("attention_query", () => attention());
   return fake;
 }
 
@@ -491,17 +501,511 @@ async function withRecent() {
   return tools;
 }
 
-test("no prefix shows the space's recent editors first, newest first, then the pods", async () => {
-  const { run } = await withRecent();
+const CRASHING = cause({
+  pods: ["checkout-api-4-1", "checkout-api-4-0"].map((name) => ({
+    group: "",
+    version: "v1",
+    kind: "Pod",
+    namespace: "payments",
+    name,
+  })),
+});
+
+const SHORT = cause({
+  workload: { ...CRASHING.workload, name: "web" },
+  finding: {
+    ...cause().finding,
+    tone: "warning",
+    title: "web is short of ready",
+  },
+  failing: 0,
+});
+
+const TOTALS: Readonly<Record<string, number>> = {
+  nodes: 6,
+  pods: 5000,
+  deployments: 12,
+  events: 400,
+};
+
+function counting(fake: FakeBackend) {
+  fake.reply("list_query", ({ query }) =>
+    listed([], { total: TOTALS[query.gvr.resource] ?? 0 }),
+  );
+}
+
+test("no prefix with the field empty shows what needs attention, then the recent editors, then the lists the home counts with their totals and their k9s words", async () => {
+  const { fake, run } = await withRecent();
+  fake.reply("attention_query", () =>
+    attention({ total: 2, causes: [CRASHING, SHORT] }),
+  );
+  counting(fake);
   const all = await run("");
-  const recent = all.items.filter((item) => item.group === "Recent");
-  expect(recent).toMatchObject([
+  const groups = [...new Set(all.items.map((item) => item.group))];
+  expect(groups).toEqual(["Needs attention", "Recent", "Lists"]);
+  const group = (name: string) =>
+    all.items.filter((item) => item.group === name);
+  expect(group("Needs attention")).toMatchObject([
+    {
+      label: "checkout-api can't start on revision 4",
+      description: "payments",
+      kind: "Deployment",
+      state: { tone: "error", label: "2 failing" },
+    },
+    { label: "checkout-api-4-1", description: "payments", kind: "Pod" },
+    { label: "checkout-api-4-0", description: "payments", kind: "Pod" },
+    {
+      label: "web is short of ready",
+      description: "payments",
+      kind: "Deployment",
+      iconTone: "warn",
+    },
+  ]);
+  expect(group("Recent")).toMatchObject([
     { label: "auth-api-config", description: "auth", kind: "ConfigMap" },
     { label: "Pods", description: "auth", kind: "List" },
     { label: "auth-api", description: "auth", kind: "Deployment" },
   ]);
-  expect(all.items.slice(0, 3)).toEqual(recent);
-  expect(all.items[3]?.group).toBe("Pods");
+  expect(group("Lists")).toMatchObject([
+    { label: "Nodes", description: "6 · :no" },
+    { label: "Pods", description: "5,000 · :po" },
+    { label: "Deployments", description: "12 · :deploy" },
+    { label: "Events", description: "400 · :ev" },
+  ]);
+  expect(all.items.every((item) => item.group !== "Pods")).toBe(true);
+});
+
+test("with the field empty it asks Rust for the causes of the space's namespaces and for each list's total without a row, and reads no pod by name", async () => {
+  const { fake, workbench, run } = await kube();
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    namespaces: ["auth", "ledger"],
+  }));
+  counting(fake);
+  await run("  ");
+  expect(fake.requests("attention_query")).toEqual([
+    { space: "prod-eu", namespaces: ["auth", "ledger"] },
+  ]);
+  const queries = fake.requests("list_query");
+  expect(queries.map(({ query }) => query.gvr.resource)).toEqual([
+    "nodes",
+    "pods",
+    "deployments",
+    "events",
+  ]);
+  for (const { query, rows } of queries) {
+    expect(rows).toBe(0);
+    expect(query.namespaces).toEqual(["auth", "ledger"]);
+    expect(query.text).toBeNull();
+  }
+});
+
+test("typing reads the pods by name and asks nothing of the attention", async () => {
+  const { fake, run } = await kube();
+  await run("auth-api");
+  expect(fake.requests("attention_query")).toEqual([]);
+  expect(fake.requests("list_query")).toHaveLength(1);
+});
+
+test("with the field empty a Deployment made again under its name while the old one's pods fail is a row of its own, and no two rows share an id", async () => {
+  const { fake, run } = await kube();
+  const before = { ...CRASHING, uid: "uid-before" };
+  const again = {
+    ...SHORT,
+    uid: "uid-again",
+    workload: CRASHING.workload,
+    finding: { ...SHORT.finding, title: "checkout-api is short of ready" },
+  };
+  fake.reply("attention_query", () =>
+    attention({ total: 2, causes: [before, again] }),
+  );
+  counting(fake);
+  const { items } = await run("");
+  const needing = items.filter((item) => item.group === "Needs attention");
+  expect(needing.map((item) => item.label)).toEqual([
+    "checkout-api can't start on revision 4",
+    "checkout-api-4-1",
+    "checkout-api-4-0",
+    "checkout-api is short of ready",
+  ]);
+  const ids = needing.map((item) => item.id);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test("with the field empty the first five causes show, and a cause or a pod opens its object, a list its list, to the side with ⌘↵", async () => {
+  const { fake, workbench, run } = await kube();
+  const many = Array.from({ length: 7 }, (_, at) => ({
+    ...SHORT,
+    uid: `uid-web-${String(at)}`,
+    workload: { ...SHORT.workload, name: `web-${String(at)}` },
+  }));
+  fake.reply("attention_query", () =>
+    attention({ total: 8, causes: [CRASHING, ...many] }),
+  );
+  counting(fake);
+  const open = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
+  const { items, accept } = await run("");
+  expect(
+    items
+      .filter((item) => item.group === "Needs attention" && item.kind !== "Pod")
+      .map((item) => item.label),
+  ).toEqual([
+    "checkout-api can't start on revision 4",
+    "web is short of ready",
+    "web is short of ready",
+    "web is short of ready",
+    "web is short of ready",
+  ]);
+  await accept(0);
+  expect(open).toHaveBeenLastCalledWith(
+    "twigo://prod-eu/object/apps/v1/deployments/payments/checkout-api",
+    { side: false },
+  );
+  await accept(1, true);
+  expect(open).toHaveBeenLastCalledWith(
+    "twigo://prod-eu/object//v1/pods/payments/checkout-api-4-1",
+    { side: true },
+  );
+  const pods = items.findIndex((item) => item.label === "Pods");
+  await accept(pods);
+  expect(open).toHaveBeenLastCalledWith("twigo://prod-eu/list/v1/pods", {
+    side: false,
+  });
+});
+
+test("with the field empty a refused attention says why among its rows, and a list whose total cannot be had shows its word alone", async () => {
+  const { fake, run } = await kube();
+  fake.refuse("attention_query", "server.forbidden");
+  fake.reply("list_query", ({ query }) => {
+    if (query.gvr.resource === "pods")
+      throw new IpcError("server.forbidden", "You may not list pods.");
+    return listed([], { total: 12 });
+  });
+  const { items } = await run("");
+  expect(items[0]).toMatchObject({
+    group: "Needs attention",
+    disabled: true,
+    code: "server.forbidden",
+  });
+  const lists = items.filter((item) => item.group === "Lists");
+  expect(lists.map((item) => [item.label, item.description])).toEqual([
+    ["Nodes", "12 · :no"],
+    ["Pods", ":po"],
+    ["Deployments", "12 · :deploy"],
+    ["Events", "12 · :ev"],
+  ]);
+});
+
+test("with the field empty and the pods refused in some namespaces, a row after the causes names them", async () => {
+  const { fake, run } = await kube();
+  fake.reply("attention_query", () =>
+    attention({
+      joined: {
+        state: "refusedIn",
+        namespaces: ["ledger", "search"],
+        error: new IpcError("server.forbidden", "You may not list pods."),
+      },
+      total: 1,
+      causes: [CRASHING],
+    }),
+  );
+  counting(fake);
+  const { items } = await run("");
+  const needing = items.filter((item) => item.group === "Needs attention");
+  expect(needing[needing.length - 1]).toMatchObject({
+    label:
+      "Failing pods of ledger, search are not listed: You may not list pods.",
+    code: "server.forbidden",
+    disabled: true,
+  });
+  expect(needing[0]).toMatchObject({
+    label: "checkout-api can't start on revision 4",
+  });
+});
+
+test("with the field empty opened before discovery came, the lists and the causes' icons wait for it", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  counting(fake);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  const { workbench } = await kube(fake);
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  const asked = resolved.provider.items("", opening());
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "ready",
+      cluster: "https://prod-eu.example:6443",
+      resources: [...DISCOVERY],
+    });
+  });
+  const items = await asked;
+  expect(
+    items.filter((item) => item.group === "Lists").map((item) => item.label),
+  ).toEqual(["Nodes", "Pods", "Deployments", "Events"]);
+  expect(items.find((item) => item.group === "Needs attention")?.icon).toBe(
+    kindIcon(DEPLOYMENTS),
+  );
+});
+
+test("with the field empty and discovery that does not come, the causes are asked for at once and the answer follows after 3 s, with them and the recent editors but not the lists", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  counting(fake);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  const { workbench } = await kube(fake);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [{ uri: DEPLOYMENT, title: "auth-api" }],
+  }));
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let items: readonly QuickPickItem[] | undefined;
+    void Promise.resolve(resolved.provider.items("", opening())).then(
+      (answer) => {
+        items = answer;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(fake.requests("attention_query")).toHaveLength(1);
+    expect(items).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(items?.map((item) => [item.group, item.label])).toEqual([
+      ["Needs attention", "checkout-api can't start on revision 4"],
+      ["Needs attention", "checkout-api-4-1"],
+      ["Needs attention", "checkout-api-4-0"],
+      ["Recent", "auth-api"],
+    ]);
+    expect(fake.requests("list_query")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("with the field empty and discovery that comes at 2.9 s, the answer still follows after 3 s, with the totals that came and the other lists by their word alone", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  fake.reply("list_query", ({ query }) =>
+    query.gvr.resource === "pods"
+      ? listed([], { total: TOTALS.pods ?? 0 })
+      : new Promise<ListedRows>(() => undefined),
+  );
+  const { workbench } = await kube(fake);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [{ uri: DEPLOYMENT, title: "auth-api" }],
+  }));
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let items: readonly QuickPickItem[] | undefined;
+    void Promise.resolve(resolved.provider.items("", opening())).then(
+      (answer) => {
+        items = answer;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(2_900);
+    act(() => {
+      fake.stream("resources_watch").push({
+        state: "ready",
+        cluster: "https://prod-eu.example:6443",
+        resources: [...DISCOVERY],
+      });
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fake.requests("list_query")).toHaveLength(4);
+    expect(items).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(
+      items?.map((item) => [item.group, item.label, item.description]),
+    ).toEqual([
+      ["Needs attention", "checkout-api can't start on revision 4", "payments"],
+      ["Needs attention", "checkout-api-4-1", "payments"],
+      ["Needs attention", "checkout-api-4-0", "payments"],
+      ["Recent", "auth-api", "auth"],
+      ["Lists", "Nodes", ":no"],
+      ["Lists", "Pods", "5,000 · :po"],
+      ["Lists", "Deployments", ":deploy"],
+      ["Lists", "Events", ":ev"],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const SHORT_ROW = "web is short of ready";
+
+const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
+  [
+    "pods that were refused",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+    },
+    [SHORT_ROW, "Failing pods are not listed: You may not list pods."],
+    "server.forbidden",
+  ],
+  [
+    "pods past the scope's share",
+    { joined: { state: "pastShare" } },
+    [
+      SHORT_ROW,
+      "Failing pods are not listed: the scope reads more namespaces than its share of the cluster's watches.",
+    ],
+    undefined,
+  ],
+  [
+    "Deployments that were refused",
+    { status: { state: "forbidden", verb: "list", resource: "deployments" } },
+    [SHORT_ROW, "You may not list deployments."],
+    "server.forbidden",
+  ],
+  [
+    "pods and Deployments that were both refused",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "forbidden", verb: "list", resource: "deployments" },
+    },
+    [
+      SHORT_ROW,
+      "Failing pods are not listed: You may not list pods.",
+      "You may not list deployments.",
+    ],
+    "server.forbidden",
+  ],
+  [
+    "the credentials refused for every read",
+    {
+      joined: {
+        state: "refused",
+        error: wire(
+          "server.unauthorized",
+          "The cluster does not accept the credentials.",
+        ),
+      },
+      status: { state: "unauthorized" },
+    },
+    [SHORT_ROW, "The cluster does not accept the credentials."],
+    "server.unauthorized",
+  ],
+  [
+    "the credential plugin failed for every read",
+    {
+      joined: {
+        state: "refused",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+      status: {
+        state: "error",
+        error: wire(
+          "credentials.plugin-failed",
+          "The credential plugin failed.",
+        ),
+      },
+    },
+    [SHORT_ROW, "The credential plugin failed."],
+    "credentials.plugin-failed",
+  ],
+  [
+    "a read that has not listed",
+    { status: { state: "connecting" }, total: 0, causes: [] },
+    ["Not listed yet."],
+    undefined,
+  ],
+  [
+    "a read that is still listing",
+    { status: { state: "syncing", loaded: 40 } },
+    [SHORT_ROW, "Still listing, more may follow."],
+    undefined,
+  ],
+  [
+    "pods refused in some namespaces and a read that is still listing",
+    {
+      joined: {
+        state: "refusedIn",
+        namespaces: ["ledger"],
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "syncing", loaded: 40 },
+    },
+    [
+      SHORT_ROW,
+      "Failing pods of ledger are not listed: You may not list pods.",
+      "Still listing, more may follow.",
+    ],
+    undefined,
+  ],
+  [
+    "pods that were refused and a read that has not listed",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+      status: { state: "connecting" },
+      total: 0,
+      causes: [],
+    },
+    ["Failing pods are not listed: You may not list pods.", "Not listed yet."],
+    undefined,
+  ],
+];
+
+test.each(LEFT_OUT)(
+  "with the field empty and %s a row under the causes says why and cannot be chosen",
+  async (_, rest, labels, code) => {
+    const { fake, run } = await kube();
+    fake.reply("attention_query", () =>
+      attention({ total: 1, causes: [SHORT], ...rest }),
+    );
+    counting(fake);
+    const { items } = await run("");
+    const group = items.filter((item) => item.group === "Needs attention");
+    expect(group.map((item) => item.label)).toEqual(labels);
+    expect(group[group.length - 1]).toMatchObject({
+      disabled: true,
+      ...(code && { code }),
+    });
+  },
+);
+
+test("with the field empty a read that listed everything adds no row to the causes", async () => {
+  const { fake, run } = await kube();
+  fake.reply("attention_query", () => attention({ total: 1, causes: [SHORT] }));
+  counting(fake);
+  const { items } = await run("");
+  expect(
+    items
+      .filter((item) => item.group === "Needs attention")
+      .map((item) => item.label),
+  ).toEqual([SHORT_ROW]);
+});
+
+test("the no-prefix provider says how to search, which the widget shows while the field is empty", async () => {
+  const { workbench } = await kube();
+  expect(workbench.quickAccess.resolve("")?.provider.tip).toBe(
+    "Type to find a pod by name; /regex/ and !name work too.",
+  );
 });
 
 test("no prefix shows the recent editors that match, best first, and opens one", async () => {
@@ -601,7 +1105,7 @@ test("no prefix offers the pods of the namespaces that have listed while another
       },
     }),
   );
-  expect((await run("")).items.map(({ id }) => id)).toEqual(
+  expect((await run("api")).items.map(({ id }) => id)).toEqual(
     [...AUTH_PODS, LEDGER_POD].map(({ id }) => id),
   );
 });

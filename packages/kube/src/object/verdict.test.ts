@@ -135,13 +135,35 @@ test("a Deployment that is 4/4 and past its progress deadline takes the tone of 
   });
 });
 
-test("the list's own tone stays over the core's, and an Overview without findings tells none", () => {
+test("the pill takes the worse of the list's tone and the core's, so a Deployment that is 3/5 while its pods crash reads red", () => {
   const deployment = gvr("apps", "deployments");
+  const cells = read(printed(["Ready", "3/5"]));
+  expect(verdictOf(deployment, cells)?.tone).toBe("warn");
+  expect(verdictOf(deployment, cells, "error")?.tone).toBe("error");
+  expect(verdictOf(deployment, cells, "warn")?.tone).toBe("warn");
+  expect(verdictOf(deployment, cells, "ok")?.tone).toBe("warn");
+  const pod = verdictOf(gvr("", "pods"), read(printed(["Status", "Error"])));
+  expect(pod?.tone).toBe("error");
   expect(
-    verdictOf(deployment, read(printed(["Ready", "3/4"])), "error")?.tone,
-  ).toBe("warn");
+    verdictOf(gvr("", "pods"), read(printed(["Status", "Error"])), "warn")
+      ?.tone,
+  ).toBe("error");
   expect(foundTone(undefined)).toBeUndefined();
   expect(
     foundTone({ ...PAST_ITS_DEADLINE, sections: [section("core.pod", {})] }),
   ).toBeUndefined();
+});
+
+test("a kind whose health the core joins and the server prints no word of has no pill, whatever its findings say", () => {
+  for (const [group, resource, cells] of [
+    ["apps", "statefulsets", printed(["Ready", "1/2"])],
+    ["apps", "daemonsets", printed(["Ready", "3"], ["Health", "failing"])],
+    ["apps", "replicasets", printed(["Ready", "3"], ["Health", "failing"])],
+    ["batch", "jobs", printed(["Status", "Running"])],
+  ] as const) {
+    expect(
+      verdictOf(gvr(group, resource), read(cells), "error"),
+      resource,
+    ).toBeUndefined();
+  }
 });

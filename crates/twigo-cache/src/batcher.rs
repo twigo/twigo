@@ -15,6 +15,10 @@
 //! again only when the text changes, since it holds just the rows that the
 //! text keeps. The batch that reflects a change carries its number.
 //!
+//! A list of a kind that owns pods also reads their pods through a [`Join`], drained at each
+//! flush like its rows (ARCHITECTURE 3.4), and says which of its rows have pods that fail or
+//! wait as the Health column.
+//!
 //! A list of pods or nodes whose context serves metrics also joins them
 //! (ARCHITECTURE 3.6): it asks the poller for the namespaces of its window at
 //! each flush, and for nothing before its first window, while its metric
@@ -31,7 +35,7 @@ use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{IpcError, ListBatch, ViewState};
 
 use crate::flush::{Batches, Running};
-use crate::hub::{Shown, Subscription};
+use crate::hub::{Join, Shown, Subscription};
 use crate::metrics::{FIRST_ANSWER, INTERVAL, Opening, Reader};
 use crate::table::Row;
 use crate::view::{QueryView, Shape, Spec};
@@ -87,10 +91,11 @@ impl Batcher {
         source: impl Source,
         spec: Spec,
         metrics: Option<Opening>,
+        join: Option<Join>,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
         Self {
-            running: Running::spawn(item, Run::new(source, spec, metrics), send),
+            running: Running::spawn(item, Run::new(source, spec, metrics, join), send),
             newest_view: Mutex::new(0),
         }
     }
@@ -149,6 +154,7 @@ struct Run<S> {
     view: QueryView,
     opening: Option<Opening>,
     metrics: Option<Reader>,
+    join: Option<Join>,
     range: Option<(u32, u32)>,
     reading: bool,
     reshaped: Option<(u32, Shape)>,
@@ -157,12 +163,17 @@ struct Run<S> {
 }
 
 impl<S: Source> Run<S> {
-    fn new(source: S, spec: Spec, opening: Option<Opening>) -> Self {
+    fn new(source: S, spec: Spec, opening: Option<Opening>, join: Option<Join>) -> Self {
+        let mut view = QueryView::new(spec);
+        if join.is_some() {
+            view.joining();
+        }
         Self {
             source,
-            view: QueryView::new(spec),
+            view,
             opening,
             metrics: None,
+            join,
             range: None,
             reading: false,
             reshaped: None,
@@ -233,6 +244,9 @@ impl<S: Source> Batches for Run<S> {
             }
             None => false,
         };
+        if let Some(join) = &mut self.join {
+            self.view.join(join.read());
+        }
         let Shown {
             delta,
             status,
@@ -277,6 +291,8 @@ impl<S: Source> Batches for Run<S> {
     }
 }
 
+#[cfg(test)]
+mod joined;
 #[cfg(test)]
 mod metered;
 
@@ -373,7 +389,7 @@ mod tests {
         (fake, hub, subscription, spec): (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec),
     ) -> Rig {
         let (sender, batches) = mpsc::unbounded_channel();
-        let batcher = Batcher::spawn("list", subscription, spec, None, move |batch| {
+        let batcher = Batcher::spawn("list", subscription, spec, None, None, move |batch| {
             sender.send((Instant::now(), batch)).is_ok()
         });
         Rig {
@@ -428,9 +444,14 @@ mod tests {
             sleep(Duration::from_secs(5)).await;
             panic!("a metrics bug")
         });
-        let batcher = Batcher::spawn("list", subscription, spec, Some(opening), move |batch| {
-            sender.send(batch).is_ok()
-        });
+        let batcher = Batcher::spawn(
+            "list",
+            subscription,
+            spec,
+            Some(opening),
+            None,
+            move |batch| sender.send(batch).is_ok(),
+        );
         batcher.set_window(0, 100, false);
         let mut sent = Vec::new();
         let last = loop {
@@ -456,6 +477,7 @@ mod tests {
         let (_, first) = rig.next().await;
         assert_eq!(first.seq, 1);
         assert_eq!(first.status, ViewState::Ready, "listed while it waited");
+        assert_eq!(first.joined, None, "a list of pods joins none");
         assert_eq!(first.total, 1);
         assert_eq!(first.window.unwrap().ids.len(), 1, "with its rows");
     }

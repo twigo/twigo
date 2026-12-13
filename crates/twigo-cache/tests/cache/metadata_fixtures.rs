@@ -155,3 +155,54 @@ fn a_metadata_row_takes_the_time_its_response_arrived() {
             .all(|row| row.meta.received == at.as_millisecond())
     );
 }
+
+fn revisions_list() -> Vec<u8> {
+    let item = |name: &str, annotations: serde_json::Value| {
+        serde_json::json!({
+            "metadata": { "name": name, "uid": name, "annotations": annotations },
+        })
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "kind": "PartialObjectMetadataList",
+        "apiVersion": "meta.k8s.io/v1",
+        "metadata": { "resourceVersion": "10" },
+        "items": [
+            item("api-7f9c8d6b5", serde_json::json!({
+                "deployment.kubernetes.io/revision": "4",
+                "deployment.kubernetes.io/desired-replicas": "5",
+            })),
+            item("api-bare", serde_json::json!({ "note": "no revision" })),
+            item("api-plain", serde_json::Value::Null),
+        ],
+    }))
+    .unwrap()
+}
+
+fn cells(page: &twigo_cache::decode::Page) -> Vec<Vec<twigo_cache::table::Cell>> {
+    page.items.iter().map(|row| row.cells.to_vec()).collect()
+}
+
+#[test]
+fn a_metadata_row_keeps_no_cell_whatever_its_annotations_say() {
+    let page = MetaDecoder
+        .decode_list(&revisions_list(), RECEIVED)
+        .unwrap();
+    assert!(cells(&page).iter().all(Vec::is_empty));
+    let line = serde_json::json!({
+        "type": "MODIFIED",
+        "object": {
+            "kind": "PartialObjectMetadata",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": {
+                "name": "api-7f9c8d6b5",
+                "uid": "u",
+                "annotations": { "deployment.kubernetes.io/revision": "5" },
+            },
+        },
+    })
+    .to_string();
+    let Event::Upsert(row) = MetaDecoder.decode_event(line.as_bytes(), RECEIVED).unwrap() else {
+        unreachable!()
+    };
+    assert!(row.cells.is_empty());
+}

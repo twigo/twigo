@@ -75,6 +75,8 @@ export interface QuickAccessProvider {
   readonly placeholder: string;
   /** What `?` says about the prefix. */
   readonly help: string;
+  /** How to search, quiet under the rows while the field is empty. */
+  readonly tip?: string;
   /** Names the prefix in the footer of keys, as `Commands`; without it the prefix stays out of the footer. */
   readonly hint?: string;
   /** What Enter does to a row, in the footer: `Open` unless it says. */

@@ -6,6 +6,7 @@ mod access;
 mod action;
 mod apply;
 mod approval;
+mod attention;
 mod channel;
 pub mod command;
 mod credentials;
@@ -48,6 +49,7 @@ pub use apply::{
 pub use approval::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId, NoDiff,
 };
+pub use attention::{Attention, AttentionBatch, Cause, Change, Changes};
 pub use channel::{Frame, Message, NoChannel};
 pub use command::NAMES;
 pub use credentials::{
@@ -73,8 +75,8 @@ pub use helm::{
 pub use keyboard::{KeyMapping, KeyboardLayout};
 pub use list::{
     Ack, Cell, Column, ColumnKind, ColumnValues, FirstRows, Grouping, Gvr, ListBatch, ListQuery,
-    ListedRows, MetricsState, Part, PartState, Parts, Row, RowGroup, RowId, SetView, SetWindow,
-    Sort, SubscriptionId, ValueCount, ViewState, Window,
+    ListedRows, MetricsState, Part, PartState, Parts, PodsJoin, Row, RowGroup, RowId, SetView,
+    SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Window,
 };
 pub use logs::{
     AnsiColor, Bucket, Containers, DownloadLogs, Histogram, Level, LevelFilter, LogAround,
@@ -104,7 +106,10 @@ pub use shell::{
     OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,
     ShellMessage, ShellPod, ShellResize, ShellTarget,
 };
-pub use space::{Catalog, CatalogFailure, Context, ContextColor, Space};
+pub use space::{
+    Catalog, CatalogFailure, Context, ContextColor, Space, SpaceScope, SpaceTrouble, Trouble,
+    TroubleQuery, TroubleUntil,
+};
 pub use state::{StateEntry, StateSnapshot};
 pub use terminal::{
     AnswerKubeconfigOffer, KubeconfigNames, KubeconfigOffer, KubeconfigOfferAnswer,

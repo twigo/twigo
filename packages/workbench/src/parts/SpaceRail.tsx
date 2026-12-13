@@ -3,6 +3,8 @@ import type { ContextAccess, Space } from "@twigo/protocol";
 import {
   ActionContextMenu,
   cn,
+  Count,
+  CutInTheMiddle,
   StatusDot,
   Tooltip,
   TooltipContent,
@@ -12,6 +14,7 @@ import { accessOfSpace, chipLabel, lockOf } from "../spaces/modes";
 import type { SpaceConnection } from "../spaces/status";
 import { useChanges, useWorkbench } from "../react";
 import { SpaceTile } from "./SpaceTile";
+import { NAME_FLOOR, NAME_SEPARATOR } from "./strip";
 
 /**
  * The open spaces as tiles, Lens's hotbar (ARCHITECTURE 4.2): one per
@@ -87,6 +90,19 @@ export function SpaceRail() {
   );
 }
 
+/** What fails in the space, counted on the tile's top right corner, which the lock and the dot below leave free. */
+function FailingMark({ count, words }: { count: number; words: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={words}
+      className="absolute -top-[5px] -right-[5px] flex h-[13px] min-w-[13px] items-center justify-center rounded-sm bg-shell px-0.5 text-2xs leading-[13px] font-medium"
+    >
+      <Count value={count} tone="error" />
+    </span>
+  );
+}
+
 /** A lock on the tile's bottom left corner, which the connection dot at the right one leaves free. */
 function LockMark({ lock }: { lock: "shut" | "open" }) {
   const Icon = lock === "open" ? LockOpen : Lock;
@@ -121,6 +137,8 @@ function RailTile({
     access && (lock || access.source.kind === "unmarked")
       ? chipLabel(access)
       : undefined;
+  const failing = state?.failing;
+  const counted = failing && "count" in failing ? failing : undefined;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -155,14 +173,35 @@ function RailTile({
                 className="absolute -right-[3px] -bottom-[3px] size-[9px] ring-2 ring-shell"
               />
             )}
+            {counted && (
+              <>
+                {" "}
+                <FailingMark {...counted} />
+              </>
+            )}
           </SpaceTile>
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" className="flex items-center gap-2">
-        <span>{space.contexts.join(" + ")}</span>
-        {words && <span className="text-support">{words}</span>}
-        {shortcut && <span className="text-support">{shortcut}</span>}
-        {state && <span className="text-support">{state.label}</span>}
+      <TooltipContent
+        side="right"
+        className="max-w-(--radix-tooltip-content-available-width)"
+      >
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <span className="min-w-0">
+            <CutInTheMiddle
+              text={space.contexts.join(" + ")}
+              floor={NAME_FLOOR}
+              separator={NAME_SEPARATOR}
+            />
+          </span>
+          {words && <span className="text-support">{words}</span>}
+          {shortcut && <span className="text-support">{shortcut}</span>}
+          {state && <span className="text-support">{state.label}</span>}
+          {counted && <span className="text-support">{counted.words}</span>}
+        </div>
+        {failing?.uncounted && (
+          <p className="max-w-sm text-support">{failing.uncounted}</p>
+        )}
       </TooltipContent>
     </Tooltip>
   );

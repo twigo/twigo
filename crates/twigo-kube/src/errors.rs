@@ -29,6 +29,7 @@ pub fn request(error: &kube::Error) -> IpcError {
             let code = match error {
                 CredentialError::Run(run) | CredentialError::SignInFailed(run) => plugin_code(run),
                 CredentialError::SignInNeeded => ErrorCode::CredentialsSignInNeeded,
+                CredentialError::NotKept => ErrorCode::CredentialsNotKept,
             };
             (code, error.to_string())
         }
@@ -81,7 +82,12 @@ pub fn classify(error: &kube::Error) -> Class {
     if matches!(error, kube::Error::Api(status) if status.code == 410) {
         return Class::Gone;
     }
-    let code = request(error).code;
+    class(request(error).code)
+}
+
+/// The class of a failure that [`request`] gave `code`, for a reader that
+/// has only the error it made: a `410` is [`Class::Refused`] here.
+pub fn class(code: ErrorCode) -> Class {
     match code {
         ErrorCode::PolicyBlocked => Class::Blocked,
         // A plugin whose run panicked is `internal.panic` (`plugin_code`).

@@ -9,6 +9,7 @@ const group = (
   revision: number,
   [ready, unready, missing]: [number, number, number],
   tone: ReplicaSetPods["tone"],
+  crashing = 0,
 ): ReplicaSetPods => ({
   revision,
   replicaSet: {
@@ -21,6 +22,7 @@ const group = (
   ready,
   unready,
   missing,
+  crashing,
   tone,
 });
 
@@ -51,6 +53,17 @@ test("the bar draws the desired pods oldest revision first and the lines say the
     "revision 4 checkout-api-r4 0 of 2 ready",
     "revision 3 checkout-api-r3 3 of 3 ready",
   ]);
+});
+
+test("a revision whose pods crash says how many in the error tone, and draws its segments red", () => {
+  const { fills } = view({
+    desired: 5,
+    groups: [group(3, [3, 0, 0], "success"), group(4, [0, 2, 0], "danger", 2)],
+  });
+  expect(fills()).toEqual(["ok", "ok", "ok", "error", "error"]);
+  const [crashing] = screen.getAllByText(/of \d ready/);
+  expect(crashing?.textContent).toBe("0 of 2 ready · 2 failing");
+  expect(crashing?.className).toContain("text-error");
 });
 
 test("a line's count takes its pods' tone and a ReplicaSet's name opens it", () => {

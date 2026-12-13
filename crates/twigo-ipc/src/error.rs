@@ -183,6 +183,9 @@ error_codes! {
     CredentialsSignInNeeded = "credentials.sign-in-needed", Unauthorized;
     /// kuberc's policy does not let the plugin run (ARCHITECTURE 6.2).
     CredentialsPluginDenied = "credentials.plugin-denied", Unauthorized;
+    /// The context's provider keeps no credential that lasts, and a read in
+    /// the background never gets one (ARCHITECTURE 6.2).
+    CredentialsNotKept = "credentials.not-kept", Unauthorized;
 
     // kubectl's kuberc, whose policy says which plugins may run.
     /// The kuberc that kubectl in the login shell reads cannot be used, so

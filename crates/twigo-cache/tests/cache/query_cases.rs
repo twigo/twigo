@@ -1,20 +1,20 @@
 //! The query cases (`tests/cases/query-cases.json`), through Rust's query
 //! view. A list's CPU and Memory columns are the poller's samples joined to
-//! the rows, not cells of the rows' own.
+//! the rows, not cells of the rows' own, and so is a Health column, where a list has pods.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
-use twigo_cache::hub::Delta;
+use twigo_cache::hub::{Delta, JoinRead};
 use twigo_cache::meta::{Meta, Owner};
 use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, ListQuery, Parts, RowGroup, Sort,
-    ValueCount, ViewState,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, ListQuery, Parts, PodsJoin,
+    RowGroup, Sort, ValueCount, ViewState,
 };
 
 const CASES: &str = include_str!("../cases/query-cases.json");
@@ -31,7 +31,15 @@ struct List {
     namespaced: bool,
     columns: Vec<twigo_ipc::Column>,
     rows: Vec<CaseRow>,
+    #[serde(default)]
+    pods: Vec<CasePod>,
     cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct CasePod {
+    of: String,
+    status: String,
 }
 
 #[derive(Deserialize)]
@@ -54,9 +62,12 @@ struct CaseOwner {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Case {
     name: String,
     query: CaseQuery,
+    #[serde(default)]
+    refused_in: Vec<String>,
     window: (u32, u32),
     expect: Expect,
 }
@@ -105,7 +116,7 @@ fn column(column: &twigo_ipc::Column) -> Option<Column> {
             Wire::Date => ColumnKind::Date,
             Wire::Age => ColumnKind::Age,
             Wire::Other => ColumnKind::Other,
-            Wire::Cpu | Wire::Memory => return None,
+            Wire::Cpu | Wire::Memory | Wire::Health => return None,
         },
         format: "".into(),
         priority: column.priority,
@@ -145,11 +156,14 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
             owners: row
                 .owners
                 .iter()
-                .map(|owner| Owner {
-                    kind: "ReplicaSet".into(),
-                    name: owner.uid.as_str().into(),
-                    uid: owner.uid.as_str().into(),
-                    controller: owner.controller,
+                .map(|owner| {
+                    Owner::new(
+                        "apps/v1".into(),
+                        "ReplicaSet".into(),
+                        owner.uid.as_str().into(),
+                        owner.uid.as_str().into(),
+                        owner.controller,
+                    )
                 })
                 .collect(),
             created: row.created.map(|created| created.as_millisecond()),
@@ -157,6 +171,61 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
             generated: None,
         },
         cells,
+    }
+}
+
+fn pods(list: &List, refused: &[String]) -> Delta<Row> {
+    let columns: Arc<[Column]> = ["Name", "Ready", "Status"]
+        .into_iter()
+        .map(|name| Column {
+            name: name.into(),
+            kind: ColumnKind::String,
+            format: "".into(),
+            priority: 0,
+            prints_duration: false,
+        })
+        .collect();
+    let rows = list
+        .pods
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pod)| {
+            let controller = list
+                .rows
+                .iter()
+                .position(|row| row.name == pod.of)
+                .unwrap_or_else(|| panic!("a row named {}", pod.of));
+            if list.rows[controller]
+                .namespace
+                .as_ref()
+                .is_some_and(|namespace| refused.contains(namespace))
+            {
+                return None;
+            }
+            let mut meta = row(&list.rows[controller], Vec::new(), &[], controller).meta;
+            meta.name = format!("pod-{at}").into();
+            meta.uid = Some(format!("pod-{at}").into());
+            meta.labels = Box::default();
+            meta.owners = Box::new([Owner::new(
+                "apps/v1".into(),
+                "StatefulSet".into(),
+                pod.of.as_str().into(),
+                format!("uid-{controller}").into(),
+                true,
+            )]);
+            Some(Arc::new(Row {
+                meta,
+                cells: Box::new([
+                    Cell::Text(format!("pod-{at}").into()),
+                    Cell::Text("0/1".into()),
+                    Cell::Text(pod.status.as_str().into()),
+                ]),
+            }))
+        })
+        .collect();
+    Delta::Reset {
+        rows,
+        columns: Some(columns),
     }
 }
 
@@ -262,10 +331,32 @@ fn the_query_cases_pass() {
                 nodes: true,
             });
             view.set_window(case.window.0, case.window.1);
+            if !list.pods.is_empty() {
+                view.joining();
+                view.join(JoinRead {
+                    pods: Some(pods(list, &[])),
+                    replica_sets: None,
+                    state: PodsJoin::Read,
+                    status: ViewState::Ready,
+                    settled: true,
+                });
+            }
             view.apply(Delta::Reset {
                 rows,
                 columns: Some(Arc::clone(&columns)),
             });
+            if !case.refused_in.is_empty() {
+                view.join(JoinRead {
+                    pods: Some(pods(list, &case.refused_in)),
+                    replica_sets: None,
+                    state: PodsJoin::RefusedIn {
+                        namespaces: case.refused_in.clone(),
+                        error: IpcError::new(ErrorCode::ServerForbidden, "pods is forbidden"),
+                    },
+                    status: ViewState::Ready,
+                    settled: true,
+                });
+            }
             view.samples(Update {
                 changes: samples,
                 ..Update::default()

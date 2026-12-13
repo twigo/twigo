@@ -1,13 +1,18 @@
-import type { LucideIcon } from "lucide-react";
+import { TriangleAlert, type LucideIcon } from "lucide-react";
 import {
   isHelmList,
   lowerAscii,
   listQuery,
+  showsRows,
   toIpcError,
+  type Attention,
   type Backend,
+  type Cause,
   type Column,
+  type Gvr,
   type ListedRows,
   type ListQuery,
+  type ObjectRef,
   type Resource,
   type Row,
 } from "@twigo/protocol";
@@ -27,10 +32,25 @@ import {
 } from "@twigo/workbench";
 import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
-import { kindIcon, PODS, pluralTitle } from "./kinds";
+import {
+  NOT_LISTED_YET,
+  podsUnread,
+  STILL_LISTING,
+  unreadLead,
+} from "./home/attention";
+import {
+  DEPLOYMENTS,
+  EVENTS,
+  kindIcon,
+  NODES,
+  PODS,
+  pluralTitle,
+} from "./kinds";
 import { namespaceWords } from "./list/scope";
+import { refResource, refUri } from "./object/useObject";
 import type { ListServices } from "./services";
 import { listUri, parseListUri, parseObjectUri } from "./uri";
+import { viewProblem } from "./viewProblem";
 
 /** A `:` query in k9s's grammar: `po payments /api app=web @prod-eu`. */
 interface K9sQuery {
@@ -348,12 +368,82 @@ export function firstByName(
 }
 
 const RECENT = "recent:";
+const ATTENTION = "attention:";
+const LIST = "list:";
+
+const NEEDS_ATTENTION = "Needs attention";
+
+/** How many causes the empty field shows, each with its pods. */
+const CAUSES = 5;
+
+/** How long the empty field waits from its open, for discovery and the totals together: as long as `list_query` waits for a list that has not listed (ARCHITECTURE 4.5). */
+const EMPTY_WAIT = 3_000;
+
+const notice = (id: string, label: string): QuickPickItem => ({
+  id,
+  label,
+  icon: TriangleAlert,
+  iconTone: "warn",
+  group: NEEDS_ATTENTION,
+  disabled: true,
+});
+
+function podsLeftOut(answered: Attention): QuickPickItem | undefined {
+  const joined = podsUnread(answered);
+  if (!joined) return undefined;
+  const id = `${ATTENTION}pods`;
+  const lead = unreadLead(joined);
+  return joined.state === "pastShare"
+    ? notice(id, lead)
+    : problemRow(
+        id,
+        {
+          code: joined.error.code,
+          message: `${lead}${joined.error.message}`,
+        },
+        NEEDS_ATTENTION,
+      );
+}
+
+function statusLeftOut({
+  status,
+  causes,
+}: Attention): QuickPickItem | undefined {
+  const id = `${ATTENTION}status`;
+  const problem = viewProblem(status, "what needs attention");
+  if (problem?.error) {
+    return problemRow(
+      id,
+      { code: problem.error.code, message: problem.body },
+      NEEDS_ATTENTION,
+    );
+  }
+  if (showsRows(status)) return undefined;
+  return notice(id, causes.length > 0 ? STILL_LISTING : NOT_LISTED_YET);
+}
 
 /**
- * No prefix: the active space's recent editors that match, then its pods by
- * name, filtered in Rust as the live upstream serves them. Picking a pod
- * opens its list with its details shown, without a GET; ⌘↵ opens either to
- * the side.
+ * The rows under the causes that say what they leave out, as the home's notes
+ * do and in their order: pods not read, then a refusal of the item's own
+ * reads, or that it has not listed or still lists. None where everything was
+ * read.
+ */
+function leftOut(answered: Attention): QuickPickItem[] {
+  return [podsLeftOut(answered), statusLeftOut(answered)].filter(
+    (row) => row !== undefined,
+  );
+}
+
+/** The lists the home counts, which the empty field shows with their totals. */
+const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
+
+/**
+ * No prefix: with the field empty what needs attention, the causes that
+ * Rust folds and their pods, then the space's recent editors, then the lists
+ * the home counts with their totals and the word `:` opens each by; with
+ * text, the recent editors that match, then the pods by name, filtered in
+ * Rust as the live upstream serves them. Picking a pod opens its list with
+ * its details shown, without a GET; ⌘↵ opens either to the side.
  */
 export function resourceProvider(
   workbench: Workbench,
@@ -364,20 +454,162 @@ export function resourceProvider(
     QuickPickItem,
     { space: string; columns: readonly Column[]; row: Row }
   >();
+  const objects = new WeakMap<
+    QuickPickItem,
+    { space: string; target: ObjectRef }
+  >();
+  const lists = new WeakMap<QuickPickItem, { space: string; gvr: Gvr }>();
+
+  const discovered = (
+    space: string,
+    expired: Promise<undefined>,
+  ): Promise<readonly Resource[]> =>
+    Promise.race([
+      discovery.resources(space).catch((): readonly Resource[] => []),
+      expired.then((): readonly Resource[] => []),
+    ]);
+
+  const needingAttention = async (
+    space: string,
+    known: Promise<readonly Resource[]>,
+  ): Promise<QuickPickItem[]> => {
+    let answered;
+    try {
+      answered = await backend.invoke("attention_query", {
+        space,
+        namespaces: [...spaces.state(space).namespaces],
+      });
+    } catch (error) {
+      return [
+        problemRow("attention:refused", toIpcError(error), NEEDS_ATTENTION),
+      ];
+    }
+    const resources = await known;
+    const icon = (target: ObjectRef) => {
+      const resource = refResource(resources, target);
+      return resource && kindIcon(resource.gvr);
+    };
+    const row = (
+      id: string,
+      target: ObjectRef,
+      label: string,
+      rest: Partial<QuickPickItem>,
+    ): QuickPickItem => {
+      const item: QuickPickItem = {
+        id: `${ATTENTION}${id}`,
+        label,
+        ...(target.namespace && { description: target.namespace }),
+        kind: target.kind,
+        group: NEEDS_ATTENTION,
+        ...rest,
+      };
+      objects.set(item, { space, target });
+      return item;
+    };
+    const causes = answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
+      const { uid, workload, finding, failing, pods } = cause;
+      const shown = icon(workload);
+      return [
+        row(uid, workload, finding.title, {
+          ...(shown && { icon: shown }),
+          ...(failing > 0
+            ? {
+                state: {
+                  tone: "error" as const,
+                  label: `${String(failing)} failing`,
+                },
+              }
+            : { iconTone: "warn" as const }),
+        }),
+        ...pods.map((pod) =>
+          row(`${uid}/${pod.name}`, pod, pod.name, { icon: kindIcon(PODS) }),
+        ),
+      ];
+    });
+    return [...causes, ...leftOut(answered)];
+  };
+
+  const homeLists = async (
+    space: string,
+    known: Promise<readonly Resource[]>,
+    expired: Promise<undefined>,
+  ): Promise<QuickPickItem[]> => {
+    const resources = await known;
+    const namespaces = [...spaces.state(space).namespaces];
+    const served = HOME_LISTS.flatMap((gvr) =>
+      resources.filter((resource) => sameGvr(resource.gvr, gvr)),
+    );
+    return Promise.all(
+      served.map(async (resource) => {
+        const total = await Promise.race([
+          backend
+            .invoke("list_query", {
+              query: listQuery({
+                space,
+                gvr: resource.gvr,
+                namespaced: resource.namespaced,
+                namespaces,
+              }),
+              rows: 0,
+            })
+            .then(
+              (listed) => (showsRows(listed.status) ? listed.total : undefined),
+              () => undefined,
+            ),
+          expired,
+        ]);
+        const item: QuickPickItem = {
+          id: `${LIST}${gvrId(resource)}`,
+          label: pluralTitle(resource.kind, resource.gvr.resource),
+          description: [
+            total?.toLocaleString("en"),
+            `:${resource.shortNames[0] ?? resource.gvr.resource}`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          icon: kindIcon(resource.gvr),
+          group: "Lists",
+        };
+        lists.set(item, { space, gvr: resource.gvr });
+        return item;
+      }),
+    );
+  };
+
   return {
     prefix: "",
     placeholder: "Go to a recent editor or a pod by name",
     help: "Go to a resource",
+    tip: "Type to find a pod by name; /regex/ and !name work too.",
     toSide: true,
     async items(filter) {
       const space = spaces.active;
       if (!space) return [];
+      const recentFor = (resources: readonly Resource[]) =>
+        filtered(
+          recent.list(space.id).map((entry) => recentItem(entry, resources)),
+          filter,
+        );
+      if (filter.trim() === "") {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<undefined>((resolve) => {
+          timer = setTimeout(resolve, EMPTY_WAIT, undefined);
+        });
+        try {
+          const known = discovered(space.id, expired);
+          const [attention, resources, home] = await Promise.all([
+            needingAttention(space.id, known),
+            known,
+            homeLists(space.id, known, expired),
+          ]);
+          return [...attention, ...recentFor(resources), ...home];
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       const served = discovery.last(space.id);
       const resources = served?.state === "ready" ? served.value : [];
-      const recents = filtered(
-        recent.list(space.id).map((entry) => recentItem(entry, resources)),
-        filter,
-      );
+      const recents = recentFor(resources);
       let snapshot: ListedRows;
       try {
         snapshot = await firstByName(
@@ -426,10 +658,22 @@ export function resourceProvider(
       });
       return [...recents, ...pods];
     },
-    accept(item, _filter, _context, options) {
+    async accept(item, _filter, _context, options) {
       const side = options?.side ?? false;
       if (item.id.startsWith(RECENT)) {
         editors.open(item.id.slice(RECENT.length), { side });
+        return;
+      }
+      const list = lists.get(item);
+      if (list) {
+        editors.open(listUri({ space: list.space, gvr: list.gvr }), { side });
+        return;
+      }
+      const object = objects.get(item);
+      if (object) {
+        const known = await discovery.resources(object.space);
+        const uri = refUri(object.space, known, object.target);
+        if (uri) editors.open(uri, { side });
         return;
       }
       const pick = picks.get(item);

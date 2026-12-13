@@ -4,12 +4,13 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { context, unlocked } from "@twigo/protocol/testing";
+import { context, space, unlocked } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
-import type { SpaceConnection } from "../spaces/status";
+import type { SpaceConnection, SpaceCount } from "../spaces/status";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import { initials } from "./spaceBadge";
@@ -109,6 +110,104 @@ test("a tile's dot and tooltip follow its connection, and a tile without one has
   expect(screen.getByRole("tooltip").textContent).toBe(
     "prod-euProduction · read-only⌘1",
   );
+});
+
+test("a tile counts what fails in its space and is named with it, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const changes = new Changes();
+  const failing = new Map<string, SpaceCount>([
+    [
+      "prod-eu",
+      {
+        count: 2,
+        words: "2 pods failing",
+        uncounted: "Pods of ledger not counted: you may not list them",
+      },
+    ],
+    ["dev", { uncounted: "Pods not counted: you may not list them" }],
+  ]);
+  workbench.spaceStatus.register({
+    changes,
+    status: (space) => {
+      const count = failing.get(space);
+      return { tone: "idle", label: "Idle", ...(count && { failing: count }) };
+    },
+  });
+  render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
+  const prod = screen.getByRole("button", { name: "prod-eu 2 pods failing" });
+  expect(
+    within(prod).getByRole("img", { name: "2 pods failing" }).textContent,
+  ).toBe("2");
+  fireEvent.focus(prod);
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "prod-euProduction · read-only⌘1Idle2 pods failingPods of ledger not counted: you may not list them",
+  );
+  fireEvent.blur(prod);
+
+  const staging = screen.getByRole("button", { name: "staging" });
+  expect(within(staging).queryByRole("img", { name: /failing/ })).toBeNull();
+  fireEvent.focus(staging);
+  expect(screen.getByRole("tooltip").textContent).toBe("staging⌘2Idle");
+  fireEvent.blur(staging);
+
+  const dev = screen.getByRole("button", { name: "dev" });
+  fireEvent.focus(dev);
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "dev⌘3IdlePods not counted: you may not list them",
+  );
+  fireEvent.blur(dev);
+
+  failing.set("prod-eu", { count: 1_204, words: "1,204 pods failing" });
+  act(() => {
+    changes.emit();
+  });
+  expect(
+    within(
+      screen.getByRole("button", { name: "prod-eu 1,204 pods failing" }),
+    ).getByRole("img", { name: "1,204 pods failing" }).textContent,
+  ).toBe("1,204");
+});
+
+test("a tile's tooltip is bounded by the room Radix leaves beside the rail, keeps its facts on one line and cuts the names of its contexts in the middle", async () => {
+  const names = [EKS("prod-eu"), EKS("prod-us")];
+  const fake = threeSpaces();
+  fake.contexts(...names.map((name) => context(name)));
+  fake.reply("spaces_list", [space("both", names)]);
+  const workbench = await testWorkbench(fake);
+  workbench.spaceStatus.register({
+    changes: new Changes(),
+    status: () => ({
+      tone: "idle",
+      label: "Idle",
+      failing: { count: 2, words: "2 pods failing" },
+    }),
+  });
+  render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
+  fireEvent.focus(screen.getByRole("button", { name: "both 2 pods failing" }));
+  const content = screen
+    .getByRole("tooltip")
+    .closest<HTMLElement>("[data-slot=tooltip-content]");
+  expect(content?.classList).toContain(
+    "max-w-(--radix-tooltip-content-available-width)",
+  );
+  expect(content?.classList).not.toContain("max-w-none");
+  const line = content?.querySelector(".whitespace-nowrap");
+  const [contexts, ...facts] = [...(line?.children ?? [])];
+  expect(facts.map((fact) => fact.textContent)).toEqual([
+    "⌘1",
+    "Idle",
+    "2 pods failing",
+  ]);
+  expect(
+    [...(contexts?.firstElementChild?.children ?? [])].map(
+      (part) => part.textContent,
+    ),
+  ).toEqual([
+    "arn:aws:eks:eu-west-1",
+    ":123456789012:cluster/prod-eu + arn:aws:eks:eu-west-1:123456789012:cluster/",
+    "prod-us",
+  ]);
+  expect(contexts?.textContent).toBe(names.join(" + "));
 });
 
 const lockOf = (name: string) =>

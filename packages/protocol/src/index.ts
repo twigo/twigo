@@ -15,6 +15,11 @@ export type {
   AccessQuery,
   Affected,
   AnswerApproval,
+  Attention,
+  AttentionBatch,
+  Cause,
+  Change,
+  Changes,
   ApplyConflict,
   ApplyPreviewed,
   ApplyRequest,
@@ -146,6 +151,7 @@ export type {
   Part,
   Parts,
   PartState,
+  PodsJoin,
   Printed,
   ComparedPart,
   ComparedRevisions,
@@ -188,12 +194,15 @@ export type {
   ShellTarget,
   Sort,
   Space,
+  SpaceScope,
   StartForward,
   StateEntry,
   StateSnapshot,
   SubscriptionId,
   TerminalKind,
   TerminalSession,
+  Trouble,
+  TroubleQuery,
   ValueCount,
   ViewState,
   WorkloadRef,
@@ -242,6 +251,7 @@ export {
   TAB_STREAMS,
   type LogsSnapshot,
 } from "./logs";
+export { AttentionView, INITIAL_ATTENTION } from "./attention";
 export { INITIAL_OBJECT, ObjectView, type ObjectSnapshot } from "./object";
 export type { Stream } from "./stream";
 export { CLUSTER_SESSIONS, ShellSession, type ShellOutput } from "./shell";

@@ -22,7 +22,7 @@ import { ObjectViews } from "./object/ObjectViews";
 import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
-import { foundTone } from "./object/verdict";
+import { foundTone, worse } from "./object/verdict";
 import { useSecretReveal } from "./object/reveal";
 import { hasUsage } from "./object/figures";
 import { OBJECT_FILTERED, OBJECT_URI, useFiltered } from "./object/pageStates";
@@ -166,7 +166,10 @@ function Panel({
   const { verdict, strip, line } = useHeader({
     gvr,
     header,
-    found: foundTone(snapshot.overview),
+    found: worse(
+      foundTone(snapshot.overview),
+      rowTone(gvr, statusColumn(gvr), selected.columns, selected.row),
+    ),
     usage: snapshot.usage,
     row: cellOf,
   });
@@ -264,6 +267,7 @@ function Panel({
             scroller={scroller}
             uri={uri}
             object={`${namespace ?? ""}/${name}`}
+            address={object}
             snapshot={snapshot}
             values={values}
             reveal={reveal}
@@ -403,11 +407,12 @@ function Cells({
   const row =
     measured?.row.id === selected.row.id ? measured.row : selected.row;
   const { gvr, columns } = selected;
-  const shown: ShownColumn[] = columns.map((column, index) => ({
+  const every: ShownColumn[] = columns.map((column, index) => ({
     name: column.name,
     index,
     rule: columnRule(gvr, column),
   }));
+  const shown = every.filter((column) => !column.rule.joined);
   const health = statusColumn(gvr);
   const { tone, alarmed, finished } = decideRows(
     (each) => rowTone(gvr, health, columns, each),

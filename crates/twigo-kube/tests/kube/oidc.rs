@@ -492,6 +492,24 @@ async fn without_a_refresh_token_an_expired_token_is_an_error() {
     );
 }
 
+#[tokio::test]
+async fn the_kept_token_is_one_that_lasts_and_never_a_refresh() {
+    let issuer = Issuer::start("r1").await;
+    let expired = kubeconfig(&issuer, &jwt(SignedDuration::from_secs(-60), 0), Some("r1"));
+    let setup = setup(&expired);
+    assert!(setup.oidc.kept().is_none());
+    assert!(issuer.grants().is_empty());
+    assert_eq!(std::fs::read_to_string(&setup.file).unwrap(), expired);
+
+    let valid = jwt(SignedDuration::from_hours(1), 0);
+    let setup = self::setup(&kubeconfig(&issuer, &valid, Some("r1")));
+    let kept = setup.oidc.kept().unwrap();
+    assert_eq!(token(&kept), valid);
+    setup.oidc.reject(&kept);
+    assert!(setup.oidc.kept().is_none(), "a rejection asks for another");
+    assert!(issuer.grants().is_empty());
+}
+
 fn lock(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".lock");
@@ -737,6 +755,44 @@ async fn a_request_whose_refreshed_token_is_rejected_goes_unretried() {
         rejected.len(),
         1,
         "the same token again would only be rejected again"
+    );
+}
+
+#[tokio::test]
+async fn a_read_through_the_kept_clients_refreshes_no_expired_token_and_sends_nothing() {
+    let issuer = Issuer::start("r1").await;
+    let setup = setup(&kubeconfig(
+        &issuer,
+        &jwt(SignedDuration::from_secs(-60), 0),
+        Some("r1"),
+    ));
+    let mut config = kube::Config::new(issuer.url().parse().unwrap());
+    config.root_cert = Some(vec![
+        CertificateDer::from_pem_slice(issuer.ca_pem.as_bytes())
+            .unwrap()
+            .to_vec(),
+    ]);
+    let ui = twigo_kube::client::Clients::new(
+        &config,
+        twigo_kube::client::Gate::unrestricted(),
+        twigo_kube::client::Options {
+            provider: Some(twigo_kube::credentials::Provider::Oidc(Arc::clone(
+                &setup.oidc,
+            ))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let request = http::Request::get("/version").body(Vec::new()).unwrap();
+    let unkept = ui.kept().api.request_text(request).await.unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&unkept).code,
+        ErrorCode::CredentialsNotKept
+    );
+    assert!(issuer.grants().is_empty(), "no refresh");
+    assert!(
+        issuer.issued.lock().unwrap().rejected.is_empty(),
+        "no request reached the server"
     );
 }
 

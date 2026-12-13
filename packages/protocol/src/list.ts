@@ -8,6 +8,7 @@ import type {
   ListBatch,
   ListQuery,
   Parts,
+  PodsJoin,
   Row,
   RowGroup,
   RowId,
@@ -38,6 +39,8 @@ export interface ListSnapshot {
   readonly changed: ReadonlyMap<RowId, readonly number[]>;
   /** Whether the Metrics API answers, once the list has metric columns. */
   readonly metrics: ServedMetrics | null;
+  /** For a list of a kind that owns pods, whether it reads their pods, once it has said. */
+  readonly joined: PodsJoin | null;
 }
 
 /** What a list says of its parts until a batch names them, and once it has failed. */
@@ -58,6 +61,7 @@ export const INITIAL_SNAPSHOT: ListSnapshot = {
   groups: [],
   changed: new Map(),
   metrics: null,
+  joined: null,
 };
 
 /** Where a query reads, and any of the rest it sets. */
@@ -255,6 +259,7 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
       groups: batch.groups ?? previous.groups,
       changed,
       metrics: batch.metrics ?? previous.metrics,
+      joined: batch.joined ?? previous.joined,
     };
   }
 

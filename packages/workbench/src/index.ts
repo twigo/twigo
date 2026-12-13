@@ -86,7 +86,11 @@ export { Backups } from "./state/backups";
 export { viewKey } from "./spaces/store";
 export { SET_CONTEXT_ENVIRONMENT } from "./spaces/modeCommands";
 export { DISMISS_AGENT_DRAFT } from "./agents/ids";
-export type { SpaceConnection, SpaceStatusProvider } from "./spaces/status";
+export type {
+  SpaceConnection,
+  SpaceCount,
+  SpaceStatusProvider,
+} from "./spaces/status";
 export type {
   Location,
   StatusBarItem,

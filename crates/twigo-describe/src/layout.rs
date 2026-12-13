@@ -67,8 +67,9 @@ pub(crate) const POD: Layout = Layout {
     unknown: Tone::Warning,
 };
 
-pub(crate) const WORKLOAD: Layout = Layout {
+pub(crate) const DEPLOYMENT: Layout = Layout {
     order: &[
+        "core.changes",
         TRIAGE,
         "core.rollout",
         "core.pods",
@@ -79,11 +80,29 @@ pub(crate) const WORKLOAD: Layout = Layout {
         "core.strategy",
         "core.metadata",
     ],
-    open: &["core.rollout", "core.pods"],
+    open: &["core.changes", "core.rollout", "core.pods"],
     explains: &["Progressing", "ReplicaFailure", "Available"],
     follows: &[],
     good_when_true: None,
     unknown: Tone::Neutral,
+};
+
+/// A StatefulSet's and a DaemonSet's What changed is only who wrote the template, so it follows
+/// the triage set where a Deployment's, which names a revision and what it changed, leads it.
+pub(crate) const WORKLOAD: Layout = Layout {
+    order: &[
+        TRIAGE,
+        "core.rollout",
+        "core.pods",
+        "core.changes",
+        EVENTS,
+        "core.conditions",
+        "core.template",
+        "core.claims",
+        "core.strategy",
+        "core.metadata",
+    ],
+    ..DEPLOYMENT
 };
 
 pub(crate) const NODE: Layout = Layout {
@@ -245,7 +264,11 @@ fn held(blocks: &[Block], layout: Option<&Layout>) -> Option<Tone> {
                 )
             }),
             Block::Diagnostics { findings } => worst(findings),
-            Block::Data { .. } | Block::Tree { .. } | Block::List(_) | Block::Replicas(_) => None,
+            Block::Data { .. }
+            | Block::Tree { .. }
+            | Block::List(_)
+            | Block::Replicas(_)
+            | Block::Revisions { .. } => None,
         };
         worse(tone, found)
     })

@@ -10,7 +10,8 @@ import type { Stream, ViewState } from "@twigo/protocol";
 const NOTHING = () => () => undefined;
 
 /**
- * An open view while `query` names one, following what `ask` asks for.
+ * An open view while `query` names one, following what `ask` asks for; a
+ * view that asks for nothing takes `null`.
  * Another query opens its own, which replaces the last one's on its first
  * batch; the snapshot is only ever the current query's. A view that does not
  * show holds the acknowledgement of the batch it has.
@@ -20,7 +21,7 @@ export function useOpenView<
   A,
   S extends { readonly status: ViewState },
   V extends Stream<{ readonly seq: number }, S> & {
-    setAsk: (ask: A) => void;
+    setAsk?: (ask: A) => void;
   },
 >(
   open: (query: Q, ask: A) => V,
@@ -56,7 +57,7 @@ export function useOpenView<
   }, [open, key]);
   const current = live?.key === key ? live?.view : undefined;
   useEffect(() => {
-    current?.setAsk(JSON.parse(asking) as A);
+    current?.setAsk?.(JSON.parse(asking) as A);
   }, [current, asking]);
   useEffect(() => {
     current?.setShown(shown);

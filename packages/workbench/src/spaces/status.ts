@@ -1,12 +1,27 @@
 import type { Tone } from "@twigo/ui";
 import { Changes } from "../changes";
 
+/**
+ * A count of what fails in a space, above zero, drawn on its tile in the
+ * error tone, with what it counts in words for the tile's name and tooltip
+ * (`2 pods failing`) and what it leaves out for the tooltip, or why the space
+ * has none.
+ */
+export type SpaceCount =
+  | {
+      readonly count: number;
+      readonly words: string;
+      readonly uncounted?: string;
+    }
+  | { readonly uncounted: string };
+
 export interface SpaceConnection {
   readonly tone: Tone;
   /** Says the state in words, for the tile's tooltip: `Reconnecting`. */
   readonly label: string;
   /** The version of what the space reaches, once known: `v1.33.4`. */
   readonly version?: string;
+  readonly failing?: SpaceCount;
 }
 
 /** What a feature knows about a space's connection, for its rail tile. */

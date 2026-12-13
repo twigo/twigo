@@ -1,5 +1,6 @@
 use twigo_cache::decode::{Decode, DecodeError, Event};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row, TableDecoder};
+use twigo_kinds::REVISION;
 
 const RECEIVED: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
@@ -682,4 +683,117 @@ fn the_columns_that_print_a_duration_are_known_by_their_resource() {
     );
     assert_eq!(printing("pods.example.com", pods), Vec::<String>::new());
     assert_eq!(printing("events.example.com", events), Vec::<String>::new());
+}
+
+fn replica_sets_table() -> Vec<u8> {
+    let row = |name: &str, annotations: serde_json::Value| {
+        serde_json::json!({
+            "cells": [name, 3, 3, 3, "1h"],
+            "object": { "metadata": { "name": name, "uid": name, "annotations": annotations } },
+        })
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "kind": "Table",
+        "apiVersion": "meta.k8s.io/v1",
+        "metadata": { "resourceVersion": "10" },
+        "columnDefinitions": [
+            { "name": "Name", "type": "string", "format": "name" },
+            { "name": "Desired", "type": "integer" },
+            { "name": "Current", "type": "integer" },
+            { "name": "Ready", "type": "integer" },
+            { "name": "Age", "type": "string", "description": "CreationTimestamp is a timestamp" },
+        ],
+        "rows": [
+            row("api-7f9c8d6b5", serde_json::json!({ "deployment.kubernetes.io/revision": "4" })),
+            row("api-bare", serde_json::json!({ "note": "no revision" })),
+        ],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_numbered_kind_s_row_has_its_revision_in_the_column_named_for_the_annotation() {
+    let mut decoder = TableDecoder::new("replicasets.apps").numbered(true);
+    let page = decoder
+        .decode_list(&replica_sets_table(), RECEIVED)
+        .unwrap();
+    let columns = decoder.columns().unwrap();
+    let at = columns
+        .iter()
+        .position(|column| &*column.name == REVISION)
+        .unwrap();
+    assert_eq!(columns[at].kind, ColumnKind::Annotation);
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|row| (row.cells.len(), row.cells.get(at).cloned()))
+            .collect::<Vec<_>>(),
+        [
+            (columns.len(), Some(Cell::Text("4".into()))),
+            (columns.len(), Some(Cell::Null)),
+        ]
+    );
+    let line = serde_json::json!({
+        "type": "MODIFIED",
+        "object": {
+            "kind": "Table",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": {},
+            "rows": [{
+                "cells": ["api-7f9c8d6b5", 3, 3, 2, "1h"],
+                "object": {
+                    "metadata": {
+                        "name": "api-7f9c8d6b5",
+                        "uid": "u",
+                        "annotations": { "deployment.kubernetes.io/revision": "5" },
+                    },
+                },
+            }],
+        },
+    })
+    .to_string();
+    let row = upsert(decoder.decode_event(line.as_bytes(), RECEIVED).unwrap());
+    assert_eq!(row.cells.get(at), Some(&Cell::Text("5".into())));
+}
+
+#[test]
+fn a_numbered_kind_a_server_without_table_sends_has_its_revision_too() {
+    let mut decoder = TableDecoder::new("replicasets.apps").numbered(true);
+    let list = serde_json::to_vec(&serde_json::json!({
+        "kind": "ReplicaSetList",
+        "apiVersion": "apps/v1",
+        "metadata": { "resourceVersion": "10" },
+        "items": [{
+            "metadata": {
+                "name": "api-7f9c8d6b5",
+                "uid": "u",
+                "annotations": { "deployment.kubernetes.io/revision": "4" },
+            },
+        }],
+    }))
+    .unwrap();
+    let page = decoder.decode_list(&list, RECEIVED).unwrap();
+    assert_eq!(
+        page.items[0].cells.as_ref(),
+        [
+            Cell::Text("api-7f9c8d6b5".into()),
+            Cell::Age,
+            Cell::Text("4".into())
+        ]
+    );
+}
+
+#[test]
+fn a_decoder_not_told_its_kind_is_numbered_keeps_no_cell_more_than_the_columns() {
+    for resource in ["deployments.apps", "pods", "replicasets.apps"] {
+        let mut decoder = TableDecoder::new(resource);
+        let page = decoder
+            .decode_list(&replica_sets_table(), RECEIVED)
+            .unwrap();
+        let columns = decoder.columns().unwrap().len();
+        assert!(
+            page.items.iter().all(|row| row.cells.len() == columns),
+            "{resource} keeps a cell"
+        );
+    }
 }

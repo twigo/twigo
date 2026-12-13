@@ -201,12 +201,51 @@ export type ApprovalEvent = { "event": "asked", ask: ApprovalAsk, } | { "event":
 
 export type ApprovalId = number;
 
+/**
+ * What needs attention now.
+ */
+export type Attention = { 
+/**
+ * The least ready of what it reads: a state other than `ready` says that the causes are not
+ * all known yet or why they cannot be.
+ */
+status: ViewState, 
+/**
+ * Whether it reads the pods, as a list of a kind that owns them says; without them it has
+ * no cause of failing pods and says why here.
+ */
+joined: PodsJoin, 
+/**
+ * How many causes there are, those left out of `causes` included.
+ */
+total: number, 
+/**
+ * The first 20, the worst first: the workloads whose pods fail, the most failing pods
+ * first, then the Deployments short of ready that have no pod that fails.
+ */
+causes: Array<Cause>, 
+/**
+ * How many pods that failed their ReplicaSet replaced, which are no cause: its pods are all
+ * ready without them.
+ */
+replaced: number, 
+/**
+ * What the last hour wrote into the scope's workloads, where the item reads it.
+ */
+changes: Changes, };
+
+/**
+ * One flush of the open attention. Rust sends the next only after the webview acknowledged this
+ * one's `seq`, and coalesces changes meanwhile.
+ */
+export type AttentionBatch = { seq: number, attention: Attention, };
+
 export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "conditions", conditions: Array<Condition>, } | { "type": "data", entries: Array<DataEntry>, 
 /**
  * Whether [`GetValues`] sends their values: a ConfigMap's text
  * values, never a Secret's.
  */
-readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas;
+readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas | { "type": "revisions", current: ObjectRef, previous: ObjectRef, };
 
 /**
  * Why the gate stopped it.
@@ -250,7 +289,75 @@ export type CatalogFailure = {
  */
 source: string, error: IpcError, };
 
+/**
+ * A workload that needs attention, and why.
+ */
+export type Cause = { 
+/**
+ * What Show opens: the workload whose pods fail, the pod itself where it has no controller,
+ * or a Deployment short of ready.
+ */
+workload: ObjectRef, 
+/**
+ * The workload's uid, which tells two causes of one name apart: a Deployment made again while
+ * the pods of its old ReplicaSets still fail.
+ */
+uid: string, 
+/**
+ * Danger while pods of the workload fail, Warning for a Deployment short of ready that has
+ * none. Its detail says when the oldest failing pod was created, and its logs the container
+ * whose last line the finding carries, once the core has read it.
+ */
+finding: Finding, 
+/**
+ * How many of its pods fail; none for a Deployment short of ready.
+ */
+failing: number, 
+/**
+ * Up to three of them, the oldest first; none where the workload is a pod.
+ */
+pods: Array<ObjectRef>, };
+
 export type Cell = null | boolean | number | number | string;
+
+/**
+ * A write to a workload, as its managedFields remember it.
+ */
+export type Change = { workload: ObjectRef, 
+/**
+ * The revision whose ReplicaSet the controller made right after the write; none where the
+ * write made none, or where the ReplicaSets are not read.
+ */
+revision: number | null, manager: string, 
+/**
+ * When the manager last changed a field it owns, as an RFC 3339 time.
+ */
+at: string, 
+/**
+ * The latest write to the workload at or before the start of its cause: after it the pods
+ * began to fail.
+ */
+cause: boolean, };
+
+/**
+ * The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
+ * from the last hour (ARCHITECTURE 4.1), read at most once a minute for an open item and not at
+ * all for a query.
+ */
+export type Changes = { "state": "reading" } | { "state": "read", 
+/**
+ * How many writes there are, those left out of `writes` included.
+ */
+total: number, 
+/**
+ * The newest 20 and the writes marked as before a cause, the newest first.
+ */
+writes: Array<Change>, 
+/**
+ * The first refusal of a list that was left out while another's was read, so that the
+ * writes are not all of them.
+ */
+refused: IpcError | null, } | { "state": "refused", error: IpcError, };
 
 /**
  * What the API server says about itself, from `/version`.
@@ -286,7 +393,7 @@ priority: number,
  */
 printsDuration?: boolean, };
 
-export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "other";
+export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "health" | "other";
 
 export type ColumnValues = { 
 /**
@@ -594,7 +701,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "credentials.not-kept" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -1186,7 +1293,12 @@ groups: Array<RowGroup> | null,
  * `unavailable` with the columns. It keeps the state it said while its
  * scopes are asked again.
  */
-metrics: MetricsState | null, };
+metrics: MetricsState | null, 
+/**
+ * For a list of a kind that owns pods: whether it reads their pods, which its Health column
+ * says what they say, present in the first batch and whenever it changes.
+ */
+joined?: PodsJoin, };
 
 /**
  * What a table shows.
@@ -1974,6 +2086,11 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
 installHint: string | null, };
 
 /**
+ * Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).
+ */
+export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, } | { "state": "refusedIn", namespaces: Array<string>, error: IpcError, };
+
+/**
  * What a preview prepared, an edit's or a rollback's, kept in Rust for the
  * page that asked until a plan takes it (`PlanRequest::Apply`,
  * `PlanRequest::Rollback`) or the page ends; a newer preview of the same
@@ -2183,9 +2300,15 @@ unready: number,
  */
 missing: number, 
 /**
+ * Of its pods that exist and are not ready, those that fail, as a pod
+ * in `CrashLoopBackOff` or `ImagePullBackOff` does; none where the
+ * core does not know its pods' Status.
+ */
+crashing: number, 
+/**
  * Success while every pod it wants is ready; else Warning, or Danger
- * where a finding says the rollout is stuck. The tone of its pods that
- * are not ready and of its count.
+ * where a finding says the rollout is stuck or a pod of it fails. The
+ * tone of its pods that are not ready and of its count.
  */
 tone: Tone, };
 
@@ -2662,6 +2785,20 @@ export type Space = { id: string, name: string,
  */
 contexts: Array<string>, };
 
+/**
+ * A space and the namespaces of its scope that its home counts, as a list's `namespaces` say.
+ */
+export type SpaceScope = { space: string, 
+/**
+ * The namespaces of its scope; every namespace where none.
+ */
+namespaces: Array<string>, };
+
+/**
+ * A connected space's count, or why it has none.
+ */
+export type SpaceTrouble = { space: string, trouble: Trouble, };
+
 export type Span = { "type": "text", text: string, } | { "type": "ago", at: string, } | { "type": "until", at: string, };
 
 export type StartForward = { target: ForwardTarget, 
@@ -2753,6 +2890,24 @@ key: string,
 label: string, value: TreeValue, };
 
 export type TreeValue = { "type": "scalar", text: string, } | { "type": "map", entries: Array<TreeNode>, } | { "type": "list", items: Array<TreeNode>, };
+
+export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, until: TroubleUntil, } | { "state": "tooManyNamespaces", namespaces: number, limit: number, allowed: boolean, };
+
+/**
+ * What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
+ * its scope, and the space the person has active.
+ */
+export type TroubleQuery = { 
+/**
+ * Read each minute where a failed credential or a `401` stops the
+ * count of the others.
+ */
+active: string | null, spaces: Array<SpaceScope>, };
+
+/**
+ * What a failed count waits for, as the core decided it from the failure's class.
+ */
+export type TroubleUntil = "opened" | "newClients" | "nextRead";
 
 export type UnreadDocument = { document: number, 
 /**
@@ -2900,6 +3055,7 @@ export type Commands = {
   rollback_preview: { request: RollbackRequest; response: RollbackPreviewed; message: null };
   space_open: { request: string; response: Space; message: null };
   resources_watch: { request: string; response: null; message: Discovered };
+  trouble_watch: { request: TroubleQuery; response: null; message: Array<SpaceTrouble> };
   namespaces_list: { request: string; response: Array<string>; message: null };
   cluster_version: { request: string; response: ClusterVersion; message: null };
   list_subscribe: { request: ListQuery; response: SubscriptionId; message: ListBatch };
@@ -2913,6 +3069,10 @@ export type Commands = {
   object_ack: { request: Ack; response: null; message: null };
   object_values: { request: GetValues; response: Array<string | null>; message: null };
   object_close: { request: SubscriptionId; response: null; message: null };
+  attention_open: { request: SpaceScope; response: SubscriptionId; message: AttentionBatch };
+  attention_ack: { request: Ack; response: null; message: null };
+  attention_close: { request: SubscriptionId; response: null; message: null };
+  attention_query: { request: SpaceScope; response: Attention; message: null };
   revisions_get: { request: WorkloadRef; response: History; message: null };
   revisions_compare: { request: CompareWorkloadRevisions; response: ComparedTemplates; message: null };
   helm_list_subscribe: { request: ReleaseListQuery; response: SubscriptionId; message: ListBatch };

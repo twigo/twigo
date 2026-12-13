@@ -427,6 +427,70 @@ async fn a_rejected_token_gets_one_new_run_and_one_retry() {
 }
 
 #[tokio::test]
+async fn a_read_in_the_background_carries_only_the_kept_credential_and_runs_no_plugin() {
+    let server = Server::start().await;
+    let plugin = Plugin::new();
+    plugin.prints(serde_json::json!({"token": "t"}));
+    server.accept_token("t");
+    let ui = clients(&server, plugin.exec());
+    let kept = ui.kept();
+    let unkept = tokio::time::timeout(std::time::Duration::from_secs(1), get(&kept))
+        .await
+        .expect("the request does not wait")
+        .unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&unkept).code,
+        twigo_ipc::ErrorCode::CredentialsNotKept
+    );
+    assert_eq!(plugin.runs(), 0);
+    assert!(server.seen().is_empty());
+
+    assert_eq!(get(&ui).await.unwrap(), "ok");
+    assert_eq!(get(&kept).await.unwrap(), "ok");
+    assert_eq!(plugin.runs(), 1);
+
+    server.revoke_token("t");
+    server.accept_token("new");
+    plugin.prints(serde_json::json!({"token": "new"}));
+    let Err(kube::Error::Api(status)) = get(&kept).await else {
+        panic!("a kept token the server rejects fails");
+    };
+    assert_eq!(status.code, 401);
+    assert_eq!(plugin.runs(), 1, "no run after the 401");
+    assert_eq!(get(&ui).await.unwrap(), "ok");
+    assert_eq!(plugin.runs(), 2);
+    let tokens: Vec<_> = server
+        .seen()
+        .into_iter()
+        .map(|seen| (seen.token.unwrap(), seen.status))
+        .collect();
+    assert_eq!(
+        tokens,
+        [
+            ("t".to_owned(), 200),
+            ("t".to_owned(), 200),
+            ("t".to_owned(), 401),
+            ("t".to_owned(), 401),
+            ("new".to_owned(), 200),
+        ],
+        "the kept read is not retried and leaves the token to the UI's request"
+    );
+
+    let plugin = Plugin::new();
+    plugin
+        .prints(serde_json::json!({"token": "old", "expirationTimestamp": "2020-01-01T00:00:00Z"}));
+    server.accept_token("old");
+    let ui = clients(&server, plugin.exec());
+    assert_eq!(get(&ui).await.unwrap(), "ok");
+    let expired = get(&ui.kept()).await.unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&expired).code,
+        twigo_ipc::ErrorCode::CredentialsNotKept
+    );
+    assert_eq!(plugin.runs(), 1, "an expired credential runs nothing");
+}
+
+#[tokio::test]
 async fn a_retry_after_a_401_goes_through_a_full_budget_of_one() {
     let server = Server::start().await;
     let plugin = Plugin::new();

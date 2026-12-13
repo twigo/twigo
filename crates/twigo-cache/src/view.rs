@@ -9,6 +9,7 @@
 
 mod batch;
 mod filter;
+mod health;
 mod index;
 pub(crate) mod labels;
 mod layout;
@@ -28,6 +29,7 @@ use crate::store::RowKey;
 use crate::table::Row;
 
 use batch::Sent;
+use health::Pods;
 use index::{Entry, Group, GroupKey, Tracked};
 use layout::Layout;
 use metrics::Metrics;
@@ -72,6 +74,8 @@ pub struct QueryView {
     view: u32,
     /// None while the context serves no metrics for the list's resource.
     metrics: Option<Metrics>,
+    /// What a list that joins the pods of its rows knows of them.
+    pods: Option<Pods>,
     /// Rows that entered the index without a sample since `sample_entered` last ran.
     entered: Vec<RowKey>,
     /// After a change of text the view holds no row and no index, only the samples its rows had,
@@ -83,7 +87,7 @@ pub struct QueryView {
 
 impl QueryView {
     pub fn new(spec: Spec) -> Self {
-        let layout = Layout::new(&spec, Arc::default(), false);
+        let layout = Layout::new(&spec, Arc::default(), false, None);
         Self {
             spec,
             layout,
@@ -95,6 +99,7 @@ impl QueryView {
             sent: Sent::default(),
             view: 0,
             metrics: None,
+            pods: None,
             entered: Vec::new(),
             awaiting: None,
             dirty: true,
@@ -102,6 +107,7 @@ impl QueryView {
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {
+        self.take_replica_sets(&delta);
         match &delta {
             Delta::Changed { upserted, removed } if upserted.is_empty() && removed.is_empty() => {
                 return;
@@ -112,7 +118,8 @@ impl QueryView {
             Delta::Reset { rows, columns } => {
                 let columns = columns.unwrap_or_default();
                 if *columns != *self.layout.server {
-                    self.layout = Layout::new(&self.spec, columns, self.metrics.is_some());
+                    self.layout =
+                        Layout::new(&self.spec, columns, self.metrics.is_some(), self.joined());
                 }
                 let held = match self.awaiting.take() {
                     Some(held) => held,

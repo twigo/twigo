@@ -351,6 +351,7 @@ function Grid({
       parts: snapshot.parts,
       columns: snapshot.columns,
       counts: snapshot.counts,
+      joined: snapshot.joined,
     });
     // A picked health stands for the status values it had when the counts
     // last came, so new values of that health join it.
@@ -569,10 +570,10 @@ function Grid({
           keepOpen
           actions={[
             snapshot.columns
-              .filter(
-                (column) =>
-                  column.name !== "Name" && !columnRule(gvr, column).problem,
-              )
+              .filter((column) => {
+                const rule = columnRule(gvr, column);
+                return column.name !== "Name" && !rule.problem && !rule.joined;
+              })
               .map((column) => ({
                 id: column.name,
                 label: column.name,

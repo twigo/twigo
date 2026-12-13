@@ -33,7 +33,7 @@ export function useHeader({
   /** None for an address that names no object. */
   gvr: Gvr | undefined;
   header: Header | undefined;
-  /** The tone of the findings the object's Overview carries. */
+  /** The tone of the findings the object's Overview carries, and of its row's joined health, which says it before they come. */
   found?: Tone | undefined;
   usage: ShownUsage | undefined;
   /** The list row's cell of a column, where the object has a row. */
@@ -58,7 +58,7 @@ export function useHeader({
     gvr &&
     (header
       ? verdictOf(gvr, printedOf(header), found)
-      : row && verdictOf(gvr, row));
+      : row && verdictOf(gvr, row, found));
   return {
     verdict,
     strip,

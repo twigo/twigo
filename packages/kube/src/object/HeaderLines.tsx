@@ -5,6 +5,7 @@ import { cn, CutInTheMiddle, LinkButton } from "@twigo/ui";
 import { humanDuration, widestDuration } from "@twigo/utils";
 import { ageRole } from "../age";
 import { KindIcon } from "../KindIcon";
+import { NODES } from "../kinds";
 import { ObjectName } from "../ObjectName";
 import { useNowAs } from "../useNow";
 import {
@@ -16,8 +17,6 @@ import {
   type TitleStage,
 } from "./headerStage";
 import { useLineStage } from "./useLineStage";
-
-const NODES: Gvr = { group: "", version: "v1", resource: "nodes" };
 
 /** A context's colour as text, by the tokens the title bar's tint uses. */
 const INK: Readonly<Record<ContextColor, string>> = {

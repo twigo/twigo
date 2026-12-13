@@ -316,8 +316,8 @@ async fn pods_of(
                 format: Format::Metadata,
                 selectors: Selectors::NONE,
             };
-            let rows =
-                once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
+            let mut decoder = MetaDecoder;
+            let rows = once::paged_in(clients, &collection, &mut decoder, usize::MAX, jobs).await?;
             Some(rows.items.into_iter().map(Arc::new).collect::<Vec<_>>())
         }
         Reach::Pod | Reach::Owns => None,

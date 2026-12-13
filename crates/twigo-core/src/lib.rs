@@ -8,6 +8,7 @@ mod actions;
 mod agent;
 mod agents;
 mod approvals;
+mod attention;
 mod auth;
 mod bus;
 #[cfg(feature = "test-util")]
@@ -24,6 +25,7 @@ mod grants;
 mod helm;
 mod kept;
 mod kuberc;
+mod last_line;
 pub mod objects;
 mod opening;
 mod proxy;
@@ -34,6 +36,7 @@ mod state;
 mod terminal;
 #[cfg(feature = "test-util")]
 pub mod testing;
+mod trouble;
 mod trust;
 mod usage;
 mod windows;
@@ -48,7 +51,7 @@ use jiff::Timestamp;
 use tokio::sync::watch;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers};
-use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
+use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::once;
 use twigo_cache::request::Selectors;
@@ -56,11 +59,12 @@ use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
-    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
-    ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError, ListBatch, ListQuery,
-    ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan,
-    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest,
-    SchemaQuery, ShellContainers, ShellPod, SubscriptionId, ViewState, WorkloadRef,
+    Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
+    ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError,
+    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
+    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed,
+    RollbackRequest, SchemaQuery, ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState,
+    WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -127,6 +131,12 @@ pub struct Core {
     agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
+    /// The rail's counts of each space's failing pods.
+    trouble: trouble::Counts,
+    attention: Arc<attention::Kept>,
+    /// The lines of the containers' ended instances, which the open pods and the attention read
+    /// once between them.
+    last_lines: Arc<last_line::Cache>,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -262,6 +272,7 @@ impl Core {
         let undos = Arc::<Undos>::default();
         let agents = Arc::new(Agents::new(Arc::clone(&policy)));
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
+        let last_lines = Arc::<last_line::Cache>::default();
         let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
             let bus = Arc::new(Bus::new(
@@ -283,6 +294,9 @@ impl Core {
                 agent_work: agent::Work::default(),
                 agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
+                trouble: trouble::Counts::default(),
+                attention: Arc::new(attention::Kept::new(Arc::clone(&last_lines))),
+                last_lines,
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
@@ -782,8 +796,11 @@ impl Core {
         let metrics = spec
             .metrics()
             .map(|kind| self.metrics_opening(&context, kind));
-        let rows = self.hub.rows(rows_of(context, query)).await?;
-        window.keep(Batcher::spawn("list", rows, spec, metrics, send))
+        let through = Through::of(&query.gvr.group, &query.gvr.resource);
+        let query = rows_of(context, query);
+        let rows = self.hub.rows(query.clone()).await?;
+        let join = through.map(|through| self.hub.join(&query, through));
+        window.keep(Batcher::spawn("list", rows, spec, metrics, join, send))
     }
 
     /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).
@@ -889,8 +906,34 @@ impl Core {
             object,
             request.parts,
             metrics,
+            Arc::clone(&self.last_lines),
             send,
         ))
+    }
+
+    /// What needs attention in a space for a page (ARCHITECTURE 4.1): the workloads whose pods
+    /// fail, folded by cause, whose batches go through `send` until it says the page is gone.
+    pub async fn attention_open(
+        &self,
+        window: &Window,
+        query: SpaceScope,
+        send: impl FnMut(AttentionBatch) -> bool + Send + 'static,
+    ) -> Result<SubscriptionId, IpcError> {
+        let context = self.context(&query.space)?;
+        let reading = attention::Reading::open(
+            &self.hub,
+            context,
+            query.namespaces,
+            Some(Arc::clone(&self.attention)),
+        )
+        .await?;
+        window.keep(attention::Opened::spawn(reading, send))
+    }
+
+    /// What needs attention in a space, read once ([`attention::read_once`], ARCHITECTURE 3.4).
+    pub async fn attention_query(&self, query: SpaceScope) -> Result<Attention, IpcError> {
+        let context = self.context(&query.space)?;
+        attention::read_once(&self.hub, context, query.namespaces).await
     }
 
     /// A logs tab's session for a page (ARCHITECTURE 4.6): a pod, or a

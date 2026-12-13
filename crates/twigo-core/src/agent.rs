@@ -742,7 +742,7 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let mut overview = objects::overview(&json, &printed, &events, &facts);
+            let mut overview = objects::overview(&json, &printed, &events, &facts, &[]);
             let listed = facts.iter().find_map(|fact| match &fact.found {
                 Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
                 _ => None,

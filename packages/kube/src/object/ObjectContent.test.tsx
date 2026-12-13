@@ -10,6 +10,7 @@ const PAGE = {
   scroller: createRef<HTMLDivElement>(),
   uri: "twigo://test/object",
   object: "a",
+  address: "twigo://test/object",
 };
 
 afterEach(() => {

@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 use twigo_ipc::{Block, Revision, RevisionPods, Section, Value as Shown};
-use twigo_kinds::{CONTROLLER_REVISIONS, REPLICA_SETS};
+use twigo_kinds::{CONTROLLER_REVISIONS, REPLICA_SETS, REVISION};
 
 use crate::show::{code, plain, section};
 use crate::{Need, text};
@@ -17,8 +17,6 @@ pub const TEMPLATE_HASH: &str = "pod-template-hash";
 /// The label a StatefulSet's and a DaemonSet's controllers give the pods of
 /// a revision.
 const REVISION_HASH: &str = "controller-revision-hash";
-/// A ReplicaSet's revision number.
-pub const REVISION: &str = "deployment.kubernetes.io/revision";
 /// The numbers a rollback took a ReplicaSet's revision from, oldest first.
 const REVISION_HISTORY: &str = "deployment.kubernetes.io/revision-history";
 const CHANGE_CAUSE: &str = "kubernetes.io/change-cause";
@@ -370,6 +368,13 @@ fn earlier(kind: Workload, revision: &Value) -> Vec<u64> {
         .flat_map(|numbers| numbers.split(','))
         .filter_map(|number| number.trim().parse().ok())
         .collect()
+}
+
+/// Whether a rollback took the ReplicaSet back into use, so that its revision has had other
+/// numbers and its creation says nothing of when it became the Deployment's again
+/// ([`deployment_util.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/controller/deployment/util/deployment_util.go#L264-L287)).
+pub(crate) fn rolled_back_to(replica_set: &Value) -> bool {
+    !earlier(Workload::Deployment, replica_set).is_empty()
 }
 
 /// Whether `newer` differs from `older` only by when it was restarted.

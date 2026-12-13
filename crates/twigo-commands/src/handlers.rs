@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use twigo_core::Window;
 use twigo_ipc::command::{
-    AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
-    CommandCancel, CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
+    AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, AttentionAck,
+    AttentionClose, AttentionOpen, AttentionQueryOnce, ClusterVersionGet, CommandCancel,
+    CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DiagnosticsLog, DraftDismiss, DraftOpen, ExecReviewGet,
     ExecTrust, ForwardPortsGet, ForwardRemove, ForwardResume, ForwardStart, ForwardStop,
     ForwardsWatch, HelmCompare, HelmListSubscribe, HelmReleaseAck, HelmReleaseClose,
@@ -20,8 +21,8 @@ use twigo_ipc::command::{
     ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
     SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
     ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen, UserFileReveal,
-    UserFileSave, UserFileWatch,
+    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, TroubleWatch, UrlOpen,
+    UserFileReveal, UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -60,6 +61,8 @@ of_the_page! {
     ObjectAck => object_ack,
     ObjectValues => object_values,
     ObjectClose => object_close,
+    AttentionAck => attention_ack,
+    AttentionClose => attention_close,
     LogsSetSource => logs_set_source,
     LogsSetView => logs_set_view,
     LogsSetWindow => logs_set_window,
@@ -92,6 +95,7 @@ macro_rules! of_the_core {
 of_the_core! {
     AccessReview => access_review,
     ListQueryOnce => list_query,
+    AttentionQueryOnce => attention_query,
     HelmCompare => helm_compare,
     RevisionsGet => revisions_get,
     RevisionsCompare => revisions_compare,
@@ -351,6 +355,24 @@ impl Handler for ResourcesWatch {
     }
 }
 
+impl Handler for TroubleWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        query: Self::Request,
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            core.follow_trouble(&window, query, move |troubles| sink.send(troubles))
+                .await;
+            Ok(())
+        })
+    }
+}
+
 impl Handler for ListSubscribe {
     type Page = Arc<Window>;
 
@@ -395,6 +417,23 @@ impl Handler for ObjectOpen {
         let core = Arc::clone(cx.core);
         Answer::later(async move {
             core.object_open(&window, request, move |batch| sink.send(batch))
+                .await
+        })
+    }
+}
+
+impl Handler for AttentionOpen {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        request: Self::Request,
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            core.attention_open(&window, request, move |batch| sink.send(batch))
                 .await
         })
     }

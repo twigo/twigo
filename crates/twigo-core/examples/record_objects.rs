@@ -8,7 +8,9 @@
 //! It applies its objects to the namespace `overview` and waits until each
 //! is in the state it records: a Deployment after a rollout, pods that
 //! crash, cannot pull, cannot be scheduled or are not ready, a finished
-//! Job and a CronJob that has run. Every image is one kind's node holds.
+//! Job and a CronJob that has run, and a Deployment whose new revision crash-loops
+//! on two pods while three of the old one run, which a second manager, `ci-deploy`, wrote to
+//! after that revision was made. Every image is one kind's node holds.
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
 
 use std::path::Path;
@@ -19,15 +21,20 @@ use kube::Api;
 use kube::api::{ApiResource, DynamicObject, Patch, PatchParams};
 use kube::core::GroupVersionKind;
 use serde_json::{Value, json};
-use twigo_cache::hub::{Connect, Hub, Subscription};
+use twigo_cache::hub::{Connect, Hub, Query, RowFormat, Subscription, Through};
 use twigo_cache::object::Object;
+use twigo_cache::owners::Owners;
 use twigo_cache::request::Selectors;
-use twigo_kinds::Resource;
+use twigo_kinds::{PODS, Resource};
 
 const NAMESPACE: &str = "overview";
 /// A shell without coreutils, from kind's local path provisioner.
 const SHELL: &str = "docker.io/kindest/local-path-helper:v20260131-7181c60a";
 const PAUSE: &str = "registry.k8s.io/pause:3.10";
+/// Sleeps by reading a coprocess that never writes: the helper image has bash and no sleep.
+const SLEEPS: &str = "coproc S { read; }; read -u \"${S[0]}\"";
+/// What a revision that crashes on start prints before it exits.
+const CRASHES: &str = "echo 'panic: PAYMENTS_DB_URL is not set' >&2; exit 1";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -73,6 +80,12 @@ async fn main() {
             resource("apps", "v1", "deployments", true),
             ns,
             "web".to_owned(),
+        ),
+        (
+            "deployment-crashing",
+            resource("apps", "v1", "deployments", true),
+            ns,
+            "checkout-api".to_owned(),
         ),
         (
             "replicaset",
@@ -145,6 +158,7 @@ async fn main() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../twigo-describe/tests/fixtures");
     for (file, target, namespace, name) in targets {
         let namespace = namespace.map(str::to_owned);
+        let owns_pods = Through::of(&target.group, &target.resource).is_some();
         let mut object = hub
             .object(&context, target, namespace.clone(), &name)
             .unwrap();
@@ -178,7 +192,10 @@ async fn main() {
             .collect();
         twigo_describe::newest_first(&mut events);
         let mut facts = Vec::new();
-        for need in twigo_describe::needs(&json) {
+        for need in twigo_describe::needs(&json)
+            .into_iter()
+            .chain(twigo_describe::pod_needs(&json))
+        {
             let mut objects = hub
                 .selected(
                     &context,
@@ -203,12 +220,15 @@ async fn main() {
             });
             facts.push(json!({ "need": need, "found": { "state": "listed", "objects": objects } }));
         }
-        let recorded = json!({
+        let mut recorded = json!({
             "object": json,
             "printed": twigo_core::objects::printed(&object.1, &object.0.cells),
             "events": events,
             "facts": facts,
         });
+        if owns_pods {
+            recorded["pods"] = json!(failing_pods(&hub, &context).await);
+        }
         let path = fixtures.join(format!("{file}.json"));
         std::fs::write(
             &path,
@@ -243,6 +263,11 @@ async fn listed(
     }
 }
 
+/// Longer than the kubelet's longest back-off between restarts, 300 s
+/// ([`MaxContainerBackOff`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/kubelet/apis/config/v1beta1/defaults.go#L45)),
+/// by which a crashing pod changes at least once.
+const BACK_OFF: Duration = Duration::from_secs(330);
+
 /// The crashing pod while it waits out its back-off, which it leaves for
 /// a moment at every restart.
 async fn crash_looping(
@@ -256,9 +281,9 @@ async fn crash_looping(
         {
             return (object, columns);
         }
-        tokio::time::timeout(Duration::from_secs(30), subscription.changed())
+        tokio::time::timeout(BACK_OFF, subscription.changed())
             .await
-            .expect("the pod changes within 30 s");
+            .expect("the pod changes within the kubelet's longest back-off");
     }
     panic!("the pod did not wait out a back-off");
 }
@@ -268,6 +293,29 @@ async fn listed_all(subscription: &mut Subscription<Object>) -> Vec<Arc<Object>>
         .await
         .expect("the objects are listed within 30 s")
         .expect("the objects can be listed")
+}
+
+/// The pods of the namespace that fail or wait, by controller, as the index of the page that
+/// holds them reads them from their Table.
+async fn failing_pods(hub: &Hub, context: &str) -> Vec<twigo_describe::Controlled> {
+    let mut rows = hub
+        .rows(Query {
+            context: context.to_owned(),
+            resource: PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: vec![NAMESPACE.to_owned()],
+            selectors: Selectors::default(),
+        })
+        .await
+        .unwrap();
+    while !rows.listed() {
+        tokio::time::timeout(Duration::from_secs(30), rows.changed())
+            .await
+            .expect("the pods are listed within 30 s");
+    }
+    let mut owners = Owners::default();
+    owners.pods(&rows.drain_shown(true).delta);
+    twigo_core::objects::controlled(&owners, &rows.items(), |_| true)
 }
 
 /// Applies the objects and waits for each to reach the state it is
@@ -485,6 +533,51 @@ async fn create(admin: &kube::Client) -> String {
         },
     }))
     .await;
+    let checkout = |revision: &str, script: &str| {
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": { "name": "checkout-api", "namespace": NAMESPACE },
+            "spec": {
+                "replicas": 5,
+                "minReadySeconds": 15,
+                "strategy": { "type": "RollingUpdate", "rollingUpdate": { "maxSurge": 0, "maxUnavailable": 2 } },
+                "selector": { "matchLabels": { "app": "checkout-api" } },
+                "template": {
+                    "metadata": { "labels": { "app": "checkout-api" }, "annotations": { "twigo.io/revision": revision } },
+                    "spec": {
+                        "nodeSelector": on_node,
+                        "containers": [{
+                            "name": "api",
+                            "image": SHELL,
+                            "imagePullPolicy": "Never",
+                            "command": ["bash", "-c", script],
+                        }],
+                    },
+                },
+            },
+        })
+    };
+    let checkouts = dynamic(
+        admin,
+        "apps",
+        "v1",
+        "Deployment",
+        "deployments",
+        Some(NAMESPACE),
+    );
+    if checkouts.get_opt("checkout-api").await.unwrap().is_none() {
+        for revision in ["1", "2", "3"] {
+            apply(admin, checkout(revision, SLEEPS)).await;
+            settled(&checkouts, "checkout-api", |status| {
+                status["updatedReplicas"] == 5
+                    && status["readyReplicas"] == 5
+                    && status["replicas"] == 5
+            })
+            .await;
+        }
+    }
+    apply(admin, checkout("4", CRASHES)).await;
     apply(
         admin,
         pod(
@@ -514,6 +607,20 @@ async fn create(admin: &kube::Client) -> String {
         container["state"]["waiting"]["reason"] == "CrashLoopBackOff"
             && container["restartCount"].as_u64() >= Some(2)
     })
+    .await;
+    crash_looping_pods(admin, "app=checkout-api", 2).await;
+    settled(&checkouts, "checkout-api", |status| {
+        status["updatedReplicas"] == 2 && status["readyReplicas"] == 3
+    })
+    .await;
+    apply_as(
+        admin,
+        "ci-deploy",
+        json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": { "name": "checkout-api", "namespace": NAMESPACE, "labels": { "team": "payments" } },
+        }),
+    )
     .await;
     settled(&pods, "pull", |status| {
         containers(status)["state"]["waiting"]["reason"] == "ImagePullBackOff"
@@ -589,6 +696,10 @@ fn dynamic(
 
 /// Applies an object server-side, so a second run changes nothing.
 async fn apply(admin: &kube::Client, object: Value) {
+    apply_as(admin, "twigo-record", object).await;
+}
+
+async fn apply_as(admin: &kube::Client, manager: &str, object: Value) {
     let api_version = object["apiVersion"].as_str().unwrap().to_owned();
     let (group, version) = api_version.split_once('/').unwrap_or(("", &api_version));
     let kind = object["kind"].as_str().unwrap().to_owned();
@@ -601,17 +712,32 @@ async fn apply(admin: &kube::Client, object: Value) {
     dynamic(admin, group, version, &kind, &plural, namespace.as_deref())
         .patch(
             &name,
-            &PatchParams::apply("twigo-record").force(),
+            &PatchParams::apply(manager).force(),
             &Patch::Apply(object),
         )
         .await
         .unwrap_or_else(|error| panic!("apply {kind} {name}: {error}"));
 }
 
-/// Waits up to five minutes for an object's status to hold.
+/// Whether the controller has seen the object's latest spec, as `kubectl rollout status` waits
+/// for it ([`rollout_status.go`](https://github.com/kubernetes/kubectl/blob/v0.37.3/pkg/polymorphichelpers/rollout_status.go#L75)):
+/// an update keeps the status of the spec before it until then, so the counts of a rollout
+/// would read as done at once.
+fn observed(object: &DynamicObject) -> bool {
+    match (
+        object.metadata.generation,
+        object.data["status"]["observedGeneration"].as_i64(),
+    ) {
+        (Some(generation), Some(observed)) => observed >= generation,
+        _ => true,
+    }
+}
+
+/// Waits up to five minutes for an object's status to hold, once its controller has seen its spec.
 async fn settled(api: &Api<DynamicObject>, name: &str, holds: impl Fn(&Value) -> bool) {
     for _ in 0..300 {
         if let Some(object) = api.get_opt(name).await.unwrap()
+            && observed(&object)
             && holds(&object.data["status"])
         {
             return;
@@ -640,6 +766,30 @@ async fn pod_of(admin: &kube::Client, selector: &str) -> String {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     panic!("no pod for {selector} within a minute");
+}
+
+/// Waits up to five minutes for `count` of the pods a label selector picks to wait out a
+/// crash loop's back-off.
+async fn crash_looping_pods(admin: &kube::Client, selector: &str, count: usize) {
+    let pods = dynamic(admin, "", "v1", "Pod", "pods", Some(NAMESPACE));
+    for _ in 0..300 {
+        let waiting = pods
+            .list(&kube::api::ListParams::default().labels(selector))
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .filter(|pod| {
+                pod.data["status"]["containerStatuses"][0]["state"]["waiting"]["reason"]
+                    == "CrashLoopBackOff"
+            })
+            .count();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("{count} pods of {selector} did not wait out a back-off within five minutes");
 }
 
 /// The name of the object that controls a pod.

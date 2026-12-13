@@ -173,6 +173,21 @@ impl Cluster {
         })
     }
 
+    /// The namespaces a resolution of the resource `access` names kept as allowed, as it holds
+    /// them, past their time too; none where nothing is kept with these clients or none is
+    /// allowed, which a cluster-wide yes and a refusal come to. It resolves nothing and asks
+    /// nothing, and leaves the facts of other clients as they are.
+    pub fn allowed(&self, clients: &Arc<Clients>, access: &Access) -> Option<Vec<String>> {
+        let facts = self.facts.lock().expect("cluster lock");
+        if facts.build != Some(clients.build()) {
+            return None;
+        }
+        let memo = facts
+            .resolved
+            .get(&(access.group.clone(), access.resource.clone()))?;
+        Some(memo.resolved.allowed.clone()).filter(|allowed| !allowed.is_empty())
+    }
+
     /// What every question of a resolution answered replaces what was kept.
     pub fn set_resolved(&self, clients: &Arc<Clients>, access: &Access, resolved: Resolved) {
         let kept = if resolved.allowed.is_empty() {

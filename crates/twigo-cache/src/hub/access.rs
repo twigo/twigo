@@ -199,6 +199,21 @@ impl Hub {
         Ok((resolved, answers.iter().all(Option::is_some)))
     }
 
+    /// The namespaces where a resolution of all namespaces of `resource` kept for `context` says
+    /// the person may list it, as `clients` keep them, however old; none where none was kept,
+    /// where the clients were rebuilt since, and where they may list it cluster-wide or nowhere.
+    /// It sends no request and no review, so a reader that may not wait for either can take it.
+    pub fn allowed_namespaces(
+        &self,
+        context: &str,
+        clients: &Arc<Clients>,
+        resource: &Resource,
+    ) -> Option<Vec<String>> {
+        self.inner
+            .cluster(&ContextName::new(context))
+            .allowed(clients, &list_access(resource))
+    }
+
     /// Whether the person may list the query's resource cluster-wide.
     pub(super) async fn may_list(&self, query: &Query) -> bool {
         self.may(&query.context, None, &list_access(&query.resource))

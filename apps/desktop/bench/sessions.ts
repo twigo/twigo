@@ -1,6 +1,7 @@
 import type { Forward } from "@twigo/protocol";
 import { SET_CONTEXT_ENVIRONMENT, type Workbench } from "@twigo/workbench";
 import { sleep } from "./driver";
+import { PODS } from "./kinds";
 import type { Probe, ShellProbe } from "./probe";
 
 /** What `bench/harness.sh` gives the app in `TWIGO_BENCH_SESSIONS`. */
@@ -42,7 +43,6 @@ export const SESSIONS_MS = 55_000;
 /** What a redrawn prompt may add, against the 11 KB a second the watch prints. */
 const PROMPT_BYTES = 1024;
 
-const PODS = { group: "", version: "v1", resource: "pods" };
 const POLL_MS = 50;
 const ASK_MS = 10_000;
 const OPEN_MS = 30_000;
@@ -148,7 +148,7 @@ async function mark(
   );
 }
 
-async function execute(
+export async function execute(
   workbench: Pick<Workbench, "commands" | "keys">,
   command: string,
   args?: unknown,

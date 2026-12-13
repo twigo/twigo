@@ -2,8 +2,9 @@
 //! only. `TWIGO_BENCH` names the directory the webview's driver writes into: `write` stores one
 //! JSON file, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and what
 //! `TWIGO_BENCH_SESSIONS` holds, `idle` hides the window, says so in `<name>.json`, and after
-//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again,
-//! `low_power_mode` says whether Low Power Mode is on, and `quit` ends the run.
+//! `IDLE`, the time the harness samples idle CPU in, or the seconds the case asks for, quits or
+//! shows the window again, `low_power_mode` says whether Low Power Mode is on, and `quit` ends
+//! the run.
 //!
 //! A run leaves the desktop alone: the window has 40 pt on screen, at the left edge
 //! (`tauri.bench.conf.json`), behind other windows, and the app asks for no focus. WebKit paints
@@ -208,20 +209,22 @@ fn idle<R: Runtime>(
     dir: State<'_, Dir>,
     name: String,
     quit: bool,
+    seconds: Option<u64>,
 ) -> Result<(), String> {
+    let hidden_for = seconds.map_or(IDLE, Duration::from_secs);
     #[cfg(target_os = "macos")]
     window
         .with_webview(|platform| allow_app_nap(&platform, true))
         .map_err(|e| e.to_string())?;
     window.hide().map_err(|e| e.to_string())?;
-    let marker = serde_json::json!({ "atMs": now_ms()?, "seconds": IDLE.as_secs() });
+    let marker = serde_json::json!({ "atMs": now_ms()?, "seconds": hidden_for.as_secs() });
     store(&dir, &name, &marker)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "a bench build's timer: a panic ends it, the window stays hidden and the harness's run times out"
     )]
     std::thread::spawn(move || {
-        std::thread::sleep(IDLE);
+        std::thread::sleep(hidden_for);
         if quit {
             app.exit(0);
         } else {

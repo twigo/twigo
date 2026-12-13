@@ -14,10 +14,14 @@ import type { EditorScope } from "../editors/registry";
 import { useChanges, useWorkbench } from "../react";
 import { scopeWords } from "../spaces/scope";
 import { ModeChip, ModeChipCopy } from "./ModeChip";
-import { TITLE_FLOOR, TITLE_SEPARATOR } from "./strip";
+import {
+  NAME_FLOOR,
+  NAME_SEPARATOR,
+  TITLE_FLOOR,
+  TITLE_SEPARATOR,
+} from "./strip";
 import { BAR_GAP, titleBarStage, TRAFFIC_LIGHTS } from "./titleBarStage";
 
-const NAME_FLOOR = 28;
 const SCOPE_FLOOR = 16;
 
 const BREADCRUMB = "flex items-center gap-0.5";
@@ -169,7 +173,11 @@ function Breadcrumb({
         onClick={opening("ctx ")}
         className="font-medium"
       >
-        <CutInTheMiddle text={name} floor={NAME_FLOOR} separator={/[:/]/} />
+        <CutInTheMiddle
+          text={name}
+          floor={NAME_FLOOR}
+          separator={NAME_SEPARATOR}
+        />
       </Crumb>
       {copy ? <ModeChipCopy /> : <ModeChip folded={chipFolded} />}
       <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />

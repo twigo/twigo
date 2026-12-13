@@ -4,7 +4,8 @@
 //!
 //! Its state comes first, as the owner chose on 2026-11-03: what is wrong
 //! with it when anything is, then what a triage of its kind reads, down to
-//! how it is configured and what it is. The order, and which sections open
+//! how it is configured and what it is; a Deployment's What changed comes
+//! before them all. The order, and which sections open
 //! of themselves, is data of the kind's `layout`; a kind without one
 //! shows its first section, its conditions, its other sections, then
 //! events and metadata. The describer is looked up by group and kind; any
@@ -14,7 +15,9 @@
 //! follows them while the Overview is shown.
 
 mod batch;
+mod changes;
 mod containers;
+mod crash;
 mod data;
 mod events;
 mod header;
@@ -44,6 +47,7 @@ use twigo_kinds::{Resource, group_version};
 use layout::Layout;
 use show::{Summary, named};
 
+pub use crash::{failing_pods, running_pods};
 pub use data::withheld;
 pub use events::{event, newest_first, newness};
 pub use show::{counted, section};
@@ -58,6 +62,36 @@ pub struct Input<'a> {
     pub events: &'a EventList,
     /// The objects its describer [`needs`], each once it is listed.
     pub facts: &'a [Fact],
+    /// The pods of its namespace by controller, those that fail or wait and for a Deployment's page
+    /// the uids of the others, once the page reads them; none until it does, or where it cannot,
+    /// and then a describer says what it did without them.
+    pub pods: &'a [Controlled],
+}
+
+/// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
+/// prints says, and for a Deployment's page the uids of the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controlled {
+    pub controller: String,
+    pub failing: u32,
+    pub waiting: u32,
+    /// The Status most of the failing pods print, and how many do.
+    pub status: Option<(String, u32)>,
+    /// The pods that fail or wait, whose events a Deployment's page counts and whose restarts it says
+    /// where no event is left.
+    #[serde(default)]
+    pub pods: Vec<Unwell>,
+    /// The uids of its other pods, which a Deployment's page counts the events of as well, since
+    /// a pod that runs again keeps the events of its crashes.
+    #[serde(default)]
+    pub well: Vec<String>,
+}
+
+/// A pod that fails or waits, by its uid, with the restarts its row prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unwell {
+    pub uid: String,
+    pub restarts: u32,
 }
 
 /// Objects of one resource a describer reads besides its own.
@@ -99,8 +133,10 @@ pub(crate) struct Described {
     pub findings: Vec<Finding>,
     pub sections: Vec<Section>,
     /// What the header says of the object's vitals in words, which a finding's
-    /// title replaces.
+    /// title replaces, unless the sentence `leads`.
     pub sentence: Vec<Span>,
+    /// The sentence tells more than any finding's title does, so it stays where there are findings.
+    pub leads: bool,
     pub vitals: Vec<Vital>,
     /// The condition types whose cause its findings say in their own words,
     /// which the layout does not take as stated by any finding.
@@ -116,6 +152,7 @@ struct Describer {
     group: &'static str,
     kind: &'static str,
     needs: fn(&Value) -> Vec<Need>,
+    pod_needs: fn(&Value) -> Vec<Need>,
     describe: fn(&Input<'_>) -> Described,
     layout: &'static Layout,
 }
@@ -130,6 +167,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Pod",
         needs: pod::needs,
+        pod_needs: nothing,
         describe: pod::describe,
         layout: &layout::POD,
     },
@@ -137,13 +175,15 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "Deployment",
         needs: workloads::deployment_needs,
+        pod_needs: workloads::deployment_pod_needs,
         describe: workloads::deployment,
-        layout: &layout::WORKLOAD,
+        layout: &layout::DEPLOYMENT,
     },
     Describer {
         group: "apps",
         kind: "StatefulSet",
         needs: nothing,
+        pod_needs: nothing,
         describe: workloads::stateful_set,
         layout: &layout::WORKLOAD,
     },
@@ -151,13 +191,23 @@ const DESCRIBERS: &[Describer] = &[
         group: "apps",
         kind: "DaemonSet",
         needs: nothing,
+        pod_needs: nothing,
         describe: workloads::daemon_set,
         layout: &layout::WORKLOAD,
+    },
+    Describer {
+        group: "apps",
+        kind: "ReplicaSet",
+        needs: nothing,
+        pod_needs: nothing,
+        describe: workloads::replica_set,
+        layout: &layout::OTHER,
     },
     Describer {
         group: "batch",
         kind: "Job",
         needs: nothing,
+        pod_needs: nothing,
         describe: batch::job,
         layout: &layout::JOB,
     },
@@ -165,6 +215,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "batch",
         kind: "CronJob",
         needs: nothing,
+        pod_needs: nothing,
         describe: batch::cron_job,
         layout: &layout::OTHER,
     },
@@ -172,6 +223,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Service",
         needs: network::service_needs,
+        pod_needs: nothing,
         describe: network::service,
         layout: &layout::OTHER,
     },
@@ -179,6 +231,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "networking.k8s.io",
         kind: "Ingress",
         needs: network::ingress_needs,
+        pod_needs: nothing,
         describe: network::ingress,
         layout: &layout::OTHER,
     },
@@ -186,6 +239,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Node",
         needs: node::needs,
+        pod_needs: nothing,
         describe: node::describe,
         layout: &layout::NODE,
     },
@@ -193,6 +247,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "PersistentVolumeClaim",
         needs: storage::needs,
+        pod_needs: nothing,
         describe: storage::describe,
         layout: &layout::OTHER,
     },
@@ -200,6 +255,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "ConfigMap",
         needs: nothing,
+        pod_needs: nothing,
         describe: data::config_map,
         layout: &layout::OTHER,
     },
@@ -207,6 +263,7 @@ const DESCRIBERS: &[Describer] = &[
         group: "",
         kind: "Secret",
         needs: nothing,
+        pod_needs: nothing,
         describe: data::secret,
         layout: &layout::OTHER,
     },
@@ -215,6 +272,12 @@ const DESCRIBERS: &[Describer] = &[
 /// The objects the describer of `object`'s kind reads besides it.
 pub fn needs(object: &Value) -> Vec<Need> {
     describer(object).map_or_else(Vec::new, |describer| (describer.needs)(object))
+}
+
+/// The objects it reads besides those of [`needs`], for a reader that holds the pods of the
+/// namespace as well: the events that say a Deployment's pods back off count only against them.
+pub fn pod_needs(object: &Value) -> Vec<Need> {
+    describer(object).map_or_else(Vec::new, |describer| (describer.pod_needs)(object))
 }
 
 pub fn describe(input: Input<'_>) -> Overview {
@@ -232,6 +295,7 @@ pub fn describe(input: Input<'_>) -> Overview {
         findings,
         sections: mut own,
         sentence,
+        leads,
         vitals,
         explained,
         node,
@@ -277,7 +341,11 @@ pub fn describe(input: Input<'_>) -> Overview {
             created: text(&object["metadata"]["creationTimestamp"]),
             generated: None,
             printed: input.printed.to_vec(),
-            sentence: header::sentence(&findings, sentence),
+            sentence: if leads {
+                sentence
+            } else {
+                header::sentence(&findings, sentence)
+            },
             vitals,
         },
         sections,

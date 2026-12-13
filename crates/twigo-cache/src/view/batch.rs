@@ -5,13 +5,16 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, ListBatch, ListedRows, MetricsState, Parts, RowGroup, RowId, ValueCount, ViewState,
+    self as ipc, ListBatch, ListedRows, MetricsState, Parts, PodsJoin, RowGroup, RowId, ValueCount,
+    ViewState,
 };
 
 #[cfg(test)]
 use super::COMPUTES;
 use super::QueryView;
+use super::health::Health;
 use super::index::Entry;
+use super::layout::Joins;
 use crate::table::Row;
 
 /// What the webview holds: the last batches' window, rows and counts.
@@ -21,13 +24,14 @@ pub(super) struct Sent {
     columns: Option<Vec<ipc::Column>>,
     start: u32,
     pub(super) ids: Vec<Arc<str>>,
-    rows: HashMap<Arc<str>, (Arc<Row>, Option<Usage>)>,
+    rows: HashMap<Arc<str>, (Arc<Row>, Option<Usage>, Health)>,
     pub(super) total: u32,
     status: Option<ViewState>,
     parts: Option<Parts>,
     pub(super) counts: Option<Vec<ValueCount>>,
     pub(super) groups: Option<Vec<RowGroup>>,
     metrics: Option<MetricsState>,
+    joined: Option<PodsJoin>,
 }
 
 type Usage = (i64, i64);
@@ -118,8 +122,14 @@ impl QueryView {
             .into_iter()
             .map(|entry| {
                 let tracked = &self.rows[&entry.row];
-                self.layout
-                    .wire_row(&tracked.row, tracked.sample.as_deref(), &tracked.id)
+                self.layout.wire_row(
+                    &tracked.row,
+                    Joins {
+                        sample: tracked.sample.as_deref(),
+                        health: entry.health,
+                    },
+                    &tracked.id,
+                )
             })
             .collect()
     }
@@ -175,21 +185,29 @@ impl QueryView {
                 .sample
                 .as_deref()
                 .map(|sample| (sample.cpu, sample.memory));
-            let same = self
-                .sent
-                .rows
-                .get(&entry.id)
-                .is_some_and(|(sent, sent_usage)| {
-                    unchanged(sent, &tracked.row) && *sent_usage == usage
-                });
+            let same =
+                self.sent
+                    .rows
+                    .get(&entry.id)
+                    .is_some_and(|(sent, sent_usage, sent_health)| {
+                        unchanged(sent, &tracked.row)
+                            && *sent_usage == usage
+                            && *sent_health == entry.health
+                    });
             if !same {
                 upserts.push(self.layout.wire_row(
                     &tracked.row,
-                    tracked.sample.as_deref(),
+                    Joins {
+                        sample: tracked.sample.as_deref(),
+                        health: entry.health,
+                    },
                     &tracked.id,
                 ));
             }
-            rows.insert(Arc::clone(&entry.id), (Arc::clone(&tracked.row), usage));
+            rows.insert(
+                Arc::clone(&entry.id),
+                (Arc::clone(&tracked.row), usage, entry.health),
+            );
         }
         let total = self.total();
         let counts = self.counts();
@@ -199,6 +217,8 @@ impl QueryView {
         let parts_changed = self.sent.parts.as_ref() != Some(&parts);
         let metrics = self.metrics_state();
         let metrics_changed = metrics != self.sent.metrics;
+        let joined = self.joined().cloned();
+        let joined_changed = joined != self.sent.joined;
         if !window_changed
             && !view_changed
             && !columns_changed
@@ -206,6 +226,7 @@ impl QueryView {
             && !groups_changed
             && !parts_changed
             && !metrics_changed
+            && !joined_changed
             && upserts.is_empty()
             && total == self.sent.total
             && self.sent.status.as_ref() == Some(&status)
@@ -227,6 +248,7 @@ impl QueryView {
             counts: if counts_changed { counts.clone() } else { None },
             groups: groups_changed.then(|| groups.clone().unwrap_or_default()),
             metrics: metrics.filter(|_| metrics_changed),
+            joined: joined.clone().filter(|_| joined_changed),
         };
         self.sent = Sent {
             view: self.view,
@@ -240,6 +262,7 @@ impl QueryView {
             counts,
             groups,
             metrics,
+            joined,
         };
         Some(batch)
     }
@@ -259,6 +282,7 @@ impl QueryView {
             counts: None,
             groups: None,
             metrics: None,
+            joined: None,
         }
     }
 }

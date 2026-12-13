@@ -5,6 +5,7 @@ import {
   showsRows,
   type Parts,
   type PartState,
+  type PodsJoin,
   type ViewState,
 } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
@@ -285,6 +286,21 @@ export function clusterEntries(
 
 const ORDER: readonly Health[] = ["error", "warn"];
 
+/** Why a list of a kind that owns pods says its health from its own columns alone, where it does. */
+export function unreadPods(joined: PodsJoin | null): string | undefined {
+  switch (joined?.state) {
+    case "pastShare":
+      return "Pods were not read: the list reads more namespaces than its share of the cluster's watches.";
+    case "refused":
+      return `Pods were not read: ${errorOneLine(joined.error)}`;
+    case "refusedIn":
+      return `Pods of ${joined.namespaces.join(", ")} were not read: ${errorOneLine(joined.error)}`;
+    case "read":
+    case undefined:
+      return undefined;
+  }
+}
+
 /**
  * The active list's rows, and how many fail or wait (ARCHITECTURE 4.1); a
  * click on a count shows only those rows.
@@ -318,7 +334,11 @@ export function listEntries({
         ? singularTitle(kind)
         : inText(list.title);
     return [
-      { id: "rows", text: `${list.total.toLocaleString("en")} ${rows}` },
+      {
+        id: "rows",
+        text: `${list.total.toLocaleString("en")} ${rows}`,
+        tooltip: unreadPods(list.joined),
+      },
       ...(counts
         ? ORDER.filter((health) => counts[health].count > 0).map(
             (health): StatusEntry => ({

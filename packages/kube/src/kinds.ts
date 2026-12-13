@@ -80,6 +80,13 @@ export function iconKey(gvr: Gvr): string {
 }
 
 export const PODS: Gvr = { group: "", version: "v1", resource: "pods" };
+export const NODES: Gvr = { group: "", version: "v1", resource: "nodes" };
+export const DEPLOYMENTS: Gvr = {
+  group: "apps",
+  version: "v1",
+  resource: "deployments",
+};
+export const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
 
 /** True for the groups Kubernetes itself serves; a custom group holds a dot outside k8s.io. */
 function isBuiltIn(gvr: Gvr): boolean {

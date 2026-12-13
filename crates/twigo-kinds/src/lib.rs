@@ -1,9 +1,10 @@
 //! What Twigo knows of Kubernetes' resources whatever the cluster: the
 //! kinds it names, what their controllers make and how their pods are
 //! reached, a resource and the paths of its collections and objects, what a
-//! pod's status says, and resource quantities. Pure, as `twigo-describe` is:
-//! no I/O, and no tokio.
+//! pod's status says, what a managedFields entry says of a write, and
+//! resource quantities. Pure, as `twigo-describe` is: no I/O, and no tokio.
 
+pub mod managed;
 pub mod pod;
 pub mod quantity;
 mod resource;
@@ -14,7 +15,11 @@ pub use resource::{Resource, Scope, is_segment, segment};
 
 /// The group and version of an object's `apiVersion`, the core group empty.
 pub fn group_version(object: &Value) -> (&str, &str) {
-    let api_version = object["apiVersion"].as_str().unwrap_or_default();
+    split_api_version(object["apiVersion"].as_str().unwrap_or_default())
+}
+
+/// The group and version of an `apiVersion`, the core group empty.
+pub fn split_api_version(api_version: &str) -> (&str, &str) {
     api_version.split_once('/').unwrap_or(("", api_version))
 }
 
@@ -79,7 +84,16 @@ impl Kind {
     pub fn deleted_with(&self) -> impl Iterator<Item = &'static Kind> + use<> {
         self.makes.iter().chain(self.retention)
     }
+
+    /// Whether a Deployment's controller numbers it, in the annotation [`REVISION`]: a
+    /// Deployment's ReplicaSets.
+    pub fn numbered(&self) -> bool {
+        DEPLOYMENTS.makes.contains(self)
+    }
 }
+
+/// The annotation a Deployment's controller numbers its ReplicaSets' revisions by.
+pub const REVISION: &str = "deployment.kubernetes.io/revision";
 
 pub const PODS: Kind = Kind {
     group: "",
@@ -253,7 +267,7 @@ pub const API_SERVICES: Kind = Kind {
     retention: &[],
 };
 
-const KINDS: &[Kind] = &[
+pub const KINDS: &[Kind] = &[
     PODS,
     SERVICES,
     DEPLOYMENTS,
@@ -460,5 +474,15 @@ mod tests {
                 "{plural}"
             );
         }
+    }
+
+    #[test]
+    fn only_what_a_deployment_makes_is_numbered() {
+        let numbered: Vec<&str> = KINDS
+            .iter()
+            .filter(|known| known.numbered())
+            .map(|known| known.kind)
+            .collect();
+        assert_eq!(numbered, ["ReplicaSet"]);
     }
 }

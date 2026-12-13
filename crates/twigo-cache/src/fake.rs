@@ -83,12 +83,17 @@ pub struct State {
     pub watch_fails: bool,
     /// Paths that answer `403`.
     pub forbidden: HashSet<String>,
+    /// Field selectors whose lists answer `403`, as an authorizer that weighs them would.
+    pub forbidden_field_selectors: HashSet<String>,
     /// Paths that answer `401`.
     pub unauthorized: HashSet<String>,
     /// Paths that answer `503` with a plain-text body, as the aggregator does for a server that is down.
     pub no_endpoints: HashSet<String>,
     /// Resources the server cannot watch, as ComponentStatus.
     pub unwatchable: HashSet<String>,
+    logs: Bytes,
+    /// How the server prints the resources a test gave a printer, by group and resource.
+    printers: HashMap<(String, String), Printer>,
     /// What access reviews are answered yes to; any other is answered no.
     allowed: HashSet<Rule>,
     /// The namespaces, none for every namespace, whose access reviews get
@@ -247,6 +252,53 @@ struct Watch {
     streamed: bool,
     /// Each frame is a gzip member of its own, as the server flushes at each.
     gzip: bool,
+    /// The events are Tables, as the request accepted them.
+    printer: Option<Printer>,
+}
+
+type Cells = Arc<dyn Fn(&Value) -> Vec<Value> + Send + Sync>;
+
+/// How the server prints a resource as a Table: its columns, and the cells of an object.
+#[derive(Clone)]
+struct Printer {
+    columns: Vec<(String, String)>,
+    cells: Cells,
+}
+
+impl Printer {
+    /// A Table of `objects`, each with its cells and its metadata, as every list and every event
+    /// of a watch is, with its columns each time.
+    fn table(&self, objects: &[Value], metadata: Value) -> Value {
+        json!({
+            "kind": "Table",
+            "apiVersion": "meta.k8s.io/v1",
+            "metadata": metadata,
+            "columnDefinitions": self
+                .columns
+                .iter()
+                .map(|(name, kind)| json!({
+                    "name": name,
+                    "type": kind,
+                    "format": "",
+                    "description": "",
+                    "priority": 0,
+                }))
+                .collect::<Vec<_>>(),
+            "rows": objects
+                .iter()
+                .map(|object| json!({ "cells": (self.cells)(object), "object": object }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// An event of the watch with its object printed, which a bookmark and an error stay without.
+    fn event(&self, mut event: Value) -> Value {
+        if !matches!(event["type"].as_str(), Some("BOOKMARK" | "ERROR")) {
+            let object = event["object"].take();
+            event["object"] = self.table(&[object], json!({}));
+        }
+        event
+    }
 }
 
 impl Watch {
@@ -514,6 +566,80 @@ impl Fake {
         let start = Instant::now();
         let clock: Clock = Arc::new(move || Timestamp::UNIX_EPOCH + start.elapsed());
         (Hub::with_clock(connect, clock), clients)
+    }
+
+    /// From now on the lists and watches of `group`'s `resource` that accept a Table get one:
+    /// `columns` by name and type, and for each object `cells` of them, as the server's printer
+    /// makes them.
+    pub fn print(
+        &self,
+        group: &str,
+        resource: &str,
+        columns: &[(&str, &str)],
+        cells: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
+    ) {
+        let printer = Printer {
+            columns: columns
+                .iter()
+                .map(|(name, kind)| ((*name).to_owned(), (*kind).to_owned()))
+                .collect(),
+            cells: Arc::new(cells),
+        };
+        self.state()
+            .printers
+            .insert((group.to_owned(), resource.to_owned()), printer);
+    }
+
+    /// `print` for the pods: Name, Ready, Status and Restarts from `metadata.name`, `status.ready`
+    /// (`0/1` where it has none), `status.printed` and `status.restarts` (`0`).
+    pub fn print_pods(&self) {
+        self.print(
+            "",
+            "pods",
+            &[
+                ("Name", "string"),
+                ("Ready", "string"),
+                ("Status", "string"),
+                ("Restarts", "string"),
+            ],
+            |object| {
+                let status = &object["status"];
+                vec![
+                    object["metadata"]["name"].clone(),
+                    json!(status["ready"].as_str().unwrap_or("0/1")),
+                    status["printed"].clone(),
+                    json!(status["restarts"].as_str().unwrap_or("0")),
+                ]
+            },
+        );
+    }
+
+    /// `print` for the ReplicaSets: Name, Desired and Current, both from `spec.replicas`, and Ready
+    /// from `status.readyReplicas`.
+    pub fn print_replica_sets(&self) {
+        self.print(
+            "apps",
+            "replicasets",
+            &[
+                ("Name", "string"),
+                ("Desired", "integer"),
+                ("Current", "integer"),
+                ("Ready", "integer"),
+            ],
+            |object| {
+                vec![
+                    object["metadata"]["name"].clone(),
+                    object["spec"]["replicas"].clone(),
+                    object["spec"]["replicas"].clone(),
+                    object["status"]["readyReplicas"].clone(),
+                ]
+            },
+        );
+    }
+
+    /// From now on every container's log holds `text`, which the log requests answer whole.
+    pub fn log(&self, text: impl Into<Bytes>) {
+        self.state().logs = text.into();
     }
 
     pub fn add(&self, resource: &str, namespace: Option<&str>, name: &str) {
@@ -927,7 +1053,10 @@ impl Fake {
         if state.no_endpoints.contains(&path) {
             return text(StatusCode::SERVICE_UNAVAILABLE);
         }
-        if state.forbidden.contains(&path) {
+        if state.forbidden.contains(&path)
+            || param("fieldSelector")
+                .is_some_and(|selector| state.forbidden_field_selectors.contains(selector))
+        {
             return status(StatusCode::FORBIDDEN, "Forbidden");
         }
         if state.unauthorized.contains(&path) {
@@ -936,8 +1065,19 @@ impl Fake {
         if path == "/api" || path == "/apis" {
             return state.discovery(path == "/api", if_none_match.as_deref());
         }
+        if path.ends_with("/log") {
+            return Response::new(Full::new(state.logs.clone()).boxed_unsync());
+        }
         let target = target(&path).with_selectors(param("labelSelector"), param("fieldSelector"));
         let gzip = accepts_gzip(&request_headers);
+        let printer = accepts_table(&request_headers)
+            .then(|| {
+                state
+                    .printers
+                    .get(&(target.group.clone(), target.resource.clone()))
+                    .cloned()
+            })
+            .flatten();
         if let Some(name) = &target.name {
             return state.one(&target, name, gzip);
         }
@@ -961,12 +1101,15 @@ impl Fake {
             if end < items.len() {
                 metadata["continue"] = json!(format!("{version}:{end}"));
             }
-            let page = json!({
-                "kind": "PartialObjectMetadataList",
-                "apiVersion": "meta.k8s.io/v1",
-                "metadata": metadata,
-                "items": items[start..end],
-            });
+            let page = match &printer {
+                Some(printer) => printer.table(&items[start..end], metadata),
+                None => json!({
+                    "kind": "PartialObjectMetadataList",
+                    "apiVersion": "meta.k8s.io/v1",
+                    "metadata": metadata,
+                    "items": items[start..end],
+                }),
+            };
             if gzip {
                 state.gzipped.push(uri.to_string());
             }
@@ -993,8 +1136,12 @@ impl Fake {
         }
         let (sender, receiver) = mpsc::unbounded();
         let send = |value: &Value| {
+            let value = match &printer {
+                Some(printer) => printer.event(value.clone()),
+                None => value.clone(),
+            };
             sender
-                .unbounded_send(Ok(Frame::data(frame(line(value), gzip))))
+                .unbounded_send(Ok(Frame::data(frame(line(&value), gzip))))
                 .expect("the receiver is ours");
         };
         if streaming {
@@ -1005,6 +1152,7 @@ impl Fake {
                     held: true,
                     streamed: false,
                     gzip,
+                    printer,
                 });
                 return stream(receiver, gzip);
             }
@@ -1093,6 +1241,7 @@ impl Fake {
             held: false,
             streamed: false,
             gzip,
+            printer,
         });
         stream(receiver, gzip)
     }
@@ -1271,7 +1420,13 @@ impl State {
                 return true;
             }
             match target.told(kind, before.as_ref(), &object) {
-                Some(event) => watch.send(line(&event)),
+                Some(event) => {
+                    let event = match &watch.printer {
+                        Some(printer) => printer.event(event),
+                        None => event,
+                    };
+                    watch.send(line(&event))
+                }
                 None => true,
             }
         });
@@ -1377,6 +1532,13 @@ fn text(code: StatusCode) -> Response<Body> {
         http::HeaderValue::from_static(content_type),
     );
     response
+}
+
+fn accepts_table(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("as=Table"))
 }
 
 fn accepts_gzip(headers: &http::HeaderMap) -> bool {

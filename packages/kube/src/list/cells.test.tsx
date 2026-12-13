@@ -87,8 +87,19 @@ test("a pod's ready ratio short of its total is a warning, unless its status alr
   expect(warns(cellOf(PODS, "Ready", "1/1", undefined))).toBe(false);
 });
 
-test("a Deployment's ready ratio is its health column, so it stays a warning when the row has a tone", () => {
+test("a Deployment's ready ratio takes the tone of its row's health, which the column the core joins says", () => {
+  const toned = (tone: "error" | "warn" | undefined) => {
+    const container = cellOf(DEPLOYMENTS, "Ready", "3/5", tone);
+    const cell = container.querySelector(".font-semibold");
+    return [cell?.textContent ?? null, cell?.classList.contains("text-error")];
+  };
   expect(warns(cellOf(DEPLOYMENTS, "Ready", "1/2", "warn"))).toBe(true);
+  cleanup();
+  expect(toned("error")).toEqual(["3/5", true]);
+  cleanup();
+  expect(toned("warn")).toEqual(["3/5", false]);
+  cleanup();
+  expect(toned(undefined)).toEqual([null, undefined]);
 });
 
 const tabular = (container: HTMLElement) =>

@@ -1,33 +1,69 @@
-import type { Parts } from "@twigo/protocol";
+import type { Gvr, Parts } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import {
   filters,
   open,
   refuseLowPowerMode,
   sleep,
-  VISIBLE_MS,
   type Filters,
 } from "./driver";
+import {
+  driveBackground,
+  HIDDEN_S,
+  type BackgroundResults,
+} from "./background";
+import { held, type Marks } from "./hold";
+import { driveHome, type HomeResults } from "./home";
+import { DEPLOYMENTS } from "./kinds";
+import { drivePalette, type PaletteResults } from "./palette";
 import type { ListProbe, Probe } from "./probe";
 
 /** From the click that opens the list, as long as a part may take to be ready before the case reports it unready. */
 const READY_CAP_MS = 120_000;
-/** Longer than the harness's settling and its five samples of memory, 18 s together, which nothing checks. */
-const MEMORY_MS = 25_000;
+/**
+ * From the click that opens the list until the upstreams of the home, which
+ * hides then, are gone: the hub keeps an upstream 60 s after its last
+ * subscriber leaves (`LINGER` in `crates/twigo-cache/src/hub.rs`), and 5 s
+ * more cover the timer.
+ */
+const HOME_LINGERED_OUT_MS = 65_000;
 
-interface Spec {
+interface ListSpec {
+  kind: "list";
+  /** The list's resource, the pods' where none is named. */
+  gvr?: Gvr;
   /** The namespaces the list is opened on, else the space's own scope. */
   namespaces?: readonly string[];
   /** A text to filter the list by and clear, shown only by the case that measures it. */
   filter?: string;
+  /**
+   * Holds the list until the home's upstreams have lingered out before it
+   * reports it settled, so that the memory sampled is the list's own.
+   */
+  homeLingeredOut?: boolean;
 }
+
+interface HomeSpec {
+  kind: "home";
+}
+
+interface BackgroundSpec {
+  kind: "background";
+}
+
+interface PaletteSpec {
+  kind: "palette";
+}
+
+type Spec = ListSpec | HomeSpec | BackgroundSpec | PaletteSpec;
 
 /**
  * What `TWIGO_BENCH_CASE` may name. The reader cases open the space of the
  * reader's own kubeconfig, which the harness writes, on its scope.
  */
-const CASES: Record<string, Spec> = {
+export const CASES: Record<string, Spec> = {
   five: {
+    kind: "list",
     namespaces: [
       "scale-008",
       "scale-009",
@@ -37,10 +73,28 @@ const CASES: Record<string, Spec> = {
     ],
     filter: "scale-010",
   },
-  "reader-30": {},
-  "reader-100": {},
-  "reader-300": {},
+  "reader-30": { kind: "list" },
+  "reader-100": { kind: "list" },
+  "reader-300": { kind: "list" },
+  deployments: {
+    kind: "list",
+    gvr: DEPLOYMENTS,
+    homeLingeredOut: true,
+  },
+  home: { kind: "home" },
+  background: { kind: "background" },
+  palette: { kind: "palette" },
 };
+
+/** How many contexts the case's kubeconfig lists: the cluster's, and for `background` a copy of it. */
+export function contextsOf(name: string | null): number {
+  return name !== null && CASES[name]?.kind === "background" ? 2 : 1;
+}
+
+/** For how long the case has the window hidden, where it is not the harness's 45 s. */
+export function hiddenFor(name: string): number | undefined {
+  return CASES[name]?.kind === "background" ? HIDDEN_S : undefined;
+}
 
 /** The parts of the list at one moment, the ones that are not ready by their state. */
 export interface Settled {
@@ -92,11 +146,11 @@ export function allReady(list: ListProbe, ms: number): Promise<number | null> {
 }
 
 /**
- * Opens a pod list for the case, times its first rows and the wait for every
- * part to be ready, filters it if the case does, and holds it for the harness
- * to sample memory and CPU: `steady` runs once the list is settled, `visible`
- * once the driver only sleeps. It fails where Low Power Mode is on before it
- * measures anything.
+ * Runs the case, whose space is open: what it opens, and the wait for the
+ * harness to sample memory and CPU, with `steady` called once what it measures
+ * is settled and `visible` once the driver only sleeps. It fails where Low
+ * Power Mode is on before it measures anything. `openedAt` is the time the
+ * space was asked to open, in `performance.now()` milliseconds.
  */
 export async function driveCase(
   workbench: Workbench,
@@ -104,25 +158,50 @@ export async function driveCase(
   {
     name,
     space,
+    openedAt,
     steady,
     visible,
     lowPowerMode,
-  }: {
+  }: Marks & {
     name: string;
     space: string;
-    steady: () => Promise<void>;
-    visible: () => Promise<void>;
+    openedAt: number;
     lowPowerMode: () => Promise<boolean>;
   },
-): Promise<CaseResults> {
+): Promise<CaseResults | HomeResults | BackgroundResults | PaletteResults> {
   const spec = CASES[name];
   if (!spec) throw new Error(`no case ${name}`);
   await refuseLowPowerMode(lowPowerMode);
+  switch (spec.kind) {
+    case "background":
+      return driveBackground(workbench, { space, steady });
+    case "home":
+      return driveHome({ openedAt, steady, visible });
+    case "palette":
+      return drivePalette(workbench, { steady, visible });
+    case "list":
+      return driveList(workbench, probe, space, spec, { steady, visible });
+  }
+}
+
+/**
+ * Opens the case's list, a pod list unless the case names another, times its
+ * first rows and the wait for every part to be ready, filters it if the case
+ * does, and holds it.
+ */
+async function driveList(
+  workbench: Workbench,
+  probe: Probe,
+  space: string,
+  spec: ListSpec,
+  marks: Marks,
+): Promise<CaseResults> {
   const { list, clicked, firstPaintMs, firstRowsAt } = await open(
     workbench,
     probe,
     space,
     spec.namespaces,
+    spec.gvr,
   );
   const readyAt = await allReady(
     list,
@@ -135,10 +214,12 @@ export async function driveCase(
     spec.filter === undefined
       ? null
       : await filters(workbench, list, spec.filter);
-  await steady();
-  await sleep(MEMORY_MS);
-  await visible();
-  await sleep(VISIBLE_MS);
+  if (spec.homeLingeredOut) {
+    await sleep(
+      Math.max(0, HOME_LINGERED_OUT_MS - (performance.now() - clicked)),
+    );
+  }
+  await held(marks);
   return {
     rows: total,
     firstPaintMs,

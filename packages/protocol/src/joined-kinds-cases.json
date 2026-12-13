@@ -1,0 +1,16 @@
+{
+  "about": "Which kinds a list joins the pods of its rows to, adding the Health column that says their health (ARCHITECTURE 3.4), as Rust's twigo_cache::hub::Through::of over twigo_kinds and the webview's statusColumn (packages/kube/src/columns.ts) both read it: a kind that owns pods or makes a kind that does, but not a pod, a CronJob (its pods are its Jobs') or a kind that makes none. The webview needs it before the columns arrive, to count the list by Health.",
+  "cases": [
+    { "group": "apps", "resource": "deployments", "joins": true },
+    { "group": "apps", "resource": "statefulsets", "joins": true },
+    { "group": "apps", "resource": "daemonsets", "joins": true },
+    { "group": "apps", "resource": "replicasets", "joins": true },
+    { "group": "batch", "resource": "jobs", "joins": true },
+    { "group": "", "resource": "pods", "joins": false },
+    { "group": "batch", "resource": "cronjobs", "joins": false },
+    { "group": "", "resource": "services", "joins": false },
+    { "group": "", "resource": "nodes", "joins": false },
+    { "group": "apps", "resource": "controllerrevisions", "joins": false },
+    { "group": "example.com", "resource": "widgets", "joins": false }
+  ]
+}

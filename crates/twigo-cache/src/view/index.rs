@@ -7,6 +7,8 @@ use std::sync::Arc;
 #[cfg(test)]
 use super::INSERTS;
 use super::QueryView;
+use super::health::Health;
+use super::layout::Joins;
 use super::sort::{SortKey, natural};
 use crate::metrics::Sample;
 use crate::store::RowKey;
@@ -43,6 +45,8 @@ pub(super) struct Entry {
     descending: bool,
     /// A row without a sample is no zero, so it comes last whichever the direction.
     empty_last: bool,
+    /// Held here, where padding is free: a field of `Tracked` makes it 168 bytes of 160.
+    pub(super) health: Health,
 }
 
 impl Ord for Entry {
@@ -142,7 +146,13 @@ impl QueryView {
             let Some(entry) = &mut tracked.entry else {
                 continue;
             };
-            entry.key = layout.sort_key(&tracked.row, tracked.sample.as_deref());
+            entry.key = layout.sort_key(
+                &tracked.row,
+                Joins {
+                    sample: tracked.sample.as_deref(),
+                    health: entry.health,
+                },
+            );
             entry.descending = layout.descending;
             entry.empty_last = layout.sort_metric;
             entries.push(entry.clone());
@@ -165,6 +175,7 @@ impl QueryView {
     pub(super) fn insert(&mut self, row: Arc<Row>, sample: Option<Arc<Sample>>) {
         #[cfg(test)]
         INSERTS.with(|inserts| inserts.set(inserts.get() + 1));
+        let health = self.health_of(&row);
         let layout = &self.layout;
         if let Some(labels) = &self.spec.labels
             && !labels.matches(&row.meta.labels)
@@ -181,22 +192,27 @@ impl QueryView {
             return;
         }
         if let Some(text) = &self.spec.shape.text
-            && !text.keeps(layout.text.iter().map(|&at| layout.filtered(&row, at)))
+            && !text.keeps(
+                layout
+                    .text
+                    .iter()
+                    .map(|&at| layout.filtered(&row, health, at)),
+            )
         {
             return;
         }
-        let count: Option<Box<str>> = layout.count.map(|at| layout.text(&row, at).into());
+        let count = layout.counted(&row, health);
         if let Some(count) = &count {
             *self.counts.entry(count.clone()).or_default() += 1;
         }
         let kept = match &layout.values {
-            Some((at, values)) => values.contains(&*layout.text(&row, *at)),
+            Some((at, values)) => values.contains(&*layout.text(&row, health, *at)),
             None => true,
         };
         let group = layout
             .group
             .as_ref()
-            .map(|(at, _)| GroupKey(layout.text(&row, *at).into()));
+            .map(|(at, _)| GroupKey(layout.text(&row, health, *at).into()));
         if let Some(group) = &group {
             let tally = self.groups.entry(group.clone()).or_default();
             tally.tracked += 1;
@@ -209,11 +225,18 @@ impl QueryView {
         let key = RowKey::of(&row.meta);
         let entry = kept.then(|| Entry {
             group: group.clone(),
-            key: layout.sort_key(&row, sample.as_deref()),
+            key: layout.sort_key(
+                &row,
+                Joins {
+                    sample: sample.as_deref(),
+                    health,
+                },
+            ),
             id: Arc::clone(&id),
             row: key.clone(),
             descending: layout.descending,
             empty_last: layout.sort_metric,
+            health,
         });
         if let Some(entry) = &entry {
             self.index.insert(entry.clone());

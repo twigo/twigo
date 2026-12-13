@@ -34,6 +34,7 @@ export function ObjectContent({
   scroller,
   uri,
   object,
+  address,
   snapshot,
   values,
   reveal,
@@ -58,6 +59,8 @@ export function ObjectContent({
   uri: string;
   /** The object shown, as `namespace/name`. */
   object: string;
+  /** The object's own address, which the commands on its revisions name. */
+  address: string;
   snapshot: ObjectSnapshot;
   values: OverviewProps["values"];
   reveal?: OverviewProps["reveal"];
@@ -115,6 +118,7 @@ export function ObjectContent({
               states={states}
               kind={kind}
               object={object}
+              address={address}
               pages={pages}
               uri={uri}
               onOpen={onOpen}

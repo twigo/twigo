@@ -1,4 +1,10 @@
-import type { Column, Parts, ValueCount, ViewState } from "@twigo/protocol";
+import type {
+  Column,
+  Parts,
+  PodsJoin,
+  ValueCount,
+  ViewState,
+} from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 import { caused } from "./errorWords";
 
@@ -10,6 +16,8 @@ export interface ListStatus {
   readonly columns: readonly Column[];
   /** Rows per value of the list's status column, when it has one. */
   readonly counts: readonly ValueCount[];
+  /** Whether the list reads the pods of its rows, where its kind owns pods. */
+  readonly joined: PodsJoin | null;
 }
 
 /** What each open list editor shows, by URI, for the status bar, the explorer and its own title. */
@@ -69,6 +77,7 @@ function same(a: ListStatus, b: ListStatus): boolean {
     a.columns === b.columns &&
     a.counts === b.counts &&
     a.parts === b.parts &&
+    JSON.stringify(a.joined) === JSON.stringify(b.joined) &&
     JSON.stringify(a.status) === JSON.stringify(b.status)
   );
 }

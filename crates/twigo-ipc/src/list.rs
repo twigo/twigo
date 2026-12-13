@@ -211,6 +211,34 @@ pub struct ListBatch {
     /// `unavailable` with the columns. It keeps the state it said while its
     /// scopes are asked again.
     pub metrics: Option<MetricsState>,
+    /// For a list of a kind that owns pods: whether it reads their pods, which its Health column
+    /// says what they say, present in the first batch and whenever it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub joined: Option<PodsJoin>,
+}
+
+/// Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum PodsJoin {
+    /// It reads them, in the scope of the list: its Health column says what they say.
+    Read,
+    /// The list reads more namespaces than its share of its context's watches, those it names or,
+    /// for all namespaces, those the person may list, so it reads no pods, and its health comes
+    /// from its own columns alone.
+    PastShare,
+    /// The cluster refused the pods, or the ReplicaSets that say whose pods they are, or opening
+    /// them panicked (`internal.panic`), so the list reads none.
+    Refused { error: IpcError },
+    /// It reads them in the list's other namespaces, but the cluster refused the pods, or the
+    /// ReplicaSets that say whose pods they are, in `namespaces`, whose rows take their health
+    /// from their own columns alone, and have none where those say none; `error` is one of those
+    /// refusals, the pods' before the ReplicaSets'.
+    RefusedIn {
+        namespaces: Vec<String>,
+        error: IpcError,
+    },
 }
 
 /// The upstreams a list reads: one for the cluster, or one per namespace
@@ -351,6 +379,10 @@ pub enum ColumnKind {
     Cpu,
     /// Measured memory, an integer of bytes; null without a sample.
     Memory,
+    /// What a list of a kind that owns pods says of the health of each row, as `failing` where
+    /// one of its pods fails, `pending` where one waits or the row's Ready is short, else
+    /// `healthy`; the list's health column, which nothing draws.
+    Health,
     Other,
 }
 

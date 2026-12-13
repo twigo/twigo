@@ -332,11 +332,11 @@ describe("the cells of an object", () => {
   test("a Deployment has Rust's vitals as they come, and a kind with none has no strip", () => {
     const cells = vitalCells(
       DEPLOYMENT,
-      [text("Ready", "2/2"), text("Updated", "2/2"), text("Revision", "2")],
+      [text("Ready", "2/2"), text("Updated", "2/2")],
       undefined,
       undefined,
     );
-    expect(labelsOf(cells)).toEqual(["Ready", "Updated", "Revision"]);
+    expect(labelsOf(cells)).toEqual(["Ready", "Updated"]);
     expect(vitalCells(DEPLOYMENT, [], undefined, undefined)).toEqual([]);
     const { container } = render(<Vitals cells={[]} verdict={undefined} />);
     expect(container.firstChild).toBeNull();

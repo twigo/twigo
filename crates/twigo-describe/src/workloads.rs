@@ -6,14 +6,17 @@ use serde_json::Value;
 use twigo_ipc::{
     Block, Finding, ReplicaSetPods, Replicas, Section, Span, Tone, Value as Shown, Vital,
 };
+use twigo_kinds::REVISION;
 
-use crate::revisions::{self, REVISION, controlled, same_template};
+use crate::changes::{self, Revision};
+use crate::crash::{self, Crash};
+use crate::revisions::{self, controlled, same_template};
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, object_ref, plain, said, section,
     toned,
 };
 use crate::template::{self, PODS};
-use crate::{Described, Fact, Found, Input, Need, text};
+use crate::{Controlled, Described, Fact, Found, Input, Need, text};
 
 const ROLLOUT: &str = "core.rollout";
 const PODS_SECTION: &str = "core.pods";
@@ -27,16 +30,19 @@ pub(crate) fn deployment_needs(object: &Value) -> Vec<Need> {
     replica_sets(object)
 }
 
+pub(crate) fn deployment_pod_needs(object: &Value) -> Vec<Need> {
+    changes::back_off_need(object).into_iter().collect()
+}
+
 /// Pods that are ready or updated against the ones wanted, short of them
-/// toned when `short_is_wrong`.
-fn count(label: &str, have: u64, want: u64, short_is_wrong: bool) -> Vital {
+/// toned as `short` says.
+fn count(label: &str, have: u64, want: u64, short: Option<Tone>) -> Vital {
     let shown = format!("{have}/{want}");
     Vital {
         label: label.to_owned(),
-        value: if short_is_wrong && have < want {
-            toned(shown, Tone::Warning)
-        } else {
-            plain(shown)
+        value: match short {
+            Some(tone) if have < want => toned(shown, tone),
+            _ => plain(shown),
         },
         note: Vec::new(),
     }
@@ -64,7 +70,21 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     let new = owned
         .as_deref()
         .and_then(|owned| new_replica_set(object, owned));
-    let findings = deployment_findings(object);
+    let running = owned
+        .as_deref()
+        .zip(new)
+        .and_then(|(owned, new)| Revision::of(object, owned, new));
+    let made = match &running {
+        Some(running) => running.made(),
+        None => new.and_then(|new| text(&new["metadata"]["creationTimestamp"])),
+    };
+    let crash = owned
+        .as_deref()
+        .and_then(|owned| Crash::newest(owned, input.pods, revision_of));
+    let mut findings = deployment_findings(object);
+    if let Some(crash) = &crash {
+        findings.insert(0, (crash.finding(), ROLLOUT));
+    }
     let about = |id: &str| {
         findings
             .iter()
@@ -84,7 +104,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
                 .part(format!("{updated}/{desired} updated"))
                 .done()
         } else {
-            revision_line(Summary::default(), revision.as_deref(), new).done()
+            revision_line(Summary::default(), revision.as_deref(), made.clone()).done()
         }
     });
     let mut sections = vec![Section {
@@ -97,6 +117,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             desired,
             status,
             danger,
+            input.pods,
         )
     }];
     if let Some(owned) = &owned {
@@ -111,6 +132,16 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             about(PODS_SECTION),
         ));
     }
+    sections.extend(match found {
+        Some(Found::Listed { .. }) => {
+            let owned = owned.as_deref().unwrap_or_default();
+            let back_off = changes::back_off_need(object)
+                .and_then(|need| changes::back_off(fact(input.facts, &need), owned, input.pods));
+            changes::deployment(object, running.as_ref(), back_off)
+        }
+        Some(Found::Unavailable { .. }) => changes::writers(object),
+        None => None,
+    });
     sections.push(template::section(&spec["template"], namespace.as_deref()));
     let mut strategy = Fields::default();
     strategy.maybe(
@@ -133,7 +164,9 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         Some(desired),
         paused,
     ));
-    let sentence = if paused {
+    let sentence = if let (Some(crash), Some(owned)) = (&crash, &owned) {
+        crash.sentence(owned, desired, revision_of)
+    } else if paused {
         let at = match &revision {
             Some(revision) => format!("Paused at revision {revision}"),
             None => "Paused".to_owned(),
@@ -155,56 +188,42 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         revision_line(
             Summary::default().part(format!("{ready}/{desired} ready")),
             revision.as_deref(),
-            new,
+            made.clone(),
         )
         .done()
     };
-    let mut revision_vital = Vital {
-        label: "Revision".to_owned(),
-        value: plain(revision.clone().unwrap_or_default()),
-        note: Vec::new(),
-    };
-    if let Some(tag) = single_tag(&spec["template"]["spec"]) {
-        revision_vital.note = vec![Span::Text { text: tag }];
-    }
-    let mut vitals = vec![
-        count("Ready", ready, desired, true),
-        count("Updated", updated, desired, false),
-    ];
-    if revision.is_some() {
-        vitals.push(revision_vital);
-    }
     Described {
         findings: findings.into_iter().map(|(finding, _)| finding).collect(),
         sections,
         sentence,
-        vitals,
+        leads: crash.is_some(),
+        vitals: vec![
+            count(
+                "Ready",
+                ready,
+                desired,
+                Some(if crash.is_some() {
+                    Tone::Danger
+                } else {
+                    Tone::Warning
+                }),
+            ),
+            count("Updated", updated, desired, None),
+        ],
         ..Described::default()
     }
 }
 
-/// `revision 12, 3d ago`: the revision the Deployment is at and when its
-/// ReplicaSet was made; the time is left out where that ReplicaSet is not
-/// listed.
-fn revision_line(summary: Summary, revision: Option<&str>, new: Option<&Value>) -> Summary {
+/// `revision 12, 3d ago`: the revision the Deployment is at and when it was made; the time is
+/// left out where that is not known.
+fn revision_line(summary: Summary, revision: Option<&str>, made: Option<String>) -> Summary {
     let Some(revision) = revision else {
         return summary;
     };
-    match new.and_then(|new| text(&new["metadata"]["creationTimestamp"])) {
+    match made {
         Some(at) => summary.ago(&format!("revision {revision}, "), at),
         None => summary.part(format!("revision {revision}")),
     }
-}
-
-/// The tag of the one container's image, which says what revision it is.
-fn single_tag(pod: &Value) -> Option<String> {
-    let [container] = pod["containers"].as_array()?.as_slice() else {
-        return None;
-    };
-    let image = container["image"].as_str()?;
-    let (reference, _) = image.split_once('@').unwrap_or((image, ""));
-    let (_, tag) = reference.rsplit('/').next()?.split_once(':')?;
-    Some(tag.to_owned())
 }
 
 /// `RollingUpdate, 0 max unavailable, 25% max surge`, or the type alone.
@@ -300,9 +319,12 @@ fn rollout(
     desired: u64,
     status: &Value,
     danger: bool,
+    pods: &[Controlled],
 ) -> Section {
     let blocks = if matches!(found, Some(Found::Listed { .. })) {
-        vec![Block::Replicas(replicas(desired, owned, namespace, danger))]
+        vec![Block::Replicas(replicas(
+            desired, owned, namespace, danger, pods,
+        ))]
     } else {
         let mut fields = Fields::default();
         fields.add("Replicas", own_counts(desired, status));
@@ -334,7 +356,13 @@ fn saturating(value: u64) -> u32 {
 /// The ReplicaSets that have pods or want them, oldest revision first, each
 /// with the pods it has ready, the pods it has not, and the pods it wants and
 /// has not made. A ReplicaSet scaled to zero is History's.
-fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: bool) -> Replicas {
+fn replicas(
+    desired: u64,
+    owned: &[&Value],
+    namespace: Option<&str>,
+    danger: bool,
+    pods: &[Controlled],
+) -> Replicas {
     let count = |value: &Value| saturating(value.as_u64().unwrap_or_default());
     let mut running: Vec<&Value> = owned
         .iter()
@@ -349,7 +377,8 @@ fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: boo
             let made = count(&rs["status"]["replicas"]);
             let unready = made.saturating_sub(ready);
             let missing = count(&rs["spec"]["replicas"]).saturating_sub(made);
-            let tone = match (unready == 0 && missing == 0, danger) {
+            let crashing = crash::of_replica_set(pods, rs, unready);
+            let tone = match (unready == 0 && missing == 0, danger || crashing > 0) {
                 (true, _) => Tone::Success,
                 (false, true) => Tone::Danger,
                 (false, false) => Tone::Warning,
@@ -364,6 +393,7 @@ fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: boo
                 ready,
                 unready,
                 missing,
+                crashing,
                 tone,
             }
         })
@@ -376,7 +406,7 @@ fn replicas(desired: u64, owned: &[&Value], namespace: Option<&str>, danger: boo
 
 /// A ReplicaSet's number in the Deployment's history; none where it has none
 /// or kubectl cannot read it.
-fn revision_of(replica_set: &Value) -> Option<u64> {
+pub(crate) fn revision_of(replica_set: &Value) -> Option<u64> {
     text(&replica_set["metadata"]["annotations"][REVISION])?
         .parse()
         .ok()
@@ -473,6 +503,22 @@ fn short(ready: u64, desired: u64) -> Option<Finding> {
     })
 }
 
+/// The finding of a workload whose own pods fail, none where none do or the page does not read
+/// them.
+pub(crate) fn failing_pods(input: &Input<'_>, uid: &str) -> Option<Finding> {
+    crash::failing(input.pods, uid).map(crash::own)
+}
+
+/// A ReplicaSet's own page: the generic one, with its pods that fail.
+pub(crate) fn replica_set(input: &Input<'_>) -> Described {
+    let uid = text(&input.object["metadata"]["uid"]).unwrap_or_default();
+    Described {
+        findings: failing_pods(input, &uid).into_iter().collect(),
+        sections: crate::generic(input.object, input.printed),
+        ..Described::default()
+    }
+}
+
 pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
     let object = input.object;
     let spec = &object["spec"];
@@ -518,7 +564,10 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
     }
     strategy.scalar("Ordinals start", &spec["ordinals"]["start"]);
     strategy.scalar("Min ready seconds", &spec["minReadySeconds"]);
-    let findings: Vec<Finding> = short(ready, desired).into_iter().collect();
+    let findings: Vec<Finding> = failing_pods(input, &uid)
+        .into_iter()
+        .chain(short(ready, desired))
+        .collect();
     let mut sections = vec![
         Section {
             summary: Summary::default()
@@ -539,6 +588,7 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
         ),
         template::section(&spec["template"], namespace.as_deref()),
     ];
+    sections.extend(changes::writers(object));
     sections.extend(claim_templates(&spec["volumeClaimTemplates"]));
     sections.push(strategy_section(
         strategy,
@@ -550,8 +600,8 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
         findings,
         sections,
         vitals: vec![
-            count("Ready", ready, desired, true),
-            count("Updated", updated, desired, false),
+            count("Ready", ready, desired, Some(Tone::Warning)),
+            count("Updated", updated, desired, None),
         ],
         ..Described::default()
     }
@@ -633,8 +683,11 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
     );
     strategy.scalar("Min ready seconds", &spec["minReadySeconds"]);
     strategy.scalar("Revision history limit", &spec["revisionHistoryLimit"]);
-    let mut findings: Vec<Finding> = short(ready, desired).into_iter().collect();
-    let unready = findings.len();
+    let mut findings: Vec<Finding> = failing_pods(input, &uid)
+        .into_iter()
+        .chain(short(ready, desired))
+        .collect();
+    let about_pods = findings.len();
     if misscheduled > 0 {
         findings.push(Finding {
             logs: None,
@@ -646,12 +699,12 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
             message: None,
         });
     }
-    let (summary, tone) = said(findings.get(unready), || {
+    let (summary, tone) = said(findings.get(about_pods), || {
         Summary::default()
             .part(format!("{updated}/{desired} updated"))
             .done()
     });
-    let sections = vec![
+    let mut sections = vec![
         Section {
             summary,
             tone,
@@ -666,17 +719,18 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
             vec![uid],
             ready,
             desired,
-            findings.first().filter(|_| unready > 0),
+            findings.first().filter(|_| about_pods > 0),
         ),
         template::section(&spec["template"], namespace.as_deref()),
         strategy_section(strategy, text(&spec["updateStrategy"]["type"]), None, false),
     ];
+    sections.extend(changes::writers(object));
     Described {
         findings,
         sections,
         vitals: vec![
-            count("Ready", ready, desired, true),
-            count("Updated", updated, desired, false),
+            count("Ready", ready, desired, Some(Tone::Warning)),
+            count("Updated", updated, desired, None),
         ],
         ..Described::default()
     }

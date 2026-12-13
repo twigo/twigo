@@ -8,19 +8,21 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
+use twigo_describe::{Controlled, Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Replicas, RevisionPods, Section, Span, Tone, Value as Shown,
     Vital,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Recorded {
     object: Value,
     printed: Vec<Printed>,
     events: Vec<ObjectEvent>,
     facts: Vec<Fact>,
+    #[serde(default)]
+    pods: Vec<Controlled>,
 }
 
 fn recorded() -> BTreeMap<String, Recorded> {
@@ -53,6 +55,7 @@ fn described() -> BTreeMap<String, Overview> {
                     unavailable: None,
                 },
                 facts: &recorded.facts,
+                pods: &recorded.pods,
             });
             (name, overview)
         })
@@ -178,6 +181,7 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         printed: &[],
         events: &EventList::default(),
         facts: &[],
+        pods: &[],
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -199,6 +203,7 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             printed: &[],
             events: &EventList::default(),
             facts: &[],
+            pods: &[],
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -259,6 +264,18 @@ fn fields<'a>(overview: &'a Overview, id: &str) -> &'a [Field] {
         .unwrap_or_else(|| panic!("no fields in {id}"))
 }
 
+fn all_fields(overview: &Overview, id: &str) -> Vec<Field> {
+    section(overview, id)
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Fields { fields } => Some(fields.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 fn field<'a>(fields: &'a [Field], label: &str) -> &'a Shown {
     &fields
         .iter()
@@ -289,8 +306,13 @@ fn shown(value: &Shown) -> String {
 }
 
 fn findings(overview: &Overview) -> &[Finding] {
-    match &overview.sections[0].blocks[..] {
-        [Block::Diagnostics { findings }] => findings,
+    match overview
+        .sections
+        .iter()
+        .find(|section| section.id == "core.diagnostics")
+        .map(|section| &section.blocks[..])
+    {
+        Some([Block::Diagnostics { findings }]) => findings,
         _ => &[],
     }
 }
@@ -331,6 +353,20 @@ fn containers<'a>(overview: &'a Overview, id: &str) -> &'a [Container] {
 
 fn recorded_object(name: &str) -> Value {
     recorded().remove(name).unwrap().object
+}
+
+#[test]
+fn the_events_that_say_a_deployments_pods_back_off_are_a_need_of_a_reader_of_its_pods_only() {
+    let object = recorded_object("deployment");
+    let resources = |needs: Vec<twigo_describe::Need>| -> Vec<String> {
+        needs
+            .into_iter()
+            .map(|need| need.resource.resource)
+            .collect()
+    };
+    assert_eq!(resources(twigo_describe::needs(&object)), ["replicasets"]);
+    assert_eq!(resources(twigo_describe::pod_needs(&object)), ["events"]);
+    assert!(twigo_describe::pod_needs(&recorded_object("pod-pending")).is_empty());
 }
 
 #[test]
@@ -572,9 +608,11 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         printed: &recorded.printed,
         events: &EventList::default(),
         facts: &[],
+        pods: &[],
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
+    assert!(!shown.contains(&"core.changes"), "{shown:?}");
     let labels: Vec<&str> = fields(&overview, "core.rollout")
         .iter()
         .map(|field| field.label.as_str())
@@ -680,6 +718,508 @@ fn a_stuck_rollout_turns_the_pods_that_are_not_ready_to_danger() {
         .collect();
     assert_eq!(tones, [Tone::Success, Tone::Danger]);
     assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
+#[test]
+fn a_recorded_deployment_names_its_revision_when_it_was_made_who_wrote_it_and_what_changed() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let created = replica_set(&mut recorded, "2")["metadata"]["creationTimestamp"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (oldest, newest) = (name_of(&mut recorded, "1"), name_of(&mut recorded, "2"));
+    let overview = edited_from(recorded);
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "Revision")), "2");
+    assert_eq!(shown(field(&changes, "When")), created);
+    assert_eq!(shown(field(&changes, "Written by")), "twigo-record");
+    assert_eq!(
+        shown(field(&changes, "Changed")),
+        "spec.template.metadata.annotations.twigo.io/revision",
+        "the one field its template changed"
+    );
+    assert_eq!(
+        summary(&overview, "core.changes"),
+        "revision 2 · <ago> · twigo-record"
+    );
+    assert_eq!(section(&overview, "core.changes").fold, Fold::Open);
+    let revisions: Vec<(&str, &str)> = section(&overview, "core.changes")
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Revisions { current, previous } => {
+                Some((current.name.as_str(), previous.name.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        revisions,
+        [(newest.as_str(), oldest.as_str())],
+        "the ReplicaSets of revision 2 and revision 1, which the page compares and rolls back to"
+    );
+}
+
+fn agos(spans: &[Span]) -> Vec<&str> {
+    spans
+        .iter()
+        .filter_map(|span| match span {
+            Span::Ago { at } => Some(at.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_revision_a_rollback_took_back_is_as_old_as_the_write_that_took_it_back() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let written = "2026-12-05T10:00:00Z";
+    replica_set(&mut recorded, "2")["metadata"]["annotations"]["deployment.kubernetes.io/revision-history"] =
+        "1".into();
+    recorded.object["metadata"]["managedFields"][0]["time"] = written.into();
+    let overview = edited_from(recorded);
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "When")), written);
+    assert_eq!(agos(&section(&overview, "core.changes").summary), [written]);
+    assert_eq!(agos(&section(&overview, "core.rollout").summary), [written]);
+    assert_eq!(agos(&overview.header.sentence), [written]);
+}
+
+#[test]
+fn a_stateful_set_and_a_daemon_set_say_who_wrote_their_template_and_compare_nothing() {
+    for name in ["statefulset", "daemonset"] {
+        let overview = &described()[name];
+        let changes = all_fields(overview, "core.changes");
+        let labels: Vec<&str> = changes.iter().map(|field| field.label.as_str()).collect();
+        assert_eq!(labels, ["Written by", "Limits"], "{name}");
+        assert!(
+            shown(field(&changes, "Written by")).starts_with("twigo-record · "),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_kind_with_no_revisions_to_name_has_no_what_changed() {
+    let described = described();
+    for name in ["pod", "replicaset", "job", "cronjob", "service"] {
+        assert!(!ids(&described[name]).contains(&"core.changes"), "{name}");
+    }
+}
+
+fn crashing_deployment(status: &str) -> (Overview, Vec<Controlled>) {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pods = vec![failing(&new, 2, status, 2)];
+    (edited_with(recorded, &pods), pods)
+}
+
+#[test]
+fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and_its_lines() {
+    let (overview, _) = crashing_deployment("CrashLoopBackOff");
+    let [finding, ..] = findings(&overview) else {
+        panic!("a finding: {:?}", findings(&overview));
+    };
+    assert_eq!(
+        (finding.tone, finding.title.as_str()),
+        (Tone::Danger, "Revision 2 crashes on start")
+    );
+    assert_eq!(
+        text(&finding.detail),
+        "2 of its 2 pods print CrashLoopBackOff."
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; 3 of 5 pods still run revision 1."
+    );
+    assert_eq!(
+        vitals(&overview),
+        [
+            ("Ready", "3/5".to_owned(), Some(Tone::Danger)),
+            ("Updated", "2/5".to_owned(), None)
+        ]
+    );
+    let rollout = section(&overview, "core.rollout");
+    assert_eq!(rollout.tone, Some(Tone::Danger));
+    assert_eq!(text(&rollout.summary), "Revision 2 crashes on start");
+    let crashing: Vec<(Option<u64>, u32, Tone)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| (group.revision, group.crashing, group.tone))
+        .collect();
+    assert_eq!(
+        crashing,
+        [(Some(1), 0, Tone::Success), (Some(2), 2, Tone::Danger)]
+    );
+}
+
+fn recorded_crash() -> (Overview, u64) {
+    let recorded = recorded().remove("deployment-crashing").unwrap();
+    let revision = recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    (edited_from(recorded), revision)
+}
+
+#[test]
+fn a_recorded_deployment_whose_new_revision_crashes_says_so_as_the_synthetic_one_does() {
+    let (overview, revision) = recorded_crash();
+    let [finding, ..] = findings(&overview) else {
+        panic!("a finding: {:?}", findings(&overview));
+    };
+    assert_eq!(
+        (finding.tone, finding.title.as_str()),
+        (
+            Tone::Danger,
+            format!("Revision {revision} crashes on start").as_str()
+        )
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        format!(
+            "Revision {revision} crashes on start; 3 of 5 pods still run revision {}.",
+            revision - 1
+        )
+    );
+}
+
+#[test]
+fn a_recorded_crash_loop_draws_two_pods_crashing_beside_three_that_run() {
+    let (overview, revision) = recorded_crash();
+    let lines: Vec<(Option<u64>, u32, u32, u32, Tone)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.revision,
+                group.ready,
+                group.unready,
+                group.crashing,
+                group.tone,
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (Some(revision - 1), 3, 0, 0, Tone::Success),
+            (Some(revision), 0, 2, 2, Tone::Danger),
+        ]
+    );
+    assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
+#[test]
+fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_was_made_not_the_later_writer()
+ {
+    let mut recorded = recorded().remove("deployment-crashing").unwrap();
+    let revision: u64 =
+        recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+    let made = replica_set(&mut recorded, &revision.to_string())["metadata"]["creationTimestamp"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let later = recorded.object["metadata"]["managedFields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["manager"] == "ci-deploy")
+        .expect("ci-deploy's write is recorded")["time"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        later > made,
+        "ci-deploy wrote after revision {revision}: {later} {made}"
+    );
+    let overview = edited_from(recorded);
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "Revision")), revision.to_string());
+    assert_eq!(shown(field(&changes, "When")), made);
+    assert_eq!(shown(field(&changes, "Written by")), "twigo-record");
+    let changed = shown(field(&changes, "Changed"));
+    assert!(
+        changed.contains("spec.template.spec.containers[api].command"),
+        "{changed}"
+    );
+}
+
+#[test]
+fn a_recorded_crash_loop_says_the_back_off_events_of_its_two_pods() {
+    let (overview, _) = recorded_crash();
+    let changes = all_fields(&overview, "core.changes");
+    let said = shown(field(&changes, "BackOff"));
+    assert!(
+        said.starts_with('×') && said.contains(" · 2 pods · last "),
+        "{said}"
+    );
+    assert_eq!(
+        shown(field(&changes, "Limits")),
+        "Events live an hour; managedFields keep each manager's last write."
+    );
+}
+
+#[test]
+fn what_a_revision_does_depends_on_the_status_its_pods_print() {
+    for (status, said) in [
+        ("ImagePullBackOff", "Revision 2 cannot pull its image"),
+        ("ErrImagePull", "Revision 2 cannot pull its image"),
+        (
+            "CreateContainerConfigError",
+            "Revision 2 cannot create its container",
+        ),
+        ("OOMKilled", "Revision 2 fails"),
+        ("Init:CrashLoopBackOff", "Revision 2 crashes on start"),
+        ("Init:ImagePullBackOff", "Revision 2 cannot pull its image"),
+        ("ErrImageNeverPull", "Revision 2 cannot pull its image"),
+        ("ImageInspectError", "Revision 2 cannot pull its image"),
+        (
+            "RunContainerError",
+            "Revision 2 cannot create its container",
+        ),
+    ] {
+        let (overview, _) = crashing_deployment(status);
+        assert_eq!(findings(&overview)[0].title, said, "{status}");
+    }
+}
+
+#[test]
+fn a_line_counts_no_more_failing_pods_than_its_replica_set_has_not_ready() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "2"), 2, 2, 1);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 2, "CrashLoopBackOff", 2)]);
+    let crashing: Vec<(Option<u64>, u32)> = replicas(&overview)
+        .groups
+        .iter()
+        .map(|group| (group.revision, group.crashing))
+        .collect();
+    assert_eq!(crashing, [(Some(1), 0), (Some(2), 1)]);
+}
+
+#[test]
+fn a_crash_with_no_pod_of_another_revision_running_says_none_runs() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 0, 0);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 2, "CrashLoopBackOff", 2)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; no pod runs."
+    );
+}
+
+#[test]
+fn a_crash_of_some_pods_of_the_only_revision_counts_the_pods_of_that_revision_that_run() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 0, 0);
+    run(replica_set(&mut recorded, "2"), 5, 5, 4);
+    let new = replica_set(&mut recorded, "2")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&new, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 2 crashes on start; 4 of 5 pods run."
+    );
+}
+
+#[test]
+fn a_crash_of_an_older_revision_does_not_say_a_newer_one_still_runs() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    run(replica_set(&mut recorded, "1"), 0, 1, 0);
+    run(replica_set(&mut recorded, "2"), 5, 5, 5);
+    let old = replica_set(&mut recorded, "1")["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_with(recorded, &[failing(&old, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 1 crashes on start; 5 of 5 pods run revision 2."
+    );
+}
+
+#[test]
+fn a_crash_beside_pods_of_several_revisions_says_which_are_earlier() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let mut third = replica_set(&mut recorded, "2").clone();
+    third["metadata"]["uid"] = "rs-3".into();
+    third["metadata"]["name"] = "rs-3".into();
+    third["metadata"]["annotations"]["deployment.kubernetes.io/revision"] = "3".into();
+    run(&mut third, 5, 5, 0);
+    let Found::Listed { objects } = &mut recorded.facts[0].found else {
+        panic!("listed ReplicaSets");
+    };
+    objects.push(third);
+    run(replica_set(&mut recorded, "2"), 2, 2, 2);
+    run(replica_set(&mut recorded, "1"), 3, 3, 3);
+    let overview = edited_with(recorded, &[failing("rs-3", 5, "CrashLoopBackOff", 5)]);
+    assert_eq!(
+        text(&overview.header.sentence),
+        "Revision 3 crashes on start; 5 of 5 pods still run an earlier revision."
+    );
+}
+
+#[test]
+fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_always_did() {
+    let words = |pods: &[Controlled]| {
+        let mut recorded = recorded().remove("deployment").unwrap();
+        rolling_out(&mut recorded);
+        let overview = edited_with(recorded, pods);
+        (
+            findings(&overview).len(),
+            text(&overview.header.sentence),
+            replicas(&overview)
+                .groups
+                .iter()
+                .map(|group| group.crashing)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let unknown = words(&[]);
+    assert_eq!(unknown.0, 0);
+    assert_eq!(unknown.1, "Rolling out revision 2: 2/5 updated, 3/5 ready");
+    assert_eq!(unknown.2, [0, 0]);
+    let waiting = Controlled {
+        controller: "anything".to_owned(),
+        failing: 0,
+        waiting: 2,
+        status: None,
+        pods: Vec::new(),
+        well: Vec::new(),
+    };
+    assert_eq!(words(&[waiting]), unknown, "a pod that waits is none");
+}
+
+#[test]
+fn a_failing_pod_of_a_replica_set_the_deployment_does_not_control_is_none_of_its_own() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    rolling_out(&mut recorded);
+    let overview = edited_with(
+        recorded,
+        &[failing("someone-else", 2, "CrashLoopBackOff", 2)],
+    );
+    assert!(findings(&overview).is_empty());
+}
+
+fn controlled_by_uid(name: &str) -> (Recorded, String) {
+    let recorded = recorded().remove(name).unwrap();
+    let uid = recorded.object["metadata"]["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (recorded, uid)
+}
+
+#[test]
+fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
+    for name in ["statefulset", "daemonset", "replicaset", "job"] {
+        let (mut recorded, uid) = controlled_by_uid(name);
+        recorded.object["status"]["conditions"] = serde_json::json!([]);
+        let alike = edited_with(recorded.clone(), &[failing(&uid, 2, "CrashLoopBackOff", 2)]);
+        let [finding, ..] = findings(&alike) else {
+            panic!("{name} has a finding");
+        };
+        assert_eq!(
+            (finding.tone, finding.title.as_str()),
+            (Tone::Danger, "2 of its pods print CrashLoopBackOff"),
+            "{name}"
+        );
+        assert_eq!(
+            section(&alike, "core.diagnostics").tone,
+            Some(Tone::Danger),
+            "{name}'s Diagnostics"
+        );
+        let mixed = edited_with(recorded.clone(), &[failing(&uid, 3, "ImagePullBackOff", 2)]);
+        assert_eq!(
+            findings(&mixed)[0].title,
+            "3 of its pods fail, most print ImagePullBackOff",
+            "{name}"
+        );
+        let one = edited_with(recorded.clone(), &[failing(&uid, 1, "Error", 1)]);
+        assert_eq!(
+            findings(&one)[0].title,
+            "1 of its pods prints Error",
+            "{name}"
+        );
+        let unknown = edited_from(recorded.clone());
+        assert!(
+            findings(&unknown)
+                .iter()
+                .all(|finding| !finding.title.contains("of its pods")),
+            "{name} says nothing of pods it does not know"
+        );
+    }
+}
+
+#[test]
+fn a_job_that_ran_to_completion_says_nothing_of_the_pods_of_its_earlier_tries() {
+    let (mut recorded, uid) = controlled_by_uid("job");
+    recorded.object["status"]["conditions"] = serde_json::json!([
+        { "type": "Complete", "status": "True" },
+    ]);
+    let overview = edited_with(recorded, &[failing(&uid, 2, "Error", 2)]);
+    assert!(
+        findings(&overview)
+            .iter()
+            .all(|finding| !finding.title.contains("of its pods"))
+    );
+}
+
+#[test]
+fn a_job_that_failed_says_why_once_and_leads_with_it_and_not_with_its_pods() {
+    let (mut recorded, uid) = controlled_by_uid("job");
+    recorded.object["status"]["conditions"] = serde_json::json!([
+        { "type": "Failed", "status": "True", "reason": "BackoffLimitExceeded" },
+    ]);
+    let overview = edited_with(recorded, &[failing(&uid, 7, "Error", 7)]);
+    assert_eq!(
+        titles(&overview),
+        [(Tone::Danger, "The job failed too many times")]
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        "The job failed too many times"
+    );
+}
+
+#[test]
+fn a_replica_set_that_owns_pods_keeps_the_sections_it_had() {
+    let without = edited_from(recorded().remove("replicaset").unwrap());
+    let (recorded, uid) = controlled_by_uid("replicaset");
+    let with = edited_with(recorded, &[failing(&uid, 1, "Error", 1)]);
+    let titles = |overview: &Overview| -> Vec<String> {
+        overview
+            .sections
+            .iter()
+            .filter(|section| section.id != "core.diagnostics")
+            .map(|section| section.title.clone())
+            .collect()
+    };
+    assert_eq!(titles(&with), titles(&without));
 }
 
 #[test]
@@ -927,6 +1467,27 @@ fn edited(name: &str, edit: impl FnOnce(&mut Recorded)) -> Overview {
     edited_from(recorded)
 }
 
+fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
+    describe(Input {
+        object: &recorded.object,
+        printed: &recorded.printed,
+        events: &EventList::default(),
+        facts: &recorded.facts,
+        pods,
+    })
+}
+
+fn failing(controller: &str, failing: u32, status: &str, printing: u32) -> Controlled {
+    Controlled {
+        controller: controller.to_owned(),
+        failing,
+        waiting: 0,
+        status: Some((status.to_owned(), printing)),
+        pods: Vec::new(),
+        well: Vec::new(),
+    }
+}
+
 fn edited_from(recorded: Recorded) -> Overview {
     describe(Input {
         object: &recorded.object,
@@ -937,6 +1498,7 @@ fn edited_from(recorded: Recorded) -> Overview {
             unavailable: None,
         },
         facts: &recorded.facts,
+        pods: &recorded.pods,
     })
 }
 
@@ -985,6 +1547,15 @@ fn what_cannot_be_listed_says_so_and_lists_no_pods() {
         shown(field(rollout, "Replicas")),
         "2 desired | 2 updated | 2 total | 2 available | 0 unavailable",
         "the Deployment's own counts stand in for what its ReplicaSets would say"
+    );
+    let changes = all_fields(&deployment, "core.changes");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|field| field.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Written by", "Limits"],
+        "no revision to name, so only who wrote the template"
     );
     let service = edited("service", unavailable);
     let (_, rows) = table(&service, "core.ports");
@@ -1527,6 +2098,7 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
     assert_eq!(
         ids(&described["deployment"]),
         [
+            "core.changes",
             "core.rollout",
             "core.pods",
             "core.events",
@@ -1541,23 +2113,33 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
         [
             "core.rollout",
             "core.pods",
+            "core.changes",
             "core.events",
             "core.template",
             "core.claims",
             "core.strategy",
             "core.metadata"
-        ]
+        ],
+        "its What changed is only its writers, so it follows the triage set"
     );
     assert_eq!(
         ids(&described["daemonset"]),
         [
             "core.rollout",
             "core.pods",
+            "core.changes",
             "core.events",
             "core.template",
             "core.strategy",
             "core.metadata"
         ]
+    );
+    let (recorded, uid) = controlled_by_uid("statefulset");
+    let crashing = edited_with(recorded, &[failing(&uid, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        ids(&crashing)[..3],
+        ["core.diagnostics", "core.rollout", "core.pods"],
+        "a crash-looping StatefulSet opens with what is wrong, not with who wrote it"
     );
     assert_eq!(
         ids(&described["node"]),
@@ -2084,6 +2666,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             printed: &recorded.printed,
             events: &EventList::default(),
             facts: &facts,
+            pods: &[],
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2164,6 +2747,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         printed: &recorded.printed,
         events: &EventList::default(),
         facts: &facts,
+        pods: &[],
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -2371,16 +2955,9 @@ fn each_kinds_vitals_are_toned_only_where_abnormal() {
         vitals(&described["deployment"]),
         [
             ("Ready", "2/2".to_owned(), None),
-            ("Updated", "2/2".to_owned(), None),
-            ("Revision", "2".to_owned(), None)
-        ]
-    );
-    assert_eq!(
-        vital(&described["deployment"], "Revision").note,
-        [Span::Text {
-            text: "3.10".to_owned()
-        }],
-        "the one container's image tag"
+            ("Updated", "2/2".to_owned(), None)
+        ],
+        "its revision is the sentence's and What changed's"
     );
     let short = edited("deployment", |recorded| {
         recorded.object["status"]["readyReplicas"] = 1.into();
@@ -3266,7 +3843,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         [(Tone::Warning, "Fewer pods are available than it needs")]
     );
     assert_eq!(
-        foldings(&short)[..3],
+        foldings(&short)[1..4],
         [
             ("core.diagnostics", Some(Tone::Warning), Fold::Open),
             ("core.rollout", None, Fold::Open),
@@ -3281,7 +3858,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         set_condition(recorded, "Progressing", "False", "ProgressDeadlineExceeded");
     });
     assert_eq!(
-        foldings(&stuck)[..3],
+        foldings(&stuck)[1..4],
         [
             ("core.diagnostics", Some(Tone::Danger), Fold::Open),
             ("core.rollout", Some(Tone::Danger), Fold::Open),
@@ -3314,13 +3891,13 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
             "{kind}: its rollout is not what the finding is about"
         );
     }
-    for (kind, overview) in [
-        ("Deployment", &short),
-        ("StatefulSet", &set),
-        ("DaemonSet", &daemons),
+    for (kind, overview, from) in [
+        ("Deployment", &short, 1),
+        ("StatefulSet", &set, 0),
+        ("DaemonSet", &daemons, 0),
     ] {
         assert_eq!(
-            foldings(overview)[..3],
+            foldings(overview)[from..from + 3],
             [
                 ("core.diagnostics", Some(Tone::Warning), Fold::Open),
                 ("core.rollout", None, Fold::Open),
@@ -3340,7 +3917,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     });
     assert!(findings(&rolling).is_empty());
     assert_eq!(
-        foldings(&rolling)[..2],
+        foldings(&rolling)[1..3],
         [
             ("core.rollout", None, Fold::Open),
             ("core.pods", None, Fold::Open)
@@ -3428,6 +4005,7 @@ fn events_say_none_only_once_they_are_listed() {
             printed: &recorded.printed,
             events: &events,
             facts: &recorded.facts,
+            pods: &[],
         });
         summary(&overview, "core.events")
     };

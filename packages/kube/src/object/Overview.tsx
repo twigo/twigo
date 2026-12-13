@@ -43,6 +43,7 @@ import type { GroupFolds, PageStates } from "./pageStates";
 import type { Reveal } from "./reveal";
 import { ReplicasView } from "./ReplicasView";
 import { RevealButton } from "./RevealButton";
+import { RevisionActions } from "./RevisionActions";
 import { numericColumns } from "./numeric";
 import { unexplained } from "./conditions";
 import { UsageView } from "./Usage";
@@ -58,6 +59,8 @@ export interface OverviewProps {
   readonly kind: string;
   /** The object shown, as `namespace/name`: a finding the person folded stays folded in it, in its space, only. */
   readonly object: string;
+  /** The object's own address, which the commands on its revisions name; none for what has no address of its own, as a Helm release. */
+  readonly address?: string | undefined;
   /** What the editor at `uri` shows of the page beyond its object: its filter. */
   readonly pages: PageStates;
   readonly uri: string;
@@ -94,6 +97,7 @@ export function Overview({
   states,
   kind,
   object,
+  address,
   pages,
   uri,
   onOpen,
@@ -203,6 +207,7 @@ export function Overview({
                 space={space}
                 states={states}
                 kind={kind}
+                address={address}
                 onOpen={onOpen}
                 values={values}
                 reveal={reveal}
@@ -279,6 +284,7 @@ function BlockView({
   space,
   states,
   kind,
+  address,
   onOpen,
   values,
   reveal,
@@ -294,6 +300,7 @@ function BlockView({
   space: string;
   states: OverviewStates;
   kind: string;
+  address: OverviewProps["address"];
   onOpen: (target: ObjectRef) => void;
   values: OverviewProps["values"];
   reveal: OverviewProps["reveal"];
@@ -358,6 +365,16 @@ function BlockView({
       );
     case "replicas":
       return <ReplicasView replicas={block} onOpen={onOpen} />;
+    case "revisions":
+      return (
+        address !== undefined && (
+          <RevisionActions
+            editor={address}
+            current={block.current}
+            previous={block.previous}
+          />
+        )
+      );
   }
 }
 

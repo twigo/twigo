@@ -69,6 +69,7 @@ const LISTS = ["list_subscribe", "helm_list_subscribe"] as const;
 
 /** The opens whose streams an acknowledgement is of: a batch's `seq`, or a terminal's `bytes`. */
 const ACKED = {
+  attention_ack: ["attention_open"],
   list_ack: LISTS,
   object_ack: ["object_open"],
   helm_release_ack: ["helm_release_open"],
