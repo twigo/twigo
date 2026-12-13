@@ -1,12 +1,16 @@
 //! The pods, and the ReplicaSets that say whose pods they are, that a list of a kind that owns
 //! pods joins to its rows (ARCHITECTURE 3.4): subscriptions of the hub like any list's, so they
 //! share upstreams with every other reader of the same scope. They are opened when the list first
-//! reads them, and only while the list is within its share of its context's watches.
+//! reads them, in a task of its own where that takes more than one poll, and only while the list
+//! is within its share of its context's watches.
 
 use std::sync::Arc;
 
-use futures::FutureExt;
 use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
+use futures::{FutureExt, StreamExt};
+use tokio::sync::oneshot;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, Part, Parts, PodsJoin, ViewState};
 use twigo_kinds::{PODS, REPLICA_SETS, Reach};
 
@@ -48,6 +52,19 @@ enum Opened {
     Refused(IpcError),
 }
 
+/// The seam of a join's opening, as `TWIGO_PANIC` names it.
+const ITEM: &str = "list join";
+
+enum Opening {
+    /// What opens the pods and the ReplicaSets, until the list first reads them.
+    Asked(BoxFuture<'static, Opened>),
+    /// Under way in a task of its own, which dropping the join aborts.
+    Running {
+        opened: oneshot::Receiver<Opened>,
+        task: AbortOnDropHandle<()>,
+    },
+}
+
 pub struct Read {
     /// What changed in the pods' Table rows, but those of the namespaces whose ReplicaSets the
     /// cluster refused, and in the ReplicaSets' Metadata rows since the last read; none before
@@ -64,7 +81,7 @@ pub struct Read {
 
 pub struct Join {
     state: PodsJoin,
-    opening: Option<BoxFuture<'static, Opened>>,
+    opening: Option<Opening>,
     held: Option<Held>,
     /// The namespaces whose ReplicaSets the cluster refused, whose pods it leaves out, as it
     /// cannot say whose they are.
@@ -75,10 +92,7 @@ impl Join {
     /// Opens what the list reads if it can, and says what changed in it, and whether the list
     /// reads pods at all.
     pub fn read(&mut self) -> Read {
-        if let Some(opening) = &mut self.opening
-            && let Some(opened) = opening.now_or_never()
-        {
-            self.opening = None;
+        if let Some(opened) = self.opened() {
             match opened {
                 Opened::Held(held) => self.held = Some(held),
                 Opened::PastShare => self.state = PodsJoin::PastShare,
@@ -153,6 +167,49 @@ impl Join {
     pub fn pods(&self) -> Option<&Subscription<Row>> {
         self.held.as_ref().map(|held| &held.pods)
     }
+
+    /// What opening the pods and the ReplicaSets came to, once it has. The first call starts it,
+    /// and leaves it to a task of its own unless its first poll ends it, so that its reviews go
+    /// at their own pace and not at the reader's; a panic of it refuses them with
+    /// `internal.panic`.
+    fn opened(&mut self) -> Option<Opened> {
+        match self.opening.take()? {
+            Opening::Asked(open) => {
+                let mut open = async {
+                    twigo_panic::contain(ITEM, open).await.unwrap_or_else(|_| {
+                        Opened::Refused(IpcError::panicked("reading the pods of this list"))
+                    })
+                }
+                .boxed();
+                if let Some(opened) = (&mut open).now_or_never() {
+                    return Some(opened);
+                }
+                let (sender, opened) = oneshot::channel();
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "an item: the opening runs under contain, and a panic refuses the pods with `internal.panic`, which the list says; dropping the join aborts the task"
+                )]
+                let task = tokio::spawn(async move {
+                    let _ = sender.send(open.await);
+                });
+                self.opening = Some(Opening::Running {
+                    opened,
+                    task: AbortOnDropHandle::new(task),
+                });
+                None
+            }
+            Opening::Running { mut opened, task } => match opened.try_recv() {
+                Ok(opened) => Some(opened),
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.opening = Some(Opening::Running { opened, task });
+                    None
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    unreachable!("the task sends what the opening came to, a panic included")
+                }
+            },
+        }
+    }
 }
 
 /// The namespaces of the parts the cluster refused, each with what it answered.
@@ -216,7 +273,9 @@ impl Hub {
             (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS, RowFormat::Metadata));
         Join {
             state: PodsJoin::Read,
-            opening: Some(async move { hub.open(pods, replica_sets).await }.boxed()),
+            opening: Some(Opening::Asked(
+                async move { hub.open(pods, replica_sets).await }.boxed(),
+            )),
             held: None,
             unowned: Vec::new(),
         }
@@ -224,7 +283,7 @@ impl Hub {
 
     /// Subscribes to `pods`, and to `replica_sets`, unless either would take an upstream for more
     /// namespaces than the share of the context's watches that a list may take: those it names,
-    /// or for all namespaces those it resolves to.
+    /// or for all namespaces those it resolves to, both asked at once.
     async fn open(&self, pods: Query, replica_sets: Option<Query>) -> Opened {
         let mut namespaces = pods.namespaces.clone();
         namespaces.sort();
@@ -243,11 +302,12 @@ impl Hub {
                 .await;
             };
             let past = if namespaces.is_empty() {
-                let mut past = self.resolved_past(&pods, share).await;
-                if let Some(query) = replica_sets.as_ref().filter(|_| !past) {
-                    past = self.resolved_past(query, share).await;
-                }
-                past
+                std::iter::once(&pods)
+                    .chain(&replica_sets)
+                    .map(|query| self.resolved_past(query, share))
+                    .collect::<FuturesUnordered<_>>()
+                    .any(|past| async move { past })
+                    .await
             } else {
                 namespaces.len() > share
             };

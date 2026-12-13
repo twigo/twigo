@@ -2,18 +2,19 @@
 //! and when they read no pods.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use twigo_ipc::{ColumnKind, ErrorCode, Gvr, ListQuery, PodsJoin, ValueCount, ViewState};
 use twigo_kinds::DEPLOYMENTS;
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
 use crate::fake::Fake;
-use crate::hub::{Hub, Query, RowFormat, Through};
+use crate::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use crate::request::Selectors;
 
 const NAMESPACE: &str = "payments";
@@ -214,26 +215,41 @@ struct Joined {
     total: u32,
 }
 
+fn rows_of(query: &ListQuery) -> Query {
+    Query {
+        context: "kind-test".to_owned(),
+        resource: twigo_kinds::by_plural(&query.gvr.group, &query.gvr.resource)
+            .unwrap()
+            .resource(),
+        format: RowFormat::Table,
+        namespaces: query.namespaces.clone(),
+        selectors: Selectors::default(),
+    }
+}
+
 impl Joined {
     async fn open(fake: Fake, budgets: Budgets, query: ListQuery) -> Self {
         let (hub, clients) = fake.hub(budgets);
-        let rows = Query {
-            context: "kind-test".to_owned(),
-            resource: twigo_kinds::by_plural(&query.gvr.group, &query.gvr.resource)
-                .unwrap()
-                .resource(),
-            format: RowFormat::Table,
-            namespaces: query.namespaces.clone(),
-            selectors: Selectors::default(),
-        };
+        let rows = hub.rows(rows_of(&query)).await.unwrap();
+        Self::spawn(fake, hub, clients, rows, &query)
+    }
+
+    /// The list of `rows`, whose pods it joins from its first read.
+    fn spawn(
+        fake: Fake,
+        hub: Hub,
+        clients: Arc<Clients>,
+        rows: Subscription<Row>,
+        query: &ListQuery,
+    ) -> Self {
         let through = Through::of(&query.gvr.group, &query.gvr.resource).unwrap();
         let (sender, batches) = mpsc::unbounded_channel();
         let batcher = Batcher::spawn(
             "list",
-            hub.rows(rows.clone()).await.unwrap(),
-            Spec::new("kind-test", &query).unwrap(),
+            rows,
+            Spec::new("kind-test", query).unwrap(),
             None,
-            Some(hub.join(&rows, through)),
+            Some(hub.join(&rows_of(query), through)),
             move |batch| sender.send(batch).is_ok(),
         );
         batcher.set_window(0, 100, false);
@@ -552,6 +568,91 @@ async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_r
         Some(PodsJoin::Read),
         "one cluster-wide upstream of pods is within it"
     );
+}
+
+fn allowed_per_namespace(fake: &Fake, others: usize) {
+    let names =
+        std::iter::once(NAMESPACE.to_owned()).chain((0..others).map(|at| format!("ns-{at:03}")));
+    for name in names {
+        fake.add("namespaces", None, &name);
+        for resource in ["deployments", "pods", "replicasets"] {
+            fake.allow(Some(&name), "list", resource);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_joins_its_pods_as_soon_as_the_reviews_answer_whatever_its_ticks()
+{
+    let fake = cluster();
+    checkout(&fake);
+    allowed_per_namespace(&fake, 249);
+    let opened = Instant::now();
+    let mut list = Joined::open(fake, Budgets::default(), query("apps", "deployments", &[])).await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert!(
+        opened.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        opened.elapsed()
+    );
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_asks_whether_its_pods_and_replica_sets_are_within_its_share_at_once()
+ {
+    let fake = cluster();
+    checkout(&fake);
+    allowed_per_namespace(&fake, 8);
+    fake.state().reviews_take = Duration::from_secs(1);
+    let opened = Instant::now();
+    let mut list = Joined::open(fake, Budgets::default(), query("apps", "deployments", &[])).await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert!(
+        opened.elapsed() < Duration::from_secs(4),
+        "a cluster-wide review and two rounds of eight, 3 s, for each: {:?}",
+        opened.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_whose_opening_panics_says_its_pods_were_not_read_and_the_list_goes_on() {
+    let fake = cluster();
+    checkout(&fake);
+    let clients = fake.clients(Budgets::default());
+    let armed = Arc::new(AtomicBool::new(false));
+    let connect: Connect = {
+        let (armed, clients) = (Arc::clone(&armed), Arc::clone(&clients));
+        Arc::new(move |_context| {
+            let panics = armed.swap(false, Ordering::SeqCst);
+            let clients = Arc::clone(&clients);
+            Box::pin(async move {
+                if panics {
+                    sleep(Duration::from_secs(1)).await;
+                    panic!("a join's bug");
+                }
+                Ok::<_, ConnectError>(clients)
+            })
+        })
+    };
+    let hub = Hub::new(connect);
+    let query = query("apps", "deployments", &[NAMESPACE, "a", "b"]);
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    armed.store(true, Ordering::SeqCst);
+    let mut list = Joined::spawn(fake, hub, clients, rows, &query);
+    list.until(|list| matches!(list.joined, Some(PodsJoin::Refused { .. })))
+        .await;
+    let Some(PodsJoin::Refused { error }) = &list.joined else {
+        panic!("the pods were refused: {:?}", list.joined);
+    };
+    assert_eq!(error.code, ErrorCode::InternalPanic);
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+    sleep(Duration::from_secs(600)).await;
+    assert_eq!(list.hub.upstreams("pods"), 0, "nothing opens it again");
 }
 
 #[tokio::test(start_paused = true)]

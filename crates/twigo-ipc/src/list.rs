@@ -227,8 +227,8 @@ pub enum PodsJoin {
     /// The list names more namespaces than its share of its context's watches, so it reads no
     /// pods, and its health comes from its own columns alone.
     PastShare,
-    /// The cluster refused the pods, or the ReplicaSets that say whose pods they are, so the
-    /// list reads none.
+    /// The cluster refused the pods, or the ReplicaSets that say whose pods they are, or opening
+    /// them panicked (`internal.panic`), so the list reads none.
     Refused { error: IpcError },
     /// It reads them in the list's other namespaces, but the cluster refused the pods, or the
     /// ReplicaSets that say whose pods they are, in `namespaces`, whose rows take their health
