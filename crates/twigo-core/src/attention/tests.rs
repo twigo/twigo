@@ -684,6 +684,31 @@ async fn with_the_pods_refused_it_says_why_and_still_shows_the_deployments_short
 }
 
 #[tokio::test(start_paused = true)]
+async fn with_the_replica_sets_refused_and_the_pods_read_it_names_no_pod_and_still_shows_the_deployments_short_of_ready()
+ {
+    let fake = cluster();
+    crashing(&fake);
+    fake.state()
+        .forbidden
+        .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"));
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let started = Instant::now();
+    let answer = read_once(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()])
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < SETTLE,
+        "it answers once the pods listed"
+    );
+    assert!(
+        matches!(answer.joined, PodsJoin::Refused { .. }),
+        "{:?}",
+        answer.joined
+    );
+    assert_eq!(titles(&answer), ["checkout-api is short of ready"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_query_answers_the_causes_the_open_attention_sends() {
     let fake = cluster();
     crashing(&fake);
