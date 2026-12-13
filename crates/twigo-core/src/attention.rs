@@ -142,7 +142,11 @@ impl Reading {
         let pods_read =
             read.settled && matches!(read.state, PodsJoin::Read | PodsJoin::RefusedIn { .. });
         fold |= pods_read != self.pods_read;
-        let status = combine([deployments.status.clone(), read.status].into_iter());
+        let status = match read.state {
+            // `joined` says the refusal, which the home and quick access would show twice.
+            PodsJoin::Refused { .. } => deployments.status.clone(),
+            _ => combine([deployments.status.clone(), read.status].into_iter()),
+        };
         let changed = fold || status != self.status || read.state != self.joined;
         self.status = status;
         self.joined = read.state;

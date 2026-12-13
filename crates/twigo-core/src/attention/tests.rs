@@ -793,6 +793,11 @@ async fn with_the_pods_refused_it_says_why_and_still_shows_the_deployments_short
         unreachable!();
     };
     assert_eq!(error.code, ErrorCode::ServerForbidden);
+    assert_eq!(
+        attention.status,
+        ViewState::Ready,
+        "joined says the refusal"
+    );
     assert_eq!(titles(&attention), ["checkout-api is short of ready"]);
 }
 
@@ -818,6 +823,7 @@ async fn with_the_replica_sets_refused_and_the_pods_read_it_names_no_pod_and_sti
         "{:?}",
         answer.joined
     );
+    assert_eq!(answer.status, ViewState::Ready, "joined says the refusal");
     assert_eq!(titles(&answer), ["checkout-api is short of ready"]);
 }
 
