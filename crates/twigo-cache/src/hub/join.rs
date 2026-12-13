@@ -1,5 +1,6 @@
 //! The pods, and the ReplicaSets that say whose pods they are, that a list of a kind that owns
-//! pods joins to its rows and the page of such an object reads (ARCHITECTURE 3.4, 3.6):
+//! pods joins to its rows, and the home's attention and the page of such an object read
+//! (ARCHITECTURE 3.4, 4.1, 3.6):
 //! subscriptions of the hub like any list's, so they share upstreams with every other reader of
 //! the same scope. They are opened when they are first read, in a task of their own where that
 //! takes more than one poll, and only while their reader is within its share of its context's
