@@ -723,6 +723,9 @@ test("what changed measures each manager beside its workload, so a row folds bef
   const widest = changed()?.querySelector("[aria-hidden] .w-max");
   if (!list || !widest) throw new Error("no list, or no copy of the wide rows");
   expect(widest.textContent).toBe(`checkout-api paymentsby ${manager}`);
+  expect(widest.querySelector("div")?.className).toContain(
+    "minmax(12rem,max-content)",
+  );
   const row = list.querySelector("li");
   const shown = [...(row?.querySelectorAll("span") ?? [])].find(
     (span) => span.textContent === `by ${manager}`,
