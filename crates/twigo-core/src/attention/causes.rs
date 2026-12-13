@@ -13,6 +13,7 @@ use twigo_kinds::pod::failure;
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
 
 use super::lines::Chosen;
+use crate::actions::counted;
 
 pub(super) const MOST: usize = 20;
 
@@ -231,13 +232,6 @@ fn span(text: String) -> Span {
     Span::Text { text }
 }
 
-fn pods_of(count: u32) -> String {
-    match count {
-        1 => "1 pod".to_owned(),
-        count => format!("{count} pods"),
-    }
-}
-
 /// What a workload cannot do while its pods print this Status, as a verb phrase; a pod that has
 /// no workload is the one that fails.
 fn cannot(status: &str, pod: bool) -> &'static str {
@@ -277,7 +271,7 @@ fn failing_cause(
         .and_then(|pod| pod.pod.meta.namespace.as_deref());
     let failing = u32::try_from(pods.len()).unwrap_or(u32::MAX);
     let (status, count) = printed(&pods);
-    let mut sentence = failing_pods(&pods_of(failing), failing, Some((status, count)));
+    let mut sentence = failing_pods(&counted(pods.len(), "pod"), failing, Some((status, count)));
     let mut title = format!(
         "{} {}",
         workload.name,
