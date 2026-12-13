@@ -892,6 +892,13 @@ mod tests {
                 "spec.template.spec.containers[api].volumeMounts[/c] (added)",
             ]
         );
+        let once = json!({ "spec": { "containers": [{ "name": "api", "volumeMounts": [
+            { "name": "data", "mountPath": "/a" }
+        ] }] } });
+        assert_eq!(
+            said(&once, &mount("/b")),
+            ["spec.template.spec.containers[api].volumeMounts[/b] (added)"]
+        );
         let env = |value: &str| {
             json!({ "spec": { "containers": [{ "name": "api", "env": [
             { "name": "MODE", "value": "a" }, { "name": "MODE", "value": value }
