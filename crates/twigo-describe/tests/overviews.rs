@@ -2105,27 +2105,35 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
     assert_eq!(
         ids(&described["statefulset"]),
         [
-            "core.changes",
             "core.rollout",
             "core.pods",
+            "core.changes",
             "core.events",
             "core.template",
             "core.claims",
             "core.strategy",
             "core.metadata"
-        ]
+        ],
+        "its What changed is only its writers, so it follows the triage set"
     );
     assert_eq!(
         ids(&described["daemonset"]),
         [
-            "core.changes",
             "core.rollout",
             "core.pods",
+            "core.changes",
             "core.events",
             "core.template",
             "core.strategy",
             "core.metadata"
         ]
+    );
+    let (recorded, uid) = controlled_by_uid("statefulset");
+    let crashing = edited_with(recorded, &[failing(&uid, 1, "CrashLoopBackOff", 1)]);
+    assert_eq!(
+        ids(&crashing)[..3],
+        ["core.diagnostics", "core.rollout", "core.pods"],
+        "a crash-looping StatefulSet opens with what is wrong, not with who wrote it"
     );
     assert_eq!(
         ids(&described["node"]),
@@ -3877,13 +3885,13 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
             "{kind}: its rollout is not what the finding is about"
         );
     }
-    for (kind, overview) in [
-        ("Deployment", &short),
-        ("StatefulSet", &set),
-        ("DaemonSet", &daemons),
+    for (kind, overview, from) in [
+        ("Deployment", &short, 1),
+        ("StatefulSet", &set, 0),
+        ("DaemonSet", &daemons, 0),
     ] {
         assert_eq!(
-            foldings(overview)[1..4],
+            foldings(overview)[from..from + 3],
             [
                 ("core.diagnostics", Some(Tone::Warning), Fold::Open),
                 ("core.rollout", None, Fold::Open),
@@ -3915,7 +3923,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         recorded.object["status"]["numberMisscheduled"] = 1.into();
     });
     assert_eq!(
-        foldings(&misplaced)[1..4],
+        foldings(&misplaced)[..3],
         [
             ("core.diagnostics", Some(Tone::Warning), Fold::Open),
             ("core.rollout", Some(Tone::Warning), Fold::Open),

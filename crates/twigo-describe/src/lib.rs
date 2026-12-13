@@ -4,7 +4,7 @@
 //!
 //! Its state comes first, as the owner chose on 2026-11-03: what is wrong
 //! with it when anything is, then what a triage of its kind reads, down to
-//! how it is configured and what it is; a workload's What changed comes
+//! how it is configured and what it is; a Deployment's What changed comes
 //! before them all. The order, and which sections open
 //! of themselves, is data of the kind's `layout`; a kind without one
 //! shows its first section, its conditions, its other sections, then
@@ -174,7 +174,7 @@ const DESCRIBERS: &[Describer] = &[
         needs: workloads::deployment_needs,
         pod_needs: workloads::deployment_pod_needs,
         describe: workloads::deployment,
-        layout: &layout::WORKLOAD,
+        layout: &layout::DEPLOYMENT,
     },
     Describer {
         group: "apps",

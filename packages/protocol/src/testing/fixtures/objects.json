@@ -641,54 +641,6 @@
       },
       "sections": [
         {
-          "id": "core.changes",
-          "title": "What changed",
-          "summary": [
-            {
-              "type": "text",
-              "text": "twigo-record · "
-            },
-            {
-              "type": "ago",
-              "at": "2026-11-17T21:08:31Z"
-            }
-          ],
-          "tone": null,
-          "fold": "open",
-          "blocks": [
-            {
-              "type": "fields",
-              "fields": [
-                {
-                  "label": "Written by",
-                  "value": {
-                    "type": "spans",
-                    "spans": [
-                      {
-                        "type": "text",
-                        "text": "twigo-record · "
-                      },
-                      {
-                        "type": "ago",
-                        "at": "2026-11-17T21:08:31Z"
-                      }
-                    ]
-                  },
-                  "default": false
-                },
-                {
-                  "label": "Limits",
-                  "value": {
-                    "type": "text",
-                    "text": "managedFields keep each manager's last write."
-                  },
-                  "default": false
-                }
-              ]
-            }
-          ]
-        },
-        {
           "id": "core.rollout",
           "title": "Rollout",
           "summary": [
@@ -740,6 +692,54 @@
               "fieldSelector": null,
               "owners": [
                 "49579b1c-b166-415d-bf1d-9859bdcab2f0"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "core.changes",
+          "title": "What changed",
+          "summary": [
+            {
+              "type": "text",
+              "text": "twigo-record · "
+            },
+            {
+              "type": "ago",
+              "at": "2026-11-17T21:08:31Z"
+            }
+          ],
+          "tone": null,
+          "fold": "open",
+          "blocks": [
+            {
+              "type": "fields",
+              "fields": [
+                {
+                  "label": "Written by",
+                  "value": {
+                    "type": "spans",
+                    "spans": [
+                      {
+                        "type": "text",
+                        "text": "twigo-record · "
+                      },
+                      {
+                        "type": "ago",
+                        "at": "2026-11-17T21:08:31Z"
+                      }
+                    ]
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Limits",
+                  "value": {
+                    "type": "text",
+                    "text": "managedFields keep each manager's last write."
+                  },
+                  "default": false
+                }
               ]
             }
           ]
@@ -9232,54 +9232,6 @@
       },
       "sections": [
         {
-          "id": "core.changes",
-          "title": "What changed",
-          "summary": [
-            {
-              "type": "text",
-              "text": "twigo-record · "
-            },
-            {
-              "type": "ago",
-              "at": "2026-11-17T21:08:31Z"
-            }
-          ],
-          "tone": null,
-          "fold": "open",
-          "blocks": [
-            {
-              "type": "fields",
-              "fields": [
-                {
-                  "label": "Written by",
-                  "value": {
-                    "type": "spans",
-                    "spans": [
-                      {
-                        "type": "text",
-                        "text": "twigo-record · "
-                      },
-                      {
-                        "type": "ago",
-                        "at": "2026-11-17T21:08:31Z"
-                      }
-                    ]
-                  },
-                  "default": false
-                },
-                {
-                  "label": "Limits",
-                  "value": {
-                    "type": "text",
-                    "text": "managedFields keep each manager's last write."
-                  },
-                  "default": false
-                }
-              ]
-            }
-          ]
-        },
-        {
           "id": "core.rollout",
           "title": "Rollout",
           "summary": [
@@ -9355,6 +9307,54 @@
               "fieldSelector": null,
               "owners": [
                 "1c36ea6d-5cbd-4416-8e9a-6ddc5bf621b1"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "core.changes",
+          "title": "What changed",
+          "summary": [
+            {
+              "type": "text",
+              "text": "twigo-record · "
+            },
+            {
+              "type": "ago",
+              "at": "2026-11-17T21:08:31Z"
+            }
+          ],
+          "tone": null,
+          "fold": "open",
+          "blocks": [
+            {
+              "type": "fields",
+              "fields": [
+                {
+                  "label": "Written by",
+                  "value": {
+                    "type": "spans",
+                    "spans": [
+                      {
+                        "type": "text",
+                        "text": "twigo-record · "
+                      },
+                      {
+                        "type": "ago",
+                        "at": "2026-11-17T21:08:31Z"
+                      }
+                    ]
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Limits",
+                  "value": {
+                    "type": "text",
+                    "text": "managedFields keep each manager's last write."
+                  },
+                  "default": false
+                }
               ]
             }
           ]

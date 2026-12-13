@@ -67,7 +67,7 @@ pub(crate) const POD: Layout = Layout {
     unknown: Tone::Warning,
 };
 
-pub(crate) const WORKLOAD: Layout = Layout {
+pub(crate) const DEPLOYMENT: Layout = Layout {
     order: &[
         "core.changes",
         TRIAGE,
@@ -85,6 +85,24 @@ pub(crate) const WORKLOAD: Layout = Layout {
     follows: &[],
     good_when_true: None,
     unknown: Tone::Neutral,
+};
+
+/// A StatefulSet's and a DaemonSet's What changed is only who wrote the template, so it follows
+/// the triage set where a Deployment's, which names a revision and what it changed, leads it.
+pub(crate) const WORKLOAD: Layout = Layout {
+    order: &[
+        TRIAGE,
+        "core.rollout",
+        "core.pods",
+        "core.changes",
+        EVENTS,
+        "core.conditions",
+        "core.template",
+        "core.claims",
+        "core.strategy",
+        "core.metadata",
+    ],
+    ..DEPLOYMENT
 };
 
 pub(crate) const NODE: Layout = Layout {

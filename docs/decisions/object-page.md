@@ -19,6 +19,8 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
   - A condition is a chip, and says why in a line only where it is wrong and no finding explains it (`Condition.explained`).
   - A pod's usage is its vitals' CPU and Memory and a line on each container, never a section; a node's has one.
   - A sentence in the header is the first finding's title, else the vitals in words, and the pill's word is the list's own, so the page and the list never say two things.
+- **A Deployment's What changed leads its page, and a StatefulSet's and a DaemonSet's follows the triage set.**
+  A Deployment's names the revision it runs and what that changed, which is what a person asks first; a StatefulSet's and a DaemonSet's is only who wrote the template, so a crash-looping one opens with its Diagnostics, Rollout and Pods, and then says who wrote it.
 - **A fold never hides a finding.**
   - A section that holds what is wrong carries its tone as an edge and a summary that names it, whether it is open or not.
   - One that holds a finding the Diagnostics section does not explain is `finding`, and opens over what the person last chose for the kind; they can still fold it, for the object they folded it in.
