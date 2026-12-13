@@ -1183,6 +1183,23 @@ fn a_job_that_ran_to_completion_says_nothing_of_the_pods_of_its_earlier_tries() 
 }
 
 #[test]
+fn a_job_that_failed_says_why_once_and_leads_with_it_and_not_with_its_pods() {
+    let (mut recorded, uid) = controlled_by_uid("job");
+    recorded.object["status"]["conditions"] = serde_json::json!([
+        { "type": "Failed", "status": "True", "reason": "BackoffLimitExceeded" },
+    ]);
+    let overview = edited_with(recorded, &[failing(&uid, 7, "Error", 7)]);
+    assert_eq!(
+        titles(&overview),
+        [(Tone::Danger, "The job failed too many times")]
+    );
+    assert_eq!(
+        text(&overview.header.sentence),
+        "The job failed too many times"
+    );
+}
+
+#[test]
 fn a_replica_set_that_owns_pods_keeps_the_sections_it_had() {
     let without = edited_from(recorded().remove("replicaset").unwrap());
     let (recorded, uid) = controlled_by_uid("replicaset");

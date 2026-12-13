@@ -86,8 +86,8 @@ pub(crate) fn job(input: &Input<'_>) -> Described {
         }
     }
     let mut findings = job_findings(object);
-    if !complete(object) {
-        findings.splice(0..0, failing_pods(input, &uid));
+    if !complete(object) && findings.is_empty() {
+        findings.extend(failing_pods(input, &uid));
     }
     Described {
         findings,
