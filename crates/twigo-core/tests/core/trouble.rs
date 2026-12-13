@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -281,6 +282,15 @@ async fn a_401_stops_a_space_until_it_is_active_again_and_a_403_stops_it_for_its
     assert_eq!(server.of("b").len(), 1);
 
     let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    let held = testing::next(&mut sent).await;
+    assert_eq!(
+        failed(&held, "kind-a"),
+        Some((ErrorCode::ServerUnauthorized, TroubleUntil::NextRead))
+    );
+    assert_eq!(
+        failed(&held, "kind-b"),
+        Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+    );
     let read = testing::next(&mut sent).await;
     assert_eq!(read[0], counted("kind-a", 1));
     assert_eq!(code(&read, "kind-b"), Some(ErrorCode::ServerForbidden));
@@ -317,6 +327,53 @@ async fn the_active_space_is_read_again_a_minute_after_a_401() {
     let reads = server.of("a");
     assert_eq!(reads.len(), 2);
     assert!(reads[1] - reads[0] >= Duration::from_secs(60));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_opened_while_the_round_reads_is_worded_for_the_active_space_before_the_round_ends()
+{
+    let server = Server::default();
+    server.answer("a", Pods::Refused(401));
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    let reading = Arc::new(AtomicBool::new(false));
+    let script = server.script({
+        let reading = Arc::clone(&reading);
+        move |line| reading.load(Ordering::SeqCst) && line.starts_with("GET /api/v1/namespaces/b/")
+    });
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    let spaces = [("kind-a", "a"), ("kind-b", "b")];
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(None, &spaces)).await;
+    let first = testing::next(&mut sent).await;
+    assert_eq!(
+        failed(&first, "kind-a"),
+        Some((ErrorCode::ServerUnauthorized, TroubleUntil::Opened))
+    );
+
+    windows.end("main");
+    reading.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    let second = windows.open("second");
+    let mut sent = follow(&core, &second, query(Some("kind-a"), &spaces)).await;
+    let at_once = testing::next(&mut sent).await;
+    assert_eq!(
+        failed(&at_once, "kind-a"),
+        Some((ErrorCode::ServerUnauthorized, TroubleUntil::NextRead)),
+        "opened, its stop no longer holds"
+    );
+    assert_eq!(at_once[1], counted("kind-b", 1));
+
+    script.release();
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 1), counted("kind-b", 1)]
+    );
 }
 
 #[tokio::test(start_paused = true)]

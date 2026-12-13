@@ -42,6 +42,16 @@ struct Counted {
     stop: Option<Stop>,
 }
 
+impl Counted {
+    fn stopped(&self, active: bool, build: Build, kept: &Option<Vec<String>>) -> bool {
+        match &self.stop {
+            Some(Stop::UntilActive) => !active,
+            Some(Stop::Forbidden(held, at)) => *held == build && at == kept,
+            None => false,
+        }
+    }
+}
+
 /// Why a space is not read even when its minute has passed.
 #[derive(Clone, PartialEq, Eq)]
 enum Stop {
@@ -74,7 +84,36 @@ fn waiting(trouble: Trouble) -> Trouble {
     }
 }
 
+/// The namespaces the hub kept, for a scope of every namespace.
+fn kept_for(scope: &SpaceScope, kept: impl FnOnce() -> Option<Vec<String>>) -> Option<Vec<String>> {
+    if scope.namespaces.is_empty() {
+        kept()
+    } else {
+        None
+    }
+}
+
 impl Counts {
+    /// What the last read of the space left, worded as its next read would word it, which reads
+    /// nothing; none for a space not read yet.
+    fn held(
+        &self,
+        scope: &SpaceScope,
+        clients: &Clients,
+        active: bool,
+        kept: impl FnOnce() -> Option<Vec<String>>,
+    ) -> Option<Trouble> {
+        let kept = kept_for(scope, kept);
+        let spaces = self.spaces.lock().expect("counts lock");
+        let counted = spaces.get(&scope.space)?;
+        let trouble = counted.trouble.clone()?;
+        Some(if counted.stopped(active, clients.build(), &kept) {
+            trouble
+        } else {
+            waiting(trouble)
+        })
+    }
+
     /// The space's count, read with `clients` where its minute has passed and
     /// nothing stops it, and when it may be read next. A failed credential
     /// does not stop the `active` space, whose clients get a new one with the
@@ -90,11 +129,7 @@ impl Counts {
     ) -> (Option<Trouble>, Instant) {
         let _reading = self.reading.lock().await;
         let now = Instant::now();
-        let kept = if scope.namespaces.is_empty() {
-            kept()
-        } else {
-            None
-        };
+        let kept = kept_for(scope, kept);
         {
             let mut spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
@@ -102,12 +137,7 @@ impl Counts {
                 trouble: None,
                 stop: None,
             });
-            let stopped = match &counted.stop {
-                Some(Stop::UntilActive) => !active,
-                Some(Stop::Forbidden(build, at)) => *build == clients.build() && *at == kept,
-                None => false,
-            };
-            if stopped {
+            if counted.stopped(active, clients.build(), &kept) {
                 return (counted.trouble.clone(), now + EVERY);
             }
             if now < counted.next {
@@ -216,11 +246,12 @@ impl Jobs for Pool {
 
 impl Core {
     /// The counts of failing pods of the spaces `query` names whose contexts
-    /// have their clients: `send` gets them once a round of reads ends, and
-    /// again whenever they change, until it says the page is gone; a space
-    /// whose clients were never built is not read. The space `query` has
-    /// active is read each minute where a failed credential stops the
-    /// others. Async, as it spawns.
+    /// have their clients: `send` gets what the core holds of them at once,
+    /// worded for the space `query` has active, then the counts once a round
+    /// of reads ends, and again whenever they change, until it says the page
+    /// is gone; a space whose clients were never built is not read. The space
+    /// `query` has active is read each minute where a failed credential stops
+    /// the others. Async, as it spawns.
     pub async fn follow_trouble(
         self: &Arc<Self>,
         window: &Window,
@@ -231,8 +262,15 @@ impl Core {
         let core = Arc::clone(self);
         let follower = async move {
             let mut sent = None;
+            let held = core.trouble_round(&query, false).await.0;
+            if !held.is_empty() {
+                if !send(held.clone()) {
+                    return;
+                }
+                sent = Some(held);
+            }
             loop {
-                let (troubles, next) = core.trouble_round(&query).await;
+                let (troubles, next) = core.trouble_round(&query, true).await;
                 if sent.as_ref() != Some(&troubles) {
                     if !send(troubles.clone()) {
                         return;
@@ -245,9 +283,13 @@ impl Core {
         window.follow(Follows::Trouble, Unfollow::spawn(turn, follower));
     }
 
-    /// Each space's count, read where its minute has passed, and when the
-    /// next of them may be read.
-    async fn trouble_round(&self, query: &TroubleQuery) -> (Vec<SpaceTrouble>, Instant) {
+    /// Each space's count, read where `reading` and its minute has passed, else
+    /// what the last read left, and when the next of them may be read.
+    async fn trouble_round(
+        &self,
+        query: &TroubleQuery,
+        reading: bool,
+    ) -> (Vec<SpaceTrouble>, Instant) {
         let mut next = Instant::now() + EVERY;
         let mut troubles = Vec::new();
         for scope in &query.spaces {
@@ -255,14 +297,17 @@ impl Core {
                 continue;
             };
             let active = query.active.as_ref() == Some(&scope.space);
-            let (trouble, due) = self
-                .trouble
-                .count(scope, &clients, active, || {
-                    self.hub
-                        .allowed_namespaces(&context, &clients, &PODS.resource())
-                })
-                .await;
-            next = next.min(due);
+            let kept = || {
+                self.hub
+                    .allowed_namespaces(&context, &clients, &PODS.resource())
+            };
+            let trouble = if reading {
+                let (trouble, due) = self.trouble.count(scope, &clients, active, kept).await;
+                next = next.min(due);
+                trouble
+            } else {
+                self.trouble.held(scope, &clients, active, kept)
+            };
             if let Some(trouble) = trouble {
                 troubles.push(SpaceTrouble {
                     space: scope.space.clone(),
