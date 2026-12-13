@@ -103,7 +103,11 @@ test("an applied edit never shows the object as it was, though the object comes 
       objectBatch({
         manifest: manifest
           .replace('"mode":"fast"', '"mode":"slow"')
-          .replace('"resourceVersion":"954"', '"resourceVersion":"955"'),
+          .replace(
+            /"resourceVersion":"(\d+)"/,
+            (_, version: string) =>
+              `"resourceVersion":"${String(Number(version) + 1)}"`,
+          ),
       }),
     );
   });
