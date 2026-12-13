@@ -177,8 +177,8 @@ function podStatus(text: string): Tone | undefined {
 
 /** What a list that joins the pods of its rows says of one: `failing`, `pending`, else `healthy`. */
 function joinedHealth(text: string): Tone | undefined {
-  if (text === "failing") return "error";
-  return text === "pending" ? "warn" : undefined;
+  if (text === HEALTH.error.name) return "error";
+  return text === HEALTH.warn.name ? "warn" : undefined;
 }
 
 /** A ratio such as Ready's `1/2` is pending until both sides match. */
