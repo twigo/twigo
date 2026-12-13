@@ -239,7 +239,7 @@ test("a count of none draws no mark and no words, and only the namespaces it lea
   expect(screen.getByRole("tooltip").textContent).not.toContain("failing");
 });
 
-test("a count the core stopped until the space opens says so whatever failed it, a plugin's timeout and a panic as a 401", async () => {
+test("a failed count says what the core says it waits for, a plugin's timeout the opening of the space and a panic the next read", async () => {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));
   await mountKube(fake);
