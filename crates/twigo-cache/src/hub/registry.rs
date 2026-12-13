@@ -297,7 +297,10 @@ impl Spawn<Row> for Hub {
     fn spawn(&self, key: &Key, upstream: Arc<Upstream<Row>>, run: u64) -> JoinHandle<()> {
         match key.format {
             Format::Table => {
-                self.start(key, TableDecoder::new(&key.resource.name()), upstream, run)
+                let numbered = twigo_kinds::by_plural(&key.resource.group, &key.resource.resource)
+                    .is_some_and(twigo_kinds::Kind::numbered);
+                let decoder = TableDecoder::new(&key.resource.name()).numbered(numbered);
+                self.start(key, decoder, upstream, run)
             }
             Format::Metadata => self.start(key, MetaDecoder, upstream, run),
             Format::Object => unreachable!("an Object upstream keeps objects"),

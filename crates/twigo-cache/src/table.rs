@@ -7,6 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
+use twigo_kinds::REVISION;
 
 use crate::decode::{
     self, Decode, DecodeError, Event, EventKind, Kind, ListMeta, Page, RawEvent, nullable,
@@ -56,6 +57,9 @@ pub enum ColumnKind {
     Date,
     /// Computed from `creationTimestamp`; its cells are [`Cell::Age`].
     Age,
+    /// An annotation of the object that the decoder keeps in a cell of its own, which no printer
+    /// prints and a list never shows.
+    Annotation,
     Other,
 }
 
@@ -96,15 +100,16 @@ impl Row {
 /// first object of each response, so the decoder keeps them across pages and
 /// reconnects.
 ///
-/// A ReplicaSet's row has one cell more than the server's columns: its revision,
-/// which a Deployment's controller numbers it by in an annotation, or a null where it has none,
-/// so that what groups pods by revision reads it from held rows.
+/// The rows of a numbered kind (`Kind::numbered`), a ReplicaSet's, have a column more than the
+/// server's, named for the annotation [`REVISION`] and holding the revision a Deployment's
+/// controller numbered the row's object by, or a null where it has none, so that what groups
+/// pods by revision reads it from held rows.
 #[derive(Debug, Default)]
 pub struct TableDecoder {
     resource: Box<str>,
     columns: Option<Arc<[Column]>>,
     synthetic: bool,
-    revisions: bool,
+    numbered: bool,
 }
 
 impl TableDecoder {
@@ -115,27 +120,47 @@ impl TableDecoder {
             resource: resource.into(),
             columns: None,
             synthetic: false,
-            revisions: resource == "replicasets.apps",
+            numbered: false,
         }
     }
 
-    fn with_revision(&self, cells: Box<[Cell]>, revision: Option<Box<str>>) -> Box<[Cell]> {
-        if !self.revisions {
-            return cells;
+    /// Whether the resource is a numbered kind's, whose rows keep their revision.
+    pub fn numbered(mut self, numbered: bool) -> Self {
+        self.numbered = numbered;
+        self
+    }
+
+    fn with_revision(&self, mut cells: Vec<Cell>, revision: Option<u64>) -> Box<[Cell]> {
+        if self.numbered {
+            cells.reserve_exact(1);
+            cells.push(revision_cell(revision));
         }
-        let mut cells = cells.into_vec();
-        cells.push(revision.map_or(Cell::Null, Cell::Text));
-        cells.into()
+        cells.into_boxed_slice()
+    }
+
+    fn with_columns(&self, mut columns: Vec<Column>) -> Arc<[Column]> {
+        if self.numbered {
+            columns.push(Column {
+                name: REVISION.into(),
+                kind: ColumnKind::Annotation,
+                format: "".into(),
+                priority: 0,
+                prints_duration: false,
+            });
+        }
+        columns.into()
     }
 
     pub(crate) fn update_columns(&mut self, definitions: Option<Vec<RawColumn>>) {
         let Some(definitions) = definitions.filter(|definitions| !definitions.is_empty()) else {
             return;
         };
-        let columns: Arc<[Column]> = definitions
-            .into_iter()
-            .map(|raw| Column::of(raw, &self.resource))
-            .collect();
+        let columns = self.with_columns(
+            definitions
+                .into_iter()
+                .map(|raw| Column::of(raw, &self.resource))
+                .collect(),
+        );
         if self.synthetic || self.columns.as_deref() != Some(&columns[..]) {
             self.columns = Some(columns);
             self.synthetic = false;
@@ -144,14 +169,20 @@ impl TableDecoder {
 
     /// A Table row's cells, typed by the columns the decoder keeps.
     pub(crate) fn cells(&self, mut cells: Vec<Cell>) -> Result<Box<[Cell]>, DecodeError> {
+        self.typed(&mut cells)?;
+        Ok(cells.into_boxed_slice())
+    }
+
+    fn typed(&self, cells: &mut [Cell]) -> Result<(), DecodeError> {
         let columns = self
             .columns
             .as_deref()
             .filter(|_| !self.synthetic)
             .ok_or(DecodeError::NoColumns)?;
-        if cells.len() != columns.len() {
+        let printed = columns.len() - usize::from(self.numbered);
+        if cells.len() != printed {
             return Err(DecodeError::CellCount {
-                expected: columns.len(),
+                expected: printed,
                 found: cells.len(),
             });
         }
@@ -163,13 +194,14 @@ impl TableDecoder {
                 _ => {}
             }
         }
-        Ok(cells.into_boxed_slice())
+        Ok(())
     }
 
     fn table_row(&self, row: RawRow, received: Timestamp) -> Result<Row, DecodeError> {
-        let cells = self.cells(row.cells)?;
-        let mut object = row.object.ok_or(DecodeError::Missing("object"))?;
-        let revision = object.metadata.annotations.revision.take();
+        let mut cells = row.cells;
+        self.typed(&mut cells)?;
+        let object = row.object.ok_or(DecodeError::Missing("object"))?;
+        let revision = object.metadata.annotations.revision;
         Ok(Row {
             meta: object.metadata.into_meta(received)?,
             cells: self.with_revision(cells, revision),
@@ -180,7 +212,7 @@ impl TableDecoder {
     /// its name and age under the metadata columns.
     pub(crate) fn raw_cells(&mut self, meta: &Meta) -> Box<[Cell]> {
         if self.columns.is_none() {
-            self.columns = Some(metadata_columns());
+            self.columns = Some(self.with_columns(metadata_columns()));
             self.synthetic = true;
         }
         self.columns
@@ -194,12 +226,14 @@ impl TableDecoder {
             .collect()
     }
 
-    fn raw_row(&mut self, meta: Meta, revision: Option<Box<str>>) -> Row {
-        let cells = self.raw_cells(&meta);
-        Row {
-            meta,
-            cells: self.with_revision(cells, revision),
+    fn raw_row(&mut self, meta: Meta, revision: Option<u64>) -> Row {
+        let mut cells = self.raw_cells(&meta);
+        if self.numbered
+            && let Some(last) = cells.last_mut()
+        {
+            *last = revision_cell(revision);
         }
+        Row { meta, cells }
     }
 
     fn table_event(
@@ -256,8 +290,8 @@ impl Decode for TableDecoder {
                 let rows = list
                     .items
                     .into_iter()
-                    .map(|mut item| {
-                        let revision = item.metadata.annotations.revision.take();
+                    .map(|item| {
+                        let revision = item.metadata.annotations.revision;
                         Ok(self.raw_row(item.metadata.into_meta(received)?, revision))
                     })
                     .collect::<Result<_, DecodeError>>()?;
@@ -285,8 +319,8 @@ impl Decode for TableDecoder {
                 self.table_event(event.kind, table, received)
             }
             Kind::Other(kind) => {
-                let mut object: RawObject = serde_json::from_slice(body)?;
-                let revision = object.metadata.annotations.revision.take();
+                let object: RawObject = serde_json::from_slice(body)?;
+                let revision = object.metadata.annotations.revision;
                 let event = object
                     .metadata
                     .into_event(event.kind, &kind, received, |meta| meta)?;
@@ -313,8 +347,14 @@ impl Decode for TableDecoder {
     }
 }
 
-fn metadata_columns() -> Arc<[Column]> {
-    Arc::new([
+fn revision_cell(revision: Option<u64>) -> Cell {
+    revision.map_or(Cell::Null, |revision| {
+        Cell::Text(revision.to_string().into())
+    })
+}
+
+fn metadata_columns() -> Vec<Column> {
+    vec![
         Column {
             name: "Name".into(),
             kind: ColumnKind::String,
@@ -329,7 +369,7 @@ fn metadata_columns() -> Arc<[Column]> {
             priority: 0,
             prints_duration: false,
         },
-    ])
+    ]
 }
 
 fn is_table<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {

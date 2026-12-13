@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use twigo_ipc::Tone;
+use twigo_kinds::REVISION;
 use twigo_kinds::pod::status_tone;
 
 use crate::hub::Delta;
@@ -29,7 +30,8 @@ const STATUS: &str = "Status";
 /// last restart.
 const RESTARTS: &str = "Restarts";
 
-/// The columns of a ReplicaSets Table that hold how many replicas it wants and how many are ready.
+/// The columns of a ReplicaSets Table that hold how many replicas it wants and how many are ready,
+/// and the one its decoder adds for its revision.
 const DESIRED: &str = "Desired";
 const READY: &str = "Ready";
 
@@ -125,12 +127,13 @@ impl Unwell {
     }
 }
 
-/// The ReplicaSets' rows, and where their Table keeps how many replicas they want and how many are
-/// ready.
+/// The ReplicaSets' rows, and where their Table keeps how many replicas they want, how many are
+/// ready and their revision.
 #[derive(Default)]
 struct ReplicaSets {
     desired_at: Option<usize>,
     ready_at: Option<usize>,
+    revision_at: Option<usize>,
     rows: HashMap<Box<str>, Arc<Row>>,
     /// The uids of the ReplicaSets of each controller, by its uid.
     by_controller: HashMap<Box<str>, HashSet<Box<str>>>,
@@ -160,6 +163,13 @@ impl ReplicaSets {
                 .entry(now.into())
                 .or_default()
                 .insert(uid.into());
+        }
+    }
+
+    fn revision(&self, row: &Row) -> Option<u64> {
+        match row.cells.get(self.revision_at?)? {
+            Cell::Text(revision) => revision.parse().ok(),
+            _ => None,
         }
     }
 
@@ -262,6 +272,11 @@ impl Owners {
         self.replica_sets.rows.get(uid).map(|row| &**row)
     }
 
+    /// The revision a Deployment's controller numbered the ReplicaSet of `replica_set` by.
+    pub fn revision(&self, replica_set: &Row) -> Option<u64> {
+        self.replica_sets.revision(replica_set)
+    }
+
     pub fn replica_sets_of<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Row> {
         self.replica_sets
             .by_controller
@@ -342,6 +357,7 @@ impl Owners {
                     let at = |name| columns.iter().position(|column| &*column.name == name);
                     self.replica_sets.desired_at = at(DESIRED);
                     self.replica_sets.ready_at = at(READY);
+                    self.replica_sets.revision_at = at(REVISION);
                 }
                 self.replica_sets.rows.clear();
                 self.replica_sets.by_controller.clear();
@@ -433,7 +449,8 @@ impl Owners {
             held.and_then(|held| controller(&held.meta)).map(Box::from),
             row.and_then(|row| controller(&row.meta)),
         );
-        let revised = held.map(|held| revision(held)) != row.map(|row| revision(row));
+        let revision = |row: &Arc<Row>| self.replica_sets.revision(row);
+        let revised = held.map(revision) != row.map(revision);
         let moves = before.as_deref() != now;
         let complete =
             |row: Option<&Arc<Row>>| row.is_some_and(|row| self.replica_sets.complete(row));
@@ -484,14 +501,6 @@ pub fn controller(meta: &Meta) -> Option<&str> {
 
 fn controlling(meta: &Meta) -> Option<&Owner> {
     meta.owners.iter().find(|owner| owner.controller)
-}
-
-/// The revision a ReplicaSet's row keeps as its last cell, after the columns its Table has.
-pub fn revision(replica_set: &Row) -> Option<u64> {
-    match replica_set.cells.last()? {
-        Cell::Text(revision) => revision.parse().ok(),
-        _ => None,
-    }
 }
 
 fn attach(
@@ -785,15 +794,31 @@ mod tests {
 
     #[test]
     fn a_replica_set_keeps_its_row_and_its_revision_moves_the_index() {
-        let mut owners = owners(vec![]);
+        let mut owners = Owners::default();
+        let named = |name: &str| Column {
+            name: name.into(),
+            kind: ColumnKind::String,
+            format: "".into(),
+            priority: 0,
+            prints_duration: false,
+        };
+        owners.replica_sets(&Delta::Reset {
+            rows: Vec::new(),
+            columns: Some([named(REVISION), named("Name")].into()),
+        });
         let versioned = |revision: &str| {
             let mut replica_set = (*set("rs-4", Some("api"))).clone();
-            replica_set.cells = Box::new([Cell::Text(revision.into())]);
+            replica_set.cells = Box::new([Cell::Text(revision.into()), Cell::Text("api".into())]);
             Arc::new(replica_set)
+        };
+        let revision = |owners: &Owners| {
+            owners
+                .replica_set("rs-4")
+                .and_then(|row| owners.revision(row))
         };
         owners.replica_sets(&changed(vec![versioned("4")], &[]));
         assert!(owners.take_moved());
-        assert_eq!(owners.replica_set("rs-4").and_then(revision), Some(4));
+        assert_eq!(revision(&owners), Some(4));
         owners.replica_sets(&changed(vec![versioned("4")], &[]));
         assert!(
             !owners.take_moved(),
@@ -801,7 +826,7 @@ mod tests {
         );
         owners.replica_sets(&changed(vec![versioned("6")], &[]));
         assert!(owners.take_moved());
-        assert_eq!(owners.replica_set("rs-4").and_then(revision), Some(6));
+        assert_eq!(revision(&owners), Some(6));
         assert_eq!(owners.replica_sets_of("api").count(), 1);
         assert_eq!(owners.replica_sets_of("web").count(), 0);
     }

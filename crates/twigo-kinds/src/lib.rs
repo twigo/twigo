@@ -84,6 +84,12 @@ impl Kind {
     pub fn deleted_with(&self) -> impl Iterator<Item = &'static Kind> + use<> {
         self.makes.iter().chain(self.retention)
     }
+
+    /// Whether a Deployment's controller numbers it, in the annotation [`REVISION`]: a
+    /// Deployment's ReplicaSets.
+    pub fn numbered(&self) -> bool {
+        DEPLOYMENTS.makes.contains(self)
+    }
 }
 
 /// The annotation a Deployment's controller numbers its ReplicaSets' revisions by.
@@ -468,5 +474,15 @@ mod tests {
                 "{plural}"
             );
         }
+    }
+
+    #[test]
+    fn only_what_a_deployment_makes_is_numbered() {
+        let numbered: Vec<&str> = KINDS
+            .iter()
+            .filter(|known| known.numbered())
+            .map(|known| known.kind)
+            .collect();
+        assert_eq!(numbered, ["ReplicaSet"]);
     }
 }

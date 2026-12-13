@@ -147,12 +147,12 @@ pub(crate) struct RawMeta {
     pub annotations: Annotations,
 }
 
-/// The annotations a row reads: whether it ends a streaming list, and its
-/// revision, which only a ReplicaSet's Table decoder keeps.
+/// The annotations a row reads: whether it ends a streaming list, and its revision, which only a
+/// numbered kind's Table decoder keeps.
 #[derive(Default)]
 pub(crate) struct Annotations {
     pub initial_events_end: bool,
-    pub revision: Option<Box<str>>,
+    pub revision: Option<u64>,
 }
 
 impl RawMeta {
@@ -355,7 +355,7 @@ fn annotations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Annotations
                     Wanted::InitialEventsEnd => {
                         found.initial_events_end = map.next_value_seed(StrIs("true"))?;
                     }
-                    Wanted::Revision => found.revision = Some(map.next_value()?),
+                    Wanted::Revision => found.revision = map.next_value_seed(Number)?,
                     Wanted::Other => {
                         map.next_value::<IgnoredAny>()?;
                     }
@@ -422,6 +422,29 @@ impl<'de> Visitor<'de> for StrIs {
 
     fn visit_str<E>(self, v: &str) -> Result<bool, E> {
         Ok(v == self.0)
+    }
+}
+
+/// A number written as a string; none where it is no number.
+struct Number;
+
+impl<'de> DeserializeSeed<'de> for Number {
+    type Value = Option<u64>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Option<u64>, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Number {
+    type Value = Option<u64>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a string")
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Option<u64>, E> {
+        Ok(v.parse().ok())
     }
 }
 

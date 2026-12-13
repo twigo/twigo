@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, sleep_until};
 use twigo_cache::hub::{ConnectError, Hub};
 use twigo_cache::once;
-use twigo_cache::owners::{Owners, revision};
+use twigo_cache::owners::Owners;
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_cache::writes::{HOUR, WriteDecoder};
 use twigo_ipc::{Change, Changes, IpcError};
@@ -308,7 +308,7 @@ fn made(item: &Item, owners: &Owners) -> Option<u64> {
                 .then_some((created, replica_set))
         })
         .min_by_key(|(created, _)| *created)
-        .and_then(|(_, replica_set)| revision(replica_set))
+        .and_then(|(_, replica_set)| owners.revision(replica_set))
 }
 
 #[cfg(test)]

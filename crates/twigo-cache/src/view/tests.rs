@@ -5,6 +5,7 @@ use twigo_ipc::{
     self as ipc, ColumnValues, Grouping, Gvr, ListBatch, ListQuery, MetricsState, Part, PartState,
     Parts, RowGroup, SetView, Sort, ValueCount, ViewState,
 };
+use twigo_kinds::REVISION;
 
 use super::health::Health;
 use super::layout::Joins;
@@ -401,6 +402,43 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
         "Ready",
         "none under one namespace"
     );
+}
+
+#[test]
+fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
+    let mut rig = Rig::new(&query());
+    let mut columns = pod_columns().to_vec();
+    columns.push(column(REVISION, ColumnKind::Annotation, 0));
+    rig.store.set_columns(Some(&columns.into()));
+    let mut numbered = pod("a", "web-1", "Running", "0");
+    numbered.cells = numbered
+        .cells
+        .iter()
+        .cloned()
+        .chain([Cell::Text("4".into())])
+        .collect();
+    rig.store.upsert(numbered);
+    let batch = rig.flush().unwrap();
+    let names: Vec<_> = batch
+        .columns
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Name",
+            "Namespace",
+            "Ready",
+            "Status",
+            "Restarts",
+            "Age",
+            "IP"
+        ]
+    );
+    assert_eq!(batch.upserts[0].cells.len(), names.len());
 }
 
 #[test]

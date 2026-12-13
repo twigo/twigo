@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use twigo_cache::hub::Delta;
 use twigo_cache::meta::Owner;
-use twigo_cache::owners::{Failing, Owners, controller, revision};
+use twigo_cache::owners::{Failing, Owners, controller};
 use twigo_cache::store::RowKey;
 use twigo_cache::table::{self, Cell, Row};
 use twigo_describe::{failing_pods, running_pods};
@@ -385,7 +385,7 @@ fn failing_cause(
     let revision_of = |pod: &Failing<'_>| {
         controller(&pod.pod.meta)
             .and_then(|uid| owners.replica_set(uid))
-            .and_then(revision)
+            .and_then(|replica_set| owners.revision(replica_set))
     };
     let failed = pods
         .iter()
@@ -453,7 +453,7 @@ fn still_running(owners: &Owners, uid: &str, failed: u64, running: &RunningPods)
             .uid
             .as_deref()
             .map_or(0, |uid| u64::from(running.of(uid)));
-        match revision(replica_set) {
+        match owners.revision(replica_set) {
             Some(revision) if revision == failed => own += runs,
             revision => others.push((revision, runs)),
         }

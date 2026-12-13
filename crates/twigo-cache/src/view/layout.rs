@@ -251,13 +251,16 @@ impl Layout {
         };
         let mut placed = !metrics;
         for (at, column) in server.iter().enumerate() {
+            let Some(shown) = kind(column.kind) else {
+                continue;
+            };
             if !placed && column.kind == ColumnKind::Age {
                 metric_columns(&mut wire, &mut sources);
                 placed = true;
             }
             wire.push(ipc::Column {
                 name: column.name.to_string(),
-                kind: kind(column.kind),
+                kind: shown,
                 priority: column.priority,
                 prints_duration: column.prints_duration,
             });
@@ -471,16 +474,18 @@ fn added(name: &str, kind: ipc::ColumnKind) -> ipc::Column {
     }
 }
 
-fn kind(kind: ColumnKind) -> ipc::ColumnKind {
-    match kind {
+/// None for a column the list never shows.
+fn kind(kind: ColumnKind) -> Option<ipc::ColumnKind> {
+    Some(match kind {
         ColumnKind::String => ipc::ColumnKind::String,
         ColumnKind::Integer => ipc::ColumnKind::Integer,
         ColumnKind::Number => ipc::ColumnKind::Number,
         ColumnKind::Boolean => ipc::ColumnKind::Boolean,
         ColumnKind::Date => ipc::ColumnKind::Date,
         ColumnKind::Age => ipc::ColumnKind::Age,
+        ColumnKind::Annotation => return None,
         ColumnKind::Other => ipc::ColumnKind::Other,
-    }
+    })
 }
 
 impl QueryView {

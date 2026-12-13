@@ -1,5 +1,6 @@
 use twigo_cache::decode::{Decode, DecodeError, Event};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row, TableDecoder};
+use twigo_kinds::REVISION;
 
 const RECEIVED: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
@@ -711,20 +712,25 @@ fn replica_sets_table() -> Vec<u8> {
 }
 
 #[test]
-fn a_replica_set_s_row_ends_in_its_revision_after_the_columns_the_server_printed() {
-    let mut decoder = TableDecoder::new("replicasets.apps");
+fn a_numbered_kind_s_row_has_its_revision_in_the_column_named_for_the_annotation() {
+    let mut decoder = TableDecoder::new("replicasets.apps").numbered(true);
     let page = decoder
         .decode_list(&replica_sets_table(), RECEIVED)
         .unwrap();
-    let columns = decoder.columns().unwrap().len();
+    let columns = decoder.columns().unwrap();
+    let at = columns
+        .iter()
+        .position(|column| &*column.name == REVISION)
+        .unwrap();
+    assert_eq!(columns[at].kind, ColumnKind::Annotation);
     assert_eq!(
         page.items
             .iter()
-            .map(|row| (row.cells.len(), row.cells.last().cloned()))
+            .map(|row| (row.cells.len(), row.cells.get(at).cloned()))
             .collect::<Vec<_>>(),
         [
-            (columns + 1, Some(Cell::Text("4".into()))),
-            (columns + 1, Some(Cell::Null)),
+            (columns.len(), Some(Cell::Text("4".into()))),
+            (columns.len(), Some(Cell::Null)),
         ]
     );
     let line = serde_json::json!({
@@ -747,12 +753,12 @@ fn a_replica_set_s_row_ends_in_its_revision_after_the_columns_the_server_printed
     })
     .to_string();
     let row = upsert(decoder.decode_event(line.as_bytes(), RECEIVED).unwrap());
-    assert_eq!(row.cells.last(), Some(&Cell::Text("5".into())));
+    assert_eq!(row.cells.get(at), Some(&Cell::Text("5".into())));
 }
 
 #[test]
-fn a_replica_set_a_server_without_table_sends_ends_in_its_revision_too() {
-    let mut decoder = TableDecoder::new("replicasets.apps");
+fn a_numbered_kind_a_server_without_table_sends_has_its_revision_too() {
+    let mut decoder = TableDecoder::new("replicasets.apps").numbered(true);
     let list = serde_json::to_vec(&serde_json::json!({
         "kind": "ReplicaSetList",
         "apiVersion": "apps/v1",
@@ -778,8 +784,8 @@ fn a_replica_set_a_server_without_table_sends_ends_in_its_revision_too() {
 }
 
 #[test]
-fn no_other_kind_s_row_has_a_cell_more_than_the_columns() {
-    for resource in ["deployments.apps", "pods", "replicasets.extensions"] {
+fn a_decoder_not_told_its_kind_is_numbered_keeps_no_cell_more_than_the_columns() {
+    for resource in ["deployments.apps", "pods", "replicasets.apps"] {
         let mut decoder = TableDecoder::new(resource);
         let page = decoder
             .decode_list(&replica_sets_table(), RECEIVED)
