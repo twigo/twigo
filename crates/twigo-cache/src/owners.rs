@@ -119,7 +119,6 @@ impl Unwell {
 pub struct Failing<'a> {
     pub pod: &'a Row,
     pub status: &'a str,
-    /// How many times its containers restarted, as its Restarts cell prints it.
     pub restarts: u32,
 }
 
@@ -129,7 +128,6 @@ pub struct Owners {
     restarts_at: Option<usize>,
     /// By pod uid.
     pods: HashMap<Box<str>, Unwell>,
-    /// The ReplicaSets by uid, as the hub holds their rows.
     replica_sets: HashMap<Box<str>, Arc<Row>>,
     /// By the uid of the workloads that have pods which fail or wait: the controllers of those
     /// pods, and the controllers of those controllers where they are ReplicaSets.
@@ -166,12 +164,10 @@ impl Owners {
             })
     }
 
-    /// The row of the ReplicaSet with `uid`.
     pub fn replica_set(&self, uid: &str) -> Option<&Row> {
         self.replica_sets.get(uid).map(|row| &**row)
     }
 
-    /// The ReplicaSets the workload with `uid` controls.
     pub fn replica_sets_of<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Row> {
         self.replica_sets
             .values()
@@ -179,7 +175,6 @@ impl Owners {
             .map(|row| &**row)
     }
 
-    /// Whether the pod with `uid` fails or waits.
     pub fn is_unwell(&self, uid: &str) -> bool {
         self.pods.contains_key(uid)
     }
@@ -348,7 +343,6 @@ impl Owners {
     }
 }
 
-/// The uid of the object that controls the one `meta` belongs to.
 pub fn controller(meta: &Meta) -> Option<&str> {
     meta.owners
         .iter()

@@ -89,7 +89,6 @@ pub struct State {
     pub no_endpoints: HashSet<String>,
     /// Resources the server cannot watch, as ComponentStatus.
     pub unwatchable: HashSet<String>,
-    /// What every container's log holds, as the kubelet writes it with timestamps.
     logs: Bytes,
     /// How the server prints the resources a test gave a printer, by group and resource.
     printers: HashMap<(String, String), Printer>,

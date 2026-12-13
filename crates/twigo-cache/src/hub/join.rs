@@ -123,7 +123,6 @@ impl Join {
         }
     }
 
-    /// The pods it reads, once it has opened them.
     pub fn pods(&self) -> Option<&Subscription<Row>> {
         self.held.as_ref().map(|held| &held.pods)
     }

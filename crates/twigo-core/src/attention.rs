@@ -23,7 +23,6 @@ use twigo_kinds::DEPLOYMENTS;
 use causes::{Folded, Short, fold as fold_causes};
 use lines::Lines;
 
-/// The column of a Deployments Table that holds how many of its pods are ready.
 const READY: &str = "Ready";
 
 /// An open attention: dropping it ends its task and its upstreams.
@@ -65,7 +64,6 @@ pub(crate) struct Reading {
     folded: Folded,
     /// The reads of the lines under the causes, which only an open attention makes.
     lines: Option<Lines>,
-    /// A line arrived since the last batch.
     arrived: bool,
 }
 
@@ -149,7 +147,6 @@ impl Reading {
         self.arrived = true;
     }
 
-    /// Whether the Deployments short of ready changed.
     fn take_deployments(&mut self, delta: &Delta<Row>) -> bool {
         match delta {
             Delta::Reset { rows, columns } => {
@@ -177,7 +174,6 @@ impl Reading {
         }
     }
 
-    /// Keeps the Deployment of `row` if it is short of ready; whether what is kept changed.
     fn consider(&mut self, row: &Arc<Row>) -> bool {
         let Some(uid) = &row.meta.uid else {
             return false;
@@ -238,7 +234,6 @@ pub(crate) async fn read_once(
 
 struct Open {
     reading: Reading,
-    /// The first batch went.
     sent: bool,
 }
 

@@ -12,10 +12,8 @@ use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STAT
 
 use super::lines::Chosen;
 
-/// How many causes a batch carries.
 const MOST: usize = 20;
 
-/// How many of a cause's pods it names.
 const NAMED: usize = 3;
 
 /// What the causes are, and which ReplicaSets' pods they were read from.
@@ -52,13 +50,11 @@ impl Short {
         })
     }
 
-    /// Whether the cause it makes reads the same as that of `other`.
     pub(super) fn same(&self, other: &Self) -> bool {
         (self.ready, self.wanted) == (other.ready, other.wanted)
     }
 }
 
-/// What the pods that fail belong to.
 struct Workload<'a> {
     kind: Kind,
     name: &'a str,
@@ -211,7 +207,6 @@ fn span(text: String) -> Span {
     Span::Text { text }
 }
 
-/// `1 pod`, `2 pods`.
 fn pods_of(count: u32) -> String {
     match count {
         1 => "1 pod".to_owned(),

@@ -4,7 +4,6 @@
 
 use twigo_cache::hub::Hub;
 
-/// How many of its last lines a read takes.
 const TAIL: i64 = 20;
 
 /// What the lines that start a crash report begin with, as a runtime prints them as it dies.
