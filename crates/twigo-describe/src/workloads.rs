@@ -34,15 +34,14 @@ pub(crate) fn deployment_pod_needs(object: &Value) -> Vec<Need> {
 }
 
 /// Pods that are ready or updated against the ones wanted, short of them
-/// toned when `short_is_wrong`.
-fn count(label: &str, have: u64, want: u64, short_is_wrong: bool) -> Vital {
+/// toned as `short` says.
+fn count(label: &str, have: u64, want: u64, short: Option<Tone>) -> Vital {
     let shown = format!("{have}/{want}");
     Vital {
         label: label.to_owned(),
-        value: if short_is_wrong && have < want {
-            toned(shown, Tone::Warning)
-        } else {
-            plain(shown)
+        value: match short {
+            Some(tone) if have < want => toned(shown, tone),
+            _ => plain(shown),
         },
         note: Vec::new(),
     }
@@ -194,8 +193,17 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         sentence,
         leads: crash.is_some(),
         vitals: vec![
-            count("Ready", ready, desired, true),
-            count("Updated", updated, desired, false),
+            count(
+                "Ready",
+                ready,
+                desired,
+                Some(if crash.is_some() {
+                    Tone::Danger
+                } else {
+                    Tone::Warning
+                }),
+            ),
+            count("Updated", updated, desired, None),
         ],
         ..Described::default()
     }
@@ -587,8 +595,8 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
         findings,
         sections,
         vitals: vec![
-            count("Ready", ready, desired, true),
-            count("Updated", updated, desired, false),
+            count("Ready", ready, desired, Some(Tone::Warning)),
+            count("Updated", updated, desired, None),
         ],
         ..Described::default()
     }
@@ -716,8 +724,8 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
         findings,
         sections,
         vitals: vec![
-            count("Ready", ready, desired, true),
-            count("Updated", updated, desired, false),
+            count("Ready", ready, desired, Some(Tone::Warning)),
+            count("Updated", updated, desired, None),
         ],
         ..Described::default()
     }

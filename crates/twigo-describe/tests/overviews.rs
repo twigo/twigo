@@ -836,6 +836,13 @@ fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and
         text(&overview.header.sentence),
         "Revision 2 crashes on start; 3 of 5 pods still run revision 1."
     );
+    assert_eq!(
+        vitals(&overview),
+        [
+            ("Ready", "3/5".to_owned(), Some(Tone::Danger)),
+            ("Updated", "2/5".to_owned(), None)
+        ]
+    );
     let rollout = section(&overview, "core.rollout");
     assert_eq!(rollout.tone, Some(Tone::Danger));
     assert_eq!(text(&rollout.summary), "Revision 2 crashes on start");
