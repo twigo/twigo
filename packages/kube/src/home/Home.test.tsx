@@ -614,6 +614,43 @@ test("causes past the batch's first 20 say how many there are, and a batch that 
   expect(needs()?.textContent).not.toContain("are shown");
 });
 
+test("causes of one kind and name in two API groups are two rows, and each batch leaves the rows of its causes and no other", async () => {
+  const job = (group: string, name: string, title: string) =>
+    cause({
+      workload: { ...CRASHING.workload, group, kind: "Job", name },
+      finding: { ...CRASHING.finding, title },
+    });
+  const volcano = job("batch.volcano.sh", "train", "volcano train fails");
+  const batch = job("batch", "train", "batch train fails");
+  const other = job("batch", "eval", "eval fails");
+  const fake = ready(
+    attentionBatch({ total: 2, causes: [batch, volcano] }),
+    ALL_WELL,
+  );
+  await mountKube(fake);
+  const titles = () =>
+    [...(needs()?.querySelectorAll("li") ?? [])].map(
+      (row) => row.querySelector("span")?.textContent,
+    );
+  expect(titles()).toEqual(["batch train fails", "volcano train fails"]);
+  for (const causes of [
+    [volcano],
+    [volcano, batch],
+    [batch],
+    [volcano, other, batch],
+    [other, batch, volcano],
+    [batch, volcano, other],
+    [other],
+  ]) {
+    act(() => {
+      fake
+        .stream("attention_open")
+        .push(attentionBatch({ total: causes.length, causes }));
+    });
+    expect(titles()).toEqual(causes.map(({ finding }) => finding.title));
+  }
+});
+
 test("past its share the home says that failing pods are not listed, and still shows the Deployments short of ready", async () => {
   await mountKube(
     ready(
