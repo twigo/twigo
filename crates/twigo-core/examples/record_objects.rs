@@ -535,6 +535,7 @@ async fn create(admin: &kube::Client) -> String {
             "metadata": { "name": "checkout-api", "namespace": NAMESPACE },
             "spec": {
                 "replicas": 5,
+                "minReadySeconds": 15,
                 "strategy": { "type": "RollingUpdate", "rollingUpdate": { "maxSurge": 0, "maxUnavailable": 2 } },
                 "selector": { "matchLabels": { "app": "checkout-api" } },
                 "template": {
