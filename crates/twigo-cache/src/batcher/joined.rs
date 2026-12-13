@@ -598,6 +598,44 @@ async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_o
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_pods_answer_is_kept_is_still_past_its_share_by_its_replica_sets() {
+    let budgets = Budgets {
+        watches: 12,
+        ..Budgets::default()
+    };
+    let fake = cluster();
+    checkout(&fake);
+    fake.allow(None, "list", "pods");
+    for name in [NAMESPACE, "a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "replicasets");
+    }
+    let (hub, clients) = fake.hub(budgets);
+    let pods = hub
+        .rows(Query {
+            context: "kind-test".to_owned(),
+            resource: twigo_kinds::PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: Vec::new(),
+            selectors: Selectors::default(),
+        })
+        .await
+        .unwrap();
+    let query = query("apps", "deployments", &[]);
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    sleep(Duration::from_secs(5)).await;
+    let mut list = Joined::spawn(fake, hub, clients, rows, &query);
+    list.until(|list| {
+        list.joined == Some(PodsJoin::PastShare) || list.hub.upstreams("replicasets") > 0
+    })
+    .await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(list.joined, Some(PodsJoin::PastShare));
+    assert_eq!(list.hub.upstreams("replicasets"), 0);
+    drop(pods);
+}
+
 fn allowed_per_namespace(fake: &Fake, others: usize) {
     let names =
         std::iter::once(NAMESPACE.to_owned()).chain((0..others).map(|at| format!("ns-{at:03}")));
