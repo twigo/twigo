@@ -43,7 +43,7 @@ export function NeedsAttention({
   nodes: NodesNotReady | undefined;
   onShow: (workload: ObjectRef) => void;
 }) {
-  const { causes } = attention;
+  const { causes, replaced } = attention;
   const rows = causes.length + (nodes && nodes.count > 0 ? 1 : 0);
   const unread = podsUnread(attention);
   const note = noteOf(attention, rows, nodes !== undefined);
@@ -72,6 +72,11 @@ export function NeedsAttention({
           <Unread joined={unread} />
         </p>
       )}
+      {replaced > 0 && (
+        <p className="text-xs text-support">
+          {`${replaced.toLocaleString("en")} failed ${unit(replaced, "pod was", "pods were")} replaced by ${unit(replaced, "its ReplicaSet", "their ReplicaSets")}.`}
+        </p>
+      )}
       {note && <p className="text-xs text-support">{note}</p>}
     </section>
   );
@@ -81,10 +86,10 @@ export function NeedsAttention({
  * What the section says beside its rows and beside why the pods are not read,
  * if anything: why the item's own reads were refused, that it has not listed
  * or still lists, or, once it has, the pods were read and the nodes are
- * counted, that nothing needs attention.
+ * counted, and no failed pod was replaced, that nothing needs attention.
  */
 function noteOf(
-  { joined, status }: Attention,
+  { joined, status, replaced }: Attention,
   rows: number,
   nodesCounted: boolean,
 ) {
@@ -97,7 +102,7 @@ function noteOf(
   if (!showsRows(status)) {
     return rows > 0 ? STILL_LISTING : NOT_LISTED_YET;
   }
-  return rows === 0 && nodesCounted && joined.state === "read"
+  return rows === 0 && replaced === 0 && nodesCounted && joined.state === "read"
     ? "Nothing needs attention."
     : undefined;
 }

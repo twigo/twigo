@@ -455,6 +455,31 @@ test("while the attention has not listed it says so, and says that nothing needs
   expect(needs()?.querySelectorAll("li")).toHaveLength(0);
 });
 
+test.each([
+  [1, "1 failed pod was replaced by its ReplicaSet."],
+  [3, "3 failed pods were replaced by their ReplicaSets."],
+])(
+  "%i replaced pods are one note under the rows, with no row and no button, and all the section says where nothing else needs attention",
+  async (replaced, words) => {
+    await mountKube(ready(attentionBatch({ replaced }), NO_NODES));
+    expect(needs()?.textContent).toBe(`Needs attention${words}`);
+    expect(needs()?.querySelectorAll("li, button")).toHaveLength(0);
+  },
+);
+
+test("the note of the replaced pods stands under the rows beside the causes", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({ total: 1, causes: [CRASHING], replaced: 2 }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.querySelectorAll("li")).toHaveLength(1);
+  expect(needs()?.textContent).toMatch(
+    /Show2 failed pods were replaced by their ReplicaSets\.$/,
+  );
+});
+
 test("causes that come before everything has listed show with a line that more may follow", async () => {
   await mountKube(
     ready(
