@@ -311,8 +311,8 @@ impl Source {
 
     /// [`Source::credential`] for a request that never waits for a person:
     /// of a plugin that may ask them to sign in only the credential it keeps,
-    /// else [`CredentialError::SignInNeeded`] at once, with no run started
-    /// and the status as it was.
+    /// else [`CredentialError::SignInNeeded`] at once, with no run started,
+    /// as [`Source::kept`] reads it.
     pub async fn credential_now(self: &Arc<Self>) -> Result<Arc<Credential>, CredentialError> {
         if !self.signs_in() {
             return self.credential().await;
@@ -324,7 +324,8 @@ impl Source {
     }
 
     /// The credential it keeps, else [`CredentialError::NotKept`], with no
-    /// run started and the status as it was, whatever the plugin.
+    /// run started, whatever the plugin; a plugin kuberc's policy denies
+    /// loses the credential it kept and shows idle, as for any request.
     pub fn kept(&self) -> Result<Arc<Credential>, CredentialError> {
         let mut state = self.state();
         if let Some(denied) = self.denied(&mut state) {
