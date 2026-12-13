@@ -18,7 +18,7 @@ import {
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import type { QuickAccessContext } from "@twigo/workbench";
+import type { QuickAccessContext, QuickPickItem } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
 import { DEPLOYMENTS, kindIcon, PODS } from "./kinds";
@@ -742,6 +742,44 @@ test("with the field empty opened before discovery came, the lists and the cause
   expect(items.find((item) => item.group === "Needs attention")?.icon).toBe(
     kindIcon(DEPLOYMENTS),
   );
+});
+
+test("with the field empty and discovery that does not come, the causes are asked for at once and the answer follows after 3 s, with them and the recent editors but not the lists", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  counting(fake);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  const { workbench } = await kube(fake);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [{ uri: DEPLOYMENT, title: "auth-api" }],
+  }));
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let items: readonly QuickPickItem[] | undefined;
+    void Promise.resolve(resolved.provider.items("", opening())).then(
+      (answer) => {
+        items = answer;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(fake.requests("attention_query")).toHaveLength(1);
+    expect(items).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(items?.map((item) => [item.group, item.label])).toEqual([
+      ["Needs attention", "checkout-api can't start on revision 4"],
+      ["Needs attention", "checkout-api-4-1"],
+      ["Needs attention", "checkout-api-4-0"],
+      ["Recent", "auth-api"],
+    ]);
+    expect(fake.requests("list_query")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 const SHORT_ROW = "web is short of ready";

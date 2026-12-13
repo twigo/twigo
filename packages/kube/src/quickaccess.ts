@@ -377,6 +377,9 @@ const NEEDS_ATTENTION = "Needs attention";
 /** How many causes the empty field shows, each with its pods. */
 const CAUSES = 5;
 
+/** How long the empty field waits for discovery: as long as `list_query` waits for a list that has not listed (ARCHITECTURE 4.5). */
+const DISCOVERY_WAIT = 3_000;
+
 /**
  * The row under the causes that says what they leave out, as the home's note
  * does and in its order: pods not read, a refusal of the item's own reads, or
@@ -458,9 +461,21 @@ export function resourceProvider(
   >();
   const lists = new WeakMap<QuickPickItem, { space: string; gvr: Gvr }>();
 
+  const discovered = (space: string): Promise<readonly Resource[]> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      discovery.resources(space).catch((): readonly Resource[] => []),
+      new Promise<readonly Resource[]>((resolve) => {
+        timer = setTimeout(resolve, DISCOVERY_WAIT, []);
+      }),
+    ]).finally(() => {
+      clearTimeout(timer);
+    });
+  };
+
   const needingAttention = async (
     space: string,
-    resources: readonly Resource[],
+    known: Promise<readonly Resource[]>,
   ): Promise<QuickPickItem[]> => {
     let answered;
     try {
@@ -473,6 +488,7 @@ export function resourceProvider(
         problemRow("attention:refused", toIpcError(error), NEEDS_ATTENTION),
       ];
     }
+    const resources = await known;
     const icon = (target: ObjectRef) => {
       const resource = refResource(resources, target);
       return resource && kindIcon(resource.gvr);
@@ -517,8 +533,9 @@ export function resourceProvider(
 
   const homeLists = async (
     space: string,
-    resources: readonly Resource[],
+    known: Promise<readonly Resource[]>,
   ): Promise<QuickPickItem[]> => {
+    const resources = await known;
     const namespaces = [...spaces.state(space).namespaces];
     const served = HOME_LISTS.flatMap((gvr) =>
       resources.filter((resource) => sameGvr(resource.gvr, gvr)),
@@ -566,26 +583,23 @@ export function resourceProvider(
     async items(filter) {
       const space = spaces.active;
       if (!space) return [];
-      const empty = filter.trim() === "";
-      const served = discovery.last(space.id);
-      const resources = empty
-        ? await discovery
-            .resources(space.id)
-            .catch((): readonly Resource[] => [])
-        : served?.state === "ready"
-          ? served.value
-          : [];
-      const recents = filtered(
-        recent.list(space.id).map((entry) => recentItem(entry, resources)),
-        filter,
-      );
-      if (empty) {
-        const [attention, home] = await Promise.all([
-          needingAttention(space.id, resources),
-          homeLists(space.id, resources),
+      const recentFor = (resources: readonly Resource[]) =>
+        filtered(
+          recent.list(space.id).map((entry) => recentItem(entry, resources)),
+          filter,
+        );
+      if (filter.trim() === "") {
+        const known = discovered(space.id);
+        const [attention, resources, home] = await Promise.all([
+          needingAttention(space.id, known),
+          known,
+          homeLists(space.id, known),
         ]);
-        return [...attention, ...recents, ...home];
+        return [...attention, ...recentFor(resources), ...home];
       }
+      const served = discovery.last(space.id);
+      const resources = served?.state === "ready" ? served.value : [];
+      const recents = recentFor(resources);
       let snapshot: ListedRows;
       try {
         snapshot = await firstByName(
