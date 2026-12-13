@@ -713,10 +713,25 @@ async fn apply_as(admin: &kube::Client, manager: &str, object: Value) {
         .unwrap_or_else(|error| panic!("apply {kind} {name}: {error}"));
 }
 
-/// Waits up to five minutes for an object's status to hold.
+/// Whether the controller has seen the object's latest spec, as `kubectl rollout status` waits
+/// for it ([`rollout_status.go`](https://github.com/kubernetes/kubectl/blob/v0.37.3/pkg/polymorphichelpers/rollout_status.go#L75)):
+/// an update keeps the status of the spec before it until then, so the counts of a rollout
+/// would read as done at once.
+fn observed(object: &DynamicObject) -> bool {
+    match (
+        object.metadata.generation,
+        object.data["status"]["observedGeneration"].as_i64(),
+    ) {
+        (Some(generation), Some(observed)) => observed >= generation,
+        _ => true,
+    }
+}
+
+/// Waits up to five minutes for an object's status to hold, once its controller has seen its spec.
 async fn settled(api: &Api<DynamicObject>, name: &str, holds: impl Fn(&Value) -> bool) {
     for _ in 0..300 {
         if let Some(object) = api.get_opt(name).await.unwrap()
+            && observed(&object)
             && holds(&object.data["status"])
         {
             return;
