@@ -86,7 +86,9 @@ impl Step {
 /// The fields that tell the items of a pod template's list apart to the API server, its
 /// `listMapKey`s ([`types.go`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3172-L3175),
 /// [`:3241`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3241-L3243),
-/// [`:3247`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3247-L3249)): a name
+/// [`:3247`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3247-L3249),
+/// [`:4519`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L4519-L4521),
+/// [`:4583`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L4583-L4586)): a name
 /// in the others.
 /// None for the `listType=atomic` lists whose items carry a name, which a manager owns whole, at
 /// the list's own path ([`sysctls`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L5180-L5181),
@@ -99,6 +101,8 @@ fn map_keys(list: Option<&Step>) -> Option<&'static [&'static str]> {
             "ports" => Some(&["containerPort", "protocol"]),
             "volumeMounts" => Some(&["mountPath"]),
             "volumeDevices" => Some(&["devicePath"]),
+            "hostAliases" => Some(&["ip"]),
+            "topologySpreadConstraints" => Some(&["topologyKey", "whenUnsatisfiable"]),
             "sysctls" | "options" | "httpHeaders" => None,
             _ => Some(&["name"]),
         },
@@ -145,7 +149,8 @@ impl Change {
 }
 
 /// The fields at which `new` differs from `old`, as two revisions' pod templates read after
-/// [`normalised`]: the lists the API server keys by their items' keys, any other list whole.
+/// [`normalised`]: the items of the lists the API server keys, by their name or else their keys'
+/// values where those tell them apart, any other list whole.
 fn changes(old: &Value, new: &Value) -> Vec<Change> {
     let mut found = Vec::new();
     compare(old, new, &mut Vec::new(), &mut found);
@@ -172,9 +177,9 @@ fn compare(old: &Value, new: &Value, at: &mut Vec<Step>, found: &mut Vec<Change>
             .and_then(|keys| Some((named(old, keys)?, named(new, keys)?)))
         {
             Some((old, new)) => {
-                let names = old.iter().map(|keyed| keyed.name).chain(
+                let names = old.iter().map(|keyed| keyed.name.as_str()).chain(
                     new.iter()
-                        .map(|keyed| keyed.name)
+                        .map(|keyed| keyed.name.as_str())
                         .filter(|name| item(&old, name).is_none()),
                 );
                 for name in names {
@@ -237,7 +242,7 @@ fn image(at: &[Step], old: &Value, new: &Value) -> Option<(String, String)> {
 
 /// An item of a list with a name unique in it, and the key the API server tells it by.
 struct Keyed<'a> {
-    name: &'a str,
+    name: String,
     item: &'a Value,
     key: Value,
 }
@@ -247,7 +252,8 @@ fn item<'a, 'b>(items: &'b [Keyed<'a>], name: &str) -> Option<&'b Keyed<'a>> {
 }
 
 /// A list whose items an unrepeated name tells apart, by that name, and a value in each of
-/// `keys`, which the API server keys them by.
+/// `keys`, which the API server keys them by; an item with no name is named by those values,
+/// `8080/TCP` for a port.
 fn named<'a>(items: &'a [Value], keys: &[&str]) -> Option<Vec<Keyed<'a>>> {
     let named: Vec<Keyed<'a>> = items
         .iter()
@@ -256,8 +262,19 @@ fn named<'a>(items: &'a [Value], keys: &[&str]) -> Option<Vec<Keyed<'a>>> {
                 .iter()
                 .map(|key| Some(((*key).to_owned(), item.get(*key)?.clone())))
                 .collect::<Option<_>>()?;
+            let name = match item["name"].as_str() {
+                Some(name) => name.to_owned(),
+                None => keys
+                    .iter()
+                    .map(|key| match &item[*key] {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            };
             Some(Keyed {
-                name: item["name"].as_str()?,
+                name,
                 item,
                 key: Value::Object(key),
             })
@@ -1010,6 +1027,83 @@ mod tests {
             let section = deployment(&object, &[&before, &after], Some(&after), None).unwrap();
             assert_eq!(by(&section), "ci-deploy", "{list}");
             assert_eq!(row(&section, "Changed"), Some(&code(changed)), "{list}");
+        }
+    }
+
+    #[test]
+    fn an_item_with_no_name_of_a_keyed_list_is_owned_and_said_by_its_keys() {
+        let container = |ports: Value| json!({ "containers": [{ "name": "api", "ports": ports }] });
+        let in_container = |owned: Value| json!({ "f:containers": { "k:{\"name\":\"api\"}": { "f:ports": owned } } });
+        for (old, new, ours, theirs, changed) in [
+            (
+                json!({ "topologySpreadConstraints": [
+                    { "topologyKey": "zone", "whenUnsatisfiable": "DoNotSchedule", "maxSkew": 1 },
+                    { "topologyKey": "host", "whenUnsatisfiable": "ScheduleAnyway", "maxSkew": 1 },
+                ] }),
+                json!({ "topologySpreadConstraints": [
+                    { "topologyKey": "zone", "whenUnsatisfiable": "DoNotSchedule", "maxSkew": 2 },
+                    { "topologyKey": "host", "whenUnsatisfiable": "ScheduleAnyway", "maxSkew": 1 },
+                ] }),
+                json!({ "f:topologySpreadConstraints": {
+                    r#"k:{"topologyKey":"zone","whenUnsatisfiable":"DoNotSchedule"}"#: { ".": {}, "f:maxSkew": {} }
+                } }),
+                json!({ "f:topologySpreadConstraints": {
+                    r#"k:{"topologyKey":"host","whenUnsatisfiable":"ScheduleAnyway"}"#: { ".": {}, "f:maxSkew": {} }
+                } }),
+                "spec.template.spec.topologySpreadConstraints[zone/DoNotSchedule].maxSkew",
+            ),
+            (
+                json!({ "hostAliases": [
+                    { "ip": "10.0.0.1", "hostnames": ["db"] },
+                    { "ip": "10.0.0.2", "hostnames": ["cache"] },
+                ] }),
+                json!({ "hostAliases": [
+                    { "ip": "10.0.0.1", "hostnames": ["db", "db-primary"] },
+                    { "ip": "10.0.0.2", "hostnames": ["cache"] },
+                ] }),
+                json!({ "f:hostAliases": {
+                    r#"k:{"ip":"10.0.0.1"}"#: { ".": {}, "f:hostnames": {} }
+                } }),
+                json!({ "f:hostAliases": {
+                    r#"k:{"ip":"10.0.0.2"}"#: { ".": {}, "f:hostnames": {} }
+                } }),
+                "spec.template.spec.hostAliases[10.0.0.1].hostnames",
+            ),
+            (
+                container(json!([
+                    { "containerPort": 8080, "protocol": "TCP", "hostPort": 18080 },
+                    { "containerPort": 9090, "protocol": "TCP" },
+                ])),
+                container(json!([
+                    { "containerPort": 8080, "protocol": "TCP", "hostPort": 28080 },
+                    { "containerPort": 9090, "protocol": "TCP" },
+                ])),
+                in_container(json!({
+                    r#"k:{"containerPort":8080,"protocol":"TCP"}"#: { ".": {}, "f:hostPort": {} }
+                })),
+                in_container(json!({
+                    r#"k:{"containerPort":9090,"protocol":"TCP"}"#: { ".": {}, "f:containerPort": {} }
+                })),
+                "spec.template.spec.containers[api].ports[8080/TCP].hostPort",
+            ),
+        ] {
+            let template = |spec: &Value| json!({ "spec": spec });
+            let owning =
+                |fields: Value| json!({ "f:spec": { "f:template": { "f:spec": fields } } });
+            let object = json!({
+                "metadata": { "name": "api", "managedFields": [
+                    entry("ci-deploy", "Apply", None, "2026-12-01T10:00:00Z", owning(ours)),
+                    entry("other-tool", "Update", None, "2026-12-01T11:00:00Z", owning(theirs)),
+                ] },
+                "spec": { "template": template(&new) }
+            });
+            let (before, after) = (
+                replica_set("3", template(&old)),
+                replica_set("4", template(&new)),
+            );
+            let section = deployment(&object, &[&before, &after], Some(&after), None).unwrap();
+            assert_eq!(by(&section), "ci-deploy", "{changed}");
+            assert_eq!(row(&section, "Changed"), Some(&code(changed)), "{changed}");
         }
     }
 
