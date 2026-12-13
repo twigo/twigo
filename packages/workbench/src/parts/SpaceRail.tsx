@@ -4,6 +4,7 @@ import {
   ActionContextMenu,
   cn,
   Count,
+  CutInTheMiddle,
   StatusDot,
   Tooltip,
   TooltipContent,
@@ -13,6 +14,9 @@ import { accessOfSpace, chipLabel, lockOf } from "../spaces/modes";
 import type { SpaceConnection } from "../spaces/status";
 import { useChanges, useWorkbench } from "../react";
 import { SpaceTile } from "./SpaceTile";
+
+const CONTEXTS_FLOOR = 28;
+const CONTEXTS_SEPARATOR = /[:/]/;
 
 /**
  * The open spaces as tiles, Lens's hotbar (ARCHITECTURE 4.2): one per
@@ -181,9 +185,18 @@ function RailTile({
           </SpaceTile>
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" className="max-w-none">
+      <TooltipContent
+        side="right"
+        className="max-w-(--radix-tooltip-content-available-width)"
+      >
         <div className="flex items-center gap-2 whitespace-nowrap">
-          <span>{space.contexts.join(" + ")}</span>
+          <span className="min-w-0">
+            <CutInTheMiddle
+              text={space.contexts.join(" + ")}
+              floor={CONTEXTS_FLOOR}
+              separator={CONTEXTS_SEPARATOR}
+            />
+          </span>
           {words && <span className="text-support">{words}</span>}
           {shortcut && <span className="text-support">{shortcut}</span>}
           {state && <span className="text-support">{state.label}</span>}

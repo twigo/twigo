@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { context, unlocked } from "@twigo/protocol/testing";
+import { context, space, unlocked } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import type { SpaceConnection, SpaceCount } from "../spaces/status";
@@ -167,6 +167,48 @@ test("a tile counts what fails in its space and is named with it, none at zero, 
       screen.getByRole("button", { name: "prod-eu 1,204 pods failing" }),
     ).getByRole("img", { name: "1,204 pods failing" }).textContent,
   ).toBe("1,204");
+});
+
+test("a tile's tooltip is bounded by the room Radix leaves beside the rail, keeps its facts on one line and cuts the names of its contexts in the middle", async () => {
+  const names = [EKS("prod-eu"), EKS("prod-us")];
+  const fake = threeSpaces();
+  fake.contexts(...names.map((name) => context(name)));
+  fake.reply("spaces_list", [space("both", names)]);
+  const workbench = await testWorkbench(fake);
+  workbench.spaceStatus.register({
+    changes: new Changes(),
+    status: () => ({
+      tone: "idle",
+      label: "Idle",
+      failing: { count: 2, words: "2 pods failing" },
+    }),
+  });
+  render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
+  fireEvent.focus(screen.getByRole("button", { name: "both 2 pods failing" }));
+  const content = screen
+    .getByRole("tooltip")
+    .closest<HTMLElement>("[data-slot=tooltip-content]");
+  expect(content?.classList).toContain(
+    "max-w-(--radix-tooltip-content-available-width)",
+  );
+  expect(content?.classList).not.toContain("max-w-none");
+  const line = content?.querySelector(".whitespace-nowrap");
+  const [contexts, ...facts] = [...(line?.children ?? [])];
+  expect(facts.map((fact) => fact.textContent)).toEqual([
+    "⌘1",
+    "Idle",
+    "2 pods failing",
+  ]);
+  expect(
+    [...(contexts?.firstElementChild?.children ?? [])].map(
+      (part) => part.textContent,
+    ),
+  ).toEqual([
+    "arn:aws:eks:eu-west-1",
+    ":123456789012:cluster/prod-eu + arn:aws:eks:eu-west-1:123456789012:cluster/",
+    "prod-us",
+  ]);
+  expect(contexts?.textContent).toBe(names.join(" + "));
 });
 
 const lockOf = (name: string) =>
