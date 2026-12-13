@@ -11,10 +11,10 @@ use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
 use twigo_cache::flush::{Batches, Running};
-use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through};
+use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
-use twigo_cache::owners::Owners;
+use twigo_cache::owners::{Changed, Owners};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::store::RowKey;
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
@@ -23,9 +23,9 @@ use twigo_describe::{
 };
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
-    ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
+    ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::{EVENTS, PODS, REPLICA_SETS};
+use twigo_kinds::EVENTS;
 
 use crate::last_line::{self, Instance};
 use crate::usage::{figures, subject};
@@ -312,21 +312,30 @@ struct Around {
     revisions: Option<Vec<Held>>,
 }
 
-/// The namespace's pods as Table rows, the upstream its list of pods holds, and which of them
-/// fail or wait; and, where the page's kind has pods a ReplicaSet may have replaced, the
-/// namespace's ReplicaSets as Table rows, the upstream its list holds, which say it.
+/// The namespace's pods, and where the page's kind has pods a ReplicaSet may have replaced its
+/// ReplicaSets, read through the hub's join as a list of the kind reads them, and which of the
+/// pods fail or wait.
 struct PodRows {
-    rows: Subscription<Row>,
-    replica_sets: Option<Subscription<Row>>,
+    join: Join,
     owners: Owners,
     /// The uids of the controllers whose pods the page tells of: its object and the object's
     /// ReplicaSets.
     watched: HashSet<Box<str>>,
     /// The uids of the pods of `watched` that neither fail nor wait, as the page last told them.
     well: HashSet<Box<str>>,
-    /// Whether what the pods say changed since the page was last told, and the ReplicaSets that
-    /// say which of them fail were not yet listed to tell it.
+    /// Whether the page was not told yet, or what the pods say changed since it was last told, and
+    /// what the join reads was not yet listed or refused to tell it.
     unsent: bool,
+    /// Why the pods were not read, as the page last read it.
+    unread: Option<String>,
+}
+
+/// What the page tells its describer of the pods of its namespace.
+#[derive(Debug, Default, PartialEq)]
+struct Pods {
+    controlled: Vec<Controlled>,
+    /// Why they were not read: the refusal's message.
+    unread: Option<String>,
 }
 
 /// A need of the object's describer, followed, and what it found so far.
@@ -355,8 +364,9 @@ struct Open {
     events: EventList,
     related: Related,
     facts: Vec<Fact>,
-    /// The pods of its workload's namespace that fail or wait, once they are read.
-    pods: Vec<Controlled>,
+    /// The pods of its workload's namespace that fail or wait once they are read, or why they
+    /// were not.
+    pods: Pods,
     /// Its revisions once listed, for the History part.
     history: Option<History>,
     last_lines: LastLines,
@@ -391,7 +401,7 @@ impl Open {
             events: EventList::default(),
             related: Related::default(),
             facts: Vec::new(),
-            pods: Vec::new(),
+            pods: Pods::default(),
             history: None,
             last_lines: LastLines::new(last_lines),
             used: Used::new(),
@@ -471,7 +481,7 @@ impl Batches for Open {
             self.events = EventList::default();
             self.related = Related::default();
             self.facts = Vec::new();
-            self.pods = Vec::new();
+            self.pods = Pods::default();
             self.history = None;
             self.dirty.overview = true;
             self.dirty.events = true;
@@ -537,7 +547,6 @@ impl Batches for Open {
                 &self.hub,
                 &self.target,
             )
-            .await
             .filter(|pods| *pods != self.pods)
             {
                 self.pods = pods;
@@ -769,7 +778,7 @@ struct Shown<'a> {
     events: &'a EventList,
     related: &'a Related,
     facts: &'a [Fact],
-    pods: &'a [Controlled],
+    pods: &'a Pods,
     history: Option<&'a History>,
     usage: Option<Usage>,
 }
@@ -795,7 +804,16 @@ impl Shown<'_> {
             exists: object.is_some(),
             overview: object
                 .filter(|_| parts.overview && dirty.overview)
-                .map(|object| overview(object, printed, events, facts, pods, None)),
+                .map(|object| {
+                    overview(
+                        object,
+                        printed,
+                        events,
+                        facts,
+                        &pods.controlled,
+                        pods.unread.as_deref(),
+                    )
+                }),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -829,68 +847,53 @@ pub(crate) fn overview(
     overview
 }
 
-/// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
-/// owns pods, and says those of the object and of its ReplicaSets by controller, those that fail
-/// or wait and for a Deployment the uids of the others: when which fail or wait changes, and for a
-/// Deployment at any change of one of those pods; none until then, and nothing, as for a page that
-/// cannot read them, where it does not. A Deployment's and a ReplicaSet's say it once the
-/// namespace's ReplicaSets are listed or refused, as a pod that fails and that its ReplicaSet
-/// replaced is no pod of theirs that fails.
-async fn follow_pods(
+/// Holds the namespace's pods through the hub's join while the Overview part is asked, for an
+/// object of a kind that owns pods, and says those of the object and of its ReplicaSets by
+/// controller, those that fail or wait and for a Deployment the uids of the others: when which fail
+/// or wait changes, and for a Deployment at any change of one of those pods, once what the join
+/// reads has listed or been refused, so a pod that fails and that its ReplicaSet replaced is no
+/// pod of theirs that fails; or why they were not read, where the cluster refused them or the
+/// ReplicaSets. None until then, and nothing where its kind owns no pods.
+fn follow_pods(
     held: &mut Option<PodRows>,
     shown: bool,
     object: &Value,
     uid: &str,
     hub: &Hub,
     target: &Target,
-) -> Option<Vec<Controlled>> {
+) -> Option<Pods> {
     let (group, _) = twigo_kinds::group_version(object);
-    let kind = object["kind"]
+    let joined = object["kind"]
         .as_str()
-        .and_then(|kind| twigo_kinds::by_kind(group, kind));
-    let owns = kind.is_some_and(|kind| Through::of(group, kind.plural).is_some());
-    let namespace = target.namespace.as_ref().filter(|_| shown && owns);
-    let Some(namespace) = namespace else {
-        return held.take().map(|_| Vec::new());
+        .and_then(|kind| twigo_kinds::by_kind(group, kind))
+        .and_then(|kind| Some((kind, Through::of(group, kind.plural)?)));
+    let (Some(namespace), Some((kind, through))) =
+        (target.namespace.as_ref().filter(|_| shown), joined)
+    else {
+        return held.take().map(|_| Pods::default());
     };
-    if held.is_none() {
-        let query = Query {
+    let pods = held.get_or_insert_with(|| {
+        let rows = Query {
             context: target.context.clone(),
-            resource: PODS.resource(),
+            resource: kind.resource(),
             format: RowFormat::Table,
             namespaces: vec![namespace.clone()],
             selectors: Selectors::default(),
         };
-        let replaceable = kind.is_some_and(|kind| {
-            *kind == REPLICA_SETS || Through::of(group, kind.plural) == Some(Through::ReplicaSets)
-        });
-        let replica_sets = Query {
-            resource: REPLICA_SETS.resource(),
-            ..query.clone()
-        };
-        *held = Some(PodRows {
-            rows: hub.rows(query).await.ok()?,
-            replica_sets: if replaceable {
-                hub.rows(replica_sets).await.ok()
-            } else {
-                None
-            },
+        PodRows {
+            join: hub.join(&rows, through),
             owners: Owners::default(),
             watched: HashSet::from([uid.into()]),
             well: HashSet::new(),
-            unsent: false,
-        });
-    }
-    let pods = held.as_mut()?;
-    let drained = pods.rows.drain_shown(false);
-    let replica_sets = pods
-        .replica_sets
-        .as_ref()
-        .map(|replica_sets| replica_sets.drain_shown(false));
-    let mut changed = pods.owners.pods(&drained.delta);
-    if let Some(replica_sets) = &replica_sets {
-        changed.extend(pods.owners.replica_sets(&replica_sets.delta));
-        if moved(&replica_sets.delta) {
+            unsent: true,
+            unread: None,
+        }
+    });
+    let read = pods.join.read();
+    let mut changed = Changed::new();
+    if let Some(replica_sets) = &read.replica_sets {
+        changed.extend(pods.owners.replica_sets(replica_sets));
+        if moved(replica_sets) {
             let watched = std::iter::once(uid.into())
                 .chain(
                     pods.owners
@@ -902,11 +905,23 @@ async fn follow_pods(
             pods.watched = watched;
         }
     }
+    if let Some(delta) = &read.pods {
+        changed.extend(pods.owners.pods(delta));
+    }
+    let unread = match read.state {
+        PodsJoin::Refused { error } => Some(error.message),
+        PodsJoin::RefusedIn { namespaces, error } if namespaces.contains(namespace) => {
+            Some(error.message)
+        }
+        PodsJoin::Read | PodsJoin::PastShare | PodsJoin::RefusedIn { .. } => None,
+    };
+    pods.unsent |= unread != pods.unread;
+    pods.unread = unread;
     let counts_events = object["kind"] == "Deployment";
     let stirred = counts_events
-        && match &drained.delta {
-            Delta::Reset { .. } => true,
-            Delta::Changed { upserted, removed } => {
+        && match &read.pods {
+            Some(Delta::Reset { .. }) => true,
+            Some(Delta::Changed { upserted, removed }) => {
                 upserted.iter().any(|pod| {
                     twigo_cache::owners::controller(&pod.meta)
                         .is_some_and(|controller| pods.watched.contains(controller))
@@ -919,13 +934,23 @@ async fn follow_pods(
                     .iter()
                     .any(|key| matches!(key, RowKey::Uid(uid) if pods.well.contains(uid)))
             }
+            None => false,
         };
     pods.unsent |= stirred || changed.iter().any(|uid| pods.watched.contains(uid));
-    let settled = replica_sets.as_ref().is_none_or(|shown| shown.settled());
-    (pods.unsent && settled).then(|| {
+    (pods.unsent && read.settled).then(|| {
         pods.unsent = false;
+        if let Some(unread) = &pods.unread {
+            pods.well = HashSet::new();
+            return Pods {
+                controlled: Vec::new(),
+                unread: Some(unread.clone()),
+            };
+        }
         let running = if counts_events {
-            pods.rows.items()
+            pods.join
+                .pods()
+                .map(Subscription::items)
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -935,7 +960,10 @@ async fn follow_pods(
             .flat_map(|told| &told.well)
             .map(|uid| uid.as_str().into())
             .collect();
-        told
+        Pods {
+            controlled: told,
+            unread: None,
+        }
     })
 }
 
@@ -1668,7 +1696,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
-            pods: &[],
+            pods: &Pods::default(),
             usage: None,
             history: None,
         };
@@ -1710,7 +1738,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
-            pods: &[],
+            pods: &Pods::default(),
             usage: None,
             history: None,
         }
@@ -1776,7 +1804,7 @@ mod tests {
             events: &EventList::default(),
             related: &related,
             facts: &[],
-            pods: &[],
+            pods: &Pods::default(),
             usage: None,
             history: None,
         }

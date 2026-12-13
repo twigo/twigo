@@ -1,8 +1,9 @@
 //! The pods, and the ReplicaSets that say whose pods they are, that a list of a kind that owns
-//! pods joins to its rows (ARCHITECTURE 3.4): subscriptions of the hub like any list's, so they
-//! share upstreams with every other reader of the same scope. They are opened when the list first
-//! reads them, in a task of its own where that takes more than one poll, and only while the list
-//! is within its share of its context's watches.
+//! pods joins to its rows and the page of such an object reads (ARCHITECTURE 3.4, 3.6):
+//! subscriptions of the hub like any list's, so they share upstreams with every other reader of
+//! the same scope. They are opened when they are first read, in a task of their own where that
+//! takes more than one poll, and only while their reader is within its share of its context's
+//! watches.
 
 use std::pin::pin;
 use std::sync::Arc;
@@ -59,7 +60,7 @@ enum Opened {
 }
 
 /// The seam of a join's opening, as `TWIGO_PANIC` names it.
-const ITEM: &str = "list join";
+const ITEM: &str = "pods join";
 
 enum Opening {
     /// What opens the pods and the ReplicaSets, until the list first reads them.
@@ -182,9 +183,9 @@ impl Join {
         match self.opening.take()? {
             Opening::Asked(open) => {
                 let mut open = async {
-                    twigo_panic::contain(ITEM, open).await.unwrap_or_else(|_| {
-                        Opened::Refused(IpcError::panicked("reading the pods of this list"))
-                    })
+                    twigo_panic::contain(ITEM, open)
+                        .await
+                        .unwrap_or_else(|_| Opened::Refused(IpcError::panicked("reading the pods")))
                 }
                 .boxed();
                 if let Some(opened) = (&mut open).now_or_never() {
