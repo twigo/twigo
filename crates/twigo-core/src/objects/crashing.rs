@@ -715,6 +715,58 @@ async fn the_pods_say_which_fail_only_once_the_replica_sets_are_listed() {
     assert_eq!(failing(&said), 0, "{said:?}");
 }
 
+fn all_running() -> Fake {
+    let fake = with_an_evicted_pod(3);
+    fake.delete_from("", "pods", Some(NAMESPACE), "checkout-api-1-evicted");
+    fake
+}
+
+fn well(pods: &[Controlled]) -> usize {
+    pods.iter().map(|pods| pods.well.len()).sum()
+}
+
+#[tokio::test(start_paused = true)]
+async fn pods_that_all_run_are_told_once_the_replica_sets_list_after_them() {
+    let fake = all_running();
+    fake.streams("apps", Streams::Plain);
+    fake.state().body_takes = Duration::from_secs(10);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("Deployment", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(pods_of("Deployment", &mut held, &hub).await, None);
+
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    assert_eq!(well(&said), 3, "{said:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn replica_sets_the_cluster_refuses_let_the_pods_be_told_at_once() {
+    let fake = with_an_evicted_pod(3);
+    fake.state()
+        .forbidden
+        .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"));
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("Deployment", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    assert_eq!(failing(&said), 1, "{said:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_namespace_with_no_replica_sets_lets_the_pods_be_told() {
+    let fake = all_running();
+    fake.delete_from("apps", "replicasets", Some(NAMESPACE), "checkout-api-1");
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("Deployment", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    assert_eq!(well(&said), 3, "{said:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_replica_set_does_not_count_a_failed_pod_it_replaced() {
     let fake = with_an_evicted_pod(3);
