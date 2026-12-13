@@ -521,6 +521,40 @@ async fn a_list_past_its_share_reads_no_pods_and_says_so() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_resolve_to() {
+    let budgets = Budgets {
+        watches: 12,
+        ..Budgets::default()
+    };
+    let fake = cluster();
+    checkout(&fake);
+    for name in [NAMESPACE, "a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "pods");
+    }
+    let mut list = Joined::open(fake, budgets, query("apps", "deployments", &[])).await;
+    list.until(|list| list.joined == Some(PodsJoin::PastShare))
+        .await;
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(list.hub.upstreams("pods"), 0);
+    assert_eq!(list.hub.upstreams("replicasets"), 0);
+
+    let fake = cluster();
+    checkout(&fake);
+    fake.allow(None, "list", "pods");
+    let mut list = Joined::open(fake, budgets, query("apps", "deployments", &[])).await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(
+        list.joined,
+        Some(PodsJoin::Read),
+        "one cluster-wide upstream of pods is within it"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_of_a_kind_with_no_ready_ratio_past_its_share_has_no_health_column() {
     let fake = cluster();
     workload(&fake, "apps", "daemonsets", "agent", json!(3));

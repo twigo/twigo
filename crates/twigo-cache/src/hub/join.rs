@@ -150,13 +150,14 @@ impl Hub {
         }
     }
 
-    /// Subscribes to `pods`, and to `replica_sets`, unless their namespaces are more than the
-    /// share of the context's watches that a list may take.
+    /// Subscribes to `pods`, and to `replica_sets`, unless either would take an upstream for more
+    /// namespaces than the share of the context's watches that a list may take: those it names,
+    /// or for all namespaces those it resolves to.
     async fn open(&self, pods: Query, replica_sets: Option<Query>) -> Opened {
         let mut namespaces = pods.namespaces.clone();
         namespaces.sort();
         namespaces.dedup();
-        if namespaces.len() > 1 {
+        if namespaces.len() != 1 {
             let mut backoff = backoff();
             let share = loop {
                 if let Some(share) = self.share(&pods.context).await {
@@ -169,7 +170,16 @@ impl Hub {
                 )
                 .await;
             };
-            if namespaces.len() > share {
+            let past = if namespaces.is_empty() {
+                let mut past = self.resolved_past(&pods, share).await;
+                if let Some(query) = replica_sets.as_ref().filter(|_| !past) {
+                    past = self.resolved_past(query, share).await;
+                }
+                past
+            } else {
+                namespaces.len() > share
+            };
+            if past {
                 return Opened::PastShare;
             }
         }
@@ -185,5 +195,28 @@ impl Hub {
             None => None,
         };
         Opened::Held(Held { pods, replica_sets })
+    }
+
+    /// Whether a subscription to all namespaces of `query` would take an upstream for more
+    /// namespaces than `share`: one for each a review allows, where the person may not list the
+    /// resource cluster-wide. What does not answer is asked again with the hub's backoff, as the
+    /// subscription's settling asks it; credentials the cluster refuses leave the subscription to
+    /// say so.
+    async fn resolved_past(&self, query: &Query, share: usize) -> bool {
+        let mut backoff = backoff();
+        loop {
+            match self.resolve(query).await {
+                Ok(resolved) => return resolved.allowed.len() > share,
+                Err(ViewState::Unauthorized) => return false,
+                Err(_) => {
+                    tokio::time::sleep(
+                        backoff
+                            .next()
+                            .expect("the backoff has no maximum of attempts"),
+                    )
+                    .await;
+                }
+            }
+        }
     }
 }
