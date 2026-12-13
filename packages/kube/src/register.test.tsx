@@ -197,6 +197,29 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   );
 });
 
+test("a space the rail does not read for the namespaces it names says how many", async () => {
+  const fake = createFake();
+  await mountKube(fake);
+  await settle(1);
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "tooManyNamespaces", namespaces: 1234, limit: 30 },
+      },
+    ]);
+  });
+  fireEvent.focus(
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name: "prod-eu" },
+    ),
+  );
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: the space names 1,234 namespaces, more than the 30 counted",
+  );
+});
+
 test("a change of the spaces that leaves the rail's query as it was asks for no new count", async () => {
   const fake = createFake();
   const workbench = await mountKube(fake);

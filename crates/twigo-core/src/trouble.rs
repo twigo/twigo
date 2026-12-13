@@ -22,6 +22,9 @@ use crate::windows::{Follows, Unfollow, Window};
 /// How often a space is read.
 const EVERY: Duration = Duration::from_secs(60);
 
+/// How many namespaces a space may have to be read in turn, each a read of its own every minute.
+const NAMESPACES: u32 = 30;
+
 /// What the core read of each space, by its id.
 #[derive(Default)]
 pub(crate) struct Counts {
@@ -118,14 +121,21 @@ impl Counts {
 /// The failing pods of `namespaces`, each read in turn, or of every
 /// namespace where there are none: those of the namespaces whose pods the
 /// cluster lets it list, and the others named, or the refusal where it lets
-/// it list none. Any other failure ends the read, as it would meet the next
-/// namespace too.
+/// it list none. More than [`NAMESPACES`] are not read. Any other failure
+/// ends the read, as it would meet the next namespace too.
 async fn read(clients: &Clients, namespaces: &[String]) -> Result<Trouble, IpcError> {
     if namespaces.is_empty() {
         let failing = failing::count(clients, None, &Pool).await?;
         return Ok(Trouble::Counted {
             failing,
             refused: Vec::new(),
+        });
+    }
+    let count = u32::try_from(namespaces.len()).unwrap_or(u32::MAX);
+    if count > NAMESPACES {
+        return Ok(Trouble::TooManyNamespaces {
+            namespaces: count,
+            limit: NAMESPACES,
         });
     }
     let (mut failing, mut refused, mut refusal) = (0, Vec::new(), None);
@@ -253,5 +263,79 @@ mod tests {
             .filter(|line| line["target"] == "twigo_core::trouble")
             .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+
+    fn printing_pods(fake: &Fake) {
+        fake.print(
+            "",
+            "pods",
+            &[("Name", "string"), ("Status", "string")],
+            |object| {
+                vec![
+                    object["metadata"]["name"].clone(),
+                    object["status"]["printed"].clone(),
+                ]
+            },
+        );
+    }
+
+    fn failing_pod(fake: &Fake, namespace: &str) {
+        fake.put(
+            "",
+            "pods",
+            Some(namespace),
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": { "name": "p", "namespace": namespace, "uid": format!("uid-{namespace}") },
+                "status": { "printed": "Error" },
+            }),
+        );
+    }
+
+    fn reads(fake: &Fake) -> usize {
+        fake.state()
+            .requests
+            .iter()
+            .filter(|(_, uri)| uri.contains("includeObject=None"))
+            .count()
+    }
+
+    fn named(count: u32) -> SpaceScope {
+        SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: (0..count).map(|at| format!("ns-{at:02}")).collect(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn thirty_named_namespaces_are_read_in_turn_and_thirty_one_are_not_read_and_say_why() {
+        let fake = Fake::default();
+        printing_pods(&fake);
+        for at in 0..=NAMESPACES {
+            failing_pod(&fake, &format!("ns-{at:02}"));
+        }
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let (trouble, _) = counts.count(&named(NAMESPACES), &clients, true).await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 30,
+                refused: Vec::new()
+            })
+        );
+        assert_eq!(reads(&fake), 30);
+
+        tokio::time::sleep(EVERY).await;
+        let (trouble, _) = counts.count(&named(NAMESPACES + 1), &clients, true).await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::TooManyNamespaces {
+                namespaces: 31,
+                limit: 30
+            })
+        );
+        assert_eq!(reads(&fake), 30, "it read none");
     }
 }

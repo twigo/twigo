@@ -98,4 +98,6 @@ pub enum Trouble {
     /// failed credential or a `401`, while the context's clients last for a
     /// `403` in every namespace of its scope, else until the next read.
     Failed { error: IpcError },
+    /// Not read, since its scope names `namespaces`, more than the `limit` that are read in turn.
+    TooManyNamespaces { namespaces: u32, limit: u32 },
 }

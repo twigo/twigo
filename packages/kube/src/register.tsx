@@ -472,6 +472,12 @@ function failingOf(
       }),
     };
   }
+  if (trouble.state === "tooManyNamespaces") {
+    const { namespaces, limit } = trouble;
+    return {
+      uncounted: `Pods not counted: the space names ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
+    };
+  }
   const { error } = trouble;
   if (error.kind === "unauthorized" && !active)
     return {

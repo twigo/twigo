@@ -148,7 +148,7 @@ fn code(troubles: &[SpaceTrouble], space: &str) -> Option<ErrorCode> {
         .find(|trouble| trouble.space == space)
         .and_then(|trouble| match &trouble.trouble {
             Trouble::Failed { error } => Some(error.code),
-            Trouble::Counted { .. } => None,
+            Trouble::Counted { .. } | Trouble::TooManyNamespaces { .. } => None,
         })
 }
 
@@ -395,4 +395,35 @@ async fn a_count_runs_no_credential_plugin() {
     );
     assert_eq!(runs(), 1, "the expired credential is not got again");
     assert!(server.reads().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_naming_more_than_thirty_namespaces_is_not_read_and_says_how_many() {
+    let server = Server::default();
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    core.space_open("kind-a").await.unwrap();
+    core.cluster_version("kind-a").await.unwrap();
+    let main = windows.open("main");
+    let named = |count: usize| TroubleQuery {
+        active: None,
+        spaces: vec![SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: (0..count).map(|at| format!("ns-{at:02}")).collect(),
+        }],
+    };
+    let mut sent = follow(&core, &main, named(31)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [SpaceTrouble {
+            space: "kind-a".to_owned(),
+            trouble: Trouble::TooManyNamespaces {
+                namespaces: 31,
+                limit: 30,
+            },
+        }]
+    );
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert!(server.reads().is_empty(), "none of the 31 was read");
 }

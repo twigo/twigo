@@ -2889,7 +2889,7 @@ label: string, value: TreeValue, };
 
 export type TreeValue = { "type": "scalar", text: string, } | { "type": "map", entries: Array<TreeNode>, } | { "type": "list", items: Array<TreeNode>, };
 
-export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, };
+export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, } | { "state": "tooManyNamespaces", namespaces: number, limit: number, };
 
 /**
  * What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
