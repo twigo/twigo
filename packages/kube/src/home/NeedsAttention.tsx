@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { CircleX, Clock } from "lucide-react";
 import {
   isRefused,
@@ -7,9 +7,10 @@ import {
   type ObjectRef,
   type ValueCount,
 } from "@twigo/protocol";
-import { Button, Count } from "@twigo/ui";
+import { Button, cn, Count, TonedText, type Tone } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
 import { viewProblem } from "../viewProblem";
+import { TONE } from "../object/tone";
 import { Sentence } from "../object/values";
 import {
   NOT_LISTED_YET,
@@ -20,7 +21,7 @@ import {
 } from "./attention";
 
 /** What the nodes add to what needs attention, which the home counts itself. */
-export interface NodesNotReady {
+interface NodesNotReady {
   readonly count: number;
   readonly show: () => void;
 }
@@ -30,7 +31,7 @@ export interface NodesNotReady {
  * counts itself: the pods the Pods tile counts as pending, and the Statuses
  * it counts them by.
  */
-export interface PodsWaiting {
+interface PodsWaiting {
   readonly count: number;
   readonly statuses: readonly ValueCount[];
   readonly show: () => void;
@@ -79,8 +80,40 @@ export function NeedsAttention({
               onShow={onShow}
             />
           ))}
-          {nodes && nodes.count > 0 && <NodesRow nodes={nodes} />}
-          {waiting && waiting.count > 0 && <WaitingRow waiting={waiting} />}
+          {nodes && nodes.count > 0 && (
+            <Row
+              tone="error"
+              head="Not ready"
+              tail={
+                <>
+                  <Count value={nodes.count} />{" "}
+                  {unit(nodes.count, "node", "nodes")}
+                </>
+              }
+              onShow={nodes.show}
+            >
+              <span className="truncate text-xs text-support">
+                Their kubelet reports them not ready, or stopped reporting.
+              </span>
+            </Row>
+          )}
+          {waiting && waiting.count > 0 && (
+            <Row
+              tone="warn"
+              head="Waiting"
+              tail={
+                <>
+                  <Count value={waiting.count} />{" "}
+                  {unit(waiting.count, "pod", "pods")}
+                </>
+              }
+              onShow={waiting.show}
+            >
+              <span className="truncate text-xs text-support">
+                {`They print ${statusesOf(waiting.statuses)}.`}
+              </span>
+            </Row>
+          )}
         </ul>
       )}
       {attention.total > causes.length && (
@@ -141,71 +174,71 @@ function CauseRow({
   onShow: (workload: ObjectRef) => void;
 }) {
   const { finding, workload } = cause;
-  const failing = finding.tone === "danger";
-  const title = useId();
   return (
-    <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
-      {failing ? (
-        <CircleX aria-hidden className="size-4 shrink-0 text-error" />
-      ) : (
-        <Clock aria-hidden className="size-4 shrink-0 text-warn-foreground" />
+    <Row
+      tone={TONE[finding.tone]}
+      head={finding.title}
+      onShow={() => {
+        onShow(workload);
+      }}
+    >
+      <span className="text-xs text-support">
+        {workload.namespace && `${workload.namespace} · `}
+        <Sentence spans={finding.detail} />
+      </span>
+      {finding.logs?.lastLine && (
+        <span className="truncate font-mono text-xs text-support">
+          {finding.logs.lastLine}
+        </span>
       )}
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <span
-          id={title}
-          className={
-            failing
-              ? "truncate font-semibold text-error"
-              : "truncate font-semibold text-warn-foreground"
-          }
-        >
-          {finding.title}
-        </span>
-        <span className="text-xs text-support">
-          {workload.namespace && `${workload.namespace} · `}
-          <Sentence spans={finding.detail} />
-        </span>
-        {finding.logs?.lastLine && (
-          <span className="truncate font-mono text-xs text-support">
-            {finding.logs.lastLine}
-          </span>
-        )}
-      </div>
-      <Button
-        variant="outline"
-        size="sm"
-        aria-describedby={title}
-        onClick={() => {
-          onShow(workload);
-        }}
-      >
-        Show
-      </Button>
-    </li>
+    </Row>
   );
 }
 
-function NodesRow({ nodes }: { nodes: NodesNotReady }) {
-  const title = useId();
+function Row({
+  tone,
+  head,
+  tail,
+  onShow,
+  children,
+}: {
+  tone: Tone;
+  head: string;
+  /** What follows the head in the support colour, after a `·`. */
+  tail?: ReactNode;
+  onShow: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const Icon = tone === "error" ? CircleX : Clock;
   return (
     <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
-      <CircleX aria-hidden className="size-4 shrink-0 text-error" />
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-4 shrink-0",
+          tone === "error" ? "text-error" : "text-warn-foreground",
+        )}
+      />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <span id={title} className="truncate">
-          <span className="font-semibold text-error">Not ready</span>{" "}
-          <span className="text-support">
-            · <Count value={nodes.count} /> {unit(nodes.count, "node", "nodes")}
-          </span>
+        <span id={id} className="truncate">
+          <TonedText tone={tone} className="font-semibold">
+            {head}
+          </TonedText>
+          {tail && (
+            <>
+              {" "}
+              <span className="text-support">· {tail}</span>
+            </>
+          )}
         </span>
-        <span className="truncate text-xs text-support">
-          Their kubelet reports them not ready, or stopped reporting.
-        </span>
+        {children}
       </div>
       <Button
         variant="outline"
         size="sm"
-        aria-describedby={title}
-        onClick={nodes.show}
+        aria-describedby={id}
+        onClick={onShow}
       >
         Show
       </Button>
@@ -229,33 +262,4 @@ function statusesOf(statuses: readonly ValueCount[]): string {
   return words.length > 0
     ? `${words.join(", ")} or ${last ?? ""}`
     : (last ?? "");
-}
-
-function WaitingRow({ waiting }: { waiting: PodsWaiting }) {
-  const title = useId();
-  return (
-    <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
-      <Clock aria-hidden className="size-4 shrink-0 text-warn-foreground" />
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <span id={title} className="truncate">
-          <span className="font-semibold text-warn-foreground">Waiting</span>{" "}
-          <span className="text-support">
-            · <Count value={waiting.count} />{" "}
-            {unit(waiting.count, "pod", "pods")}
-          </span>
-        </span>
-        <span className="truncate text-xs text-support">
-          {`They print ${statusesOf(waiting.statuses)}.`}
-        </span>
-      </div>
-      <Button
-        variant="outline"
-        size="sm"
-        aria-describedby={title}
-        onClick={waiting.show}
-      >
-        Show
-      </Button>
-    </li>
-  );
 }
