@@ -14,11 +14,14 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
-use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
+use twigo_ipc::{
+    ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil, ViewState,
+};
 
 /// What each namespace's pods answer: their statuses, or a status code.
 #[derive(Clone)]
@@ -558,6 +561,390 @@ async fn a_space_of_all_namespaces_refused_cluster_wide_is_counted_by_the_namesp
     tokio::time::sleep(Duration::from_secs(61)).await;
     assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 2)]);
     drop(list);
+}
+
+fn pods(fake: &Fake, namespace: &str, statuses: &[&str]) {
+    for (at, status) in statuses.iter().enumerate() {
+        fake.put(
+            "",
+            "pods",
+            Some(namespace),
+            json!({
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": { "name": format!("p{at}"), "namespace": namespace, "uid": format!("uid-{namespace}-{at}") },
+                "status": { "printed": status },
+            }),
+        );
+    }
+}
+
+fn pods_in(context: &str, namespaces: &[&str]) -> Query {
+    Query {
+        context: context.to_owned(),
+        resource: twigo_kinds::PODS.resource(),
+        format: RowFormat::Table,
+        namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
+        selectors: Selectors::default(),
+    }
+}
+
+fn reads(fake: &Fake) -> Vec<String> {
+    fake.state()
+        .requests
+        .iter()
+        .map(|(_, uri)| uri.clone())
+        .filter(|uri| uri.contains("includeObject=None"))
+        .collect()
+}
+
+fn scoped(spaces: &[(&str, &[&str])]) -> TroubleQuery {
+    TroubleQuery {
+        active: None,
+        spaces: spaces
+            .iter()
+            .map(|(space, namespaces)| SpaceScope {
+                space: (*space).to_owned(),
+                namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
+            })
+            .collect(),
+    }
+}
+
+async fn connected(cluster: &testing::Cluster, data: &Path) -> (Started, Windows) {
+    let (core, windows) = cluster.core(&testing::kubeconfig(&[], None), data).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    (core, windows)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_whose_pods_the_hub_holds_listed_is_counted_from_them_as_a_read_counts_them() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(
+        fake,
+        "a",
+        &["CrashLoopBackOff", "Running", "Error", "Pending"],
+    );
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "a")];
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 2), counted("kind-b", 2)]
+    );
+    assert_eq!(
+        reads(fake),
+        ["/api/v1/namespaces/a/pods?includeObject=None&limit=500"],
+        "only kind-b's pods are read"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_whose_pods_the_hub_holds_but_has_not_listed_is_read() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error", "Running"]);
+    fake.state().hold_initial = true;
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    testing::until("the list of a's pods is held", || fake.watching() == 1).await;
+    fake.stream_initial();
+    testing::until("its rows come", || !list.items().is_empty()).await;
+    assert!(!list.listed());
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &[("kind-a", "a")])).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 1)]);
+    assert_eq!(reads(fake).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_of_several_namespaces_reads_only_those_whose_pods_the_hub_does_not_hold() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error", "Running"]);
+    pods(fake, "b", &["ImagePullBackOff", "Error"]);
+    pods(fake, "c", &["CrashLoopBackOff", "Completed"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core
+        .hub()
+        .rows(pods_in("kind-a", &["a", "c"]))
+        .await
+        .unwrap();
+    list.whole().await.unwrap();
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, scoped(&[("kind-a", &["a", "b", "c"])])).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 4)]);
+    assert_eq!(
+        reads(fake),
+        ["/api/v1/namespaces/b/pods?includeObject=None&limit=500"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cluster_wide_upstream_the_hub_holds_counts_a_space_of_every_namespace_and_one_of_a_named_namespace()
+ {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    fake.allow(None, "list", "pods");
+    pods(fake, "a", &["Error", "Running"]);
+    pods(fake, "b", &["ImagePullBackOff", "Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut lists = Vec::new();
+    for context in ["kind-a", "kind-b"] {
+        let mut list = core.hub().rows(pods_in(context, &[])).await.unwrap();
+        list.whole().await.unwrap();
+        lists.push(list);
+    }
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, scoped(&[("kind-a", &[]), ("kind-b", &["b"])])).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 3), counted("kind-b", 2)]
+    );
+    assert!(reads(fake).is_empty(), "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_count_from_the_hub_keeps_no_upstream_past_its_linger() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    drop(list);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &[("kind-a", "a")])).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 1)]);
+    assert!(
+        reads(fake).is_empty(),
+        "counted from the lingering upstream"
+    );
+
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    assert_eq!(core.hub().upstreams("pods"), 0);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(reads(fake).len(), 1, "read once nothing holds them");
+    assert_eq!(core.hub().upstreams("pods"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_stopped_by_a_403_is_counted_from_the_hub_where_it_holds_the_whole_scope_and_stays_stopped_where_it_holds_a_part()
+ {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    pods(fake, "b", &["Error"]);
+    for name in ["a", "b"] {
+        fake.state()
+            .forbidden
+            .insert(format!("/api/v1/namespaces/{name}/pods"));
+    }
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let main = windows.open("main");
+    let spaces = scoped(&[("kind-a", &["a"]), ("kind-b", &["a", "b"])]);
+    let mut sent = follow(&core, &main, spaces).await;
+    let refused = testing::next(&mut sent).await;
+    for space in ["kind-a", "kind-b"] {
+        assert_eq!(
+            failed(&refused, space),
+            Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+        );
+    }
+    assert_eq!(reads(fake).len(), 3);
+
+    fake.state().forbidden.remove("/api/v1/namespaces/a/pods");
+    let mut lists = Vec::new();
+    for context in ["kind-a", "kind-b"] {
+        let mut list = core.hub().rows(pods_in(context, &["a"])).await.unwrap();
+        list.whole().await.unwrap();
+        lists.push(list);
+    }
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    let counted_now = testing::next(&mut sent).await;
+    assert_eq!(counted_now[0], counted("kind-a", 1));
+    assert_eq!(
+        failed(&counted_now, "kind-b"),
+        Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+    );
+    assert_eq!(reads(fake).len(), 3, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upstream_that_is_stale_is_read_and_not_counted_from() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.state().watch_fails = true;
+    fake.end_watches();
+    testing::until("the upstream is stale", || {
+        matches!(list.state(), ViewState::Stale { .. })
+    })
+    .await;
+    pods(fake, "a", &["Error", "Error"]);
+
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "a")];
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 2), counted("kind-b", 2)]
+    );
+    assert_eq!(reads(fake).len(), 2, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upstream_that_is_relisting_is_read_and_not_counted_from() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.end_watches();
+    pods(fake, "a", &["Error", "Error"]);
+    fake.state().hold_initial = true;
+    fake.compact();
+    testing::until("the upstream relists", || {
+        list.state() == ViewState::Relisting
+    })
+    .await;
+
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "a")];
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 2), counted("kind-b", 2)]
+    );
+    assert_eq!(reads(fake).len(), 2, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upstream_refused_after_it_listed_is_read_and_not_counted_from() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    fake.end_watches();
+    testing::until("the upstream is refused", || {
+        matches!(list.state(), ViewState::Forbidden { .. })
+    })
+    .await;
+    assert!(list.listed());
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &[("kind-a", "a")])).await;
+    assert_eq!(
+        failed(&testing::next(&mut sent).await, "kind-a"),
+        Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+    );
+    assert_eq!(reads(fake).len(), 1, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_counted_out_of_its_stop_by_the_hub_is_read_once_the_hub_lets_go() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, scoped(&[("kind-a", &["a"])])).await;
+    assert_eq!(
+        failed(&testing::next(&mut sent).await, "kind-a"),
+        Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+    );
+    assert_eq!(reads(fake).len(), 1);
+
+    fake.state().forbidden.remove("/api/v1/namespaces/a/pods");
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 1)]);
+    assert_eq!(reads(fake).len(), 1);
+
+    drop(list);
+    pods(fake, "a", &["Running"]);
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    assert_eq!(core.hub().upstreams("pods"), 0);
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 0)]);
+    assert!(reads(fake).len() >= 2, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_403_in_every_part_the_hub_does_not_hold_names_them_beside_its_count_and_stops_nothing() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    pods(fake, "b", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/b/pods".to_owned());
+
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, scoped(&[("kind-a", &["a", "b"])])).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [SpaceTrouble {
+            space: "kind-a".to_owned(),
+            trouble: Trouble::Counted {
+                failing: 1,
+                refused: vec!["b".to_owned()],
+            },
+        }]
+    );
+    assert_eq!(reads(fake).len(), 1);
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(reads(fake).len(), 2, "{:?}", reads(fake));
 }
 
 #[tokio::test(start_paused = true)]

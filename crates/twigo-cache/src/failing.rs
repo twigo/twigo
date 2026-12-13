@@ -1,6 +1,7 @@
 //! The pods of a scope whose Status the pod list calls Danger, counted from
 //! Tables without their rows' objects (ARCHITECTURE 3.2) for a space's tile
-//! on the rail (4.2): no row is kept.
+//! on the rail (4.2): no row is kept. The rows a pods Table upstream holds
+//! are counted by the same rule ([`held`]).
 
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -16,6 +17,7 @@ use twigo_kube::client::Clients;
 use crate::decode::{Decode, DecodeError, Event, ListMeta, Page, nullable};
 use crate::once::{self, Jobs};
 use crate::request::{Collection, Format, Selectors};
+use crate::table::{Cell, Column, Row};
 
 /// How many pods of `namespace`, else of every namespace, have a Status that
 /// [`status_tone`] calls Danger, read once in pages with `clients`, each page
@@ -42,6 +44,25 @@ pub async fn count(
     let mut counted = FailingPods::default();
     once::paged_in(clients, &collection, &mut counted, usize::MAX, jobs).await?;
     Ok(counted.failing)
+}
+
+/// How many of `rows`, held under a pods Table's `columns`, a read of their
+/// pages would count; none where the columns have no Status.
+pub(crate) fn held<'a>(columns: &[Column], rows: impl Iterator<Item = &'a Row>) -> Option<u32> {
+    let status = status_at(columns.iter().map(|column| &*column.name))?;
+    let failing = rows
+        .filter(|row| matches!(row.cells.get(status), Some(Cell::Text(text)) if fails(text)))
+        .count();
+    Some(u32::try_from(failing).unwrap_or(u32::MAX))
+}
+
+/// Where a pods Table whose columns have these names keeps the Status.
+fn status_at<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<usize> {
+    names.position(|name| name == "Status")
+}
+
+fn fails(status: &str) -> bool {
+    status_tone(status) == Tone::Danger
 }
 
 /// Counts the rows of a pod Table whose Status cell is Danger, keeping the
@@ -81,8 +102,7 @@ struct CellsOnly<'a> {
 struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
 
 fn danger(cell: &RawValue) -> bool {
-    serde_json::from_str::<Text<'_>>(cell.get())
-        .is_ok_and(|Text(status)| status_tone(&status) == Tone::Danger)
+    serde_json::from_str::<Text<'_>>(cell.get()).is_ok_and(|Text(status)| fails(&status))
 }
 
 impl Decode for FailingPods {
@@ -99,7 +119,7 @@ impl Decode for FailingPods {
             .column_definitions
             .filter(|columns| !columns.is_empty())
         {
-            self.status = columns.iter().position(|column| column.name == "Status");
+            self.status = status_at(columns.iter().map(|column| &*column.name));
         }
         let status = self.status.ok_or(DecodeError::Missing("column Status"))?;
         for row in &table.rows {

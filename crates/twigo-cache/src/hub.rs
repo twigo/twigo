@@ -40,10 +40,11 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use twigo_ipc::{IpcError, ViewState};
-use twigo_kinds::{Resource, Scope, segment};
+use twigo_kinds::{PODS, Resource, Scope, segment};
 use twigo_kube::client::Clients;
 
 use crate::cluster::Cluster;
+use crate::failing;
 use crate::object::Object;
 use crate::request::{Format, Selectors, field_value};
 use crate::table::Row;
@@ -289,6 +290,37 @@ impl Hub {
         let part = self.hold(&key, None);
         subscription.set_parts(vec![part]);
         Ok(subscription)
+    }
+
+    /// How many pods of the context in `namespace`, else in every namespace,
+    /// a read of their pages would count as failing ([`failing::count`]),
+    /// counted over the rows of the pods Table upstream that runs for the
+    /// namespace, else for the cluster, while it has listed and is ready,
+    /// since the rows of a stale, relisting, queued, refused or failed one may
+    /// be old; none where no such upstream runs. It holds none, so none
+    /// starts, lingers longer or counts toward a share for it.
+    pub fn failing_pods(&self, context: &str, namespace: Option<&str>) -> Option<u32> {
+        let cluster = Key {
+            context: ContextName::new(context),
+            resource: PODS.resource(),
+            format: Format::Table,
+            scope: Scope::Cluster,
+            selectors: Selectors::default(),
+        };
+        let own = namespace.map(|name| cluster.with_scope(Scope::Namespace(name.to_owned())));
+        own.into_iter().chain([cluster]).find_map(|key| {
+            let upstream = self.inner.registry().entries.get(&key)?.upstream::<Row>();
+            let (state, listed) = upstream.standing();
+            if !listed || state != ViewState::Ready {
+                return None;
+            }
+            upstream.store.read(|columns, rows| {
+                let rows = rows.map(|row| &**row).filter(|row| {
+                    namespace.is_none_or(|name| row.meta.namespace.as_deref() == Some(name))
+                });
+                failing::held(columns?, rows)
+            })
+        })
     }
 }
 

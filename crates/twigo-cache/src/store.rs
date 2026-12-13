@@ -3,6 +3,7 @@
 //! upstream, and a feed of what changed for each reader.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Values;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use tokio::sync::watch;
@@ -367,6 +368,16 @@ impl<T: Item> Store<T> {
             .filter(|item| keep(item))
             .cloned()
             .collect()
+    }
+
+    /// What `read` makes of the columns and every item, read under one lock
+    /// and cloning none.
+    pub fn read<R>(
+        &self,
+        read: impl FnOnce(Option<&[Column]>, Values<'_, RowKey, Arc<T>>) -> R,
+    ) -> R {
+        let contents = self.contents();
+        read(contents.columns.as_deref(), contents.items.values())
     }
 
     pub fn version(&self) -> watch::Receiver<u64> {

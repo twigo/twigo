@@ -1367,13 +1367,19 @@ impl State {
         response
     }
 
-    /// Sends a held streaming list its items, once.
+    /// Sends a held streaming list its items, once, printed as a list that is
+    /// not held prints them.
     fn send_initial(&self, watch: &mut Watch) {
         if std::mem::replace(&mut watch.streamed, true) {
             return;
         }
         for item in self.items(&watch.target) {
-            watch.send(line(&json!({ "type": "ADDED", "object": item })));
+            let added = json!({ "type": "ADDED", "object": item });
+            let added = match &watch.printer {
+                Some(printer) => printer.event(added),
+                None => added,
+            };
+            watch.send(line(&added));
         }
     }
 

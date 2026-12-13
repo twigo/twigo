@@ -1,9 +1,10 @@
 //! The rail's count of each connected space's failing pods (ARCHITECTURE 3.2,
-//! 4.2): a page's follower reads, once a minute, the pods of each space it
-//! names whose context has its clients, as a Table without objects, through
+//! 4.2): a page's follower counts, once a minute, the pods of each space it
+//! names whose context has its clients, from the rows the hub holds of them
+//! where it holds them listed, else read as a Table without objects through
 //! those clients as they take only the credential kept, and sends the counts.
-//! The reads are the core's, whatever pages follow: one at a time, and a
-//! space read again no sooner than a minute after its last read started.
+//! The counts are the core's, whatever pages follow: one at a time, and a
+//! space counted again no sooner than a minute after its last count started.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -20,13 +21,13 @@ use twigo_kube::errors::Class;
 use crate::Core;
 use crate::windows::{Follows, Unfollow, Window};
 
-/// How often a space is read.
+/// How often a space is counted.
 const EVERY: Duration = Duration::from_secs(60);
 
 /// How many namespaces a space may have to be read in turn, each a read of its own every minute.
 const NAMESPACES: u32 = 30;
 
-/// What the core read of each space, by its id.
+/// What the core counted of each space, by its id.
 #[derive(Default)]
 pub(crate) struct Counts {
     /// Held through a read, so no two run at once.
@@ -35,9 +36,9 @@ pub(crate) struct Counts {
 }
 
 struct Counted {
-    /// When the space may be read again.
+    /// When the space may be counted again.
     next: Instant,
-    /// What its last read ended with; none while the first runs.
+    /// What its last count ended with; none while the first runs.
     trouble: Option<Trouble>,
     stop: Option<Stop>,
 }
@@ -101,8 +102,8 @@ fn covered<'a>(scope: &'a SpaceScope, kept: &'a Option<Vec<String>>) -> &'a [Str
 }
 
 impl Counts {
-    /// What the last read of the space left, worded as its next read would word it, which reads
-    /// nothing; none for a space not read yet.
+    /// What the last count of the space left, worded as its next count would word it, which
+    /// counts nothing; none for a space not counted yet.
     fn held(
         &self,
         scope: &SpaceScope,
@@ -122,39 +123,72 @@ impl Counts {
         })
     }
 
-    /// The space's count, read with `clients` where its minute has passed and
-    /// nothing stops it, and when it may be read next. A failed credential
-    /// does not stop the `active` space, whose clients get a new one with the
-    /// person's next request. For a scope of every namespace, `kept` gives the
-    /// namespaces the hub has resolved as allowed, which are read in place of
-    /// the cluster, since the person may not list pods cluster-wide.
+    /// The space's count where its minute has passed, and when it may be
+    /// counted next: each part of its scope, a namespace or the cluster,
+    /// counted from the hub's rows where `hub` gives it, and the others read
+    /// with `clients` where nothing stops their reads. A stop holds only for
+    /// reads, so a scope whose every part `hub` gives is counted whatever
+    /// stopped it, and that count ends the stop. A failed credential does not
+    /// stop the `active` space, whose clients get a new one with the person's
+    /// next request. For a scope of every namespace, `kept` gives the
+    /// namespaces the hub has resolved as allowed, which are counted in place
+    /// of the cluster, since the person may not list pods cluster-wide.
     async fn count(
         &self,
         scope: &SpaceScope,
         clients: &Clients,
         active: bool,
         kept: impl FnOnce() -> Option<Vec<String>>,
+        hub: impl Fn(Option<&str>) -> Option<u32>,
     ) -> (Option<Trouble>, Instant) {
         let _reading = self.reading.lock().await;
         let now = Instant::now();
         let kept = kept_for(scope, kept);
         let namespaces = covered(scope, &kept);
-        {
+        let stopped = {
             let mut spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
                 next: now,
                 trouble: None,
                 stop: None,
             });
-            if counted.stopped(active, clients.build(), namespaces) {
-                return (counted.trouble.clone(), now + EVERY);
-            }
+            let stopped = counted.stopped(active, clients.build(), namespaces);
             if now < counted.next {
-                return (counted.trouble.clone().map(waiting), counted.next);
+                let trouble = counted.trouble.clone();
+                return (
+                    if stopped {
+                        trouble
+                    } else {
+                        trouble.map(waiting)
+                    },
+                    counted.next,
+                );
+            }
+            stopped
+        };
+        let looked = parts(namespaces, kept.is_some()).map(|parts| {
+            parts
+                .into_iter()
+                .map(|part| (part, hub(part)))
+                .collect::<Vec<_>>()
+        });
+        let whole = looked
+            .as_ref()
+            .is_ok_and(|parts| parts.iter().all(|(_, held)| held.is_some()));
+        {
+            let mut spaces = self.spaces.lock().expect("counts lock");
+            let counted = spaces
+                .get_mut(&scope.space)
+                .expect("a space being counted stays counted");
+            if stopped && !whole {
+                return (counted.trouble.clone(), now + EVERY);
             }
             counted.next = now + EVERY;
         }
-        let read = read(&clients.kept(), &scope.namespaces, kept.as_deref()).await;
+        let read = match looked {
+            Ok(parts) => read(&clients.kept(), &parts).await,
+            Err(too_many) => Ok(too_many),
+        };
         let (trouble, stop, stopped) = match read {
             Ok(trouble) => (trouble, None, false),
             Err(error) => {
@@ -195,50 +229,52 @@ impl Counts {
     }
 }
 
-/// The failing pods of `namespaces`, each read in turn, or of every
-/// namespace where there are none and `allowed` names none: those of the
-/// namespaces whose pods the cluster lets it list, and the others named, or
-/// the refusal where it lets it list none. `allowed`, the namespaces the hub
-/// resolved the person may list pods in, stands for a scope of every
-/// namespace. More than [`NAMESPACES`] of them are not read. Any other
-/// failure ends the read, as it would meet the next namespace too.
-async fn read(
-    clients: &Clients,
-    namespaces: &[String],
-    allowed: Option<&[String]>,
-) -> Result<Trouble, IpcError> {
-    let (namespaces, of_allowed) = match allowed {
-        Some(allowed) => (allowed, true),
-        None => (namespaces, false),
-    };
-    if namespaces.is_empty() {
-        let failing = failing::count(clients, None, &Pool).await?;
-        return Ok(Trouble::Counted {
-            failing,
-            refused: Vec::new(),
-        });
-    }
+/// The parts a count of `namespaces` covers, each counted in turn: the
+/// cluster where there are none, else each namespace; for more than
+/// [`NAMESPACES`], the count that says so and whose they are, the namespaces
+/// the hub resolved as `allowed` or those the scope names.
+fn parts(namespaces: &[String], allowed: bool) -> Result<Vec<Option<&str>>, Trouble> {
     let count = u32::try_from(namespaces.len()).unwrap_or(u32::MAX);
     if count > NAMESPACES {
-        return Ok(Trouble::TooManyNamespaces {
+        return Err(Trouble::TooManyNamespaces {
             namespaces: count,
             limit: NAMESPACES,
-            allowed: of_allowed,
+            allowed,
         });
     }
+    if namespaces.is_empty() {
+        return Ok(vec![None]);
+    }
+    Ok(namespaces.iter().map(|name| Some(name.as_str())).collect())
+}
+
+/// The failing pods of `parts`, each as the hub gives it, else read in turn:
+/// their sum, with the namespaces whose pods the cluster refused named, or
+/// that refusal where every part met it. Any other failure ends the read, as
+/// it would meet the next part too.
+async fn read(
+    clients: &Clients,
+    parts: &[(Option<&str>, Option<u32>)],
+) -> Result<Trouble, IpcError> {
     let (mut failing, mut refused, mut refusal) = (0, Vec::new(), None);
-    for namespace in namespaces {
-        match failing::count(clients, Some(namespace), &Pool).await {
-            Ok(count) => failing += count,
-            Err(error) if twigo_kube::errors::class(error.code) == Class::Forbidden => {
-                refused.push(namespace.clone());
+    for &(part, held) in parts {
+        let count = match held {
+            Some(held) => Ok(held),
+            None => failing::count(clients, part, &Pool).await,
+        };
+        match (count, part) {
+            (Ok(count), _) => failing += count,
+            (Err(error), Some(namespace))
+                if twigo_kube::errors::class(error.code) == Class::Forbidden =>
+            {
+                refused.push(namespace.to_owned());
                 refusal.get_or_insert(error);
             }
-            Err(error) => return Err(error),
+            (Err(error), _) => return Err(error),
         }
     }
     match refusal {
-        Some(error) if refused.len() == namespaces.len() => Err(error),
+        Some(error) if refused.len() == parts.len() => Err(error),
         _ => Ok(Trouble::Counted { failing, refused }),
     }
 }
@@ -260,8 +296,8 @@ impl Core {
     /// The counts of failing pods of the spaces `query` names whose contexts
     /// have their clients: `send` gets what the core holds of them at once,
     /// worded for the space `query` has active, then the counts once a round
-    /// of reads ends, and again whenever they change, until it says the page
-    /// is gone; a space whose clients were never built is not read. The space
+    /// of counts ends, and again whenever they change, until it says the page
+    /// is gone; a space whose clients were never built is not counted. The space
     /// `query` has active is read each minute where a failed credential stops
     /// the others. Async, as it spawns.
     pub async fn follow_trouble(
@@ -295,8 +331,8 @@ impl Core {
         window.follow(Follows::Trouble, Unfollow::spawn(turn, follower));
     }
 
-    /// Each space's count, read where `reading` and its minute has passed, else
-    /// what the last read left, and when the next of them may be read.
+    /// Each space's count, made where `reading` and its minute has passed,
+    /// else what the last count left, and when the next of them may be made.
     async fn trouble_round(
         &self,
         query: &TroubleQuery,
@@ -314,7 +350,8 @@ impl Core {
                     .allowed_namespaces(&context, &clients, &PODS.resource())
             };
             let trouble = if reading {
-                let (trouble, due) = self.trouble.count(scope, &clients, active, kept).await;
+                let hub = |namespace: Option<&str>| self.hub.failing_pods(&context, namespace);
+                let (trouble, due) = self.trouble.count(scope, &clients, active, kept, hub).await;
                 next = next.min(due);
                 trouble
             } else {
@@ -350,6 +387,10 @@ mod tests {
 
     use super::*;
 
+    fn unheld(_: Option<&str>) -> Option<u32> {
+        None
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_active_space_read_each_minute_through_a_401_logs_its_stop_once() {
         let logged = twigo_log::capture();
@@ -364,7 +405,7 @@ mod tests {
             namespaces: vec!["a".to_owned()],
         };
         for _ in 0..3 {
-            let (trouble, _) = counts.count(&scope, &clients, true, || None).await;
+            let (trouble, _) = counts.count(&scope, &clients, true, || None, unheld).await;
             assert!(matches!(trouble, Some(Trouble::Failed { .. })));
             tokio::time::sleep(EVERY).await;
         }
@@ -394,17 +435,17 @@ mod tests {
             }
             other => panic!("a failed count: {other:?}"),
         };
-        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        let (trouble, _) = counts.count(&scope, &clients, false, || None, unheld).await;
         assert_eq!(until(trouble), TroubleUntil::Opened);
-        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        let (trouble, _) = counts.count(&scope, &clients, false, || None, unheld).await;
         assert_eq!(until(trouble), TroubleUntil::Opened);
-        let (trouble, _) = counts.count(&scope, &clients, true, || None).await;
+        let (trouble, _) = counts.count(&scope, &clients, true, || None, unheld).await;
         assert_eq!(
             until(trouble),
             TroubleUntil::NextRead,
             "opened, it is read in its minute"
         );
-        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        let (trouble, _) = counts.count(&scope, &clients, false, || None, unheld).await;
         assert_eq!(
             until(trouble),
             TroubleUntil::Opened,
@@ -452,7 +493,7 @@ mod tests {
         let clients = fake.clients(Budgets::default());
         let counts = Counts::default();
         let (trouble, _) = counts
-            .count(&named(NAMESPACES), &clients, true, || None)
+            .count(&named(NAMESPACES), &clients, true, || None, unheld)
             .await;
         assert_eq!(
             trouble,
@@ -465,7 +506,7 @@ mod tests {
 
         tokio::time::sleep(EVERY).await;
         let (trouble, _) = counts
-            .count(&named(NAMESPACES + 1), &clients, true, || None)
+            .count(&named(NAMESPACES + 1), &clients, true, || None, unheld)
             .await;
         assert_eq!(
             trouble,
@@ -523,7 +564,13 @@ mod tests {
         let (fake, hub, clients) = refused_cluster_wide(&["a", "b"]).await;
         let counts = Counts::default();
         let (trouble, _) = counts
-            .count(&all_namespaces(), &clients, true, || kept(&hub, &clients))
+            .count(
+                &all_namespaces(),
+                &clients,
+                true,
+                || kept(&hub, &clients),
+                unheld,
+            )
             .await;
         assert_eq!(
             trouble,
@@ -543,7 +590,13 @@ mod tests {
         let (fake, hub, clients) = refused_cluster_wide(&[]).await;
         let counts = Counts::default();
         let (trouble, _) = counts
-            .count(&all_namespaces(), &clients, true, || kept(&hub, &clients))
+            .count(
+                &all_namespaces(),
+                &clients,
+                true,
+                || kept(&hub, &clients),
+                unheld,
+            )
             .await;
         let Some(Trouble::Failed { error, .. }) = trouble else {
             panic!("a refusal: {trouble:?}");
@@ -552,15 +605,19 @@ mod tests {
         assert_eq!(reads(&fake).len(), 1);
         tokio::time::sleep(EVERY).await;
         counts
-            .count(&all_namespaces(), &clients, true, || None)
+            .count(&all_namespaces(), &clients, true, || None, unheld)
             .await;
         assert_eq!(reads(&fake).len(), 1, "a 403 holds while the clients last");
 
         tokio::time::sleep(EVERY).await;
         let (trouble, _) = counts
-            .count(&all_namespaces(), &clients, true, || {
-                Some(vec!["a".to_owned()])
-            })
+            .count(
+                &all_namespaces(),
+                &clients,
+                true,
+                || Some(vec!["a".to_owned()]),
+                unheld,
+            )
             .await;
         assert_eq!(
             trouble,
@@ -587,9 +644,13 @@ mod tests {
         let counts = Counts::default();
         for round in 0..3 {
             let (trouble, _) = counts
-                .count(&all_namespaces(), &clients, true, || {
-                    Some(vec!["a".to_owned(), "b".to_owned()])
-                })
+                .count(
+                    &all_namespaces(),
+                    &clients,
+                    true,
+                    || Some(vec!["a".to_owned(), "b".to_owned()]),
+                    unheld,
+                )
                 .await;
             assert!(
                 matches!(trouble, Some(Trouble::Failed { .. })),
@@ -605,9 +666,13 @@ mod tests {
         );
 
         let (trouble, _) = counts
-            .count(&all_namespaces(), &clients, true, || {
-                Some(vec!["c".to_owned()])
-            })
+            .count(
+                &all_namespaces(),
+                &clients,
+                true,
+                || Some(vec!["c".to_owned()]),
+                unheld,
+            )
             .await;
         assert_eq!(
             trouble,
@@ -628,7 +693,9 @@ mod tests {
         let clients = fake.clients(Budgets::default());
         let counts = Counts::default();
         for kept in [Some(vec!["a".to_owned()]), Some(vec!["b".to_owned()]), None] {
-            counts.count(&named(1), &clients, true, || kept).await;
+            counts
+                .count(&named(1), &clients, true, || kept, unheld)
+                .await;
             tokio::time::sleep(EVERY).await;
         }
         assert_eq!(reads(&fake).len(), 1);
@@ -654,7 +721,7 @@ mod tests {
         let clients = fake.clients(Budgets::default());
         let counts = Counts::default();
         let (trouble, _) = counts
-            .count(&in_namespaces(&["a"]), &clients, true, || None)
+            .count(&in_namespaces(&["a"]), &clients, true, || None, unheld)
             .await;
         assert!(
             matches!(trouble, Some(Trouble::Failed { .. })),
@@ -663,7 +730,7 @@ mod tests {
 
         tokio::time::sleep(EVERY).await;
         let (trouble, _) = counts
-            .count(&in_namespaces(&["b"]), &clients, true, || None)
+            .count(&in_namespaces(&["b"]), &clients, true, || None, unheld)
             .await;
         assert_eq!(
             trouble,
@@ -686,7 +753,7 @@ mod tests {
         let clients = fake.clients(Budgets::default());
         let counts = Counts::default();
         counts
-            .count(&in_namespaces(&["a"]), &clients, true, || None)
+            .count(&in_namespaces(&["a"]), &clients, true, || None, unheld)
             .await;
         let held = counts.held(&in_namespaces(&["a"]), &clients, true, || None);
         assert!(matches!(
@@ -721,11 +788,11 @@ mod tests {
                 .insert("/api/v1/namespaces/a/pods".to_owned());
             let clients = fake.clients(Budgets::default());
             let counts = Counts::default();
-            counts.count(&first, &clients, true, kept_a).await;
+            counts.count(&first, &clients, true, kept_a, unheld).await;
             let read = reads(&fake).len();
 
             tokio::time::sleep(EVERY).await;
-            let (trouble, _) = counts.count(&then, &clients, true, kept_a).await;
+            let (trouble, _) = counts.count(&then, &clients, true, kept_a, unheld).await;
             assert!(
                 matches!(
                     trouble,
@@ -745,9 +812,13 @@ mod tests {
         let (fake, _hub, clients) = refused_cluster_wide(&[]).await;
         let counts = Counts::default();
         let (trouble, _) = counts
-            .count(&all_namespaces(), &clients, true, || {
-                Some((0..=NAMESPACES).map(|at| format!("ns-{at:02}")).collect())
-            })
+            .count(
+                &all_namespaces(),
+                &clients,
+                true,
+                || Some((0..=NAMESPACES).map(|at| format!("ns-{at:02}")).collect()),
+                unheld,
+            )
             .await;
         assert_eq!(
             trouble,
