@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use twigo_ipc::{IpcError, Tone};
 use twigo_kinds::pod::status_tone;
-use twigo_kinds::{Resource, Scope};
+use twigo_kinds::{PODS, Scope};
 use twigo_kube::client::Clients;
 
 use crate::decode::{Decode, DecodeError, Event, ListMeta, Page, nullable};
@@ -33,13 +33,7 @@ pub async fn count(
         }
         None => Scope::Cluster,
     };
-    let pods = Resource {
-        group: String::new(),
-        version: "v1".to_owned(),
-        resource: "pods".to_owned(),
-        namespaced: true,
-    };
-    let path = pods.path(&scope);
+    let path = PODS.resource().path(&scope);
     let collection = Collection {
         path: &path,
         format: Format::Cells,
