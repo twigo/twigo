@@ -7,6 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use twigo_cache::owners::{Failing, Owners, controller, revision};
 use twigo_cache::table::{self, Cell, Row};
+use twigo_describe::{failing_pods, running_pods};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::pod::failure;
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
@@ -276,11 +277,7 @@ fn failing_cause(
         .and_then(|pod| pod.pod.meta.namespace.as_deref());
     let failing = u32::try_from(pods.len()).unwrap_or(u32::MAX);
     let (status, count) = printed(&pods);
-    let mut sentence = match (count == failing, failing) {
-        (true, 1) => format!("1 pod prints {status}"),
-        (true, _) => format!("{} print {status}", pods_of(failing)),
-        (false, _) => format!("{} fail, most print {status}", pods_of(failing)),
-    };
+    let mut sentence = failing_pods(&pods_of(failing), failing, Some((status, count)));
     let mut title = format!(
         "{} {}",
         workload.name,
@@ -354,42 +351,21 @@ fn still_running(
     failed: u64,
     running: &HashMap<Box<str>, u32>,
 ) -> String {
-    let counted = |replica_set: &Row| {
-        replica_set
+    let mut own = 0;
+    let mut others = Vec::new();
+    for replica_set in owners.replica_sets_of(uid) {
+        let runs = replica_set
             .meta
             .uid
             .as_deref()
             .and_then(|uid| running.get(uid))
-            .copied()
-            .unwrap_or_default()
-    };
-    let own: u32 = owners
-        .replica_sets_of(uid)
-        .filter(|replica_set| revision(replica_set) == Some(failed))
-        .map(counted)
-        .sum();
-    let mut others: Vec<(Option<u64>, u32)> = owners
-        .replica_sets_of(uid)
-        .filter(|replica_set| revision(replica_set) != Some(failed))
-        .map(|replica_set| (revision(replica_set), counted(replica_set)))
-        .filter(|(_, count)| *count > 0)
-        .collect();
-    others.sort_unstable();
-    let total = own + others.iter().map(|(_, count)| count).sum::<u32>();
-    let run = if total == 1 { "runs" } else { "run" };
-    let earlier = |other: Option<u64>| other.is_some_and(|other| other < failed);
-    match others.as_slice() {
-        _ if total == 0 => "no pod runs".to_owned(),
-        _ if own > 0 => format!("{} {run}", pods_of(total)),
-        [(Some(other), _)] if earlier(Some(*other)) => {
-            format!("{} still {run} revision {other}", pods_of(total))
+            .map_or(0, |count| u64::from(*count));
+        match revision(replica_set) {
+            Some(revision) if revision == failed => own += runs,
+            revision => others.push((revision, runs)),
         }
-        [(Some(other), _)] => format!("{} {run} revision {other}", pods_of(total)),
-        _ if others.iter().all(|(other, _)| earlier(*other)) => {
-            format!("{} still {run} an earlier revision", pods_of(total))
-        }
-        _ => format!("{} {run} other revisions", pods_of(total)),
     }
+    running_pods(Some(failed), own, &others, None)
 }
 
 fn short_cause(short: &Short) -> Cause {
