@@ -9,7 +9,8 @@
 //! is in the state it records: a Deployment after a rollout, pods that
 //! crash, cannot pull, cannot be scheduled or are not ready, a finished
 //! Job and a CronJob that has run, and a Deployment whose new revision crash-loops
-//! on two pods while three of the old one run. Every image is one kind's node holds.
+//! on two pods while three of the old one run, which a second manager, `ci-deploy`, wrote to
+//! after that revision was made. Every image is one kind's node holds.
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
 
 use std::path::Path;
@@ -603,6 +604,15 @@ async fn create(admin: &kube::Client) -> String {
         status["updatedReplicas"] == 2 && status["readyReplicas"] == 3
     })
     .await;
+    apply_as(
+        admin,
+        "ci-deploy",
+        json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": { "name": "checkout-api", "namespace": NAMESPACE, "labels": { "team": "payments" } },
+        }),
+    )
+    .await;
     settled(&pods, "pull", |status| {
         containers(status)["state"]["waiting"]["reason"] == "ImagePullBackOff"
     })
@@ -677,6 +687,11 @@ fn dynamic(
 
 /// Applies an object server-side, so a second run changes nothing.
 async fn apply(admin: &kube::Client, object: Value) {
+    apply_as(admin, "twigo-record", object).await;
+}
+
+/// Applies an object by server-side apply as `manager`.
+async fn apply_as(admin: &kube::Client, manager: &str, object: Value) {
     let api_version = object["apiVersion"].as_str().unwrap().to_owned();
     let (group, version) = api_version.split_once('/').unwrap_or(("", &api_version));
     let kind = object["kind"].as_str().unwrap().to_owned();
@@ -689,7 +704,7 @@ async fn apply(admin: &kube::Client, object: Value) {
     dynamic(admin, group, version, &kind, &plural, namespace.as_deref())
         .patch(
             &name,
-            &PatchParams::apply("twigo-record").force(),
+            &PatchParams::apply(manager).force(),
             &Patch::Apply(object),
         )
         .await

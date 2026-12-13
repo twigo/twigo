@@ -4,7 +4,8 @@
 //!
 //! Its state comes first, as the owner chose on 2026-11-03: what is wrong
 //! with it when anything is, then what a triage of its kind reads, down to
-//! how it is configured and what it is. The order, and which sections open
+//! how it is configured and what it is; a workload's What changed comes
+//! before them all. The order, and which sections open
 //! of themselves, is data of the kind's `layout`; a kind without one
 //! shows its first section, its conditions, its other sections, then
 //! events and metadata. The describer is looked up by group and kind; any
@@ -14,6 +15,7 @@
 //! follows them while the Overview is shown.
 
 mod batch;
+mod changes;
 mod containers;
 mod crash;
 mod data;
@@ -45,6 +47,7 @@ use twigo_kinds::{Resource, group_version};
 use layout::Layout;
 use show::{Summary, named};
 
+pub use changes::{Operation, Write};
 pub use data::withheld;
 pub use events::{event, newest_first, newness};
 pub use show::{counted, section};

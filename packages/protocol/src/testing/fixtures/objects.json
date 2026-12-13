@@ -641,6 +641,54 @@
       },
       "sections": [
         {
+          "id": "core.changes",
+          "title": "What changed",
+          "summary": [
+            {
+              "type": "text",
+              "text": "twigo-record · "
+            },
+            {
+              "type": "ago",
+              "at": "2026-11-17T21:08:31Z"
+            }
+          ],
+          "tone": null,
+          "fold": "open",
+          "blocks": [
+            {
+              "type": "fields",
+              "fields": [
+                {
+                  "label": "Written by",
+                  "value": {
+                    "type": "spans",
+                    "spans": [
+                      {
+                        "type": "text",
+                        "text": "twigo-record · "
+                      },
+                      {
+                        "type": "ago",
+                        "at": "2026-11-17T21:08:31Z"
+                      }
+                    ]
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Limits",
+                  "value": {
+                    "type": "text",
+                    "text": "managedFields keep each manager's last write."
+                  },
+                  "default": false
+                }
+              ]
+            }
+          ]
+        },
+        {
           "id": "core.rollout",
           "title": "Rollout",
           "summary": [
@@ -1017,6 +1065,73 @@
         ]
       },
       "sections": [
+        {
+          "id": "core.changes",
+          "title": "What changed",
+          "summary": [
+            {
+              "type": "text",
+              "text": "revision 2 · "
+            },
+            {
+              "type": "ago",
+              "at": "2026-11-17T21:08:31Z"
+            },
+            {
+              "type": "text",
+              "text": " · twigo-record"
+            }
+          ],
+          "tone": null,
+          "fold": "open",
+          "blocks": [
+            {
+              "type": "fields",
+              "fields": [
+                {
+                  "label": "Revision",
+                  "value": {
+                    "type": "text",
+                    "text": "2"
+                  },
+                  "default": false
+                },
+                {
+                  "label": "When",
+                  "value": {
+                    "type": "time",
+                    "at": "2026-11-17T21:08:31Z"
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Written by",
+                  "value": {
+                    "type": "text",
+                    "text": "twigo-record"
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Changed",
+                  "value": {
+                    "type": "code",
+                    "text": "spec.template.metadata.annotations.twigo.io/revision"
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Limits",
+                  "value": {
+                    "type": "text",
+                    "text": "managedFields keep each manager's last write."
+                  },
+                  "default": false
+                }
+              ]
+            }
+          ]
+        },
         {
           "id": "core.rollout",
           "title": "Rollout",
@@ -9107,6 +9222,54 @@
         ]
       },
       "sections": [
+        {
+          "id": "core.changes",
+          "title": "What changed",
+          "summary": [
+            {
+              "type": "text",
+              "text": "twigo-record · "
+            },
+            {
+              "type": "ago",
+              "at": "2026-11-17T21:08:31Z"
+            }
+          ],
+          "tone": null,
+          "fold": "open",
+          "blocks": [
+            {
+              "type": "fields",
+              "fields": [
+                {
+                  "label": "Written by",
+                  "value": {
+                    "type": "spans",
+                    "spans": [
+                      {
+                        "type": "text",
+                        "text": "twigo-record · "
+                      },
+                      {
+                        "type": "ago",
+                        "at": "2026-11-17T21:08:31Z"
+                      }
+                    ]
+                  },
+                  "default": false
+                },
+                {
+                  "label": "Limits",
+                  "value": {
+                    "type": "text",
+                    "text": "managedFields keep each manager's last write."
+                  },
+                  "default": false
+                }
+              ]
+            }
+          ]
+        },
         {
           "id": "core.rollout",
           "title": "Rollout",

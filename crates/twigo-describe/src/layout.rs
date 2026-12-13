@@ -69,6 +69,7 @@ pub(crate) const POD: Layout = Layout {
 
 pub(crate) const WORKLOAD: Layout = Layout {
     order: &[
+        "core.changes",
         TRIAGE,
         "core.rollout",
         "core.pods",
@@ -79,7 +80,7 @@ pub(crate) const WORKLOAD: Layout = Layout {
         "core.strategy",
         "core.metadata",
     ],
-    open: &["core.rollout", "core.pods"],
+    open: &["core.changes", "core.rollout", "core.pods"],
     explains: &["Progressing", "ReplicaFailure", "Available"],
     follows: &[],
     good_when_true: None,

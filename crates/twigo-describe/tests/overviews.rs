@@ -294,8 +294,13 @@ fn shown(value: &Shown) -> String {
 }
 
 fn findings(overview: &Overview) -> &[Finding] {
-    match &overview.sections[0].blocks[..] {
-        [Block::Diagnostics { findings }] => findings,
+    match overview
+        .sections
+        .iter()
+        .find(|section| section.id == "core.diagnostics")
+        .map(|section| &section.blocks[..])
+    {
+        Some([Block::Diagnostics { findings }]) => findings,
         _ => &[],
     }
 }
@@ -581,6 +586,7 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
+    assert!(!shown.contains(&"core.changes"), "{shown:?}");
     let labels: Vec<&str> = fields(&overview, "core.rollout")
         .iter()
         .map(|field| field.label.as_str())
@@ -686,6 +692,52 @@ fn a_stuck_rollout_turns_the_pods_that_are_not_ready_to_danger() {
         .collect();
     assert_eq!(tones, [Tone::Success, Tone::Danger]);
     assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
+}
+
+#[test]
+fn a_recorded_deployment_names_its_revision_when_it_was_made_who_wrote_it_and_what_changed() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let created = replica_set(&mut recorded, "2")["metadata"]["creationTimestamp"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = edited_from(recorded);
+    let changes = fields(&overview, "core.changes");
+    assert_eq!(shown(field(changes, "Revision")), "2");
+    assert_eq!(shown(field(changes, "When")), created);
+    assert_eq!(shown(field(changes, "Written by")), "twigo-record");
+    assert_eq!(
+        shown(field(changes, "Changed")),
+        "spec.template.metadata.annotations.twigo.io/revision",
+        "the one field its template changed"
+    );
+    assert_eq!(
+        summary(&overview, "core.changes"),
+        "revision 2 · <ago> · twigo-record"
+    );
+    assert_eq!(section(&overview, "core.changes").fold, Fold::Open);
+}
+
+#[test]
+fn a_stateful_set_and_a_daemon_set_say_who_wrote_their_template_and_compare_nothing() {
+    for name in ["statefulset", "daemonset"] {
+        let overview = &described()[name];
+        let changes = fields(overview, "core.changes");
+        let labels: Vec<&str> = changes.iter().map(|field| field.label.as_str()).collect();
+        assert_eq!(labels, ["Written by", "Limits"], "{name}");
+        assert!(
+            shown(field(changes, "Written by")).starts_with("twigo-record · "),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_kind_with_no_revisions_to_name_has_no_what_changed() {
+    let described = described();
+    for name in ["pod", "replicaset", "job", "cronjob", "service"] {
+        assert!(!ids(&described[name]).contains(&"core.changes"), "{name}");
+    }
 }
 
 fn crashing_deployment(status: &str) -> (Overview, Vec<Controlled>) {
@@ -796,6 +848,50 @@ fn a_recorded_crash_loop_draws_two_pods_crashing_beside_three_that_run() {
 }
 
 #[test]
+#[ignore = "waits for the recording of deployment-crashing"]
+fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_was_made_not_the_later_writer()
+ {
+    let mut recorded = recorded().remove("deployment-crashing").unwrap();
+    let revision: u64 =
+        recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+    let made = replica_set(&mut recorded, &revision.to_string())["metadata"]["creationTimestamp"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let later = recorded.object["metadata"]["managedFields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["manager"] == "ci-deploy")
+        .unwrap_or_else(|| panic!("{WAITS_FOR_THE_RECORDING}"))["time"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        later > made,
+        "ci-deploy wrote after revision {revision}: {later} {made}"
+    );
+    let overview = edited_from(recorded);
+    let changes = fields(&overview, "core.changes");
+    assert_eq!(shown(field(changes, "Revision")), revision.to_string());
+    assert_eq!(
+        shown(field(changes, "When")),
+        made,
+        "{WAITS_FOR_THE_RECORDING}"
+    );
+    assert_eq!(shown(field(changes, "Written by")), "twigo-record");
+    let changed = shown(field(changes, "Changed"));
+    assert!(
+        changed.contains("spec.template.spec.containers[api].command"),
+        "{changed}"
+    );
+}
+
+#[test]
 fn what_a_revision_does_depends_on_the_status_its_pods_print() {
     for (status, said) in [
         ("ImagePullBackOff", "Revision 2 cannot pull its image"),
@@ -891,7 +987,7 @@ fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
             "{name}"
         );
         assert_eq!(
-            alike.sections[0].tone,
+            section(&alike, "core.diagnostics").tone,
             Some(Tone::Danger),
             "{name}'s Diagnostics"
         );
@@ -1270,6 +1366,15 @@ fn what_cannot_be_listed_says_so_and_lists_no_pods() {
         shown(field(rollout, "Replicas")),
         "2 desired | 2 updated | 2 total | 2 available | 0 unavailable",
         "the Deployment's own counts stand in for what its ReplicaSets would say"
+    );
+    let changes = fields(&deployment, "core.changes");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|field| field.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Written by", "Limits"],
+        "no revision to name, so only who wrote the template"
     );
     let service = edited("service", unavailable);
     let (_, rows) = table(&service, "core.ports");
@@ -1812,6 +1917,7 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
     assert_eq!(
         ids(&described["deployment"]),
         [
+            "core.changes",
             "core.rollout",
             "core.pods",
             "core.events",
@@ -1824,6 +1930,7 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
     assert_eq!(
         ids(&described["statefulset"]),
         [
+            "core.changes",
             "core.rollout",
             "core.pods",
             "core.events",
@@ -1836,6 +1943,7 @@ fn sections_come_in_the_order_a_triage_asks_its_questions() {
     assert_eq!(
         ids(&described["daemonset"]),
         [
+            "core.changes",
             "core.rollout",
             "core.pods",
             "core.events",
@@ -3553,7 +3661,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         [(Tone::Warning, "Fewer pods are available than it needs")]
     );
     assert_eq!(
-        foldings(&short)[..3],
+        foldings(&short)[1..4],
         [
             ("core.diagnostics", Some(Tone::Warning), Fold::Open),
             ("core.rollout", None, Fold::Open),
@@ -3568,7 +3676,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         set_condition(recorded, "Progressing", "False", "ProgressDeadlineExceeded");
     });
     assert_eq!(
-        foldings(&stuck)[..3],
+        foldings(&stuck)[1..4],
         [
             ("core.diagnostics", Some(Tone::Danger), Fold::Open),
             ("core.rollout", Some(Tone::Danger), Fold::Open),
@@ -3607,7 +3715,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         ("DaemonSet", &daemons),
     ] {
         assert_eq!(
-            foldings(overview)[..3],
+            foldings(overview)[1..4],
             [
                 ("core.diagnostics", Some(Tone::Warning), Fold::Open),
                 ("core.rollout", None, Fold::Open),
@@ -3627,7 +3735,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     });
     assert!(findings(&rolling).is_empty());
     assert_eq!(
-        foldings(&rolling)[..2],
+        foldings(&rolling)[1..3],
         [
             ("core.rollout", None, Fold::Open),
             ("core.pods", None, Fold::Open)
@@ -3639,7 +3747,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
         recorded.object["status"]["numberMisscheduled"] = 1.into();
     });
     assert_eq!(
-        foldings(&misplaced)[..3],
+        foldings(&misplaced)[1..4],
         [
             ("core.diagnostics", Some(Tone::Warning), Fold::Open),
             ("core.rollout", Some(Tone::Warning), Fold::Open),

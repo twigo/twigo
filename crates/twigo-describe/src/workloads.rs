@@ -7,6 +7,7 @@ use twigo_ipc::{
     Block, Finding, ReplicaSetPods, Replicas, Section, Span, Tone, Value as Shown, Vital,
 };
 
+use crate::changes;
 use crate::crash::{self, Crash};
 use crate::revisions::{self, REVISION, controlled, same_template};
 use crate::show::{
@@ -119,6 +120,13 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             about(PODS_SECTION),
         ));
     }
+    sections.extend(match found {
+        Some(Found::Listed { .. }) => {
+            changes::deployment(object, owned.as_deref().unwrap_or_default(), new)
+        }
+        Some(Found::Unavailable { .. }) => changes::writers(object),
+        None => None,
+    });
     sections.push(template::section(&spec["template"], namespace.as_deref()));
     let mut strategy = Fields::default();
     strategy.maybe(
@@ -398,7 +406,7 @@ fn replicas(
 
 /// A ReplicaSet's number in the Deployment's history; none where it has none
 /// or kubectl cannot read it.
-fn revision_of(replica_set: &Value) -> Option<u64> {
+pub(crate) fn revision_of(replica_set: &Value) -> Option<u64> {
     text(&replica_set["metadata"]["annotations"][REVISION])?
         .parse()
         .ok()
@@ -580,6 +588,7 @@ pub(crate) fn stateful_set(input: &Input<'_>) -> Described {
         ),
         template::section(&spec["template"], namespace.as_deref()),
     ];
+    sections.extend(changes::writers(object));
     sections.extend(claim_templates(&spec["volumeClaimTemplates"]));
     sections.push(strategy_section(
         strategy,
@@ -695,7 +704,7 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
             .part(format!("{updated}/{desired} updated"))
             .done()
     });
-    let sections = vec![
+    let mut sections = vec![
         Section {
             summary,
             tone,
@@ -715,6 +724,7 @@ pub(crate) fn daemon_set(input: &Input<'_>) -> Described {
         template::section(&spec["template"], namespace.as_deref()),
         strategy_section(strategy, text(&spec["updateStrategy"]["type"]), None, false),
     ];
+    sections.extend(changes::writers(object));
     Described {
         findings,
         sections,
