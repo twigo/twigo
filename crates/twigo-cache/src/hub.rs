@@ -295,8 +295,9 @@ impl Hub {
     /// How many pods of the context in `namespace`, else in every namespace,
     /// a read of their pages would count as failing ([`failing::count`]),
     /// counted over the rows of the pods Table upstream that runs for the
-    /// namespace, else for the cluster, once it has listed and while it is not
-    /// refused; none where no such upstream runs. It holds none, so none
+    /// namespace, else for the cluster, while it has listed and is ready,
+    /// since the rows of a stale, relisting, queued, refused or failed one may
+    /// be old; none where no such upstream runs. It holds none, so none
     /// starts, lingers longer or counts toward a share for it.
     pub fn failing_pods(&self, context: &str, namespace: Option<&str>) -> Option<u32> {
         let cluster = Key {
@@ -310,7 +311,7 @@ impl Hub {
         own.into_iter().chain([cluster]).find_map(|key| {
             let upstream = self.inner.registry().entries.get(&key)?.upstream::<Row>();
             let (state, listed) = upstream.standing();
-            if !listed || failed(&state) {
+            if !listed || state != ViewState::Ready {
                 return None;
             }
             upstream.store.read(|columns, rows| {

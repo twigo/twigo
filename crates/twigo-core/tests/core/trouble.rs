@@ -19,7 +19,9 @@ use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
-use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
+use twigo_ipc::{
+    ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil, ViewState,
+};
 
 /// What each namespace's pods answer: their statuses, or a status code.
 #[derive(Clone)]
@@ -791,6 +793,63 @@ async fn a_space_stopped_by_a_403_is_counted_from_the_hub_where_it_holds_the_who
         Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
     );
     assert_eq!(reads(fake).len(), 3, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upstream_that_is_stale_is_read_and_not_counted_from() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.state().watch_fails = true;
+    fake.end_watches();
+    testing::until("the upstream is stale", || {
+        matches!(list.state(), ViewState::Stale { .. })
+    })
+    .await;
+    pods(fake, "a", &["Error", "Error"]);
+
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "a")];
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 2), counted("kind-b", 2)]
+    );
+    assert_eq!(reads(fake).len(), 2, "{:?}", reads(fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upstream_that_is_relisting_is_read_and_not_counted_from() {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    pods(fake, "a", &["Error"]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = connected(&cluster, data.path()).await;
+    let mut list = core.hub().rows(pods_in("kind-a", &["a"])).await.unwrap();
+    list.whole().await.unwrap();
+    fake.end_watches();
+    pods(fake, "a", &["Error", "Error"]);
+    fake.state().hold_initial = true;
+    fake.compact();
+    testing::until("the upstream relists", || {
+        list.state() == ViewState::Relisting
+    })
+    .await;
+
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "a")];
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 2), counted("kind-b", 2)]
+    );
+    assert_eq!(reads(fake).len(), 2, "{:?}", reads(fake));
 }
 
 #[tokio::test(start_paused = true)]
