@@ -638,6 +638,7 @@ test("what changed draws its rows wide only where the section has room for its l
         changes: {
           state: "read",
           total: 2,
+          refused: null,
           writes: [
             write(),
             write({ workload: { ...CRASHING.workload, name: "web" } }),
@@ -670,6 +671,7 @@ test("what changed does not call a write shown for the cause it began one of the
       changes: {
         state: "read",
         total: 300,
+        refused: null,
         writes: [write(), write({ cause: true })],
       },
     }),
