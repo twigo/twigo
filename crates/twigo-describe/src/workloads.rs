@@ -70,6 +70,10 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     let new = owned
         .as_deref()
         .and_then(|owned| new_replica_set(object, owned));
+    let made = owned
+        .as_deref()
+        .zip(new)
+        .and_then(|(owned, new)| changes::made(object, owned, new));
     let crash = owned
         .as_deref()
         .and_then(|owned| Crash::newest(owned, input.pods, revision_of));
@@ -96,7 +100,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
                 .part(format!("{updated}/{desired} updated"))
                 .done()
         } else {
-            revision_line(Summary::default(), revision.as_deref(), new).done()
+            revision_line(Summary::default(), revision.as_deref(), made.clone()).done()
         }
     });
     let mut sections = vec![Section {
@@ -180,7 +184,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         revision_line(
             Summary::default().part(format!("{ready}/{desired} ready")),
             revision.as_deref(),
-            new,
+            made.clone(),
         )
         .done()
     };
@@ -197,14 +201,13 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     }
 }
 
-/// `revision 12, 3d ago`: the revision the Deployment is at and when its
-/// ReplicaSet was made; the time is left out where that ReplicaSet is not
-/// listed.
-fn revision_line(summary: Summary, revision: Option<&str>, new: Option<&Value>) -> Summary {
+/// `revision 12, 3d ago`: the revision the Deployment is at and when it was made; the time is
+/// left out where that is not known.
+fn revision_line(summary: Summary, revision: Option<&str>, made: Option<String>) -> Summary {
     let Some(revision) = revision else {
         return summary;
     };
-    match new.and_then(|new| text(&new["metadata"]["creationTimestamp"])) {
+    match made {
         Some(at) => summary.ago(&format!("revision {revision}, "), at),
         None => summary.part(format!("revision {revision}")),
     }

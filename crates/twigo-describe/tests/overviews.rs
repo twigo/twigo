@@ -760,6 +760,31 @@ fn a_recorded_deployment_names_its_revision_when_it_was_made_who_wrote_it_and_wh
     );
 }
 
+fn agos(spans: &[Span]) -> Vec<&str> {
+    spans
+        .iter()
+        .filter_map(|span| match span {
+            Span::Ago { at } => Some(at.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_revision_a_rollback_took_back_is_as_old_as_the_write_that_took_it_back() {
+    let mut recorded = recorded().remove("deployment").unwrap();
+    let written = "2026-12-05T10:00:00Z";
+    replica_set(&mut recorded, "2")["metadata"]["annotations"]["deployment.kubernetes.io/revision-history"] =
+        "1".into();
+    recorded.object["metadata"]["managedFields"][0]["time"] = written.into();
+    let overview = edited_from(recorded);
+    let changes = all_fields(&overview, "core.changes");
+    assert_eq!(shown(field(&changes, "When")), written);
+    assert_eq!(agos(&section(&overview, "core.changes").summary), [written]);
+    assert_eq!(agos(&section(&overview, "core.rollout").summary), [written]);
+    assert_eq!(agos(&overview.header.sentence), [written]);
+}
+
 #[test]
 fn a_stateful_set_and_a_daemon_set_say_who_wrote_their_template_and_compare_nothing() {
     for name in ["statefulset", "daemonset"] {

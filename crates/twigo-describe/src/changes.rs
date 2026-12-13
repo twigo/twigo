@@ -17,7 +17,7 @@ use twigo_kinds::EVENTS;
 use twigo_kinds::managed::Write;
 
 use crate::events::{event, newest_first};
-use crate::revisions::normalised;
+use crate::revisions::{normalised, rolled_back_to};
 use crate::show::{Fields, REPLICA_SET, Summary, code, counted, list, object_ref, plain, section};
 use crate::workloads::revision_of;
 use crate::{Controlled, Found, Need, Unwell, text};
@@ -231,55 +231,102 @@ fn owns(fields: &Value, steps: &[Step]) -> bool {
 
 /// Who wrote the fields that changed: the newest manager that owns one, none where none does or
 /// where the entry is of updates the API server merged.
-fn writer(object: &Value, changed: &[Change]) -> Option<String> {
+fn writer(object: &Value, changed: &[Change]) -> Option<Write> {
     let (write, _) = entries(object)
         .into_iter()
         .find(|(_, fields)| changed.iter().any(|change| owns(fields, &change.steps)))?;
-    (write.manager != ANCIENT).then_some(write.manager)
+    (write.manager != ANCIENT).then_some(write)
 }
 
-/// A Deployment's What changed: the revision it runs, when its ReplicaSet was made, who wrote the
-/// fields that differ from the revision before it, and those fields. Where it runs no revision
-/// its ReplicaSets show, it says who wrote its template.
+/// The revision a Deployment runs, against the one before it.
+struct Revision<'a> {
+    number: u64,
+    new: &'a Value,
+    previous: Option<&'a Value>,
+    changed: Vec<Change>,
+    write: Option<Write>,
+}
+
+impl<'a> Revision<'a> {
+    fn of(object: &Value, owned: &[&'a Value], new: &'a Value) -> Option<Self> {
+        let number = revision_of(new)?;
+        let previous = owned
+            .iter()
+            .filter_map(|replica_set| Some((revision_of(replica_set)?, *replica_set)))
+            .filter(|(revision, _)| *revision < number)
+            .max_by_key(|(revision, _)| *revision)
+            .map(|(_, replica_set)| replica_set);
+        let changed = previous
+            .map(|previous| {
+                changes(
+                    &normalised(&previous["spec"]["template"]),
+                    &normalised(&new["spec"]["template"]),
+                )
+            })
+            .unwrap_or_default();
+        let write = match previous {
+            Some(_) => writer(object, &changed),
+            None => template_writes(object).into_iter().next(),
+        };
+        Some(Self {
+            number,
+            new,
+            previous,
+            changed,
+            write,
+        })
+    }
+
+    /// When it became the revision the Deployment runs: its ReplicaSet's creation, or, where a
+    /// rollback took an older ReplicaSet back into use, when its template was written, none where
+    /// no manager is known to have.
+    fn made(&self) -> Option<String> {
+        if rolled_back_to(self.new) {
+            self.write.as_ref()?.time.map(|time| time.to_string())
+        } else {
+            text(&self.new["metadata"]["creationTimestamp"])
+        }
+    }
+}
+
+/// When the revision the Deployment runs became its own.
+pub(crate) fn made(object: &Value, owned: &[&Value], new: &Value) -> Option<String> {
+    if rolled_back_to(new) {
+        Revision::of(object, owned, new)?.made()
+    } else {
+        text(&new["metadata"]["creationTimestamp"])
+    }
+}
+
+/// A Deployment's What changed: the revision it runs, when it was made, who wrote the fields that
+/// differ from the revision before it, and those fields. Where it runs no revision its
+/// ReplicaSets show, it says who wrote its template.
 pub(crate) fn deployment(
     object: &Value,
     owned: &[&Value],
     new: Option<&Value>,
     back_off: Option<Shown>,
 ) -> Option<Section> {
-    let Some((new, number)) = new.and_then(|new| Some((new, revision_of(new)?))) else {
+    let Some(revision) = new.and_then(|new| Revision::of(object, owned, new)) else {
         return writers(object);
     };
-    let previous = owned
-        .iter()
-        .filter_map(|replica_set| Some((revision_of(replica_set)?, *replica_set)))
-        .filter(|(revision, _)| *revision < number)
-        .max_by_key(|(revision, _)| *revision)
-        .map(|(_, replica_set)| replica_set);
-    let changed = previous
-        .map(|previous| {
-            changes(
-                &normalised(&previous["spec"]["template"]),
-                &normalised(&new["spec"]["template"]),
-            )
-        })
-        .unwrap_or_default();
-    let by = match previous {
-        Some(_) => writer(object, &changed),
-        None => template_writes(object)
-            .into_iter()
-            .next()
-            .map(|write| write.manager),
-    };
-    let created = text(&new["metadata"]["creationTimestamp"]);
+    let Revision {
+        number,
+        new,
+        previous,
+        changed,
+        ..
+    } = &revision;
+    let made = revision.made();
+    let by = revision.write.as_ref().map(|write| write.manager.clone());
     let mut facts = Fields::default();
     facts.add("Revision", plain(number.to_string()));
-    facts.maybe("When", created.clone().map(|at| Shown::Time { at }));
+    facts.maybe("When", made.clone().map(|at| Shown::Time { at }));
     facts.add(
         "Written by",
         plain(by.clone().unwrap_or_else(|| "not known".to_owned())),
     );
-    facts.maybe("Changed", list(said(&changed)));
+    facts.maybe("Changed", list(said(changed)));
     let mut rest = Fields::default();
     let limits = limits(back_off.is_some());
     rest.maybe("BackOff", back_off);
@@ -299,7 +346,7 @@ pub(crate) fn deployment(
     }));
     blocks.push(Block::Fields { fields: rest.0 });
     let mut summary = Summary::default().part(format!("revision {number}"));
-    if let Some(at) = created {
+    if let Some(at) = made {
         summary = summary.ago("", at);
     }
     Some(Section {
@@ -569,6 +616,67 @@ mod tests {
             ),
         ]);
         assert_eq!(by(&shared), "ci-deploy");
+    }
+
+    fn rolled_back(managed: Vec<Value>) -> Section {
+        let object = json!({
+            "metadata": { "name": "api", "managedFields": managed },
+            "spec": { "template": template("api:3") }
+        });
+        let (old, mut reused) = (
+            replica_set("4", template("api:4")),
+            replica_set("3", template("api:3")),
+        );
+        reused["metadata"]["annotations"]["deployment.kubernetes.io/revision"] = json!("5");
+        reused["metadata"]["annotations"]["deployment.kubernetes.io/revision-history"] = json!("3");
+        deployment(&object, &[&old, &reused], Some(&reused), None).unwrap()
+    }
+
+    fn when(section: &Section) -> Option<&str> {
+        match row(section, "When") {
+            Some(Shown::Time { at }) => Some(at),
+            None => None,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_revision_that_reuses_an_older_replica_set_was_made_current_when_its_template_was_written()
+    {
+        let section = rolled_back(vec![entry(
+            "kubectl-rollout",
+            "Update",
+            None,
+            "2026-12-05T10:00:00Z",
+            image_fields(),
+        )]);
+        assert_eq!(when(&section), Some("2026-12-05T10:00:00Z"));
+        assert_eq!(by(&section), "kubectl-rollout");
+        let unknown = rolled_back(vec![entry(
+            "ancient-changes",
+            "Update",
+            None,
+            "2026-12-05T10:00:00Z",
+            image_fields(),
+        )]);
+        assert_eq!(
+            when(&unknown),
+            None,
+            "the ReplicaSet's creation says nothing of when it became current again"
+        );
+        assert_eq!(text_of(&unknown.summary), "revision 5");
+        let made = written(vec![entry(
+            "ci-deploy",
+            "Update",
+            None,
+            "2026-12-05T10:00:00Z",
+            image_fields(),
+        )]);
+        assert_eq!(
+            when(&made),
+            Some("2026-12-01T04:00:00Z"),
+            "a ReplicaSet made for the revision marks it, whatever its writer did later"
+        );
     }
 
     #[test]

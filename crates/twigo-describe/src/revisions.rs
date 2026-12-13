@@ -372,6 +372,13 @@ fn earlier(kind: Workload, revision: &Value) -> Vec<u64> {
         .collect()
 }
 
+/// Whether a rollback took the ReplicaSet back into use, so that its revision has had other
+/// numbers and its creation says nothing of when it became the Deployment's again
+/// ([`deployment_util.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/controller/deployment/util/deployment_util.go#L264-L287)).
+pub(crate) fn rolled_back_to(replica_set: &Value) -> bool {
+    !earlier(Workload::Deployment, replica_set).is_empty()
+}
+
 /// Whether `newer` differs from `older` only by when it was restarted.
 fn restarted(newer: &Value, older: &Value) -> bool {
     let at = |template: &Value| template["metadata"]["annotations"][RESTARTED_AT].clone();
