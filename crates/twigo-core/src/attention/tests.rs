@@ -1207,7 +1207,8 @@ async fn a_pods_line_is_read_once_per_restart_count_however_often_the_home_shows
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pod_that_passes_through_running_and_fails_again_is_not_read_again() {
+async fn the_oldest_pod_that_passes_through_running_is_read_again_at_its_next_restart_and_the_other_is_not()
+ {
     let fake = cluster();
     crashing(&fake);
     for (name, created) in [
@@ -1224,32 +1225,36 @@ async fn a_pod_that_passes_through_running_and_fails_again_is_not_read_again() {
         })
         .await;
     let reads = |fake: &Fake| {
-        ["checkout-api-4-0", "checkout-api-4-1"]
+        ["checkout-api-4-1", "checkout-api-4-0"]
             .map(|name| (pod_reads(fake, name), log_reads(fake, name)))
     };
-    assert_eq!(reads(&fake), [(0, 0), (1, 1)]);
+    assert_eq!(reads(&fake), [(1, 1), (0, 0)], "the oldest and the other");
 
-    pod(
-        &fake,
-        "checkout-api-4-1",
-        Some(("ReplicaSet", "checkout-api-4")),
-        "Running",
-        "2026-12-01T10:03:00Z",
+    for restarts in [4, 5] {
+        pod(
+            &fake,
+            "checkout-api-4-1",
+            Some(("ReplicaSet", "checkout-api-4")),
+            "Running",
+            "2026-12-01T10:03:00Z",
+        );
+        attended.drain_for(Duration::from_secs(5)).await;
+        crash(
+            &fake,
+            "checkout-api-4-1",
+            "checkout-api-4",
+            "2026-12-01T10:03:00Z",
+            restarts,
+        );
+        attended.drain_for(Duration::from_secs(5)).await;
+        let last = attended.said.last().unwrap();
+        assert!(logs_of(&last.causes[0]).is_some());
+    }
+    assert_eq!(
+        reads(&fake),
+        [(3, 3), (1, 1)],
+        "the oldest at each restart, the other once"
     );
-    attended.drain_for(Duration::from_secs(5)).await;
-    assert_eq!(reads(&fake), [(1, 1), (1, 1)]);
-
-    crash(
-        &fake,
-        "checkout-api-4-1",
-        "checkout-api-4",
-        "2026-12-01T10:03:00Z",
-        3,
-    );
-    attended.drain_for(Duration::from_secs(5)).await;
-    assert_eq!(reads(&fake), [(1, 1), (1, 1)]);
-    let last = attended.said.last().unwrap();
-    assert!(logs_of(&last.causes[0]).is_some());
 }
 
 #[tokio::test(start_paused = true)]
