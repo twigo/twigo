@@ -164,7 +164,7 @@ test("the home shows the space's counts, asking for them without a row, and the 
   expect(tile("Nodes")?.textContent).toBe("Nodes61 not ready");
   expect(tile("Pods")?.textContent).toBe("Pods5,000240 failing · 60 pending");
   expect(tile("Deployments")?.textContent).toBe(
-    "Deployments123 short of ready",
+    "Deployments120 failing · 3 pending",
   );
   expect(tile("Warning events")?.textContent).toBe(
     "Warning events30of 400 events",
@@ -244,7 +244,7 @@ test("a tile opens its list with its filter, and a Show the workload of a cause 
   );
 });
 
-test("a Deployment that fails counts with those short of ready, and the tile opens the failing ones", async () => {
+test("the Deployments tile counts the failing ones and the pending ones apart, each in its tone, and opens the failing ones", async () => {
   const fake = counting({
     deployments: counted(13, [
       { value: "healthy", count: 9 },
@@ -253,9 +253,13 @@ test("a Deployment that fails counts with those short of ready, and the tile ope
     ]),
   });
   const workbench = await mountKube(fake);
-  expect(tile("Deployments")?.textContent).toBe(
-    "Deployments134 short of ready",
-  );
+  const deployments = tile("Deployments");
+  expect(deployments?.textContent).toBe("Deployments131 failing · 3 pending");
+  const [failing, pending] = [
+    ...(deployments?.querySelectorAll(".tabular-nums") ?? []),
+  ].slice(1);
+  expect(failing?.className).toContain("text-error");
+  expect(pending?.className).toContain("text-warn-foreground");
   act(() => {
     fireEvent.click(
       within(screen.getByRole("region", { name: "Counts" })).getByRole(

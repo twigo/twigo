@@ -110,9 +110,8 @@ function HomeCounts({
   const failing = podHealth?.error.count ?? 0;
   const pending = podHealth?.warn.count ?? 0;
   const deployed = healthOf(deployments);
-  const short = (deployed?.error.count ?? 0) + (deployed?.warn.count ?? 0);
-  const shortHealth =
-    (deployed?.error.count ?? 0) > 0 ? ("error" as const) : ("warn" as const);
+  const failingDeployments = deployed?.error.count ?? 0;
+  const pendingDeployments = deployed?.warn.count ?? 0;
   const warnings =
     events.state === "counted"
       ? (events.counts.find((value) => value.value === WARNING)?.count ?? 0)
@@ -190,12 +189,7 @@ function HomeCounts({
             )}
           >
             {failing + pending > 0 ? (
-              <>
-                <Count value={failing} tone={failing > 0 ? "error" : "quiet"} />{" "}
-                failing <span className="text-support">·</span>{" "}
-                <Count value={pending} tone={pending > 0 ? "warn" : "quiet"} />{" "}
-                pending
-              </>
+              <Unwell failing={failing} pending={pending} />
             ) : (
               <span className="text-support">None failing or pending</span>
             )}
@@ -204,12 +198,20 @@ function HomeCounts({
             label="Deployments"
             onReopen={onReopen}
             tally={deployments}
-            onOpen={open(deployments, short > 0 ? { health: shortHealth } : {})}
+            onOpen={open(
+              deployments,
+              failingDeployments > 0
+                ? { health: "error" }
+                : pendingDeployments > 0
+                  ? { health: "warn" }
+                  : {},
+            )}
           >
-            {short > 0 ? (
-              <>
-                <Count value={short} tone={shortHealth} /> short of ready
-              </>
+            {failingDeployments + pendingDeployments > 0 ? (
+              <Unwell
+                failing={failingDeployments}
+                pending={pendingDeployments}
+              />
             ) : (
               <span className="text-support">All ready</span>
             )}
@@ -247,6 +249,17 @@ function HomeCounts({
         <WhatChanged changes={attention.changes} />
       </div>
     </div>
+  );
+}
+
+/** `3 failing · 2 pending`, each count in its own tone. */
+function Unwell({ failing, pending }: { failing: number; pending: number }) {
+  return (
+    <>
+      <Count value={failing} tone={failing > 0 ? "error" : "quiet"} /> failing{" "}
+      <span className="text-support">·</span>{" "}
+      <Count value={pending} tone={pending > 0 ? "warn" : "quiet"} /> pending
+    </>
   );
 }
 
