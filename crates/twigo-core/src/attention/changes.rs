@@ -184,17 +184,22 @@ async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) ->
 /// What an open attention says of the writes: its read, which the item polls, and the fold of what
 /// the read found with the causes and the ReplicaSets.
 pub(super) struct Recent {
-    reading: Option<BoxFuture<'static, Result<Found, IpcError>>>,
-    read: Option<Result<Found, IpcError>>,
+    writes: Writes,
     fresh: bool,
     shown: Changes,
+}
+
+enum Writes {
+    Reading(BoxFuture<'static, Result<Found, IpcError>>),
+    Read(Result<Found, IpcError>),
 }
 
 impl Recent {
     pub(super) fn new(kept: Arc<Kept>, hub: Hub, context: String, namespaces: Vec<String>) -> Self {
         Self {
-            reading: Some(async move { kept.hours.of(&hub, &context, &namespaces).await }.boxed()),
-            read: None,
+            writes: Writes::Reading(
+                async move { kept.hours.of(&hub, &context, &namespaces).await }.boxed(),
+            ),
             fresh: false,
             shown: Changes::Reading,
         }
@@ -203,16 +208,14 @@ impl Recent {
     /// Completes once the read has answered, and again when a write that it found turns an hour
     /// old, which a later [`Recent::fold`] shows; pending while neither is to come.
     pub(super) async fn arrive(&mut self) {
-        if let Some(reading) = &mut self.reading {
-            let read = reading.await;
-            self.reading = None;
-            self.read = Some(read);
+        if let Writes::Reading(reading) = &mut self.writes {
+            self.writes = Writes::Read(reading.await);
             self.fresh = true;
             return;
         }
         let now = Instant::now();
-        let next = match &self.read {
-            Some(Ok(found)) => found
+        let next = match &self.writes {
+            Writes::Read(Ok(found)) => found
                 .items
                 .iter()
                 .map(|item| item.until)
@@ -240,12 +243,12 @@ impl Recent {
     /// Folds what was read with `owners`' ReplicaSets, which say what each write made, and the
     /// start of each cause, by the uid of its workload.
     pub(super) fn fold(&mut self, owners: &Owners, started: &HashMap<Box<str>, Timestamp>) {
-        self.shown = match &self.read {
-            None => Changes::Reading,
-            Some(Err(error)) => Changes::Refused {
+        self.shown = match &self.writes {
+            Writes::Reading(_) => Changes::Reading,
+            Writes::Read(Err(error)) => Changes::Refused {
                 error: error.clone(),
             },
-            Some(Ok(found)) => fold(found, owners, started, Instant::now()),
+            Writes::Read(Ok(found)) => fold(found, owners, started, Instant::now()),
         };
     }
 }
