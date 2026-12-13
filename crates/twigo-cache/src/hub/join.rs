@@ -20,21 +20,26 @@ use crate::request::Selectors;
 use crate::table::Row;
 use crate::upstream::backoff;
 
-/// How a kind that owns pods reaches them.
+/// How a kind that owns pods reaches them, which says whether the join reads ReplicaSets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Through {
-    /// Its pods are the ones it controls: a StatefulSet's, a DaemonSet's, a ReplicaSet's and a
-    /// Job's.
+    /// Its pods are the ones it controls, and no ReplicaSet says which of them were replaced: a
+    /// StatefulSet's, a DaemonSet's and a Job's.
     Directly,
+    /// Its pods are the ones it controls, and it is a ReplicaSet, whose row says which of them it
+    /// replaced: the join reads the ReplicaSets of its rows' own query.
+    Itself,
     /// Its pods are those of the ReplicaSets it controls: a Deployment's.
     ReplicaSets,
 }
 
 impl Through {
-    /// How the resource `plural` of `group` reaches its pods, for the kinds a list joins them to;
+    /// How the resource `plural` of `group` reaches its pods, for the kinds whose pods are joined;
     /// none for the others, a CronJob's pods being its Jobs' and a pod's its own.
     pub fn of(group: &str, plural: &str) -> Option<Self> {
-        match twigo_kinds::by_plural(group, plural)?.reach()? {
+        let kind = twigo_kinds::by_plural(group, plural)?;
+        match kind.reach()? {
+            Reach::Owns if *kind == REPLICA_SETS => Some(Self::Itself),
             Reach::Owns => Some(Self::Directly),
             Reach::Through(made) if *made == REPLICA_SETS => Some(Self::ReplicaSets),
             Reach::Pod | Reach::Through(_) => None,
@@ -258,8 +263,8 @@ fn without(delta: Delta<Row>, namespaces: &[String]) -> Delta<Row> {
 }
 
 impl Hub {
-    /// The join of a list of `rows`' resource, which reaches its pods `through`, in the
-    /// namespaces `rows` names. It subscribes to nothing until it is first read.
+    /// The join of `rows`, of a resource that reaches its pods `through`, in the namespaces `rows`
+    /// names. It subscribes to nothing until it is first read.
     pub fn join(&self, rows: &Query, through: Through) -> Join {
         let hub = self.clone();
         let query = |resource: &twigo_kinds::Kind| Query {
@@ -270,11 +275,15 @@ impl Hub {
             selectors: Selectors::default(),
         };
         let pods = query(&PODS);
-        let replica_sets = (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS));
+        let replica_sets = match through {
+            Through::Directly => None,
+            Through::Itself => Some(rows.clone()),
+            Through::ReplicaSets => Some(query(&REPLICA_SETS)),
+        };
         Join {
             state: PodsJoin::Read,
             opening: Some(Opening::Asked(
-                async move { hub.open(pods, replica_sets).await }.boxed(),
+                async move { hub.open(pods, replica_sets, through).await }.boxed(),
             )),
             held: None,
             unowned: Vec::new(),
@@ -283,8 +292,9 @@ impl Hub {
 
     /// Subscribes to `pods`, and to `replica_sets`, unless either would take an upstream for more
     /// namespaces than the share of the context's watches that a list may take: those it names,
-    /// or for all namespaces those it resolves to.
-    async fn open(&self, pods: Query, replica_sets: Option<Query>) -> Opened {
+    /// or for all namespaces those it resolves to. The ReplicaSets of a ReplicaSet's rows are
+    /// those rows' own, whose upstreams the rows already hold, so only its pods count.
+    async fn open(&self, pods: Query, replica_sets: Option<Query>, through: Through) -> Opened {
         let mut namespaces = pods.namespaces.clone();
         namespaces.sort();
         namespaces.dedup();
@@ -302,7 +312,10 @@ impl Hub {
                 .await;
             };
             let past = if namespaces.is_empty() {
-                self.all_past(&pods, replica_sets.as_ref(), share).await
+                let counted = replica_sets
+                    .as_ref()
+                    .filter(|_| through == Through::ReplicaSets);
+                self.all_past(&pods, counted, share).await
             } else {
                 namespaces.len() > share
             };

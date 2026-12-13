@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
 use twigo_ipc::{ColumnKind, ErrorCode, Gvr, ListQuery, PodsJoin, ValueCount, ViewState};
-use twigo_kinds::DEPLOYMENTS;
+use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS};
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
@@ -918,10 +918,13 @@ async fn the_join_of_a_deployments_list_is_made_of_pods_and_replica_sets_it_name
         Through::of(DEPLOYMENTS.group, DEPLOYMENTS.plural),
         Some(Through::ReplicaSets)
     );
+    assert_eq!(
+        Through::of(REPLICA_SETS.group, REPLICA_SETS.plural),
+        Some(Through::Itself)
+    );
     for (group, plural) in [
         ("apps", "statefulsets"),
         ("apps", "daemonsets"),
-        ("apps", "replicasets"),
         ("batch", "jobs"),
     ] {
         assert_eq!(
@@ -1039,4 +1042,102 @@ async fn a_replica_set_that_replaced_its_failed_pod_or_was_scaled_to_none_is_hea
     sized(&list.fake, "full", None, 3, 2);
     list.until(counts_are(&[("healthy", 2), ("failing", 1)]))
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_sets_list_reads_its_replica_sets_from_its_own_upstream() {
+    let fake = cluster();
+    fake.print_replica_sets();
+    sized(&fake, "full", None, 3, 3);
+    pod(&fake, "full-evicted", ("ReplicaSet", "full"), "Evicted");
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "replicasets", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("healthy", 1)])).await;
+    assert_eq!(list.hub.upstreams("replicasets"), 1);
+    assert_eq!(list.hub.subscribers("replicasets"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_sets_list_whose_own_namespaces_pass_its_share_still_reads_its_pods() {
+    let fake = cluster();
+    fake.print_replica_sets();
+    fake.allow(None, "list", "pods");
+    for name in [NAMESPACE, "a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "replicasets");
+    }
+    sized(&fake, "short", None, 3, 2);
+    pod(&fake, "short-evicted", ("ReplicaSet", "short"), "Evicted");
+    let mut list = Joined::open(
+        fake,
+        Budgets {
+            watches: 12,
+            ..Budgets::default()
+        },
+        query("apps", "replicasets", &[]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1)])).await;
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+    assert_eq!(list.hub.upstreams("replicasets"), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_sets_list_names_a_namespace_whose_replica_sets_are_refused_among_those_whose_pods_were_not_read()
+ {
+    let fake = cluster();
+    fake.print_replica_sets();
+    sized(&fake, "full", None, 3, 3);
+    fake.state()
+        .forbidden
+        .insert("/apis/apps/v1/namespaces/b/replicasets".to_owned());
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "replicasets", &[NAMESPACE, "b"]),
+    )
+    .await;
+    list.until(|list| matches!(list.joined, Some(PodsJoin::RefusedIn { .. })))
+        .await;
+    list.until(counts_are(&[("healthy", 1)])).await;
+    let Some(PodsJoin::RefusedIn { namespaces, error }) = &list.joined else {
+        panic!("refused in some: {:?}", list.joined);
+    };
+    assert_eq!(namespaces, &["b"]);
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_set_of_all_namespaces_that_replaced_its_failed_pod_is_never_failing_while_they_settle()
+ {
+    let fake = cluster();
+    fake.print_replica_sets();
+    fake.allow(None, "list", "pods");
+    for name in [NAMESPACE, "a", "b", "c", "d", "e", "f", "g", "h"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "replicasets");
+    }
+    fake.state().reviews_take = Duration::from_secs(1);
+    sized(&fake, "full", None, 3, 3);
+    pod(&fake, "full-evicted", ("ReplicaSet", "full"), "Evicted");
+    let mut list = Joined::open(fake, Budgets::default(), query("apps", "replicasets", &[])).await;
+    let failing = std::cell::Cell::new(false);
+    list.until(|list| {
+        failing.set(failing.get() || list.counted().iter().any(|(value, _)| *value == "failing"));
+        counts_are(&[("healthy", 1)])(list)
+    })
+    .await;
+    sleep(Duration::from_secs(30)).await;
+    list.until(|list| {
+        failing.set(failing.get() || list.counted().iter().any(|(value, _)| *value == "failing"));
+        list.batches.is_empty()
+    })
+    .await;
+    assert!(!failing.get(), "{:?}", list.counted());
+    assert_eq!(list.hub.upstreams("replicasets"), 9);
+    assert_eq!(list.hub.subscribers("replicasets"), 18);
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use twigo_ipc::PodsJoin;
 
 use super::QueryView;
-use crate::hub::{Delta, JoinRead};
+use crate::hub::JoinRead;
 use crate::owners::{Changed, Owners, Standing};
 use crate::store::RowKey;
 use crate::table::Row;
@@ -53,16 +53,6 @@ impl QueryView {
     /// Whether the list reads the pods of its rows, and why not, as the webview is told.
     pub(super) fn joined(&self) -> Option<&PodsJoin> {
         self.pods.as_ref().map(|pods| &pods.state)
-    }
-
-    /// A list of ReplicaSets reads which of its pods each replaced from its own rows, which come
-    /// before they are placed.
-    pub(super) fn take_replica_sets(&mut self, delta: &Delta<Row>) {
-        if self.spec.replica_sets
-            && let Some(pods) = &mut self.pods
-        {
-            pods.owners.replica_sets(delta);
-        }
     }
 
     pub(super) fn health_of(&self, row: &Row) -> Health {

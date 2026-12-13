@@ -300,6 +300,8 @@ impl Inner {
 }
 
 #[cfg(test)]
+mod join_tests;
+#[cfg(test)]
 pub(crate) mod live;
 #[cfg(test)]
 mod parts_tests;
