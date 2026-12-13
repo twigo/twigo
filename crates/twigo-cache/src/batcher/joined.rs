@@ -646,6 +646,77 @@ async fn a_list_of_all_namespaces_asks_whether_its_pods_and_replica_sets_are_wit
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_past_its_share_asks_whether_its_replica_sets_are_within_it_only_once_its_pods_are()
+{
+    let fake = cluster();
+    checkout(&fake);
+    allowed_per_namespace(&fake, 40);
+    let budgets = Budgets {
+        watches: 12,
+        ..Budgets::default()
+    };
+    let (hub, clients) = fake.hub(budgets);
+    let query = query("apps", "deployments", &[]);
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    sleep(Duration::from_secs(60)).await;
+    let before = fake.count("selfsubjectaccessreviews");
+    let mut list = Joined::spawn(fake, hub, clients, rows, &query);
+    list.until(|list| list.joined == Some(PodsJoin::PastShare))
+        .await;
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(
+        list.fake.count("selfsubjectaccessreviews") - before,
+        42,
+        "the pods' cluster-wide review and one for each of the 41 namespaces"
+    );
+}
+
+fn namespace_lists(fake: &Fake) -> usize {
+    fake.state()
+        .requests
+        .iter()
+        .filter(|(_, uri)| uri.split('?').next() == Some("/api/v1/namespaces"))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_opened_again_asks_the_cluster_nothing_to_join_its_pods() {
+    let fake = cluster();
+    checkout(&fake);
+    allowed_per_namespace(&fake, 8);
+    let (hub, clients) = fake.hub(Budgets::default());
+    let query = query("apps", "deployments", &[]);
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    let mut first = Joined::spawn(
+        fake.clone(),
+        hub.clone(),
+        Arc::clone(&clients),
+        rows,
+        &query,
+    );
+    first
+        .until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    let asked = (
+        fake.count("selfsubjectaccessreviews"),
+        namespace_lists(&fake),
+    );
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    let mut again = Joined::spawn(fake.clone(), hub, clients, rows, &query);
+    again
+        .until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(again.joined, Some(PodsJoin::Read));
+    assert_eq!(
+        (
+            fake.count("selfsubjectaccessreviews"),
+            namespace_lists(&fake)
+        ),
+        asked
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_closed_while_its_join_opens_asks_nothing_more_for_its_pods() {
     let fake = cluster();
     checkout(&fake);

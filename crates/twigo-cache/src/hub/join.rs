@@ -4,11 +4,12 @@
 //! reads them, in a task of its own where that takes more than one poll, and only while the list
 //! is within its share of its context's watches.
 
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 
+use futures::FutureExt;
 use futures::future::BoxFuture;
-use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
 use tokio::sync::oneshot;
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, Part, Parts, PodsJoin, ViewState};
@@ -283,7 +284,7 @@ impl Hub {
 
     /// Subscribes to `pods`, and to `replica_sets`, unless either would take an upstream for more
     /// namespaces than the share of the context's watches that a list may take: those it names,
-    /// or for all namespaces those it resolves to, both asked at once.
+    /// or for all namespaces those it resolves to.
     async fn open(&self, pods: Query, replica_sets: Option<Query>) -> Opened {
         let mut namespaces = pods.namespaces.clone();
         namespaces.sort();
@@ -302,12 +303,7 @@ impl Hub {
                 .await;
             };
             let past = if namespaces.is_empty() {
-                std::iter::once(&pods)
-                    .chain(&replica_sets)
-                    .map(|query| self.resolved_past(query, share))
-                    .collect::<FuturesUnordered<_>>()
-                    .any(|past| async move { past })
-                    .await
+                self.all_past(&pods, replica_sets.as_ref(), share).await
             } else {
                 namespaces.len() > share
             };
@@ -327,6 +323,32 @@ impl Hub {
             None => None,
         };
         Opened::Held(Held { pods, replica_sets })
+    }
+
+    /// Whether a subscription to all namespaces of `pods`, or then of `replica_sets`, would take
+    /// an upstream for more namespaces than `share`. The ReplicaSets are resolved only once the
+    /// pods are within it, since a list past it reads neither; but where what the pods resolve to
+    /// is not kept and the cluster has no more namespaces than `share`, neither can be past it,
+    /// and their subscriptions resolve both at once.
+    async fn all_past(&self, pods: &Query, replica_sets: Option<&Query>, share: usize) -> bool {
+        let mut resolving = pin!(self.resolved_past(pods, share));
+        let Some(replica_sets) = replica_sets else {
+            return resolving.await;
+        };
+        let pods_past = match futures::poll!(resolving.as_mut()) {
+            Poll::Ready(past) => past,
+            Poll::Pending => {
+                if self
+                    .namespaces(&pods.context)
+                    .await
+                    .is_ok_and(|names| names.len() <= share)
+                {
+                    return false;
+                }
+                resolving.await
+            }
+        };
+        pods_past || self.resolved_past(replica_sets, share).await
     }
 
     /// Whether a subscription to all namespaces of `query` would take an upstream for more
