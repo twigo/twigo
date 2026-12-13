@@ -26,7 +26,9 @@ fn replica_sets(object: &Value) -> Vec<Need> {
 }
 
 pub(crate) fn deployment_needs(object: &Value) -> Vec<Need> {
-    replica_sets(object)
+    let mut needs = replica_sets(object);
+    needs.extend(changes::back_off_need(object));
+    needs
 }
 
 /// Pods that are ready or updated against the ones wanted, short of them
@@ -122,7 +124,10 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     }
     sections.extend(match found {
         Some(Found::Listed { .. }) => {
-            changes::deployment(object, owned.as_deref().unwrap_or_default(), new)
+            let owned = owned.as_deref().unwrap_or_default();
+            let back_off = changes::back_off_need(object)
+                .and_then(|need| changes::back_off(fact(input.facts, &need), owned, input.pods));
+            changes::deployment(object, owned, new, back_off)
         }
         Some(Found::Unavailable { .. }) => changes::writers(object),
         None => None,

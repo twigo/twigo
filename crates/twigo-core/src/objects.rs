@@ -16,7 +16,9 @@ use twigo_cache::object::Object;
 use twigo_cache::owners::Owners;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Controlled, Fact, Found, Input, Need, Printed, absent, usage, waiting};
+use twigo_describe::{
+    Controlled, Fact, Found, Input, Need, Printed, Unwell, absent, usage, waiting,
+};
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
@@ -839,6 +841,13 @@ async fn follow_pods(
 
 /// The pods that fail or wait, by controller, as the describers read them.
 pub fn controlled(owners: &Owners) -> Vec<Controlled> {
+    let mut unwell: HashMap<&str, Vec<Unwell>> = HashMap::new();
+    for (uid, controller, restarts) in owners.unwell() {
+        unwell.entry(controller).or_default().push(Unwell {
+            uid: uid.to_owned(),
+            restarts,
+        });
+    }
     let mut controlled: Vec<Controlled> = owners
         .tallies()
         .map(|(uid, tally)| Controlled {
@@ -848,9 +857,13 @@ pub fn controlled(owners: &Owners) -> Vec<Controlled> {
             status: tally
                 .failing_status()
                 .map(|(status, count)| (status.to_owned(), count)),
+            pods: unwell.remove(uid).unwrap_or_default(),
         })
         .collect();
     controlled.sort_by(|a, b| a.controller.cmp(&b.controller));
+    for controlled in &mut controlled {
+        controlled.pods.sort_by(|a, b| a.uid.cmp(&b.uid));
+    }
     controlled
 }
 

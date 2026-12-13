@@ -892,6 +892,22 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
 }
 
 #[test]
+#[ignore = "waits for the recording of deployment-crashing"]
+fn a_recorded_crash_loop_says_the_back_off_events_of_its_two_pods() {
+    let (overview, _) = recorded_crash();
+    let changes = fields(&overview, "core.changes");
+    let said = shown(field(changes, "BackOff"));
+    assert!(
+        said.starts_with('×') && said.contains(" · 2 pods · last "),
+        "{said}: {WAITS_FOR_THE_RECORDING}"
+    );
+    assert_eq!(
+        shown(field(changes, "Limits")),
+        "Events live an hour; managedFields keep each manager's last write."
+    );
+}
+
+#[test]
 fn what_a_revision_does_depends_on_the_status_its_pods_print() {
     for (status, said) in [
         ("ImagePullBackOff", "Revision 2 cannot pull its image"),
@@ -948,6 +964,7 @@ fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_alway
         failing: 0,
         waiting: 2,
         status: None,
+        pods: Vec::new(),
     };
     assert_eq!(words(&[waiting]), unknown, "a pod that waits is none");
 }
@@ -1304,6 +1321,7 @@ fn failing(controller: &str, failing: u32, status: &str, printing: u32) -> Contr
         failing,
         waiting: 0,
         status: Some((status.to_owned(), printing)),
+        pods: Vec::new(),
     }
 }
 

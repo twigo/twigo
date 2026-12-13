@@ -9,23 +9,36 @@
 //! [`capmanagers.go`](https://github.com/kubernetes/apimachinery/blob/v0.37.3/pkg/util/managedfields/internal/capmanagers.go#L36-L44)).
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use twigo_ipc::{Block, Section, Value as Shown};
+use twigo_ipc::{Block, ObjectEvent, Section, Value as Shown};
+use twigo_kinds::EVENTS;
 
+use crate::events::{event, newest_first};
 use crate::revisions::normalised;
-use crate::show::{Fields, Summary, code, list, plain, section};
-use crate::text;
+use crate::show::{Fields, Summary, code, counted, list, plain, section};
 use crate::workloads::revision_of;
+use crate::{Controlled, Found, Need, Unwell, text};
 
 /// The manager the API server merges the oldest update entries into.
 const ANCIENT: &str = "ancient-changes";
 
-const LIMITS: &str = "managedFields keep each manager's last write.";
-
 const FIELDS: usize = 6;
 const WRITERS: usize = 3;
+const RESTARTS: usize = 4;
+
+/// What the section cannot tell: a manager's entry holds its last write only, and the API server
+/// keeps an event an hour
+/// ([`options.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/controlplane/apiserver/options/options.go#L129)).
+fn limits(events: bool) -> &'static str {
+    if events {
+        "Events live an hour; managedFields keep each manager's last write."
+    } else {
+        "managedFields keep each manager's last write."
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
@@ -278,7 +291,12 @@ fn writer(object: &Value, changed: &[Change]) -> Option<String> {
 /// A Deployment's What changed: the revision it runs, when its ReplicaSet was made, who wrote the
 /// fields that differ from the revision before it, and those fields. Where it runs no revision
 /// its ReplicaSets show, it says who wrote its template.
-pub(crate) fn deployment(object: &Value, owned: &[&Value], new: Option<&Value>) -> Option<Section> {
+pub(crate) fn deployment(
+    object: &Value,
+    owned: &[&Value],
+    new: Option<&Value>,
+    back_off: Option<Shown>,
+) -> Option<Section> {
     let Some((new, number)) = new.and_then(|new| Some((new, revision_of(new)?))) else {
         return writers(object);
     };
@@ -312,7 +330,9 @@ pub(crate) fn deployment(object: &Value, owned: &[&Value], new: Option<&Value>) 
         plain(by.clone().unwrap_or_else(|| "not known".to_owned())),
     );
     rows.maybe("Changed", list(said(&changed)));
-    rows.add("Limits", plain(LIMITS));
+    let limits = limits(back_off.is_some());
+    rows.maybe("BackOff", back_off);
+    rows.add("Limits", plain(limits));
     let mut summary = Summary::default().part(format!("revision {number}"));
     if let Some(at) = created {
         summary = summary.ago("", at);
@@ -324,6 +344,97 @@ pub(crate) fn deployment(object: &Value, owned: &[&Value], new: Option<&Value>) 
             "What changed",
             vec![Block::Fields { fields: rows.0 }],
         )
+    })
+}
+
+/// The events of a Deployment's pods that say a container backs off, which the kubelet reports on
+/// the pod, never on the Deployment ([`event.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/kubelet/events/event.go#L27)):
+/// the events of its namespace by their reason.
+pub(crate) fn back_off_need(object: &Value) -> Option<Need> {
+    Some(Need {
+        resource: EVENTS.resource(),
+        namespace: Some(text(&object["metadata"]["namespace"])?),
+        field_selector: Some("reason=BackOff".to_owned()),
+        label_selector: None,
+    })
+}
+
+/// What the BackOff events of a Deployment's pods that fail or wait say: how many there are, of
+/// how many pods, and when the last came; where none is left, how often those pods restarted.
+/// Nothing while the events are not listed, and where none of its pods fails or waits.
+pub(crate) fn back_off(
+    events: Option<&Found>,
+    owned: &[&Value],
+    pods: &[Controlled],
+) -> Option<Shown> {
+    let unwell: Vec<&Unwell> = owned
+        .iter()
+        .filter_map(|replica_set| replica_set["metadata"]["uid"].as_str())
+        .flat_map(|uid| pods.iter().filter(move |pods| pods.controller == uid))
+        .flat_map(|pods| &pods.pods)
+        .collect();
+    if unwell.is_empty() {
+        return None;
+    }
+    let listed: &[Value] = match events? {
+        Found::Listed { objects } => objects,
+        Found::Unavailable { .. } => &[],
+    };
+    let mut told: Vec<ObjectEvent> = Vec::new();
+    let mut of: HashSet<&str> = HashSet::new();
+    for object in listed {
+        let uid = object["regarding"]["uid"]
+            .as_str()
+            .filter(|uid| unwell.iter().any(|pod| pod.uid == *uid));
+        if let Some(uid) = uid {
+            told.push(event(object));
+            of.insert(uid);
+        }
+    }
+    newest_first(&mut told);
+    if let Some(newest) = told.first() {
+        let count: u64 = told.iter().map(|event| u64::from(event.count)).sum();
+        let summary = Summary::default()
+            .part(format!("×{count}"))
+            .part(counted(of.len(), "pod"));
+        let summary = match &newest.last {
+            Some(at) => summary.ago("last ", at.clone()),
+            None => summary,
+        };
+        return Some(Shown::Spans {
+            spans: summary.done(),
+        });
+    }
+    let mut restarts: Vec<u32> = unwell
+        .iter()
+        .map(|pod| pod.restarts)
+        .filter(|restarts| *restarts > 0)
+        .collect();
+    restarts.sort_unstable_by(|a, b| b.cmp(a));
+    restarted(&restarts).map(|said| plain(format!("none left · {said}")))
+}
+
+/// `2 pods restarted 12 and 9 times`, the counts most first.
+fn restarted(counts: &[u32]) -> Option<String> {
+    let (most, _) = counts.split_first()?;
+    let pods = counted(counts.len(), "pod");
+    Some(match counts {
+        [only] => format!(
+            "{pods} restarted {}",
+            if *only == 1 {
+                "1 time".to_owned()
+            } else {
+                format!("{only} times")
+            }
+        ),
+        [init @ .., last] if counts.len() <= RESTARTS => format!(
+            "{pods} restarted {} and {last} times",
+            init.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => format!("{pods} restarted up to {most} times"),
     })
 }
 
@@ -364,7 +475,7 @@ pub(crate) fn writers(object: &Value) -> Option<Section> {
                 .collect(),
         ),
     );
-    rows.add("Limits", plain(LIMITS));
+    rows.add("Limits", plain(limits(false)));
     Some(Section {
         summary: said(newest),
         ..section(
@@ -433,7 +544,7 @@ mod tests {
             replica_set("3", template("api:3")),
             replica_set("4", template("api:4")),
         );
-        deployment(&object, &[&old, &new], Some(&new)).unwrap()
+        deployment(&object, &[&old, &new], Some(&new), None).unwrap()
     }
 
     fn row<'a>(section: &'a Section, label: &str) -> Option<&'a Shown> {
@@ -628,7 +739,7 @@ mod tests {
         };
         let object = json!({ "metadata": { "name": "api" }, "spec": { "template": many("b") } });
         let (old, new) = (replica_set("3", many("a")), replica_set("4", many("b")));
-        let section = deployment(&object, &[&old, &new], Some(&new)).unwrap();
+        let section = deployment(&object, &[&old, &new], Some(&new), None).unwrap();
         let Some(Shown::List { items }) = row(&section, "Changed") else {
             panic!("{:?}", row(&section, "Changed"));
         };
@@ -646,7 +757,7 @@ mod tests {
             "spec": { "template": template("api:1") }
         });
         let first = replica_set("1", template("api:1"));
-        let section = deployment(&object, &[&first], Some(&first)).unwrap();
+        let section = deployment(&object, &[&first], Some(&first), None).unwrap();
         assert_eq!(by(&section), "kubectl-client-side-apply");
         assert!(row(&section, "Changed").is_none());
     }
@@ -691,6 +802,161 @@ mod tests {
         );
         assert_eq!(text_of(&section.summary), "ci-deploy · <ago>");
         assert!(writers(&json!({ "metadata": {} })).is_none());
+    }
+
+    fn pods_of(controller: &str, restarts: &[u32]) -> Controlled {
+        Controlled {
+            controller: controller.to_owned(),
+            failing: u32::try_from(restarts.len()).unwrap(),
+            waiting: 0,
+            status: None,
+            pods: restarts
+                .iter()
+                .enumerate()
+                .map(|(at, restarts)| Unwell {
+                    uid: format!("{controller}-pod-{at}"),
+                    restarts: *restarts,
+                })
+                .collect(),
+        }
+    }
+
+    fn back_off_event(pod: &str, count: u64, last: &str) -> Value {
+        json!({
+            "reason": "BackOff",
+            "type": "Warning",
+            "regarding": { "kind": "Pod", "uid": pod },
+            "series": { "count": count, "lastObservedTime": last },
+            "eventTime": "2026-12-01T10:00:00.000000Z",
+        })
+    }
+
+    fn back_off_of(events: Option<Found>, pods: &[Controlled]) -> Option<String> {
+        let (old, new) = (
+            replica_set("3", template("a")),
+            replica_set("4", template("b")),
+        );
+        let (mut old, mut new) = (old, new);
+        old["metadata"]["uid"] = json!("rs-3");
+        new["metadata"]["uid"] = json!("rs-4");
+        back_off(events.as_ref(), &[&old, &new], pods).map(|said| match said {
+            Shown::Text { text } => text,
+            Shown::Spans { spans } => spans
+                .iter()
+                .map(|span| match span {
+                    twigo_ipc::Span::Text { text } => text.as_str(),
+                    twigo_ipc::Span::Ago { at } | twigo_ipc::Span::Until { at } => at.as_str(),
+                })
+                .collect(),
+            other => panic!("{other:?}"),
+        })
+    }
+
+    fn listed(objects: Vec<Value>) -> Option<Found> {
+        Some(Found::Listed { objects })
+    }
+
+    #[test]
+    fn the_back_off_events_of_the_pods_that_fail_are_counted_with_their_pods_and_the_last_time() {
+        let events = listed(vec![
+            back_off_event("rs-4-pod-0", 7, "2026-12-01T10:12:00.000000Z"),
+            back_off_event("rs-4-pod-1", 5, "2026-12-01T10:11:00.000000Z"),
+            back_off_event("rs-3-pod-0", 40, "2026-12-01T10:13:00.000000Z"),
+            back_off_event("somebody-else", 99, "2026-12-01T10:14:00.000000Z"),
+        ]);
+        let pods = [
+            pods_of("rs-4", &[12, 9]),
+            pods_of("rs-3", &[1]),
+            pods_of("other", &[3]),
+        ];
+        assert_eq!(
+            back_off_of(events, &pods).as_deref(),
+            Some("×52 · 3 pods · last 2026-12-01T10:13:00.000000Z"),
+            "the pods of its ReplicaSets, whichever revision, and no other's"
+        );
+    }
+
+    #[test]
+    fn where_no_back_off_event_is_left_the_restarts_of_the_pods_that_fail_say_how_often() {
+        let pods = |restarts: &[u32]| [pods_of("rs-4", restarts)];
+        for events in [
+            listed(vec![]),
+            Some(Found::Unavailable {
+                message: "no".to_owned(),
+            }),
+        ] {
+            assert_eq!(
+                back_off_of(events.clone(), &pods(&[9, 12])).as_deref(),
+                Some("none left · 2 pods restarted 12 and 9 times")
+            );
+            assert_eq!(
+                back_off_of(events.clone(), &pods(&[1])).as_deref(),
+                Some("none left · 1 pod restarted 1 time")
+            );
+            assert_eq!(
+                back_off_of(events.clone(), &pods(&[2, 0, 7])).as_deref(),
+                Some("none left · 2 pods restarted 7 and 2 times"),
+                "a pod that never restarted is none of them"
+            );
+            assert_eq!(
+                back_off_of(events.clone(), &pods(&[1, 2, 3, 4, 5])).as_deref(),
+                Some("none left · 5 pods restarted up to 5 times")
+            );
+            assert_eq!(back_off_of(events, &pods(&[0, 0])), None);
+        }
+    }
+
+    #[test]
+    fn nothing_is_said_of_back_offs_before_the_events_are_listed_or_where_no_pod_fails() {
+        let pods = [pods_of("rs-4", &[12])];
+        assert_eq!(back_off_of(None, &pods), None);
+        assert_eq!(back_off_of(listed(vec![]), &[]), None);
+        assert_eq!(back_off_of(listed(vec![]), &[pods_of("rs-4", &[])]), None);
+    }
+
+    #[test]
+    fn the_events_of_a_namespace_by_their_reason_are_what_a_deployment_needs() {
+        let need = back_off_need(&json!({ "metadata": { "namespace": "payments" } })).unwrap();
+        assert_eq!(
+            (
+                need.resource.group.as_str(),
+                need.resource.resource.as_str(),
+                need.namespace.as_deref(),
+                need.field_selector.as_deref()
+            ),
+            (
+                "events.k8s.io",
+                "events",
+                Some("payments"),
+                Some("reason=BackOff")
+            )
+        );
+        assert!(back_off_need(&json!({ "metadata": {} })).is_none());
+    }
+
+    #[test]
+    fn the_limits_name_events_only_where_the_section_says_back_offs() {
+        let object =
+            json!({ "metadata": { "name": "api" }, "spec": { "template": template("api:4") } });
+        let (old, new) = (
+            replica_set("3", template("api:3")),
+            replica_set("4", template("api:4")),
+        );
+        let limits = |back_off: Option<Shown>| {
+            let section = deployment(&object, &[&old, &new], Some(&new), back_off).unwrap();
+            match row(&section, "Limits") {
+                Some(Shown::Text { text }) => text.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            limits(None),
+            "managedFields keep each manager's last write."
+        );
+        assert_eq!(
+            limits(Some(plain("none left"))),
+            "Events live an hour; managedFields keep each manager's last write."
+        );
     }
 
     #[test]

@@ -96,7 +96,7 @@ fn rolling_out(fake: &Fake) {
     }
 }
 
-fn pod(fake: &Fake, name: &str, replica_set: &str, status: &str) {
+fn pod(fake: &Fake, name: &str, replica_set: &str, status: &str, restarts: &str) {
     put(
         fake,
         "",
@@ -116,7 +116,7 @@ fn pod(fake: &Fake, name: &str, replica_set: &str, status: &str) {
                     "controller": true,
                 }],
             },
-            "status": { "printed": status },
+            "status": { "printed": status, "restarts": restarts },
         }),
     );
 }
@@ -130,25 +130,71 @@ fn cluster() -> Fake {
             ("Name", "string"),
             ("Ready", "string"),
             ("Status", "string"),
+            ("Restarts", "string"),
         ],
         |object| {
             vec![
                 object["metadata"]["name"].clone(),
                 json!("0/1"),
                 object["status"]["printed"].clone(),
+                object["status"]["restarts"].clone(),
             ]
         },
     );
     rolling_out(&fake);
-    for at in 0..2 {
+    for (at, restarts) in ["12 (2m ago)", "9 (30s ago)"].into_iter().enumerate() {
         pod(
             &fake,
             &format!("checkout-api-4-{at}"),
             "checkout-api-4",
             "CrashLoopBackOff",
+            restarts,
         );
     }
     fake
+}
+
+fn back_off(fake: &Fake, pod: &str, count: u64, last: &str) {
+    put(
+        fake,
+        "events.k8s.io",
+        "events",
+        json!({
+            "apiVersion": "events.k8s.io/v1",
+            "kind": "Event",
+            "metadata": { "name": format!("{pod}.back-off"), "namespace": NAMESPACE },
+            "regarding": { "kind": "Pod", "namespace": NAMESPACE, "name": pod, "uid": format!("uid-{pod}") },
+            "reason": "BackOff",
+            "type": "Warning",
+            "note": "Back-off restarting failed container api",
+            "reportingController": "kubelet",
+            "eventTime": "2026-12-01T10:00:00.000000Z",
+            "series": { "count": count, "lastObservedTime": last },
+        }),
+    );
+}
+
+fn back_off_row(overview: &Overview) -> Option<String> {
+    let changes = overview
+        .sections
+        .iter()
+        .find(|section| section.id == "core.changes")?;
+    let [Block::Fields { fields }] = &changes.blocks[..] else {
+        panic!("What changed's rows: {:?}", changes.blocks);
+    };
+    match &fields.iter().find(|field| field.label == "BackOff")?.value {
+        twigo_ipc::Value::Text { text } => Some(text.clone()),
+        twigo_ipc::Value::Spans { spans } => Some(
+            spans
+                .iter()
+                .map(|span| match span {
+                    twigo_ipc::Span::Text { text } => text.as_str(),
+                    twigo_ipc::Span::Ago { at } | twigo_ipc::Span::Until { at } => at.as_str(),
+                })
+                .collect(),
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 struct Page {
@@ -160,29 +206,34 @@ struct Page {
     sentence: Option<String>,
 }
 
+fn deployment_page(hub: &Hub, name: &str) -> (Opened, mpsc::UnboundedReceiver<ObjectBatch>) {
+    let object = hub
+        .object(
+            "kind-test",
+            DEPLOYMENTS.resource(),
+            Some(NAMESPACE.to_owned()),
+            name,
+        )
+        .unwrap();
+    let (sender, batches) = mpsc::unbounded_channel();
+    let opened = Opened::spawn(
+        hub.clone(),
+        Target {
+            context: "kind-test".to_owned(),
+            namespace: Some(NAMESPACE.to_owned()),
+        },
+        object,
+        OVERVIEW,
+        None,
+        move |batch| sender.send(batch).is_ok(),
+    );
+    (opened, batches)
+}
+
 impl Page {
     fn open(fake: Fake) -> Self {
         let (hub, clients) = fake.hub(Budgets::default());
-        let object = hub
-            .object(
-                "kind-test",
-                DEPLOYMENTS.resource(),
-                Some(NAMESPACE.to_owned()),
-                "checkout-api",
-            )
-            .unwrap();
-        let (sender, batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(
-            hub.clone(),
-            Target {
-                context: "kind-test".to_owned(),
-                namespace: Some(NAMESPACE.to_owned()),
-            },
-            object,
-            OVERVIEW,
-            None,
-            move |batch| sender.send(batch).is_ok(),
-        );
+        let (opened, batches) = deployment_page(&hub, "checkout-api");
         Self {
             fake,
             hub,
@@ -191,6 +242,25 @@ impl Page {
             batches,
             sentence: None,
         }
+    }
+
+    async fn until_it_counts(&mut self, wanted: &str) -> Overview {
+        let waited = async {
+            loop {
+                let batch = self.batches.recv().await.expect("the page runs");
+                self.opened.ack(batch.seq);
+                if let Some(overview) = batch.overview {
+                    let said = back_off_row(&overview);
+                    if said.as_deref() == Some(wanted) {
+                        return overview;
+                    }
+                    self.sentence = said;
+                }
+            }
+        };
+        timeout(Duration::from_secs(600), waited)
+            .await
+            .unwrap_or_else(|_| panic!("the page counted {wanted:?}, not {:?}", self.sentence))
     }
 
     async fn until_it_says(&mut self, wanted: &str) -> Overview {
@@ -251,6 +321,7 @@ async fn a_deployment_whose_pods_crash_says_so_until_they_run_again() {
             &format!("checkout-api-4-{at}"),
             "checkout-api-4",
             "Running",
+            "0",
         );
     }
     page.until_it_says("Rolling out revision 4: 2/5 updated, 3/5 ready")
@@ -270,6 +341,7 @@ async fn the_pods_are_read_only_while_the_overview_is_shown_and_never_by_a_kind_
     tokio::time::sleep(Duration::from_secs(5)).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(page.hub.subscribers("pods"), 0, "the pods are let go");
+    assert_eq!(page.hub.subscribers("events"), 0, "and so are the events");
     drop(page);
 
     let fake = cluster();
@@ -333,5 +405,57 @@ async fn a_deployment_whose_pods_the_cluster_refuses_says_what_it_always_did() {
     assert_eq!(
         page.sentence.as_deref(),
         Some("Rolling out revision 4: 2/5 updated, 3/5 ready")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_counts_the_back_off_events_of_its_pods_that_fail() {
+    let fake = cluster();
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    back_off(&fake, "checkout-api-3-0", 40, "2026-12-01T10:13:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_whose_back_off_events_are_gone_says_how_often_its_pods_restarted() {
+    let mut page = Page::open(cluster());
+    page.until_it_counts("none left · 2 pods restarted 12 and 9 times")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_events_of_a_namespace_are_one_upstream_for_every_deployment_page_in_it() {
+    let fake = cluster();
+    put(
+        &fake,
+        "apps",
+        "deployments",
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": { "name": "billing-api", "namespace": NAMESPACE, "uid": "uid-billing-api" },
+            "spec": { "replicas": 1 },
+        }),
+    );
+    let mut page = Page::open(fake);
+    page.until_it_counts("none left · 2 pods restarted 12 and 9 times")
+        .await;
+    assert_eq!(
+        page.hub.upstreams("events"),
+        2,
+        "its own events, and the namespace's BackOff events"
+    );
+    let (second, mut batches) = deployment_page(&page.hub, "billing-api");
+    while batches.recv().await.is_some_and(|batch| {
+        second.ack(batch.seq);
+        batch.overview.is_none()
+    }) {}
+    assert_eq!(
+        page.hub.upstreams("events"),
+        3,
+        "the second page adds its own events and shares the namespace's"
     );
 }

@@ -21,7 +21,8 @@ use crate::table::{Cell, Row};
 /// The column of a pods Table that holds what printPod prints as a pod's Status.
 const STATUS: &str = "Status";
 
-/// The column that holds how often its containers restarted: `3 (5m ago)`.
+/// The column that holds how often its containers restarted: `3`, or `3 (5m ago)` once one has a
+/// last restart.
 const RESTARTS: &str = "Restarts";
 
 /// What a workload's pods say, the worse of them first.
@@ -195,6 +196,14 @@ impl Owners {
             .unwrap_or_default()
     }
 
+    /// Each pod that fails or waits and has a controller, by its uid, with its controller and the
+    /// restarts it prints.
+    pub fn unwell(&self) -> impl Iterator<Item = (&str, &str, u32)> {
+        self.pods.iter().filter_map(|(uid, unwell)| {
+            Some((&**uid, unwell.controller()?, self.restarts(&unwell.row)))
+        })
+    }
+
     /// Takes in what changed in the pods' Table rows, and says which workloads' tallies changed.
     /// A pod with no controller belongs to no workload.
     pub fn pods(&mut self, delta: &Delta<Row>) -> Changed {
@@ -276,6 +285,7 @@ impl Owners {
                 *held.status == ***status
                     && held.tone == *tone
                     && held.controller() == controller(&row.meta)
+                    && self.restarts(&held.row) == self.restarts(row)
             }
             (None, None) => true,
             _ => false,
@@ -601,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_row_of_a_pod_that_stays_unwell_moves_the_index_and_no_tally() {
+    fn a_pod_that_restarts_again_moves_the_index_and_says_its_workloads() {
         let mut owners = owners(vec![set("rs-4", Some("api"))]);
         owners.pods(&reset(vec![restarted(
             "p1",
@@ -620,7 +630,7 @@ mod tests {
             )],
             &[],
         ));
-        assert!(said.is_empty());
+        assert_eq!(names(&said), ["api", "rs-4"]);
         assert!(owners.take_moved());
         assert_eq!(owners.failing().next().map(|f| f.restarts), Some(4));
         owners.pods(&changed(vec![pod("p9", Some("rs-4"), "Running")], &[]));
@@ -715,6 +725,69 @@ mod tests {
                 .collect(),
         ));
         assert!(owners.pods.is_empty() && owners.tallies.is_empty());
+    }
+
+    fn restarts(owners: &Owners) -> Vec<(String, String, u32)> {
+        let mut unwell: Vec<(String, String, u32)> = owners
+            .unwell()
+            .map(|(uid, controller, restarts)| (uid.to_owned(), controller.to_owned(), restarts))
+            .collect();
+        unwell.sort();
+        unwell
+    }
+
+    #[test]
+    fn a_pod_that_fails_says_how_often_it_restarted_where_its_row_prints_it() {
+        let mut owners = owners(vec![]);
+        owners.pods(&reset(vec![
+            restarted("p1", Some("rs-4"), "CrashLoopBackOff", "12 (3m ago)"),
+            restarted("p2", Some("rs-4"), "CrashLoopBackOff", "0"),
+            restarted("p3", Some("rs-4"), "ContainerCreating", "<unknown>"),
+            restarted("fine", Some("rs-4"), "Running", "5"),
+            pod("p4", Some("rs-4"), "Error"),
+        ]));
+        assert_eq!(
+            restarts(&owners),
+            [
+                ("p1".to_owned(), "rs-4".to_owned(), 12),
+                ("p2".to_owned(), "rs-4".to_owned(), 0),
+                ("p3".to_owned(), "rs-4".to_owned(), 0),
+                ("p4".to_owned(), "rs-4".to_owned(), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pod_that_restarted_again_changes_its_workload_and_one_that_did_not_changes_none() {
+        let mut owners = owners(vec![]);
+        owners.pods(&reset(vec![restarted(
+            "p1",
+            Some("db"),
+            "CrashLoopBackOff",
+            "3 (5m ago)",
+        )]));
+        let same = owners.pods(&changed(
+            vec![restarted(
+                "p1",
+                Some("db"),
+                "CrashLoopBackOff",
+                "3 (6m ago)",
+            )],
+            &[],
+        ));
+        assert!(same.is_empty());
+        let again = owners.pods(&changed(
+            vec![restarted(
+                "p1",
+                Some("db"),
+                "CrashLoopBackOff",
+                "4 (10s ago)",
+            )],
+            &[],
+        ));
+        assert_eq!(names(&again), ["db"]);
+        assert_eq!(restarts(&owners)[0].2, 4);
+        assert_eq!(owners.tally("db").map(|tally| tally.failing), Some(1));
     }
 
     #[test]

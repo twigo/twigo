@@ -76,6 +76,16 @@ pub struct Controlled {
     pub waiting: u32,
     /// The Status most of the failing pods print, and how many do.
     pub status: Option<(String, u32)>,
+    /// The pods that fail or wait, which the events of a workload's pods are told from.
+    #[serde(default)]
+    pub pods: Vec<Unwell>,
+}
+
+/// A pod that fails or waits, by its uid, with the restarts its row prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unwell {
+    pub uid: String,
+    pub restarts: u32,
 }
 
 /// Objects of one resource a describer reads besides its own.
