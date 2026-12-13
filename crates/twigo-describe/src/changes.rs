@@ -298,14 +298,40 @@ fn labelled<'a>(items: &'a [Value], keys: &[&str], by_name: bool) -> Option<Vec<
     unique.then_some(named)
 }
 
+/// The maps and structs of a pod template the API server holds atomic, which a manager owns
+/// whole at the field's own path, so it wrote each key that changed in one: `nodeSelector`
+/// ([`types.go`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L4437-L4438)),
+/// a variable's selectors ([`:2694`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2694),
+/// [`:2721`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2721),
+/// [`:2731`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2731),
+/// [`:2744`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2744),
+/// [`:2757`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2757)), a node
+/// affinity's selector and term ([`:3993`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3993),
+/// [`:4003`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L4003)), a label
+/// selector ([`meta/v1`](https://github.com/kubernetes/apimachinery/blob/v0.37.3/pkg/apis/meta/v1/types.go#L1338))
+/// and a volume's secret reference ([`:7850`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L7850)).
+/// An empty set elsewhere is a map or struct a manager wrote empty, which another may fill.
+const ATOMIC: &[&str] = &[
+    "nodeSelector",
+    "fieldRef",
+    "resourceFieldRef",
+    "configMapKeyRef",
+    "secretKeyRef",
+    "fileKeyRef",
+    "requiredDuringSchedulingIgnoredDuringExecution",
+    "preference",
+    "labelSelector",
+    "namespaceSelector",
+    "secretRef",
+    "nodePublishSecretRef",
+];
+
 fn owns(fields: &Value, steps: &[Step]) -> bool {
     let mut at = &fields["f:spec"]["f:template"];
     for step in steps {
-        match at.as_object() {
-            // A field owned with nothing beneath it is owned whole, as an atomic map is.
-            Some(set) if set.is_empty() => return true,
-            Some(_) => at = &at[step.key().as_str()],
-            None => return false,
+        at = &at[step.key().as_str()];
+        if matches!(step, Step::Field(name) if ATOMIC.contains(&name.as_str())) && at.is_object() {
+            return true;
         }
     }
     at.is_object()
@@ -935,6 +961,29 @@ mod tests {
                 .collect::<Vec<_>>()
         ));
         assert!(!owns(&json!({}), &path));
+    }
+
+    #[test]
+    fn a_manager_that_wrote_a_map_empty_does_not_own_what_another_wrote_in_it() {
+        let path = [
+            Step::Field("spec".to_owned()),
+            Step::Field("containers".to_owned()),
+            Step::Item {
+                name: "api".to_owned(),
+                key: json!({ "name": "api" }),
+            },
+            Step::Field("resources".to_owned()),
+            Step::Field("limits".to_owned()),
+            Step::Field("cpu".to_owned()),
+        ];
+        let empty = json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+            "k:{\"name\":\"api\"}": { ".": {}, "f:resources": {} }
+        } } } } });
+        let filled = json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+            "k:{\"name\":\"api\"}": { "f:resources": { "f:limits": { ".": {}, "f:cpu": {} } } }
+        } } } } });
+        assert!(!owns(&empty, &path));
+        assert!(owns(&filled, &path));
     }
 
     #[test]
