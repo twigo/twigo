@@ -704,6 +704,36 @@ test("what changed draws its rows wide only where the section has room for its l
   expect(stage(720)).toBe("wide");
 });
 
+test("what changed measures each manager beside its workload, so a row folds before it cuts either, and a manager that is cut still has its words in a tooltip", async () => {
+  const manager = "argocd-application-controller-of-the-platform-team";
+  await mountKube(
+    ready(
+      attentionBatch({
+        changes: {
+          state: "read",
+          total: 1,
+          refused: null,
+          writes: [write({ manager })],
+        },
+      }),
+      NO_NODES,
+    ),
+  );
+  const list = changed()?.querySelector("ul[data-stage]");
+  const widest = changed()?.querySelector("[aria-hidden] .w-max");
+  if (!list || !widest) throw new Error("no list, or no copy of the wide rows");
+  expect(widest.textContent).toBe(`checkout-api paymentsby ${manager}`);
+  const row = list.querySelector("li");
+  const shown = [...(row?.querySelectorAll("span") ?? [])].find(
+    (span) => span.textContent === `by ${manager}`,
+  );
+  expect(shown?.getAttribute("title")).toBe(manager);
+  layout.resize(widest, 900);
+  layout.resize(list, 920);
+  expect(list.getAttribute("data-stage")).toBe("wide");
+  expect(row?.className).toContain("minmax(12rem,max-content)");
+});
+
 test("what changed gives the age of a folded row the room of the wide row's, so that a tick moves no name", async () => {
   await mountKube(
     ready(

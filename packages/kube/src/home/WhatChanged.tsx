@@ -10,8 +10,8 @@ const CAUSE = "Pods began to fail after this change";
 const ROW =
   "grid items-baseline gap-x-3 border-b border-border-subtle py-[7px]";
 const FOLDED = "grid-cols-[minmax(0,1fr)_4.5rem]";
-const WIDE = "grid-cols-[7rem_minmax(0,1fr)_12rem_4.5rem]";
-const WIDEST = "grid-cols-[7rem_max-content_12rem_4.5rem]";
+const WIDE = "grid-cols-[7rem_minmax(0,1fr)_minmax(12rem,max-content)_4.5rem]";
+const WIDEST = "grid-cols-[7rem_max-content_minmax(12rem,max-content)_4.5rem]";
 
 /** The room and the widest row are two widths that each round to a pixel. */
 const ROUNDED = 1;
@@ -60,6 +60,7 @@ export function WhatChanged({ changes }: { changes: Changes }) {
                     workload={change.workload}
                     className="col-start-2"
                   />
+                  <Manager manager={change.manager} className="col-start-3" />
                 </div>
               ))}
             </div>
@@ -132,6 +133,23 @@ function Workload({
   );
 }
 
+function Manager({
+  manager,
+  className,
+}: {
+  manager: string;
+  className: string;
+}) {
+  return (
+    <span
+      className={cn("truncate text-xs text-support", className)}
+      title={manager}
+    >
+      by {manager}
+    </span>
+  );
+}
+
 function Row({ change, wide }: { change: Change; wide: boolean }) {
   return (
     <li
@@ -156,14 +174,10 @@ function Row({ change, wide }: { change: Change; wide: boolean }) {
         </span>
         <Workload workload={change.workload} />
       </div>
-      <span
-        className={cn(
-          "truncate text-xs text-support",
-          wide ? "col-start-3 row-start-1" : "col-start-1 row-start-2",
-        )}
-      >
-        by {change.manager}
-      </span>
+      <Manager
+        manager={change.manager}
+        className={wide ? "col-start-3 row-start-1" : "col-start-1 row-start-2"}
+      />
       <span
         className={cn(
           "row-start-1 text-right text-xs",
