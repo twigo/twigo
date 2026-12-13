@@ -63,11 +63,13 @@ impl QueryView {
         let Some(pods) = self.pods.as_ref().filter(|_| self.layout.health) else {
             return Health::default();
         };
+        if let Some(ended) = self.layout.ended(row) {
+            return ended;
+        }
         let standing = row
             .meta
             .uid
             .as_deref()
-            .filter(|_| !self.layout.ran_to_completion(row))
             .and_then(|uid| pods.owners.standing(uid));
         match standing {
             Some(Standing::Failing) => Health::Failing,

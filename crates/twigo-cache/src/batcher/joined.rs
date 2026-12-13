@@ -406,6 +406,32 @@ async fn a_job_that_ran_to_completion_is_healthy_whatever_the_pods_of_its_tries_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_job_that_failed_is_failing_though_its_pods_are_gone() {
+    let fake = cluster();
+    for (name, status) in [("load", "Failed"), ("seed", "Running")] {
+        fake.put(
+            "batch",
+            "jobs",
+            Some(NAMESPACE),
+            json!({
+                "kind": "PartialObjectMetadata",
+                "apiVersion": "meta.k8s.io/v1",
+                "metadata": { "name": name, "namespace": NAMESPACE, "uid": format!("uid-{name}") },
+                "status": { "job": status },
+            }),
+        );
+    }
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("batch", "jobs", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_replica_set_with_no_deployment_fails_with_its_own_pods() {
     let fake = cluster();
     for name in ["orphan", "fine"] {

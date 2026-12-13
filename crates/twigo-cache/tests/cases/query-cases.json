@@ -2348,6 +2348,93 @@
           }
         }
       ]
+    },
+    {
+      "name": "jobs",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Status",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Completions",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "migrate",
+          "created": "2026-10-01T00:00:00Z",
+          "labels": {},
+          "cells": ["migrate", "Complete", "1/1", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "load",
+          "created": "2026-10-02T00:00:00Z",
+          "labels": {},
+          "cells": ["load", "Failed", "0/1", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "seed",
+          "created": "2026-10-03T00:00:00Z",
+          "labels": {},
+          "cells": ["seed", "Running", "0/1", null]
+        }
+      ],
+      "pods": [
+        {
+          "of": "migrate",
+          "status": "Error"
+        },
+        {
+          "of": "seed",
+          "status": "Running"
+        }
+      ],
+      "cases": [
+        {
+          "name": "a Job's Status outranks its pods once it ended: healthy once Complete, failing once Failed though its pods are gone",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Health"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/load",
+              "kind-test/alpha/migrate",
+              "kind-test/alpha/seed"
+            ],
+            "counts": [
+              {
+                "value": "healthy",
+                "count": 2
+              },
+              {
+                "value": "failing",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

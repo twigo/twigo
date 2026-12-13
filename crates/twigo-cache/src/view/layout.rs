@@ -28,11 +28,12 @@ const MEMORY: &str = "Memory";
 /// The column Rust adds to a list of a kind that owns pods (ARCHITECTURE 3.4).
 const HEALTH: &str = "Health";
 /// The columns whose cells say a row's health besides its pods: a ratio of ready to wanted, as a
-/// Deployment's and a StatefulSet's, and a Job's Status, which reads this once it ran to
-/// completion (`printJob` in kubernetes v1.37.3).
+/// Deployment's and a StatefulSet's, and a Job's Status, which reads one of these once the Job
+/// ran to completion or failed (`printJob` in kubernetes v1.37.3).
 const READY: &str = "Ready";
 const STATUS: &str = "Status";
 const COMPLETE: &str = "Complete";
+const FAILED: &str = "Failed";
 
 /// What a query asks of its rows, checked once.
 #[derive(Debug, Clone)]
@@ -353,13 +354,15 @@ impl Layout {
         }
     }
 
-    /// Whether the row's Status says that its object ran to completion, whatever pods of its
-    /// earlier tries are left.
-    pub(super) fn ran_to_completion(&self, row: &Row) -> bool {
-        matches!(
-            self.status.and_then(|at| row.cells.get(at)),
-            Some(Cell::Text(text)) if &**text == COMPLETE
-        )
+    /// The health the row's Status says its object ended in, whatever pods of its tries are
+    /// left: healthy once it ran to completion, failing once it failed, as the job controller
+    /// deletes the pods that still run when it fails a Job.
+    pub(super) fn ended(&self, row: &Row) -> Option<Health> {
+        match self.status.and_then(|at| row.cells.get(at)) {
+            Some(Cell::Text(text)) if &**text == COMPLETE => Some(Health::Healthy),
+            Some(Cell::Text(text)) if &**text == FAILED => Some(Health::Failing),
+            _ => None,
+        }
     }
 
     fn cell<'a>(&self, row: &'a Row, joins: Joins<'_>, at: usize) -> Cow<'a, Cell> {
