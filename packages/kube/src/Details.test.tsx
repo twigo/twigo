@@ -910,7 +910,7 @@ test("while the object has not come, the stand-in draws what a poll brings to th
   expect(status()).toBe("Terminating");
 });
 
-test("while the object has not come, the stand-in leaves out the column the core joins and tones the Ready it stands for", async () => {
+test("while the object has not come, the stand-in leaves out the column the core joins and tones the Ready it stands for, in its pill as in its cell", async () => {
   const pending = testWorkbench(unanswered(serving(createFake())));
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
@@ -956,6 +956,10 @@ test("while the object has not come, the stand-in leaves out the column the core
     selector: "dt",
   }).nextElementSibling;
   expect(ready?.querySelector(".text-error")?.textContent).toBe("3/5");
+  const pill = within(aside)
+    .getAllByText("3/5")
+    .find((node) => node.classList.contains("rounded-full"));
+  expect(pill?.className).toContain("bg-error");
 });
 
 const STOPPED_POD: Selected = {

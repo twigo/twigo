@@ -12,7 +12,10 @@ export interface Verdict {
   readonly finished: boolean;
 }
 
-function worse(a: Tone | undefined, b: Tone | undefined): Tone | undefined {
+export function worse(
+  a: Tone | undefined,
+  b: Tone | undefined,
+): Tone | undefined {
   return a === "error" || b === "error" ? "error" : (a ?? b);
 }
 

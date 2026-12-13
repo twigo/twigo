@@ -22,7 +22,7 @@ import { ObjectViews } from "./object/ObjectViews";
 import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
-import { foundTone } from "./object/verdict";
+import { foundTone, worse } from "./object/verdict";
 import { useSecretReveal } from "./object/reveal";
 import { hasUsage } from "./object/figures";
 import { OBJECT_FILTERED, OBJECT_URI, useFiltered } from "./object/pageStates";
@@ -166,7 +166,10 @@ function Panel({
   const { verdict, strip, line } = useHeader({
     gvr,
     header,
-    found: foundTone(snapshot.overview),
+    found: worse(
+      foundTone(snapshot.overview),
+      rowTone(gvr, statusColumn(gvr), selected.columns, selected.row),
+    ),
     usage: snapshot.usage,
     row: cellOf,
   });
