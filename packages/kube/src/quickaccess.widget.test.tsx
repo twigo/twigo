@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createFake } from "@twigo/protocol/testing";
+import {
+  attention,
+  createFake,
+  podRow,
+  POD_COLUMNS,
+} from "@twigo/protocol/testing";
 import { mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -107,3 +112,74 @@ test.each([
     expect(workbench.spaces.state("prod-eu").namespaces).toEqual([name]);
   },
 );
+
+test("with the field empty quick access shows what needs attention, the recent editors and the lists, and how to search, and typing a name shows its pods", async () => {
+  const fake = createFake();
+  fake.reply("attention_query", () =>
+    attention({
+      total: 1,
+      causes: [
+        {
+          workload: {
+            group: "apps",
+            version: "v1",
+            kind: "Deployment",
+            namespace: "payments",
+            name: "checkout-api",
+          },
+          finding: {
+            tone: "danger",
+            title: "checkout-api can't start on revision 4",
+            detail: [],
+            message: null,
+            logs: null,
+          },
+          failing: 2,
+          pods: [],
+        },
+      ],
+    }),
+  );
+  fake.reply("list_query", ({ query }) => ({
+    total: query.text === null ? 12 : 1,
+    columns: [...POD_COLUMNS],
+    rows: query.text === null ? [] : [podRow("checkout-api-4-1")],
+    counts: null,
+    status: { state: "ready" },
+    parts: { count: 1, unready: [], omitted: 0 },
+  }));
+  const workbench = await mountKube(fake);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [{ uri: "twigo://prod-eu/list/v1/pods", title: "Pods" }],
+  }));
+  act(() => {
+    workbench.quickAccess.show("");
+  });
+  await settle();
+  const headings = screen
+    .getAllByRole("group")
+    .map((group) => group.getAttribute("aria-labelledby"))
+    .map((id) => document.getElementById(id ?? "")?.textContent);
+  expect(headings).toEqual(["Needs attention", "Recent", "Lists"]);
+  expect(
+    screen.getByText("checkout-api can't start on revision 4"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Type to find a pod by name; /regex/ and !name work too."),
+  ).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "checkout" },
+  });
+  await settle();
+  expect(
+    screen.getByRole("option", { name: /^checkout-api-4-1/ }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(
+      "Type to find a pod by name; /regex/ and !name work too.",
+    ),
+  ).toBeNull();
+  expect(screen.queryByRole("option", { name: /can't start/ })).toBeNull();
+});

@@ -162,6 +162,31 @@ test("a pick's notice says what its rows are, and shows with none", async () => 
   expect(screen.getByText("No results")).toBeTruthy();
 });
 
+test("a provider's tip shows quiet under its rows while the field is empty, and goes once a value is typed", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const rows: readonly QuickPickItem[] = [{ id: "alpha", label: "alpha" }];
+  const { registered } = provider("!", rows, {
+    tip: "Type to find an alpha.",
+  });
+  workbench.quickAccess.register(registered);
+  const { registered: bare } = provider("~", rows);
+  workbench.quickAccess.register(bare);
+  await opened(workbench, "!");
+  const tip = screen.getByText("Type to find an alpha.");
+  expect(tip.className).toContain("text-quiet");
+  expect(
+    screen.getByRole("listbox", { name: "Suggestions" }).contains(tip),
+  ).toBe(false);
+
+  fireEvent.change(input(), { target: { value: "!a" } });
+  await act(() => Promise.resolve());
+  expect(screen.queryByText("Type to find an alpha.")).toBeNull();
+
+  fireEvent.change(input(), { target: { value: "~" } });
+  await act(() => Promise.resolve());
+  expect(screen.queryByText("Type to find an alpha.")).toBeNull();
+});
+
 test("items loaded for another value are neither shown nor accepted, and an Enter meanwhile takes the rows of its own value", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const pending = new Map<string, (items: QuickPickItem[]) => void>();

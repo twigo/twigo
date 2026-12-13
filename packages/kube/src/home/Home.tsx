@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Gvr, ObjectRef, Resource } from "@twigo/protocol";
+import type { ObjectRef, Resource } from "@twigo/protocol";
 import {
   Count,
   KeyHints,
@@ -20,7 +20,7 @@ import {
 } from "@twigo/workbench";
 import { byHealth, statusColumn, type Health } from "../columns";
 import { useClusterVersion, useResources, type Loaded } from "../discovery";
-import { PODS } from "../kinds";
+import { DEPLOYMENTS, EVENTS, NODES, PODS } from "../kinds";
 import type { ListServices } from "../services";
 import { recentRow } from "../quickaccess";
 import { StoppedActions } from "../StoppedActions";
@@ -33,13 +33,6 @@ import { useAttention } from "./useAttention";
 import { useTally, type Tally } from "./useTally";
 import { WhatChanged } from "./WhatChanged";
 
-const NODES: Gvr = { group: "", version: "v1", resource: "nodes" };
-const DEPLOYMENTS: Gvr = {
-  group: "apps",
-  version: "v1",
-  resource: "deployments",
-};
-const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
 /** An event's Type when something went wrong, `corev1.EventTypeWarning`. */
 const WARNING = "Warning";
 

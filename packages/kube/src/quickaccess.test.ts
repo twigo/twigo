@@ -1,7 +1,14 @@
 import { act } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { listQuery, type ListedRows, type Resource } from "@twigo/protocol";
 import {
+  IpcError,
+  listQuery,
+  type Cause,
+  type ListedRows,
+  type Resource,
+} from "@twigo/protocol";
+import {
+  attention,
   context,
   createFake,
   podRow,
@@ -69,6 +76,7 @@ function scripted(): FakeBackend {
   fake.reply("cluster_version", { gitVersion: "v1.33.4" });
   fake.reply("namespaces_list", NAMESPACES);
   fake.reply("list_query", () => listed(AUTH_PODS));
+  fake.reply("attention_query", () => attention());
   return fake;
 }
 
@@ -491,17 +499,200 @@ async function withRecent() {
   return tools;
 }
 
-test("no prefix shows the space's recent editors first, newest first, then the pods", async () => {
-  const { run } = await withRecent();
+const CRASHING: Cause = {
+  workload: {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "payments",
+    name: "checkout-api",
+  },
+  finding: {
+    tone: "danger",
+    title: "checkout-api can't start on revision 4",
+    detail: [],
+    message: null,
+    logs: null,
+  },
+  failing: 2,
+  pods: ["checkout-api-4-1", "checkout-api-4-0"].map((name) => ({
+    group: "",
+    version: "v1",
+    kind: "Pod",
+    namespace: "payments",
+    name,
+  })),
+};
+
+const SHORT: Cause = {
+  workload: { ...CRASHING.workload, name: "web" },
+  finding: {
+    tone: "warning",
+    title: "web is short of ready",
+    detail: [],
+    message: null,
+    logs: null,
+  },
+  failing: 0,
+  pods: [],
+};
+
+const TOTALS: Readonly<Record<string, number>> = {
+  nodes: 6,
+  pods: 5000,
+  deployments: 12,
+  events: 400,
+};
+
+function counting(fake: FakeBackend) {
+  fake.reply("list_query", ({ query }) =>
+    listed([], { total: TOTALS[query.gvr.resource] ?? 0 }),
+  );
+}
+
+test("no prefix with the field empty shows what needs attention, then the recent editors, then the lists the home counts with their totals and their k9s words", async () => {
+  const { fake, run } = await withRecent();
+  fake.reply("attention_query", () =>
+    attention({ total: 2, causes: [CRASHING, SHORT] }),
+  );
+  counting(fake);
   const all = await run("");
-  const recent = all.items.filter((item) => item.group === "Recent");
-  expect(recent).toMatchObject([
+  const groups = [...new Set(all.items.map((item) => item.group))];
+  expect(groups).toEqual(["Needs attention", "Recent", "Lists"]);
+  const group = (name: string) =>
+    all.items.filter((item) => item.group === name);
+  expect(group("Needs attention")).toMatchObject([
+    {
+      label: "checkout-api can't start on revision 4",
+      description: "payments",
+      kind: "Deployment",
+      state: { tone: "error", label: "2 failing" },
+    },
+    { label: "checkout-api-4-1", description: "payments", kind: "Pod" },
+    { label: "checkout-api-4-0", description: "payments", kind: "Pod" },
+    {
+      label: "web is short of ready",
+      description: "payments",
+      kind: "Deployment",
+      iconTone: "warn",
+    },
+  ]);
+  expect(group("Recent")).toMatchObject([
     { label: "auth-api-config", description: "auth", kind: "ConfigMap" },
     { label: "Pods", description: "auth", kind: "List" },
     { label: "auth-api", description: "auth", kind: "Deployment" },
   ]);
-  expect(all.items.slice(0, 3)).toEqual(recent);
-  expect(all.items[3]?.group).toBe("Pods");
+  expect(group("Lists")).toMatchObject([
+    { label: "Nodes", description: "6 · :no" },
+    { label: "Pods", description: "5,000 · :po" },
+    { label: "Deployments", description: "12 · :deploy" },
+    { label: "Events", description: "400 · :ev" },
+  ]);
+  expect(all.items.every((item) => item.group !== "Pods")).toBe(true);
+});
+
+test("with the field empty it asks Rust for the causes of the space's namespaces and for each list's total without a row, and reads no pod by name", async () => {
+  const { fake, workbench, run } = await kube();
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    namespaces: ["auth", "ledger"],
+  }));
+  counting(fake);
+  await run("  ");
+  expect(fake.requests("attention_query")).toEqual([
+    { space: "prod-eu", namespaces: ["auth", "ledger"] },
+  ]);
+  const queries = fake.requests("list_query");
+  expect(queries.map(({ query }) => query.gvr.resource)).toEqual([
+    "nodes",
+    "pods",
+    "deployments",
+    "events",
+  ]);
+  for (const { query, rows } of queries) {
+    expect(rows).toBe(0);
+    expect(query.namespaces).toEqual(["auth", "ledger"]);
+    expect(query.text).toBeNull();
+  }
+});
+
+test("typing reads the pods by name and asks nothing of the attention", async () => {
+  const { fake, run } = await kube();
+  await run("auth-api");
+  expect(fake.requests("attention_query")).toEqual([]);
+  expect(fake.requests("list_query")).toHaveLength(1);
+});
+
+test("with the field empty the first five causes show, and a cause or a pod opens its object, a list its list, to the side with ⌘↵", async () => {
+  const { fake, workbench, run } = await kube();
+  const many = Array.from({ length: 7 }, (_, at) => ({
+    ...SHORT,
+    workload: { ...SHORT.workload, name: `web-${String(at)}` },
+  }));
+  fake.reply("attention_query", () =>
+    attention({ total: 8, causes: [CRASHING, ...many] }),
+  );
+  counting(fake);
+  const open = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
+  const { items, accept } = await run("");
+  expect(
+    items
+      .filter((item) => item.group === "Needs attention" && item.kind !== "Pod")
+      .map((item) => item.label),
+  ).toEqual([
+    "checkout-api can't start on revision 4",
+    "web is short of ready",
+    "web is short of ready",
+    "web is short of ready",
+    "web is short of ready",
+  ]);
+  await accept(0);
+  expect(open).toHaveBeenLastCalledWith(
+    "twigo://prod-eu/object/apps/v1/deployments/payments/checkout-api",
+    { side: false },
+  );
+  await accept(1, true);
+  expect(open).toHaveBeenLastCalledWith(
+    "twigo://prod-eu/object//v1/pods/payments/checkout-api-4-1",
+    { side: true },
+  );
+  const pods = items.findIndex((item) => item.label === "Pods");
+  await accept(pods);
+  expect(open).toHaveBeenLastCalledWith("twigo://prod-eu/list/v1/pods", {
+    side: false,
+  });
+});
+
+test("with the field empty a refused attention says why among its rows, and a list whose total cannot be had shows its word alone", async () => {
+  const { fake, run } = await kube();
+  fake.refuse("attention_query", "server.forbidden");
+  fake.reply("list_query", ({ query }) => {
+    if (query.gvr.resource === "pods")
+      throw new IpcError("server.forbidden", "You may not list pods.");
+    return listed([], { total: 12 });
+  });
+  const { items } = await run("");
+  expect(items[0]).toMatchObject({
+    group: "Needs attention",
+    disabled: true,
+    code: "server.forbidden",
+  });
+  const lists = items.filter((item) => item.group === "Lists");
+  expect(lists.map((item) => [item.label, item.description])).toEqual([
+    ["Nodes", "12 · :no"],
+    ["Pods", ":po"],
+    ["Deployments", "12 · :deploy"],
+    ["Events", "12 · :ev"],
+  ]);
+});
+
+test("the no-prefix provider says how to search, which the widget shows while the field is empty", async () => {
+  const { workbench } = await kube();
+  expect(workbench.quickAccess.resolve("")?.provider.tip).toBe(
+    "Type to find a pod by name; /regex/ and !name work too.",
+  );
 });
 
 test("no prefix shows the recent editors that match, best first, and opens one", async () => {
@@ -601,7 +792,7 @@ test("no prefix offers the pods of the namespaces that have listed while another
       },
     }),
   );
-  expect((await run("")).items.map(({ id }) => id)).toEqual(
+  expect((await run("api")).items.map(({ id }) => id)).toEqual(
     [...AUTH_PODS, LEDGER_POD].map(({ id }) => id),
   );
 });

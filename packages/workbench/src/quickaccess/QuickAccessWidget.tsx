@@ -393,6 +393,9 @@ function Open({ session }: { session: Session }) {
               ))}
             </QuickInputList>
           )}
+          {result.state === "ready" && unfiltered && provider?.tip && (
+            <p className="px-3 py-2 text-xs text-quiet">{provider.tip}</p>
+          )}
         </QuickInputBody>
         <Footer
           provider={provider}
