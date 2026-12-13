@@ -2887,7 +2887,8 @@ export type Trouble = { "state": "counted", failing: number, } | { "state": "fai
  */
 export type TroubleQuery = { 
 /**
- * Read again where a failed credential or a `401` stopped its count.
+ * Read each minute where a failed credential or a `401` stops the
+ * count of the others.
  */
 active: string | null, spaces: Array<SpaceScope>, };
 

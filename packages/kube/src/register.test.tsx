@@ -105,7 +105,7 @@ test("a space whose discovery failed shows an error dot, active or not", async (
   expect(dot("prod-eu")).toBe("ok");
 });
 
-test("the rail asks Rust to count the failing pods of its spaces in their scopes, again when the active space changes, and shows the latest answer", async () => {
+test("the rail asks Rust to count the failing pods of its spaces in their scopes, again when the active space changes, and shows the latest answer, a failed credential's waiting for the space to open only in the background", async () => {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));
   const workbench = await mountKube(fake);
@@ -138,7 +138,7 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   expect(tile("staging 2 pods failing")).toBeDefined();
   fireEvent.focus(tile("prod-eu"));
   expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted until you open the space: Unauthorized · server.unauthorized",
+    "Pods not counted: Unauthorized · server.unauthorized",
   );
   fireEvent.blur(tile("prod-eu"));
 
@@ -160,6 +160,13 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
           error: wire("server.forbidden", "pods is forbidden"),
         },
       },
+      {
+        space: "prod-eu",
+        trouble: {
+          state: "failed",
+          error: wire("server.unauthorized", "Unauthorized"),
+        },
+      },
     ]);
     before.push([
       { space: "staging", trouble: { state: "counted", failing: 7 } },
@@ -168,6 +175,11 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   fireEvent.focus(tile("staging"));
   expect(screen.getByRole("tooltip").textContent).toContain(
     "Pods not counted: you may not list them",
+  );
+  fireEvent.blur(tile("staging"));
+  fireEvent.focus(tile("prod-eu"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted until you open the space: Unauthorized · server.unauthorized",
   );
 });
 

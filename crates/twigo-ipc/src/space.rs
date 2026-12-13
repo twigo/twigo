@@ -67,7 +67,8 @@ pub enum ContextColor {
 /// its scope, and the space the person has active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TroubleQuery {
-    /// Read again where a failed credential or a `401` stopped its count.
+    /// Read each minute where a failed credential or a `401` stops the
+    /// count of the others.
     pub active: Option<String>,
     pub spaces: Vec<SpaceScope>,
 }
@@ -91,8 +92,8 @@ pub struct SpaceTrouble {
 pub enum Trouble {
     /// The pods of its scope whose Status the pod list calls Danger.
     Counted { failing: u32 },
-    /// Why it is not counted: until the space is active again for a failed
-    /// credential or a `401`, while the context's clients last for a `403`,
-    /// else until the next read.
+    /// Why it is not counted: while the space is not the active one for a
+    /// failed credential or a `401`, while the context's clients last for a
+    /// `403`, else until the next read.
     Failed { error: IpcError },
 }

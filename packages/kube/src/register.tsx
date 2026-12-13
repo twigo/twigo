@@ -387,7 +387,7 @@ function registerSpaceStatus(
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
       const version = versions.get(space);
-      const failing = failingOf(counts.get(space));
+      const failing = failingOf(counts.get(space), active);
       const known = {
         ...(version !== undefined && { version }),
         ...(failing && { failing }),
@@ -451,8 +451,15 @@ function followTrouble(
   follow();
 }
 
-/** What the rail draws of a space's count, or why it has none, in words. */
-function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
+/**
+ * What the rail draws of a space's count, or why it has none, in words: a
+ * failed credential stops the count of a space in the background until it
+ * is opened, and the active one's is read again at its next minute.
+ */
+function failingOf(
+  trouble: Trouble | undefined,
+  active: boolean,
+): SpaceCount | undefined {
   if (!trouble) return undefined;
   if (trouble.state === "counted") {
     const count = trouble.failing;
@@ -462,7 +469,7 @@ function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
     };
   }
   const { error } = trouble;
-  if (error.kind === "unauthorized")
+  if (error.kind === "unauthorized" && !active)
     return {
       uncounted: `Pods not counted until you open the space: ${errorOneLine(error)}`,
     };

@@ -278,6 +278,28 @@ async fn a_401_stops_a_space_until_it_is_active_again_and_a_403_stops_it_for_its
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_active_space_is_read_again_a_minute_after_a_401() {
+    let server = Server::default();
+    server.answer("a", Pods::Refused(401));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    core.space_open("kind-a").await.unwrap();
+    core.cluster_version("kind-a").await.unwrap();
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &[("kind-a", "a")])).await;
+    let first = testing::next(&mut sent).await;
+    assert_eq!(code(&first, "kind-a"), Some(ErrorCode::ServerUnauthorized));
+
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 1)]);
+    let reads = server.of("a");
+    assert_eq!(reads.len(), 2);
+    assert!(reads[1] - reads[0] >= Duration::from_secs(60));
+}
+
 #[tokio::test]
 async fn a_count_runs_no_credential_plugin() {
     let dir = tempfile::tempdir().unwrap();

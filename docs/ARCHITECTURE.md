@@ -468,7 +468,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     The gate takes such a list for a plain read, as any list of pods.
     The reads are the core's, whatever pages follow them: one at a time, and a space no sooner than a minute after its last read started.
     They go through the context's clients as they take only the credential kept (6.2), so no client is built and no plugin runs for them.
-    A failed credential or a `401` stops a space's reads until it is active again, and a `403` while the context keeps the clients that met it; any other failure is tried at the next minute.
+    A failed credential or a `401` stops a space's reads while it is not the active one, and a `403` while the context keeps the clients that met it; any other failure, and a failed credential of the active space, whose clients get a new one with the person's next request, is tried at the next minute.
     At the bench fixture's 20,131 pods that is 41 pages a minute per space; their bytes are not measured.
   - The home's What changed · last hour (4.1) is read the same way, with no upstream and no watch: when the home opens its attention, and no sooner than a minute after the last read of the same context and scope began, the Deployments, StatefulSets and DaemonSets of the scope are read once in pages of 500 as Metadata, a kind after another and a namespace after another where the scope names some, each page decoded as writes (3.3) on the blocking pool.
     What a read found is held for the context, as the last hour's writes only, until its minute has passed and the home asks again, so a home that hides and shows again within the minute reads nothing.
@@ -1264,7 +1264,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   Every tile draws them the same, the rail's, the home's header and the rows of the `ctx ` picker (`initials`, `packages/workbench/src/parts/spaceBadge.ts`).
   A tile whose context is read-only carries a lock on its other bottom corner, as far past the tile as the dot's cut-out, and an open lock while an unlock lifts that (6.4), the mode in words in its tooltip; a guarded context, which asks before a write and holds none back, has none.
   A tile whose space's pods the core has counted (3.2) carries on its top right corner, in the error tone, how many of them have a Status the pod list calls Danger, and nothing at zero; the tile's name and tooltip say it in words, `2 pods failing`, so `kind-prod-eu` is named `kind-prod-eu 2 pods failing`.
-  The tooltip says why a counted space has no count: a credential that failed or a `401`, until the space is active again, or pods the person may not list.
+  The tooltip says why a counted space has no count: a credential that failed or a `401`, until the space is opened where it is in the background, or pods the person may not list.
   A space not opened this session, or whose context's clients were never built, has no count and costs no request.
   The title bar's breadcrumb names the active space, the namespace of what you look at and the active editor (4.1).
   The space's crumb opens the space picker.
