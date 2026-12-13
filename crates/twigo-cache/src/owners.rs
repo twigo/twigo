@@ -1050,4 +1050,13 @@ mod tests {
         assert_eq!(owners.standing("api"), Some(Standing::Failing));
         assert_eq!(owners.standing("web"), None);
     }
+
+    #[test]
+    fn a_pod_that_waits_stays_waiting_when_its_replica_set_turns_ready() {
+        let mut owners = sets_of(vec![sized("rs-1", Some("web"), 3, 2)]);
+        owners.pods(&reset(vec![pod("p4", Some("rs-1"), "Terminating")]));
+        owners.replica_sets(&changed(vec![sized("rs-1", Some("web"), 3, 3)], &[]));
+        assert_eq!(owners.standing("web"), Some(Standing::Waiting));
+        assert_eq!(counted(&owners), (0, 0));
+    }
 }
