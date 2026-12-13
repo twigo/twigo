@@ -386,6 +386,23 @@ test("the home is the editor area's first tab, named Home, and asks Rust for its
   expect(needs()).not.toBeNull();
 });
 
+test("the home reads what needs attention in the space's namespaces, and reads it again when they change", async () => {
+  const fake = counting();
+  const workbench = await mountKube(fake);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: ["payments"],
+    }));
+  });
+  await settle(2);
+  expect(fake.requests("attention_open")).toEqual([
+    { space: "prod-eu", namespaces: [] },
+    { space: "prod-eu", namespaces: ["payments"] },
+  ]);
+  expect(fake.requests("attention_close")).toEqual([1]);
+});
+
 test("a space of several contexts has no home, and its empty editor area shows the key hints", async () => {
   const fake = counting();
   fake.contexts(context("staging"));
