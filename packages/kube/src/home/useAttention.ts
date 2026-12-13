@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback } from "react";
 import {
   AttentionView,
   INITIAL_ATTENTION,
@@ -6,8 +6,8 @@ import {
   type AttentionQuery,
 } from "@twigo/protocol";
 import { useWorkbench } from "@twigo/workbench";
+import { useOpenView } from "../object/useOpenView";
 
-const NOTHING = () => () => undefined;
 const INITIAL = () => INITIAL_ATTENTION;
 
 /**
@@ -20,27 +20,15 @@ export function useAttention(
   namespaces: readonly string[],
 ): Attention {
   const { backend, frames } = useWorkbench();
-  const key = JSON.stringify({ space, namespaces });
-  const [live, setLive] = useState<{ key: string; view: AttentionView }>();
-  useEffect(() => {
-    const view = new AttentionView(
-      backend,
-      frames,
-      JSON.parse(key) as AttentionQuery,
-    );
-    const first = view.subscribe(() => {
-      first();
-      setLive({ key, view });
-    });
-    return () => {
-      first();
-      view.close();
-      setLive((shown) => (shown?.view === view ? undefined : shown));
-    };
-  }, [backend, frames, key]);
-  const view = live?.key === key ? live.view : undefined;
-  return useSyncExternalStore(
-    view?.subscribe ?? NOTHING,
-    view?.getSnapshot ?? INITIAL,
+  const open = useCallback(
+    (query: AttentionQuery) => new AttentionView(backend, frames, query),
+    [backend, frames],
   );
+  return useOpenView(
+    open,
+    { space, namespaces: [...namespaces] },
+    null,
+    INITIAL,
+    true,
+  ).snapshot;
 }
