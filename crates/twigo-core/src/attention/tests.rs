@@ -1294,6 +1294,86 @@ async fn a_pod_that_never_ran_names_its_container_and_has_no_line_to_read() {
     assert_eq!(fake.count("/log"), 0);
 }
 
+fn never_ran(fake: &Fake, namespace: &str, name: &str) {
+    fake.put(
+        "",
+        "pods",
+        Some(namespace),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": name, "namespace": namespace, "uid": format!("uid-{name}") },
+            "status": {
+                "printed": "ImagePullBackOff",
+                "containerStatuses": [{
+                    "name": "web",
+                    "state": { "waiting": { "reason": "ImagePullBackOff" } },
+                }],
+            },
+        }),
+    );
+}
+
+fn cause_of<'a>(attention: &'a Attention, name: &str) -> Option<&'a Cause> {
+    attention
+        .causes
+        .iter()
+        .find(|cause| cause.workload.name == name)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_that_the_core_let_go_of_while_it_was_shown_is_read_again_at_the_next_fold() {
+    let fake = cluster();
+    never_ran(&fake, NAMESPACE, "web-0");
+    never_ran(&fake, "other", "api-0");
+    let kept = Arc::new(Kept::default());
+    let shown = |name: &'static str| {
+        move |attention: &Attention| cause_of(attention, name).and_then(logs_of).is_some()
+    };
+    let mut first =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    first.until("its line", shown("web-0")).await;
+
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    let mut beside =
+        Attended::open_with(&fake, Budgets::default(), &["other"], Arc::clone(&kept)).await;
+    beside.until("its line", shown("api-0")).await;
+
+    never_ran(&fake, NAMESPACE, "web-1");
+    first.drain_for(Duration::from_secs(5)).await;
+    let last = first.said.last().unwrap();
+    assert_eq!(titles(last).len(), 2, "{:?}", titles(last));
+    assert!(
+        shown("web-0")(last),
+        "the line under web-0 after the next fold"
+    );
+    assert_eq!(pod_reads(&fake, "web-0"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_with_no_container_to_read_is_read_once_however_often_the_causes_fold() {
+    let fake = cluster();
+    pod(&fake, "gone-0", None, "Evicted", "2026-12-01T10:00:00Z");
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("its cause", |attention| {
+            cause_of(attention, "gone-0").is_some()
+        })
+        .await;
+    for at in 1..4 {
+        pod(
+            &fake,
+            &format!("gone-{at}"),
+            None,
+            "Evicted",
+            "2026-12-01T10:00:00Z",
+        );
+        attended.drain_for(Duration::from_secs(5)).await;
+    }
+    assert_eq!(attended.said.last().unwrap().causes.len(), 4);
+    assert_eq!(pod_reads(&fake, "gone-0"), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_query_reads_no_pod_for_a_line_and_no_log() {
     let fake = cluster();

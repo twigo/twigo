@@ -55,7 +55,7 @@ type Key = (Box<str>, u32);
 
 struct Answer {
     restarts: u32,
-    logs: FindingLogs,
+    logs: Option<FindingLogs>,
     used: Instant,
 }
 
@@ -72,7 +72,7 @@ impl Answers {
     }
 
     /// The last answer for the pod, and the restart count it was read at.
-    fn of(&self, context: &str, uid: &str) -> Option<(u32, FindingLogs)> {
+    fn of(&self, context: &str, uid: &str) -> Option<(u32, Option<FindingLogs>)> {
         let mut held = self.lock();
         let answer = held.get_mut(context)?.get_mut(uid)?;
         answer.used = Instant::now();
@@ -80,7 +80,7 @@ impl Answers {
     }
 
     /// Takes in what a read of the pod answered, which is nothing where it found no container
-    /// to read, and lets go of the answers that no item has shown for [`KEPT`].
+    /// to read, and lets go of the answers that no fold has asked for in [`KEPT`].
     fn put(&self, context: &str, (uid, restarts): Key, logs: Option<FindingLogs>) {
         let now = Instant::now();
         let mut held = self.lock();
@@ -88,22 +88,14 @@ impl Answers {
             pods.retain(|_, answer| now.duration_since(answer.used) < KEPT);
             !pods.is_empty()
         });
-        let pods = held.entry(context.to_owned()).or_default();
-        match logs {
-            Some(logs) => {
-                pods.insert(
-                    uid,
-                    Answer {
-                        restarts,
-                        logs,
-                        used: now,
-                    },
-                );
-            }
-            None => {
-                pods.remove(&uid);
-            }
-        }
+        held.entry(context.to_owned()).or_default().insert(
+            uid,
+            Answer {
+                restarts,
+                logs,
+                used: now,
+            },
+        );
     }
 }
 
@@ -111,8 +103,8 @@ pub(super) struct Lines {
     hub: Hub,
     context: String,
     kept: Arc<Kept>,
-    /// What was asked for, and whether it answered.
-    reads: HashMap<Key, bool>,
+    /// What this item asked for and is waiting for.
+    reading: HashSet<Key>,
     pending: FuturesUnordered<BoxFuture<'static, (Key, Option<FindingLogs>)>>,
 }
 
@@ -122,17 +114,13 @@ impl Lines {
             hub,
             context,
             kept,
-            reads: HashMap::new(),
+            reading: HashSet::new(),
             pending: FuturesUnordered::new(),
         }
     }
 
-    /// Asks for what no read has answered or is on its way for, and lets go of what a pod that
-    /// the causes no longer name answered.
+    /// Asks for what the core holds no answer to and no read of this item is on its way for.
     pub(super) fn want(&mut self, chosen: &[Option<Chosen>]) {
-        let wanted: HashSet<Key> = chosen.iter().flatten().map(Chosen::key).collect();
-        self.reads
-            .retain(|key, answered| wanted.contains(key) || !*answered);
         for pod in chosen.iter().flatten() {
             let key = pod.key();
             let answered = self
@@ -140,10 +128,10 @@ impl Lines {
                 .lines
                 .of(&self.context, &pod.uid)
                 .is_some_and(|(restarts, _)| restarts == pod.restarts);
-            if answered || self.reads.contains_key(&key) {
+            if answered || self.reading.contains(&key) {
                 continue;
             }
-            self.reads.insert(key.clone(), false);
+            self.reading.insert(key.clone());
             let (hub, context, pod) = (self.hub.clone(), self.context.clone(), pod.clone());
             self.pending
                 .push(async move { (key, logs(&hub, &context, &pod).await) }.boxed());
@@ -155,7 +143,7 @@ impl Lines {
             cause.finding.logs = chosen
                 .as_ref()
                 .and_then(|chosen| self.kept.lines.of(&self.context, &chosen.uid))
-                .map(|(_, logs)| logs);
+                .and_then(|(_, logs)| logs);
         }
     }
 
@@ -165,7 +153,7 @@ impl Lines {
         let Some((key, logs)) = self.pending.next().await else {
             return std::future::pending().await;
         };
-        self.reads.insert(key.clone(), true);
+        self.reading.remove(&key);
         self.kept.lines.put(&self.context, key, logs);
     }
 }
@@ -274,10 +262,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_read_that_found_no_container_takes_the_pods_answer_away() {
+    async fn a_read_that_found_no_container_answers_for_its_restart_count_with_no_line() {
         let answers = Answers::default();
         answers.put("kind-a", ("p".into(), 1), logs("api"));
         answers.put("kind-a", ("p".into(), 2), None);
-        assert!(answers.of("kind-a", "p").is_none());
+        assert_eq!(answers.of("kind-a", "p"), Some((2, None)));
     }
 }
