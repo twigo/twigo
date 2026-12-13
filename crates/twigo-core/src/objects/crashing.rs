@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use twigo_cache::fake::{Fake, Streams};
-use twigo_kinds::{DEPLOYMENTS, Resource};
+use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS, Resource};
 use twigo_kube::client::Budgets;
 
 use super::*;
@@ -202,14 +202,37 @@ struct Page {
     sentence: Option<String>,
 }
 
+fn unread(overview: &Overview) -> Option<String> {
+    field_text(overview, "core.diagnostics", "Pods")
+}
+
+fn field_text(overview: &Overview, section: &str, label: &str) -> Option<String> {
+    overview
+        .sections
+        .iter()
+        .filter(|found| found.id == section)
+        .flat_map(|section| &section.blocks)
+        .find_map(|block| match block {
+            Block::Fields { fields } => fields.iter().find(|field| field.label == label),
+            _ => None,
+        })
+        .and_then(|field| match &field.value {
+            twigo_ipc::Value::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+}
+
 fn deployment_page(hub: &Hub, name: &str) -> (Opened, mpsc::UnboundedReceiver<ObjectBatch>) {
+    page_of(hub, DEPLOYMENTS.resource(), name)
+}
+
+fn page_of(
+    hub: &Hub,
+    resource: Resource,
+    name: &str,
+) -> (Opened, mpsc::UnboundedReceiver<ObjectBatch>) {
     let object = hub
-        .object(
-            "kind-test",
-            DEPLOYMENTS.resource(),
-            Some(NAMESPACE.to_owned()),
-            name,
-        )
+        .object("kind-test", resource, Some(NAMESPACE.to_owned()), name)
         .unwrap();
     let (sender, batches) = mpsc::unbounded_channel();
     let opened = Opened::spawn(
@@ -229,8 +252,12 @@ fn deployment_page(hub: &Hub, name: &str) -> (Opened, mpsc::UnboundedReceiver<Ob
 
 impl Page {
     fn open(fake: Fake) -> Self {
+        Self::of(fake, DEPLOYMENTS.resource(), "checkout-api")
+    }
+
+    fn of(fake: Fake, resource: Resource, name: &str) -> Self {
         let (hub, clients) = fake.hub(Budgets::default());
-        let (opened, batches) = deployment_page(&hub, "checkout-api");
+        let (opened, batches) = page_of(&hub, resource, name);
         Self {
             fake,
             hub,
@@ -260,13 +287,44 @@ impl Page {
             .unwrap_or_else(|_| panic!("the page counted {wanted:?}, not {:?}", self.sentence))
     }
 
-    async fn sentences_until_it_rests(&mut self) -> Vec<String> {
+    async fn until_unread(&mut self, wanted: &str) -> Overview {
+        self.until_pods_say(Some(wanted)).await
+    }
+
+    async fn until_read(&mut self) -> Overview {
+        self.until_pods_say(None).await
+    }
+
+    async fn until_pods_say(&mut self, wanted: Option<&str>) -> Overview {
+        let waited = async {
+            loop {
+                let batch = self.batches.recv().await.expect("the page runs");
+                self.opened.ack(batch.seq);
+                if let Some(overview) = batch.overview {
+                    self.sentence = unread(&overview);
+                    if self.sentence.as_deref() == wanted {
+                        return overview;
+                    }
+                }
+            }
+        };
+        timeout(Duration::from_secs(600), waited)
+            .await
+            .unwrap_or_else(|_| panic!("the page said {:?}, not {wanted:?}", self.sentence))
+    }
+
+    async fn overviews_until_it_rests(&mut self) -> Vec<Overview> {
         let mut said = Vec::new();
         while let Ok(Some(batch)) = timeout(Duration::from_secs(30), self.batches.recv()).await {
             self.opened.ack(batch.seq);
-            said.extend(batch.overview.as_ref().map(sentence));
+            said.extend(batch.overview);
         }
         said
+    }
+
+    async fn sentences_until_it_rests(&mut self) -> Vec<String> {
+        let said = self.overviews_until_it_rests().await;
+        said.iter().map(sentence).collect()
     }
 
     async fn until_it_says(&mut self, wanted: &str) -> Overview {
@@ -405,6 +463,72 @@ async fn a_deployment_whose_pods_the_cluster_refuses_says_what_it_always_did() {
         page.sentence.as_deref(),
         Some("Rolling out revision 4: 2/5 updated, 3/5 ready")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_whose_pods_the_cluster_refuses_says_they_were_not_read() {
+    let fake = cluster();
+    fake.state()
+        .forbidden
+        .insert(format!("/api/v1/namespaces/{NAMESPACE}/pods"));
+    let mut page = Page::open(fake);
+    let overview = page.until_unread("not read: You may not watch pods.").await;
+    assert_eq!(
+        sentence(&overview),
+        "Rolling out revision 4: 2/5 updated, 3/5 ready"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_whose_replica_sets_the_cluster_refuses_says_so_once() {
+    let fake = cluster();
+    fake.state()
+        .forbidden
+        .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"));
+    let mut page = Page::open(fake);
+    let said = page.overviews_until_it_rests().await;
+    assert_eq!(
+        said.last()
+            .and_then(|overview| field_text(overview, "core.rollout", "ReplicaSets"))
+            .as_deref(),
+        Some("You may not watch replicasets.apps.")
+    );
+    assert_eq!(
+        said.iter().filter_map(unread).collect::<Vec<_>>(),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_stops_saying_its_pods_were_not_read_once_the_cluster_lets_it_read_them() {
+    let fake = all_running();
+    let pods = format!("/api/v1/namespaces/{NAMESPACE}/pods");
+    fake.state().forbidden.insert(pods.clone());
+    let mut page = Page::of(fake, REPLICA_SETS.resource(), "checkout-api-1");
+    page.until_unread("not read: You may not watch pods.").await;
+    page.fake.state().forbidden.remove(&pods);
+    page.until_read().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_says_its_pods_were_not_read_once_the_cluster_stops_letting_it_read_them() {
+    let mut page = Page::of(all_running(), REPLICA_SETS.resource(), "checkout-api-1");
+    page.sentences_until_it_rests().await;
+    page.fake
+        .state()
+        .forbidden
+        .insert(format!("/api/v1/namespaces/{NAMESPACE}/pods"));
+    page.fake.compact();
+    page.fake.end_watches();
+    page.until_unread("not read: You may not watch pods.").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_whose_pods_join_panics_says_its_pods_were_not_read() {
+    twigo_panic::inject::arm("pods join", 1);
+    let mut page = Page::open(cluster());
+    page.until_unread("not read: Twigo stopped reading the pods on an internal error")
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -734,7 +858,24 @@ async fn a_deployment_does_not_count_a_failed_pod_its_replica_set_replaced() {
         .await;
 }
 
-async fn pods_of(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Vec<Controlled>> {
+#[tokio::test(start_paused = true)]
+async fn a_replica_set_s_page_does_not_count_a_failed_pod_it_replaced() {
+    let mut page = Page::of(
+        with_an_evicted_pod(3),
+        REPLICA_SETS.resource(),
+        "checkout-api-1",
+    );
+    let said = page.sentences_until_it_rests().await;
+    assert!(
+        !said.is_empty() && said.iter().all(String::is_empty),
+        "{said:?}"
+    );
+
+    replica_set(&page.fake, 3, 2);
+    page.until_it_says("1 of its pods prints Evicted").await;
+}
+
+fn told(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Pods> {
     let object = json!({ "apiVersion": "apps/v1", "kind": kind });
     let uid = match kind {
         "Deployment" => "uid-checkout-api",
@@ -744,7 +885,11 @@ async fn pods_of(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Ve
         context: "kind-test".to_owned(),
         namespace: Some(NAMESPACE.to_owned()),
     };
-    follow_pods(held, true, &object, uid, hub, &target).await
+    follow_pods(held, true, &object, uid, hub, &target)
+}
+
+fn pods_of(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Vec<Controlled>> {
+    told(kind, held, hub).map(|told| told.controlled)
 }
 
 fn failing(pods: &[Controlled]) -> u32 {
@@ -758,12 +903,12 @@ async fn the_pods_say_which_fail_only_once_the_replica_sets_are_listed() {
     fake.state().body_takes = Duration::from_secs(10);
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("Deployment", &mut held, &hub).await;
+    pods_of("Deployment", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(pods_of("Deployment", &mut held, &hub).await, None);
+    assert_eq!(pods_of("Deployment", &mut held, &hub), None);
 
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    let said = pods_of("Deployment", &mut held, &hub).unwrap();
     assert_eq!(failing(&said), 0, "{said:?}");
 }
 
@@ -784,27 +929,32 @@ async fn pods_that_all_run_are_told_once_the_replica_sets_list_after_them() {
     fake.state().body_takes = Duration::from_secs(10);
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("Deployment", &mut held, &hub).await;
+    pods_of("Deployment", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(pods_of("Deployment", &mut held, &hub).await, None);
+    assert_eq!(pods_of("Deployment", &mut held, &hub), None);
 
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    let said = pods_of("Deployment", &mut held, &hub).unwrap();
     assert_eq!(well(&said), 3, "{said:?}");
 }
 
 #[tokio::test(start_paused = true)]
-async fn replica_sets_the_cluster_refuses_let_the_pods_be_told_at_once() {
+async fn replica_sets_the_cluster_refuses_tell_that_the_pods_were_not_read() {
     let fake = with_an_evicted_pod(3);
     fake.state()
         .forbidden
         .insert(format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"));
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("Deployment", &mut held, &hub).await;
+    told("Deployment", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
-    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(
+        told("Deployment", &mut held, &hub),
+        Some(Pods {
+            controlled: Vec::new(),
+            unread: Some("You may not watch replicasets.apps.".to_owned()),
+        })
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -813,9 +963,9 @@ async fn a_namespace_with_no_replica_sets_lets_the_pods_be_told() {
     fake.delete_from("apps", "replicasets", Some(NAMESPACE), "checkout-api-1");
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("Deployment", &mut held, &hub).await;
+    pods_of("Deployment", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    let said = pods_of("Deployment", &mut held, &hub).unwrap();
     assert!(said.is_empty(), "{said:?}");
 }
 
@@ -824,9 +974,9 @@ async fn a_replica_set_does_not_count_a_failed_pod_it_replaced() {
     let fake = with_an_evicted_pod(3);
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("ReplicaSet", &mut held, &hub).await;
+    pods_of("ReplicaSet", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let said = pods_of("ReplicaSet", &mut held, &hub).await.unwrap();
+    let said = pods_of("ReplicaSet", &mut held, &hub).unwrap();
     assert_eq!(failing(&said), 0);
     assert_eq!(hub.subscribers("replicasets"), 1);
 }
@@ -836,9 +986,9 @@ async fn a_kind_whose_pods_no_replica_set_replaces_reads_no_replica_sets() {
     let fake = with_an_evicted_pod(3);
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut held = None;
-    pods_of("StatefulSet", &mut held, &hub).await;
+    pods_of("StatefulSet", &mut held, &hub);
     tokio::time::sleep(Duration::from_secs(5)).await;
-    assert!(pods_of("StatefulSet", &mut held, &hub).await.is_some());
+    assert!(pods_of("StatefulSet", &mut held, &hub).is_some());
     assert_eq!(hub.subscribers("pods"), 1);
     assert_eq!(hub.subscribers("replicasets"), 0);
 }

@@ -66,6 +66,10 @@ pub struct Input<'a> {
     /// the uids of the others, once the page reads them; none until it does, or where it cannot,
     /// and then a describer says what it did without them.
     pub pods: &'a [Controlled],
+    /// Why the page did not read the pods of its namespace, where the cluster refused them or the
+    /// ReplicaSets that say whose they are: the refusal's message, which the Diagnostics leave out
+    /// where a need the describer prints says the same.
+    pub pods_unread: Option<&'a str>,
 }
 
 /// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
@@ -304,16 +308,30 @@ pub fn describe(input: Input<'_>) -> Overview {
     } = described;
     let worst = layout::worst(&findings);
     let mut sections = Vec::new();
+    let mut triage = Vec::new();
     if !findings.is_empty() {
+        triage.push(Block::Diagnostics {
+            findings: findings.clone(),
+        });
+    }
+    if let Some(message) = input
+        .pods_unread
+        .filter(|message| !refused(object, input.facts, message))
+    {
+        triage.push(Block::Fields {
+            fields: vec![Field {
+                default: false,
+                label: "Pods".to_owned(),
+                value: Shown::Text {
+                    text: format!("not read: {message}"),
+                },
+            }],
+        });
+    }
+    if !triage.is_empty() {
         sections.push(Section {
             tone: worst,
-            ..section(
-                "core.diagnostics",
-                "Diagnostics",
-                vec![Block::Diagnostics {
-                    findings: findings.clone(),
-                }],
-            )
+            ..section("core.diagnostics", "Diagnostics", triage)
         });
     }
     let first = own.first().map(|first| first.id.clone());
@@ -350,6 +368,17 @@ pub fn describe(input: Input<'_>) -> Overview {
         },
         sections,
     }
+}
+
+/// Whether a need the describer prints where it is unavailable says that the cluster refused it
+/// with `message`, as a Deployment's Rollout says of its ReplicaSets; the needs read beside the
+/// pods are printed only with them.
+fn refused(object: &Value, facts: &[Fact], message: &str) -> bool {
+    let printed = needs(object);
+    facts
+        .iter()
+        .filter(|fact| printed.contains(&fact.need))
+        .any(|fact| matches!(&fact.found, Found::Unavailable { message: said } if said == message))
 }
 
 fn describer(object: &Value) -> Option<&'static Describer> {

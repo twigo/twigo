@@ -1,6 +1,7 @@
 //! A workload whose pods fail: what the page says of them, from the Status the pod list prints for
 //! each (ARCHITECTURE 3.6), in words the home's causes share (4.1). Where it does not know its pods
-//! it says nothing, and the describers say what they always did.
+//! it says nothing of them, and the describers say what they always did; where the page could not
+//! read them, its Diagnostics say so.
 
 use serde_json::Value;
 use twigo_ipc::{Finding, Span, Tone};

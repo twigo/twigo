@@ -16,8 +16,10 @@
 //! text keeps. The batch that reflects a change carries its number.
 //!
 //! A list of a kind that owns pods also reads their pods through a [`Join`], drained at each
-//! flush like its rows (ARCHITECTURE 3.4), and says which of its rows have pods that fail or
-//! wait as the Health column.
+//! flush after its rows (ARCHITECTURE 3.4), and says which of its rows have pods that fail or
+//! wait as the Health column. After them, since a change that lands between the two reads is
+//! then in what the join read: a ReplicaSet's row never takes its health from a readiness older
+//! than its own.
 //!
 //! A list of pods or nodes whose context serves metrics also joins them
 //! (ARCHITECTURE 3.6): it asks the poller for the namespaces of its window at
@@ -244,15 +246,15 @@ impl<S: Source> Batches for Run<S> {
             }
             None => false,
         };
-        if let Some(join) = &mut self.join {
-            self.view.join(join.read());
-        }
         let Shown {
             delta,
             status,
             parts,
         } = self.source.drain_shown(all);
         self.view.apply(delta);
+        if let Some(join) = &mut self.join {
+            self.view.join(join.read());
+        }
         let mut settled = true;
         if let Some(metrics) = &mut self.metrics {
             if self.source.resolved() {
