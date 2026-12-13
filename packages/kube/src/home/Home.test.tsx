@@ -704,6 +704,26 @@ test("what changed draws its rows wide only where the section has room for its l
   expect(stage(720)).toBe("wide");
 });
 
+test("what changed gives the age of a folded row the room of the wide row's, so that a tick moves no name", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        changes: { state: "read", total: 1, refused: null, writes: [write()] },
+      }),
+      NO_NODES,
+    ),
+  );
+  const list = changed()?.querySelector("ul[data-stage]");
+  const widest = changed()?.querySelector("[aria-hidden] .w-max");
+  if (!list || !widest) throw new Error("no list, or no copy of the wide rows");
+  layout.resize(widest, 700);
+  layout.resize(list, 500);
+  expect(list.getAttribute("data-stage")).toBe("folded");
+  expect(list.querySelector("li")?.className).toContain(
+    "grid-cols-[minmax(0,1fr)_4.5rem]",
+  );
+});
+
 test("what changed does not call a write shown for the cause it began one of the newest", async () => {
   const fake = ready(
     attentionBatch({

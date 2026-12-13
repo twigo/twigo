@@ -9,7 +9,7 @@ const CAUSE = "Pods began to fail after this change";
 
 const ROW =
   "grid items-baseline gap-x-3 border-b border-border-subtle py-[7px]";
-const FOLDED = "grid-cols-[minmax(0,1fr)_auto]";
+const FOLDED = "grid-cols-[minmax(0,1fr)_4.5rem]";
 const WIDE = "grid-cols-[7rem_minmax(0,1fr)_12rem_4.5rem]";
 const WIDEST = "grid-cols-[7rem_max-content_12rem_4.5rem]";
 
