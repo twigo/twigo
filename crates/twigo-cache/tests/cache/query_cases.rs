@@ -13,8 +13,8 @@ use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, ListQuery, Parts, PodsJoin, RowGroup, Sort,
-    ValueCount, ViewState,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, ListQuery, Parts, PodsJoin,
+    RowGroup, Sort, ValueCount, ViewState,
 };
 
 const CASES: &str = include_str!("../cases/query-cases.json");
@@ -62,9 +62,12 @@ struct CaseOwner {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Case {
     name: String,
     query: CaseQuery,
+    #[serde(default)]
+    refused_in: Vec<String>,
     window: (u32, u32),
     expect: Expect,
 }
@@ -168,7 +171,8 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
     }
 }
 
-fn pods(list: &List) -> Delta<Row> {
+/// The pods of `list`, but those of the namespaces in `refused`.
+fn pods(list: &List, refused: &[String]) -> Delta<Row> {
     let columns: Arc<[Column]> = ["Name", "Ready", "Status"]
         .into_iter()
         .map(|name| Column {
@@ -183,12 +187,19 @@ fn pods(list: &List) -> Delta<Row> {
         .pods
         .iter()
         .enumerate()
-        .map(|(at, pod)| {
+        .filter_map(|(at, pod)| {
             let controller = list
                 .rows
                 .iter()
                 .position(|row| row.name == pod.of)
                 .unwrap_or_else(|| panic!("a row named {}", pod.of));
+            if list.rows[controller]
+                .namespace
+                .as_ref()
+                .is_some_and(|namespace| refused.contains(namespace))
+            {
+                return None;
+            }
             let mut meta = row(&list.rows[controller], Vec::new(), &[], controller).meta;
             meta.name = format!("pod-{at}").into();
             meta.uid = Some(format!("pod-{at}").into());
@@ -199,14 +210,14 @@ fn pods(list: &List) -> Delta<Row> {
                 uid: format!("uid-{controller}").into(),
                 controller: true,
             }]);
-            Arc::new(Row {
+            Some(Arc::new(Row {
                 meta,
                 cells: Box::new([
                     Cell::Text(format!("pod-{at}").into()),
                     Cell::Text("0/1".into()),
                     Cell::Text(pod.status.as_str().into()),
                 ]),
-            })
+            }))
         })
         .collect();
     Delta::Reset {
@@ -320,7 +331,7 @@ fn the_query_cases_pass() {
             if !list.pods.is_empty() {
                 view.joining();
                 view.join(JoinRead {
-                    pods: Some(pods(list)),
+                    pods: Some(pods(list, &[])),
                     replica_sets: None,
                     state: PodsJoin::Read,
                     status: ViewState::Ready,
@@ -331,6 +342,18 @@ fn the_query_cases_pass() {
                 rows,
                 columns: Some(Arc::clone(&columns)),
             });
+            if !case.refused_in.is_empty() {
+                view.join(JoinRead {
+                    pods: Some(pods(list, &case.refused_in)),
+                    replica_sets: None,
+                    state: PodsJoin::RefusedIn {
+                        namespaces: case.refused_in.clone(),
+                        error: IpcError::new(ErrorCode::ServerForbidden, "pods is forbidden"),
+                    },
+                    status: ViewState::Ready,
+                    settled: true,
+                });
+            }
             view.samples(Update {
                 changes: samples,
                 ..Update::default()

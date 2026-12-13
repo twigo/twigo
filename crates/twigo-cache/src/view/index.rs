@@ -201,7 +201,7 @@ impl QueryView {
         {
             return;
         }
-        let count: Option<Box<str>> = layout.count.map(|at| layout.text(&row, health, at).into());
+        let count = layout.counted(&row, health);
         if let Some(count) = &count {
             *self.counts.entry(count.clone()).or_default() += 1;
         }

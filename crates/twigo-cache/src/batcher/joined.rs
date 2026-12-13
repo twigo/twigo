@@ -85,14 +85,25 @@ fn cluster() -> Fake {
 }
 
 fn workload(fake: &Fake, group: &str, resource: &str, name: &str, ready: Value) {
+    workload_in(fake, NAMESPACE, group, resource, name, ready);
+}
+
+fn workload_in(
+    fake: &Fake,
+    namespace: &str,
+    group: &str,
+    resource: &str,
+    name: &str,
+    ready: Value,
+) {
     fake.put(
         group,
         resource,
-        Some(NAMESPACE),
+        Some(namespace),
         json!({
             "kind": "PartialObjectMetadata",
             "apiVersion": "meta.k8s.io/v1",
-            "metadata": { "name": name, "namespace": NAMESPACE, "uid": format!("uid-{name}") },
+            "metadata": { "name": name, "namespace": namespace, "uid": format!("uid-{name}") },
             "status": { "ready": ready },
         }),
     );
@@ -123,16 +134,20 @@ fn replica_set(fake: &Fake, name: &str, of: &str) {
 }
 
 fn pod(fake: &Fake, name: &str, of: (&str, &str), status: &str) {
+    pod_in(fake, NAMESPACE, name, of, status);
+}
+
+fn pod_in(fake: &Fake, namespace: &str, name: &str, of: (&str, &str), status: &str) {
     fake.put(
         "",
         "pods",
-        Some(NAMESPACE),
+        Some(namespace),
         json!({
             "kind": "PartialObjectMetadata",
             "apiVersion": "meta.k8s.io/v1",
             "metadata": {
                 "name": name,
-                "namespace": NAMESPACE,
+                "namespace": namespace,
                 "uid": format!("uid-{name}"),
                 "ownerReferences": [{
                     "apiVersion": "apps/v1",
@@ -736,6 +751,35 @@ async fn a_list_whose_pods_are_refused_in_some_namespaces_says_which_and_reads_t
     };
     assert_eq!(namespaces, &["b", "c"]);
     assert_eq!(error.code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_daemon_set_in_a_namespace_whose_pods_were_refused_says_no_health_and_is_counted_under_none()
+ {
+    let fake = cluster();
+    workload(&fake, "apps", "daemonsets", "agent", json!(1));
+    pod(&fake, "agent-x", ("DaemonSet", "agent"), "Running");
+    workload_in(&fake, "b", "apps", "daemonsets", "collector", json!(0));
+    pod_in(
+        &fake,
+        "b",
+        "collector-x",
+        ("DaemonSet", "collector"),
+        "CrashLoopBackOff",
+    );
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/b/pods".to_owned());
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "daemonsets", &[NAMESPACE, "b"]),
+    )
+    .await;
+    list.until(|list| matches!(list.joined, Some(PodsJoin::RefusedIn { .. })) && list.total == 2)
+        .await;
+    list.until(counts_are(&[("healthy", 1)])).await;
+    assert!(list.has_health_column());
 }
 
 #[tokio::test(start_paused = true)]

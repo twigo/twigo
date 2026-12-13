@@ -1,6 +1,7 @@
 //! The health a list of a kind that owns pods joins to its rows (ARCHITECTURE 3.4): a row is
 //! `failing` where a pod of its workload fails, `pending` where one waits or the row's Ready says
-//! that pods are short, else `healthy`.
+//! that pods are short, else `healthy`; none in a namespace whose pods the cluster refused where
+//! the row's own columns say none.
 
 use std::sync::Arc;
 
@@ -19,14 +20,18 @@ pub(super) enum Health {
     Healthy,
     Pending,
     Failing,
+    /// Its pods were not read, and its own columns say nothing of it.
+    Unknown,
 }
 
 impl Health {
-    pub(super) fn word(self) -> &'static str {
+    /// What its cell says; none where it is not known.
+    pub(super) fn word(self) -> Option<&'static str> {
         match self {
-            Health::Healthy => "healthy",
-            Health::Pending => "pending",
-            Health::Failing => "failing",
+            Health::Healthy => Some("healthy"),
+            Health::Pending => Some("pending"),
+            Health::Failing => Some("failing"),
+            Health::Unknown => None,
         }
     }
 }
@@ -71,16 +76,17 @@ impl QueryView {
             .uid
             .as_deref()
             .and_then(|uid| pods.owners.standing(uid));
-        match standing {
-            Some(Standing::Failing) => Health::Failing,
-            Some(Standing::Waiting) => Health::Pending,
-            None if self.layout.short(row) => Health::Pending,
-            None => Health::Healthy,
+        match (standing, self.layout.short(row)) {
+            (Some(Standing::Failing), _) => Health::Failing,
+            (Some(Standing::Waiting), _) | (None, Some(true)) => Health::Pending,
+            (None, None) if refused_in(&pods.state, row) => Health::Unknown,
+            (None, _) => Health::Healthy,
         }
     }
 
     /// What its pods and ReplicaSets changed: the rows whose workloads' pods now say another
-    /// health are placed again, and the column comes or goes with whether the pods are read.
+    /// health are placed again, and every row where whether and where the pods are read changed,
+    /// the column coming or going with it.
     pub fn join(&mut self, read: JoinRead) {
         let Some(pods) = &mut self.pods else {
             return;
@@ -93,15 +99,10 @@ impl QueryView {
             changed.extend(pods.owners.pods(delta));
         }
         if pods.state != read.state {
-            let reading = self.reads();
+            pods.state = read.state;
             self.dirty = true;
-            if let Some(pods) = &mut self.pods {
-                pods.state = read.state;
-            }
-            if self.reads() != reading {
-                self.rebuild();
-                return;
-            }
+            self.rebuild();
+            return;
         }
         for uid in changed {
             let key = RowKey::Uid(uid);
@@ -121,4 +122,15 @@ impl QueryView {
             self.dirty = true;
         }
     }
+}
+
+/// The row is of a namespace whose pods the cluster refused while it answered in others.
+fn refused_in(state: &PodsJoin, row: &Row) -> bool {
+    let PodsJoin::RefusedIn { namespaces, .. } = state else {
+        return false;
+    };
+    row.meta
+        .namespace
+        .as_deref()
+        .is_some_and(|namespace| namespaces.iter().any(|name| name == namespace))
 }

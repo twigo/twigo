@@ -344,14 +344,16 @@ impl Layout {
             && self.sort_metric == other.sort_metric
     }
 
-    /// Whether the row's Ready says that fewer pods are ready than are wanted.
-    pub(super) fn short(&self, row: &Row) -> bool {
-        match self.ratio.and_then(|at| row.cells.get(at)) {
+    /// Whether the row's Ready says that fewer pods are ready than are wanted; none where the
+    /// list has no Ready that is a ratio.
+    pub(super) fn short(&self, row: &Row) -> Option<bool> {
+        let at = self.ratio?;
+        Some(match row.cells.get(at) {
             Some(Cell::Text(text)) => text
                 .split_once('/')
                 .is_some_and(|(ready, wanted)| ready != wanted),
             _ => false,
-        }
+        })
     }
 
     /// The health the row's Status says its object ended in, whatever pods of its tries are
@@ -380,7 +382,12 @@ impl Layout {
                 (Metric::Cpu, Some(sample)) => Cell::Int(sample.cpu),
                 (Metric::Memory, Some(sample)) => Cell::Int(sample.memory),
             }),
-            Source::Health => Cow::Owned(Cell::Text(joins.health.word().into())),
+            Source::Health => Cow::Owned(
+                joins
+                    .health
+                    .word()
+                    .map_or(Cell::Null, |word| Cell::Text(word.into())),
+            ),
         }
     }
 
@@ -390,8 +397,18 @@ impl Layout {
             Source::Namespace => row.meta.namespace.as_deref().unwrap_or_default().into(),
             Source::Cell(at) => row.cells.get(at).map_or("".into(), filter::text),
             Source::Metric(_) => "".into(),
-            Source::Health => health.word().into(),
+            Source::Health => health.word().unwrap_or_default().into(),
         }
+    }
+
+    /// What the row is counted under in the count column: its text, but none for a Health that
+    /// is not known.
+    pub(super) fn counted(&self, row: &Row, health: Health) -> Option<Box<str>> {
+        let at = self.count?;
+        if matches!(self.sources[at], Source::Health) && health.word().is_none() {
+            return None;
+        }
+        Some(self.text(row, health, at).into())
     }
 
     /// What the text filter reads of a column: of a duration the server

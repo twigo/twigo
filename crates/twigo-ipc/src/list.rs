@@ -232,8 +232,8 @@ pub enum PodsJoin {
     Refused { error: IpcError },
     /// It reads them in the list's other namespaces, but the cluster refused the pods, or the
     /// ReplicaSets that say whose pods they are, in `namespaces`, whose rows take their health
-    /// from their own columns alone; `error` is one of those refusals, the pods' before the
-    /// ReplicaSets'.
+    /// from their own columns alone, and have none where those say none; `error` is one of those
+    /// refusals, the pods' before the ReplicaSets'.
     RefusedIn {
         namespaces: Vec<String>,
         error: IpcError,
