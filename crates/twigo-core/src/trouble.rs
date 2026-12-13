@@ -83,7 +83,7 @@ impl Counts {
         }
         let read = read(&clients.kept(), &scope.namespaces).await;
         let (trouble, stop) = match read {
-            Ok(failing) => (Trouble::Counted { failing }, None),
+            Ok(trouble) => (trouble, None),
             Err(error) => {
                 let stop = match twigo_kube::errors::class(error.code) {
                     Class::Credential { .. } => Some(Stop::UntilActive),
@@ -107,16 +107,33 @@ impl Counts {
 }
 
 /// The failing pods of `namespaces`, each read in turn, or of every
-/// namespace where there are none.
-async fn read(clients: &Clients, namespaces: &[String]) -> Result<u32, IpcError> {
+/// namespace where there are none: those of the namespaces whose pods the
+/// cluster lets it list, and the others named, or the refusal where it lets
+/// it list none. Any other failure ends the read, as it would meet the next
+/// namespace too.
+async fn read(clients: &Clients, namespaces: &[String]) -> Result<Trouble, IpcError> {
     if namespaces.is_empty() {
-        return failing::count(clients, None, &Pool).await;
+        let failing = failing::count(clients, None, &Pool).await?;
+        return Ok(Trouble::Counted {
+            failing,
+            refused: Vec::new(),
+        });
     }
-    let mut failing = 0;
+    let (mut failing, mut refused, mut refusal) = (0, Vec::new(), None);
     for namespace in namespaces {
-        failing += failing::count(clients, Some(namespace), &Pool).await?;
+        match failing::count(clients, Some(namespace), &Pool).await {
+            Ok(count) => failing += count,
+            Err(error) if twigo_kube::errors::class(error.code) == Class::Forbidden => {
+                refused.push(namespace.clone());
+                refusal.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
     }
-    Ok(failing)
+    match refusal {
+        Some(error) if refused.len() == namespaces.len() => Err(error),
+        _ => Ok(Trouble::Counted { failing, refused }),
+    }
 }
 
 /// Decodes each page on the blocking pool, off the async workers the

@@ -125,7 +125,14 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
     );
   act(() => {
     fake.stream("trouble_watch").push([
-      { space: "staging", trouble: { state: "counted", failing: 2 } },
+      {
+        space: "staging",
+        trouble: {
+          state: "counted",
+          failing: 2,
+          refused: ["ledger", "search"],
+        },
+      },
       {
         space: "prod-eu",
         trouble: {
@@ -135,7 +142,11 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
       },
     ]);
   });
-  expect(tile("staging 2 pods failing")).toBeDefined();
+  fireEvent.focus(tile("staging 2 pods failing"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "2 pods failingPods of ledger, search not counted: you may not list them",
+  );
+  fireEvent.blur(tile("staging 2 pods failing"));
   fireEvent.focus(tile("prod-eu"));
   expect(screen.getByRole("tooltip").textContent).toContain(
     "Pods not counted: Unauthorized · server.unauthorized",
@@ -169,7 +180,10 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
       },
     ]);
     before.push([
-      { space: "staging", trouble: { state: "counted", failing: 7 } },
+      {
+        space: "staging",
+        trouble: { state: "counted", failing: 7, refused: [] },
+      },
     ]);
   });
   fireEvent.focus(tile("staging"));

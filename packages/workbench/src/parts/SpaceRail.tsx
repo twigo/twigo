@@ -138,8 +138,6 @@ function RailTile({
   const failing = state?.failing;
   const counted =
     failing && "count" in failing && failing.count > 0 ? failing : undefined;
-  const failingWords =
-    failing && "uncounted" in failing ? failing.uncounted : counted?.words;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -188,7 +186,10 @@ function RailTile({
         {words && <span className="text-support">{words}</span>}
         {shortcut && <span className="text-support">{shortcut}</span>}
         {state && <span className="text-support">{state.label}</span>}
-        {failingWords && <span className="text-support">{failingWords}</span>}
+        {counted && <span className="text-support">{counted.words}</span>}
+        {failing?.uncounted && (
+          <span className="text-support">{failing.uncounted}</span>
+        )}
       </TooltipContent>
     </Tooltip>
   );

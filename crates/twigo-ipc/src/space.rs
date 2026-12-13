@@ -90,10 +90,12 @@ pub struct SpaceTrouble {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Trouble {
-    /// The pods of its scope whose Status the pod list calls Danger.
-    Counted { failing: u32 },
+    /// The pods of its scope whose Status the pod list calls Danger, in the
+    /// namespaces whose pods the cluster let it list; `refused` names the
+    /// others, empty where it refused none.
+    Counted { failing: u32, refused: Vec<String> },
     /// Why it is not counted: while the space is not the active one for a
     /// failed credential or a `401`, while the context's clients last for a
-    /// `403`, else until the next read.
+    /// `403` in every namespace of its scope, else until the next read.
     Failed { error: IpcError },
 }

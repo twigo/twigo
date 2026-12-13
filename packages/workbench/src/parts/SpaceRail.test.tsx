@@ -112,11 +112,18 @@ test("a tile's dot and tooltip follow its connection, and a tile without one has
   );
 });
 
-test("a tile counts what fails in its space and is named with it, none at zero, and its tooltip says the count or why there is none", async () => {
+test("a tile counts what fails in its space and is named with it, none at zero, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const changes = new Changes();
   const failing = new Map<string, SpaceCount>([
-    ["prod-eu", { count: 2, words: "2 pods failing" }],
+    [
+      "prod-eu",
+      {
+        count: 2,
+        words: "2 pods failing",
+        uncounted: "Pods of ledger not counted: you may not list them",
+      },
+    ],
     ["staging", { count: 0, words: "0 pods failing" }],
     ["dev", { uncounted: "Pods not counted: you may not list them" }],
   ]);
@@ -134,7 +141,7 @@ test("a tile counts what fails in its space and is named with it, none at zero, 
   ).toBe("2");
   fireEvent.focus(prod);
   expect(screen.getByRole("tooltip").textContent).toBe(
-    "prod-euProduction · read-only⌘1Idle2 pods failing",
+    "prod-euProduction · read-only⌘1Idle2 pods failingPods of ledger not counted: you may not list them",
   );
   fireEvent.blur(prod);
 

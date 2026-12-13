@@ -135,7 +135,10 @@ async fn follow(
 fn counted(space: &str, failing: u32) -> SpaceTrouble {
     SpaceTrouble {
         space: space.to_owned(),
-        trouble: Trouble::Counted { failing },
+        trouble: Trouble::Counted {
+            failing,
+            refused: Vec::new(),
+        },
     }
 }
 
@@ -298,6 +301,57 @@ async fn the_active_space_is_read_again_a_minute_after_a_401() {
     let reads = server.of("a");
     assert_eq!(reads.len(), 2);
     assert!(reads[1] - reads[0] >= Duration::from_secs(60));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_namespace_whose_pods_are_refused_is_named_and_the_others_are_counted_each_minute() {
+    let server = Server::default();
+    server.answer("a", Pods::Statuses(vec!["Error", "Running"]));
+    server.answer("b", Pods::Refused(403));
+    server.answer("c", Pods::Statuses(vec!["CrashLoopBackOff"]));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    core.space_open("kind-a").await.unwrap();
+    core.cluster_version("kind-a").await.unwrap();
+    let main = windows.open("main");
+    let scope = |namespaces: &[&str]| TroubleQuery {
+        active: None,
+        spaces: vec![SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
+        }],
+    };
+    let mut sent = follow(&core, &main, scope(&["a", "b", "c"])).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [SpaceTrouble {
+            space: "kind-a".to_owned(),
+            trouble: Trouble::Counted {
+                failing: 2,
+                refused: vec!["b".to_owned()],
+            },
+        }]
+    );
+
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 3)]);
+    assert_eq!(server.of("b").len(), 2, "a namespace refused stops nothing");
+
+    server.answer("a", Pods::Refused(403));
+    server.answer("b", Pods::Refused(403));
+    server.answer("c", Pods::Refused(403));
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    let refused = testing::next(&mut sent).await;
+    assert_eq!(code(&refused, "kind-a"), Some(ErrorCode::ServerForbidden));
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    tokio::time::sleep(Duration::from_secs(180)).await;
+    assert_eq!(
+        server.of("a").len(),
+        3,
+        "every namespace refused stops it while the clients last"
+    );
 }
 
 #[tokio::test]

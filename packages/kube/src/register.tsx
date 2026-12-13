@@ -452,9 +452,10 @@ function followTrouble(
 }
 
 /**
- * What the rail draws of a space's count, or why it has none, in words: a
- * failed credential stops the count of a space in the background until it
- * is opened, and the active one's is read again at its next minute.
+ * What the rail draws of a space's count, and the namespaces it leaves out,
+ * or why it has none, in words: a failed credential stops the count of a
+ * space in the background until it is opened, and the active one's is read
+ * again at its next minute.
  */
 function failingOf(
   trouble: Trouble | undefined,
@@ -462,10 +463,13 @@ function failingOf(
 ): SpaceCount | undefined {
   if (!trouble) return undefined;
   if (trouble.state === "counted") {
-    const count = trouble.failing;
+    const { failing: count, refused } = trouble;
     return {
       count,
       words: `${count.toLocaleString("en")} ${unit(count, "pod", "pods")} failing`,
+      ...(refused.length > 0 && {
+        uncounted: `Pods of ${refused.join(", ")} not counted: you may not list them`,
+      }),
     };
   }
   const { error } = trouble;
