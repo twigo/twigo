@@ -267,7 +267,7 @@ pub const API_SERVICES: Kind = Kind {
     retention: &[],
 };
 
-const KINDS: &[Kind] = &[
+pub const KINDS: &[Kind] = &[
     PODS,
     SERVICES,
     DEPLOYMENTS,
