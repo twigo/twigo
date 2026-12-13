@@ -515,13 +515,20 @@ export function resourceProvider(
     async items(filter) {
       const space = spaces.active;
       if (!space) return [];
+      const empty = filter.trim() === "";
       const served = discovery.last(space.id);
-      const resources = served?.state === "ready" ? served.value : [];
+      const resources = empty
+        ? await discovery
+            .resources(space.id)
+            .catch((): readonly Resource[] => [])
+        : served?.state === "ready"
+          ? served.value
+          : [];
       const recents = filtered(
         recent.list(space.id).map((entry) => recentItem(entry, resources)),
         filter,
       );
-      if (filter.trim() === "") {
+      if (empty) {
         const [attention, home] = await Promise.all([
           needingAttention(space.id, resources),
           homeLists(space.id, resources),

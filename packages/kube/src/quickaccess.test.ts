@@ -19,7 +19,7 @@ import {
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
-import { PODS } from "./kinds";
+import { DEPLOYMENTS, kindIcon, PODS } from "./kinds";
 import { registerKube } from "./register";
 import { namespacesOf } from "./quickaccess";
 import { listUri, objectUri } from "./uri";
@@ -713,6 +713,33 @@ test("with the field empty and the pods refused in some namespaces, a row after 
   expect(needing[0]).toMatchObject({
     label: "checkout-api can't start on revision 4",
   });
+});
+
+test("with the field empty opened before discovery came, the lists and the causes' icons wait for it", async () => {
+  const fake = scripted();
+  fake.reply("resources_watch", () => null);
+  counting(fake);
+  fake.reply("attention_query", () =>
+    attention({ total: 1, causes: [CRASHING] }),
+  );
+  const { workbench } = await kube(fake);
+  const resolved = workbench.quickAccess.resolve("");
+  if (!resolved) throw new Error("no provider");
+  const asked = resolved.provider.items("", opening());
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "ready",
+      cluster: "https://prod-eu.example:6443",
+      resources: [...DISCOVERY],
+    });
+  });
+  const items = await asked;
+  expect(
+    items.filter((item) => item.group === "Lists").map((item) => item.label),
+  ).toEqual(["Nodes", "Pods", "Deployments", "Events"]);
+  expect(items.find((item) => item.group === "Needs attention")?.icon).toBe(
+    kindIcon(DEPLOYMENTS),
+  );
 });
 
 test("the no-prefix provider says how to search, which the widget shows while the field is empty", async () => {
