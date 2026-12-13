@@ -590,6 +590,53 @@ impl Fake {
             .insert((group.to_owned(), resource.to_owned()), printer);
     }
 
+    /// `print` for the pods: Name, Ready, Status and Restarts from `metadata.name`, `status.ready`
+    /// (`0/1` where it has none), `status.printed` and `status.restarts` (`0`).
+    pub fn print_pods(&self) {
+        self.print(
+            "",
+            "pods",
+            &[
+                ("Name", "string"),
+                ("Ready", "string"),
+                ("Status", "string"),
+                ("Restarts", "string"),
+            ],
+            |object| {
+                let status = &object["status"];
+                vec![
+                    object["metadata"]["name"].clone(),
+                    json!(status["ready"].as_str().unwrap_or("0/1")),
+                    status["printed"].clone(),
+                    json!(status["restarts"].as_str().unwrap_or("0")),
+                ]
+            },
+        );
+    }
+
+    /// `print` for the ReplicaSets: Name, Desired and Current, both from `spec.replicas`, and Ready
+    /// from `status.readyReplicas`.
+    pub fn print_replica_sets(&self) {
+        self.print(
+            "apps",
+            "replicasets",
+            &[
+                ("Name", "string"),
+                ("Desired", "integer"),
+                ("Current", "integer"),
+                ("Ready", "integer"),
+            ],
+            |object| {
+                vec![
+                    object["metadata"]["name"].clone(),
+                    object["spec"]["replicas"].clone(),
+                    object["spec"]["replicas"].clone(),
+                    object["status"]["readyReplicas"].clone(),
+                ]
+            },
+        );
+    }
+
     /// From now on every container's log holds `text`, which the log requests answer whole.
     pub fn log(&self, text: impl Into<Bytes>) {
         self.state().logs = text.into();

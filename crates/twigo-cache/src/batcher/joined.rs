@@ -65,22 +65,7 @@ fn cluster() -> Fake {
         &[("Name", "string"), ("Ready", "integer")],
         |object| vec![object["metadata"]["name"].clone(), printed(object, "ready")],
     );
-    fake.print(
-        "",
-        "pods",
-        &[
-            ("Name", "string"),
-            ("Ready", "string"),
-            ("Status", "string"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                json!("0/1"),
-                printed(object, "printed"),
-            ]
-        },
-    );
+    fake.print_pods();
     fake
 }
 
@@ -956,27 +941,6 @@ async fn the_join_of_a_deployments_list_is_made_of_pods_and_replica_sets_it_name
     }
 }
 
-fn printing_replicas(fake: &Fake) {
-    fake.print(
-        "apps",
-        "replicasets",
-        &[
-            ("Name", "string"),
-            ("Desired", "integer"),
-            ("Current", "integer"),
-            ("Ready", "integer"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                object["spec"]["replicas"].clone(),
-                object["spec"]["replicas"].clone(),
-                object["status"]["readyReplicas"].clone(),
-            ]
-        },
-    );
-}
-
 fn sized(fake: &Fake, name: &str, of: Option<&str>, desired: u64, ready: u64) {
     let owners: Vec<Value> = of
         .map(|deployment| {
@@ -1027,7 +991,7 @@ fn web(fake: &Fake, ready: u64) {
 async fn a_deployment_at_its_ready_whose_replica_set_replaced_an_evicted_pod_is_healthy_until_the_replica_set_falls_short()
  {
     let fake = cluster();
-    printing_replicas(&fake);
+    fake.print_replica_sets();
     web(&fake, 2);
     let mut list = Joined::open(
         fake,
@@ -1048,7 +1012,7 @@ async fn a_deployment_at_its_ready_whose_replica_set_replaced_an_evicted_pod_is_
 async fn a_replica_set_that_replaced_its_failed_pod_or_was_scaled_to_none_is_healthy_in_its_own_list()
  {
     let fake = cluster();
-    printing_replicas(&fake);
+    fake.print_replica_sets();
     sized(&fake, "full", None, 3, 3);
     sized(&fake, "short", None, 3, 2);
     sized(&fake, "none", None, 0, 0);

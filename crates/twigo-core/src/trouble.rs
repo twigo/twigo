@@ -355,20 +355,6 @@ mod tests {
         );
     }
 
-    fn printing_pods(fake: &Fake) {
-        fake.print(
-            "",
-            "pods",
-            &[("Name", "string"), ("Status", "string")],
-            |object| {
-                vec![
-                    object["metadata"]["name"].clone(),
-                    object["status"]["printed"].clone(),
-                ]
-            },
-        );
-    }
-
     fn failing_pod(fake: &Fake, namespace: &str) {
         fake.put(
             "",
@@ -402,7 +388,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn thirty_named_namespaces_are_read_in_turn_and_thirty_one_are_not_read_and_say_why() {
         let fake = Fake::default();
-        printing_pods(&fake);
+        fake.print_pods();
         for at in 0..=NAMESPACES {
             failing_pod(&fake, &format!("ns-{at:02}"));
         }
@@ -444,7 +430,7 @@ mod tests {
 
     async fn refused_cluster_wide(allowed: &[&str]) -> (Fake, Hub, Arc<Clients>) {
         let fake = Fake::default();
-        printing_pods(&fake);
+        fake.print_pods();
         fake.state().forbidden.insert("/api/v1/pods".to_owned());
         for name in ["a", "b", "c"] {
             fake.add("namespaces", None, name);
@@ -531,7 +517,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_kept_set_whose_every_namespace_refuses_stays_stopped_until_the_hub_keeps_another() {
         let fake = Fake::default();
-        printing_pods(&fake);
+        fake.print_pods();
         for name in ["a", "b", "c"] {
             failing_pod(&fake, name);
         }
@@ -578,7 +564,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_named_scope_refused_everywhere_stays_stopped_whatever_the_hub_keeps() {
         let fake = Fake::default();
-        printing_pods(&fake);
+        fake.print_pods();
         fake.state()
             .forbidden
             .insert("/api/v1/namespaces/ns-00/pods".to_owned());

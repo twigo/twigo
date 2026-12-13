@@ -121,30 +121,9 @@ fn pod(fake: &Fake, name: &str, replica_set: &str, status: &str, restarts: &str)
     );
 }
 
-fn printing_pods(fake: &Fake) {
-    fake.print(
-        "",
-        "pods",
-        &[
-            ("Name", "string"),
-            ("Ready", "string"),
-            ("Status", "string"),
-            ("Restarts", "string"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                json!("0/1"),
-                object["status"]["printed"].clone(),
-                object["status"]["restarts"].clone(),
-            ]
-        },
-    );
-}
-
 fn cluster() -> Fake {
     let fake = Fake::default();
-    printing_pods(&fake);
+    fake.print_pods();
     rolling_out(&fake);
     for (at, restarts) in ["12 (2m ago)", "9 (30s ago)"].into_iter().enumerate() {
         pod(
@@ -653,25 +632,8 @@ fn replica_set(fake: &Fake, desired: u64, ready: u64) {
 
 fn with_an_evicted_pod(ready: u64) -> Fake {
     let fake = Fake::default();
-    printing_pods(&fake);
-    fake.print(
-        "apps",
-        "replicasets",
-        &[
-            ("Name", "string"),
-            ("Desired", "integer"),
-            ("Current", "integer"),
-            ("Ready", "integer"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                object["spec"]["replicas"].clone(),
-                object["status"]["replicas"].clone(),
-                object["status"]["readyReplicas"].clone(),
-            ]
-        },
-    );
+    fake.print_pods();
+    fake.print_replica_sets();
     put(
         &fake,
         "apps",

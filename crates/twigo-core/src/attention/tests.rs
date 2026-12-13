@@ -130,28 +130,7 @@ fn cluster() -> Fake {
             ]
         },
     );
-    fake.print(
-        "",
-        "pods",
-        &[
-            ("Name", "string"),
-            ("Ready", "string"),
-            ("Status", "string"),
-            ("Restarts", "string"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                object["status"]["ready"]
-                    .as_str()
-                    .map_or(json!("0/1"), |ready| json!(ready)),
-                object["status"]["printed"].clone(),
-                object["status"]["restarts"]
-                    .as_str()
-                    .map_or(json!("0"), |restarts| json!(restarts)),
-            ]
-        },
-    );
+    fake.print_pods();
     deployment(&fake, "checkout-api", 5, 5);
     fake
 }
@@ -1126,27 +1105,6 @@ async fn the_query_answers_the_causes_the_open_attention_sends() {
     );
 }
 
-fn replicas_printed(fake: &Fake) {
-    fake.print(
-        "apps",
-        "replicasets",
-        &[
-            ("Name", "string"),
-            ("Desired", "integer"),
-            ("Current", "integer"),
-            ("Ready", "integer"),
-        ],
-        |object| {
-            vec![
-                object["metadata"]["name"].clone(),
-                object["spec"]["replicas"].clone(),
-                object["spec"]["replicas"].clone(),
-                object["status"]["readyReplicas"].clone(),
-            ]
-        },
-    );
-}
-
 fn replicas_ready(fake: &Fake, name: &str, deployment: &str, desired: u64, ready: u64) {
     put(
         fake,
@@ -1178,7 +1136,7 @@ fn replicas_ready(fake: &Fake, name: &str, deployment: &str, desired: u64, ready
 async fn a_failed_pod_its_replica_set_replaced_is_no_cause_and_is_counted_until_the_replica_set_falls_short()
  {
     let fake = cluster();
-    replicas_printed(&fake);
+    fake.print_replica_sets();
     deployment(&fake, "web", 3, 3);
     replicas_ready(&fake, "web-1", "web", 3, 3);
     for at in 0..3 {

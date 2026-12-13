@@ -450,16 +450,21 @@ async fn a_space_of_all_namespaces_refused_cluster_wide_is_counted_by_the_namesp
  {
     let cluster = testing::Cluster::default();
     let fake = &cluster.fake;
-    fake.print(
-        "",
-        "pods",
-        &[("Name", "string"), ("Status", "string")],
-        |object| vec![object["metadata"]["name"].clone(), json!("Error")],
-    );
+    fake.print_pods();
     fake.state().forbidden.insert("/api/v1/pods".to_owned());
     for name in ["a", "b", "c"] {
         fake.add("namespaces", None, name);
-        fake.add("pods", Some(name), "p");
+        fake.put(
+            "",
+            "pods",
+            Some(name),
+            json!({
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": { "name": "p", "namespace": name, "uid": format!("uid-{name}") },
+                "status": { "printed": "Error" },
+            }),
+        );
     }
     for name in ["a", "b"] {
         fake.allow(Some(name), "list", "pods");
