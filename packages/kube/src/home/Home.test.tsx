@@ -464,6 +464,28 @@ test("with the pods refused the home says why and never that nothing needs atten
   expect(needs()?.textContent).not.toContain("Nothing needs attention");
 });
 
+test("with the pods refused in some namespaces the home names them beside the causes of the others", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        joined: {
+          state: "refusedIn",
+          namespaces: ["ledger", "search"],
+          error: wire("server.forbidden", "You may not list pods."),
+        },
+        total: 1,
+        causes: [CRASHING],
+      }),
+      NO_NODES,
+    ),
+  );
+  expect(needs()?.querySelectorAll("li")).toHaveLength(1);
+  expect(needs()?.textContent).toContain(
+    "Failing pods of ledger, search are not listed: You may not list pods.",
+  );
+  expect(needs()?.textContent).toContain("server.forbidden");
+});
+
 test("a Deployment list the credentials may not read says so in the section", async () => {
   await mountKube(
     ready(

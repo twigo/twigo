@@ -469,6 +469,11 @@ test("pods the cluster refused are named by its words", () => {
   expect(unreadPods({ state: "refused", error })).toBe(
     "Pods were not read: You may not list pods. · server.forbidden",
   );
+  expect(
+    unreadPods({ state: "refusedIn", namespaces: ["b", "c"], error }),
+  ).toBe(
+    "Pods of b, c were not read: You may not list pods. · server.forbidden",
+  );
   expect(unreadPods(null)).toBeUndefined();
 });
 

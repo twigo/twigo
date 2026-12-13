@@ -688,6 +688,33 @@ test("with the field empty a refused attention says why among its rows, and a li
   ]);
 });
 
+test("with the field empty and the pods refused in some namespaces, a row after the causes names them", async () => {
+  const { fake, run } = await kube();
+  fake.reply("attention_query", () =>
+    attention({
+      joined: {
+        state: "refusedIn",
+        namespaces: ["ledger", "search"],
+        error: new IpcError("server.forbidden", "You may not list pods."),
+      },
+      total: 1,
+      causes: [CRASHING],
+    }),
+  );
+  counting(fake);
+  const { items } = await run("");
+  const needing = items.filter((item) => item.group === "Needs attention");
+  expect(needing[needing.length - 1]).toMatchObject({
+    label:
+      "Failing pods of ledger, search are not listed: You may not list pods.",
+    code: "server.forbidden",
+    disabled: true,
+  });
+  expect(needing[0]).toMatchObject({
+    label: "checkout-api can't start on revision 4",
+  });
+});
+
 test("the no-prefix provider says how to search, which the widget shows while the field is empty", async () => {
   const { workbench } = await kube();
   expect(workbench.quickAccess.resolve("")?.provider.tip).toBe(

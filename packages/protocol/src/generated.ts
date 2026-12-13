@@ -2079,7 +2079,7 @@ installHint: string | null, };
 /**
  * Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).
  */
-export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, };
+export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, } | { "state": "refusedIn", namespaces: Array<string>, error: IpcError, };
 
 /**
  * What a preview prepared, an edit's or a rollback's, kept in Rust for the

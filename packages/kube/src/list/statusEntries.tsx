@@ -293,6 +293,8 @@ export function unreadPods(joined: PodsJoin | null): string | undefined {
       return "Pods were not read: the list names more namespaces than its share of the cluster's watches.";
     case "refused":
       return `Pods were not read: ${errorOneLine(joined.error)}`;
+    case "refusedIn":
+      return `Pods of ${joined.namespaces.join(", ")} were not read: ${errorOneLine(joined.error)}`;
     case "read":
     case undefined:
       return undefined;

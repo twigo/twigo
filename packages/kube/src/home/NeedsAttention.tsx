@@ -90,6 +90,13 @@ function Unread({ joined }: { joined: Attention["joined"] }) {
           lead="Failing pods are not listed: "
         />
       );
+    case "refusedIn":
+      return (
+        <ErrorMessage
+          error={joined.error}
+          lead={`Failing pods of ${joined.namespaces.join(", ")} are not listed: `}
+        />
+      );
     case "read":
       return null;
   }

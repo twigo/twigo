@@ -61,8 +61,8 @@ pub(crate) struct Reading {
     ready_at: Option<usize>,
     status: ViewState,
     joined: PodsJoin,
-    /// The pods and the ReplicaSets have listed and the cluster refused neither, so a pod's
-    /// workload is known.
+    /// The pods and the ReplicaSets have listed, in every namespace or in those the cluster did
+    /// not refuse, so a pod's workload is known.
     pods_read: bool,
     settled: bool,
     folded: Folded,
@@ -123,7 +123,8 @@ impl Reading {
             fold |= touches(delta, &self.folded.watched);
         }
         fold |= self.owners.take_moved();
-        let pods_read = read.settled && read.state == PodsJoin::Read;
+        let pods_read =
+            read.settled && matches!(read.state, PodsJoin::Read | PodsJoin::RefusedIn { .. });
         fold |= pods_read != self.pods_read;
         let status = combine([deployments.status.clone(), read.status].into_iter());
         let changed = fold || status != self.status || read.state != self.joined;

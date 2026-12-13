@@ -709,6 +709,127 @@ async fn with_the_replica_sets_refused_and_the_pods_read_it_names_no_pod_and_sti
 }
 
 #[tokio::test(start_paused = true)]
+async fn with_the_pods_or_the_replica_sets_refused_in_some_namespaces_it_names_them_and_folds_the_others()
+ {
+    let fake = cluster();
+    crashing(&fake);
+    fake.put(
+        "",
+        "pods",
+        Some("other"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "web-1-0",
+                "namespace": "other",
+                "uid": "uid-web-1-0",
+                "creationTimestamp": "2026-12-01T10:00:00Z",
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "ReplicaSet",
+                    "name": "web-1",
+                    "uid": "uid-web-1",
+                    "controller": true,
+                }],
+            },
+            "status": { "printed": "CrashLoopBackOff" },
+        }),
+    );
+    fake.state()
+        .forbidden
+        .insert("/apis/apps/v1/namespaces/other/replicasets".to_owned());
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/third/pods".to_owned());
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let started = Instant::now();
+    let answer = read_once(
+        &hub,
+        CONTEXT.to_owned(),
+        vec![NAMESPACE.to_owned(), "other".to_owned(), "third".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert!(
+        started.elapsed() < SETTLE,
+        "it answers once the pods listed"
+    );
+    let PodsJoin::RefusedIn { namespaces, error } = &answer.joined else {
+        panic!("refused in some: {:?}", answer.joined);
+    };
+    assert_eq!(namespaces, &["other", "third"]);
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+    assert_eq!(titles(&answer), ["checkout-api can't start on revision 4"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_of_one_namespace_s_replica_sets_after_its_pods_were_read_takes_their_causes_away()
+ {
+    let fake = cluster();
+    crashing(&fake);
+    fake.put(
+        "apps",
+        "replicasets",
+        Some("other"),
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "ReplicaSet",
+            "metadata": {
+                "name": "web-1",
+                "namespace": "other",
+                "uid": "uid-web-1",
+                "annotations": { "deployment.kubernetes.io/revision": "1" },
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": "web",
+                    "uid": "uid-web",
+                    "controller": true,
+                }],
+            },
+        }),
+    );
+    fake.put(
+        "",
+        "pods",
+        Some("other"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "web-1-0",
+                "namespace": "other",
+                "uid": "uid-web-1-0",
+                "creationTimestamp": "2026-12-01T10:00:00Z",
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "ReplicaSet",
+                    "name": "web-1",
+                    "uid": "uid-web-1",
+                    "controller": true,
+                }],
+            },
+            "status": { "printed": "CrashLoopBackOff" },
+        }),
+    );
+    let mut attended = Attended::open_in(&fake, Budgets::default(), &[NAMESPACE, "other"]).await;
+    attended
+        .until("both causes", |attention| attention.causes.len() == 2)
+        .await;
+    fake.state()
+        .forbidden
+        .insert("/apis/apps/v1/namespaces/other/replicasets".to_owned());
+    fake.end_watches();
+    let refused = attended
+        .until("refused in other", |attention| {
+            matches!(attention.joined, PodsJoin::RefusedIn { .. })
+        })
+        .await;
+    assert_eq!(titles(&refused), ["checkout-api can't start on revision 4"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_query_answers_the_causes_the_open_attention_sends() {
     let fake = cluster();
     crashing(&fake);

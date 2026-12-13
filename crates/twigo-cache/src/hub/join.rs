@@ -3,9 +3,11 @@
 //! share upstreams with every other reader of the same scope. They are opened when the list first
 //! reads them, and only while the list is within its share of its context's watches.
 
+use std::sync::Arc;
+
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use twigo_ipc::{IpcError, PodsJoin, ViewState};
+use twigo_ipc::{IpcError, Part, Parts, PodsJoin, ViewState};
 use twigo_kinds::{PODS, REPLICA_SETS, Reach};
 
 use super::{Delta, Hub, Query, RowFormat, Shown, Subscription, combine};
@@ -47,8 +49,9 @@ enum Opened {
 }
 
 pub struct Read {
-    /// What changed in the pods' Table rows and in the ReplicaSets' Metadata rows since the last
-    /// read; none before they are opened or where the list needs no ReplicaSets.
+    /// What changed in the pods' Table rows, but those of the namespaces whose ReplicaSets the
+    /// cluster refused, and in the ReplicaSets' Metadata rows since the last read; none before
+    /// they are opened or where the list needs no ReplicaSets.
     pub pods: Option<Delta<Row>>,
     pub replica_sets: Option<Delta<Row>>,
     pub state: PodsJoin,
@@ -63,6 +66,9 @@ pub struct Join {
     state: PodsJoin,
     opening: Option<BoxFuture<'static, Opened>>,
     held: Option<Held>,
+    /// The namespaces whose ReplicaSets the cluster refused, whose pods it leaves out, as it
+    /// cannot say whose they are.
+    unowned: Vec<String>,
 }
 
 impl Join {
@@ -93,17 +99,38 @@ impl Join {
                 settled: !opening,
             };
         };
-        let pods = held.pods.drain_shown(false);
         let replica_sets = held
             .replica_sets
             .as_ref()
             .map(|replica_sets| replica_sets.drain_shown(false));
+        let mut unowned: Vec<String> = replica_sets
+            .iter()
+            .flat_map(|shown| refused(&shown.parts))
+            .map(|(namespace, _)| namespace.to_owned())
+            .collect();
+        unowned.sort();
+        let reset = unowned != self.unowned;
+        self.unowned = unowned;
+        let mut pods = held.pods.drain_shown(reset);
+        if !self.unowned.is_empty() {
+            pods.delta = without(pods.delta, &self.unowned);
+        }
         let refusal = pods.status.refusal().or_else(|| {
             replica_sets
                 .as_ref()
                 .and_then(|replica_sets| replica_sets.status.refusal())
         });
-        self.state = refusal.map_or(PodsJoin::Read, |error| PodsJoin::Refused { error });
+        self.state = match refusal {
+            Some(error) => PodsJoin::Refused { error },
+            None => refused_in(
+                [
+                    Some(&pods.parts),
+                    replica_sets.as_ref().map(|shown| &shown.parts),
+                ]
+                .into_iter()
+                .flatten(),
+            ),
+        };
         let status = combine(
             [
                 Some(&pods.status),
@@ -128,6 +155,50 @@ impl Join {
     }
 }
 
+/// The namespaces of the parts the cluster refused, each with what it answered.
+fn refused(parts: &Parts) -> impl Iterator<Item = (&str, IpcError)> {
+    parts.unready.iter().filter_map(|part| match &part.part {
+        Part::Namespace { name } => Some((name.as_str(), part.state.refusal()?)),
+        Part::Cluster => None,
+    })
+}
+
+/// Read where no part of `parts` was refused, else the namespaces of those that were and the
+/// first refusal.
+fn refused_in<'a>(parts: impl Iterator<Item = &'a Parts>) -> PodsJoin {
+    let mut namespaces = Vec::new();
+    let mut first = None;
+    for (namespace, error) in parts.flat_map(refused) {
+        first.get_or_insert(error);
+        namespaces.push(namespace.to_owned());
+    }
+    namespaces.sort();
+    namespaces.dedup();
+    first.map_or(PodsJoin::Read, |error| PodsJoin::RefusedIn {
+        namespaces,
+        error,
+    })
+}
+
+fn without(delta: Delta<Row>, namespaces: &[String]) -> Delta<Row> {
+    let kept = |row: &Arc<Row>| {
+        row.meta
+            .namespace
+            .as_deref()
+            .is_none_or(|namespace| !namespaces.iter().any(|name| name == namespace))
+    };
+    match delta {
+        Delta::Reset { rows, columns } => Delta::Reset {
+            rows: rows.into_iter().filter(kept).collect(),
+            columns,
+        },
+        Delta::Changed { upserted, removed } => Delta::Changed {
+            upserted: upserted.into_iter().filter(kept).collect(),
+            removed,
+        },
+    }
+}
+
 impl Hub {
     /// The join of a list of `rows`' resource, which reaches its pods `through`, in the
     /// namespaces `rows` names. It subscribes to nothing until it is first read.
@@ -147,6 +218,7 @@ impl Hub {
             state: PodsJoin::Read,
             opening: Some(async move { hub.open(pods, replica_sets).await }.boxed()),
             held: None,
+            unowned: Vec::new(),
         }
     }
 

@@ -49,7 +49,7 @@ impl QueryView {
 
     pub(super) fn reads(&self) -> Option<Reads> {
         self.pods.as_ref().map(|pods| match pods.state {
-            PodsJoin::Read => Reads::Pods,
+            PodsJoin::Read | PodsJoin::RefusedIn { .. } => Reads::Pods,
             PodsJoin::PastShare | PodsJoin::Refused { .. } => Reads::NoPods,
         })
     }

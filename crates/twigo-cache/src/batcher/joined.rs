@@ -597,6 +597,33 @@ async fn a_list_whose_pods_are_refused_reads_its_ready_alone_and_says_why() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_whose_pods_are_refused_in_some_namespaces_says_which_and_reads_the_others() {
+    let fake = cluster();
+    checkout(&fake);
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/b/pods".to_owned());
+    fake.state()
+        .forbidden
+        .insert("/apis/apps/v1/namespaces/c/replicasets".to_owned());
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE, "b", "c"]),
+    )
+    .await;
+    list.until(|list| matches!(list.joined, Some(PodsJoin::RefusedIn { .. })))
+        .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    let Some(PodsJoin::RefusedIn { namespaces, error }) = &list.joined else {
+        panic!("refused in some: {:?}", list.joined);
+    };
+    assert_eq!(namespaces, &["b", "c"]);
+    assert_eq!(error.code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_join_of_a_deployments_list_is_made_of_pods_and_replica_sets_it_names() {
     assert_eq!(
         Through::of(DEPLOYMENTS.group, DEPLOYMENTS.plural),

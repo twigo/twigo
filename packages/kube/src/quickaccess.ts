@@ -429,24 +429,39 @@ export function resourceProvider(
       objects.set(item, { space, target });
       return item;
     };
-    return answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
-      const { workload, finding, failing, pods } = cause;
-      const shown = icon(workload);
-      return [
-        row(workload, finding.title, {
-          ...(shown && { icon: shown }),
-          ...(failing > 0
-            ? {
-                state: {
-                  tone: "error" as const,
-                  label: `${String(failing)} failing`,
-                },
-              }
-            : { iconTone: "warn" as const }),
-        }),
-        ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
-      ];
-    });
+    const { joined } = answered;
+    return [
+      ...answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
+        const { workload, finding, failing, pods } = cause;
+        const shown = icon(workload);
+        return [
+          row(workload, finding.title, {
+            ...(shown && { icon: shown }),
+            ...(failing > 0
+              ? {
+                  state: {
+                    tone: "error" as const,
+                    label: `${String(failing)} failing`,
+                  },
+                }
+              : { iconTone: "warn" as const }),
+          }),
+          ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
+        ];
+      }),
+      ...(joined.state === "refusedIn"
+        ? [
+            problemRow(
+              "attention:refused-in",
+              {
+                code: joined.error.code,
+                message: `Failing pods of ${joined.namespaces.join(", ")} are not listed: ${joined.error.message}`,
+              },
+              NEEDS_ATTENTION,
+            ),
+          ]
+        : []),
+    ];
   };
 
   const homeLists = async (
