@@ -809,9 +809,10 @@ pub(crate) fn overview(
 }
 
 /// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
-/// owns pods, and says which of them fail or wait once that changes, and for a Deployment also
-/// when any of its pods comes or goes: none until it does, and nothing, as for a page that cannot
-/// read them, where it does not.
+/// owns pods, and says them by controller, those that fail or wait and for a Deployment the uids
+/// of the others: when which fail or wait changes, and for a Deployment at any change of a pod of
+/// the namespace; none until then, and nothing, as for a page that cannot read them, where it
+/// does not.
 async fn follow_pods(
     held: &mut Option<PodRows>,
     shown: bool,

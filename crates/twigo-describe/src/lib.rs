@@ -61,13 +61,14 @@ pub struct Input<'a> {
     pub events: &'a EventList,
     /// The objects its describer [`needs`], each once it is listed.
     pub facts: &'a [Fact],
-    /// The pods of its namespace that fail or wait, once the page reads them; none until it
-    /// does, or where it cannot, and then a describer says what it did without them.
+    /// The pods of its namespace by controller, those that fail or wait and for a Deployment's page
+    /// the uids of the others, once the page reads them; none until it does, or where it cannot,
+    /// and then a describer says what it did without them.
     pub pods: &'a [Controlled],
 }
 
-/// The pods of one controller, by its uid, that fail or wait, as the Status the pod list prints
-/// says.
+/// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
+/// prints says, and for a Deployment's page the uids of the others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controlled {
     pub controller: String,
