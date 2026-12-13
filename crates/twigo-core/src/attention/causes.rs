@@ -329,7 +329,6 @@ fn failing_cause(
     (cause, chosen)
 }
 
-/// When the earliest of `pods` was created.
 fn earliest(pods: &[Failing<'_>]) -> Option<Timestamp> {
     pods.iter()
         .filter_map(|pod| pod.pod.meta.created)

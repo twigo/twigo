@@ -28,12 +28,11 @@ const EVERY: Duration = Duration::from_secs(60);
 /// How long after a write the controller may take to make the ReplicaSet that it asks for.
 const RIGHT_AFTER: SignedDuration = SignedDuration::from_secs(30);
 
-const KINDS: [Kind; 3] = [DEPLOYMENTS, STATEFUL_SETS, DAEMON_SETS];
+const KINDS: [&Kind; 3] = [&DEPLOYMENTS, &STATEFUL_SETS, &DAEMON_SETS];
 
-/// A write of a workload, as the read found it.
 #[derive(Debug)]
 pub(super) struct Item {
-    kind: Kind,
+    kind: &'static Kind,
     namespace: Option<Box<str>>,
     name: Box<str>,
     uid: Box<str>,
@@ -54,7 +53,6 @@ pub(crate) struct Hours {
 
 struct Held {
     namespaces: Vec<String>,
-    /// When it may be read again: a minute after the read began.
     until: Instant,
     read: Read,
 }
@@ -177,7 +175,6 @@ impl Recent {
         self.fresh = true;
     }
 
-    /// Whether the read answered since the last call.
     pub(super) fn take_fresh(&mut self) -> bool {
         std::mem::take(&mut self.fresh)
     }
@@ -218,7 +215,7 @@ fn fold(items: &[Item], owners: &Owners, started: &HashMap<Box<str>, Timestamp>)
         .enumerate()
         .filter(|(at, _)| *at < MOST || before.contains(at))
         .map(|(at, item)| Change {
-            workload: reference(item.kind, item.namespace.as_deref(), &item.name),
+            workload: reference(*item.kind, item.namespace.as_deref(), &item.name),
             revision: made(item, owners),
             manager: item.manager.clone(),
             at: item.at.to_string(),
@@ -234,7 +231,7 @@ fn fold(items: &[Item], owners: &Owners, started: &HashMap<Box<str>, Timestamp>)
 /// The revision of the first ReplicaSet of the Deployment that the controller made at or just
 /// after a write that owns the template.
 fn made(item: &Item, owners: &Owners) -> Option<u64> {
-    if !item.template || item.kind != DEPLOYMENTS {
+    if !item.template || *item.kind != DEPLOYMENTS {
         return None;
     }
     owners

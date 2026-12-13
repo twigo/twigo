@@ -79,7 +79,6 @@ function noteOf(
   return rows === 0 && nodesCounted ? "Nothing needs attention." : undefined;
 }
 
-/** Why the pods of the scope are not read, so that no workload's pods are said to fail. */
 function Unread({ joined }: { joined: Attention["joined"] }) {
   switch (joined.state) {
     case "pastShare":

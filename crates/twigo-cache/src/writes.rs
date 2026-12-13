@@ -78,7 +78,6 @@ struct RawEntry<'a> {
 }
 
 impl RawEntry<'_> {
-    /// The write it says, if it is of the last hour from `since` and not a status write.
     fn write(self, since: Timestamp) -> Option<Write> {
         let operation = match self.operation.as_deref()? {
             "Apply" => Operation::Apply,
