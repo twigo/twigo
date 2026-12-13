@@ -136,7 +136,7 @@ struct ReplicaSets {
 
 impl ReplicaSets {
     /// Whether the row says that all the replicas it wants are ready, none included; a row with no
-    /// such columns, as a Metadata row, says no.
+    /// such columns says no.
     fn complete(&self, row: &Row) -> bool {
         let count = |at: Option<usize>| match row.cells.get(at?) {
             Some(Cell::Int(count)) => Some(*count),

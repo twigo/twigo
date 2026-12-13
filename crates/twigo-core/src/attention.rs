@@ -56,7 +56,7 @@ impl Opened {
 }
 
 /// What an attention reads of a scope: its Deployments as Table rows, and through the hub's join
-/// the pods as Table rows and the ReplicaSets as Metadata rows, the upstreams a list of
+/// the pods and the ReplicaSets as Table rows, the upstreams a list of
 /// Deployments holds, so that nothing is read twice. It holds, beyond them, the pod-owner index
 /// over the pods and ReplicaSets, whose size follows the pods that are wrong, the Deployments
 /// short of ready, and the causes it folded.
