@@ -88,15 +88,21 @@ impl Step {
 /// [`:3241`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3241-L3243),
 /// [`:3247`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3247-L3249)): a name
 /// in the others.
-fn map_keys(list: Option<&Step>) -> &'static [&'static str] {
+/// None for the `listType=atomic` lists whose items carry a name, which a manager owns whole, at
+/// the list's own path ([`sysctls`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L5180-L5181),
+/// [`dnsConfig.options`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L5323-L5324),
+/// [`httpHeaders`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L2850-L2851);
+/// [`tofieldset.go`](https://github.com/kubernetes-sigs/structured-merge-diff/blob/v6.4.2/typed/tofieldset.go#L137-L140)).
+fn map_keys(list: Option<&Step>) -> Option<&'static [&'static str]> {
     match list {
         Some(Step::Field(list)) => match list.as_str() {
-            "ports" => &["containerPort", "protocol"],
-            "volumeMounts" => &["mountPath"],
-            "volumeDevices" => &["devicePath"],
-            _ => &["name"],
+            "ports" => Some(&["containerPort", "protocol"]),
+            "volumeMounts" => Some(&["mountPath"]),
+            "volumeDevices" => Some(&["devicePath"]),
+            "sysctls" | "options" | "httpHeaders" => None,
+            _ => Some(&["name"]),
         },
-        _ => &["name"],
+        _ => Some(&["name"]),
     }
 }
 
@@ -139,7 +145,7 @@ impl Change {
 }
 
 /// The fields at which `new` differs from `old`, as two revisions' pod templates read after
-/// [`normalised`]: containers, variables and volumes by their names, any other list whole.
+/// [`normalised`]: the lists the API server keys by their items' keys, any other list whole.
 fn changes(old: &Value, new: &Value) -> Vec<Change> {
     let mut found = Vec::new();
     compare(old, new, &mut Vec::new(), &mut found);
@@ -162,11 +168,10 @@ fn compare(old: &Value, new: &Value, at: &mut Vec<Step>, found: &mut Vec<Change>
                 );
             }
         }
-        (Value::Array(old), Value::Array(new)) => match (
-            named(old, map_keys(at.last())),
-            named(new, map_keys(at.last())),
-        ) {
-            (Some(old), Some(new)) => {
+        (Value::Array(old), Value::Array(new)) => match map_keys(at.last())
+            .and_then(|keys| Some((named(old, keys)?, named(new, keys)?)))
+        {
+            Some((old, new)) => {
                 let names = old.iter().map(|keyed| keyed.name).chain(
                     new.iter()
                         .map(|keyed| keyed.name)
@@ -187,11 +192,11 @@ fn compare(old: &Value, new: &Value, at: &mut Vec<Step>, found: &mut Vec<Change>
                     );
                 }
             }
-            _ if old != new => found.push(Change {
+            None if old != new => found.push(Change {
                 steps: at.clone(),
                 what: What::Changed(None),
             }),
-            _ => {}
+            None => {}
         },
         (old, new) if old != new => found.push(Change {
             steps: at.clone(),
@@ -1006,6 +1011,79 @@ mod tests {
             assert_eq!(by(&section), "ci-deploy", "{list}");
             assert_eq!(row(&section, "Changed"), Some(&code(changed)), "{list}");
         }
+    }
+
+    #[test]
+    fn an_atomic_list_of_named_items_is_owned_whole_and_changed_whole() {
+        for (spec, old, new, owned, changed) in [
+            (
+                "securityContext",
+                json!({ "sysctls": [{ "name": "net.core.somaxconn", "value": "1024" }] }),
+                json!({ "sysctls": [{ "name": "net.core.somaxconn", "value": "4096" }] }),
+                json!({ "f:securityContext": { "f:sysctls": {} } }),
+                "spec.template.spec.securityContext.sysctls",
+            ),
+            (
+                "dnsConfig",
+                json!({ "options": [{ "name": "ndots", "value": "2" }] }),
+                json!({ "options": [{ "name": "ndots", "value": "5" }] }),
+                json!({ "f:dnsConfig": { "f:options": {} } }),
+                "spec.template.spec.dnsConfig.options",
+            ),
+        ] {
+            let template = |value: &Value| json!({ "spec": { spec: value } });
+            let object = json!({
+                "metadata": { "name": "api", "managedFields": [entry(
+                    "ci-deploy",
+                    "Apply",
+                    None,
+                    "2026-12-01T11:00:00Z",
+                    json!({ "f:spec": { "f:template": { "f:spec": owned } } }),
+                )] },
+                "spec": { "template": template(&new) }
+            });
+            let (before, after) = (
+                replica_set("3", template(&old)),
+                replica_set("4", template(&new)),
+            );
+            let section = deployment(&object, &[&before, &after], Some(&after), None).unwrap();
+            assert_eq!(by(&section), "ci-deploy", "{spec}");
+            assert_eq!(row(&section, "Changed"), Some(&code(changed)), "{spec}");
+        }
+    }
+
+    #[test]
+    fn the_headers_of_a_probe_are_owned_whole_and_changed_whole() {
+        let probe = |value: &str| {
+            json!({ "spec": { "containers": [{
+                "name": "api",
+                "livenessProbe": { "httpGet": {
+                    "path": "/healthz",
+                    "httpHeaders": [{ "name": "X-Probe", "value": value }]
+                } }
+            }] } })
+        };
+        let object = json!({
+            "metadata": { "name": "api", "managedFields": [entry(
+                "ci-deploy",
+                "Apply",
+                None,
+                "2026-12-01T11:00:00Z",
+                json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+                    "k:{\"name\":\"api\"}": { "f:livenessProbe": { "f:httpGet": { "f:httpHeaders": {} } } }
+                } } } } }),
+            )] },
+            "spec": { "template": probe("b") }
+        });
+        let (before, after) = (replica_set("3", probe("a")), replica_set("4", probe("b")));
+        let section = deployment(&object, &[&before, &after], Some(&after), None).unwrap();
+        assert_eq!(by(&section), "ci-deploy");
+        assert_eq!(
+            row(&section, "Changed"),
+            Some(&code(
+                "spec.template.spec.containers[api].livenessProbe.httpGet.httpHeaders"
+            ))
+        );
     }
 
     #[test]
