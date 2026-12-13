@@ -1,5 +1,5 @@
 //! The line that says why a container's last instance ended, which an open pod and the home's
-//! attention show (ARCHITECTURE 3.6, 4.1): one read of the last lines of that instance, and from
+//! attention show (ARCHITECTURE 4.1, 4.6): one read of the last lines of that instance, and from
 //! them the last that starts a crash report, else the last of all.
 
 use twigo_cache::hub::Hub;

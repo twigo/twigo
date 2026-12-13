@@ -903,7 +903,7 @@ impl Core {
         ))
     }
 
-    /// What needs attention in a space for a page (ARCHITECTURE 3.6): the workloads whose pods
+    /// What needs attention in a space for a page (ARCHITECTURE 4.1): the workloads whose pods
     /// fail, folded by cause, whose batches go through `send` until it says the page is gone.
     pub async fn attention_open(
         &self,

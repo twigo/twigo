@@ -1,4 +1,4 @@
-//! What needs attention in a space (ARCHITECTURE 3.6, 4.1): the Deployments and the pods of its
+//! What needs attention in a space (ARCHITECTURE 4.1): the Deployments and the pods of its
 //! scope, which the home's counts hold already, read through the hub and folded by cause. The home
 //! opens it as an item that sends batches with flow control, as an open object does (3.5), and
 //! quick access reads it once.

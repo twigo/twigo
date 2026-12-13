@@ -448,7 +448,7 @@ impl Command for ObjectClose {
 }
 
 /// Opens what needs attention in a space for the home, whose batches come over the channel until
-/// it closes: the workloads whose pods fail, folded by cause (ARCHITECTURE 3.6).
+/// it closes: the workloads whose pods fail, folded by cause (ARCHITECTURE 4.1).
 pub struct AttentionOpen;
 
 impl Command for AttentionOpen {

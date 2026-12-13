@@ -840,7 +840,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   The interval waits while a batch is unacknowledged, so a hidden window wakes nothing, and an ack later than the tick flushes at once.
   A logs tab is the one exception: to drain its streams into its bounded buffer it ticks every 50 ms, a batch neither restarting its interval nor stopping it, so lines enter the buffer however often its window moves.
   It sends nothing before the ack, after which it sends at the next tick, or at once when its window moved meanwhile.
-  A tick with nothing unacknowledged that finds nothing changed, a hidden window's too, drains the parts and the metrics and computes no batch: the view computes one only when its rows, window, shape, samples or the metrics' state changed since the last, or its status or parts differ from those it sent; an open object parses its JSON when it changes, not on each tick.
+  A tick with nothing unacknowledged that finds nothing changed, a hidden window's too, drains the parts and the metrics and computes no batch: the view computes one only when its rows, window, shape, samples or the metrics' state changed since the last, or its status or parts differ from those it sent; an open object parses its JSON when it changes, not on each tick, and the attention folds its causes only when the pods that fail, the ReplicaSets or the Deployments short of ready changed.
   A window or a view (3.4) that changes while a batch waits for its ack goes out with the ack, not on the next tick.
 - **Credit-based flow control.**
   - Channels have no backpressure, so the frontend acknowledges every `seq`.
@@ -1166,8 +1166,24 @@ The bench is to replay the other two, one of which loopback cannot show; neither
 The parts sit flush, split by hairlines, with no cards or gaps: the owner tried islands, as JetBrains Islands and VS Code's 2026 layout ([research](research/workbench-chrome.md)), and preferred flat parts.
 Views are descriptors (ID, title, container, `when`, provider), so the user can move a view to another container, VS Code style.
 A space of one context opens with its home, an editor of the kind `home` (4.3) that `kube` registers as the space's permanent editor, so that it is the first tab of the editor area's first group and nothing closes it, drags it or drops a tab before it (4.3).
-It shows the space's tile, name, Kubernetes version and node count; a tile each for nodes, pods, Deployments and warning events, which opens its list with the filter that shows what is wrong (`h=` or `q=`); what needs attention, the abnormal pod statuses by count in words and then nodes not ready and Deployments short of ready, each with a Show; and the keys that open things.
+It shows the space's tile, name, Kubernetes version and node count; a tile each for nodes, pods, Deployments and warning events, which opens its list with the filter that shows what is wrong (`h=` or `q=`); what needs attention, the causes that Rust folds from the pods and the Deployments (below) and then nodes not ready, each with a Show; and the keys that open things.
 Rust counts each tile's list in a query view with `countBy` and an empty window, so no row crosses the IPC (3.4), and only while the home shows (3.2): dockview keeps the content of a tab mounted behind another, so the home draws nothing while it is not shown, and asks again as it shows.
+What needs attention is the attention item (`attention_open`, `attention_ack`, `attention_close`, the item `attention`), which the home opens while it shows and closes as it hides, and which sends its batches with flow control as an open object does (3.5).
+It reads the space's scope through the hub's upstreams that the home's counts and a list of Deployments hold, the Deployments as Table rows, the pods as Table rows and the ReplicaSets as Metadata rows, so nothing is read twice, and keeps beyond them the pod-owner index (3.4), the Deployments short of ready, the causes it folded and the lines read under them.
+It folds when what it reads changed, not on each tick.
+
+- A cause is a workload whose pods fail: a Deployment, through its ReplicaSets, a StatefulSet, a DaemonSet, a ReplicaSet with no Deployment or a Job, or the pod itself where its controller is none of these, a bare pod or one of a kind Twigo does not name.
+  A Job's pods fold into the Job, not its CronJob.
+  The Deployments short of ready that have no pod that fails follow, each its own cause in the warning tone; nodes not ready stay as the home draws them.
+- A cause is a finding, phrased in Rust as the describers phrase theirs (4.3) and sent as the same type, with the workload that Show opens, how many of its pods fail and up to three of them, the oldest first.
+  Its title says what the workload cannot do by the Status most of its failing pods print, and for a Deployment on which revision, `checkout-api can't start on revision 4`; its detail says how many pods print that Status, for a Deployment how many pods still run which earlier revision, and since when, the earliest creation of its failing pods.
+- The line under a cause is read for its oldest failing pod, of the failing revision for a Deployment, again only when that pod's restart count moves: one read of the pod finds the container that waits, and one read of that container's log takes its line by the rule of the object page (4.6).
+  A pod whose container never ran has no line to read, so its log is not asked for.
+  The reads are futures of the item, polled in its own task, so a panic in one ends the item as any item's panic does (2.1); the query reads none.
+- A batch carries the first 20 causes, the failing ones before those short of ready and the most failing pods first, and how many there are; its `status` is the least ready of what the item reads, so a home that has not listed yet says so and not that nothing needs attention.
+- Where the list of pods would pass its share of the context's watches (3.2) or the cluster refuses the pods or the ReplicaSets, the batch says so in `joined` and has no cause of failing pods, and the Deployments short of ready still show.
+- A finished Job's earlier failed pods are causes of it while they stay, as they stay in the pod counts, since the attention reads no Job's Status.
+
 An editor area with no editor open, as that of a space of several contexts, shows the first watermark a feature registered whose `when` holds, else the workbench's key hints; no feature registers a watermark now.
 A list the credentials may not read shows "–" and why, never 0.
 The layout per space is persisted (dockview `toJSON` and which parts show); part sizes are the app's (4.8).

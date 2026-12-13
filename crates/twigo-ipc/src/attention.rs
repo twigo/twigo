@@ -1,4 +1,4 @@
-//! What needs attention in a space (ARCHITECTURE 3.6, 4.1): the workloads whose pods fail, folded by
+//! What needs attention in a space (ARCHITECTURE 4.1): the workloads whose pods fail, folded by
 //! cause in Rust and delivered with flow control, as an open object is (3.5), or once.
 
 use serde::{Deserialize, Serialize};
