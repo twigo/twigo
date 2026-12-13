@@ -180,8 +180,8 @@ fn workload_of<'a>(owners: &'a Owners, pod: &'a Row) -> Option<Workload<'a>> {
 }
 
 /// How many pods run of each ReplicaSet of the Deployments among `groups`, those whose Ready cell
-/// says that all their containers are ready, as a ReplicaSet's `readyReplicas` counts them, and
-/// that neither fail nor wait; and those ReplicaSets.
+/// says that all their containers are ready, as a ReplicaSet's `readyReplicas` counts them but for
+/// a pod whose readiness gate is not `True`, and that neither fail nor wait; and those ReplicaSets.
 fn runs(
     owners: &Owners,
     groups: &[Group<'_>],
