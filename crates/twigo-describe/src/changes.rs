@@ -283,7 +283,6 @@ fn writer(object: &Value, changed: &[Change]) -> Option<Write> {
     (write.manager != ANCIENT).then_some(write)
 }
 
-/// The revision a Deployment runs, against the one before it.
 struct Revision<'a> {
     number: u64,
     new: &'a Value,
@@ -334,7 +333,6 @@ impl<'a> Revision<'a> {
     }
 }
 
-/// When the revision the Deployment runs became its own.
 pub(crate) fn made(object: &Value, owned: &[&Value], new: &Value) -> Option<String> {
     if rolled_back_to(new) {
         Revision::of(object, owned, new)?.made()
