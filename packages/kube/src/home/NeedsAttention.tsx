@@ -51,6 +51,11 @@ export function NeedsAttention({
           {nodes && nodes.count > 0 && <NodesRow nodes={nodes} />}
         </ul>
       )}
+      {attention.total > causes.length && (
+        <p className="text-xs text-support">
+          {`The first ${String(causes.length)} of ${attention.total.toLocaleString("en")} are shown.`}
+        </p>
+      )}
       {note && <p className="text-xs text-support">{note}</p>}
     </section>
   );

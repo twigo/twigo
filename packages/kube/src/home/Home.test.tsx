@@ -427,6 +427,28 @@ test("causes that come before everything has listed show with a line that more m
   expect(needs()?.textContent).toContain("Still listing, more may follow.");
 });
 
+test("causes past the batch's first 20 say how many there are, and a batch that holds them all says nothing", async () => {
+  const some = (count: number) =>
+    Array.from({ length: count }, (_, at) => ({
+      ...SHORT,
+      workload: { ...SHORT.workload, name: `web-${String(at)}` },
+    }));
+  const fake = ready(
+    attentionBatch({ total: 1035, causes: some(20) }),
+    NO_NODES,
+  );
+  await mountKube(fake);
+  expect(needs()?.querySelectorAll("li")).toHaveLength(20);
+  expect(needs()?.textContent).toContain("The first 20 of 1,035 are shown.");
+  act(() => {
+    fake
+      .stream("attention_open")
+      .push(attentionBatch({ total: 20, causes: some(20) }));
+  });
+  expect(needs()?.querySelectorAll("li")).toHaveLength(20);
+  expect(needs()?.textContent).not.toContain("are shown");
+});
+
 test("past its share the home says that failing pods are not listed, and still shows the Deployments short of ready", async () => {
   await mountKube(
     ready(
