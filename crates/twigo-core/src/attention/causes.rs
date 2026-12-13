@@ -13,7 +13,7 @@ use twigo_cache::table::{self, Cell, Row};
 use twigo_describe::{failing_pods, running_pods};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::pod::failure;
-use twigo_kinds::{DEPLOYMENTS, Kind, PODS, by_kind, split_api_version};
+use twigo_kinds::{DEPLOYMENTS, Kind, PODS};
 
 use super::READY;
 use super::lines::Chosen;
@@ -81,7 +81,7 @@ impl<'a> Workload<'a> {
         let pod = &failing.pod.meta;
         let named = |owner: &&Owner| {
             controller(pod) != Some(&*owner.uid)
-                || kind_of(owner).is_some_and(|kind| kind.makes.contains(&PODS))
+                || owner.known().is_some_and(|kind| kind.makes.contains(&PODS))
         };
         Some(match failing.workload.filter(named) {
             Some(owner) => Self {
@@ -98,26 +98,22 @@ impl<'a> Workload<'a> {
     }
 
     fn is_deployment(&self) -> bool {
-        self.owner.and_then(kind_of) == Some(&DEPLOYMENTS)
+        self.owner.and_then(Owner::known) == Some(&DEPLOYMENTS)
     }
 
     fn reference(&self, namespace: Option<&str>) -> ObjectRef {
         let Some(owner) = self.owner else {
             return reference(PODS, namespace, self.name);
         };
-        let (group, version) = split_api_version(&owner.api_version);
+        let (group, version) = owner.group_version();
         ObjectRef {
             group: group.to_owned(),
             version: version.to_owned(),
-            kind: owner.kind.to_string(),
+            kind: owner.kind().to_owned(),
             namespace: namespace.map(str::to_owned),
             name: owner.name.to_string(),
         }
     }
-}
-
-fn kind_of(owner: &Owner) -> Option<&'static Kind> {
-    by_kind(split_api_version(&owner.api_version).0, &owner.kind)
 }
 
 struct Group<'a> {

@@ -6,7 +6,7 @@ use std::fmt;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
-use twigo_kinds::REVISION;
+use twigo_kinds::{REVISION, by_kind, split_api_version};
 
 use crate::decode::{
     self, Decode, DecodeError, Event, EventKind, Kind, ListMeta, Page, RawEvent, nullable,
@@ -66,11 +66,73 @@ pub(crate) fn label<'a>(labels: &'a Labels, key: &str) -> Option<&'a str> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owner {
-    pub api_version: Box<str>,
-    pub kind: Box<str>,
+    kind: OwnerKind,
     pub name: Box<str>,
     pub uid: Box<str>,
     pub controller: bool,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<Owner>() == 56,
+    "a field that grows Owner past 56 bytes costs every owner reference of every stored row"
+);
+
+/// The kind a reference names: one twigo-kinds knows, which costs no allocation, or the
+/// reference's `apiVersion` and `kind` as it spells them.
+#[derive(Debug, Clone, PartialEq)]
+enum OwnerKind {
+    Known(&'static twigo_kinds::Kind),
+    Other(Box<Spelled>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Spelled {
+    api_version: Box<str>,
+    kind: Box<str>,
+}
+
+impl Owner {
+    pub fn new(
+        api_version: Box<str>,
+        kind: Box<str>,
+        name: Box<str>,
+        uid: Box<str>,
+        controller: bool,
+    ) -> Self {
+        let kind = match by_kind(split_api_version(&api_version).0, &kind) {
+            Some(known) => OwnerKind::Known(known),
+            None => OwnerKind::Other(Box::new(Spelled { api_version, kind })),
+        };
+        Self {
+            kind,
+            name,
+            uid,
+            controller,
+        }
+    }
+
+    /// The kind of twigo-kinds that the reference names, found by its group and kind.
+    pub fn known(&self) -> Option<&'static twigo_kinds::Kind> {
+        match &self.kind {
+            OwnerKind::Known(known) => Some(known),
+            OwnerKind::Other(_) => None,
+        }
+    }
+
+    pub fn group_version(&self) -> (&str, &str) {
+        match &self.kind {
+            OwnerKind::Known(known) => (known.group, known.version),
+            OwnerKind::Other(spelled) => split_api_version(&spelled.api_version),
+        }
+    }
+
+    pub fn kind(&self) -> &str {
+        match &self.kind {
+            OwnerKind::Known(known) => known.kind,
+            OwnerKind::Other(spelled) => &spelled.kind,
+        }
+    }
 }
 
 /// Decodes `PartialObjectMetadata` lists and events into rows without
@@ -272,13 +334,13 @@ struct RawOwner {
 
 impl From<RawOwner> for Owner {
     fn from(raw: RawOwner) -> Self {
-        Owner {
-            api_version: raw.api_version,
-            kind: raw.kind,
-            name: raw.name,
-            uid: raw.uid,
-            controller: raw.controller.unwrap_or(false),
-        }
+        Owner::new(
+            raw.api_version,
+            raw.kind,
+            raw.name,
+            raw.uid,
+            raw.controller.unwrap_or(false),
+        )
     }
 }
 
@@ -460,6 +522,41 @@ mod tests {
             .into_meta(Timestamp::UNIX_EPOCH)
             .unwrap()
             .generated
+    }
+
+    #[test]
+    fn an_owner_reference_names_a_kind_twigo_knows_by_its_group_and_kind_or_keeps_its_spelling() {
+        let metadata = json!({
+            "name": "web-7f9c8d6b5",
+            "ownerReferences": [
+                { "apiVersion": "apps/v1", "kind": "Deployment", "name": "a", "uid": "1" },
+                { "apiVersion": "argoproj.io/v1alpha1", "kind": "Rollout", "name": "b", "uid": "2" },
+                { "apiVersion": "batch.volcano.sh/v1alpha1", "kind": "Job", "name": "c", "uid": "3" },
+                { "apiVersion": "v1", "kind": "Node", "name": "d", "uid": "4" },
+            ],
+        });
+        let owners = serde_json::from_value::<RawMeta>(metadata)
+            .unwrap()
+            .into_meta(Timestamp::UNIX_EPOCH)
+            .unwrap()
+            .owners;
+        let read: Vec<_> = owners
+            .iter()
+            .map(|owner| (owner.known(), owner.group_version(), owner.kind()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    Some(&twigo_kinds::DEPLOYMENTS),
+                    ("apps", "v1"),
+                    "Deployment"
+                ),
+                (None, ("argoproj.io", "v1alpha1"), "Rollout"),
+                (None, ("batch.volcano.sh", "v1alpha1"), "Job"),
+                (Some(&twigo_kinds::NODES), ("", "v1"), "Node"),
+            ]
+        );
     }
 
     #[test]

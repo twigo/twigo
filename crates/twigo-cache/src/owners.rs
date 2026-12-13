@@ -591,13 +591,13 @@ mod tests {
                 labels: Box::default(),
                 owners: owner
                     .map(|owner| {
-                        Box::new([Owner {
-                            api_version: "apps/v1".into(),
-                            kind: "ReplicaSet".into(),
-                            name: owner.into(),
-                            uid: owner.into(),
-                            controller: true,
-                        }]) as Box<[Owner]>
+                        Box::new([Owner::new(
+                            "apps/v1".into(),
+                            "ReplicaSet".into(),
+                            owner.into(),
+                            owner.into(),
+                            true,
+                        )]) as Box<[Owner]>
                     })
                     .unwrap_or_default(),
                 created: None,

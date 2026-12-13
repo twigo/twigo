@@ -156,12 +156,14 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
             owners: row
                 .owners
                 .iter()
-                .map(|owner| Owner {
-                    api_version: "apps/v1".into(),
-                    kind: "ReplicaSet".into(),
-                    name: owner.uid.as_str().into(),
-                    uid: owner.uid.as_str().into(),
-                    controller: owner.controller,
+                .map(|owner| {
+                    Owner::new(
+                        "apps/v1".into(),
+                        "ReplicaSet".into(),
+                        owner.uid.as_str().into(),
+                        owner.uid.as_str().into(),
+                        owner.controller,
+                    )
                 })
                 .collect(),
             created: row.created.map(|created| created.as_millisecond()),
@@ -204,13 +206,13 @@ fn pods(list: &List, refused: &[String]) -> Delta<Row> {
             meta.name = format!("pod-{at}").into();
             meta.uid = Some(format!("pod-{at}").into());
             meta.labels = Box::default();
-            meta.owners = Box::new([Owner {
-                api_version: "apps/v1".into(),
-                kind: "StatefulSet".into(),
-                name: pod.of.as_str().into(),
-                uid: format!("uid-{controller}").into(),
-                controller: true,
-            }]);
+            meta.owners = Box::new([Owner::new(
+                "apps/v1".into(),
+                "StatefulSet".into(),
+                pod.of.as_str().into(),
+                format!("uid-{controller}").into(),
+                true,
+            )]);
             Some(Arc::new(Row {
                 meta,
                 cells: Box::new([
