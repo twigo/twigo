@@ -45,7 +45,7 @@ export function ValueView({
         <code
           className={cn(
             "font-mono text-xs",
-            !compact && "break-all whitespace-pre-wrap",
+            !compact && "wrap-anywhere whitespace-pre-wrap",
           )}
         >
           {value.text}
