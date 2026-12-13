@@ -2282,6 +2282,93 @@ async fn a_write_names_the_revision_whose_replica_set_the_controller_made_right_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_write_names_its_revision_once_the_replica_set_the_controller_made_after_it_arrives() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(read(&attention).1[0].revision, None);
+
+    made(
+        &fake,
+        "checkout-api-4",
+        "checkout-api",
+        4,
+        &ago(60 * 10 - 2),
+    );
+    let attention = attended
+        .until("the revision", |attention| {
+            matches!(&attention.changes, Changes::Read { writes, .. }
+                if writes.iter().any(|write| write.revision.is_some()))
+        })
+        .await;
+    assert_eq!(read(&attention).1[0].revision, Some(4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mark_moves_to_an_earlier_write_when_the_oldest_failing_pod_of_its_cause_runs_again() {
+    let fake = cluster();
+    crashing(&fake);
+    for (at, created) in [(0, minutes(30)), (1, minutes(10))] {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            Some(("ReplicaSet", "checkout-api-4")),
+            "CrashLoopBackOff",
+            &created,
+        );
+    }
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("old", "Apply", None, &minutes(40), false),
+            managed("ci-deploy", "Apply", None, &minutes(20), false),
+            managed("late", "Update", None, &minutes(5), false),
+        ],
+    );
+    let marks = |attention: &Attention| -> Vec<(String, bool)> {
+        match &attention.changes {
+            Changes::Read { writes, .. } => writes
+                .iter()
+                .map(|write| (write.manager.clone(), write.cause))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let marked = |manager: &'static str| {
+        move |attention: &Attention| marks(attention).contains(&(manager.to_owned(), true))
+    };
+    let mut attended = Attended::open(&fake).await;
+    attended.until("the first mark", marked("old")).await;
+
+    pod(
+        &fake,
+        "checkout-api-4-0",
+        Some(("ReplicaSet", "checkout-api-4")),
+        "Running",
+        &minutes(30),
+    );
+    let attention = attended.until("the mark moved", marked("ci-deploy")).await;
+    assert_eq!(
+        marks(&attention),
+        [
+            ("late".to_owned(), false),
+            ("ci-deploy".to_owned(), true),
+            ("old".to_owned(), false)
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_latest_write_at_or_before_the_start_of_a_cause_is_marked_and_none_after_it() {
     let fake = cluster();
     crashing(&fake);

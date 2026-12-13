@@ -26,6 +26,7 @@ use changes::{Hours, Recent};
 use lines::{Answers, Lines};
 
 use crate::last_line;
+use crate::objects::moved;
 
 const READY: &str = "Ready";
 
@@ -137,7 +138,7 @@ impl Reading {
         let deployments = self.deployments.drain_shown(false);
         let read = self.join.read();
         let mut fold = self.take_deployments(&deployments.delta);
-        let replica_sets = read.replica_sets.is_some();
+        let replica_sets = read.replica_sets.as_ref().is_some_and(moved);
         if let Some(delta) = &read.replica_sets {
             self.owners.replica_sets(delta);
         }

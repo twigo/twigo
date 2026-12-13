@@ -988,7 +988,7 @@ pub fn controlled(
     controlled
 }
 
-fn moved<T>(delta: &Delta<T>) -> bool {
+pub(crate) fn moved<T>(delta: &Delta<T>) -> bool {
     match delta {
         Delta::Reset { .. } => true,
         Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
