@@ -795,7 +795,7 @@ impl Shown<'_> {
             exists: object.is_some(),
             overview: object
                 .filter(|_| parts.overview && dirty.overview)
-                .map(|object| overview(object, printed, events, facts, pods)),
+                .map(|object| overview(object, printed, events, facts, pods, None)),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -815,6 +815,7 @@ pub(crate) fn overview(
     events: &EventList,
     facts: &[Fact],
     pods: &[Controlled],
+    pods_unread: Option<&str>,
 ) -> Overview {
     let mut overview = twigo_describe::describe(Input {
         object,
@@ -822,6 +823,7 @@ pub(crate) fn overview(
         events,
         facts,
         pods,
+        pods_unread,
     });
     overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
     overview

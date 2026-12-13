@@ -56,6 +56,7 @@ fn described() -> BTreeMap<String, Overview> {
                 },
                 facts: &recorded.facts,
                 pods: &recorded.pods,
+                pods_unread: None,
             });
             (name, overview)
         })
@@ -182,6 +183,7 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         events: &EventList::default(),
         facts: &[],
         pods: &[],
+        pods_unread: None,
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -204,6 +206,7 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             events: &EventList::default(),
             facts: &[],
             pods: &[],
+            pods_unread: None,
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -609,6 +612,7 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         events: &EventList::default(),
         facts: &[],
         pods: &[],
+        pods_unread: None,
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
@@ -1135,6 +1139,33 @@ fn controlled_by_uid(name: &str) -> (Recorded, String) {
 }
 
 #[test]
+fn a_workload_whose_pods_were_not_read_says_so_in_its_diagnostics() {
+    for name in [
+        "deployment",
+        "statefulset",
+        "daemonset",
+        "replicaset",
+        "job",
+    ] {
+        let recorded = recorded().remove(name).unwrap();
+        let overview = describe(Input {
+            object: &recorded.object,
+            printed: &recorded.printed,
+            events: &EventList::default(),
+            facts: &recorded.facts,
+            pods: &[],
+            pods_unread: Some("You may not list pods."),
+        });
+        assert_eq!(
+            shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
+            "not read: You may not list pods.",
+            "{name}"
+        );
+        assert_eq!(section(&overview, "core.diagnostics").tone, None, "{name}");
+    }
+}
+
+#[test]
 fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
     for name in ["statefulset", "daemonset", "replicaset", "job"] {
         let (mut recorded, uid) = controlled_by_uid(name);
@@ -1474,6 +1505,7 @@ fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
         events: &EventList::default(),
         facts: &recorded.facts,
         pods,
+        pods_unread: None,
     })
 }
 
@@ -1499,6 +1531,7 @@ fn edited_from(recorded: Recorded) -> Overview {
         },
         facts: &recorded.facts,
         pods: &recorded.pods,
+        pods_unread: None,
     })
 }
 
@@ -2667,6 +2700,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             events: &EventList::default(),
             facts: &facts,
             pods: &[],
+            pods_unread: None,
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2748,6 +2782,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         events: &EventList::default(),
         facts: &facts,
         pods: &[],
+        pods_unread: None,
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -4006,6 +4041,7 @@ fn events_say_none_only_once_they_are_listed() {
             events: &events,
             facts: &recorded.facts,
             pods: &[],
+            pods_unread: None,
         });
         summary(&overview, "core.events")
     };

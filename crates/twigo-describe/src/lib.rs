@@ -66,6 +66,9 @@ pub struct Input<'a> {
     /// the uids of the others, once the page reads them; none until it does, or where it cannot,
     /// and then a describer says what it did without them.
     pub pods: &'a [Controlled],
+    /// Why the page did not read the pods of its namespace, where the cluster refused them or the
+    /// ReplicaSets that say whose they are: the refusal's message.
+    pub pods_unread: Option<&'a str>,
 }
 
 /// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
@@ -304,16 +307,27 @@ pub fn describe(input: Input<'_>) -> Overview {
     } = described;
     let worst = layout::worst(&findings);
     let mut sections = Vec::new();
+    let mut triage = Vec::new();
     if !findings.is_empty() {
+        triage.push(Block::Diagnostics {
+            findings: findings.clone(),
+        });
+    }
+    if let Some(message) = input.pods_unread {
+        triage.push(Block::Fields {
+            fields: vec![Field {
+                default: false,
+                label: "Pods".to_owned(),
+                value: Shown::Text {
+                    text: format!("not read: {message}"),
+                },
+            }],
+        });
+    }
+    if !triage.is_empty() {
         sections.push(Section {
             tone: worst,
-            ..section(
-                "core.diagnostics",
-                "Diagnostics",
-                vec![Block::Diagnostics {
-                    findings: findings.clone(),
-                }],
-            )
+            ..section("core.diagnostics", "Diagnostics", triage)
         });
     }
     let first = own.first().map(|first| first.id.clone());
