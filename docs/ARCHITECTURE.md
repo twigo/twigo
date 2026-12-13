@@ -1310,7 +1310,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   Every tile draws them the same, the rail's, the home's header and the rows of the `ctx ` picker (`initials`, `packages/workbench/src/parts/spaceBadge.ts`).
   A tile whose context is read-only carries a lock on its other bottom corner, as far past the tile as the dot's cut-out, and an open lock while an unlock lifts that (6.4), the mode in words in its tooltip; a guarded context, which asks before a write and holds none back, has none.
   A tile whose space's pods the core has counted (3.2) carries on its top right corner, in the error tone, how many of them have a Status the pod list calls Danger, and nothing at zero; the tile's name and tooltip say it in words, `2 pods failing`, so `kind-prod-eu` is named `kind-prod-eu 2 pods failing`.
-  The tooltip says why a counted space has no count: a credential that failed or a `401`, until the space is opened where it is in the background, or pods the person may not list; and beside a count, the namespaces of the scope whose pods they may not list, which it leaves out.
+  The tooltip says why a counted space has no count: a credential that failed or a `401`, until the space is opened where it is in the background, pods the person may not list, or a scope of more than 30 namespaces, named or allowed, which is not read (3.2); and beside a count, the namespaces of the scope whose pods they may not list, which it leaves out.
   A space not opened this session, or whose context's clients were never built, has no count and costs no request.
   The title bar's breadcrumb names the active space, the namespace of what you look at and the active editor (4.1).
   The space's crumb opens the space picker.
