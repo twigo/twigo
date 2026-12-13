@@ -120,7 +120,7 @@ impl Hours {
         if let Some(held) = held.as_ref().filter(|held| began < held.until) {
             return held.read.clone();
         }
-        let read = list(hub, context, kind, path).await;
+        let read = read_list(hub, context, kind, path).await;
         *held = Some(Held {
             until: began + EVERY,
             read: read.clone(),
@@ -145,8 +145,7 @@ impl Hours {
     }
 }
 
-/// The writes of the last hour of the list at `path`.
-async fn list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
+async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
     let clients = hub
         .clients(context)
         .await
