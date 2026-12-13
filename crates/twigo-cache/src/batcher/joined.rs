@@ -652,7 +652,10 @@ async fn a_list_of_all_namespaces_joins_its_pods_as_soon_as_the_reviews_answer_w
 {
     let fake = cluster();
     checkout(&fake);
-    allowed_per_namespace(&fake, 249);
+    allowed_per_namespace(&fake, 199);
+    for at in 0..100 {
+        fake.add("namespaces", None, &format!("other-{at:03}"));
+    }
     let opened = Instant::now();
     let mut list = Joined::open(fake, Budgets::default(), query("apps", "deployments", &[])).await;
     list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
