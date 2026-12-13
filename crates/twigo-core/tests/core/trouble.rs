@@ -559,3 +559,30 @@ async fn a_space_of_all_namespaces_refused_cluster_wide_is_counted_by_the_namesp
     assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 2)]);
     drop(list);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_round_that_finds_what_the_immediate_answer_said_sends_nothing() {
+    let server = Server::default();
+    server.answer("a", Pods::Statuses(vec!["Error"]));
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    let script = server.script(|_| false);
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    let spaces = [("kind-a", "a"), ("kind-b", "b")];
+    let main = windows.open("main");
+    let mut sent = follow(&core, &main, query(Some("kind-a"), &spaces)).await;
+    testing::next(&mut sent).await;
+
+    let mut sent = follow(&core, &main, query(Some("kind-b"), &spaces)).await;
+    assert_eq!(
+        testing::next(&mut sent).await,
+        [counted("kind-a", 1), counted("kind-b", 1)]
+    );
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(sent.try_recv().is_err());
+    assert_eq!(server.of("a").len(), 1);
+}
