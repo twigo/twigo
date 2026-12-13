@@ -18,7 +18,7 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
   - A Deployment's revision is in the header's sentence, the Rollout's lines and What changed, never a vital, and the image tag, where it changed, is a field of What changed.
   - A condition is a chip, and says why in a line only where it is wrong and no finding explains it (`Condition.explained`).
   - A pod's usage is its vitals' CPU and Memory and a line on each container, never a section; a node's has one.
-  - A sentence in the header is the first finding's title, else the vitals in words, and the pill's word is the list's own, so the page and the list never say two things.
+  - A sentence in the header is the first finding's title, else the vitals in words, except where the core's sentence leads, as a Deployment's does while its pods crash, `Revision 4 crashes on start; 3 of 5 pods still run revision 3.`; and the pill's word is the list's own, so the page and the list never say two things.
 - **A Deployment's What changed leads its page, and a StatefulSet's and a DaemonSet's follows the triage set.**
   A Deployment's names the revision it runs and what that changed, which is what a person asks first; a StatefulSet's and a DaemonSet's is only who wrote the template, so a crash-looping one opens with its Diagnostics, Rollout and Pods, and then says who wrote it.
 - **A fold never hides a finding.**
@@ -30,7 +30,7 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
   - Before the object comes the pill's word is the row's, and the strip's places are those of the last object of its kind that this header showed, as dashes.
     The held places cover that time only: once the object has come the cells are its own, whatever the held places were.
     An object editor holds nothing, so it has no word, no strip and no third line before its first batch.
-  - The third line is drawn where the object has a word of the list's health column, where its strip has cells, or where it has a sentence, and before the object comes where the row had a word, or the last object of its kind that this header showed had cells or a sentence (ARCHITECTURE 4.3).
+  - The third line is drawn where the object has the word its list's rule names (`wordColumn`), where its strip has cells, or where it has a sentence, and before the object comes where the row had a word, or the last object of its kind that this header showed had cells or a sentence (ARCHITECTURE 4.3).
     A kind with no health column and no vitals, a Job, a Service, an Ingress, a claim or a ConfigMap, has it only while the object has a sentence, which the core gives only with a finding, and the held line stands until the object comes and no longer.
   - A line that has to come later is drawn at its height with a stand-in, a dash or an empty meter, never left out.
   - Nothing is measured per row: a line reads hidden copies of its stages once per header, and a part's stage is a function of its room (the [decision](parts-give-way-by-width.md)).
