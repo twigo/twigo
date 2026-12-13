@@ -962,6 +962,66 @@ test("while the object has not come, the stand-in leaves out the column the core
   expect(pill?.className).toContain("bg-error");
 });
 
+test("once the object has come with no finding yet, the pill keeps the tone of the row's health", async () => {
+  const fake = unanswered(serving(createFake()));
+  const pending = testWorkbench(fake);
+  await vi.advanceTimersByTimeAsync(10);
+  const workbench = await pending;
+  workbench.keys.registry.register(KUBE_KEYS);
+  const services = createServices(workbench);
+  const uri = "twigo://prod-eu/list/apps/v1/deployments";
+  const selected: Selected = {
+    gvr: { group: "apps", version: "v1", resource: "deployments" },
+    kind: "Deployment",
+    namespaced: true,
+    columns: [
+      { name: "Name", kind: "string", priority: 0 },
+      { name: "Ready", kind: "string", priority: 0 },
+      { name: "Health", kind: "health", priority: 1 },
+    ],
+    row: {
+      id: "prod-eu/payments/checkout-api",
+      created: null,
+      received: "2026-11-16T12:00:00.000Z",
+      generated: null,
+      cells: ["checkout-api", "3/5", "failing"],
+    },
+  };
+  services.selection.set(uri, selected);
+  render(
+    <Details
+      uri={uri}
+      selected={selected}
+      space="prod-eu"
+      services={services}
+      docked
+      onOpen={() => undefined}
+      onClose={() => undefined}
+    />,
+    { wrapper: inWorkbench(workbench) },
+  );
+  await settle(12);
+  const pill = () =>
+    within(screen.getByRole("complementary", { name: "Deployment details" }))
+      .getAllByText("3/5")
+      .find((node) => node.classList.contains("rounded-full"));
+  expect(pill()?.className).toContain("bg-error");
+  arrives(fake, (batch) => ({
+    ...batch,
+    overview: batch.overview && {
+      ...batch.overview,
+      header: {
+        ...batch.overview.header,
+        printed: batch.overview.header.printed.map((cell) =>
+          cell.column === "Ready" ? { ...cell, value: "3/5" } : cell,
+        ),
+      },
+    },
+  }));
+  await settle(8);
+  expect(pill()?.className).toContain("bg-error");
+});
+
 const STOPPED_POD: Selected = {
   gvr: { group: "", version: "v1", resource: "pods" },
   kind: "Pod",
