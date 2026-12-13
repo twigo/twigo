@@ -225,7 +225,8 @@ test("a tile opens its list with its filter, and a Show the workload of a cause 
   act(() => {
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show checkout-api can't start on revision 4",
+        name: "Show",
+        description: "checkout-api can't start on revision 4",
       }),
     );
   });
@@ -237,7 +238,12 @@ test("a tile opens its list with its filter, and a Show the workload of a cause 
   });
   await settle(2);
   act(() => {
-    fireEvent.click(screen.getByRole("button", { name: "Show Not ready" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show",
+        description: "Not ready · 1 node",
+      }),
+    );
   });
   expect(workbench.editors.active).toBe(
     "twigo://prod-eu/list/v1/nodes?h=error",
@@ -319,6 +325,22 @@ test("a list that Twigo's own code stopped says so in its tile, with its code, R
   fireEvent.click(within(nodes).getByRole("button", { name: "Reopen" }));
   await settle();
   expect(queried(fake, "nodes").length).toBeGreaterThan(before);
+});
+
+test("every Show is named by its own text, and its row's title describes it", async () => {
+  await mountKube(counting());
+  const shows = screen.getAllByRole("button", { name: "Show" });
+  expect(shows).toHaveLength(3);
+  for (const [at, title] of [
+    "checkout-api can't start on revision 4",
+    "web is short of ready",
+    "Not ready · 1 node",
+  ].entries()) {
+    expect(
+      screen.getByRole("button", { name: "Show", description: title }),
+      title,
+    ).toBe(shows[at]);
+  }
 });
 
 const HOME = "twigo://prod-eu/home";

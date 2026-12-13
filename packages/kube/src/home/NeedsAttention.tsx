@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { CircleX, Clock } from "lucide-react";
 import {
   isRefused,
@@ -118,6 +119,7 @@ function CauseRow({
 }) {
   const { finding, workload } = cause;
   const failing = finding.tone === "danger";
+  const title = useId();
   return (
     <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
       {failing ? (
@@ -127,6 +129,7 @@ function CauseRow({
       )}
       <div className="grid min-w-0 flex-1 gap-0.5">
         <span
+          id={title}
           className={
             failing
               ? "truncate font-semibold text-error"
@@ -148,7 +151,7 @@ function CauseRow({
       <Button
         variant="outline"
         size="sm"
-        aria-label={`Show ${finding.title}`}
+        aria-describedby={title}
         onClick={() => {
           onShow(workload);
         }}
@@ -160,11 +163,12 @@ function CauseRow({
 }
 
 function NodesRow({ nodes }: { nodes: NodesNotReady }) {
+  const title = useId();
   return (
     <li className="flex items-center gap-3 border-b border-border-subtle py-[9px]">
       <CircleX aria-hidden className="size-4 shrink-0 text-error" />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <span className="truncate">
+        <span id={title} className="truncate">
           <span className="font-semibold text-error">Not ready</span>{" "}
           <span className="text-support">
             · <Count value={nodes.count} /> {unit(nodes.count, "node", "nodes")}
@@ -177,7 +181,7 @@ function NodesRow({ nodes }: { nodes: NodesNotReady }) {
       <Button
         variant="outline"
         size="sm"
-        aria-label="Show Not ready"
+        aria-describedby={title}
         onClick={nodes.show}
       >
         Show
