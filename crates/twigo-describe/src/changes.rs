@@ -309,8 +309,10 @@ fn labelled<'a>(items: &'a [Value], keys: &[&str], by_name: bool) -> Option<Vec<
 /// affinity's selector and term ([`:3993`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3993),
 /// [`:4003`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L4003)), a label
 /// selector ([`meta/v1`](https://github.com/kubernetes/apimachinery/blob/v0.37.3/pkg/apis/meta/v1/types.go#L1338))
-/// and a volume's secret reference ([`:7850`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L7850)).
-/// An empty set elsewhere is a map or struct a manager wrote empty, which another may fill.
+/// a volume's secret reference ([`:7850`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L7850)),
+/// and an ephemeral volume's claim template's `selector`, a label selector, and `dataSource`
+/// ([`:7880`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L7880)).
+/// An empty set at another field is a map or struct a manager wrote empty, which another may fill.
 const ATOMIC: &[&str] = &[
     "nodeSelector",
     "fieldRef",
@@ -324,13 +326,22 @@ const ATOMIC: &[&str] = &[
     "namespaceSelector",
     "secretRef",
     "nodePublishSecretRef",
+    "selector",
+    "dataSource",
 ];
 
 fn owns(fields: &Value, steps: &[Step]) -> bool {
     let mut at = &fields["f:spec"]["f:template"];
     for step in steps {
         at = &at[step.key().as_str()];
-        if matches!(step, Step::Field(name) if ATOMIC.contains(&name.as_str())) && at.is_object() {
+        let whole = match step {
+            Step::Field(name) => ATOMIC.contains(&name.as_str()) && at.is_object(),
+            // A keyed item's set holds its keys beside `.` unless the item is atomic, as an
+            // eviction responder is, and nothing is written beneath it
+            // (https://github.com/kubernetes-sigs/structured-merge-diff/blob/v6.4.2/typed/tofieldset.go#L178-L181).
+            Step::Item { .. } => at.as_object().is_some_and(serde_json::Map::is_empty),
+        };
+        if whole {
             return true;
         }
     }
@@ -961,6 +972,144 @@ mod tests {
                 .collect::<Vec<_>>()
         ));
         assert!(!owns(&json!({}), &path));
+    }
+
+    fn ephemeral(claim_spec: Value) -> Value {
+        json!({
+            "metadata": { "labels": { "app": "api" } },
+            "spec": {
+                "containers": [{ "name": "api", "image": "api:1" }],
+                "volumes": [{
+                    "name": "data",
+                    "ephemeral": { "volumeClaimTemplate": { "spec": claim_spec } }
+                }]
+            }
+        })
+    }
+
+    fn claim_fields(field: &str) -> Value {
+        json!({ "f:spec": { "f:template": { "f:spec": { "f:volumes": {
+            "k:{\"name\":\"data\"}": { ".": {}, "f:name": {}, "f:ephemeral": {
+                "f:volumeClaimTemplate": { "f:spec": { field: {} } }
+            } }
+        } } } } })
+    }
+
+    fn written_between(old: Value, new: Value, managed: Vec<Value>) -> Section {
+        let object = json!({
+            "metadata": { "name": "api", "managedFields": managed },
+            "spec": { "template": new.clone() }
+        });
+        let (old, new) = (replica_set("3", old), replica_set("4", new));
+        deployment(&object, &[&old, &new], Some(&new), None).unwrap()
+    }
+
+    #[test]
+    fn the_manager_that_owns_an_ephemeral_claims_data_source_wrote_its_change() {
+        let source = |name: &str| {
+            ephemeral(json!({
+                "accessModes": ["ReadWriteOnce"],
+                "dataSource": { "apiGroup": "snapshot.storage.k8s.io", "kind": "VolumeSnapshot", "name": name }
+            }))
+        };
+        let section = written_between(
+            source("snap-1"),
+            source("snap-2"),
+            vec![
+                entry(
+                    "helm",
+                    "Apply",
+                    None,
+                    "2026-12-01T10:00:00Z",
+                    claim_fields("f:dataSource"),
+                ),
+                entry(
+                    "other",
+                    "Update",
+                    None,
+                    "2026-12-01T11:00:00Z",
+                    json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+                        "k:{\"name\":\"api\"}": { ".": {}, "f:image": {} }
+                    } } } } }),
+                ),
+            ],
+        );
+        assert_eq!(by(&section), "helm");
+    }
+
+    #[test]
+    fn the_manager_that_owns_an_ephemeral_claims_selector_wrote_its_change() {
+        let selector = |tier: &str| {
+            ephemeral(json!({
+                "accessModes": ["ReadWriteOnce"],
+                "selector": { "matchLabels": { "tier": tier } }
+            }))
+        };
+        let section = written_between(
+            selector("a"),
+            selector("b"),
+            vec![entry(
+                "helm",
+                "Apply",
+                None,
+                "2026-12-01T10:00:00Z",
+                claim_fields("f:selector"),
+            )],
+        );
+        assert_eq!(by(&section), "helm");
+    }
+
+    #[test]
+    fn the_manager_that_owns_an_atomic_item_of_a_keyed_list_wrote_what_changed_in_it() {
+        let responder = |priority: u32| {
+            json!({
+                "metadata": { "labels": { "app": "api" } },
+                "spec": {
+                    "containers": [{ "name": "api", "image": "api:1" }],
+                    "evictionResponders": [{ "name": "acme.io/r", "priority": priority }]
+                }
+            })
+        };
+        let section = written_between(
+            responder(1000),
+            responder(10000),
+            vec![entry(
+                "helm",
+                "Apply",
+                None,
+                "2026-12-01T10:00:00Z",
+                json!({ "f:spec": { "f:template": { "f:spec": { "f:evictionResponders": {
+                    "k:{\"name\":\"acme.io/r\"}": {}
+                } } } } }),
+            )],
+        );
+        assert_eq!(by(&section), "helm");
+    }
+
+    #[test]
+    fn a_manager_that_owns_an_atomic_struct_owns_each_field_that_changed_in_it() {
+        let path = [
+            Step::Field("spec".to_owned()),
+            Step::Field("containers".to_owned()),
+            Step::Item {
+                name: "api".to_owned(),
+                key: json!({ "name": "api" }),
+            },
+            Step::Field("env".to_owned()),
+            Step::Item {
+                name: "TOKEN".to_owned(),
+                key: json!({ "name": "TOKEN" }),
+            },
+            Step::Field("valueFrom".to_owned()),
+            Step::Field("secretKeyRef".to_owned()),
+            Step::Field("key".to_owned()),
+        ];
+        let fields = json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+            "k:{\"name\":\"api\"}": { "f:env": { "k:{\"name\":\"TOKEN\"}": {
+                ".": {}, "f:name": {}, "f:valueFrom": { "f:secretKeyRef": {} }
+            } } }
+        } } } } });
+        assert!(owns(&fields, &path));
     }
 
     #[test]
