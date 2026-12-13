@@ -6,9 +6,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Attention, Cause, Change, ValueCount } from "@twigo/protocol";
+import type { Attention, Change, ValueCount } from "@twigo/protocol";
 import {
   attentionBatch,
+  cause,
   context,
   createFake,
   listBatch,
@@ -55,17 +56,9 @@ const TALLIES: Readonly<Record<string, Pushed<"list_subscribe">>> = {
   ]),
 };
 
-const CRASHING: Cause = {
-  workload: {
-    group: "apps",
-    version: "v1",
-    kind: "Deployment",
-    namespace: "payments",
-    name: "checkout-api",
-  },
+const CRASHING = cause({
   finding: {
-    tone: "danger",
-    title: "checkout-api can't start on revision 4",
+    ...cause().finding,
     detail: [
       {
         type: "text",
@@ -74,35 +67,24 @@ const CRASHING: Cause = {
       { type: "ago", at: "2026-12-01T10:03:00Z" },
       { type: "text", text: "." },
     ],
-    message: null,
     logs: {
       container: "api",
       previous: true,
       lastLine: "panic: PAYMENTS_DB_URL is not set",
     },
   },
-  failing: 2,
-  pods: [],
-};
+});
 
-const SHORT: Cause = {
-  workload: {
-    group: "apps",
-    version: "v1",
-    kind: "Deployment",
-    namespace: "payments",
-    name: "web",
-  },
+const SHORT = cause({
+  workload: { ...CRASHING.workload, name: "web" },
   finding: {
+    ...cause().finding,
     tone: "warning",
     title: "web is short of ready",
     detail: [{ type: "text", text: "2 of 3 pods are ready." }],
-    message: null,
-    logs: null,
   },
   failing: 0,
-  pods: [],
-};
+});
 
 const ATTENTION = attentionBatch({
   total: 2,

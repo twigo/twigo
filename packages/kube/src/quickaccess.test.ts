@@ -4,12 +4,12 @@ import {
   IpcError,
   listQuery,
   type Attention,
-  type Cause,
   type ListedRows,
   type Resource,
 } from "@twigo/protocol";
 import {
   attention,
+  cause,
   context,
   createFake,
   podRow,
@@ -501,22 +501,7 @@ async function withRecent() {
   return tools;
 }
 
-const CRASHING: Cause = {
-  workload: {
-    group: "apps",
-    version: "v1",
-    kind: "Deployment",
-    namespace: "payments",
-    name: "checkout-api",
-  },
-  finding: {
-    tone: "danger",
-    title: "checkout-api can't start on revision 4",
-    detail: [],
-    message: null,
-    logs: null,
-  },
-  failing: 2,
+const CRASHING = cause({
   pods: ["checkout-api-4-1", "checkout-api-4-0"].map((name) => ({
     group: "",
     version: "v1",
@@ -524,20 +509,17 @@ const CRASHING: Cause = {
     namespace: "payments",
     name,
   })),
-};
+});
 
-const SHORT: Cause = {
+const SHORT = cause({
   workload: { ...CRASHING.workload, name: "web" },
   finding: {
+    ...cause().finding,
     tone: "warning",
     title: "web is short of ready",
-    detail: [],
-    message: null,
-    logs: null,
   },
   failing: 0,
-  pods: [],
-};
+});
 
 const TOTALS: Readonly<Record<string, number>> = {
   nodes: 6,

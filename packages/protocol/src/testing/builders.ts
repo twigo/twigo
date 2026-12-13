@@ -1,6 +1,7 @@
 import type {
   Attention,
   Catalog,
+  Cause,
   Cell,
   Column,
   Context,
@@ -199,6 +200,28 @@ export function attention(rest: Partial<Attention> = {}): Attention {
     causes: [],
     replaced: 0,
     changes: { state: "reading" },
+    ...rest,
+  };
+}
+
+export function cause(rest: Partial<Cause> = {}): Cause {
+  return {
+    workload: {
+      group: "apps",
+      version: "v1",
+      kind: "Deployment",
+      namespace: "payments",
+      name: "checkout-api",
+    },
+    finding: {
+      tone: "danger",
+      title: "checkout-api can't start on revision 4",
+      detail: [],
+      message: null,
+      logs: null,
+    },
+    failing: 2,
+    pods: [],
     ...rest,
   };
 }
