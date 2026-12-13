@@ -707,6 +707,40 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_403_holds_for_the_same_namespaces_whether_the_scope_names_them_or_the_hub_kept_them()
+    {
+        let kept_a = || Some(vec!["a".to_owned()]);
+        for (first, then) in [
+            (in_namespaces(&["a"]), all_namespaces()),
+            (all_namespaces(), in_namespaces(&["a"])),
+        ] {
+            let fake = Fake::default();
+            fake.print_pods();
+            fake.state()
+                .forbidden
+                .insert("/api/v1/namespaces/a/pods".to_owned());
+            let clients = fake.clients(Budgets::default());
+            let counts = Counts::default();
+            counts.count(&first, &clients, true, kept_a).await;
+            let read = reads(&fake).len();
+
+            tokio::time::sleep(EVERY).await;
+            let (trouble, _) = counts.count(&then, &clients, true, kept_a).await;
+            assert!(
+                matches!(
+                    trouble,
+                    Some(Trouble::Failed {
+                        until: TroubleUntil::NewClients,
+                        ..
+                    })
+                ),
+                "{trouble:?}"
+            );
+            assert_eq!(reads(&fake).len(), read);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn more_than_thirty_namespaces_allowed_are_not_read_and_say_whose_they_are() {
         let (fake, _hub, clients) = refused_cluster_wide(&[]).await;
         let counts = Counts::default();
