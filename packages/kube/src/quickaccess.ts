@@ -389,7 +389,6 @@ const notice = (id: string, label: string): QuickPickItem => ({
   disabled: true,
 });
 
-/** The row that says why the pods are not read, in the home's words. */
 function podsLeftOut({ joined }: Attention): QuickPickItem | undefined {
   const id = `${ATTENTION}pods`;
   switch (joined.state) {
@@ -418,7 +417,6 @@ function podsLeftOut({ joined }: Attention): QuickPickItem | undefined {
   }
 }
 
-/** The row that says the item's own reads were refused, or that it has not listed or still lists. */
 function statusLeftOut({
   status,
   causes,
