@@ -2784,16 +2784,9 @@ fn each_kinds_vitals_are_toned_only_where_abnormal() {
         vitals(&described["deployment"]),
         [
             ("Ready", "2/2".to_owned(), None),
-            ("Updated", "2/2".to_owned(), None),
-            ("Revision", "2".to_owned(), None)
-        ]
-    );
-    assert_eq!(
-        vital(&described["deployment"], "Revision").note,
-        [Span::Text {
-            text: "3.10".to_owned()
-        }],
-        "the one container's image tag"
+            ("Updated", "2/2".to_owned(), None)
+        ],
+        "its revision is the sentence's and What changed's"
     );
     let short = edited("deployment", |recorded| {
         recorded.object["status"]["readyReplicas"] = 1.into();

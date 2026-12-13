@@ -182,27 +182,15 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
         )
         .done()
     };
-    let mut revision_vital = Vital {
-        label: "Revision".to_owned(),
-        value: plain(revision.clone().unwrap_or_default()),
-        note: Vec::new(),
-    };
-    if let Some(tag) = single_tag(&spec["template"]["spec"]) {
-        revision_vital.note = vec![Span::Text { text: tag }];
-    }
-    let mut vitals = vec![
-        count("Ready", ready, desired, true),
-        count("Updated", updated, desired, false),
-    ];
-    if revision.is_some() {
-        vitals.push(revision_vital);
-    }
     Described {
         findings: findings.into_iter().map(|(finding, _)| finding).collect(),
         sections,
         sentence,
         leads: crash.is_some(),
-        vitals,
+        vitals: vec![
+            count("Ready", ready, desired, true),
+            count("Updated", updated, desired, false),
+        ],
         ..Described::default()
     }
 }
@@ -218,17 +206,6 @@ fn revision_line(summary: Summary, revision: Option<&str>, new: Option<&Value>) 
         Some(at) => summary.ago(&format!("revision {revision}, "), at),
         None => summary.part(format!("revision {revision}")),
     }
-}
-
-/// The tag of the one container's image, which says what revision it is.
-fn single_tag(pod: &Value) -> Option<String> {
-    let [container] = pod["containers"].as_array()?.as_slice() else {
-        return None;
-    };
-    let image = container["image"].as_str()?;
-    let (reference, _) = image.split_once('@').unwrap_or((image, ""));
-    let (_, tag) = reference.rsplit('/').next()?.split_once(':')?;
-    Some(tag.to_owned())
 }
 
 /// `RollingUpdate, 0 max unavailable, 25% max surge`, or the type alone.

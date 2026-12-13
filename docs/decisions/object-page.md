@@ -1,6 +1,6 @@
 # An object's page says each thing once, never folds a finding away, and holds still as the selection moves
 
-Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19, and the worse of the list's and the findings' on 2026-12-13; a Deployment's Rollout by ReplicaSet on 2026-12-12 (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
+Decided 2026-11-14 with the owner; the full page, with folds of its own, in one column, and one header on every view on 2026-11-18; the pill's tone where the list's rule calls its word healthy on 2026-11-19, and the worse of the list's and the findings' on 2026-12-13; a Deployment's Rollout by ReplicaSet on 2026-12-12, and its Revision vital left out for What changed the same day (ARCHITECTURE 3.6, 4.3, 4.9, 5.1).
 
 ## Context
 
@@ -14,7 +14,8 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
 - **The page says a thing once.**
   - A pod's phase and readiness are the pill and the vitals, not rows; its node, addresses, class and scheduling are in Placement, its volumes in Storage and its policies in Configuration; no section of a pod, a Deployment, a StatefulSet, a DaemonSet or a node is named after the kind, where a Job's, a CronJob's, a Service's, an Ingress's and a claim's first section is.
   - A Deployment's Rollout says which revision runs where, once: a bar of its desired pods grouped by the ReplicaSet that runs them, and a line for each ReplicaSet with its revision, its link and its pods ready.
-    It holds no kubectl line of counts, no `Revision` field that repeats the vital and no fields naming the new and the old ReplicaSets.
+    It holds no kubectl line of counts, no `Revision` field and no fields naming the new and the old ReplicaSets.
+  - A Deployment's revision is in the header's sentence, the Rollout's lines and What changed, never a vital, and the image tag, where it changed, is a field of What changed.
   - A condition is a chip, and says why in a line only where it is wrong and no finding explains it (`Condition.explained`).
   - A pod's usage is its vitals' CPU and Memory and a line on each container, never a section; a node's has one.
   - A sentence in the header is the first finding's title, else the vitals in words, and the pill's word is the list's own, so the page and the list never say two things.
@@ -25,7 +26,7 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
 - **The header and the strip hold still while the selection moves along rows of one kind.**
   - Each line of the header that is drawn has a height of its own and the vitals strip a fixed height, whatever the object, the state of its usage or the stage a line is at.
   - Before the object comes the pill's word is the row's, and the strip's places are those of the last object of its kind that this header showed, as dashes.
-    The held places cover that time only: once the object has come the cells are its own, so a Deployment has `Revision` only where it carries the annotation (`workloads.rs`), whatever the held places were.
+    The held places cover that time only: once the object has come the cells are its own, whatever the held places were.
     An object editor holds nothing, so it has no word, no strip and no third line before its first batch.
   - The third line is drawn where the object has a word of the list's health column, where its strip has cells, or where it has a sentence, and before the object comes where the row had a word, or the last object of its kind that this header showed had cells or a sentence (ARCHITECTURE 4.3).
     A kind with no health column and no vitals, a Job, a Service, an Ingress, a claim or a ConfigMap, has it only while the object has a sentence, which the core gives only with a finding, and the held line stands until the object comes and no longer.
