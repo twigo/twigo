@@ -1,14 +1,15 @@
 //! The line under a cause (ARCHITECTURE 4.1): one read of one of its failing pods finds the
 //! container that waits, and one read of that container's log takes its line, each again only
-//! when the pod's restart count moves. The reads are futures of the item, which polls them in its
-//! own task, so a panic in one ends the item as any does and nothing runs on its own.
+//! when the pod's restart count moves. The reads are futures of the items, which poll them in
+//! their own tasks, so a panic in one ends the items that poll it as any does and nothing runs on
+//! its own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, Shared, WeakShared};
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
 use tokio::time::Instant;
@@ -24,7 +25,7 @@ use super::Kept;
 use super::causes::Folded;
 use crate::last_line;
 
-/// How long an answer that no item shows stays, until the next answer comes.
+/// How long an answer that no fold has asked for stays, until the next answer comes.
 const KEPT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,36 +60,77 @@ struct Answer {
     used: Instant,
 }
 
+type Read = BoxFuture<'static, Option<FindingLogs>>;
+
+#[derive(Default)]
+struct Held {
+    answers: HashMap<String, HashMap<Box<str>, Answer>>,
+    /// The reads on their way, which an item that wants one polls in place of making its own, for
+    /// as long as an item holds it.
+    reading: HashMap<(String, Key), WeakShared<Read>>,
+}
+
 /// What the reads found, by context and pod: the last answer of each pod, which every item that
-/// opens takes as it is, and which is read again only when the pod's restart count moves.
+/// opens takes as it is, and which is read again only when the pod's restart count moves; and the
+/// reads on their way, so that items that want the same one run it once.
 #[derive(Default)]
 pub(super) struct Answers {
-    held: Mutex<HashMap<String, HashMap<Box<str>, Answer>>>,
+    held: Mutex<Held>,
 }
 
 impl Answers {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, HashMap<Box<str>, Answer>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().expect("answers lock")
     }
 
     /// The last answer for the pod, and the restart count it was read at.
     fn of(&self, context: &str, uid: &str) -> Option<(u32, Option<FindingLogs>)> {
         let mut held = self.lock();
-        let answer = held.get_mut(context)?.get_mut(uid)?;
+        let answer = held.answers.get_mut(context)?.get_mut(uid)?;
         answer.used = Instant::now();
         Some((answer.restarts, answer.logs.clone()))
     }
 
+    /// The read of `key` that is on its way for another item, else the one that `start` makes,
+    /// where no answer is held for its restart count.
+    fn read(&self, context: &str, key: Key, start: impl FnOnce() -> Read) -> Option<Shared<Read>> {
+        let mut held = self.lock();
+        if let Some(answer) = held
+            .answers
+            .get_mut(context)
+            .and_then(|pods| pods.get_mut(&key.0))
+        {
+            answer.used = Instant::now();
+            if answer.restarts == key.1 {
+                return None;
+            }
+        }
+        held.reading
+            .retain(|_, on_its_way| on_its_way.upgrade().is_some());
+        let id = (context.to_owned(), key);
+        if let Some(on_its_way) = held.reading.get(&id).and_then(WeakShared::upgrade) {
+            return Some(on_its_way);
+        }
+        let read = start().shared();
+        if let Some(on_its_way) = read.downgrade() {
+            held.reading.insert(id, on_its_way);
+        }
+        Some(read)
+    }
+
     /// Takes in what a read of the pod answered, which is nothing where it found no container
     /// to read, and lets go of the answers that no fold has asked for in [`KEPT`].
-    fn put(&self, context: &str, (uid, restarts): Key, logs: Option<FindingLogs>) {
+    fn put(&self, context: &str, key: Key, logs: Option<FindingLogs>) {
         let now = Instant::now();
         let mut held = self.lock();
-        held.retain(|_, pods| {
+        held.answers.retain(|_, pods| {
             pods.retain(|_, answer| now.duration_since(answer.used) < KEPT);
             !pods.is_empty()
         });
-        held.entry(context.to_owned()).or_default().insert(
+        let (context, (uid, restarts)) = (context.to_owned(), key);
+        held.reading
+            .remove(&(context.clone(), (uid.clone(), restarts)));
+        held.answers.entry(context).or_default().insert(
             uid,
             Answer {
                 restarts,
@@ -105,7 +147,7 @@ pub(super) struct Lines {
     kept: Arc<Kept>,
     /// What this item asked for and is waiting for.
     reading: HashSet<Key>,
-    pending: FuturesUnordered<BoxFuture<'static, (Key, Option<FindingLogs>)>>,
+    pending: FuturesUnordered<BoxFuture<'static, Key>>,
 }
 
 impl Lines {
@@ -123,19 +165,41 @@ impl Lines {
     pub(super) fn want(&mut self, chosen: &[Option<Chosen>]) {
         for pod in chosen.iter().flatten() {
             let key = pod.key();
-            let answered = self
-                .kept
-                .lines
-                .of(&self.context, &pod.uid)
-                .is_some_and(|(restarts, _)| restarts == pod.restarts);
-            if answered || self.reading.contains(&key) {
+            if self.reading.contains(&key) {
                 continue;
             }
+            let Some(read) = self
+                .kept
+                .lines
+                .read(&self.context, key.clone(), || self.start(pod))
+            else {
+                continue;
+            };
             self.reading.insert(key.clone());
-            let (hub, context, pod) = (self.hub.clone(), self.context.clone(), pod.clone());
-            self.pending
-                .push(async move { (key, logs(&hub, &context, &pod).await) }.boxed());
+            self.pending.push(
+                async move {
+                    read.await;
+                    key
+                }
+                .boxed(),
+            );
         }
+    }
+
+    /// The read of the pod's line, which puts its answer where every item finds it.
+    fn start(&self, pod: &Chosen) -> Read {
+        let (hub, context, kept, pod) = (
+            self.hub.clone(),
+            self.context.clone(),
+            Arc::clone(&self.kept),
+            pod.clone(),
+        );
+        async move {
+            let found = logs(&hub, &context, &pod).await;
+            kept.lines.put(&context, pod.key(), found.clone());
+            found
+        }
+        .boxed()
     }
 
     pub(super) fn fill(&self, folded: &mut Folded) {
@@ -150,11 +214,10 @@ impl Lines {
     /// Completes once a read has answered, which a later [`Lines::fill`] shows; pending while
     /// none is on its way.
     pub(super) async fn arrive(&mut self) {
-        let Some((key, logs)) = self.pending.next().await else {
+        let Some(key) = self.pending.next().await else {
             return std::future::pending().await;
         };
         self.reading.remove(&key);
-        self.kept.lines.put(&self.context, key, logs);
     }
 }
 
@@ -245,7 +308,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_answer_that_no_item_showed_for_ten_minutes_goes_with_the_next_one() {
+    async fn an_answer_that_no_fold_asked_for_in_ten_minutes_goes_with_the_next_one() {
         let answers = Answers::default();
         answers.put("kind-a", ("shown".into(), 1), logs("api"));
         answers.put("kind-a", ("unshown".into(), 1), logs("api"));
@@ -259,6 +322,29 @@ mod tests {
             "unshown for 601 s"
         );
         assert!(answers.of("kind-b", "other").is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_on_its_way_runs_once_and_goes_on_for_the_other_item_after_the_first_left() {
+        let answers = Answers::default();
+        let (release, gate) = tokio::sync::oneshot::channel::<()>();
+        let key: Key = ("p".into(), 1);
+        let first = answers.read("kind-a", key.clone(), || {
+            async move {
+                gate.await.unwrap();
+                logs("api")
+            }
+            .boxed()
+        });
+        let second = answers.read("kind-a", key, || {
+            async { panic!("a second read of the same pod") }.boxed()
+        });
+        drop(first);
+        release.send(()).unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), second.unwrap()).await,
+            Ok(logs("api"))
+        );
     }
 
     #[tokio::test(start_paused = true)]

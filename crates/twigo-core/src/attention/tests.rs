@@ -1207,6 +1207,64 @@ async fn a_pods_line_is_read_once_per_restart_count_however_often_the_home_shows
 }
 
 #[tokio::test(start_paused = true)]
+async fn two_homes_shown_at_once_read_a_pods_line_once_per_restart_count_between_them() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let kept = Arc::new(Kept::default());
+    let mut first =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    let mut second =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    let reads = |fake: &Fake| {
+        (
+            pod_reads(fake, "checkout-api-4-1"),
+            log_reads(fake, "checkout-api-4-1"),
+        )
+    };
+    let said = |line: &'static str| {
+        move |attention: &Attention| {
+            attention
+                .causes
+                .first()
+                .and_then(logs_of)
+                .and_then(|logs| logs.last_line.as_deref())
+                == Some(line)
+        }
+    };
+    first
+        .until("its line", said("panic: PAYMENTS_DB_URL is not set"))
+        .await;
+    second
+        .until("its line", said("panic: PAYMENTS_DB_URL is not set"))
+        .await;
+    assert_eq!(reads(&fake), (1, 1), "at open");
+
+    fake.log(stamped(&["panic: the next one"]));
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        4,
+    );
+    first
+        .until("the next line", said("panic: the next one"))
+        .await;
+    second
+        .until("the next line", said("panic: the next one"))
+        .await;
+    assert_eq!(reads(&fake), (2, 2), "after a restart");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_oldest_pod_that_passes_through_running_is_read_again_at_its_next_restart_and_the_other_is_not()
  {
     let fake = cluster();
