@@ -72,6 +72,17 @@ fn replica_set(fake: &Fake, name: &str, deployment: Option<&str>, revision: u64)
 }
 
 fn pod(fake: &Fake, name: &str, owner: Option<(&str, &str)>, status: &str, created: &str) {
+    let ready = if status == "Running" { "1/1" } else { "0/1" };
+    pod_ready(fake, name, owner, (status, ready), created);
+}
+
+fn pod_ready(
+    fake: &Fake,
+    name: &str,
+    owner: Option<(&str, &str)>,
+    (status, ready): (&str, &str),
+    created: &str,
+) {
     let owners: Vec<Value> = owner
         .map(|(kind, owner)| {
             json!({
@@ -98,7 +109,7 @@ fn pod(fake: &Fake, name: &str, owner: Option<(&str, &str)>, status: &str, creat
                 "creationTimestamp": created,
                 "ownerReferences": owners,
             },
-            "status": { "printed": status },
+            "status": { "printed": status, "ready": ready },
         }),
     );
 }
@@ -131,7 +142,9 @@ fn cluster() -> Fake {
         |object| {
             vec![
                 object["metadata"]["name"].clone(),
-                json!("0/1"),
+                object["status"]["ready"]
+                    .as_str()
+                    .map_or(json!("0/1"), |ready| json!(ready)),
                 object["status"]["printed"].clone(),
                 object["status"]["restarts"]
                     .as_str()
@@ -680,6 +693,45 @@ async fn a_failing_revision_whose_own_pods_run_says_they_run_and_a_newer_one_nev
             detail(attention).is_some_and(|said| said.contains("3 pods run revision 4"))
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_pod_that_prints_running_between_two_crashes_does_not_count_as_running() {
+    let fake = cluster();
+    crashing(&fake);
+    let mut attended = Attended::open(&fake).await;
+    let detail = |attention: &Attention| {
+        attention
+            .causes
+            .first()
+            .map(|cause| said(&cause.finding.detail))
+    };
+    attended
+        .until("three run", |attention| {
+            detail(attention).is_some_and(|said| {
+                said.contains("2 pods print CrashLoopBackOff; 3 pods still run revision 3.")
+            })
+        })
+        .await;
+    pod_ready(
+        &fake,
+        "checkout-api-4-1",
+        Some(("ReplicaSet", "checkout-api-4")),
+        ("Running", "1/2"),
+        "2026-12-01T10:03:00Z",
+    );
+    let attention = attended
+        .until("one fails", |attention| {
+            detail(attention).is_some_and(|said| said.contains("1 pod prints CrashLoopBackOff"))
+        })
+        .await;
+    assert!(
+        detail(&attention)
+            .unwrap()
+            .contains("; 3 pods still run revision 3."),
+        "{:?}",
+        detail(&attention)
+    );
 }
 
 #[tokio::test(start_paused = true)]

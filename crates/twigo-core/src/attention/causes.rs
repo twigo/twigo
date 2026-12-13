@@ -41,11 +41,7 @@ pub(super) struct Short {
 impl Short {
     /// The Deployment of `row`, if it is short, by the column its Ready is in.
     pub(super) fn of(row: &Arc<Row>, ready_at: Option<usize>) -> Option<Self> {
-        let Cell::Text(text) = row.cells.get(ready_at?)? else {
-            return None;
-        };
-        let (ready, wanted) = text.split_once('/')?;
-        let (ready, wanted) = (ready.parse().ok()?, wanted.parse().ok()?);
+        let (ready, wanted) = ratio(row, ready_at)?;
         (ready != wanted).then(|| Self {
             row: Arc::clone(row),
             ready,
@@ -56,6 +52,15 @@ impl Short {
     pub(super) fn same(&self, other: &Self) -> bool {
         (self.ready, self.wanted) == (other.ready, other.wanted)
     }
+}
+
+/// What a Ready cell says, `3/5`, by the column it is in.
+fn ratio(row: &Row, ready_at: Option<usize>) -> Option<(u64, u64)> {
+    let Cell::Text(text) = row.cells.get(ready_at?)? else {
+        return None;
+    };
+    let (ready, total) = text.split_once('/')?;
+    Some((ready.parse().ok()?, total.parse().ok()?))
 }
 
 struct Workload<'a> {
@@ -71,11 +76,12 @@ struct Group<'a> {
 
 /// The causes of `owners`' failing pods, where the pods are read, then the Deployments of `short`
 /// that none of the causes is, the first [`MOST`] of them phrased. `pods` lists every pod, which a
-/// Deployment's cause reads only to say which revisions still run.
+/// Deployment's cause reads only to say which revisions still run, by the column its Ready is in.
 pub(super) fn fold(
     owners: &Owners,
     reading_pods: bool,
     short: &HashMap<Box<str>, Short>,
+    ready_at: Option<usize>,
     pods: impl FnOnce() -> Vec<Arc<Row>>,
 ) -> Folded {
     let mut groups: HashMap<&str, Group<'_>> = HashMap::new();
@@ -115,7 +121,7 @@ pub(super) fn fold(
         .iter()
         .filter_map(|group| Some((Box::from(group.workload.uid), earliest(&group.pods)?)))
         .collect();
-    let (running, watched) = runs(owners, &groups, pods);
+    let (running, watched) = runs(owners, &groups, ready_at, pods);
     let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Chosen>>) = groups
         .into_iter()
         .map(|group| failing_cause(owners, group, &running))
@@ -173,11 +179,13 @@ fn workload_of<'a>(owners: &'a Owners, pod: &'a Row) -> Option<Workload<'a>> {
     }
 }
 
-/// How many pods run of each ReplicaSet of the Deployments among `groups`, which the pods that
-/// fail or wait leave out, and those ReplicaSets.
+/// How many pods run of each ReplicaSet of the Deployments among `groups`, those whose Ready cell
+/// says that all their containers are ready, as a ReplicaSet's `readyReplicas` counts them, and
+/// that neither fail nor wait; and those ReplicaSets.
 fn runs(
     owners: &Owners,
     groups: &[Group<'_>],
+    ready_at: Option<usize>,
     pods: impl FnOnce() -> Vec<Arc<Row>>,
 ) -> (HashMap<Box<str>, u32>, HashSet<Box<str>>) {
     let watched: HashSet<Box<str>> = groups
@@ -194,6 +202,7 @@ fn runs(
         let Some(uid) = &pod.meta.uid else { continue };
         if let Some(owner) = controller(&pod.meta).filter(|owner| watched.contains(*owner))
             && !owners.is_unwell(uid)
+            && ratio(&pod, ready_at).is_some_and(|(ready, total)| ready == total && total > 0)
         {
             *running.entry(Box::from(owner)).or_default() += 1;
         }
@@ -331,7 +340,8 @@ fn earliest(pods: &[Failing<'_>]) -> Option<Timestamp> {
         .and_then(|created| Timestamp::from_millisecond(created).ok())
 }
 
-/// Which revisions of the Deployment `uid` other than `failed` still run pods.
+/// How many pods of the Deployment `uid` run, those of the `failed` revision included, worded by
+/// the revisions they run.
 fn still_running(
     owners: &Owners,
     uid: &str,

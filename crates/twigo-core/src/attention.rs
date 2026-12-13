@@ -66,6 +66,7 @@ pub(crate) struct Reading {
     owners: Owners,
     short: HashMap<Box<str>, Short>,
     ready_at: Option<usize>,
+    pod_ready_at: Option<usize>,
     status: ViewState,
     joined: PodsJoin,
     /// The pods and the ReplicaSets have listed, in every namespace or in those the cluster did
@@ -106,6 +107,7 @@ impl Reading {
             owners: Owners::default(),
             short: HashMap::new(),
             ready_at: None,
+            pod_ready_at: None,
             status: ViewState::Connecting { cause: None },
             joined: PodsJoin::Read,
             pods_read: false,
@@ -126,6 +128,13 @@ impl Reading {
             self.owners.replica_sets(delta);
         }
         if let Some(delta) = &read.pods {
+            if let Delta::Reset {
+                columns: Some(columns),
+                ..
+            } = delta
+            {
+                self.pod_ready_at = columns.iter().position(|column| &*column.name == READY);
+            }
             self.owners.pods(delta);
             fold |= touches(delta, &self.folded.watched);
         }
@@ -140,12 +149,18 @@ impl Reading {
         self.pods_read = pods_read;
         self.settled = deployments.settled() && read.settled;
         if fold {
-            self.folded = fold_causes(&self.owners, pods_read, &self.short, || {
-                self.join
-                    .pods()
-                    .map(Subscription::items)
-                    .unwrap_or_default()
-            });
+            self.folded = fold_causes(
+                &self.owners,
+                pods_read,
+                &self.short,
+                self.pod_ready_at,
+                || {
+                    self.join
+                        .pods()
+                        .map(Subscription::items)
+                        .unwrap_or_default()
+                },
+            );
             if let Some(lines) = &mut self.lines {
                 lines.want(&self.folded.chosen);
                 lines.fill(&mut self.folded);
