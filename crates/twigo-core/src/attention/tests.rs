@@ -1307,13 +1307,16 @@ fn managers(writes: &[Change]) -> Vec<&str> {
     writes.iter().map(|write| write.manager.as_str()).collect()
 }
 
-async fn changes_of(fake: &Fake) -> Attention {
-    let mut attended = Attended::open(fake).await;
+async fn changes_of_open(attended: &mut Attended) -> Attention {
     attended
         .until("the writes", |attention| {
             matches!(attention.changes, Changes::Read { .. })
         })
         .await
+}
+
+async fn changes_of(fake: &Fake) -> Attention {
+    changes_of_open(&mut Attended::open(fake).await).await
 }
 
 fn metadata_reads_in(fake: &Fake, namespace: &str, resource: &str) -> usize {
@@ -1783,6 +1786,37 @@ async fn a_context_that_waits_for_its_clients_holds_back_no_other_contexts_write
     .await
     .expect("another context's read does not wait");
     assert!(read.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_leaves_the_batch_an_hour_after_it_was_made_while_the_home_stays_shown() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![
+            managed("ci-deploy", "Apply", None, &minutes(58), true),
+            managed("helm", "Update", None, &minutes(50), true),
+        ],
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(managers(read(&attention).1), ["helm", "ci-deploy"]);
+
+    let attention = attended
+        .until(
+            "the first write gone",
+            |attention| matches!(&attention.changes, Changes::Read { total, .. } if *total == 1),
+        )
+        .await;
+    assert_eq!(managers(read(&attention).1), ["helm"]);
+
+    attended.drain_for(Duration::from_secs(60 * 9)).await;
+    let last = attended.said.last().unwrap();
+    assert_eq!(read(last).0, 0);
+    assert!(read(last).1.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

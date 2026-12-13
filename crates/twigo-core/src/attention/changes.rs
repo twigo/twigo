@@ -10,12 +10,12 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep_until};
 use twigo_cache::hub::{ConnectError, Hub};
 use twigo_cache::once;
 use twigo_cache::owners::{Owners, revision};
 use twigo_cache::request::{Collection, Format, Selectors};
-use twigo_cache::writes::WriteDecoder;
+use twigo_cache::writes::{HOUR, WriteDecoder};
 use twigo_ipc::{Change, Changes, IpcError};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, Kind, STATEFUL_SETS, Scope};
 
@@ -38,6 +38,8 @@ pub(super) struct Item {
     name: Box<str>,
     uid: Box<str>,
     at: Timestamp,
+    /// When it turns an hour old, as a timer reads it: the wall clock is read once, as the list arrives.
+    until: Instant,
     manager: String,
     template: bool,
 }
@@ -140,16 +142,23 @@ async fn list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read
         selectors: Selectors::NONE,
     };
     let read = once::paged_in(&clients, &collection, &mut WriteDecoder, usize::MAX, &Pool).await?;
+    let (now, since) = (Timestamp::now(), Instant::now());
     let mut items = Vec::new();
     for object in read.items {
         for write in object.writes {
             let Some(at) = write.time else { continue };
+            let left = at
+                .checked_add(HOUR)
+                .ok()
+                .and_then(|end| Duration::try_from(end.duration_since(now)).ok())
+                .unwrap_or_default();
             items.push(Item {
                 kind,
                 namespace: object.namespace.clone(),
                 name: object.name.clone(),
                 uid: object.uid.clone(),
                 at,
+                until: since + left,
                 manager: write.manager,
                 template: write.template,
             });
@@ -177,15 +186,32 @@ impl Recent {
         }
     }
 
-    /// Completes once the read has answered, which a later [`Recent::fold`] shows; pending after.
+    /// Completes once the read has answered, and again when a write that it found turns an hour
+    /// old, which a later [`Recent::fold`] shows; pending while neither is to come.
     pub(super) async fn arrive(&mut self) {
-        let Some(reading) = &mut self.reading else {
-            return std::future::pending().await;
+        if let Some(reading) = &mut self.reading {
+            let read = reading.await;
+            self.reading = None;
+            self.read = Some(read);
+            self.fresh = true;
+            return;
+        }
+        let now = Instant::now();
+        let next = match &self.read {
+            Some(Ok(items)) => items
+                .iter()
+                .map(|item| item.until)
+                .filter(|at| *at > now)
+                .min(),
+            _ => None,
         };
-        let read = reading.await;
-        self.reading = None;
-        self.read = Some(read);
-        self.fresh = true;
+        match next {
+            Some(at) => {
+                sleep_until(at).await;
+                self.fresh = true;
+            }
+            None => std::future::pending().await,
+        }
     }
 
     pub(super) fn take_fresh(&mut self) -> bool {
@@ -204,14 +230,20 @@ impl Recent {
             Some(Err(error)) => Changes::Refused {
                 error: error.clone(),
             },
-            Some(Ok(items)) => fold(items, owners, started),
+            Some(Ok(items)) => fold(items, owners, started, Instant::now()),
         };
     }
 }
 
-/// The newest [`MOST`] writes and, for each cause, the latest write to its workload at or before its
-/// start, the newest first.
-fn fold(items: &[Item], owners: &Owners, started: &HashMap<Box<str>, Timestamp>) -> Changes {
+/// The newest [`MOST`] writes of the last hour and, for each cause, the latest write to its
+/// workload at or before its start, the newest first.
+fn fold(
+    items: &[Item],
+    owners: &Owners,
+    started: &HashMap<Box<str>, Timestamp>,
+    now: Instant,
+) -> Changes {
+    let items: Vec<&Item> = items.iter().filter(|item| item.until > now).collect();
     let mut before = HashSet::new();
     let mut seen = HashSet::new();
     for (at, item) in items.iter().enumerate() {
