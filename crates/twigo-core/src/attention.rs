@@ -22,11 +22,18 @@ use twigo_ipc::{Attention, AttentionBatch, Changes, IpcError, PodsJoin, ViewStat
 use twigo_kinds::DEPLOYMENTS;
 
 use causes::{Folded, Short, fold as fold_causes};
-pub(crate) use changes::Hours;
-use changes::Recent;
-use lines::Lines;
+use changes::{Hours, Recent};
+use lines::{Answers, Lines};
 
 const READY: &str = "Ready";
+
+/// What the open items of a core keep for each other: what the last read of each context's writes
+/// found, and the lines that the reads under the causes found.
+#[derive(Default)]
+pub(crate) struct Kept {
+    hours: Hours,
+    lines: Answers,
+}
 
 /// An open attention: dropping it ends its task and its upstreams.
 pub(crate) struct Opened {
@@ -78,11 +85,11 @@ impl Reading {
         hub: &Hub,
         context: String,
         namespaces: Vec<String>,
-        hours: Option<Arc<Hours>>,
+        kept: Option<Arc<Kept>>,
     ) -> Result<Self, IpcError> {
-        let lines = hours
-            .is_some()
-            .then(|| Lines::new(hub.clone(), context.clone()));
+        let lines = kept
+            .as_ref()
+            .map(|kept| Lines::new(hub.clone(), context.clone(), Arc::clone(kept)));
         let query = Query {
             context: context.clone(),
             resource: DEPLOYMENTS.resource(),
@@ -92,7 +99,7 @@ impl Reading {
         };
         let join = hub.join(&query, Through::ReplicaSets);
         let deployments = hub.rows(query).await?;
-        let changes = hours.map(|hours| Recent::new(hours, hub.clone(), context, namespaces));
+        let changes = kept.map(|kept| Recent::new(kept, hub.clone(), context, namespaces));
         Ok(Self {
             deployments,
             join,

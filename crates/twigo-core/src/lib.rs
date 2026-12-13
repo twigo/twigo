@@ -133,7 +133,7 @@ pub struct Core {
     pages: Pages,
     /// The rail's counts of each space's failing pods.
     trouble: trouble::Counts,
-    hours: Arc<attention::Hours>,
+    attention: Arc<attention::Kept>,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -291,7 +291,7 @@ impl Core {
                 agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
-                hours: Arc::default(),
+                attention: Arc::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
@@ -918,7 +918,7 @@ impl Core {
             &self.hub,
             context,
             query.namespaces,
-            Some(Arc::clone(&self.hours)),
+            Some(Arc::clone(&self.attention)),
         )
         .await?;
         window.keep(attention::Opened::spawn(reading, send))

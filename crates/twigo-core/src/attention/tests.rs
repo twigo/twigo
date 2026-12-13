@@ -4,7 +4,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Hub, LINGER};
 use twigo_ipc::{Cause, Change, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
@@ -191,11 +191,11 @@ impl Attended {
         fake: &Fake,
         budgets: Budgets,
         namespaces: &[&str],
-        hours: Arc<Hours>,
+        kept: Arc<Kept>,
     ) -> Self {
         let (hub, clients) = fake.hub(budgets);
         let namespaces = namespaces.iter().map(|name| (*name).to_owned()).collect();
-        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces, Some(hours))
+        let reading = Reading::open(&hub, CONTEXT.to_owned(), namespaces, Some(kept))
             .await
             .unwrap();
         let (sender, batches) = mpsc::unbounded_channel();
@@ -225,6 +225,15 @@ impl Attended {
         timeout(Duration::from_secs(600), waited)
             .await
             .unwrap_or_else(|_| panic!("no attention said {what}"))
+    }
+
+    async fn drain_for(&mut self, time: Duration) {
+        let end = Instant::now() + time;
+        while let Ok(Some(batch)) = timeout_at(end, self.batches.recv()).await {
+            self.opened.ack(batch.seq);
+            self.numbers.push(batch.seq);
+            self.said.push(batch.attention);
+        }
     }
 }
 
@@ -1061,6 +1070,85 @@ async fn a_pods_line_is_read_once_per_restart_count_and_again_when_that_moves() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pods_line_is_read_once_per_restart_count_however_often_the_home_shows() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let kept = Arc::new(Kept::default());
+    for _ in 0..3 {
+        let mut attended =
+            Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+        attended
+            .until("its line", |attention| {
+                attention.causes.first().and_then(logs_of).is_some()
+            })
+            .await;
+        drop(attended);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    assert_eq!(
+        (
+            pod_reads(&fake, "checkout-api-4-1"),
+            log_reads(&fake, "checkout-api-4-1")
+        ),
+        (1, 1)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_passes_through_running_and_fails_again_is_not_read_again() {
+    let fake = cluster();
+    crashing(&fake);
+    for (name, created) in [
+        ("checkout-api-4-0", "2026-12-01T10:04:00Z"),
+        ("checkout-api-4-1", "2026-12-01T10:03:00Z"),
+    ] {
+        crash(&fake, name, "checkout-api-4", created, 3);
+    }
+    fake.log(stamped(PANIC));
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("its line", |attention| {
+            attention.causes.first().and_then(logs_of).is_some()
+        })
+        .await;
+    let reads = |fake: &Fake| {
+        ["checkout-api-4-0", "checkout-api-4-1"]
+            .map(|name| (pod_reads(fake, name), log_reads(fake, name)))
+    };
+    assert_eq!(reads(&fake), [(0, 0), (1, 1)]);
+
+    pod(
+        &fake,
+        "checkout-api-4-1",
+        Some(("ReplicaSet", "checkout-api-4")),
+        "Running",
+        "2026-12-01T10:03:00Z",
+    );
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert_eq!(reads(&fake), [(1, 1), (1, 1)]);
+
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert_eq!(reads(&fake), [(1, 1), (1, 1)]);
+    let last = attended.said.last().unwrap();
+    assert!(logs_of(&last.causes[0]).is_some());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_pod_that_never_ran_names_its_container_and_has_no_line_to_read() {
     let fake = cluster();
     put(
@@ -1539,9 +1627,9 @@ async fn the_writes_are_read_at_most_once_a_minute_for_a_scope_however_often_it_
         "checkout-api",
         vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
     );
-    let hours = Arc::new(Hours::default());
+    let kept = Arc::new(Kept::default());
     let open = |namespaces: &'static [&'static str]| {
-        Attended::open_with(&fake, Budgets::default(), namespaces, Arc::clone(&hours))
+        Attended::open_with(&fake, Budgets::default(), namespaces, Arc::clone(&kept))
     };
     let writes = |attention: &Attention| matches!(attention.changes, Changes::Read { .. });
 

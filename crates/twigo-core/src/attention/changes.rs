@@ -19,6 +19,7 @@ use twigo_cache::writes::WriteDecoder;
 use twigo_ipc::{Change, Changes, IpcError};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, Kind, STATEFUL_SETS, Scope};
 
+use super::Kept;
 use super::causes::{MOST, reference};
 use crate::trouble::Pool;
 
@@ -150,14 +151,9 @@ pub(super) struct Recent {
 }
 
 impl Recent {
-    pub(super) fn new(
-        hours: Arc<Hours>,
-        hub: Hub,
-        context: String,
-        namespaces: Vec<String>,
-    ) -> Self {
+    pub(super) fn new(kept: Arc<Kept>, hub: Hub, context: String, namespaces: Vec<String>) -> Self {
         Self {
-            reading: Some(async move { hours.of(&hub, &context, &namespaces).await }.boxed()),
+            reading: Some(async move { kept.hours.of(&hub, &context, &namespaces).await }.boxed()),
             read: None,
             fresh: false,
             shown: Changes::Reading,
