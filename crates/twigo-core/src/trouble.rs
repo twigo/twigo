@@ -516,6 +516,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_named_scope_refused_everywhere_stays_stopped_whatever_the_hub_keeps() {
+        let fake = Fake::default();
+        printing_pods(&fake);
+        fake.state()
+            .forbidden
+            .insert("/api/v1/namespaces/ns-00/pods".to_owned());
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        for kept in [Some(vec!["a".to_owned()]), Some(vec!["b".to_owned()]), None] {
+            counts.count(&named(1), &clients, true, || kept).await;
+            tokio::time::sleep(EVERY).await;
+        }
+        assert_eq!(reads(&fake).len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn more_than_thirty_namespaces_allowed_are_not_read_and_say_whose_they_are() {
         let (fake, _hub, clients) = refused_cluster_wide(&[]).await;
         let counts = Counts::default();
