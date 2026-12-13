@@ -75,7 +75,8 @@ pub struct Controlled {
     pub waiting: u32,
     /// The Status most of the failing pods print, and how many do.
     pub status: Option<(String, u32)>,
-    /// The pods that fail or wait, which the events of a workload's pods are told from.
+    /// The pods that fail or wait, whose events a Deployment's page counts and whose restarts it says
+    /// where no event is left.
     #[serde(default)]
     pub pods: Vec<Unwell>,
     /// The uids of its other pods, which a Deployment's page counts the events of as well, since
