@@ -5,14 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use twigo_cache::hub::Delta;
 use twigo_cache::meta::Owner;
 use twigo_cache::owners::{Failing, Owners, controller, revision};
+use twigo_cache::store::RowKey;
 use twigo_cache::table::{self, Cell, Row};
 use twigo_describe::{failing_pods, running_pods};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::pod::failure;
 use twigo_kinds::{DEPLOYMENTS, Kind, PODS, by_kind, split_api_version};
 
+use super::READY;
 use super::lines::Chosen;
 use crate::actions::counted;
 
@@ -20,7 +23,7 @@ pub(super) const MOST: usize = 20;
 
 const NAMED: usize = 3;
 
-/// What the causes are, and which ReplicaSets' pods they were read from.
+/// What the causes are.
 #[derive(Default)]
 pub(super) struct Folded {
     pub total: u32,
@@ -28,9 +31,6 @@ pub(super) struct Folded {
     pub replaced: u32,
     /// The pod of each cause whose container's line is read, if it has one.
     pub chosen: Vec<Option<Chosen>>,
-    /// The ReplicaSets of the Deployments among the causes: a change of their pods that run
-    /// changes what a cause says of the revisions that still run.
-    pub watched: HashSet<Box<str>>,
     /// The earliest creation of the failing pods of each failing cause, by the uid of its workload.
     pub started: HashMap<Box<str>, Timestamp>,
 }
@@ -126,13 +126,13 @@ struct Group<'a> {
 }
 
 /// The causes of `owners`' failing pods, where the pods are read, then the Deployments of `short`
-/// that none of the causes is, the first [`MOST`] of them phrased. `pods` lists every pod, which a
-/// Deployment's cause reads only to say which revisions still run, by the column its Ready is in.
+/// that none of the causes is, the first [`MOST`] of them phrased. `pods` lists every pod, which
+/// `running` reads only when the ReplicaSets of the Deployments among the causes change.
 pub(super) fn fold(
     owners: &Owners,
     reading_pods: bool,
     short: &HashMap<Box<str>, Short>,
-    ready_at: Option<usize>,
+    running: &mut RunningPods,
     pods: impl FnOnce() -> Vec<Arc<Row>>,
 ) -> Folded {
     let mut groups: HashMap<&str, Group<'_>> = HashMap::new();
@@ -172,10 +172,16 @@ pub(super) fn fold(
         .iter()
         .filter_map(|group| Some((Box::from(group.workload.uid), earliest(&group.pods)?)))
         .collect();
-    let (running, watched) = runs(owners, &groups, ready_at, pods);
+    let watched = groups
+        .iter()
+        .filter(|group| group.workload.is_deployment())
+        .flat_map(|group| owners.replica_sets_of(group.workload.uid))
+        .filter_map(|replica_set| replica_set.meta.uid.clone())
+        .collect();
+    running.watch(watched, owners, pods);
     let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Chosen>>) = groups
         .into_iter()
-        .map(|group| failing_cause(owners, group, &running))
+        .map(|group| failing_cause(owners, group, running))
         .unzip();
     for short in shorts.into_iter().take(MOST.saturating_sub(causes.len())) {
         causes.push(short_cause(short));
@@ -191,40 +197,130 @@ pub(super) fn fold(
         causes,
         replaced,
         chosen,
-        watched,
         started,
     }
 }
 
-/// How many pods run of each ReplicaSet of the Deployments among `groups`, those whose Ready cell
-/// says that all their containers are ready, as a ReplicaSet's `readyReplicas` counts them but for
-/// a pod whose readiness gate is not `True`, and that neither fail nor wait; and those ReplicaSets.
-fn runs(
-    owners: &Owners,
-    groups: &[Group<'_>],
+/// The pods that run of the ReplicaSets of the Deployments among the causes, which say which
+/// revisions still run: counted by ReplicaSet as the pods' changes come, and anew from every pod
+/// only when those ReplicaSets change.
+#[derive(Default)]
+pub(super) struct RunningPods {
+    /// Where the pods' Table keeps their Ready.
     ready_at: Option<usize>,
-    pods: impl FnOnce() -> Vec<Arc<Row>>,
-) -> (HashMap<Box<str>, u32>, HashSet<Box<str>>) {
-    let watched: HashSet<Box<str>> = groups
-        .iter()
-        .filter(|group| group.workload.is_deployment())
-        .flat_map(|group| owners.replica_sets_of(group.workload.uid))
-        .filter_map(|replica_set| replica_set.meta.uid.clone())
-        .collect();
-    let mut running = HashMap::new();
-    if watched.is_empty() {
-        return (running, watched);
-    }
-    for pod in pods() {
-        let Some(uid) = &pod.meta.uid else { continue };
-        if let Some(owner) = controller(&pod.meta).filter(|owner| watched.contains(*owner))
-            && !owners.is_unwell(uid)
-            && ratio(&pod, ready_at).is_some_and(|(ready, total)| ready == total && total > 0)
-        {
-            *running.entry(Box::from(owner)).or_default() += 1;
+    watched: HashSet<Box<str>>,
+    /// The ReplicaSet of each pod that runs, by the pod's uid.
+    pods: HashMap<Box<str>, Box<str>>,
+    /// How many pods run, by the uid of their ReplicaSet.
+    counts: HashMap<Box<str>, u32>,
+}
+
+impl RunningPods {
+    /// Takes in what changed in the pods, once `owners` has; whether what it counts changed.
+    pub(super) fn take(&mut self, delta: &Delta<Row>, owners: &Owners) -> bool {
+        match delta {
+            Delta::Reset { rows, columns } => {
+                if let Some(columns) = columns {
+                    self.ready_at = columns.iter().position(|column| &*column.name == READY);
+                }
+                self.count(rows, owners);
+                !self.watched.is_empty()
+            }
+            Delta::Changed { upserted, removed } => {
+                if self.watched.is_empty() {
+                    return false;
+                }
+                let mut moved = false;
+                for key in removed {
+                    if let RowKey::Uid(uid) = key {
+                        moved |= self.forget(uid);
+                    }
+                }
+                for row in upserted {
+                    let Some(uid) = &row.meta.uid else { continue };
+                    let now = self.runs(row, owners);
+                    if self.pods.get(uid).map(|held| &**held) != now {
+                        self.forget(uid);
+                        if let Some(replica_set) = now {
+                            self.add(uid, replica_set);
+                        }
+                        moved = true;
+                    }
+                }
+                moved
+            }
         }
     }
-    (running, watched)
+
+    /// Watches the ReplicaSets `watched`, and counts their pods that run anew from every pod
+    /// `pods` lists where they are not those it watched.
+    fn watch(
+        &mut self,
+        watched: HashSet<Box<str>>,
+        owners: &Owners,
+        pods: impl FnOnce() -> Vec<Arc<Row>>,
+    ) {
+        if watched == self.watched {
+            return;
+        }
+        self.watched = watched;
+        let pods = if self.watched.is_empty() {
+            Vec::new()
+        } else {
+            pods()
+        };
+        self.count(&pods, owners);
+    }
+
+    fn of(&self, replica_set: &str) -> u32 {
+        self.counts.get(replica_set).copied().unwrap_or_default()
+    }
+
+    fn count(&mut self, pods: &[Arc<Row>], owners: &Owners) {
+        self.pods.clear();
+        self.counts.clear();
+        if self.watched.is_empty() {
+            return;
+        }
+        for pod in pods {
+            if let Some(uid) = &pod.meta.uid
+                && let Some(replica_set) = self.runs(pod, owners)
+            {
+                self.add(uid, replica_set);
+            }
+        }
+    }
+
+    /// The ReplicaSet of `pod` where it is one of those watched and the pod runs: its Ready cell
+    /// says that all its containers are ready, as a ReplicaSet's `readyReplicas` counts them but
+    /// for a pod whose readiness gate is not `True`, and it neither fails nor waits.
+    fn runs<'a>(&self, pod: &'a Row, owners: &Owners) -> Option<&'a str> {
+        let uid = pod.meta.uid.as_deref()?;
+        controller(&pod.meta).filter(|replica_set| {
+            self.watched.contains(*replica_set)
+                && !owners.is_unwell(uid)
+                && ratio(pod, self.ready_at)
+                    .is_some_and(|(ready, total)| ready == total && total > 0)
+        })
+    }
+
+    fn add(&mut self, uid: &str, replica_set: &str) {
+        self.pods.insert(uid.into(), replica_set.into());
+        *self.counts.entry(replica_set.into()).or_default() += 1;
+    }
+
+    fn forget(&mut self, uid: &str) -> bool {
+        let Some(replica_set) = self.pods.remove(uid) else {
+            return false;
+        };
+        if let Some(count) = self.counts.get_mut(&replica_set) {
+            *count -= 1;
+            if *count == 0 {
+                self.counts.remove(&replica_set);
+            }
+        }
+        true
+    }
 }
 
 pub(super) fn reference(kind: Kind, namespace: Option<&str>, name: &str) -> ObjectRef {
@@ -269,7 +365,7 @@ fn printed<'a>(pods: &[Failing<'a>]) -> (&'a str, u32) {
 fn failing_cause(
     owners: &Owners,
     group: Group<'_>,
-    running: &HashMap<Box<str>, u32>,
+    running: &RunningPods,
 ) -> (Cause, Option<Chosen>) {
     let Group { workload, mut pods } = group;
     pods.sort_by(|a, b| {
@@ -348,12 +444,7 @@ fn earliest(pods: &[Failing<'_>]) -> Option<Timestamp> {
 
 /// How many pods of the Deployment `uid` run, those of the `failed` revision included, worded by
 /// the revisions they run.
-fn still_running(
-    owners: &Owners,
-    uid: &str,
-    failed: u64,
-    running: &HashMap<Box<str>, u32>,
-) -> String {
+fn still_running(owners: &Owners, uid: &str, failed: u64, running: &RunningPods) -> String {
     let mut own = 0;
     let mut others = Vec::new();
     for replica_set in owners.replica_sets_of(uid) {
@@ -361,8 +452,7 @@ fn still_running(
             .meta
             .uid
             .as_deref()
-            .and_then(|uid| running.get(uid))
-            .map_or(0, |count| u64::from(*count));
+            .map_or(0, |uid| u64::from(running.of(uid)));
         match revision(replica_set) {
             Some(revision) if revision == failed => own += runs,
             revision => others.push((revision, runs)),

@@ -756,6 +756,55 @@ async fn a_failing_revision_whose_own_pods_run_says_they_run_and_a_newer_one_nev
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pod_that_goes_or_changes_and_moves_no_count_of_the_pods_that_run_sends_no_batch() {
+    let fake = cluster();
+    crashing(&fake);
+    pod(
+        &fake,
+        "worker-0",
+        Some(("StatefulSet", "worker")),
+        "Running",
+        "2026-12-01T09:00:00Z",
+    );
+    let mut attended = Attended::open(&fake).await;
+    let detail = |attention: &Attention| {
+        attention
+            .causes
+            .first()
+            .map(|cause| said(&cause.finding.detail))
+    };
+    attended
+        .until("three run", |attention| {
+            detail(attention).is_some_and(|said| said.contains("3 pods still run revision 3"))
+        })
+        .await;
+    attended.drain_for(Duration::from_secs(5)).await;
+    let sent = attended.said.len();
+    fake.delete("pods", Some(NAMESPACE), "worker-0");
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert_eq!(attended.said.len(), sent, "a pod of another workload went");
+    pod(
+        &fake,
+        "checkout-api-3-0",
+        Some(("ReplicaSet", "checkout-api-3")),
+        "Running",
+        "2026-12-01T09:00:00Z",
+    );
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert_eq!(
+        attended.said.len(),
+        sent,
+        "a pod that runs was written again"
+    );
+    fake.delete("pods", Some(NAMESPACE), "checkout-api-3-0");
+    attended
+        .until("two run", |attention| {
+            detail(attention).is_some_and(|said| said.contains("2 pods still run revision 3"))
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failing_pod_that_prints_running_between_two_crashes_does_not_count_as_running() {
     let fake = cluster();
     crashing(&fake);

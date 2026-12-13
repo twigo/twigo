@@ -7,21 +7,21 @@ mod causes;
 mod changes;
 mod lines;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::time::{Instant, sleep_until};
 use twigo_cache::flush::{Batches, FLUSH, Running};
 use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through, combine};
 use twigo_cache::once::SETTLE;
-use twigo_cache::owners::{Owners, controller};
+use twigo_cache::owners::Owners;
 use twigo_cache::request::Selectors;
 use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
 use twigo_ipc::{Attention, AttentionBatch, Changes, IpcError, PodsJoin, ViewState};
 use twigo_kinds::DEPLOYMENTS;
 
-use causes::{Folded, Short, fold as fold_causes};
+use causes::{Folded, RunningPods, Short, fold as fold_causes};
 use changes::{Hours, Recent};
 use lines::{Answers, Lines};
 
@@ -79,7 +79,7 @@ pub(crate) struct Reading {
     owners: Owners,
     short: HashMap<Box<str>, Short>,
     ready_at: Option<usize>,
-    pod_ready_at: Option<usize>,
+    running: RunningPods,
     status: ViewState,
     joined: PodsJoin,
     /// The pods and the ReplicaSets have listed, in every namespace or in those the cluster did
@@ -120,7 +120,7 @@ impl Reading {
             owners: Owners::default(),
             short: HashMap::new(),
             ready_at: None,
-            pod_ready_at: None,
+            running: RunningPods::default(),
             status: ViewState::Connecting { cause: None },
             joined: PodsJoin::Read,
             pods_read: false,
@@ -141,15 +141,8 @@ impl Reading {
             self.owners.replica_sets(delta);
         }
         if let Some(delta) = &read.pods {
-            if let Delta::Reset {
-                columns: Some(columns),
-                ..
-            } = delta
-            {
-                self.pod_ready_at = columns.iter().position(|column| &*column.name == READY);
-            }
             self.owners.pods(delta);
-            fold |= touches(delta, &self.folded.watched);
+            fold |= self.running.take(delta, &self.owners);
         }
         fold |= self.owners.take_moved();
         let pods_read =
@@ -170,7 +163,7 @@ impl Reading {
                 &self.owners,
                 pods_read,
                 &self.short,
-                self.pod_ready_at,
+                &mut self.running,
                 || {
                     self.join
                         .pods()
@@ -271,20 +264,6 @@ impl Reading {
                 .map_or(Changes::Reading, |changes| changes.shown().clone()),
         }
     }
-}
-
-/// Whether the pods that `delta` changed may be the ones that run of a ReplicaSet in `watched`.
-fn touches(delta: &Delta<Row>, watched: &HashSet<Box<str>>) -> bool {
-    !watched.is_empty()
-        && match delta {
-            Delta::Reset { .. } => true,
-            Delta::Changed { upserted, removed } => {
-                !removed.is_empty()
-                    || upserted
-                        .iter()
-                        .any(|row| controller(&row.meta).is_some_and(|uid| watched.contains(uid)))
-            }
-        }
 }
 
 /// What needs attention now, read once: it waits until the Deployments and the pods have listed or
