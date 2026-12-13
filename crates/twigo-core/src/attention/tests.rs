@@ -1581,6 +1581,36 @@ async fn a_log_read_the_cluster_refuses_answers_with_the_container_and_no_line_w
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pod_read_the_cluster_refuses_answers_with_no_container_which_no_later_home_reads_again()
+{
+    let fake = cluster();
+    fake.log(stamped(PANIC));
+    fake.state()
+        .forbidden_field_selectors
+        .insert("metadata.name=batch-0".to_owned());
+    errored(&fake, "batch-0");
+    let kept = Arc::new(Kept::default());
+    for _ in 0..3 {
+        let mut attended =
+            Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+        attended
+            .until("its cause", |attention| {
+                cause_of(attention, "batch-0").is_some()
+            })
+            .await;
+        attended.drain_for(Duration::from_secs(10)).await;
+        let said = attended.said.last().expect("a batch");
+        assert_eq!(cause_of(said, "batch-0").and_then(logs_of), None);
+        drop(attended);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+    assert_eq!(
+        (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
+        (1, 0)
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_read_that_fails_after_a_restart_leaves_the_line_of_the_restart_before_until_the_next_answer()
  {
     let fake = cluster();

@@ -83,6 +83,8 @@ pub struct State {
     pub watch_fails: bool,
     /// Paths that answer `403`.
     pub forbidden: HashSet<String>,
+    /// Field selectors whose lists answer `403`, as an authorizer that weighs them would.
+    pub forbidden_field_selectors: HashSet<String>,
     /// Paths that answer `401`.
     pub unauthorized: HashSet<String>,
     /// Paths that answer `503` with a plain-text body, as the aggregator does for a server that is down.
@@ -1004,7 +1006,10 @@ impl Fake {
         if state.no_endpoints.contains(&path) {
             return text(StatusCode::SERVICE_UNAVAILABLE);
         }
-        if state.forbidden.contains(&path) {
+        if state.forbidden.contains(&path)
+            || param("fieldSelector")
+                .is_some_and(|selector| state.forbidden_field_selectors.contains(selector))
+        {
             return status(StatusCode::FORBIDDEN, "Forbidden");
         }
         if state.unauthorized.contains(&path) {
