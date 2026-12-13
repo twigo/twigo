@@ -537,7 +537,8 @@ async fn a_list_past_its_share_reads_no_pods_and_says_so() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_resolve_to() {
+async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_or_replica_sets_resolve_to()
+ {
     let budgets = Budgets {
         watches: 12,
         ..Budgets::default()
@@ -556,6 +557,19 @@ async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_r
     sleep(Duration::from_secs(5)).await;
     assert_eq!(list.hub.upstreams("pods"), 0);
     assert_eq!(list.hub.upstreams("replicasets"), 0);
+
+    let fake = cluster();
+    checkout(&fake);
+    fake.allow(None, "list", "pods");
+    for name in [NAMESPACE, "a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "replicasets");
+    }
+    let mut list = Joined::open(fake, budgets, query("apps", "deployments", &[])).await;
+    list.until(|list| list.joined == Some(PodsJoin::PastShare))
+        .await;
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
 
     let fake = cluster();
     checkout(&fake);
