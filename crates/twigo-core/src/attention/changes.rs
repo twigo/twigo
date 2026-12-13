@@ -69,8 +69,8 @@ struct Held {
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
 
 impl Hours {
-    /// The writes of `namespaces` of `context`, each list read where its last read began more than
-    /// a minute ago or was never read, of the kinds of [`KINDS`], a namespace after another where
+    /// The writes of `namespaces` of `context`, each list read where its last finished read began
+    /// more than a minute ago or none finished, of the kinds of [`KINDS`], a namespace after another where
     /// the scope names some, the newest first. What a list refused is left out while another's was
     /// read.
     pub(super) async fn of(
