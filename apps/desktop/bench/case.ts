@@ -14,6 +14,7 @@ import {
 } from "./background";
 import { held, type Marks } from "./hold";
 import { driveHome, type HomeResults } from "./home";
+import { DEPLOYMENTS } from "./kinds";
 import { drivePalette, type PaletteResults } from "./palette";
 import type { ListProbe, Probe } from "./probe";
 
@@ -77,7 +78,7 @@ export const CASES: Record<string, Spec> = {
   "reader-300": { kind: "list" },
   deployments: {
     kind: "list",
-    gvr: { group: "apps", version: "v1", resource: "deployments" },
+    gvr: DEPLOYMENTS,
     homeLingeredOut: true,
   },
   home: { kind: "home" },

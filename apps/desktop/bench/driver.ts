@@ -1,6 +1,7 @@
 import { listUri } from "@twigo/kube";
 import { toIpcError, type Gvr, type Sort } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
+import { PODS } from "./kinds";
 import type { ListProbe, Probe } from "./probe";
 
 const SCROLL_SECONDS = 5;
@@ -22,7 +23,6 @@ export const SORTS: readonly Sort[] = [
   { column, descending: true },
 ]);
 const TOP_ROWS = 10;
-const PODS: Gvr = { group: "", version: "v1", resource: "pods" };
 const RESTARTS = "Restarts";
 /** The DOM carries no row ids, so rows are told apart by these cells. */
 const KEYS = ["Namespace", "Name"];
