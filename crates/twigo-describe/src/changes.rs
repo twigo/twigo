@@ -305,7 +305,7 @@ pub(crate) fn deployment(
     object: &Value,
     owned: &[&Value],
     new: Option<&Value>,
-    back_off: Option<Shown>,
+    back_off: Option<BackOff>,
 ) -> Option<Section> {
     let Some(revision) = new.and_then(|new| Revision::of(object, owned, new)) else {
         return writers(object);
@@ -328,8 +328,8 @@ pub(crate) fn deployment(
     );
     facts.maybe("Changed", list(said(changed)));
     let mut rest = Fields::default();
-    let limits = limits(back_off.is_some());
-    rest.maybe("BackOff", back_off);
+    let limits = limits(back_off.as_ref().is_some_and(|back_off| back_off.events));
+    rest.maybe("BackOff", back_off.map(|back_off| back_off.said));
     rest.add("Limits", plain(limits));
     let namespace = text(&object["metadata"]["namespace"]);
     let named = |replica_set: &Value| {
@@ -367,14 +367,21 @@ pub(crate) fn back_off_need(object: &Value) -> Option<Need> {
     })
 }
 
+/// What a Deployment's page says of its pods' BackOff events, and whether it read them.
+pub(crate) struct BackOff {
+    said: Shown,
+    events: bool,
+}
+
 /// What the BackOff events of a Deployment's pods that fail or wait say: how many there are, of
-/// how many pods, and when the last came; where none is left, how often those pods restarted.
+/// how many pods, and when the last came; where none is left, how often those pods restarted;
+/// where they cannot be read, that, with the same restarts.
 /// Nothing while the events are not listed, and where none of its pods fails or waits.
 pub(crate) fn back_off(
     events: Option<&Found>,
     owned: &[&Value],
     pods: &[Controlled],
-) -> Option<Shown> {
+) -> Option<BackOff> {
     let unwell: Vec<&Unwell> = owned
         .iter()
         .filter_map(|replica_set| replica_set["metadata"]["uid"].as_str())
@@ -384,9 +391,9 @@ pub(crate) fn back_off(
     if unwell.is_empty() {
         return None;
     }
-    let listed: &[Value] = match events? {
-        Found::Listed { objects } => objects,
-        Found::Unavailable { .. } => &[],
+    let (listed, refusal): (&[Value], Option<&str>) = match events? {
+        Found::Listed { objects } => (objects, None),
+        Found::Unavailable { message } => (&[], Some(message)),
     };
     let mut told: Vec<ObjectEvent> = Vec::new();
     let mut of: HashSet<&str> = HashSet::new();
@@ -409,8 +416,11 @@ pub(crate) fn back_off(
             Some(at) => summary.ago("last ", at.clone()),
             None => summary,
         };
-        return Some(Shown::Spans {
-            spans: summary.done(),
+        return Some(BackOff {
+            said: Shown::Spans {
+                spans: summary.done(),
+            },
+            events: true,
         });
     }
     let mut restarts: Vec<u32> = unwell
@@ -419,7 +429,21 @@ pub(crate) fn back_off(
         .filter(|restarts| *restarts > 0)
         .collect();
     restarts.sort_unstable_by(|a, b| b.cmp(a));
-    restarted(&restarts).map(|said| plain(format!("none left · {said}")))
+    let said = restarted(&restarts);
+    Some(match (refusal, said) {
+        (Some(message), Some(said)) => BackOff {
+            said: plain(format!("events not read: {message} · {said}")),
+            events: false,
+        },
+        (Some(message), None) => BackOff {
+            said: plain(format!("events not read: {message}")),
+            events: false,
+        },
+        (None, said) => BackOff {
+            said: plain(format!("none left · {}", said?)),
+            events: true,
+        },
+    })
 }
 
 /// `2 pods restarted 12 and 9 times`, the counts most first.
@@ -953,7 +977,7 @@ mod tests {
         let (mut old, mut new) = (old, new);
         old["metadata"]["uid"] = json!("rs-3");
         new["metadata"]["uid"] = json!("rs-4");
-        back_off(events.as_ref(), &[&old, &new], pods).map(|said| match said {
+        back_off(events.as_ref(), &[&old, &new], pods).map(|back_off| match back_off.said {
             Shown::Text { text } => text,
             Shown::Spans { spans } => spans
                 .iter()
@@ -993,31 +1017,43 @@ mod tests {
     #[test]
     fn where_no_back_off_event_is_left_the_restarts_of_the_pods_that_fail_say_how_often() {
         let pods = |restarts: &[u32]| [pods_of("rs-4", restarts)];
-        for events in [
-            listed(vec![]),
+        assert_eq!(
+            back_off_of(listed(vec![]), &pods(&[9, 12])).as_deref(),
+            Some("none left · 2 pods restarted 12 and 9 times")
+        );
+        assert_eq!(
+            back_off_of(listed(vec![]), &pods(&[1])).as_deref(),
+            Some("none left · 1 pod restarted 1 time")
+        );
+        assert_eq!(
+            back_off_of(listed(vec![]), &pods(&[2, 0, 7])).as_deref(),
+            Some("none left · 2 pods restarted 7 and 2 times"),
+            "a pod that never restarted is none of them"
+        );
+        assert_eq!(
+            back_off_of(listed(vec![]), &pods(&[1, 2, 3, 4, 5])).as_deref(),
+            Some("none left · 5 pods restarted up to 5 times")
+        );
+        assert_eq!(back_off_of(listed(vec![]), &pods(&[0, 0])), None);
+    }
+
+    #[test]
+    fn events_that_cannot_be_read_are_said_so_beside_the_restarts_and_never_none_left() {
+        let refused = || {
             Some(Found::Unavailable {
                 message: "no".to_owned(),
-            }),
-        ] {
-            assert_eq!(
-                back_off_of(events.clone(), &pods(&[9, 12])).as_deref(),
-                Some("none left · 2 pods restarted 12 and 9 times")
-            );
-            assert_eq!(
-                back_off_of(events.clone(), &pods(&[1])).as_deref(),
-                Some("none left · 1 pod restarted 1 time")
-            );
-            assert_eq!(
-                back_off_of(events.clone(), &pods(&[2, 0, 7])).as_deref(),
-                Some("none left · 2 pods restarted 7 and 2 times"),
-                "a pod that never restarted is none of them"
-            );
-            assert_eq!(
-                back_off_of(events.clone(), &pods(&[1, 2, 3, 4, 5])).as_deref(),
-                Some("none left · 5 pods restarted up to 5 times")
-            );
-            assert_eq!(back_off_of(events, &pods(&[0, 0])), None);
-        }
+            })
+        };
+        let pods = |restarts: &[u32]| [pods_of("rs-4", restarts)];
+        assert_eq!(
+            back_off_of(refused(), &pods(&[9, 12])).as_deref(),
+            Some("events not read: no · 2 pods restarted 12 and 9 times")
+        );
+        assert_eq!(
+            back_off_of(refused(), &pods(&[0, 0])).as_deref(),
+            Some("events not read: no")
+        );
+        assert_eq!(back_off_of(refused(), &[]), None);
     }
 
     #[test]
@@ -1056,7 +1092,7 @@ mod tests {
             replica_set("3", template("api:3")),
             replica_set("4", template("api:4")),
         );
-        let limits = |back_off: Option<Shown>| {
+        let limits = |back_off: Option<BackOff>| {
             let section = deployment(&object, &[&old, &new], Some(&new), back_off).unwrap();
             match row(&section, "Limits") {
                 Some(Shown::Text { text }) => text.clone(),
@@ -1068,8 +1104,18 @@ mod tests {
             "managedFields keep each manager's last write."
         );
         assert_eq!(
-            limits(Some(plain("none left"))),
+            limits(Some(BackOff {
+                said: plain("none left"),
+                events: true
+            })),
             "Events live an hour; managedFields keep each manager's last write."
+        );
+        assert_eq!(
+            limits(Some(BackOff {
+                said: plain("events not read"),
+                events: false
+            })),
+            "managedFields keep each manager's last write."
         );
     }
 }
