@@ -73,11 +73,7 @@ export const NeedsAttention = memo(function NeedsAttention({
       {rows > 0 && (
         <ul className="grid">
           {causes.map((cause) => (
-            <CauseRow
-              key={`${cause.workload.group}/${cause.workload.kind}/${cause.workload.namespace ?? ""}/${cause.workload.name}`}
-              cause={cause}
-              onShow={onShow}
-            />
+            <CauseRow key={cause.uid} cause={cause} onShow={onShow} />
           ))}
           {nodes && nodes.count > 0 && (
             <Row

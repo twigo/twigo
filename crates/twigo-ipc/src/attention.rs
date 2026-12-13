@@ -33,6 +33,9 @@ pub struct Cause {
     /// What Show opens: the workload whose pods fail, the pod itself where it has no controller,
     /// or a Deployment short of ready.
     pub workload: ObjectRef,
+    /// The workload's uid, which tells two causes of one name apart: a Deployment made again while
+    /// the pods of its old ReplicaSets still fail.
+    pub uid: String,
     /// Danger while pods of the workload fail, Warning for a Deployment short of ready that has
     /// none. Its detail says when the oldest failing pod was created, and its logs the container
     /// whose last line the finding carries, once the core has read it.

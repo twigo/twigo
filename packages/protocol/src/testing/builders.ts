@@ -205,14 +205,16 @@ export function attention(rest: Partial<Attention> = {}): Attention {
 }
 
 export function cause(rest: Partial<Cause> = {}): Cause {
+  const workload = rest.workload ?? {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "payments",
+    name: "checkout-api",
+  };
   return {
-    workload: {
-      group: "apps",
-      version: "v1",
-      kind: "Deployment",
-      namespace: "payments",
-      name: "checkout-api",
-    },
+    workload,
+    uid: `uid-${workload.group}/${workload.kind}/${workload.namespace ?? ""}/${workload.name}`,
     finding: {
       tone: "danger",
       title: "checkout-api can't start on revision 4",

@@ -299,6 +299,11 @@ export type Cause = {
  */
 workload: ObjectRef, 
 /**
+ * The workload's uid, which tells two causes of one name apart: a Deployment made again while
+ * the pods of its old ReplicaSets still fail.
+ */
+uid: string, 
+/**
  * Danger while pods of the workload fail, Warning for a Deployment short of ready that has
  * none. Its detail says when the oldest failing pod was created, and its logs the container
  * whose last line the finding carries, once the core has read it.

@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Attention, Change, ValueCount } from "@twigo/protocol";
+import type { Attention, Cause, Change, ValueCount } from "@twigo/protocol";
 import {
   attentionBatch,
   cause,
@@ -705,6 +705,30 @@ test("causes past the batch's first 20 say how many there are, and a batch that 
   expect(needs()?.textContent).not.toContain("are shown");
 });
 
+async function drawsEachBatchAsRows(
+  first: readonly Cause[],
+  batches: readonly (readonly Cause[])[],
+) {
+  const fake = ready(
+    attentionBatch({ total: first.length, causes: [...first] }),
+    ALL_WELL,
+  );
+  await mountKube(fake);
+  const titles = () =>
+    [...(needs()?.querySelectorAll("li") ?? [])].map(
+      (row) => row.querySelector("span")?.textContent,
+    );
+  expect(titles()).toEqual(first.map(({ finding }) => finding.title));
+  for (const causes of batches) {
+    act(() => {
+      fake
+        .stream("attention_open")
+        .push(attentionBatch({ total: causes.length, causes: [...causes] }));
+    });
+    expect(titles()).toEqual(causes.map(({ finding }) => finding.title));
+  }
+}
+
 test("causes of one kind and name in two API groups are two rows, and each batch leaves the rows of its causes and no other", async () => {
   const job = (group: string, name: string, title: string) =>
     cause({
@@ -714,32 +738,42 @@ test("causes of one kind and name in two API groups are two rows, and each batch
   const volcano = job("batch.volcano.sh", "train", "volcano train fails");
   const batch = job("batch", "train", "batch train fails");
   const other = job("batch", "eval", "eval fails");
-  const fake = ready(
-    attentionBatch({ total: 2, causes: [batch, volcano] }),
-    ALL_WELL,
+  await drawsEachBatchAsRows(
+    [batch, volcano],
+    [
+      [volcano],
+      [volcano, batch],
+      [batch],
+      [volcano, other, batch],
+      [other, batch, volcano],
+      [batch, volcano, other],
+      [other],
+    ],
   );
-  await mountKube(fake);
-  const titles = () =>
-    [...(needs()?.querySelectorAll("li") ?? [])].map(
-      (row) => row.querySelector("span")?.textContent,
-    );
-  expect(titles()).toEqual(["batch train fails", "volcano train fails"]);
-  for (const causes of [
-    [volcano],
-    [volcano, batch],
-    [batch],
-    [volcano, other, batch],
-    [other, batch, volcano],
-    [batch, volcano, other],
-    [other],
-  ]) {
-    act(() => {
-      fake
-        .stream("attention_open")
-        .push(attentionBatch({ total: causes.length, causes }));
+});
+
+test("a Deployment made again under its name while the old one's pods fail is a row beside the old one's, and each batch leaves the rows of its causes and no other", async () => {
+  const deployment = (uid: string, name: string, title: string) =>
+    cause({
+      uid,
+      workload: { ...CRASHING.workload, name },
+      finding: { ...CRASHING.finding, title },
     });
-    expect(titles()).toEqual(causes.map(({ finding }) => finding.title));
-  }
+  const before = deployment(
+    "uid-before",
+    "checkout-api",
+    "checkout-api can't start on revision 4",
+  );
+  const again = deployment(
+    "uid-again",
+    "checkout-api",
+    "checkout-api is short of ready",
+  );
+  const other = deployment("uid-ledger", "ledger", "ledger can't start");
+  await drawsEachBatchAsRows(
+    [other],
+    [[before, other, again], [other, again, before], [again, other], [other]],
+  );
 });
 
 test("past its share the home says that failing pods are not listed, and still shows the Deployments short of ready", async () => {

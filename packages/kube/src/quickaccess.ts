@@ -490,12 +490,13 @@ export function resourceProvider(
       return resource && kindIcon(resource.gvr);
     };
     const row = (
+      id: string,
       target: ObjectRef,
       label: string,
       rest: Partial<QuickPickItem>,
     ): QuickPickItem => {
       const item: QuickPickItem = {
-        id: `${ATTENTION}${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`,
+        id: `${ATTENTION}${id}`,
         label,
         ...(target.namespace && { description: target.namespace }),
         kind: target.kind,
@@ -506,10 +507,10 @@ export function resourceProvider(
       return item;
     };
     const causes = answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
-      const { workload, finding, failing, pods } = cause;
+      const { uid, workload, finding, failing, pods } = cause;
       const shown = icon(workload);
       return [
-        row(workload, finding.title, {
+        row(uid, workload, finding.title, {
           ...(shown && { icon: shown }),
           ...(failing > 0
             ? {
@@ -520,7 +521,9 @@ export function resourceProvider(
               }
             : { iconTone: "warn" as const }),
         }),
-        ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
+        ...pods.map((pod) =>
+          row(`${uid}/${pod.name}`, pod, pod.name, { icon: kindIcon(PODS) }),
+        ),
       ];
     });
     return [...causes, ...leftOut(answered)];

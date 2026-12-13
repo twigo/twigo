@@ -1246,6 +1246,7 @@ It folds when what it reads changed, not on each tick.
   A pod whose container never ran has no line to read, so its log is not asked for.
   The reads are futures of the items, polled in their own tasks, so a panic in one ends the items that poll it as any item's panic does (2.1); the query reads none.
 - A batch carries the first 20 causes, the failing ones before those short of ready and the most failing pods first, and how many there are; its `status` is the least ready of what the item reads, so a home that has not listed yet says so and not that nothing needs attention.
+  A cause carries its workload's uid, which keys its row and its quick access item, since a Deployment made again under its name while the pods of its old ReplicaSets still fail is a cause beside the old one's.
   It leaves out the pods and the ReplicaSets once the cluster refuses them, which `joined` says (below); while they are on their way they take part.
   The Deployments' own read may be refused with the same error, as when the cluster rejects the credentials (`401`) or the context's clients cannot be had: the home and quick access then say it once, as the status's refusal, the wider fact, so they say each refusal once.
 - A batch also says in `replaced` how many failed pods of its scope their ReplicaSet replaced (3.4), which are no cause; it is 0 where the pods are not read.

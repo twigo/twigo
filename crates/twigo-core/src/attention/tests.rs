@@ -452,8 +452,40 @@ async fn a_pod_with_no_controller_is_its_own_cause_and_names_no_pods() {
         attention.causes[0].workload,
         reference("", "v1", "Pod", "debug")
     );
+    assert_eq!(attention.causes[0].uid, "uid-debug");
     assert!(attention.causes.iter().all(|cause| cause.pods.is_empty()));
     assert_eq!(attention.causes[0].failing, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_made_again_while_the_old_one_s_pods_fail_is_a_cause_beside_it_told_apart_by_uid()
+ {
+    let fake = cluster();
+    deployment(&fake, "checkout-api", 2, 0);
+    replica_set(&fake, "checkout-api-4", Some("checkout-api"), 4);
+    let path = format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets/checkout-api-4");
+    let mut object = fake.object(&path).unwrap();
+    object["metadata"]["ownerReferences"][0]["uid"] = json!("uid-checkout-api-before");
+    put(&fake, "apps", "replicasets", object);
+    pod(
+        &fake,
+        "checkout-api-4-0",
+        Some(("ReplicaSet", "checkout-api-4")),
+        "CrashLoopBackOff",
+        "2026-12-01T10:04:00Z",
+    );
+    let mut attended = Attended::open(&fake).await;
+    let attention = attended
+        .until("two causes", |attention| attention.causes.len() == 2)
+        .await;
+    let [failing, short] = &attention.causes[..] else {
+        panic!("{:?}", attention.causes);
+    };
+    assert_eq!(failing.workload, short.workload);
+    assert_eq!(
+        [failing.uid.as_str(), short.uid.as_str()],
+        ["uid-checkout-api-before", "uid-checkout-api"]
+    );
 }
 
 #[tokio::test(start_paused = true)]

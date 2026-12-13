@@ -6,6 +6,7 @@ import { attentionBatch, createFake, drivenFrames } from "./testing";
 const QUERY: SpaceScope = { space: "prod-eu", namespaces: ["payments"] };
 
 const CAUSE: Cause = {
+  uid: "uid-checkout-api",
   workload: {
     group: "apps",
     version: "v1",

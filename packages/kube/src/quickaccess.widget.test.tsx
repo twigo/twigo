@@ -120,6 +120,7 @@ test("with the field empty quick access shows what needs attention, the recent e
       total: 1,
       causes: [
         {
+          uid: "uid-checkout-api",
           workload: {
             group: "apps",
             version: "v1",

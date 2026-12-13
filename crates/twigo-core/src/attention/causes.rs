@@ -145,12 +145,12 @@ pub(super) fn fold(
             }
         }
     }
-    let mut shorts: Vec<&Short> = short
+    let mut shorts: Vec<(&str, &Short)> = short
         .iter()
         .filter(|(uid, _)| !groups.contains_key(&***uid))
-        .map(|(_, short)| short)
+        .map(|(uid, short)| (&**uid, short))
         .collect();
-    shorts.sort_by(|a, b| {
+    shorts.sort_by(|(_, a), (_, b)| {
         (&a.row.meta.namespace, &a.row.meta.name).cmp(&(&b.row.meta.namespace, &b.row.meta.name))
     });
     let mut groups: Vec<Group<'_>> = groups.into_values().collect();
@@ -178,8 +178,8 @@ pub(super) fn fold(
         .into_iter()
         .map(|group| failing_cause(owners, group, running))
         .unzip();
-    for short in shorts.into_iter().take(MOST.saturating_sub(causes.len())) {
-        causes.push(short_cause(short));
+    for (uid, short) in shorts.into_iter().take(MOST.saturating_sub(causes.len())) {
+        causes.push(short_cause(uid, short));
         chosen.push(None);
     }
     let replaced = if reading_pods {
@@ -410,6 +410,7 @@ fn failing_cause(
     }
     let cause = Cause {
         workload: workload.reference(namespace),
+        uid: workload.uid.to_owned(),
         finding: Finding {
             tone: Tone::Danger,
             title,
@@ -456,10 +457,11 @@ fn still_running(owners: &Owners, uid: &str, failed: u64, running: &RunningPods)
     running_pods(Some(failed), own, &others, None)
 }
 
-fn short_cause(short: &Short) -> Cause {
+fn short_cause(uid: &str, short: &Short) -> Cause {
     let Short { row, ready, wanted } = short;
     Cause {
         workload: reference(DEPLOYMENTS, row.meta.namespace.as_deref(), &row.meta.name),
+        uid: uid.to_owned(),
         finding: Finding {
             tone: Tone::Warning,
             title: format!("{} is short of ready", row.meta.name),

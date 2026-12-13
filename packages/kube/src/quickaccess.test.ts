@@ -607,10 +607,36 @@ test("typing reads the pods by name and asks nothing of the attention", async ()
   expect(fake.requests("list_query")).toHaveLength(1);
 });
 
+test("with the field empty a Deployment made again under its name while the old one's pods fail is a row of its own, and no two rows share an id", async () => {
+  const { fake, run } = await kube();
+  const before = { ...CRASHING, uid: "uid-before" };
+  const again = {
+    ...SHORT,
+    uid: "uid-again",
+    workload: CRASHING.workload,
+    finding: { ...SHORT.finding, title: "checkout-api is short of ready" },
+  };
+  fake.reply("attention_query", () =>
+    attention({ total: 2, causes: [before, again] }),
+  );
+  counting(fake);
+  const { items } = await run("");
+  const needing = items.filter((item) => item.group === "Needs attention");
+  expect(needing.map((item) => item.label)).toEqual([
+    "checkout-api can't start on revision 4",
+    "checkout-api-4-1",
+    "checkout-api-4-0",
+    "checkout-api is short of ready",
+  ]);
+  const ids = needing.map((item) => item.id);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
 test("with the field empty the first five causes show, and a cause or a pod opens its object, a list its list, to the side with ⌘↵", async () => {
   const { fake, workbench, run } = await kube();
   const many = Array.from({ length: 7 }, (_, at) => ({
     ...SHORT,
+    uid: `uid-web-${String(at)}`,
     workload: { ...SHORT.workload, name: `web-${String(at)}` },
   }));
   fake.reply("attention_query", () =>
