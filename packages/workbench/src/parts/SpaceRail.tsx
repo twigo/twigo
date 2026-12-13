@@ -14,9 +14,7 @@ import { accessOfSpace, chipLabel, lockOf } from "../spaces/modes";
 import type { SpaceConnection } from "../spaces/status";
 import { useChanges, useWorkbench } from "../react";
 import { SpaceTile } from "./SpaceTile";
-
-const CONTEXTS_FLOOR = 28;
-const CONTEXTS_SEPARATOR = /[:/]/;
+import { NAME_FLOOR, NAME_SEPARATOR } from "./strip";
 
 /**
  * The open spaces as tiles, Lens's hotbar (ARCHITECTURE 4.2): one per
@@ -193,8 +191,8 @@ function RailTile({
           <span className="min-w-0">
             <CutInTheMiddle
               text={space.contexts.join(" + ")}
-              floor={CONTEXTS_FLOOR}
-              separator={CONTEXTS_SEPARATOR}
+              floor={NAME_FLOOR}
+              separator={NAME_SEPARATOR}
             />
           </span>
           {words && <span className="text-support">{words}</span>}

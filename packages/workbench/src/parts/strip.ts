@@ -7,6 +7,12 @@ export const TITLE_FLOOR = 16;
 /** What ends a part of an editor's title: its cut keeps the last part as its tail where that fits. */
 export const TITLE_SEPARATOR = /[-:/]/;
 
+/** The characters of a space's name that its cut leaves, head and tail together. */
+export const NAME_FLOOR = 28;
+
+/** What ends a part of a space's name: its cut keeps the last part as its tail where that fits. */
+export const NAME_SEPARATOR = /[:/]/;
+
 /** The space before a strip's first tab, and between its tabs: `styles.css` draws both. */
 export const TABS_START = 4;
 export const TABS_GAP = 2;
