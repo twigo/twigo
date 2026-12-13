@@ -646,6 +646,40 @@ async fn a_list_of_all_namespaces_asks_whether_its_pods_and_replica_sets_are_wit
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_closed_while_its_join_opens_asks_nothing_more_for_its_pods() {
+    let fake = cluster();
+    checkout(&fake);
+    fake.allow(None, "list", "deployments");
+    allowed_per_namespace(&fake, 0);
+    for at in 0..40 {
+        fake.add("namespaces", None, &format!("ns-{at:03}"));
+    }
+    fake.state().reviews_take = Duration::from_secs(1);
+    let budgets = Budgets {
+        watches: 12,
+        ..Budgets::default()
+    };
+    let (hub, clients) = fake.hub(budgets);
+    let query = query("apps", "deployments", &[]);
+    let rows = hub.rows(rows_of(&query)).await.unwrap();
+    sleep(Duration::from_secs(5)).await;
+    let list = Joined::spawn(fake, hub, clients, rows, &query);
+    sleep(Duration::from_millis(2500)).await;
+    let reviews = list.fake.count("selfsubjectaccessreviews");
+    assert!(reviews > 1, "the join is still asking: {reviews}");
+    let Joined {
+        fake,
+        batcher,
+        batches,
+        ..
+    } = list;
+    drop((batcher, batches));
+    sleep(Duration::from_secs(120)).await;
+    assert_eq!(fake.count("selfsubjectaccessreviews"), reviews);
+    assert_eq!(fake.count("/pods"), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_join_whose_opening_panics_says_its_pods_were_not_read_and_the_list_goes_on() {
     let fake = cluster();
     checkout(&fake);
