@@ -356,7 +356,7 @@ fn writer(object: &Value, changed: &[Change]) -> Option<Write> {
     (write.manager != ANCIENT).then_some(write)
 }
 
-struct Revision<'a> {
+pub(crate) struct Revision<'a> {
     number: u64,
     new: &'a Value,
     previous: Option<&'a Value>,
@@ -365,7 +365,7 @@ struct Revision<'a> {
 }
 
 impl<'a> Revision<'a> {
-    fn of(object: &Value, owned: &[&'a Value], new: &'a Value) -> Option<Self> {
+    pub(crate) fn of(object: &Value, owned: &[&'a Value], new: &'a Value) -> Option<Self> {
         let number = revision_of(new)?;
         let previous = owned
             .iter()
@@ -397,7 +397,7 @@ impl<'a> Revision<'a> {
     /// When it became the revision the Deployment runs: its ReplicaSet's creation, or, where a
     /// rollback took an older ReplicaSet back into use, when its template was written, none where
     /// no manager is known to have.
-    fn made(&self) -> Option<String> {
+    pub(crate) fn made(&self) -> Option<String> {
         if rolled_back_to(self.new) {
             self.write.as_ref()?.time.map(|time| time.to_string())
         } else {
@@ -406,24 +406,15 @@ impl<'a> Revision<'a> {
     }
 }
 
-pub(crate) fn made(object: &Value, owned: &[&Value], new: &Value) -> Option<String> {
-    if rolled_back_to(new) {
-        Revision::of(object, owned, new)?.made()
-    } else {
-        text(&new["metadata"]["creationTimestamp"])
-    }
-}
-
 /// A Deployment's What changed: the revision it runs, when it was made, who wrote the fields that
 /// differ from the revision before it, and those fields. Where it runs no revision its
 /// ReplicaSets show, it says who wrote its template.
 pub(crate) fn deployment(
     object: &Value,
-    owned: &[&Value],
-    new: Option<&Value>,
+    revision: Option<&Revision<'_>>,
     back_off: Option<BackOff>,
 ) -> Option<Section> {
-    let Some(revision) = new.and_then(|new| Revision::of(object, owned, new)) else {
+    let Some(revision) = revision else {
         return writers(object);
     };
     let Revision {
@@ -432,7 +423,7 @@ pub(crate) fn deployment(
         previous,
         changed,
         ..
-    } = &revision;
+    } = revision;
     let made = revision.made();
     let by = revision.write.as_ref().map(|write| write.manager.clone());
     let mut facts = Fields::default();
@@ -647,6 +638,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn deployment(
+        object: &Value,
+        owned: &[&Value],
+        new: Option<&Value>,
+        back_off: Option<BackOff>,
+    ) -> Option<Section> {
+        super::deployment(
+            object,
+            new.and_then(|new| Revision::of(object, owned, new))
+                .as_ref(),
+            back_off,
+        )
+    }
 
     fn image_fields() -> Value {
         json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {

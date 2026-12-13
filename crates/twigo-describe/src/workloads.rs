@@ -8,7 +8,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::REVISION;
 
-use crate::changes;
+use crate::changes::{self, Revision};
 use crate::crash::{self, Crash};
 use crate::revisions::{self, controlled, same_template};
 use crate::show::{
@@ -70,10 +70,14 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
     let new = owned
         .as_deref()
         .and_then(|owned| new_replica_set(object, owned));
-    let made = owned
+    let running = owned
         .as_deref()
         .zip(new)
-        .and_then(|(owned, new)| changes::made(object, owned, new));
+        .and_then(|(owned, new)| Revision::of(object, owned, new));
+    let made = match &running {
+        Some(running) => running.made(),
+        None => new.and_then(|new| text(&new["metadata"]["creationTimestamp"])),
+    };
     let crash = owned
         .as_deref()
         .and_then(|owned| Crash::newest(owned, input.pods, revision_of));
@@ -133,7 +137,7 @@ pub(crate) fn deployment(input: &Input<'_>) -> Described {
             let owned = owned.as_deref().unwrap_or_default();
             let back_off = changes::back_off_need(object)
                 .and_then(|need| changes::back_off(fact(input.facts, &need), owned, input.pods));
-            changes::deployment(object, owned, new, back_off)
+            changes::deployment(object, running.as_ref(), back_off)
         }
         Some(Found::Unavailable { .. }) => changes::writers(object),
         None => None,
