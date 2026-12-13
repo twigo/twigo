@@ -1059,4 +1059,22 @@ mod tests {
         assert_eq!(owners.standing("web"), Some(Standing::Waiting));
         assert_eq!(counted(&owners), (0, 0));
     }
+
+    #[test]
+    fn a_replaced_pod_that_goes_leaves_the_waiting_pods_of_its_workload_as_they_were() {
+        let mut owners = sets_of(vec![sized("rs-1", Some("web"), 3, 3)]);
+        owners.pods(&reset(vec![
+            pod("p4", Some("rs-1"), "Evicted"),
+            pod("p5", Some("rs-1"), "Terminating"),
+        ]));
+        assert_eq!(owners.standing("web"), Some(Standing::Waiting));
+        owners.pods(&changed(Vec::new(), &["p4"]));
+        assert_eq!(
+            owners
+                .tally("web")
+                .map(|tally| (tally.failing, tally.waiting)),
+            Some((0, 1))
+        );
+        assert_eq!(counted(&owners), (0, 0));
+    }
 }
