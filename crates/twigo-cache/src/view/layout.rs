@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use twigo_ipc::{self as ipc, ColumnValues, Grouping, IpcError, ListQuery, RowId, SetView};
+use twigo_ipc::{
+    self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodsJoin, RowId, SetView,
+};
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
@@ -187,12 +189,6 @@ pub(super) struct Joins<'a> {
     pub(super) health: Health,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Reads {
-    Pods,
-    NoPods,
-}
-
 /// The query resolved against the server's columns: a choice, a sort, a
 /// count, a group or values for a column the list lacks does nothing.
 pub(super) struct Layout {
@@ -222,7 +218,7 @@ impl Layout {
         spec: &Spec,
         server: Arc<[Column]>,
         metrics: bool,
-        joins: Option<Reads>,
+        joins: Option<&PodsJoin>,
     ) -> Self {
         // The metric columns come with the server's, in one batch.
         let metrics = metrics && !server.is_empty();
@@ -234,8 +230,8 @@ impl Layout {
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
         let health = !server.is_empty()
             && match joins {
-                Some(Reads::Pods) => true,
-                Some(Reads::NoPods) => ratio.is_some(),
+                Some(PodsJoin::Read | PodsJoin::RefusedIn { .. }) => true,
+                Some(PodsJoin::PastShare | PodsJoin::Refused { .. }) => ratio.is_some(),
                 None => false,
             };
         let mut wire = Vec::with_capacity(server.len() + 4);
@@ -494,7 +490,7 @@ impl QueryView {
             &self.spec,
             Arc::clone(&self.layout.server),
             self.metrics.is_some(),
-            self.reads(),
+            self.joined(),
         )
     }
 }

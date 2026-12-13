@@ -8,7 +8,6 @@ use std::sync::Arc;
 use twigo_ipc::PodsJoin;
 
 use super::QueryView;
-use super::layout::Reads;
 use crate::hub::{Delta, JoinRead};
 use crate::owners::{Changed, Owners, Standing};
 use crate::store::RowKey;
@@ -49,13 +48,6 @@ impl QueryView {
             owners: Owners::default(),
             state: PodsJoin::Read,
         });
-    }
-
-    pub(super) fn reads(&self) -> Option<Reads> {
-        self.pods.as_ref().map(|pods| match pods.state {
-            PodsJoin::Read | PodsJoin::RefusedIn { .. } => Reads::Pods,
-            PodsJoin::PastShare | PodsJoin::Refused { .. } => Reads::NoPods,
-        })
     }
 
     /// Whether the list reads the pods of its rows, and why not, as the webview is told.

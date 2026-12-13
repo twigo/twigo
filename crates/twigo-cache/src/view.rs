@@ -119,7 +119,7 @@ impl QueryView {
                 let columns = columns.unwrap_or_default();
                 if *columns != *self.layout.server {
                     self.layout =
-                        Layout::new(&self.spec, columns, self.metrics.is_some(), self.reads());
+                        Layout::new(&self.spec, columns, self.metrics.is_some(), self.joined());
                 }
                 let held = match self.awaiting.take() {
                     Some(held) => held,
