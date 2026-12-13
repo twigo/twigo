@@ -126,6 +126,13 @@ const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
       flash: false,
       drop: DROP.memory,
     },
+    health: {
+      cell: "text",
+      health: true,
+      joined: true,
+      tone: joinedHealth,
+      drop: DROP.health,
+    },
   };
 
 /**
@@ -216,13 +223,20 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
 };
 
 /** The column the core joins to the list of a kind that owns pods. */
-const JOINED_HEALTH: Partial<ColumnRule> = {
-  cell: "text",
-  health: true,
-  joined: true,
-  tone: joinedHealth,
-  drop: DROP.health,
-};
+const JOINED_COLUMN = "Health";
+
+/** The kinds whose lists the core joins to their rows' pods, by `group/resource`, as `joined-kinds-cases.json` says. */
+const JOINING: ReadonlySet<string> = new Set([
+  "apps/deployments",
+  "apps/statefulsets",
+  "apps/daemonsets",
+  "apps/replicasets",
+  "batch/jobs",
+]);
+
+function joins(gvr: Gvr): boolean {
+  return JOINING.has(`${gvr.group}/${gvr.resource}`);
+}
 
 /** Rules for one resource's column, by `group/resource/column`, over those by name. */
 const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
@@ -281,11 +295,6 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
     word: true,
     drop: DROP.health,
   },
-  "apps/deployments/Health": JOINED_HEALTH,
-  "apps/statefulsets/Health": JOINED_HEALTH,
-  "apps/daemonsets/Health": JOINED_HEALTH,
-  "apps/replicasets/Health": JOINED_HEALTH,
-  "batch/jobs/Health": JOINED_HEALTH,
 };
 
 function key(gvr: Gvr, column: string): string {
@@ -348,14 +357,16 @@ function ruleColumn(
 
 /** The column that carries a resource's health, which its list counts and filters by. */
 export function statusColumn(gvr: Gvr): string | undefined {
-  return ruleColumn(gvr, (rule) => rule.health === true);
+  return joins(gvr)
+    ? JOINED_COLUMN
+    : ruleColumn(gvr, (rule) => rule.health === true);
 }
 
 /** The column whose printed cell is the word an object's page names its health by: a status column the server prints, or the ratio a Deployment's rule names; none for a kind whose health is joined and prints none. */
 export function wordColumn(gvr: Gvr): string | undefined {
   return (
     ruleColumn(gvr, (rule) => rule.word === true) ??
-    ruleColumn(gvr, (rule) => rule.health === true && rule.joined !== true)
+    ruleColumn(gvr, (rule) => rule.health === true)
   );
 }
 
@@ -365,7 +376,9 @@ export function cellTone(
   column: string,
   text: string,
 ): Tone | undefined {
-  return BY_RESOURCE[key(gvr, column)]?.tone?.(text);
+  return column === JOINED_COLUMN && joins(gvr)
+    ? joinedHealth(text)
+    : BY_RESOURCE[key(gvr, column)]?.tone?.(text);
 }
 
 function healthText(

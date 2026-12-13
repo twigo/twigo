@@ -14,6 +14,7 @@ import {
   wordColumn,
   worstHealth,
 } from "./columns";
+import JOINED from "../../protocol/src/joined-kinds-cases.json";
 import CASES from "../../protocol/src/pod-status-cases.json";
 import { PODS } from "./kinds";
 
@@ -204,22 +205,29 @@ test("a node's health is its Status, and a deployment's the Health the core join
   expect(cellTone(deployments, "Ready", "2/2")).toBeUndefined();
 });
 
+test("a list counts by the Health the core joins to it where the shared cases say it joins its rows' pods", () => {
+  expect(
+    JOINED.cases.filter(
+      ({ group, resource, joins }) =>
+        (statusColumn({ group, version: "v1", resource }) === "Health") !==
+        joins,
+    ),
+  ).toEqual([]);
+});
+
 test("every kind that owns pods takes its health from a column the core joins, drawn nowhere", () => {
-  const kinds: [string, string, string | undefined][] = [
-    ["apps", "deployments", "Ready"],
-    ["apps", "statefulsets", undefined],
-    ["apps", "daemonsets", undefined],
-    ["apps", "replicasets", undefined],
-    ["batch", "jobs", undefined],
-  ];
-  for (const [group, resource, word] of kinds) {
+  for (const { group, resource, joins } of JOINED.cases) {
+    if (!joins) continue;
     const gvr = { group, version: "v1", resource };
-    expect([resource, statusColumn(gvr)]).toEqual([resource, "Health"]);
-    expect([resource, wordColumn(gvr)]).toEqual([resource, word]);
+    expect([resource, wordColumn(gvr)]).toEqual([
+      resource,
+      resource === "deployments" ? "Ready" : undefined,
+    ]);
     expect(columnRule(gvr, column("Health", "health"))).toMatchObject({
       health: true,
       joined: true,
     });
+    expect(cellTone(gvr, "Health", "failing")).toBe("error");
   }
   const pods = { group: "", version: "v1", resource: "pods" };
   expect(columnRule(pods, column("Status")).joined).toBe(false);
