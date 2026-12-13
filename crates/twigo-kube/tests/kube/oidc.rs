@@ -759,6 +759,44 @@ async fn a_request_whose_refreshed_token_is_rejected_goes_unretried() {
 }
 
 #[tokio::test]
+async fn a_read_through_the_kept_clients_refreshes_no_expired_token_and_sends_nothing() {
+    let issuer = Issuer::start("r1").await;
+    let setup = setup(&kubeconfig(
+        &issuer,
+        &jwt(SignedDuration::from_secs(-60), 0),
+        Some("r1"),
+    ));
+    let mut config = kube::Config::new(issuer.url().parse().unwrap());
+    config.root_cert = Some(vec![
+        CertificateDer::from_pem_slice(issuer.ca_pem.as_bytes())
+            .unwrap()
+            .to_vec(),
+    ]);
+    let ui = twigo_kube::client::Clients::new(
+        &config,
+        twigo_kube::client::Gate::unrestricted(),
+        twigo_kube::client::Options {
+            provider: Some(twigo_kube::credentials::Provider::Oidc(Arc::clone(
+                &setup.oidc,
+            ))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let request = http::Request::get("/version").body(Vec::new()).unwrap();
+    let unkept = ui.kept().api.request_text(request).await.unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&unkept).code,
+        ErrorCode::CredentialsNotKept
+    );
+    assert!(issuer.grants().is_empty(), "no refresh");
+    assert!(
+        issuer.issued.lock().unwrap().rejected.is_empty(),
+        "no request reached the server"
+    );
+}
+
+#[tokio::test]
 async fn a_refresh_whose_request_is_dropped_still_keeps_the_rotated_tokens() {
     let issuer = Issuer::start("r1").await;
     issuer.issued.lock().unwrap().token_delay = Some(std::time::Duration::from_millis(300));
