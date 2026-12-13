@@ -1464,7 +1464,12 @@ fn errored(fake: &Fake, name: &str) {
     );
 }
 
-async fn read_again_after(failed: &str, fail: impl Fn(&Fake), reads: (usize, usize)) {
+async fn read_again_after(
+    failed: &str,
+    fail: impl Fn(&Fake),
+    reads: (usize, usize),
+    later: (usize, usize),
+) {
     let fake = cluster();
     fake.log(stamped(PANIC));
     let kept = Arc::new(Kept::default());
@@ -1514,14 +1519,20 @@ async fn read_again_after(failed: &str, fail: impl Fn(&Fake), reads: (usize, usi
         .await;
     assert_eq!(
         (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
-        (2, reads.1 + 1),
+        later,
         "{failed}"
     );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_line_whose_read_failed_is_read_again_by_the_next_home_and_not_at_each_fold() {
-    read_again_after("the pod", |fake| fake.state().unavailable = 1, (1, 0)).await;
+    read_again_after(
+        "the pod",
+        |fake| fake.state().unavailable = 1,
+        (1, 0),
+        (2, 1),
+    )
+    .await;
     let log = format!("/api/v1/namespaces/{NAMESPACE}/pods/batch-0/log");
     read_again_after(
         "the log",
@@ -1529,8 +1540,44 @@ async fn a_line_whose_read_failed_is_read_again_by_the_next_home_and_not_at_each
             fake.state().no_endpoints.insert(log.clone());
         },
         (1, 1),
+        (1, 2),
     )
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_log_read_the_cluster_refuses_answers_with_the_container_and_no_line_which_no_later_home_reads_again()
+ {
+    let fake = cluster();
+    fake.log(stamped(PANIC));
+    fake.state()
+        .forbidden
+        .insert(format!("/api/v1/namespaces/{NAMESPACE}/pods/batch-0/log"));
+    errored(&fake, "batch-0");
+    let kept = Arc::new(Kept::default());
+    for _ in 0..3 {
+        let mut attended =
+            Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+        let attention = attended
+            .until("its container", |attention| {
+                cause_of(attention, "batch-0").and_then(logs_of).is_some()
+            })
+            .await;
+        assert_eq!(
+            cause_of(&attention, "batch-0").and_then(logs_of),
+            Some(&FindingLogs {
+                container: "job".to_owned(),
+                previous: false,
+                last_line: None,
+            })
+        );
+        drop(attended);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+    assert_eq!(
+        (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
+        (1, 1)
+    );
 }
 
 #[tokio::test(start_paused = true)]

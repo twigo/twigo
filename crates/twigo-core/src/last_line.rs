@@ -3,16 +3,12 @@
 //! them the last that starts a crash report, else the last of all.
 
 use twigo_cache::hub::Hub;
+use twigo_kube::errors::{self, Class};
 
 const TAIL: i64 = 20;
 
 /// What the lines that start a crash report begin with, as a runtime prints them as it dies.
 const MARKERS: &[&str] = &["panic:", "fatal error:", "Traceback", "Exception", "Error:"];
-
-/// A read that the cluster did not answer: the context's clients could not be had, or the request
-/// failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Unanswered;
 
 /// The line of the container's instance that ended last, without its escapes: the last line of its
 /// last [`TAIL`] that begins with a marker, else its last; None when it wrote none or the kubelet
@@ -22,7 +18,8 @@ pub(crate) struct Unanswered;
 /// while a new one runs, else the one the kubelet reads without `previous`, the ended current one
 /// or, in a crash loop's back-off, the last (`validateContainerLogStatus`, kubernetes v1.37.0).
 /// With `previous` there a quick crash loop's status may still name an instance the kubelet
-/// removed. A body it cannot read says why in a line without a time.
+/// removed. A body it cannot read says why in a line without a time. A read that failed gives the
+/// class of its failure: the context's clients could not be had, or the request failed.
 pub(crate) async fn read(
     hub: &Hub,
     context: &str,
@@ -30,8 +27,8 @@ pub(crate) async fn read(
     pod: &str,
     container: &str,
     running: bool,
-) -> Result<Option<String>, Unanswered> {
-    let clients = hub.clients(context).await.map_err(|_| Unanswered)?;
+) -> Result<Option<String>, Class> {
+    let clients = hub.clients(context).await.map_err(|error| error.class())?;
     let params = kube::api::LogParams {
         container: Some(container.to_owned()),
         previous: running,
@@ -43,12 +40,12 @@ pub(crate) async fn read(
     let request =
         kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
             .logs(pod, &params)
-            .map_err(|_| Unanswered)?;
+            .map_err(|_| Class::Refused)?;
     let text = clients
         .api
         .request_text(request)
         .await
-        .map_err(|_| Unanswered)?;
+        .map_err(|error| errors::classify(&error))?;
     Ok(choose(&text))
 }
 

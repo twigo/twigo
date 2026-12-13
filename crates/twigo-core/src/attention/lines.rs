@@ -1,8 +1,8 @@
 //! The line under a cause (ARCHITECTURE 4.1): one read of one of its failing pods finds the
 //! container that waits, and one read of that container's log takes its line, each again only
-//! when the pod's restart count moves. The reads are futures of the items, which poll them in
-//! their own tasks, so a panic in one ends the items that poll it as any does and nothing runs on
-//! its own.
+//! when the pod's restart count moves or the cluster did not answer for now. The reads are futures
+//! of the items, which poll them in their own tasks, so a panic in one ends the items that poll it
+//! as any does and nothing runs on its own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -20,10 +20,11 @@ use twigo_cache::owners::Failing;
 use twigo_cache::request::Format;
 use twigo_ipc::FindingLogs;
 use twigo_kinds::{PODS, Scope};
+use twigo_kube::errors::{self, Class};
 
 use super::Kept;
 use super::causes::Folded;
-use crate::last_line::{self, Unanswered};
+use crate::last_line;
 
 /// How long an answer that no fold has asked for stays, until the next answer comes.
 const KEPT: Duration = Duration::from_secs(600);
@@ -54,17 +55,27 @@ impl Chosen {
 /// A pod by its uid and its restart count, which a read answers for.
 type Key = (Box<str>, u32);
 
-struct Answer {
-    restarts: u32,
-    logs: Option<FindingLogs>,
+struct Pod {
+    /// The last answer, which every item shows, and the restart count it was read at.
+    answer: Option<(u32, Option<FindingLogs>)>,
+    /// What the read of the pod found at a restart count whose log did not answer for now, which
+    /// the next read for that count takes in place of reading the pod again.
+    found: Option<(u32, Crashed)>,
     used: Instant,
+}
+
+/// A read that the cluster did not answer for now, with what the read of the pod found where only
+/// the log's failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unanswered {
+    found: Option<Crashed>,
 }
 
 type Read = BoxFuture<'static, Result<Option<FindingLogs>, Unanswered>>;
 
 #[derive(Default)]
 struct Held {
-    answers: HashMap<String, HashMap<Box<str>, Answer>>,
+    answers: HashMap<String, HashMap<Box<str>, Pod>>,
     /// The reads on their way, which an item that wants one polls in place of making its own, for
     /// as long as an item holds it.
     reading: HashMap<(String, Key), WeakShared<Read>>,
@@ -72,8 +83,9 @@ struct Held {
 
 /// What the reads found, by context and pod: the last answer of each pod, which every item that
 /// opens takes as it is, and which is read again only when the pod's restart count moves; and the
-/// reads on their way, so that items that want the same one run it once. A read that failed is no
-/// answer, so an item that opens later makes it again.
+/// reads on their way, so that items that want the same one run it once. A read that the cluster
+/// did not answer for now is no answer, so an item that opens later makes it again, reading only
+/// the log where the pod's read answered.
 #[derive(Default)]
 pub(super) struct Answers {
     held: Mutex<Held>,
@@ -87,24 +99,39 @@ impl Answers {
     /// The last answer for the pod, and the restart count it was read at.
     fn of(&self, context: &str, uid: &str) -> Option<(u32, Option<FindingLogs>)> {
         let mut held = self.lock();
-        let answer = held.answers.get_mut(context)?.get_mut(uid)?;
-        answer.used = Instant::now();
-        Some((answer.restarts, answer.logs.clone()))
+        let pod = held.answers.get_mut(context)?.get_mut(uid)?;
+        pod.used = Instant::now();
+        pod.answer.clone()
     }
 
-    /// The read of `key` that is on its way for another item, else the one that `start` makes,
-    /// where no answer is held for its restart count.
-    fn read(&self, context: &str, key: Key, start: impl FnOnce() -> Read) -> Option<Shared<Read>> {
+    /// The read of `key` that is on its way for another item, else the one that `start` makes
+    /// from what the pod's read found at that restart count, where no answer is held for it.
+    fn read(
+        &self,
+        context: &str,
+        key: Key,
+        start: impl FnOnce(Option<Crashed>) -> Read,
+    ) -> Option<Shared<Read>> {
         let mut held = self.lock();
-        if let Some(answer) = held
+        let mut found = None;
+        if let Some(pod) = held
             .answers
             .get_mut(context)
             .and_then(|pods| pods.get_mut(&key.0))
         {
-            answer.used = Instant::now();
-            if answer.restarts == key.1 {
+            pod.used = Instant::now();
+            if pod
+                .answer
+                .as_ref()
+                .is_some_and(|(restarts, _)| *restarts == key.1)
+            {
                 return None;
             }
+            found = pod
+                .found
+                .as_ref()
+                .filter(|(restarts, _)| *restarts == key.1)
+                .map(|(_, crashed)| crashed.clone());
         }
         held.reading
             .retain(|_, on_its_way| on_its_way.upgrade().is_some());
@@ -112,35 +139,45 @@ impl Answers {
         if let Some(on_its_way) = held.reading.get(&id).and_then(WeakShared::upgrade) {
             return Some(on_its_way);
         }
-        let read = start().shared();
+        let read = start(found).shared();
         if let Some(on_its_way) = read.downgrade() {
             held.reading.insert(id, on_its_way);
         }
         Some(read)
     }
 
-    /// Takes in what a read of the pod came to, of which it holds only an answer, which is nothing
-    /// where it found no container to read, and lets go of the answers that no fold has asked for
-    /// in [`KEPT`].
+    /// Takes in what a read of the pod came to: an answer, which is nothing where it found no
+    /// container to read, or what the pod's read found where only the log's failed; and lets go
+    /// of the pods that no fold has asked for in [`KEPT`].
     fn put(&self, context: &str, key: Key, read: &Result<Option<FindingLogs>, Unanswered>) {
         let now = Instant::now();
         let mut held = self.lock();
         held.answers.retain(|_, pods| {
-            pods.retain(|_, answer| now.duration_since(answer.used) < KEPT);
+            pods.retain(|_, pod| now.duration_since(pod.used) < KEPT);
             !pods.is_empty()
         });
         let (context, (uid, restarts)) = (context.to_owned(), key);
         held.reading
             .remove(&(context.clone(), (uid.clone(), restarts)));
-        if let Ok(logs) = read {
-            held.answers.entry(context).or_default().insert(
-                uid,
-                Answer {
-                    restarts,
-                    logs: logs.clone(),
-                    used: now,
-                },
-            );
+        if let Err(Unanswered { found: None }) = read {
+            return;
+        }
+        let pod = held
+            .answers
+            .entry(context)
+            .or_default()
+            .entry(uid)
+            .or_insert(Pod {
+                answer: None,
+                found: None,
+                used: now,
+            });
+        pod.used = now;
+        match read {
+            Ok(logs) => pod.answer = Some((restarts, logs.clone())),
+            Err(Unanswered { found }) => {
+                pod.found = found.clone().map(|crashed| (restarts, crashed));
+            }
         }
     }
 }
@@ -177,7 +214,7 @@ impl Lines {
             let Some(read) = self
                 .kept
                 .lines
-                .read(&self.context, key.clone(), || self.start(pod))
+                .read(&self.context, key.clone(), |found| self.start(pod, found))
             else {
                 continue;
             };
@@ -187,8 +224,9 @@ impl Lines {
         }
     }
 
-    /// The read of the pod's line, which puts its answer where every item finds it.
-    fn start(&self, pod: &Chosen) -> Read {
+    /// The read of the pod's line, which puts its answer where every item finds it; only the
+    /// log's where the pod's read `found` its container.
+    fn start(&self, pod: &Chosen, found: Option<Crashed>) -> Read {
         let (hub, context, kept, pod) = (
             self.hub.clone(),
             self.context.clone(),
@@ -196,7 +234,7 @@ impl Lines {
             pod.clone(),
         );
         async move {
-            let read = logs(&hub, &context, &pod).await;
+            let read = logs(&hub, &context, &pod, found).await;
             kept.lines.put(&context, pod.key(), &read);
             read
         }
@@ -227,30 +265,35 @@ impl Lines {
     }
 }
 
-async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<FindingLogs>, Unanswered> {
-    let clients = hub.clients(context).await.map_err(|_| Unanswered)?;
-    let path = PODS
-        .resource()
-        .path(&Scope::Namespace(pod.namespace.to_string()));
-    let Some(read) = once::named(
-        &clients,
-        &path,
-        Format::Object,
-        &pod.name,
-        &mut ObjectDecoder::new(),
-        &Here,
+/// Whether a read that failed of `class` may be made again: the cluster did not answer for now,
+/// or the credential plugin's run ended with no answer. Any other failure answers for the restart
+/// count.
+fn passes(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Transient | Class::Credential { unanswered: true }
     )
-    .await
-    .map_err(|_| Unanswered)?
-    else {
-        return Ok(None);
-    };
-    let object: Value = serde_json::from_str(read.json.get()).map_err(|_| Unanswered)?;
-    let Some(crashed) = crashed(&object) else {
-        return Ok(None);
+}
+
+/// What the read of the pod and the read of its container's log came to, a refusal of either
+/// being an answer: of the pod's, with no container, of the log's, with the container and no line.
+async fn logs(
+    hub: &Hub,
+    context: &str,
+    pod: &Chosen,
+    found: Option<Crashed>,
+) -> Result<Option<FindingLogs>, Unanswered> {
+    let crashed = match found {
+        Some(crashed) => crashed,
+        None => match container(hub, context, pod).await {
+            Ok(Some(crashed)) => crashed,
+            Ok(None) => return Ok(None),
+            Err(class) if passes(class) => return Err(Unanswered { found: None }),
+            Err(_) => return Ok(None),
+        },
     };
     let last_line = if crashed.ended {
-        last_line::read(
+        match last_line::read(
             hub,
             context,
             &pod.namespace,
@@ -258,7 +301,16 @@ async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<FindingLo
             &crashed.container,
             false,
         )
-        .await?
+        .await
+        {
+            Ok(line) => line,
+            Err(class) if passes(class) => {
+                return Err(Unanswered {
+                    found: Some(crashed),
+                });
+            }
+            Err(_) => None,
+        }
     } else {
         None
     };
@@ -269,6 +321,29 @@ async fn logs(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<FindingLo
     }))
 }
 
+/// The pod's container to read, from one read of the pod; none where the pod is gone or none
+/// crashed.
+async fn container(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<Crashed>, Class> {
+    let clients = hub.clients(context).await.map_err(|error| error.class())?;
+    let path = PODS
+        .resource()
+        .path(&Scope::Namespace(pod.namespace.to_string()));
+    let read = once::named(
+        &clients,
+        &path,
+        Format::Object,
+        &pod.name,
+        &mut ObjectDecoder::new(),
+        &Here,
+    )
+    .await
+    .map_err(|error| errors::class(error.code))?;
+    Ok(read
+        .and_then(|read| serde_json::from_str::<Value>(read.json.get()).ok())
+        .and_then(|object| crashed(&object)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Crashed {
     container: String,
     /// An instance of it ended, so its log has a line to read.
@@ -340,14 +415,14 @@ mod tests {
         let answers = Answers::default();
         let (release, gate) = tokio::sync::oneshot::channel::<()>();
         let key: Key = ("p".into(), 1);
-        let first = answers.read("kind-a", key.clone(), || {
+        let first = answers.read("kind-a", key.clone(), |_| {
             async move {
                 gate.await.unwrap();
                 Ok(logs("api"))
             }
             .boxed()
         });
-        let second = answers.read("kind-a", key, || {
+        let second = answers.read("kind-a", key, |_| {
             async { panic!("a second read of the same pod") }.boxed()
         });
         drop(first);
