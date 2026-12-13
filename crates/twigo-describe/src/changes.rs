@@ -11,7 +11,7 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use twigo_ipc::{Block, ObjectEvent, Section, Value as Shown};
 use twigo_kinds::EVENTS;
 use twigo_kinds::managed::Write;
@@ -65,7 +65,12 @@ fn template_writes(object: &Value) -> Vec<Write> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Field(String),
-    Item(String),
+    /// An item of a list the API server keys, by its name here and by `key` in a manager's
+    /// fields.
+    Item {
+        name: String,
+        key: Value,
+    },
 }
 
 impl Step {
@@ -73,8 +78,25 @@ impl Step {
     fn key(&self) -> String {
         match self {
             Step::Field(name) => format!("f:{name}"),
-            Step::Item(name) => format!("k:{}", json!({ "name": name })),
+            Step::Item { key, .. } => format!("k:{key}"),
         }
+    }
+}
+
+/// The fields that tell the items of a pod template's list apart to the API server, its
+/// `listMapKey`s ([`types.go`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3172-L3175),
+/// [`:3241`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3241-L3243),
+/// [`:3247`](https://github.com/kubernetes/api/blob/v0.37.3/core/v1/types.go#L3247-L3249)): a name
+/// in the others.
+fn map_keys(list: Option<&Step>) -> &'static [&'static str] {
+    match list {
+        Some(Step::Field(list)) => match list.as_str() {
+            "ports" => &["containerPort", "protocol"],
+            "volumeMounts" => &["mountPath"],
+            "volumeDevices" => &["devicePath"],
+            _ => &["name"],
+        },
+        _ => &["name"],
     }
 }
 
@@ -100,7 +122,7 @@ impl Change {
                     path.push('.');
                     path.push_str(name);
                 }
-                Step::Item(name) => {
+                Step::Item { name, .. } => {
                     path.push('[');
                     path.push_str(name);
                     path.push(']');
@@ -140,18 +162,26 @@ fn compare(old: &Value, new: &Value, at: &mut Vec<Step>, found: &mut Vec<Change>
                 );
             }
         }
-        (Value::Array(old), Value::Array(new)) => match (named(old), named(new)) {
+        (Value::Array(old), Value::Array(new)) => match (
+            named(old, map_keys(at.last())),
+            named(new, map_keys(at.last())),
+        ) {
             (Some(old), Some(new)) => {
-                let names = old.iter().map(|(name, _)| *name).chain(
+                let names = old.iter().map(|keyed| keyed.name).chain(
                     new.iter()
-                        .map(|(name, _)| *name)
+                        .map(|keyed| keyed.name)
                         .filter(|name| item(&old, name).is_none()),
                 );
                 for name in names {
+                    let (old, new) = (item(&old, name), item(&new, name));
+                    let key = new.or(old).map(|keyed| keyed.key.clone());
                     member(
-                        item(&old, name),
-                        item(&new, name),
-                        Step::Item(name.to_owned()),
+                        old.map(|keyed| keyed.item),
+                        new.map(|keyed| keyed.item),
+                        Step::Item {
+                            name: name.to_owned(),
+                            key: key.unwrap_or_default(),
+                        },
                         at,
                         found,
                     );
@@ -200,23 +230,38 @@ fn image(at: &[Step], old: &Value, new: &Value) -> Option<(String, String)> {
         .flatten()
 }
 
-fn item<'a>(items: &[(&str, &'a Value)], name: &str) -> Option<&'a Value> {
-    items
-        .iter()
-        .find(|(other, _)| *other == name)
-        .map(|(_, value)| *value)
+/// An item of a list with a name unique in it, and the key the API server tells it by.
+struct Keyed<'a> {
+    name: &'a str,
+    item: &'a Value,
+    key: Value,
 }
 
-/// A list whose items an unrepeated name tells apart, by that name.
-fn named(items: &[Value]) -> Option<Vec<(&str, &Value)>> {
-    let named: Vec<(&str, &Value)> = items
+fn item<'a, 'b>(items: &'b [Keyed<'a>], name: &str) -> Option<&'b Keyed<'a>> {
+    items.iter().find(|keyed| keyed.name == name)
+}
+
+/// A list whose items an unrepeated name tells apart, by that name, and a value in each of
+/// `keys`, which the API server keys them by.
+fn named<'a>(items: &'a [Value], keys: &[&str]) -> Option<Vec<Keyed<'a>>> {
+    let named: Vec<Keyed<'a>> = items
         .iter()
-        .map(|item| Some((item["name"].as_str()?, item)))
+        .map(|item| {
+            let key: serde_json::Map<String, Value> = keys
+                .iter()
+                .map(|key| Some(((*key).to_owned(), item.get(*key)?.clone())))
+                .collect::<Option<_>>()?;
+            Some(Keyed {
+                name: item["name"].as_str()?,
+                item,
+                key: Value::Object(key),
+            })
+        })
         .collect::<Option<_>>()?;
     let unique = named
         .iter()
         .enumerate()
-        .all(|(at, (name, _))| named[..at].iter().all(|(other, _)| other != name));
+        .all(|(at, keyed)| named[..at].iter().all(|other| other.name != keyed.name));
     unique.then_some(named)
 }
 
@@ -518,6 +563,8 @@ pub(crate) fn writers(object: &Value) -> Option<Section> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn image_fields() -> Value {
@@ -808,7 +855,10 @@ mod tests {
         let path = [
             Step::Field("spec".to_owned()),
             Step::Field("containers".to_owned()),
-            Step::Item("api".to_owned()),
+            Step::Item {
+                name: "api".to_owned(),
+                key: json!({ "name": "api" }),
+            },
             Step::Field("image".to_owned()),
         ];
         assert!(owns(&image_fields(), &path));
@@ -898,6 +948,56 @@ mod tests {
         let section = deployment(&object, &[&first], Some(&first), None).unwrap();
         assert_eq!(by(&section), "kubectl-client-side-apply");
         assert!(row(&section, "Changed").is_none());
+    }
+
+    #[test]
+    fn a_port_a_mount_and_a_device_are_owned_by_the_keys_the_api_server_gives_them() {
+        let template = |list: &str, item: &Value| json!({ "spec": { "containers": [{ "name": "api", list: [item] }] } });
+        for (list, old, new, key, field, changed) in [
+            (
+                "ports",
+                json!({ "name": "http", "containerPort": 8080, "protocol": "TCP" }),
+                json!({ "name": "http", "containerPort": 8081, "protocol": "TCP" }),
+                r#"k:{"containerPort":8081,"protocol":"TCP"}"#,
+                "f:containerPort",
+                "spec.template.spec.containers[api].ports[http].containerPort",
+            ),
+            (
+                "volumeMounts",
+                json!({ "name": "settings", "mountPath": "/etc/web", "readOnly": false }),
+                json!({ "name": "settings", "mountPath": "/etc/web", "readOnly": true }),
+                r#"k:{"mountPath":"/etc/web"}"#,
+                "f:readOnly",
+                "spec.template.spec.containers[api].volumeMounts[settings].readOnly",
+            ),
+            (
+                "volumeDevices",
+                json!({ "name": "data", "devicePath": "/dev/a" }),
+                json!({ "name": "data", "devicePath": "/dev/b" }),
+                r#"k:{"devicePath":"/dev/b"}"#,
+                "f:devicePath",
+                "spec.template.spec.containers[api].volumeDevices[data].devicePath",
+            ),
+        ] {
+            let mut owned = json!({ "f:spec": { "f:template": { "f:spec": { "f:containers": {
+                "k:{\"name\":\"api\"}": { ".": {} }
+            } } } } });
+            owned["f:spec"]["f:template"]["f:spec"]["f:containers"]["k:{\"name\":\"api\"}"]
+                [format!("f:{list}")] = json!({ key: { ".": {}, field: {} } });
+            let object = json!({
+                "metadata": { "name": "api", "managedFields": [
+                    entry("ci-deploy", "Apply", None, "2026-12-01T11:00:00Z", owned)
+                ] },
+                "spec": { "template": template(list, &new) }
+            });
+            let (before, after) = (
+                replica_set("3", template(list, &old)),
+                replica_set("4", template(list, &new)),
+            );
+            let section = deployment(&object, &[&before, &after], Some(&after), None).unwrap();
+            assert_eq!(by(&section), "ci-deploy", "{list}");
+            assert_eq!(row(&section, "Changed"), Some(&code(changed)), "{list}");
+        }
     }
 
     #[test]
