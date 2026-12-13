@@ -20,7 +20,7 @@ use twigo_ipc::{
     Affected, CompareWorkloadRevisions, ComparedTemplates, ErrorCode, History, IpcError, PreviewId,
     ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
-use twigo_kinds::{PODS, Scope};
+use twigo_kinds::{PODS, REVISION, Scope};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 use twigo_policy::{Attributes, Connection};
@@ -42,7 +42,7 @@ const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 /// copies the rest from the ReplicaSet (`annotationsToSkip`).
 const KEPT: [&str; 6] = [
     LAST_APPLIED,
-    "deployment.kubernetes.io/revision",
+    REVISION,
     "deployment.kubernetes.io/revision-history",
     "deployment.kubernetes.io/desired-replicas",
     "deployment.kubernetes.io/max-replicas",
