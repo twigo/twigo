@@ -1241,6 +1241,7 @@ fn metadata_reads(fake: &Fake, resource: &str) -> usize {
 async fn the_last_hours_writes_of_deployments_statefulsets_and_daemonsets_come_newest_first_without_a_status_write()
  {
     let fake = cluster();
+    let thirty = minutes(30);
     written(
         &fake,
         "apps",
@@ -1255,13 +1256,7 @@ async fn the_last_hours_writes_of_deployments_statefulsets_and_daemonsets_come_n
                 &minutes(1),
                 false,
             ),
-            managed(
-                "kubectl-client-side-apply",
-                "Update",
-                None,
-                &minutes(30),
-                true,
-            ),
+            managed("kubectl-client-side-apply", "Update", None, &thirty, true),
         ],
     );
     written(
@@ -1297,7 +1292,7 @@ async fn the_last_hours_writes_of_deployments_statefulsets_and_daemonsets_come_n
         writes[2].workload,
         reference("apps", "v1", "Deployment", "checkout-api")
     );
-    assert_eq!(writes[2].at, minutes(30));
+    assert_eq!(writes[2].at, thirty);
     assert!(writes.iter().all(|write| !write.cause));
 }
 
