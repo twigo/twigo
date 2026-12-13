@@ -249,7 +249,6 @@ impl Joined {
         Self::spawn(fake, hub, clients, rows, &query)
     }
 
-    /// The list of `rows`, whose pods it joins from its first read.
     fn spawn(
         fake: Fake,
         hub: Hub,

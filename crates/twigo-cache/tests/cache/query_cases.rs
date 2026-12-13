@@ -171,7 +171,6 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
     }
 }
 
-/// The pods of `list`, but those of the namespaces in `refused`.
 fn pods(list: &List, refused: &[String]) -> Delta<Row> {
     let columns: Arc<[Column]> = ["Name", "Ready", "Status"]
         .into_iter()
