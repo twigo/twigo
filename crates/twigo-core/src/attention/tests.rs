@@ -805,6 +805,29 @@ async fn a_pod_that_goes_or_changes_and_moves_no_count_of_the_pods_that_run_send
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_fold_that_changes_nothing_the_attention_says_sends_no_batch() {
+    let fake = cluster();
+    crashing(&fake);
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("the cause", |attention| !attention.causes.is_empty())
+        .await;
+    attended.drain_for(Duration::from_secs(5)).await;
+    let sent = attended.said.len();
+    deployment(&fake, "checkout-api", 5, 2);
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert_eq!(
+        attended.said.len(),
+        sent,
+        "a Deployment among the causes is still short"
+    );
+    deployment(&fake, "web", 3, 2);
+    attended
+        .until("the short one", |attention| attention.causes.len() == 2)
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failing_pod_that_prints_running_between_two_crashes_does_not_count_as_running() {
     let fake = cluster();
     crashing(&fake);

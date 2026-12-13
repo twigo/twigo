@@ -137,6 +137,7 @@ impl Reading {
         let deployments = self.deployments.drain_shown(false);
         let read = self.join.read();
         let mut fold = self.take_deployments(&deployments.delta);
+        let replica_sets = read.replica_sets.is_some();
         if let Some(delta) = &read.replica_sets {
             self.owners.replica_sets(delta);
         }
@@ -158,8 +159,9 @@ impl Reading {
         self.joined = read.state;
         self.pods_read = pods_read;
         self.settled = deployments.settled() && read.settled;
+        let mut started = false;
         if fold {
-            self.folded = fold_causes(
+            let folded = fold_causes(
                 &self.owners,
                 pods_read,
                 &self.short,
@@ -171,13 +173,15 @@ impl Reading {
                         .unwrap_or_default()
                 },
             );
+            started = folded.started != self.folded.started;
+            self.folded = folded;
             if let Some(lines) = &mut self.lines {
                 lines.want(&self.folded.chosen);
                 lines.fill(&mut self.folded);
             }
         }
         if let Some(changes) = &mut self.changes
-            && (changes.take_fresh() || fold)
+            && (changes.take_fresh() || started || replica_sets)
         {
             changes.fold(&self.owners, &self.folded.started);
         }
@@ -288,14 +292,14 @@ pub(crate) async fn read_once(
 
 struct Open {
     reading: Reading,
-    sent: bool,
+    sent: Option<Attention>,
 }
 
 impl Open {
     fn new(reading: Reading) -> Self {
         Self {
             reading,
-            sent: false,
+            sent: None,
         }
     }
 }
@@ -313,14 +317,15 @@ impl Batches for Open {
     }
 
     async fn batch(&mut self, seq: u32) -> Option<AttentionBatch> {
-        if !self.reading.drain() && self.sent {
+        if !self.reading.drain() && self.sent.is_some() {
             return None;
         }
-        self.sent = true;
-        Some(AttentionBatch {
-            seq,
-            attention: self.reading.attention(),
-        })
+        let attention = self.reading.attention();
+        if self.sent.as_ref() == Some(&attention) {
+            return None;
+        }
+        self.sent = Some(attention.clone());
+        Some(AttentionBatch { seq, attention })
     }
 
     fn ended(&mut self, seq: u32, _asked: &mut ()) -> AttentionBatch {
