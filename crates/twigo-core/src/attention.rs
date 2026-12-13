@@ -3,14 +3,26 @@
 //! opens it as an item that sends batches with flow control, as an open object does (3.5), and
 //! quick access reads it once.
 
+mod causes;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use tokio::time::{Instant, sleep_until};
 use twigo_cache::flush::{Batches, FLUSH, Running};
-use twigo_cache::hub::{Hub, Join, Query, RowFormat, Subscription, Through, combine};
+use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through, combine};
 use twigo_cache::once::SETTLE;
+use twigo_cache::owners::{Owners, controller};
 use twigo_cache::request::Selectors;
+use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
 use twigo_ipc::{Attention, AttentionBatch, IpcError, PodsJoin, ViewState};
 use twigo_kinds::DEPLOYMENTS;
+
+use causes::{Folded, Short, fold as fold_causes};
+
+/// The column of a Deployments Table that holds how many of its pods are ready.
+const READY: &str = "Ready";
 
 /// An open attention: dropping it ends its task and its upstreams.
 pub(crate) struct Opened {
@@ -34,13 +46,21 @@ impl Opened {
 
 /// What an attention reads of a scope: its Deployments as Table rows, and through the hub's join
 /// the pods as Table rows and the ReplicaSets as Metadata rows, the upstreams a list of
-/// Deployments holds, so that nothing is read twice.
+/// Deployments holds, so that nothing is read twice. It holds, beyond them, the pod-owner index
+/// over the pods and ReplicaSets, whose size follows the pods that are wrong, the Deployments
+/// short of ready, and the causes it folded.
 pub(crate) struct Reading {
     deployments: Subscription<Row>,
     join: Join,
+    owners: Owners,
+    short: HashMap<Box<str>, Short>,
+    ready_at: Option<usize>,
     status: ViewState,
     joined: PodsJoin,
+    /// The pods and the ReplicaSets have listed or been refused, so a pod's workload is known.
+    pods_read: bool,
     settled: bool,
+    folded: Folded,
 }
 
 impl Reading {
@@ -61,29 +81,114 @@ impl Reading {
         Ok(Self {
             deployments,
             join,
+            owners: Owners::default(),
+            short: HashMap::new(),
+            ready_at: None,
             status: ViewState::Connecting { cause: None },
             joined: PodsJoin::Read,
+            pods_read: false,
             settled: false,
+            folded: Folded::default(),
         })
     }
 
-    /// Takes in what changed upstream.
-    fn drain(&mut self) {
+    /// Takes in what changed upstream, and says whether what the attention says changed.
+    fn drain(&mut self) -> bool {
         let deployments = self.deployments.drain_shown(false);
         let read = self.join.read();
-        self.status = combine([deployments.status.clone(), read.status].into_iter());
+        let mut fold = self.take_deployments(&deployments.delta);
+        if let Some(delta) = &read.replica_sets {
+            self.owners.replica_sets(delta);
+        }
+        if let Some(delta) = &read.pods {
+            self.owners.pods(delta);
+            fold |= touches(delta, &self.folded.watched);
+        }
+        fold |= self.owners.take_moved();
+        let pods_read = read.settled;
+        fold |= pods_read != self.pods_read;
+        let status = combine([deployments.status.clone(), read.status].into_iter());
+        let changed = fold || status != self.status || read.state != self.joined;
+        self.status = status;
         self.joined = read.state;
+        self.pods_read = pods_read;
         self.settled = deployments.settled() && read.settled;
+        if fold {
+            self.folded = fold_causes(&self.owners, pods_read, &self.short, || {
+                self.join
+                    .pods()
+                    .map(Subscription::items)
+                    .unwrap_or_default()
+            });
+        }
+        changed
+    }
+
+    /// Whether the Deployments short of ready changed.
+    fn take_deployments(&mut self, delta: &Delta<Row>) -> bool {
+        match delta {
+            Delta::Reset { rows, columns } => {
+                if let Some(columns) = columns {
+                    self.ready_at = columns.iter().position(|column| &*column.name == READY);
+                }
+                self.short.clear();
+                for row in rows {
+                    self.consider(row);
+                }
+                true
+            }
+            Delta::Changed { upserted, removed } => {
+                let mut changed = false;
+                for key in removed {
+                    if let RowKey::Uid(uid) = key {
+                        changed |= self.short.remove(uid).is_some();
+                    }
+                }
+                for row in upserted {
+                    changed |= self.consider(row);
+                }
+                changed
+            }
+        }
+    }
+
+    /// Keeps the Deployment of `row` if it is short of ready; whether what is kept changed.
+    fn consider(&mut self, row: &Arc<Row>) -> bool {
+        let Some(uid) = &row.meta.uid else {
+            return false;
+        };
+        match Short::of(row, self.ready_at) {
+            Some(short) => {
+                let same = self.short.get(uid).is_some_and(|held| held.same(&short));
+                self.short.insert(uid.clone(), short);
+                !same
+            }
+            None => self.short.remove(uid).is_some(),
+        }
     }
 
     fn attention(&self) -> Attention {
         Attention {
             status: self.status.clone(),
             joined: self.joined.clone(),
-            total: 0,
-            causes: Vec::new(),
+            total: self.folded.total,
+            causes: self.folded.causes.clone(),
         }
     }
+}
+
+/// Whether the pods that `delta` changed may be the ones that run of a ReplicaSet in `watched`.
+fn touches(delta: &Delta<Row>, watched: &HashSet<Box<str>>) -> bool {
+    !watched.is_empty()
+        && match delta {
+            Delta::Reset { .. } => true,
+            Delta::Changed { upserted, removed } => {
+                !removed.is_empty()
+                    || upserted
+                        .iter()
+                        .any(|row| controller(&row.meta).is_some_and(|uid| watched.contains(uid)))
+            }
+        }
 }
 
 /// What needs attention now, read once: it waits until the Deployments and the pods have listed or
@@ -108,14 +213,15 @@ pub(crate) async fn read_once(
 
 struct Open {
     reading: Reading,
-    sent: Option<Attention>,
+    /// The first batch went.
+    sent: bool,
 }
 
 impl Open {
     fn new(reading: Reading) -> Self {
         Self {
             reading,
-            sent: None,
+            sent: false,
         }
     }
 }
@@ -129,13 +235,14 @@ impl Batches for Open {
     }
 
     async fn batch(&mut self, seq: u32) -> Option<AttentionBatch> {
-        self.reading.drain();
-        let attention = self.reading.attention();
-        if self.sent.as_ref() == Some(&attention) {
+        if !self.reading.drain() && self.sent {
             return None;
         }
-        self.sent = Some(attention.clone());
-        Some(AttentionBatch { seq, attention })
+        self.sent = true;
+        Some(AttentionBatch {
+            seq,
+            attention: self.reading.attention(),
+        })
     }
 
     fn ended(&mut self, seq: u32, _asked: &mut ()) -> AttentionBatch {

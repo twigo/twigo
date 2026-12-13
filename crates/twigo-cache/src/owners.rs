@@ -1,12 +1,14 @@
 //! The pod-owner index (ARCHITECTURE 3.4): which workloads have pods that fail or wait, from the
 //! pods' Table rows and the ReplicaSets' Metadata rows of one scope.
 //!
-//! It keeps only the pods whose Status [`status_tone`] calls Danger or Warning, each with its
-//! controller, and the controller of each ReplicaSet, so what it holds follows the pods that are
-//! wrong and the ReplicaSets there are, not the pods there are. A workload is the controller of its
-//! pods; a ReplicaSet's pods are also its controller's, a Deployment's.
+//! It keeps only the pods whose Status [`status_tone`] calls Danger or Warning, as the rows the hub
+//! holds, and the ReplicaSets' rows, so what it holds follows the pods that are wrong and the
+//! ReplicaSets there are, not the pods there are. A workload is the controller of its pods; a
+//! ReplicaSet's pods are also its controller's, a Deployment's. A pod with no controller is kept
+//! and belongs to no workload.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use twigo_ipc::Tone;
 use twigo_kinds::pod::status_tone;
@@ -18,6 +20,9 @@ use crate::table::{Cell, Row};
 
 /// The column of a pods Table that holds what printPod prints as a pod's Status.
 const STATUS: &str = "Status";
+
+/// The column that holds how often its containers restarted: `3 (5m ago)`.
+const RESTARTS: &str = "Restarts";
 
 /// What a workload's pods say, the worse of them first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,21 +103,40 @@ impl Tally {
 pub type Changed = HashSet<Box<str>>;
 
 struct Unwell {
-    controller: Box<str>,
+    row: Arc<Row>,
     status: Box<str>,
     tone: Tone,
+}
+
+impl Unwell {
+    fn controller(&self) -> Option<&str> {
+        controller(&self.row.meta)
+    }
+}
+
+/// A pod whose Status is Danger, as the hub holds its row.
+#[derive(Debug, Clone, Copy)]
+pub struct Failing<'a> {
+    pub pod: &'a Row,
+    pub status: &'a str,
+    /// How many times its containers restarted, as its Restarts cell prints it.
+    pub restarts: u32,
 }
 
 #[derive(Default)]
 pub struct Owners {
     status_at: Option<usize>,
+    restarts_at: Option<usize>,
     /// By pod uid.
     pods: HashMap<Box<str>, Unwell>,
-    /// A ReplicaSet's uid to the uid of its controller.
-    replica_sets: HashMap<Box<str>, Box<str>>,
+    /// The ReplicaSets by uid, as the hub holds their rows.
+    replica_sets: HashMap<Box<str>, Arc<Row>>,
     /// By the uid of the workloads that have pods which fail or wait: the controllers of those
     /// pods, and the controllers of those controllers where they are ReplicaSets.
     tallies: HashMap<Box<str>, Tally>,
+    /// A pod that fails or waits came, changed or went, or a ReplicaSet's controller or revision
+    /// changed, since [`Owners::take_moved`].
+    moved: bool,
 }
 
 impl Owners {
@@ -130,20 +154,69 @@ impl Owners {
         self.tallies.iter().map(|(uid, tally)| (&**uid, tally))
     }
 
+    /// The pods whose Status is Danger, whatever controls them.
+    pub fn failing(&self) -> impl Iterator<Item = Failing<'_>> {
+        self.pods
+            .values()
+            .filter(|unwell| unwell.tone == Tone::Danger)
+            .map(|unwell| Failing {
+                pod: &unwell.row,
+                status: &unwell.status,
+                restarts: self.restarts(&unwell.row),
+            })
+    }
+
+    /// The row of the ReplicaSet with `uid`.
+    pub fn replica_set(&self, uid: &str) -> Option<&Row> {
+        self.replica_sets.get(uid).map(|row| &**row)
+    }
+
+    /// The ReplicaSets the workload with `uid` controls.
+    pub fn replica_sets_of<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Row> {
+        self.replica_sets
+            .values()
+            .filter(move |row| controller(&row.meta) == Some(uid))
+            .map(|row| &**row)
+    }
+
+    /// Whether the pod with `uid` fails or waits.
+    pub fn is_unwell(&self, uid: &str) -> bool {
+        self.pods.contains_key(uid)
+    }
+
+    /// Whether what [`Owners::failing`] and [`Owners::replica_set`] say changed since the last
+    /// call, which a pod's changed row, its restarts, counts as.
+    pub fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
+    fn restarts(&self, pod: &Row) -> u32 {
+        self.restarts_at
+            .and_then(|at| match pod.cells.get(at)? {
+                Cell::Text(text) => text.split_whitespace().next()?.parse().ok(),
+                Cell::Int(count) => u32::try_from(*count).ok(),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Takes in what changed in the pods' Table rows, and says which workloads' tallies changed.
-    /// A pod with no controller or no uid belongs to no workload.
+    /// A pod with no controller belongs to no workload.
     pub fn pods(&mut self, delta: &Delta<Row>) -> Changed {
         let mut changed = Changed::new();
         match delta {
             Delta::Reset { rows, columns } => {
                 if let Some(columns) = columns {
-                    self.status_at = columns.iter().position(|column| &*column.name == STATUS);
+                    let at = |name| columns.iter().position(|column| &*column.name == name);
+                    self.status_at = at(STATUS);
+                    self.restarts_at = at(RESTARTS);
                 }
                 self.pods.clear();
                 changed.extend(self.tallies.drain().map(|(uid, _)| uid));
                 for row in rows {
                     self.upsert(row, &mut changed);
                 }
+                self.moved = true;
             }
             Delta::Changed { upserted, removed } => {
                 for key in removed {
@@ -167,26 +240,23 @@ impl Owners {
             Delta::Reset { rows, .. } => {
                 self.replica_sets = rows
                     .iter()
-                    .filter_map(|row| Some((row.meta.uid.clone()?, controller(&row.meta)?.into())))
+                    .filter_map(|row| Some((row.meta.uid.clone()?, Arc::clone(row))))
                     .collect();
                 changed.extend(self.tallies.drain().map(|(uid, _)| uid));
                 for unwell in self.pods.values() {
                     attach(&mut self.tallies, &self.replica_sets, unwell, &mut changed);
                 }
+                self.moved = true;
             }
             Delta::Changed { upserted, removed } => {
                 for key in removed {
                     if let RowKey::Uid(uid) = key {
-                        self.set_controller(uid, None, &mut changed);
+                        self.set_replica_set(uid, None, &mut changed);
                     }
                 }
                 for row in upserted {
                     if let Some(uid) = &row.meta.uid {
-                        self.set_controller(
-                            uid,
-                            controller(&row.meta).map(Box::from),
-                            &mut changed,
-                        );
+                        self.set_replica_set(uid, Some(row), &mut changed);
                     }
                 }
             }
@@ -194,7 +264,7 @@ impl Owners {
         changed
     }
 
-    fn upsert(&mut self, row: &Row, changed: &mut Changed) {
+    fn upsert(&mut self, row: &Arc<Row>, changed: &mut Changed) {
         let Some(uid) = &row.meta.uid else {
             return;
         };
@@ -204,99 +274,130 @@ impl Owners {
                 Cell::Text(status) => Some(status),
                 _ => None,
             })
-            .zip(controller(&row.meta))
-            .map(|(status, controller)| (status, status_tone(status), controller))
-            .filter(|(_, tone, _)| matches!(tone, Tone::Danger | Tone::Warning));
-        let held = self.pods.get(uid);
-        let same = match (held, &now) {
-            (Some(held), Some((status, tone, controller))) => {
-                *held.status == ***status && held.tone == *tone && *held.controller == **controller
+            .map(|status| (status, status_tone(status)))
+            .filter(|(_, tone)| matches!(tone, Tone::Danger | Tone::Warning));
+        let same = match (self.pods.get(uid), &now) {
+            (Some(held), Some((status, tone))) => {
+                *held.status == ***status
+                    && held.tone == *tone
+                    && held.controller() == controller(&row.meta)
             }
             (None, None) => true,
             _ => false,
         };
         if same {
+            if let Some(held) = self.pods.get_mut(uid) {
+                held.row = Arc::clone(row);
+                self.moved = true;
+            }
             return;
         }
         self.forget(uid, changed);
-        if let Some((status, tone, controller)) = now {
+        if let Some((status, tone)) = now {
             let unwell = Unwell {
-                controller: (*controller).into(),
+                row: Arc::clone(row),
                 status: status.clone(),
                 tone,
             };
             attach(&mut self.tallies, &self.replica_sets, &unwell, changed);
             self.pods.insert(uid.clone(), unwell);
+            self.moved = true;
         }
     }
 
     fn forget(&mut self, uid: &str, changed: &mut Changed) {
         if let Some(unwell) = self.pods.remove(uid) {
             detach(&mut self.tallies, &self.replica_sets, &unwell, changed);
+            self.moved = true;
         }
     }
 
-    /// A ReplicaSet's controller came, changed or went: the pods it has that fail or wait move
-    /// from the tally of the old controller to that of the new.
-    fn set_controller(&mut self, replica_set: &str, now: Option<Box<str>>, changed: &mut Changed) {
-        let held = self.replica_sets.get(replica_set);
-        if held == now.as_ref() {
-            return;
-        }
-        if self.tallies.contains_key(replica_set) {
+    /// A ReplicaSet came, changed or went: where its controller changed, the pods it has that
+    /// fail or wait move from the tally of the old controller to that of the new.
+    fn set_replica_set(&mut self, uid: &str, row: Option<&Arc<Row>>, changed: &mut Changed) {
+        let held = self.replica_sets.get(uid);
+        let (before, now) = (
+            held.and_then(|held| controller(&held.meta)).map(Box::from),
+            row.and_then(|row| controller(&row.meta)),
+        );
+        let revised = held.map(|held| revision(held)) != row.map(|row| revision(row));
+        let moves = before.as_deref() != now;
+        if moves && self.tallies.contains_key(uid) {
             for unwell in self
                 .pods
                 .values()
-                .filter(|unwell| &*unwell.controller == replica_set)
+                .filter(|unwell| unwell.controller() == Some(uid))
             {
-                if let Some(old) = held {
+                if let Some(old) = &before {
                     remove_from(&mut self.tallies, old, unwell, changed);
                 }
-                if let Some(new) = &now {
+                if let Some(new) = now {
                     add_to(&mut self.tallies, new, unwell, changed);
                 }
             }
         }
-        match now {
-            Some(controller) => {
-                self.replica_sets.insert(replica_set.into(), controller);
+        self.moved |= moves || revised;
+        match row {
+            Some(row) => {
+                self.replica_sets.insert(uid.into(), Arc::clone(row));
             }
             None => {
-                self.replica_sets.remove(replica_set);
+                self.replica_sets.remove(uid);
             }
         }
     }
 }
 
-fn controller(meta: &Meta) -> Option<&str> {
+/// The uid of the object that controls the one `meta` belongs to.
+pub fn controller(meta: &Meta) -> Option<&str> {
     meta.owners
         .iter()
         .find(|owner| owner.controller)
         .map(|owner| &*owner.uid)
 }
 
+/// The revision a ReplicaSet's Metadata row keeps as its one cell.
+pub fn revision(replica_set: &Row) -> Option<u64> {
+    match replica_set.cells.first()? {
+        Cell::Text(revision) => revision.parse().ok(),
+        _ => None,
+    }
+}
+
 fn attach(
     tallies: &mut HashMap<Box<str>, Tally>,
-    replica_sets: &HashMap<Box<str>, Box<str>>,
+    replica_sets: &HashMap<Box<str>, Arc<Row>>,
     unwell: &Unwell,
     changed: &mut Changed,
 ) {
-    add_to(tallies, &unwell.controller, unwell, changed);
-    if let Some(owner) = replica_sets.get(&unwell.controller) {
+    let Some(controller) = unwell.controller() else {
+        return;
+    };
+    add_to(tallies, controller, unwell, changed);
+    if let Some(owner) = owner_of(replica_sets, controller) {
         add_to(tallies, owner, unwell, changed);
     }
 }
 
 fn detach(
     tallies: &mut HashMap<Box<str>, Tally>,
-    replica_sets: &HashMap<Box<str>, Box<str>>,
+    replica_sets: &HashMap<Box<str>, Arc<Row>>,
     unwell: &Unwell,
     changed: &mut Changed,
 ) {
-    remove_from(tallies, &unwell.controller, unwell, changed);
-    if let Some(owner) = replica_sets.get(&unwell.controller) {
+    let Some(controller) = unwell.controller() else {
+        return;
+    };
+    remove_from(tallies, controller, unwell, changed);
+    if let Some(owner) = owner_of(replica_sets, controller) {
         remove_from(tallies, owner, unwell, changed);
     }
+}
+
+fn owner_of<'a>(replica_sets: &'a HashMap<Box<str>, Arc<Row>>, uid: &str) -> Option<&'a str> {
+    replica_sets
+        .get(uid)
+        .and_then(|replica_set| controller(&replica_set.meta))
 }
 
 fn add_to(
@@ -336,7 +437,7 @@ mod tests {
     use crate::table::{Column, ColumnKind};
 
     fn columns() -> Arc<[Column]> {
-        ["Name", "Ready", "Status"]
+        ["Name", "Ready", "Status", "Restarts"]
             .into_iter()
             .map(|name| Column {
                 name: name.into(),
@@ -375,6 +476,10 @@ mod tests {
     }
 
     fn pod(uid: &str, owner: Option<&str>, status: &str) -> Arc<Row> {
+        restarted(uid, owner, status, "0")
+    }
+
+    fn restarted(uid: &str, owner: Option<&str>, status: &str, restarts: &str) -> Arc<Row> {
         row(
             uid,
             owner,
@@ -382,6 +487,7 @@ mod tests {
                 Cell::Text(uid.into()),
                 Cell::Text("0/1".into()),
                 Cell::Text(status.into()),
+                Cell::Text(restarts.into()),
             ],
         )
     }
@@ -475,11 +581,79 @@ mod tests {
     }
 
     #[test]
-    fn a_pod_with_no_controller_belongs_to_no_workload() {
+    fn a_pod_with_no_controller_belongs_to_no_workload_and_is_still_a_failing_pod() {
         let mut owners = owners(vec![]);
         let said = owners.pods(&reset(vec![pod("bare", None, "CrashLoopBackOff")]));
         assert!(said.is_empty());
-        assert!(owners.tallies.is_empty() && owners.pods.is_empty());
+        assert!(owners.tallies.is_empty());
+        let failing: Vec<_> = owners.failing().map(|failing| failing.status).collect();
+        assert_eq!(failing, ["CrashLoopBackOff"]);
+    }
+
+    #[test]
+    fn the_failing_pods_come_with_their_rows_and_restarts_and_the_waiting_ones_do_not() {
+        let mut owners = owners(vec![set("rs-4", Some("api"))]);
+        owners.pods(&reset(vec![
+            restarted("p1", Some("rs-4"), "CrashLoopBackOff", "3 (5m ago)"),
+            restarted("p2", Some("rs-4"), "ContainerCreating", "0"),
+            restarted("p3", Some("rs-4"), "Running", "0"),
+        ]));
+        let failing: Vec<_> = owners
+            .failing()
+            .map(|failing| (failing.pod.meta.name.to_string(), failing.restarts))
+            .collect();
+        assert_eq!(failing, [("p1".to_owned(), 3)]);
+        assert!(owners.is_unwell("p2") && !owners.is_unwell("p3"));
+    }
+
+    #[test]
+    fn a_changed_row_of_a_pod_that_stays_unwell_moves_the_index_and_no_tally() {
+        let mut owners = owners(vec![set("rs-4", Some("api"))]);
+        owners.pods(&reset(vec![restarted(
+            "p1",
+            Some("rs-4"),
+            "CrashLoopBackOff",
+            "3 (5m ago)",
+        )]));
+        assert!(owners.take_moved());
+        assert!(!owners.take_moved(), "taken");
+        let said = owners.pods(&changed(
+            vec![restarted(
+                "p1",
+                Some("rs-4"),
+                "CrashLoopBackOff",
+                "4 (10s ago)",
+            )],
+            &[],
+        ));
+        assert!(said.is_empty());
+        assert!(owners.take_moved());
+        assert_eq!(owners.failing().next().map(|f| f.restarts), Some(4));
+        owners.pods(&changed(vec![pod("p9", Some("rs-4"), "Running")], &[]));
+        assert!(!owners.take_moved(), "a pod that runs moves nothing");
+    }
+
+    #[test]
+    fn a_replica_set_keeps_its_row_and_its_revision_moves_the_index() {
+        let mut owners = owners(vec![]);
+        let versioned = |revision: &str| {
+            let mut replica_set = (*set("rs-4", Some("api"))).clone();
+            replica_set.cells = Box::new([Cell::Text(revision.into())]);
+            Arc::new(replica_set)
+        };
+        owners.replica_sets(&changed(vec![versioned("4")], &[]));
+        assert!(owners.take_moved());
+        assert_eq!(owners.replica_set("rs-4").and_then(revision), Some(4));
+        owners.replica_sets(&changed(vec![versioned("4")], &[]));
+        assert!(
+            !owners.take_moved(),
+            "a write that changed neither moves nothing"
+        );
+        owners.replica_sets(&changed(vec![versioned("6")], &[]));
+        assert!(owners.take_moved());
+        assert_eq!(owners.replica_set("rs-4").and_then(revision), Some(6));
+        assert_eq!(owners.replica_sets_of("api").count(), 1);
+        assert_eq!(owners.replica_sets_of("web").count(), 0);
     }
 
     #[test]
