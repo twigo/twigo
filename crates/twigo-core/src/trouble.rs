@@ -90,9 +90,6 @@ impl Counts {
                     Class::Forbidden => Some(Stop::Forbidden(clients.build())),
                     _ => None,
                 };
-                if stop.is_some() {
-                    tracing::info!(space = %scope.space, code = ?error.code, "stopped counting the failing pods of a space");
-                }
                 (Trouble::Failed { error }, stop)
             }
         };
@@ -100,6 +97,18 @@ impl Counts {
         let counted = spaces
             .get_mut(&scope.space)
             .expect("a space read stays counted");
+        if let (Some(stop), Trouble::Failed { error }) = (stop, &trouble)
+            && counted.stop != Some(stop)
+        {
+            match stop {
+                Stop::UntilActive => {
+                    tracing::info!(space = %scope.space, code = ?error.code, "counts the failing pods of a space only while it is the active one");
+                }
+                Stop::Forbidden(_) => {
+                    tracing::info!(space = %scope.space, code = ?error.code, "stopped counting the failing pods of a space while its context keeps these clients");
+                }
+            }
+        }
         counted.trouble = Some(trouble.clone());
         counted.stop = stop;
         (Some(trouble), counted.next)
@@ -209,5 +218,40 @@ impl Core {
         let env = self.proxy_env.borrow().clone()?;
         let contexts = self.catalog.contexts().await;
         self.connections.current(contexts.find(&context)?, &env)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use twigo_cache::fake::Fake;
+    use twigo_kube::client::Budgets;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_active_space_read_each_minute_through_a_401_logs_its_stop_once() {
+        let logged = twigo_log::capture();
+        let fake = Fake::default();
+        fake.state()
+            .unauthorized
+            .insert("/api/v1/namespaces/a/pods".to_owned());
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let scope = SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: vec!["a".to_owned()],
+        };
+        for _ in 0..3 {
+            let (trouble, _) = counts.count(&scope, &clients, true).await;
+            assert!(matches!(trouble, Some(Trouble::Failed { .. })));
+            tokio::time::sleep(EVERY).await;
+        }
+        assert_eq!(fake.count("/api/v1/namespaces/a/pods"), 3);
+        let lines: Vec<_> = logged
+            .lines()
+            .into_iter()
+            .filter(|line| line["target"] == "twigo_core::trouble")
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 }
