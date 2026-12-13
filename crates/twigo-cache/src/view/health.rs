@@ -42,14 +42,13 @@ pub(super) struct Pods {
 }
 
 impl QueryView {
-    /// The list joins the pods of its rows from now on, as a Health column.
+    /// The list joins the pods of its rows, as a Health column laid out when its columns come:
+    /// called on a view that holds none yet.
     pub fn joining(&mut self) {
         self.pods = Some(Pods {
             owners: Owners::default(),
             state: PodsJoin::Read,
         });
-        self.dirty = true;
-        self.rebuild();
     }
 
     pub(super) fn reads(&self) -> Option<Reads> {
