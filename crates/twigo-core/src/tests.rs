@@ -2768,3 +2768,31 @@ async fn a_one_shot_read_refuses_an_unknown_space_and_a_bad_query_before_asking_
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(fake.count("pods"), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_attention_whose_clients_are_slow_to_come_answers_connecting_at_the_bound() {
+    let fake = twigo_cache::fake::Fake::default();
+    let dir = tempfile::tempdir().unwrap();
+    let served = after(&fake, Duration::from_secs(20), dir.path());
+
+    let started = tokio::time::Instant::now();
+    let answer = served
+        .core
+        .attention_query(attention(&served.space))
+        .await
+        .unwrap();
+    assert_eq!(started.elapsed(), twigo_cache::once::SETTLE);
+    assert_eq!(answer.status, ViewState::Connecting { cause: None });
+    assert_eq!((answer.total, answer.causes.len()), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_attention_refuses_an_unknown_space_before_asking_the_cluster() {
+    let fake = twigo_cache::fake::Fake::default();
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+    let refused = served.core.attention_query(attention("nowhere")).await;
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(fake.count("pods"), 0);
+}

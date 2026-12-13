@@ -756,6 +756,10 @@ A refused list is the answer's status, as it is a batch's; a command error, a te
 It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name; nor does it join the pods of a kind that owns them, so its answer has no Health column.
 Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscribes.
 
+A caller that needs what needs attention in a space once sends `attention_query { space, namespaces }`, as quick access's empty filter does (4.5), and gets one answer: what the home's attention sends in a batch (4.1), with no channel or acknowledgement.
+It reads the same upstreams as the home's attention through the hub, so a warm one answers at once and a cold one lingers for the home the person opens next, and it waits until the Deployments, the pods and the ReplicaSets have listed or been refused, 3 s at most from the call, as `list_query` does, and answers with what it holds then, `connecting` where nothing has listed.
+It reads no pod and no log for the line under a cause, whose `logs` stay empty.
+
 - Rust keeps an incremental ordered index per query view, indexset's two-level B-tree with a Fenwick tree over its nodes: a change finds its place in O(log n) and shifts at most a node of 1,024 entries, and one that fills or empties a node rebuilds the Fenwick tree, O(n/1,024).
   - Cells carry their column type, but many core columns are formatted strings: Pod Ready `1/2`, Restarts `3 (5m ago)`, Age.
   - Rust derives sort keys: a ratio by its fraction, then its total, `0/0` as whole; a count such as `3 (5m ago)` by the count, then the duration; durations such as `1h5m` in seconds; Age by `creationTimestamp`, the youngest first.

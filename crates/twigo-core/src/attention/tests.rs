@@ -935,3 +935,31 @@ async fn the_query_reads_no_pod_for_a_line_and_no_log() {
     assert_eq!(pod_reads(&fake, "checkout-api-4-1"), 0);
     assert_eq!(fake.count("/log"), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_query_beside_an_open_attention_reads_nothing_again_and_answers_at_once() {
+    let fake = cluster();
+    crashing(&fake);
+    let mut attended = Attended::open(&fake).await;
+    let sent = attended
+        .until("the cause", |attention| {
+            attention.causes.len() == 1 && attention.status == ViewState::Ready
+        })
+        .await;
+    let requests = fake.state().requests.len();
+    let started = Instant::now();
+    let answer = read_once(
+        &attended.hub,
+        CONTEXT.to_owned(),
+        vec![NAMESPACE.to_owned()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(fake.state().requests.len(), requests);
+    assert_eq!(answer.causes[0].finding, {
+        let mut finding = sent.causes[0].finding.clone();
+        finding.logs = None;
+        finding
+    });
+}
