@@ -839,18 +839,37 @@ async fn follow_pods(
     }
     let pods = held.as_mut()?;
     let drained = pods.rows.drain_shown(false);
-    let moved = !pods.owners.pods(&drained.delta).is_empty();
-    moved.then(|| controlled(&pods.owners))
+    let counts_events = object["kind"] == "Deployment";
+    let reset = counts_events && matches!(drained.delta, Delta::Reset { .. });
+    let moved = !pods.owners.pods(&drained.delta).is_empty() || reset;
+    moved.then(|| {
+        let running = if counts_events {
+            pods.rows.items()
+        } else {
+            Vec::new()
+        };
+        controlled(&pods.owners, &running)
+    })
 }
 
-/// The pods that fail or wait, by controller, as the describers read them.
-pub fn controlled(owners: &Owners) -> Vec<Controlled> {
+/// The pods that fail or wait, by controller, as the describers read them, and the uids of the
+/// pods of `rows` that do neither.
+pub fn controlled(owners: &Owners, rows: &[Arc<Row>]) -> Vec<Controlled> {
     let mut unwell: HashMap<&str, Vec<Unwell>> = HashMap::new();
     for (uid, controller, restarts) in owners.unwell() {
         unwell.entry(controller).or_default().push(Unwell {
             uid: uid.to_owned(),
             restarts,
         });
+    }
+    let mut well: HashMap<&str, Vec<String>> = HashMap::new();
+    for pod in rows {
+        if let (Some(uid), Some(controller)) =
+            (&pod.meta.uid, twigo_cache::owners::controller(&pod.meta))
+            && !owners.is_unwell(uid)
+        {
+            well.entry(controller).or_default().push(uid.to_string());
+        }
     }
     let mut controlled: Vec<Controlled> = owners
         .tallies()
@@ -862,11 +881,21 @@ pub fn controlled(owners: &Owners) -> Vec<Controlled> {
                 .failing_status()
                 .map(|(status, count)| (status.to_owned(), count)),
             pods: unwell.remove(uid).unwrap_or_default(),
+            well: well.remove(uid).unwrap_or_default(),
         })
         .collect();
+    controlled.extend(well.into_iter().map(|(uid, well)| Controlled {
+        controller: uid.to_owned(),
+        failing: 0,
+        waiting: 0,
+        status: None,
+        pods: Vec::new(),
+        well,
+    }));
     controlled.sort_by(|a, b| a.controller.cmp(&b.controller));
     for controlled in &mut controlled {
         controlled.pods.sort_by(|a, b| a.uid.cmp(&b.uid));
+        controlled.well.sort();
     }
     controlled
 }

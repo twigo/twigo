@@ -310,7 +310,7 @@ async fn failing_pods(hub: &Hub, context: &str) -> Vec<twigo_describe::Controlle
     }
     let mut owners = Owners::default();
     owners.pods(&rows.drain_shown(true).delta);
-    twigo_core::objects::controlled(&owners)
+    twigo_core::objects::controlled(&owners, &rows.items())
 }
 
 /// Applies the objects and waits for each to reach the state it is

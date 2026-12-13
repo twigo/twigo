@@ -78,6 +78,10 @@ pub struct Controlled {
     /// The pods that fail or wait, which the events of a workload's pods are told from.
     #[serde(default)]
     pub pods: Vec<Unwell>,
+    /// The uids of its other pods, which a Deployment's page counts the events of as well, since
+    /// a pod that runs again keeps the events of its crashes.
+    #[serde(default)]
+    pub well: Vec<String>,
 }
 
 /// A pod that fails or waits, by its uid, with the restarts its row prints.

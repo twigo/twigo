@@ -421,6 +421,42 @@ async fn a_deployment_counts_the_back_off_events_of_its_pods_that_fail() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_deployment_counts_the_back_off_events_of_a_pod_that_runs_again() {
+    let fake = cluster();
+    pod(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "Running",
+        "9 (30s ago)",
+    );
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_whose_pods_all_run_again_still_counts_their_back_off_events() {
+    let fake = cluster();
+    for (at, restarts) in ["12 (2m ago)", "9 (30s ago)"].into_iter().enumerate() {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            "checkout-api-4",
+            "Running",
+            restarts,
+        );
+    }
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_deployment_whose_back_off_events_are_gone_says_how_often_its_pods_restarted() {
     let mut page = Page::open(cluster());
     page.until_it_counts("none left · 2 pods restarted 12 and 9 times")

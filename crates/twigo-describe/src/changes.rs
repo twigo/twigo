@@ -418,22 +418,31 @@ pub(crate) struct BackOff {
     events: bool,
 }
 
-/// What the BackOff events of a Deployment's pods that fail or wait say: how many there are, of
-/// how many pods, and when the last came; where none is left, how often those pods restarted;
-/// where they cannot be read, that, with the same restarts.
-/// Nothing while the events are not listed, and where none of its pods fails or waits.
+/// What the BackOff events of a Deployment's pods say: how many there are, of how many pods, and
+/// when the last came; where none is left, how often its pods that fail or wait restarted; where
+/// they cannot be read, that, with the same restarts.
+/// Nothing while the events are not listed, and where its pods are not known.
 pub(crate) fn back_off(
     events: Option<&Found>,
     owned: &[&Value],
     pods: &[Controlled],
 ) -> Option<BackOff> {
-    let unwell: Vec<&Unwell> = owned
+    let controlled: Vec<&Controlled> = owned
         .iter()
         .filter_map(|replica_set| replica_set["metadata"]["uid"].as_str())
         .flat_map(|uid| pods.iter().filter(move |pods| pods.controller == uid))
-        .flat_map(|pods| &pods.pods)
         .collect();
-    if unwell.is_empty() {
+    let unwell: Vec<&Unwell> = controlled.iter().flat_map(|pods| &pods.pods).collect();
+    let ours: HashSet<&str> = unwell
+        .iter()
+        .map(|pod| pod.uid.as_str())
+        .chain(
+            controlled
+                .iter()
+                .flat_map(|pods| pods.well.iter().map(String::as_str)),
+        )
+        .collect();
+    if ours.is_empty() {
         return None;
     }
     let (listed, refusal): (&[Value], Option<&str>) = match events? {
@@ -445,7 +454,7 @@ pub(crate) fn back_off(
     for object in listed {
         let uid = object["regarding"]["uid"]
             .as_str()
-            .filter(|uid| unwell.iter().any(|pod| pod.uid == *uid));
+            .filter(|uid| ours.contains(uid));
         if let Some(uid) = uid {
             told.push(event(object));
             of.insert(uid);
@@ -475,20 +484,21 @@ pub(crate) fn back_off(
         .collect();
     restarts.sort_unstable_by(|a, b| b.cmp(a));
     let said = restarted(&restarts);
-    Some(match (refusal, said) {
-        (Some(message), Some(said)) => BackOff {
+    match (refusal, said) {
+        (Some(message), Some(said)) => Some(BackOff {
             said: plain(format!("events not read: {message} · {said}")),
             events: false,
-        },
-        (Some(message), None) => BackOff {
+        }),
+        (Some(message), None) if !unwell.is_empty() => Some(BackOff {
             said: plain(format!("events not read: {message}")),
             events: false,
-        },
-        (None, said) => BackOff {
+        }),
+        (Some(_), None) => None,
+        (None, said) => Some(BackOff {
             said: plain(format!("none left · {}", said?)),
             events: true,
-        },
-    })
+        }),
+    }
 }
 
 /// `2 pods restarted 12 and 9 times`, the counts most first.
@@ -1048,6 +1058,7 @@ mod tests {
             failing: u32::try_from(restarts.len()).unwrap(),
             waiting: 0,
             status: None,
+            well: Vec::new(),
             pods: restarts
                 .iter()
                 .enumerate()
@@ -1157,7 +1168,30 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_said_of_back_offs_before_the_events_are_listed_or_where_no_pod_fails() {
+    fn the_events_of_the_pods_that_run_are_counted_and_a_refusal_is_said_only_beside_a_pod_that_fails()
+     {
+        let mut running = pods_of("rs-4", &[]);
+        running.well = vec!["rs-4-pod-9".to_owned()];
+        assert_eq!(
+            back_off_of(
+                listed(vec![back_off_event(
+                    "rs-4-pod-9",
+                    3,
+                    "2026-12-01T10:12:00.000000Z"
+                )]),
+                &[running.clone()]
+            )
+            .as_deref(),
+            Some("×3 · 1 pod · last 2026-12-01T10:12:00.000000Z")
+        );
+        let refused = Some(Found::Unavailable {
+            message: "no".to_owned(),
+        });
+        assert_eq!(back_off_of(refused, &[running]), None);
+    }
+
+    #[test]
+    fn nothing_is_said_of_back_offs_before_the_events_are_listed_or_where_no_pod_is_known() {
         let pods = [pods_of("rs-4", &[12])];
         assert_eq!(back_off_of(None, &pods), None);
         assert_eq!(back_off_of(listed(vec![]), &[]), None);

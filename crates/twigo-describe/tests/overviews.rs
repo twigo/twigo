@@ -1103,6 +1103,7 @@ fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_alway
         waiting: 2,
         status: None,
         pods: Vec::new(),
+        well: Vec::new(),
     };
     assert_eq!(words(&[waiting]), unknown, "a pod that waits is none");
 }
@@ -1477,6 +1478,7 @@ fn failing(controller: &str, failing: u32, status: &str, printing: u32) -> Contr
         waiting: 0,
         status: Some((status.to_owned(), printing)),
         pods: Vec::new(),
+        well: Vec::new(),
     }
 }
 
