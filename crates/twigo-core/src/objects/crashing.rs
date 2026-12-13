@@ -457,6 +457,63 @@ async fn a_deployment_whose_pods_all_run_again_still_counts_their_back_off_event
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_deployment_stops_counting_the_back_off_events_of_a_pod_that_ran_again_once_it_is_gone() {
+    let fake = cluster();
+    pod(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "Running",
+        "9 (30s ago)",
+    );
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+    page.fake
+        .delete("pods", Some(NAMESPACE), "checkout-api-4-1");
+    page.until_it_counts("×7 · 1 pod · last 2026-12-01T10:12:00.000000Z")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_row_that_moves_nothing_the_page_says_sends_no_new_overview() {
+    let fake = cluster();
+    pod(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "Running",
+        "9 (30s ago)",
+    );
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    back_off(&fake, "checkout-api-4-1", 5, "2026-12-01T10:11:00.000000Z");
+    let mut page = Page::open(fake);
+    page.until_it_counts("×12 · 2 pods · last 2026-12-01T10:12:00.000000Z")
+        .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    while let Ok(batch) = page.batches.try_recv() {
+        page.opened.ack(batch.seq);
+    }
+    pod(
+        &page.fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "Running",
+        "9 (30s ago)",
+    );
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    while let Ok(batch) = page.batches.try_recv() {
+        page.opened.ack(batch.seq);
+        assert!(
+            batch.overview.is_none(),
+            "the page sent the same overview again"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_deployment_whose_back_off_events_are_gone_says_how_often_its_pods_restarted() {
     let mut page = Page::open(cluster());
     page.until_it_counts("none left · 2 pods restarted 12 and 9 times")

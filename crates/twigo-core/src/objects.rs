@@ -518,6 +518,7 @@ impl Batches for Open {
                 &self.target,
             )
             .await
+            .filter(|pods| *pods != self.pods)
             {
                 self.pods = pods;
                 self.dirty.overview = true;
@@ -806,8 +807,9 @@ pub(crate) fn overview(
 }
 
 /// Holds the namespace's pods while the Overview part is asked, for an object of a kind that
-/// owns pods, and says which of them fail or wait once that changes: none until it does, and
-/// nothing, as for a page that cannot read them, where it does not.
+/// owns pods, and says which of them fail or wait once that changes, and for a Deployment also
+/// when any of its pods comes or goes: none until it does, and nothing, as for a page that cannot
+/// read them, where it does not.
 async fn follow_pods(
     held: &mut Option<PodRows>,
     shown: bool,
@@ -840,8 +842,12 @@ async fn follow_pods(
     let pods = held.as_mut()?;
     let drained = pods.rows.drain_shown(false);
     let counts_events = object["kind"] == "Deployment";
-    let reset = counts_events && matches!(drained.delta, Delta::Reset { .. });
-    let moved = !pods.owners.pods(&drained.delta).is_empty() || reset;
+    let stirred = counts_events
+        && match &drained.delta {
+            Delta::Reset { .. } => true,
+            Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
+        };
+    let moved = !pods.owners.pods(&drained.delta).is_empty() || stirred;
     moved.then(|| {
         let running = if counts_events {
             pods.rows.items()
