@@ -17,7 +17,7 @@ export const desiredText = ({ desired, groups }: Replicas) =>
 export const readyText = (group: ReplicaSetPods) =>
   `${String(group.ready)} of ${String(podsOf(group))} ready${
     group.missing === 0 ? "" : `, ${String(group.missing)} not made yet`
-  }${group.crashing === 0 ? "" : ` · ${String(group.crashing)} crashing`}`;
+  }${group.crashing === 0 ? "" : ` · ${String(group.crashing)} failing`}`;
 
 export const revisionText = (group: ReplicaSetPods) =>
   group.revision === null ? "" : `revision ${String(group.revision)}`;

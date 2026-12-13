@@ -62,7 +62,7 @@ test("a revision whose pods crash says how many in the error tone, and draws its
   });
   expect(fills()).toEqual(["ok", "ok", "ok", "error", "error"]);
   const [crashing] = screen.getAllByText(/of \d ready/);
-  expect(crashing?.textContent).toBe("0 of 2 ready · 2 crashing");
+  expect(crashing?.textContent).toBe("0 of 2 ready · 2 failing");
   expect(crashing?.className).toContain("text-error");
 });
 
