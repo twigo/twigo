@@ -266,13 +266,18 @@ function element(tag: string, text?: string): HTMLElement {
   return created;
 }
 
-test("the home's Needs attention is painted at its first rows, or at its words that nothing needs it, and not before", () => {
+test("the home's Needs attention is painted at its first rows, or at its words that nothing needs it or that the failed pods were replaced, and not before", () => {
   try {
     expect(attentionRows(), "no section yet").toBeUndefined();
     const section = attention();
     expect(attentionRows(), "the heading alone").toBeUndefined();
     section.append(element("p", "Nothing needs attention."));
     expect(attentionRows()).toBe(0);
+    section.replaceChildren(
+      element("h2", "Needs attention"),
+      element("p", "3 failed pods were replaced by their ReplicaSets."),
+    );
+    expect(attentionRows(), "the replaced pods' note alone").toBe(0);
     section.replaceChildren(element("h2", "Needs attention"), element("ul"));
     section.querySelector("ul")?.append(element("li"), element("li"));
     expect(attentionRows()).toBe(2);
