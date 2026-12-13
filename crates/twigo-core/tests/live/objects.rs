@@ -940,11 +940,11 @@ async fn a_workload_s_history_is_followed_while_it_is_shown_and_read_once_alike(
     opened
         .until(|batch| batch.history.is_some() && batch.overview.is_some())
         .await;
-    assert_eq!(core.hub().subscribers("replicasets"), 2);
+    assert_eq!(core.hub().subscribers("replicasets"), 3);
     assert_eq!(
         core.hub().upstreams("replicasets"),
-        1,
-        "the Overview and the History follow one list"
+        2,
+        "the Overview and the History follow one list, and the pods' index reads the Table"
     );
     window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;

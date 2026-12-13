@@ -23,7 +23,7 @@ use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::{EVENTS, PODS};
+use twigo_kinds::{EVENTS, PODS, REPLICA_SETS};
 
 use crate::last_line;
 use crate::usage::{figures, subject};
@@ -302,10 +302,15 @@ struct Around {
 }
 
 /// The namespace's pods as Table rows, the upstream its list of pods holds, and which of them
-/// fail or wait.
+/// fail or wait; and, where the page's kind has pods a ReplicaSet may have replaced, the
+/// namespace's ReplicaSets as Table rows, the upstream its list holds, which say it.
 struct PodRows {
     rows: Subscription<Row>,
+    replica_sets: Option<Subscription<Row>>,
     owners: Owners,
+    /// Whether what the pods say changed since the page was last told, and the ReplicaSets that
+    /// say which of them fail were not yet listed to tell it.
+    unsent: bool,
 }
 
 /// A need of the object's describer, followed, and what it found so far.
@@ -812,7 +817,9 @@ pub(crate) fn overview(
 /// owns pods, and says them by controller, those that fail or wait and for a Deployment the uids
 /// of the others: when which fail or wait changes, and for a Deployment at any change of a pod of
 /// the namespace; none until then, and nothing, as for a page that cannot read them, where it
-/// does not.
+/// does not. A Deployment's and a ReplicaSet's say it once the namespace's ReplicaSets are
+/// listed or refused, as a pod that fails and that its ReplicaSet replaced is no pod of theirs
+/// that fails.
 async fn follow_pods(
     held: &mut Option<PodRows>,
     shown: bool,
@@ -821,10 +828,10 @@ async fn follow_pods(
     target: &Target,
 ) -> Option<Vec<Controlled>> {
     let (group, _) = twigo_kinds::group_version(object);
-    let owns = object["kind"]
+    let kind = object["kind"]
         .as_str()
-        .and_then(|kind| twigo_kinds::by_kind(group, kind))
-        .is_some_and(|kind| Through::of(group, kind.plural).is_some());
+        .and_then(|kind| twigo_kinds::by_kind(group, kind));
+    let owns = kind.is_some_and(|kind| Through::of(group, kind.plural).is_some());
     let namespace = target.namespace.as_ref().filter(|_| shown && owns);
     let Some(namespace) = namespace else {
         return held.take().map(|_| Vec::new());
@@ -837,21 +844,43 @@ async fn follow_pods(
             namespaces: vec![namespace.clone()],
             selectors: Selectors::default(),
         };
+        let replaceable = kind.is_some_and(|kind| {
+            *kind == REPLICA_SETS || Through::of(group, kind.plural) == Some(Through::ReplicaSets)
+        });
+        let replica_sets = Query {
+            resource: REPLICA_SETS.resource(),
+            ..query.clone()
+        };
         *held = Some(PodRows {
             rows: hub.rows(query).await.ok()?,
+            replica_sets: if replaceable {
+                hub.rows(replica_sets).await.ok()
+            } else {
+                None
+            },
             owners: Owners::default(),
+            unsent: false,
         });
     }
     let pods = held.as_mut()?;
     let drained = pods.rows.drain_shown(false);
+    let replica_sets = pods
+        .replica_sets
+        .as_ref()
+        .map(|replica_sets| replica_sets.drain_shown(false));
     let counts_events = object["kind"] == "Deployment";
     let stirred = counts_events
         && match &drained.delta {
             Delta::Reset { .. } => true,
             Delta::Changed { upserted, removed } => !upserted.is_empty() || !removed.is_empty(),
         };
-    let moved = !pods.owners.pods(&drained.delta).is_empty() || stirred;
-    moved.then(|| {
+    pods.unsent |= !pods.owners.pods(&drained.delta).is_empty() || stirred;
+    if let Some(replica_sets) = &replica_sets {
+        pods.unsent |= !pods.owners.replica_sets(&replica_sets.delta).is_empty();
+    }
+    let settled = replica_sets.as_ref().is_none_or(|shown| shown.settled());
+    (pods.unsent && settled).then(|| {
+        pods.unsent = false;
         let running = if counts_events {
             pods.rows.items()
         } else {

@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
-use twigo_cache::fake::Fake;
+use twigo_cache::fake::{Fake, Streams};
 use twigo_kinds::{DEPLOYMENTS, Resource};
 use twigo_kube::client::Budgets;
 
@@ -121,8 +121,7 @@ fn pod(fake: &Fake, name: &str, replica_set: &str, status: &str, restarts: &str)
     );
 }
 
-fn cluster() -> Fake {
-    let fake = Fake::default();
+fn printing_pods(fake: &Fake) {
     fake.print(
         "",
         "pods",
@@ -141,6 +140,11 @@ fn cluster() -> Fake {
             ]
         },
     );
+}
+
+fn cluster() -> Fake {
+    let fake = Fake::default();
+    printing_pods(&fake);
     rolling_out(&fake);
     for (at, restarts) in ["12 (2m ago)", "9 (30s ago)"].into_iter().enumerate() {
         pod(
@@ -196,6 +200,18 @@ fn back_off_row(overview: &Overview) -> Option<String> {
         ),
         other => panic!("{other:?}"),
     }
+}
+
+fn sentence(overview: &Overview) -> String {
+    overview
+        .header
+        .sentence
+        .iter()
+        .filter_map(|span| match span {
+            twigo_ipc::Span::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 struct Page {
@@ -264,21 +280,22 @@ impl Page {
             .unwrap_or_else(|_| panic!("the page counted {wanted:?}, not {:?}", self.sentence))
     }
 
+    async fn sentences_until_it_rests(&mut self) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Ok(Some(batch)) = timeout(Duration::from_secs(30), self.batches.recv()).await {
+            self.opened.ack(batch.seq);
+            said.extend(batch.overview.as_ref().map(sentence));
+        }
+        said
+    }
+
     async fn until_it_says(&mut self, wanted: &str) -> Overview {
         let waited = async {
             loop {
                 let batch = self.batches.recv().await.expect("the page runs");
                 self.opened.ack(batch.seq);
                 if let Some(overview) = batch.overview {
-                    let sentence: String = overview
-                        .header
-                        .sentence
-                        .iter()
-                        .filter_map(|span| match span {
-                            twigo_ipc::Span::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect();
+                    let sentence = sentence(&overview);
                     self.sentence = Some(sentence.clone());
                     if sentence == wanted {
                         return overview;
@@ -552,4 +569,172 @@ async fn the_events_of_a_namespace_are_one_upstream_for_every_deployment_page_in
         3,
         "the second page adds its own events and shares the namespace's"
     );
+}
+
+fn replica_set(fake: &Fake, desired: u64, ready: u64) {
+    put(
+        fake,
+        "apps",
+        "replicasets",
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "ReplicaSet",
+            "metadata": {
+                "name": "checkout-api-1",
+                "namespace": NAMESPACE,
+                "uid": "uid-checkout-api-1",
+                "creationTimestamp": "2026-12-01T10:01:00Z",
+                "annotations": { "deployment.kubernetes.io/revision": "1" },
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": "checkout-api",
+                    "uid": "uid-checkout-api",
+                    "controller": true,
+                }],
+            },
+            "spec": { "replicas": desired, "template": template("checkout-api:1") },
+            "status": { "replicas": desired, "readyReplicas": ready },
+        }),
+    );
+}
+
+fn with_an_evicted_pod(ready: u64) -> Fake {
+    let fake = Fake::default();
+    printing_pods(&fake);
+    fake.print(
+        "apps",
+        "replicasets",
+        &[
+            ("Name", "string"),
+            ("Desired", "integer"),
+            ("Current", "integer"),
+            ("Ready", "integer"),
+        ],
+        |object| {
+            vec![
+                object["metadata"]["name"].clone(),
+                object["spec"]["replicas"].clone(),
+                object["status"]["replicas"].clone(),
+                object["status"]["readyReplicas"].clone(),
+            ]
+        },
+    );
+    put(
+        &fake,
+        "apps",
+        "deployments",
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "checkout-api",
+                "namespace": NAMESPACE,
+                "uid": "uid-checkout-api",
+                "creationTimestamp": "2026-12-01T10:00:00Z",
+                "annotations": { "deployment.kubernetes.io/revision": "1" },
+            },
+            "spec": {
+                "replicas": 3,
+                "selector": { "matchLabels": { "app": "checkout-api" } },
+                "template": template("checkout-api:1"),
+            },
+            "status": {
+                "replicas": 3,
+                "updatedReplicas": 3,
+                "readyReplicas": ready,
+                "availableReplicas": ready,
+                "conditions": [],
+            },
+        }),
+    );
+    replica_set(&fake, 3, ready);
+    for at in 0..3 {
+        pod(
+            &fake,
+            &format!("checkout-api-1-{at}"),
+            "checkout-api-1",
+            "Running",
+            "0",
+        );
+    }
+    pod(
+        &fake,
+        "checkout-api-1-evicted",
+        "checkout-api-1",
+        "Evicted",
+        "0",
+    );
+    fake
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deployment_does_not_count_a_failed_pod_its_replica_set_replaced() {
+    let mut page = Page::open(with_an_evicted_pod(3));
+    let said = page.sentences_until_it_rests().await;
+    assert_eq!(page.hub.subscribers("pods"), 1);
+    assert!(
+        !said.is_empty()
+            && said
+                .iter()
+                .all(|said| said.starts_with("3/3 ready · revision 1")),
+        "{said:?}"
+    );
+
+    replica_set(&page.fake, 3, 2);
+    page.until_it_says("Revision 1 fails; 2 of 3 pods run.")
+        .await;
+}
+
+async fn pods_of(kind: &str, held: &mut Option<PodRows>, hub: &Hub) -> Option<Vec<Controlled>> {
+    let object = json!({ "apiVersion": "apps/v1", "kind": kind });
+    let target = Target {
+        context: "kind-test".to_owned(),
+        namespace: Some(NAMESPACE.to_owned()),
+    };
+    follow_pods(held, true, &object, hub, &target).await
+}
+
+fn failing(pods: &[Controlled]) -> u32 {
+    pods.iter().map(|pods| pods.failing).sum()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pods_say_which_fail_only_once_the_replica_sets_are_listed() {
+    let fake = with_an_evicted_pod(3);
+    fake.streams("apps", Streams::Plain);
+    fake.state().body_takes = Duration::from_secs(10);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("Deployment", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(pods_of("Deployment", &mut held, &hub).await, None);
+
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let said = pods_of("Deployment", &mut held, &hub).await.unwrap();
+    assert_eq!(failing(&said), 0, "{said:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_set_does_not_count_a_failed_pod_it_replaced() {
+    let fake = with_an_evicted_pod(3);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("ReplicaSet", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let said = pods_of("ReplicaSet", &mut held, &hub).await.unwrap();
+    assert_eq!(failing(&said), 0);
+    assert_eq!(hub.subscribers("replicasets"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_whose_pods_no_replica_set_replaces_reads_no_replica_sets() {
+    let fake = with_an_evicted_pod(3);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut held = None;
+    pods_of("StatefulSet", &mut held, &hub).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(pods_of("StatefulSet", &mut held, &hub).await.is_some());
+    assert_eq!(hub.subscribers("pods"), 1);
+    assert_eq!(hub.subscribers("replicasets"), 0);
 }
