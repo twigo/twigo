@@ -141,8 +141,8 @@ async fn read(
     allowed: Option<&[String]>,
 ) -> Result<Trouble, IpcError> {
     let (namespaces, of_allowed) = match allowed {
-        Some(allowed) if namespaces.is_empty() => (allowed, true),
-        _ => (namespaces, false),
+        Some(allowed) => (allowed, true),
+        None => (namespaces, false),
     };
     if namespaces.is_empty() {
         let failing = failing::count(clients, None, &Pool).await?;
