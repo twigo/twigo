@@ -1,10 +1,11 @@
-import type { LucideIcon } from "lucide-react";
+import { TriangleAlert, type LucideIcon } from "lucide-react";
 import {
   isHelmList,
   lowerAscii,
   listQuery,
   showsRows,
   toIpcError,
+  type Attention,
   type Backend,
   type Cause,
   type Column,
@@ -32,6 +33,13 @@ import {
 import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import {
+  NOT_LISTED_YET,
+  PAST_SHARE,
+  PODS_NOT_LISTED,
+  podsNotListedIn,
+  STILL_LISTING,
+} from "./home/attention";
+import {
   DEPLOYMENTS,
   EVENTS,
   kindIcon,
@@ -43,6 +51,7 @@ import { namespaceWords } from "./list/scope";
 import { refResource, refUri } from "./object/useObject";
 import type { ListServices } from "./services";
 import { listUri, parseListUri, parseObjectUri } from "./uri";
+import { viewProblem } from "./viewProblem";
 
 /** A `:` query in k9s's grammar: `po payments /api app=web @prod-eu`. */
 interface K9sQuery {
@@ -368,6 +377,61 @@ const NEEDS_ATTENTION = "Needs attention";
 /** How many causes the empty field shows, each with its pods. */
 const CAUSES = 5;
 
+/**
+ * The row under the causes that says what they leave out, as the home's note
+ * does and in its order: pods not read, a refusal of the item's own reads, or
+ * that they have not listed. None where everything was read.
+ */
+function leftOut({
+  joined,
+  status,
+  causes,
+}: Attention): QuickPickItem | undefined {
+  const id = `${ATTENTION}left-out`;
+  const notice = (label: string): QuickPickItem => ({
+    id,
+    label,
+    icon: TriangleAlert,
+    iconTone: "warn",
+    group: NEEDS_ATTENTION,
+    disabled: true,
+  });
+  switch (joined.state) {
+    case "pastShare":
+      return notice(`${PODS_NOT_LISTED}${PAST_SHARE}`);
+    case "refused":
+      return problemRow(
+        id,
+        {
+          code: joined.error.code,
+          message: `${PODS_NOT_LISTED}${joined.error.message}`,
+        },
+        NEEDS_ATTENTION,
+      );
+    case "refusedIn":
+      return problemRow(
+        id,
+        {
+          code: joined.error.code,
+          message: `${podsNotListedIn(joined.namespaces)}${joined.error.message}`,
+        },
+        NEEDS_ATTENTION,
+      );
+    case "read":
+      break;
+  }
+  const problem = viewProblem(status, "what needs attention");
+  if (problem?.error) {
+    return problemRow(
+      id,
+      { code: problem.error.code, message: problem.body },
+      NEEDS_ATTENTION,
+    );
+  }
+  if (showsRows(status)) return undefined;
+  return notice(causes.length > 0 ? STILL_LISTING : NOT_LISTED_YET);
+}
+
 /** The lists the home counts, which the empty field shows with their totals. */
 const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
 
@@ -429,39 +493,26 @@ export function resourceProvider(
       objects.set(item, { space, target });
       return item;
     };
-    const { joined } = answered;
-    return [
-      ...answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
-        const { workload, finding, failing, pods } = cause;
-        const shown = icon(workload);
-        return [
-          row(workload, finding.title, {
-            ...(shown && { icon: shown }),
-            ...(failing > 0
-              ? {
-                  state: {
-                    tone: "error" as const,
-                    label: `${String(failing)} failing`,
-                  },
-                }
-              : { iconTone: "warn" as const }),
-          }),
-          ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
-        ];
-      }),
-      ...(joined.state === "refusedIn"
-        ? [
-            problemRow(
-              "attention:refused-in",
-              {
-                code: joined.error.code,
-                message: `Failing pods of ${joined.namespaces.join(", ")} are not listed: ${joined.error.message}`,
-              },
-              NEEDS_ATTENTION,
-            ),
-          ]
-        : []),
-    ];
+    const left = leftOut(answered);
+    const causes = answered.causes.slice(0, CAUSES).flatMap((cause: Cause) => {
+      const { workload, finding, failing, pods } = cause;
+      const shown = icon(workload);
+      return [
+        row(workload, finding.title, {
+          ...(shown && { icon: shown }),
+          ...(failing > 0
+            ? {
+                state: {
+                  tone: "error" as const,
+                  label: `${String(failing)} failing`,
+                },
+              }
+            : { iconTone: "warn" as const }),
+        }),
+        ...pods.map((pod) => row(pod, pod.name, { icon: kindIcon(PODS) })),
+      ];
+    });
+    return left ? [...causes, left] : causes;
   };
 
   const homeLists = async (

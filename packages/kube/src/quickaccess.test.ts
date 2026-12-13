@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   IpcError,
   listQuery,
+  type Attention,
   type Cause,
   type ListedRows,
   type Resource,
@@ -14,6 +15,7 @@ import {
   podRow,
   POD_COLUMNS,
   RESOURCES,
+  wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
@@ -740,6 +742,79 @@ test("with the field empty opened before discovery came, the lists and the cause
   expect(items.find((item) => item.group === "Needs attention")?.icon).toBe(
     kindIcon(DEPLOYMENTS),
   );
+});
+
+const SHORT_ROW = "web is short of ready";
+
+const LEFT_OUT: [string, Partial<Attention>, string[], string | undefined][] = [
+  [
+    "pods that were refused",
+    {
+      joined: {
+        state: "refused",
+        error: wire("server.forbidden", "You may not list pods."),
+      },
+    },
+    [SHORT_ROW, "Failing pods are not listed: You may not list pods."],
+    "server.forbidden",
+  ],
+  [
+    "pods past the scope's share",
+    { joined: { state: "pastShare" } },
+    [
+      SHORT_ROW,
+      "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.",
+    ],
+    undefined,
+  ],
+  [
+    "Deployments that were refused",
+    { status: { state: "forbidden", verb: "list", resource: "deployments" } },
+    [SHORT_ROW, "You may not list deployments."],
+    "server.forbidden",
+  ],
+  [
+    "a read that has not listed",
+    { status: { state: "connecting" }, total: 0, causes: [] },
+    ["Not listed yet."],
+    undefined,
+  ],
+  [
+    "a read that is still listing",
+    { status: { state: "syncing", loaded: 40 } },
+    [SHORT_ROW, "Still listing, more may follow."],
+    undefined,
+  ],
+];
+
+test.each(LEFT_OUT)(
+  "with the field empty and %s a row under the causes says why and cannot be chosen",
+  async (_, rest, labels, code) => {
+    const { fake, run } = await kube();
+    fake.reply("attention_query", () =>
+      attention({ total: 1, causes: [SHORT], ...rest }),
+    );
+    counting(fake);
+    const { items } = await run("");
+    const group = items.filter((item) => item.group === "Needs attention");
+    expect(group.map((item) => item.label)).toEqual(labels);
+    expect(group[group.length - 1]).toMatchObject({
+      disabled: true,
+      ...(code && { code }),
+    });
+  },
+);
+
+test("with the field empty a read that listed everything adds no row to the causes", async () => {
+  const { fake, run } = await kube();
+  fake.reply("attention_query", () => attention({ total: 1, causes: [SHORT] }));
+  counting(fake);
+  const { items } = await run("");
+  expect(
+    items
+      .filter((item) => item.group === "Needs attention")
+      .map((item) => item.label),
+  ).toEqual([SHORT_ROW]);
 });
 
 test("the no-prefix provider says how to search, which the widget shows while the field is empty", async () => {

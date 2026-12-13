@@ -9,7 +9,14 @@ import { Button, Count } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
 import { viewProblem } from "../viewProblem";
 import { Sentence } from "../object/values";
-import { unit } from "./attention";
+import {
+  NOT_LISTED_YET,
+  PAST_SHARE,
+  PODS_NOT_LISTED,
+  podsNotListedIn,
+  STILL_LISTING,
+  unit,
+} from "./attention";
 
 /** What the nodes add to what needs attention, which the home counts itself. */
 export interface NodesNotReady {
@@ -79,7 +86,7 @@ function noteOf(
     );
   }
   if (!showsRows(status)) {
-    return rows > 0 ? "Still listing, more may follow." : "Not listed yet.";
+    return rows > 0 ? STILL_LISTING : NOT_LISTED_YET;
   }
   return rows === 0 && nodesCounted ? "Nothing needs attention." : undefined;
 }
@@ -87,19 +94,14 @@ function noteOf(
 function Unread({ joined }: { joined: Attention["joined"] }) {
   switch (joined.state) {
     case "pastShare":
-      return "Failing pods are not listed: the scope names more namespaces than its share of the cluster's watches.";
+      return `${PODS_NOT_LISTED}${PAST_SHARE}`;
     case "refused":
-      return (
-        <ErrorMessage
-          error={joined.error}
-          lead="Failing pods are not listed: "
-        />
-      );
+      return <ErrorMessage error={joined.error} lead={PODS_NOT_LISTED} />;
     case "refusedIn":
       return (
         <ErrorMessage
           error={joined.error}
-          lead={`Failing pods of ${joined.namespaces.join(", ")} are not listed: `}
+          lead={podsNotListedIn(joined.namespaces)}
         />
       );
     case "read":
