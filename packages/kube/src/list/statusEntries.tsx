@@ -334,19 +334,20 @@ export function listEntries({
         ? singularTitle(kind)
         : inText(list.title);
     return [
-      { id: "rows", text: `${list.total.toLocaleString("en")} ${rows}` },
+      {
+        id: "rows",
+        text: `${list.total.toLocaleString("en")} ${rows}`,
+        tooltip: unreadPods(list.joined),
+      },
       ...(counts
         ? ORDER.filter((health) => counts[health].count > 0).map(
             (health): StatusEntry => ({
               id: health,
               text: `${counts[health].count.toLocaleString("en")} ${HEALTH[health].name}`,
               tone: health === "error" ? "error" : "warn",
-              tooltip: [
-                counts[health].values.map((value) => value.value).join(", "),
-                unreadPods(list.joined),
-              ]
-                .filter(Boolean)
-                .join("\n"),
+              tooltip: counts[health].values
+                .map((value) => value.value)
+                .join(", "),
               run: () => {
                 states.setHealth(active, {
                   health,

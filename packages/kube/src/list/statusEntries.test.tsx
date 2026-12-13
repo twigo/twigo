@@ -440,8 +440,8 @@ test.each([
   },
 );
 
-test("a list that reads no pods says why in the tooltip of the health it counts, and one that reads them says nothing", async () => {
-  const tooltip = async (joined: PodsJoin | undefined) => {
+test("a list that reads no pods says why in the tooltip of its rows, and the health it counts only names its values", async () => {
+  const tooltips = async (joined: PodsJoin | undefined) => {
     await openList(
       answering(listing(), (query) => ({
         ...listed(query),
@@ -449,18 +449,41 @@ test("a list that reads no pods says why in the tooltip of the health it counts,
       })),
     );
     const count = screen.getByRole("button", { name: /^[\d,]+ failing$/ });
-    const title = count.getAttribute("title");
+    const rows = screen.getByText(/^[\d,]+ pods$/);
+    const titles = [
+      count.getAttribute("title"),
+      (rows.closest("[title]") ?? rows).getAttribute("title"),
+    ];
+    cleanup();
+    return titles;
+  };
+  const names = "CrashLoopBackOff, ImagePullBackOff, Error";
+  expect(await tooltips(undefined)).toEqual([names, null]);
+  expect(await tooltips({ state: "read" })).toEqual([names, null]);
+  expect(await tooltips({ state: "pastShare" })).toEqual([
+    names,
+    "Pods were not read: the list names more namespaces than its share of the cluster's watches.",
+  ]);
+});
+
+test("a list that reads no pods says so in the tooltip of its rows even where it counts nothing failing", async () => {
+  const tooltip = async (joined: PodsJoin | undefined) => {
+    await openList(
+      answering(listing(), (query) => ({
+        ...listed(query),
+        ...(joined && { joined }),
+      })),
+      "twigo://prod-eu/list/apps/v1/deployments",
+    );
+    const rows = screen.getByText(/^[\d,]+ deployments$/);
+    const title = (rows.closest("[title]") ?? rows).getAttribute("title");
     cleanup();
     return title;
   };
-  expect(await tooltip(undefined)).toBe(
-    "CrashLoopBackOff, ImagePullBackOff, Error",
-  );
-  expect(await tooltip({ state: "read" })).toBe(
-    "CrashLoopBackOff, ImagePullBackOff, Error",
-  );
+  expect(await tooltip(undefined)).toBeNull();
+  expect(await tooltip({ state: "read" })).toBeNull();
   expect(await tooltip({ state: "pastShare" })).toBe(
-    "CrashLoopBackOff, ImagePullBackOff, Error\nPods were not read: the list names more namespaces than its share of the cluster's watches.",
+    "Pods were not read: the list names more namespaces than its share of the cluster's watches.",
   );
 });
 
