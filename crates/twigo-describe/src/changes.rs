@@ -173,36 +173,36 @@ fn compare(old: &Value, new: &Value, at: &mut Vec<Step>, found: &mut Vec<Change>
                 );
             }
         }
-        (Value::Array(old), Value::Array(new)) => match map_keys(at.last())
-            .and_then(|keys| Some((named(old, keys)?, named(new, keys)?)))
-        {
-            Some((old, new)) => {
-                let names = old.iter().map(|keyed| keyed.name.as_str()).chain(
-                    new.iter()
-                        .map(|keyed| keyed.name.as_str())
-                        .filter(|name| item(&old, name).is_none()),
-                );
-                for name in names {
-                    let (old, new) = (item(&old, name), item(&new, name));
-                    let key = new.or(old).map(|keyed| keyed.key.clone());
-                    member(
-                        old.map(|keyed| keyed.item),
-                        new.map(|keyed| keyed.item),
-                        Step::Item {
-                            name: name.to_owned(),
-                            key: key.unwrap_or_default(),
-                        },
-                        at,
-                        found,
+        (Value::Array(old), Value::Array(new)) => {
+            match map_keys(at.last()).and_then(|keys| named(old, new, keys)) {
+                Some((old, new)) => {
+                    let names = old.iter().map(|keyed| keyed.name.as_str()).chain(
+                        new.iter()
+                            .map(|keyed| keyed.name.as_str())
+                            .filter(|name| item(&old, name).is_none()),
                     );
+                    for name in names {
+                        let (old, new) = (item(&old, name), item(&new, name));
+                        let key = new.or(old).map(|keyed| keyed.key.clone());
+                        member(
+                            old.map(|keyed| keyed.item),
+                            new.map(|keyed| keyed.item),
+                            Step::Item {
+                                name: name.to_owned(),
+                                key: key.unwrap_or_default(),
+                            },
+                            at,
+                            found,
+                        );
+                    }
                 }
+                None if old != new => found.push(Change {
+                    steps: at.clone(),
+                    what: What::Changed(None),
+                }),
+                None => {}
             }
-            None if old != new => found.push(Change {
-                steps: at.clone(),
-                what: What::Changed(None),
-            }),
-            None => {}
-        },
+        }
         (old, new) if old != new => found.push(Change {
             steps: at.clone(),
             what: What::Changed(image(at, old, new)),
@@ -240,7 +240,7 @@ fn image(at: &[Step], old: &Value, new: &Value) -> Option<(String, String)> {
         .flatten()
 }
 
-/// An item of a list with a name unique in it, and the key the API server tells it by.
+/// An item of a list with a label unique in it, and the key the API server tells it by.
 struct Keyed<'a> {
     name: String,
     item: &'a Value,
@@ -251,10 +251,21 @@ fn item<'a, 'b>(items: &'b [Keyed<'a>], name: &str) -> Option<&'b Keyed<'a>> {
     items.iter().find(|keyed| keyed.name == name)
 }
 
-/// A list whose items an unrepeated name tells apart, by that name, and a value in each of
-/// `keys`, which the API server keys them by; an item with no name is named by those values,
-/// `8080/TCP` for a port.
-fn named<'a>(items: &'a [Value], keys: &[&str]) -> Option<Vec<Keyed<'a>>> {
+/// Two versions of a list whose items have a value in each of `keys`, which the API server keys
+/// them by, each item labelled so that no list repeats a label: by its name, an item with no name
+/// by those values (`8080/TCP` for a port), or where names repeat, every item by those values
+/// (`/etc/a.conf` for a mount); none where those repeat too.
+fn named<'a>(
+    old: &'a [Value],
+    new: &'a [Value],
+    keys: &[&str],
+) -> Option<(Vec<Keyed<'a>>, Vec<Keyed<'a>>)> {
+    [true, false]
+        .into_iter()
+        .find_map(|by_name| Some((labelled(old, keys, by_name)?, labelled(new, keys, by_name)?)))
+}
+
+fn labelled<'a>(items: &'a [Value], keys: &[&str], by_name: bool) -> Option<Vec<Keyed<'a>>> {
     let named: Vec<Keyed<'a>> = items
         .iter()
         .map(|item| {
@@ -262,7 +273,7 @@ fn named<'a>(items: &'a [Value], keys: &[&str]) -> Option<Vec<Keyed<'a>>> {
                 .iter()
                 .map(|key| Some(((*key).to_owned(), item.get(*key)?.clone())))
                 .collect::<Option<_>>()?;
-            let name = match item["name"].as_str() {
+            let name = match item["name"].as_str().filter(|_| by_name) {
                 Some(name) => name.to_owned(),
                 None => keys
                     .iter()
@@ -868,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_whose_names_repeat_is_compared_whole() {
+    fn a_list_whose_names_repeat_is_told_apart_by_its_keys_and_else_compared_whole() {
         let mount = |path: &str| {
             json!({ "spec": { "containers": [{ "name": "api", "volumeMounts": [
             { "name": "data", "mountPath": "/a" }, { "name": "data", "mountPath": path }
@@ -876,7 +887,19 @@ mod tests {
         };
         assert_eq!(
             said(&mount("/b"), &mount("/c")),
-            ["spec.template.spec.containers[api].volumeMounts"]
+            [
+                "spec.template.spec.containers[api].volumeMounts[/b] (removed)",
+                "spec.template.spec.containers[api].volumeMounts[/c] (added)",
+            ]
+        );
+        let env = |value: &str| {
+            json!({ "spec": { "containers": [{ "name": "api", "env": [
+            { "name": "MODE", "value": "a" }, { "name": "MODE", "value": value }
+        ] }] } })
+        };
+        assert_eq!(
+            said(&env("b"), &env("c")),
+            ["spec.template.spec.containers[api].env"]
         );
     }
 
@@ -1031,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_with_no_name_of_a_keyed_list_is_owned_and_said_by_its_keys() {
+    fn an_item_of_a_keyed_list_with_no_name_or_a_repeated_one_is_owned_and_said_by_its_keys() {
         let container = |ports: Value| json!({ "containers": [{ "name": "api", "ports": ports }] });
         let in_container = |owned: Value| json!({ "f:containers": { "k:{\"name\":\"api\"}": { "f:ports": owned } } });
         for (old, new, ours, theirs, changed) in [
@@ -1085,6 +1108,23 @@ mod tests {
                     r#"k:{"containerPort":9090,"protocol":"TCP"}"#: { ".": {}, "f:containerPort": {} }
                 })),
                 "spec.template.spec.containers[api].ports[8080/TCP].hostPort",
+            ),
+            (
+                json!({ "containers": [{ "name": "api", "volumeMounts": [
+                    { "name": "config", "mountPath": "/etc/a.conf", "subPath": "a.conf" },
+                    { "name": "config", "mountPath": "/etc/b.conf", "subPath": "b.conf" },
+                ] }] }),
+                json!({ "containers": [{ "name": "api", "volumeMounts": [
+                    { "name": "config", "mountPath": "/etc/a.conf", "subPath": "a-v2.conf" },
+                    { "name": "config", "mountPath": "/etc/b.conf", "subPath": "b.conf" },
+                ] }] }),
+                json!({ "f:containers": { "k:{\"name\":\"api\"}": { "f:volumeMounts": {
+                    r#"k:{"mountPath":"/etc/a.conf"}"#: { ".": {}, "f:subPath": {} }
+                } } } }),
+                json!({ "f:containers": { "k:{\"name\":\"api\"}": { "f:volumeMounts": {
+                    r#"k:{"mountPath":"/etc/b.conf"}"#: { ".": {}, "f:subPath": {} }
+                } } } }),
+                "spec.template.spec.containers[api].volumeMounts[/etc/a.conf].subPath",
             ),
         ] {
             let template = |spec: &Value| json!({ "spec": spec });
