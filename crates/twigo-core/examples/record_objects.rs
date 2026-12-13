@@ -690,7 +690,6 @@ async fn apply(admin: &kube::Client, object: Value) {
     apply_as(admin, "twigo-record", object).await;
 }
 
-/// Applies an object by server-side apply as `manager`.
 async fn apply_as(admin: &kube::Client, manager: &str, object: Value) {
     let api_version = object["apiVersion"].as_str().unwrap().to_owned();
     let (group, version) = api_version.split_once('/').unwrap_or(("", &api_version));

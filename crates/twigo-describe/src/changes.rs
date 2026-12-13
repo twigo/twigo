@@ -51,16 +51,13 @@ pub enum Operation {
 pub struct Write {
     pub manager: String,
     pub operation: Operation,
-    /// `status` for what a controller reports, none for the object itself.
     pub subresource: Option<String>,
     /// RFC 3339, when the manager last changed a field it owns.
     pub time: Option<String>,
-    /// It owns a field of `spec.template`.
     pub template: bool,
 }
 
 impl Write {
-    /// An entry of `metadata.managedFields` as the API server writes it.
     pub fn read(entry: &Value) -> Option<Self> {
         let operation = match entry["operation"].as_str()? {
             "Apply" => Operation::Apply,
@@ -85,7 +82,6 @@ impl Write {
     }
 }
 
-/// The writes of `object` that are no status write, newest first, each with its entry's fields.
 fn entries(object: &Value) -> Vec<(Write, &Value)> {
     let mut entries: Vec<(Write, &Value)> = object["metadata"]["managedFields"]
         .as_array()
@@ -108,7 +104,6 @@ fn template_writes(object: &Value) -> Vec<Write> {
         .collect()
 }
 
-/// One step down a pod template: a field, or the item of a list that a name tells apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Field(String),
@@ -132,7 +127,6 @@ enum What {
     Changed(Option<(String, String)>),
 }
 
-/// A field of the pod template that differs between two revisions.
 struct Change {
     steps: Vec<Step>,
     what: What,
@@ -242,7 +236,6 @@ fn member(
     at.pop();
 }
 
-/// The two references of a container's image that changed.
 fn image(at: &[Step], old: &Value, new: &Value) -> Option<(String, String)> {
     matches!(at.last(), Some(Step::Field(name)) if name == "image")
         .then(|| Some((old.as_str()?.to_owned(), new.as_str()?.to_owned())))
@@ -269,7 +262,6 @@ fn named(items: &[Value]) -> Option<Vec<(&str, &Value)>> {
     unique.then_some(named)
 }
 
-/// Whether a manager's fields hold the field of the template at `steps`.
 fn owns(fields: &Value, steps: &[Step]) -> bool {
     steps
         .iter()
@@ -449,7 +441,6 @@ fn restarted(counts: &[u32]) -> Option<String> {
     })
 }
 
-/// The changed fields as the section lists them, the first few and how many more there are.
 fn said(changed: &[Change]) -> Vec<Shown> {
     let mut said: Vec<Shown> = changed
         .iter()
@@ -462,8 +453,7 @@ fn said(changed: &[Change]) -> Vec<Shown> {
     said
 }
 
-/// What changed of a workload that has no revisions to compare: who wrote its template, the
-/// newest writers first and when each did.
+/// A workload with no revisions to compare says who wrote its template, newest first.
 pub(crate) fn writers(object: &Value) -> Option<Section> {
     let writes = template_writes(object);
     let newest = writes.first()?;
