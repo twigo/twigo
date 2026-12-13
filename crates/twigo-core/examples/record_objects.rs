@@ -263,6 +263,11 @@ async fn listed(
     }
 }
 
+/// Longer than the kubelet's longest back-off between restarts, 300 s
+/// ([`MaxContainerBackOff`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/kubelet/apis/config/v1beta1/defaults.go#L45)),
+/// by which a crashing pod changes at least once.
+const BACK_OFF: Duration = Duration::from_secs(330);
+
 /// The crashing pod while it waits out its back-off, which it leaves for
 /// a moment at every restart.
 async fn crash_looping(
@@ -276,9 +281,9 @@ async fn crash_looping(
         {
             return (object, columns);
         }
-        tokio::time::timeout(Duration::from_secs(30), subscription.changed())
+        tokio::time::timeout(BACK_OFF, subscription.changed())
             .await
-            .expect("the pod changes within 30 s");
+            .expect("the pod changes within the kubelet's longest back-off");
     }
     panic!("the pod did not wait out a back-off");
 }
