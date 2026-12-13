@@ -27,7 +27,7 @@ use lines::{Answers, Lines};
 
 const READY: &str = "Ready";
 
-/// What the open items of a core keep for each other: what the last read of each context's writes
+/// What the open items of a core keep for each other: what the last read of each list of writes
 /// found, and the lines that the reads under the causes found.
 #[derive(Default)]
 pub(crate) struct Kept {

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 use twigo_cache::fake::Fake;
-use twigo_cache::hub::{Hub, LINGER};
+use twigo_cache::hub::{Connect, ConnectError, Hub, LINGER};
 use twigo_ipc::{Cause, Change, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
 use twigo_kube::client::{Budgets, Clients};
 
@@ -1316,13 +1316,17 @@ async fn changes_of(fake: &Fake) -> Attention {
         .await
 }
 
-fn metadata_reads(fake: &Fake, resource: &str) -> usize {
-    let path = format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}?limit=500");
+fn metadata_reads_in(fake: &Fake, namespace: &str, resource: &str) -> usize {
+    let path = format!("/apis/apps/v1/namespaces/{namespace}/{resource}?limit=500");
     fake.state()
         .requests
         .iter()
         .filter(|(_, uri)| *uri == path)
         .count()
+}
+
+fn metadata_reads(fake: &Fake, resource: &str) -> usize {
+    metadata_reads_in(fake, NAMESPACE, resource)
 }
 
 #[tokio::test(start_paused = true)]
@@ -1672,6 +1676,113 @@ async fn the_writes_are_read_at_most_once_a_minute_for_a_scope_however_often_it_
             .count(),
         1
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_of_writes_that_a_hide_cut_short_goes_on_at_the_next_show() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    fake.state().body_takes = Duration::from_secs(10);
+    let kept = Arc::new(Kept::default());
+    let open = || {
+        Attended::open_with(
+            &fake,
+            Budgets::default(),
+            &[NAMESPACE, "other"],
+            Arc::clone(&kept),
+        )
+    };
+    let first = open().await;
+    tokio::time::sleep(Duration::from_secs(25)).await;
+    drop(first);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let mut second = open().await;
+    second
+        .until("the writes", |attention| {
+            matches!(attention.changes, Changes::Read { .. })
+        })
+        .await;
+    for namespace in [NAMESPACE, "other"] {
+        assert_eq!(
+            metadata_reads_in(&fake, namespace, "deployments"),
+            1,
+            "{namespace}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_writes_of_a_scope_shown_again_within_the_minute_are_not_read_again_whatever_was_shown_between()
+ {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let kept = Arc::new(Kept::default());
+    for namespace in [NAMESPACE, "other", NAMESPACE, "other", NAMESPACE] {
+        let mut attended =
+            Attended::open_with(&fake, Budgets::default(), &[namespace], Arc::clone(&kept)).await;
+        attended
+            .until("the writes", |attention| {
+                matches!(attention.changes, Changes::Read { .. })
+            })
+            .await;
+        drop(attended);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    for namespace in [NAMESPACE, "other"] {
+        assert_eq!(
+            metadata_reads_in(&fake, namespace, "deployments"),
+            1,
+            "{namespace}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_context_that_waits_for_its_clients_holds_back_no_other_contexts_writes() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let (_, clients) = fake.hub(Budgets::default());
+    let connect: Connect = Arc::new(move |context| {
+        let clients = Arc::clone(&clients);
+        Box::pin(async move {
+            if context.as_str() == "signing-in" {
+                std::future::pending::<()>().await;
+            }
+            Ok::<_, ConnectError>(clients)
+        })
+    });
+    let hub = Hub::new(connect);
+    let kept = Kept::default();
+    let namespaces = [NAMESPACE.to_owned()];
+    let waiting = kept.hours.of(&hub, "signing-in", &namespaces);
+    tokio::pin!(waiting);
+    assert!(timeout(Duration::from_secs(1), &mut waiting).await.is_err());
+    let read = timeout(
+        Duration::from_secs(5),
+        kept.hours.of(&hub, CONTEXT, &namespaces),
+    )
+    .await
+    .expect("another context's read does not wait");
+    assert!(read.is_ok());
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,7 +1,7 @@
 //! What the last hour wrote into a scope's workloads (ARCHITECTURE 4.1): the managedFields of its
-//! Deployments, StatefulSets and DaemonSets, read once in pages with no upstream and no watch, at
-//! most once a minute for a context however often the home shows, and folded with the causes and
-//! the ReplicaSets that the item reads.
+//! Deployments, StatefulSets and DaemonSets, read once in pages with no upstream and no watch, each
+//! list at most once a minute however often the home shows, and folded with the causes and the
+//! ReplicaSets that the item reads.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -31,7 +31,7 @@ const RIGHT_AFTER: SignedDuration = SignedDuration::from_secs(30);
 
 const KINDS: [&Kind; 3] = [&DEPLOYMENTS, &STATEFUL_SETS, &DAEMON_SETS];
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Item {
     kind: &'static Kind,
     namespace: Option<Box<str>>,
@@ -44,101 +44,118 @@ pub(super) struct Item {
 
 type Read = Result<Arc<[Item]>, IpcError>;
 
-/// What each context's last read found, the newest write first.
+/// What each list's last read found, by context and path, the newest write first.
 #[derive(Default)]
 pub(crate) struct Hours {
-    /// Held through a read, so that two items open at once read a context once.
-    reading: tokio::sync::Mutex<()>,
-    held: Mutex<HashMap<String, Held>>,
+    /// A list's slot is held through its read, so that two items open at once read it once, and
+    /// a read that an item's end cuts short leaves the lists it had read.
+    lists: Mutex<HashMap<(String, String), Slot>>,
 }
 
 struct Held {
-    namespaces: Vec<String>,
     until: Instant,
     read: Read,
 }
 
+type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
+
 impl Hours {
-    /// The writes of `namespaces` of `context`, read where the last read of the context was of
-    /// other namespaces or began more than a minute ago.
-    async fn of(&self, hub: &Hub, context: &str, namespaces: &[String]) -> Read {
-        let _reading = self.reading.lock().await;
+    /// The writes of `namespaces` of `context`, each list read where its last read began more than
+    /// a minute ago or was never read, of the kinds of [`KINDS`], a namespace after another where
+    /// the scope names some, the newest first. What a list refused is left out while another's was
+    /// read.
+    pub(super) async fn of(&self, hub: &Hub, context: &str, namespaces: &[String]) -> Read {
+        let scopes: Vec<Scope> = if namespaces.is_empty() {
+            vec![Scope::Cluster]
+        } else {
+            namespaces.iter().cloned().map(Scope::Namespace).collect()
+        };
+        let mut items = Vec::new();
+        let mut listed = false;
+        let mut refused = None;
+        for kind in KINDS {
+            for scope in &scopes {
+                match self
+                    .list(hub, context, kind, &kind.resource().path(scope))
+                    .await
+                {
+                    Ok(writes) => {
+                        listed = true;
+                        items.extend(writes.iter().cloned());
+                    }
+                    Err(error) => refused = refused.or(Some(error)),
+                }
+            }
+        }
+        match refused {
+            Some(error) if !listed => Err(error),
+            _ => {
+                items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
+                Ok(items.into())
+            }
+        }
+    }
+
+    async fn list(&self, hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
+        let slot = self.slot(context, path);
+        let mut held = slot.lock().await;
         let began = Instant::now();
-        if let Some(held) = self
-            .held
-            .lock()
-            .expect("hours lock")
-            .get(context)
-            .filter(|held| held.namespaces == namespaces && began < held.until)
-        {
+        if let Some(held) = held.as_ref().filter(|held| began < held.until) {
             return held.read.clone();
         }
-        let read = read(hub, context, namespaces).await;
-        self.held.lock().expect("hours lock").insert(
-            context.to_owned(),
-            Held {
-                namespaces: namespaces.to_vec(),
-                until: began + EVERY,
-                read: read.clone(),
-            },
-        );
+        let read = list(hub, context, kind, path).await;
+        *held = Some(Held {
+            until: began + EVERY,
+            read: read.clone(),
+        });
         read
+    }
+
+    /// The slot of a list, which lets go of those whose minute has passed.
+    fn slot(&self, context: &str, path: &str) -> Slot {
+        let now = Instant::now();
+        let mut lists = self.lists.lock().expect("hours lock");
+        lists.retain(|_, slot| {
+            slot.try_lock().map_or(true, |held| {
+                held.as_ref().is_none_or(|held| now < held.until)
+            })
+        });
+        Arc::clone(
+            lists
+                .entry((context.to_owned(), path.to_owned()))
+                .or_default(),
+        )
     }
 }
 
-/// The writes of the last hour of every kind of [`KINDS`], a namespace after another where the scope
-/// names some, the newest first. What a kind's list refused is left out while another's was read.
-async fn read(hub: &Hub, context: &str, namespaces: &[String]) -> Read {
+/// The writes of the last hour of the list at `path`.
+async fn list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
     let clients = hub
         .clients(context)
         .await
         .map_err(ConnectError::into_error)?;
-    let scopes: Vec<Scope> = if namespaces.is_empty() {
-        vec![Scope::Cluster]
-    } else {
-        namespaces.iter().cloned().map(Scope::Namespace).collect()
+    let collection = Collection {
+        path,
+        format: Format::Metadata,
+        selectors: Selectors::NONE,
     };
+    let read = once::paged_in(&clients, &collection, &mut WriteDecoder, usize::MAX, &Pool).await?;
     let mut items = Vec::new();
-    let mut listed = false;
-    let mut refused = None;
-    for kind in KINDS {
-        for scope in &scopes {
-            let path = kind.resource().path(scope);
-            let collection = Collection {
-                path: &path,
-                format: Format::Metadata,
-                selectors: Selectors::NONE,
-            };
-            match once::paged_in(&clients, &collection, &mut WriteDecoder, usize::MAX, &Pool).await
-            {
-                Ok(read) => {
-                    listed = true;
-                    for object in read.items {
-                        for write in object.writes {
-                            let Some(at) = write.time else { continue };
-                            items.push(Item {
-                                kind,
-                                namespace: object.namespace.clone(),
-                                name: object.name.clone(),
-                                uid: object.uid.clone(),
-                                at,
-                                manager: write.manager,
-                                template: write.template,
-                            });
-                        }
-                    }
-                }
-                Err(error) => refused = refused.or(Some(error)),
-            }
+    for object in read.items {
+        for write in object.writes {
+            let Some(at) = write.time else { continue };
+            items.push(Item {
+                kind,
+                namespace: object.namespace.clone(),
+                name: object.name.clone(),
+                uid: object.uid.clone(),
+                at,
+                manager: write.manager,
+                template: write.template,
+            });
         }
     }
-    match refused {
-        Some(error) if !listed => Err(error),
-        _ => {
-            items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
-            Ok(items.into())
-        }
-    }
+    Ok(items.into())
 }
 
 /// What an open attention says of the writes: its read, which the item polls, and the fold of what
@@ -241,4 +258,27 @@ fn made(item: &Item, owners: &Owners) -> Option<u64> {
         })
         .min_by_key(|(created, _)| *created)
         .and_then(|(_, replica_set)| revision(replica_set))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_whose_minute_has_passed_is_let_go_when_the_next_one_is_asked_for() {
+        let hours = Hours::default();
+        *hours.slot("kind-a", "/deployments").lock().await = Some(Held {
+            until: Instant::now() + EVERY,
+            read: Ok(Arc::from([])),
+        });
+        let held = |hours: &Hours| hours.lists.lock().unwrap().len();
+        hours.slot("kind-a", "/statefulsets");
+        assert_eq!(held(&hours), 2);
+        tokio::time::sleep(EVERY - Duration::from_secs(1)).await;
+        hours.slot("kind-b", "/daemonsets");
+        assert_eq!(held(&hours), 3, "a second short of its minute");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        hours.slot("kind-b", "/daemonsets");
+        assert_eq!(held(&hours), 2, "the list read a minute ago is gone");
+    }
 }
