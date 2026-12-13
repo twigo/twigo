@@ -338,28 +338,41 @@ fn still_running(
     failed: u64,
     running: &HashMap<Box<str>, u32>,
 ) -> String {
+    let counted = |replica_set: &Row| {
+        replica_set
+            .meta
+            .uid
+            .as_deref()
+            .and_then(|uid| running.get(uid))
+            .copied()
+            .unwrap_or_default()
+    };
+    let own: u32 = owners
+        .replica_sets_of(uid)
+        .filter(|replica_set| revision(replica_set) == Some(failed))
+        .map(counted)
+        .sum();
     let mut others: Vec<(Option<u64>, u32)> = owners
         .replica_sets_of(uid)
         .filter(|replica_set| revision(replica_set) != Some(failed))
-        .filter_map(|replica_set| {
-            let count = *running.get(replica_set.meta.uid.as_deref()?)?;
-            Some((revision(replica_set), count))
-        })
+        .map(|replica_set| (revision(replica_set), counted(replica_set)))
+        .filter(|(_, count)| *count > 0)
         .collect();
     others.sort_unstable();
-    let total: u32 = others.iter().map(|(_, count)| count).sum();
+    let total = own + others.iter().map(|(_, count)| count).sum::<u32>();
+    let run = if total == 1 { "runs" } else { "run" };
+    let earlier = |other: Option<u64>| other.is_some_and(|other| other < failed);
     match others.as_slice() {
-        [] => "no pod of an earlier revision runs".to_owned(),
-        [(Some(revision), _)] => format!(
-            "{} still {} revision {revision}",
-            pods_of(total),
-            if total == 1 { "runs" } else { "run" }
-        ),
-        _ => format!(
-            "{} still {} an earlier revision",
-            pods_of(total),
-            if total == 1 { "runs" } else { "run" }
-        ),
+        _ if total == 0 => "no pod runs".to_owned(),
+        _ if own > 0 => format!("{} {run}", pods_of(total)),
+        [(Some(other), _)] if earlier(Some(*other)) => {
+            format!("{} still {run} revision {other}", pods_of(total))
+        }
+        [(Some(other), _)] => format!("{} {run} revision {other}", pods_of(total)),
+        _ if others.iter().all(|(other, _)| earlier(*other)) => {
+            format!("{} still {run} an earlier revision", pods_of(total))
+        }
+        _ => format!("{} {run} other revisions", pods_of(total)),
     }
 }
 

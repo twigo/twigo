@@ -625,8 +625,59 @@ async fn the_revisions_that_still_run_follow_the_pods_that_go() {
     fake.delete("pods", Some(NAMESPACE), "checkout-api-3-2");
     attended
         .until("none runs", |attention| {
-            detail(attention)
-                .is_some_and(|said| said.contains("no pod of an earlier revision runs"))
+            detail(attention).is_some_and(|said| said.contains("no pod runs"))
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_revision_whose_own_pods_run_says_they_run_and_a_newer_one_never_still_runs() {
+    let fake = cluster();
+    crashing(&fake);
+    pod(
+        &fake,
+        "checkout-api-4-2",
+        Some(("ReplicaSet", "checkout-api-4")),
+        "Running",
+        "2026-12-01T10:05:00Z",
+    );
+    let mut attended = Attended::open(&fake).await;
+    let detail = |attention: &Attention| {
+        attention
+            .causes
+            .first()
+            .map(|cause| said(&cause.finding.detail))
+    };
+    attended
+        .until("four run", |attention| {
+            detail(attention).is_some_and(|said| said.contains("; 4 pods run."))
+        })
+        .await;
+
+    let fake = cluster();
+    deployment(&fake, "checkout-api", 5, 3);
+    replica_set(&fake, "checkout-api-3", Some("checkout-api"), 3);
+    replica_set(&fake, "checkout-api-4", Some("checkout-api"), 4);
+    pod(
+        &fake,
+        "checkout-api-3-0",
+        Some(("ReplicaSet", "checkout-api-3")),
+        "CrashLoopBackOff",
+        "2026-12-01T09:00:00Z",
+    );
+    for at in 0..3 {
+        pod(
+            &fake,
+            &format!("checkout-api-4-{at}"),
+            Some(("ReplicaSet", "checkout-api-4")),
+            "Running",
+            "2026-12-01T10:00:00Z",
+        );
+    }
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("the newer runs", |attention| {
+            detail(attention).is_some_and(|said| said.contains("3 pods run revision 4"))
         })
         .await;
 }
