@@ -24,7 +24,7 @@ import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
 
-withScreenSize();
+const layout = withScreenSize();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -612,6 +612,39 @@ test("what changed lists the last hour's writes as they come, each with what, wh
     "The API server keeps each manager's last write only",
   );
   expect(changed()?.textContent).not.toContain("are shown");
+});
+
+test("what changed draws its rows wide only where the section has room for its longest workload whole, and folds them before it would cut one", async () => {
+  await mountKube(
+    ready(
+      attentionBatch({
+        changes: {
+          state: "read",
+          total: 2,
+          writes: [
+            write(),
+            write({ workload: { ...CRASHING.workload, name: "web" } }),
+          ],
+        },
+      }),
+      NO_NODES,
+    ),
+  );
+  const list = changed()?.querySelector("ul[data-stage]");
+  const widest = changed()?.querySelector("[aria-hidden] .w-max");
+  if (!list || !widest) throw new Error("no list, or no copy of the wide rows");
+  expect(widest.textContent).toContain("checkout-api payments");
+  expect(widest.textContent).toContain("web payments");
+  const stage = (room: number) => {
+    layout.resize(list, room);
+    return list.getAttribute("data-stage");
+  };
+  layout.resize(widest, 700);
+  expect(stage(800)).toBe("wide");
+  expect(stage(701)).toBe("wide");
+  expect(stage(690)).toBe("folded");
+  expect(stage(716)).toBe("folded");
+  expect(stage(720)).toBe("wide");
 });
 
 test("what changed does not call a write shown for the cause it began one of the newest", async () => {
