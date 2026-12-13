@@ -43,14 +43,14 @@ struct Counted {
 }
 
 /// Why a space is not read even when its minute has passed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Stop {
     /// A failed credential or a `401`, which a read would only meet again
     /// until the person uses the space: while it is not the active one.
     UntilActive,
-    /// A `403`: while the context has the clients that met it, and the hub keeps no namespaces the
-    /// person may list pods in, which all namespaces are then read as.
-    Forbidden(Build),
+    /// A `403`: while the context has the clients that met it and the hub keeps what it kept then,
+    /// the namespaces the person may list pods in that a scope of all namespaces is read as, or none.
+    Forbidden(Build, Option<Vec<String>>),
 }
 
 impl Counts {
@@ -81,9 +81,9 @@ impl Counts {
                 trouble: None,
                 stop: None,
             });
-            let stopped = match counted.stop {
+            let stopped = match &counted.stop {
                 Some(Stop::UntilActive) => !active,
-                Some(Stop::Forbidden(build)) => build == clients.build() && kept.is_none(),
+                Some(Stop::Forbidden(build, at)) => *build == clients.build() && *at == kept,
                 None => false,
             };
             if stopped {
@@ -100,7 +100,7 @@ impl Counts {
             Err(error) => {
                 let stop = match twigo_kube::errors::class(error.code) {
                     Class::Credential { .. } => Some(Stop::UntilActive),
-                    Class::Forbidden => Some(Stop::Forbidden(clients.build())),
+                    Class::Forbidden => Some(Stop::Forbidden(clients.build(), kept)),
                     _ => None,
                 };
                 (Trouble::Failed { error }, stop)
@@ -110,14 +110,14 @@ impl Counts {
         let counted = spaces
             .get_mut(&scope.space)
             .expect("a space read stays counted");
-        if let (Some(stop), Trouble::Failed { error }) = (stop, &trouble)
-            && counted.stop != Some(stop)
+        if let (Some(stop), Trouble::Failed { error }) = (&stop, &trouble)
+            && counted.stop.as_ref() != Some(stop)
         {
             match stop {
                 Stop::UntilActive => {
                     tracing::info!(space = %scope.space, code = ?error.code, "counts the failing pods of a space only while it is the active one");
                 }
-                Stop::Forbidden(_) => {
+                Stop::Forbidden(..) => {
                     tracing::info!(space = %scope.space, code = ?error.code, "stopped counting the failing pods of a space while its context keeps these clients");
                 }
             }
@@ -457,6 +457,53 @@ mod tests {
         let (trouble, _) = counts
             .count(&all_namespaces(), &clients, true, || {
                 Some(vec!["a".to_owned()])
+            })
+            .await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 1,
+                refused: Vec::new()
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_kept_set_whose_every_namespace_refuses_stays_stopped_until_the_hub_keeps_another() {
+        let fake = Fake::default();
+        printing_pods(&fake);
+        for name in ["a", "b", "c"] {
+            failing_pod(&fake, name);
+        }
+        for name in ["a", "b"] {
+            fake.state()
+                .forbidden
+                .insert(format!("/api/v1/namespaces/{name}/pods"));
+        }
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        for round in 0..3 {
+            let (trouble, _) = counts
+                .count(&all_namespaces(), &clients, true, || {
+                    Some(vec!["a".to_owned(), "b".to_owned()])
+                })
+                .await;
+            assert!(
+                matches!(trouble, Some(Trouble::Failed { .. })),
+                "{round}: {trouble:?}"
+            );
+            tokio::time::sleep(EVERY).await;
+        }
+        let read = reads(&fake);
+        assert_eq!(
+            read.len(),
+            2,
+            "a 403 in every kept namespace holds: {read:?}"
+        );
+
+        let (trouble, _) = counts
+            .count(&all_namespaces(), &clients, true, || {
+                Some(vec!["c".to_owned()])
             })
             .await;
         assert_eq!(
