@@ -181,14 +181,16 @@ function RailTile({
           </SpaceTile>
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" className="flex items-center gap-2">
-        <span>{space.contexts.join(" + ")}</span>
-        {words && <span className="text-support">{words}</span>}
-        {shortcut && <span className="text-support">{shortcut}</span>}
-        {state && <span className="text-support">{state.label}</span>}
-        {counted && <span className="text-support">{counted.words}</span>}
+      <TooltipContent side="right" className="max-w-none">
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <span>{space.contexts.join(" + ")}</span>
+          {words && <span className="text-support">{words}</span>}
+          {shortcut && <span className="text-support">{shortcut}</span>}
+          {state && <span className="text-support">{state.label}</span>}
+          {counted && <span className="text-support">{counted.words}</span>}
+        </div>
         {failing?.uncounted && (
-          <span className="text-support">{failing.uncounted}</span>
+          <p className="max-w-sm text-support">{failing.uncounted}</p>
         )}
       </TooltipContent>
     </Tooltip>
