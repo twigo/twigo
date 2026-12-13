@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use twigo_cache::owners::{Failing, Owners, controller, revision};
-use twigo_cache::table::{Cell, Row};
+use twigo_cache::table::{self, Cell, Row};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::pod::failure;
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
@@ -60,8 +60,7 @@ fn ratio(row: &Row, ready_at: Option<usize>) -> Option<(u64, u64)> {
     let Cell::Text(text) = row.cells.get(ready_at?)? else {
         return None;
     };
-    let (ready, total) = text.split_once('/')?;
-    Some((ready.parse().ok()?, total.parse().ok()?))
+    table::ratio(text)
 }
 
 struct Workload<'a> {

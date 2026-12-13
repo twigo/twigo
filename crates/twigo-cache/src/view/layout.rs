@@ -15,7 +15,7 @@ use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
 use crate::printed;
-use crate::table::{Cell, Column, ColumnKind, Row};
+use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
 /// The column a list without a sort of its own is sorted by, and which
 /// the text filter always reads.
@@ -353,9 +353,7 @@ impl Layout {
     pub(super) fn short(&self, row: &Row) -> Option<bool> {
         let at = self.ratio?;
         Some(match row.cells.get(at) {
-            Some(Cell::Text(text)) => text
-                .split_once('/')
-                .is_some_and(|(ready, wanted)| ready != wanted),
+            Some(Cell::Text(text)) => ratio(text).is_some_and(|(ready, wanted)| ready != wanted),
             _ => false,
         })
     }

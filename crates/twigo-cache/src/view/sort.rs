@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 
 use crate::printed::{Printed, count};
-use crate::table::Cell;
+use crate::table::{Cell, ratio};
 
 /// Variants order first: empty cells, numbers, ratios, then text.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,10 +53,11 @@ impl SortKey {
         if let Some(printed) = Printed::parse(text) {
             return printed.keyed(printed.ago);
         }
-        if let Some((ready, total)) = text.split_once('/')
-            && let (Some(ready), Some(total)) = (count(ready), count(total))
-        {
-            return SortKey::Ratio { ready, total };
+        if let Some((ready, total)) = ratio(text) {
+            return SortKey::Ratio {
+                ready: ready as f64,
+                total: total as f64,
+            };
         }
         SortKey::Text(text.into())
     }

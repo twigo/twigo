@@ -467,3 +467,14 @@ impl<'de> Deserialize<'de> for Cell {
         deserializer.deserialize_any(CellVisitor)
     }
 }
+
+/// What a cell that counts ready of wanted says, `3/5`: both counts, where both are digits.
+pub fn ratio(text: &str) -> Option<(u64, u64)> {
+    let count = |text: &str| {
+        text.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| text.parse().ok())?
+    };
+    let (ready, wanted) = text.split_once('/')?;
+    Some((count(ready)?, count(wanted)?))
+}
