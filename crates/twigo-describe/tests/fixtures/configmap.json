@@ -12,7 +12,7 @@
     },
     "kind": "ConfigMap",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:30Z",
+      "creationTimestamp": "2026-12-13T06:14:07Z",
       "managedFields": [
         {
           "apiVersion": "v1",
@@ -28,13 +28,13 @@
           },
           "manager": "twigo-record",
           "operation": "Apply",
-          "time": "2026-11-17T21:08:30Z"
+          "time": "2026-12-13T06:14:07Z"
         }
       ],
       "name": "settings",
       "namespace": "overview",
-      "resourceVersion": "954",
-      "uid": "7d39c70a-1048-4709-b0ad-77ad6500318e"
+      "resourceVersion": "958",
+      "uid": "5433f3ca-2b75-4ec3-a68b-2a17da02df95"
     }
   },
   "printed": [

@@ -3,18 +3,18 @@
     {
       "count": 1,
       "fieldPath": "spec.containers{app}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:08:32Z",
-      "message": "Container image \"registry.k8s.io/pause:3.10\" already present on machine and can be accessed by the pod",
-      "reason": "Pulled",
+      "first": "2026-12-13T06:14:09Z",
+      "last": "2026-12-13T06:14:09Z",
+      "message": "Container started",
+      "reason": "Started",
       "source": "kubelet",
       "type": "Normal"
     },
     {
       "count": 1,
       "fieldPath": "spec.containers{app}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:08:32Z",
+      "first": "2026-12-13T06:14:09Z",
+      "last": "2026-12-13T06:14:09Z",
       "message": "Container created",
       "reason": "Created",
       "source": "kubelet",
@@ -23,19 +23,19 @@
     {
       "count": 1,
       "fieldPath": "spec.containers{app}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:08:32Z",
-      "message": "Container started",
-      "reason": "Started",
+      "first": "2026-12-13T06:14:09Z",
+      "last": "2026-12-13T06:14:09Z",
+      "message": "Container image \"registry.k8s.io/pause:3.10\" already present on machine and can be accessed by the pod",
+      "reason": "Pulled",
       "source": "kubelet",
       "type": "Normal"
     },
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:08:31Z",
-      "last": "2026-11-17T21:08:31Z",
-      "message": "Successfully assigned overview/web-54454cf656-2lllp to twigo-overviews-control-plane",
+      "first": "2026-12-13T06:14:08Z",
+      "last": "2026-12-13T06:14:08Z",
+      "message": "Successfully assigned overview/web-54454cf656-6cmzk to twigo-overviews-control-plane",
       "reason": "Scheduled",
       "source": "default-scheduler",
       "type": "Normal"
@@ -54,7 +54,7 @@
                 "deployment.kubernetes.io/max-replicas": "3",
                 "deployment.kubernetes.io/revision": "2"
               },
-              "creationTimestamp": "2026-11-17T21:08:31Z",
+              "creationTimestamp": "2026-12-13T06:14:08Z",
               "generation": 2,
               "labels": {
                 "app": "web",
@@ -79,7 +79,7 @@
                       },
                       "f:ownerReferences": {
                         ".": {},
-                        "k:{\"uid\":\"a6f4a88c-f73f-4549-9796-018afb268d2e\"}": {}
+                        "k:{\"uid\":\"2bd519ff-7601-400c-8b8d-d343022c1d53\"}": {}
                       }
                     },
                     "f:spec": {
@@ -198,7 +198,7 @@
                   },
                   "manager": "kube-controller-manager",
                   "operation": "Update",
-                  "time": "2026-11-17T21:08:32Z"
+                  "time": "2026-12-13T06:14:08Z"
                 },
                 {
                   "apiVersion": "apps/v1",
@@ -216,7 +216,7 @@
                   "manager": "kube-controller-manager",
                   "operation": "Update",
                   "subresource": "status",
-                  "time": "2026-11-17T21:08:33Z"
+                  "time": "2026-12-13T06:14:09Z"
                 }
               ],
               "name": "web-54454cf656",
@@ -228,11 +228,11 @@
                   "controller": true,
                   "kind": "Deployment",
                   "name": "web",
-                  "uid": "a6f4a88c-f73f-4549-9796-018afb268d2e"
+                  "uid": "2bd519ff-7601-400c-8b8d-d343022c1d53"
                 }
               ],
-              "resourceVersion": "1159",
-              "uid": "145101ff-9ee8-4b8c-be9b-5448f3b09354"
+              "resourceVersion": "1045",
+              "uid": "ac723b3d-bba6-4793-9185-d6b1e934912b"
             },
             "spec": {
               "replicas": 2,
@@ -380,7 +380,7 @@
       "annotations": {
         "twigo.io/revision": "2"
       },
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:14:08Z",
       "generateName": "web-54454cf656-",
       "generation": 1,
       "labels": {
@@ -405,7 +405,7 @@
               },
               "f:ownerReferences": {
                 ".": {},
-                "k:{\"uid\":\"145101ff-9ee8-4b8c-be9b-5448f3b09354\"}": {}
+                "k:{\"uid\":\"ac723b3d-bba6-4793-9185-d6b1e934912b\"}": {}
               }
             },
             "f:spec": {
@@ -508,7 +508,7 @@
           },
           "manager": "kube-controller-manager",
           "operation": "Update",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:14:08Z"
         },
         {
           "apiVersion": "v1",
@@ -565,7 +565,7 @@
               "f:podIP": {},
               "f:podIPs": {
                 ".": {},
-                "k:{\"ip\":\"10.244.0.10\"}": {
+                "k:{\"ip\":\"10.244.0.11\"}": {
                   ".": {},
                   "f:ip": {}
                 }
@@ -587,10 +587,10 @@
           "manager": "kubelet",
           "operation": "Update",
           "subresource": "status",
-          "time": "2026-11-17T21:08:32Z"
+          "time": "2026-12-13T06:14:09Z"
         }
       ],
-      "name": "web-54454cf656-2lllp",
+      "name": "web-54454cf656-6cmzk",
       "namespace": "overview",
       "ownerReferences": [
         {
@@ -599,11 +599,11 @@
           "controller": true,
           "kind": "ReplicaSet",
           "name": "web-54454cf656",
-          "uid": "145101ff-9ee8-4b8c-be9b-5448f3b09354"
+          "uid": "ac723b3d-bba6-4793-9185-d6b1e934912b"
         }
       ],
-      "resourceVersion": "1456",
-      "uid": "d6a686fe-a22b-47df-89ee-d78bb6b2e422"
+      "resourceVersion": "1940",
+      "uid": "00f9ddfa-de05-424e-b393-65b4dbd7063b"
     },
     "spec": {
       "containers": [
@@ -683,7 +683,7 @@
             },
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-l4sc8",
+              "name": "kube-api-access-2skc8",
               "readOnly": true
             }
           ]
@@ -726,7 +726,7 @@
           "name": "settings"
         },
         {
-          "name": "kube-api-access-l4sc8",
+          "name": "kube-api-access-2skc8",
           "projected": {
             "defaultMode": 420,
             "sources": [
@@ -773,35 +773,35 @@
       "conditions": [
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:32Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodReadyToStartContainers"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:14:08Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "Initialized"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:32Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "Ready"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:32Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "ContainersReady"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:14:08Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodScheduled"
@@ -813,7 +813,7 @@
             "cpu": "10m",
             "memory": "16Mi"
           },
-          "containerID": "containerd://5c596f6703838f4c10043e93bbac4ce9364c2665bf9e070e302cee1c5dd7fac9",
+          "containerID": "containerd://7f756ca0a127a2f245b7c2fb434dc5040eb99ad8a1f761c5bd7de0ce82c4fb54",
           "image": "registry.k8s.io/pause:3.10",
           "imageID": "sha256:afb61768ce381961ca0beff95337601f29dc70ff3ed14e5e4b3e5699057e6aa8",
           "lastState": {},
@@ -832,7 +832,7 @@
           "started": true,
           "state": {
             "running": {
-              "startedAt": "2026-11-17T21:08:32Z"
+              "startedAt": "2026-12-13T06:14:09Z"
             }
           },
           "user": {
@@ -853,25 +853,25 @@
             },
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-l4sc8",
+              "name": "kube-api-access-2skc8",
               "readOnly": true,
               "recursiveReadOnly": "Disabled"
             }
           ]
         }
       ],
-      "hostIP": "172.18.0.2",
+      "hostIP": "172.18.0.4",
       "hostIPs": [
         {
-          "ip": "172.18.0.2"
+          "ip": "172.18.0.4"
         }
       ],
       "observedGeneration": 1,
       "phase": "Running",
-      "podIP": "10.244.0.10",
+      "podIP": "10.244.0.11",
       "podIPs": [
         {
-          "ip": "10.244.0.10"
+          "ip": "10.244.0.11"
         }
       ],
       "qosClass": "Burstable",
@@ -883,7 +883,7 @@
           "memory": "16Mi"
         }
       },
-      "startTime": "2026-11-17T21:08:31Z"
+      "startTime": "2026-12-13T06:14:08Z"
     }
   },
   "printed": [
@@ -901,7 +901,7 @@
     },
     {
       "column": "IP",
-      "value": "10.244.0.10"
+      "value": "10.244.0.11"
     },
     {
       "column": "Node",

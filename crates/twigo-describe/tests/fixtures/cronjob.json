@@ -3,9 +3,9 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:11:03Z",
-      "last": "2026-11-17T21:11:03Z",
-      "message": "Saw completed job: report-29915831, condition: Complete",
+      "first": "2026-12-13T06:19:02Z",
+      "last": "2026-12-13T06:19:02Z",
+      "message": "Saw completed job: report-29952379, condition: Complete",
       "reason": "SawCompletedJob",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -13,9 +13,9 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:11:03Z",
-      "last": "2026-11-17T21:11:03Z",
-      "message": "Deleted job report-29915829",
+      "first": "2026-12-13T06:19:02Z",
+      "last": "2026-12-13T06:19:02Z",
+      "message": "Deleted job report-29952377",
       "reason": "SuccessfulDelete",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -23,9 +23,9 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:11:00Z",
-      "last": "2026-11-17T21:11:00Z",
-      "message": "Created job report-29915831",
+      "first": "2026-12-13T06:19:00Z",
+      "last": "2026-12-13T06:19:00Z",
+      "message": "Created job report-29952379",
       "reason": "SuccessfulCreate",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -33,9 +33,19 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:10:03Z",
-      "last": "2026-11-17T21:10:03Z",
-      "message": "Saw completed job: report-29915830, condition: Complete",
+      "first": "2026-12-13T06:18:03Z",
+      "last": "2026-12-13T06:18:03Z",
+      "message": "Deleted job report-29952376",
+      "reason": "SuccessfulDelete",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:18:03Z",
+      "last": "2026-12-13T06:18:03Z",
+      "message": "Saw completed job: report-29952378, condition: Complete",
       "reason": "SawCompletedJob",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -43,9 +53,9 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:10:00Z",
-      "last": "2026-11-17T21:10:00Z",
-      "message": "Created job report-29915830",
+      "first": "2026-12-13T06:18:00Z",
+      "last": "2026-12-13T06:18:00Z",
+      "message": "Created job report-29952378",
       "reason": "SuccessfulCreate",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -53,9 +63,9 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:09:03Z",
-      "last": "2026-11-17T21:09:03Z",
-      "message": "Saw completed job: report-29915829, condition: Complete",
+      "first": "2026-12-13T06:17:03Z",
+      "last": "2026-12-13T06:17:03Z",
+      "message": "Saw completed job: report-29952377, condition: Complete",
       "reason": "SawCompletedJob",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -63,9 +73,59 @@
     {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:09:00Z",
-      "last": "2026-11-17T21:09:00Z",
-      "message": "Created job report-29915829",
+      "first": "2026-12-13T06:17:03Z",
+      "last": "2026-12-13T06:17:03Z",
+      "message": "Deleted job report-29952375",
+      "reason": "SuccessfulDelete",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:17:00Z",
+      "last": "2026-12-13T06:17:00Z",
+      "message": "Created job report-29952377",
+      "reason": "SuccessfulCreate",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:16:03Z",
+      "last": "2026-12-13T06:16:03Z",
+      "message": "Saw completed job: report-29952376, condition: Complete",
+      "reason": "SawCompletedJob",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:16:00Z",
+      "last": "2026-12-13T06:16:00Z",
+      "message": "Created job report-29952376",
+      "reason": "SuccessfulCreate",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:15:03Z",
+      "last": "2026-12-13T06:15:03Z",
+      "message": "Saw completed job: report-29952375, condition: Complete",
+      "reason": "SawCompletedJob",
+      "source": "cronjob-controller",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "fieldPath": null,
+      "first": "2026-12-13T06:15:00Z",
+      "last": "2026-12-13T06:15:00Z",
+      "message": "Created job report-29952375",
       "reason": "SuccessfulCreate",
       "source": "cronjob-controller",
       "type": "Normal"
@@ -76,7 +136,7 @@
     "apiVersion": "batch/v1",
     "kind": "CronJob",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:14:09Z",
       "generation": 1,
       "managedFields": [
         {
@@ -110,7 +170,7 @@
           },
           "manager": "twigo-record",
           "operation": "Apply",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:14:09Z"
         },
         {
           "apiVersion": "batch/v1",
@@ -124,13 +184,13 @@
           "manager": "kube-controller-manager",
           "operation": "Update",
           "subresource": "status",
-          "time": "2026-11-17T21:11:03Z"
+          "time": "2026-12-13T06:19:02Z"
         }
       ],
       "name": "report",
       "namespace": "overview",
-      "resourceVersion": "1723",
-      "uid": "7b07ddc2-844d-4eb2-a442-f7dcb6ac79f4"
+      "resourceVersion": "2696",
+      "uid": "50cc3215-ac25-4238-ad89-1813021c24a5"
     },
     "spec": {
       "concurrencyPolicy": "Forbid",
@@ -174,8 +234,8 @@
       "timeZone": "Etc/UTC"
     },
     "status": {
-      "lastScheduleTime": "2026-11-17T21:11:00Z",
-      "lastSuccessfulTime": "2026-11-17T21:11:03Z"
+      "lastScheduleTime": "2026-12-13T06:19:00Z",
+      "lastSuccessfulTime": "2026-12-13T06:19:02Z"
     }
   },
   "printed": [
@@ -197,7 +257,7 @@
     },
     {
       "column": "Last Schedule",
-      "value": "15s"
+      "value": "36s"
     },
     {
       "column": "Containers",

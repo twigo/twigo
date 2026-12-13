@@ -1,51 +1,51 @@
 {
   "events": [
     {
-      "count": 5,
+      "count": 8,
       "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:34Z",
-      "last": "2026-11-17T21:11:15Z",
-      "message": "Back-off restarting failed container api in pod api-c8894f678-cfzbt_overview(eb1e0091-11c4-44fd-904a-0b44f17b7f2b)",
+      "first": "2026-12-13T06:14:11Z",
+      "last": "2026-12-13T06:19:35Z",
+      "message": "Back-off restarting failed container api in pod api-c8894f678-hc2rd_overview(99f2b7d5-ec7d-4c67-bb4d-bba1a1ac10fe)",
       "reason": "BackOff",
       "source": "kubelet",
       "type": "Warning"
     },
     {
-      "count": 5,
+      "count": 6,
       "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:10:08Z",
-      "message": "Container created",
-      "reason": "Created",
-      "source": "kubelet",
-      "type": "Normal"
-    },
-    {
-      "count": 5,
-      "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:10:08Z",
-      "message": "Container started",
-      "reason": "Started",
-      "source": "kubelet",
-      "type": "Normal"
-    },
-    {
-      "count": 5,
-      "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:10:08Z",
+      "first": "2026-12-13T06:14:09Z",
+      "last": "2026-12-13T06:17:04Z",
       "message": "Container image \"docker.io/kindest/local-path-helper:v20260131-7181c60a\" already present on machine and can be accessed by the pod",
       "reason": "Pulled",
       "source": "kubelet",
       "type": "Normal"
     },
     {
+      "count": 6,
+      "fieldPath": "spec.containers{api}",
+      "first": "2026-12-13T06:14:10Z",
+      "last": "2026-12-13T06:17:04Z",
+      "message": "Container started",
+      "reason": "Started",
+      "source": "kubelet",
+      "type": "Normal"
+    },
+    {
+      "count": 6,
+      "fieldPath": "spec.containers{api}",
+      "first": "2026-12-13T06:14:10Z",
+      "last": "2026-12-13T06:17:04Z",
+      "message": "Container created",
+      "reason": "Created",
+      "source": "kubelet",
+      "type": "Normal"
+    },
+    {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:08:31Z",
-      "last": "2026-11-17T21:08:31Z",
-      "message": "Successfully assigned overview/api-c8894f678-cfzbt to twigo-overviews-control-plane",
+      "first": "2026-12-13T06:14:09Z",
+      "last": "2026-12-13T06:14:09Z",
+      "message": "Successfully assigned overview/api-c8894f678-hc2rd to twigo-overviews-control-plane",
       "reason": "Scheduled",
       "source": "default-scheduler",
       "type": "Normal"
@@ -64,7 +64,7 @@
                 "deployment.kubernetes.io/max-replicas": "2",
                 "deployment.kubernetes.io/revision": "1"
               },
-              "creationTimestamp": "2026-11-17T21:08:31Z",
+              "creationTimestamp": "2026-12-13T06:14:09Z",
               "generation": 1,
               "labels": {
                 "app": "api",
@@ -89,7 +89,7 @@
                       },
                       "f:ownerReferences": {
                         ".": {},
-                        "k:{\"uid\":\"521cf493-9883-4feb-ba52-0b04d75ca9e0\"}": {}
+                        "k:{\"uid\":\"46493fd4-84b8-4e1a-8215-e62835111474\"}": {}
                       }
                     },
                     "f:spec": {
@@ -128,7 +128,7 @@
                   },
                   "manager": "kube-controller-manager",
                   "operation": "Update",
-                  "time": "2026-11-17T21:08:31Z"
+                  "time": "2026-12-13T06:14:09Z"
                 },
                 {
                   "apiVersion": "apps/v1",
@@ -144,7 +144,7 @@
                   "manager": "kube-controller-manager",
                   "operation": "Update",
                   "subresource": "status",
-                  "time": "2026-11-17T21:10:08Z"
+                  "time": "2026-12-13T06:17:04Z"
                 }
               ],
               "name": "api-c8894f678",
@@ -156,11 +156,11 @@
                   "controller": true,
                   "kind": "Deployment",
                   "name": "api",
-                  "uid": "521cf493-9883-4feb-ba52-0b04d75ca9e0"
+                  "uid": "46493fd4-84b8-4e1a-8215-e62835111474"
                 }
               ],
-              "resourceVersion": "1562",
-              "uid": "bb2fdafb-6918-4456-b353-19065d9526c0"
+              "resourceVersion": "2313",
+              "uid": "66b04588-c0a6-407c-824d-be6e99102006"
             },
             "spec": {
               "replicas": 1,
@@ -228,7 +228,7 @@
     "apiVersion": "v1",
     "kind": "Pod",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:14:09Z",
       "generateName": "api-c8894f678-",
       "generation": 1,
       "labels": {
@@ -249,7 +249,7 @@
               },
               "f:ownerReferences": {
                 ".": {},
-                "k:{\"uid\":\"bb2fdafb-6918-4456-b353-19065d9526c0\"}": {}
+                "k:{\"uid\":\"66b04588-c0a6-407c-824d-be6e99102006\"}": {}
               }
             },
             "f:spec": {
@@ -276,7 +276,7 @@
           },
           "manager": "kube-controller-manager",
           "operation": "Update",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:14:09Z"
         },
         {
           "apiVersion": "v1",
@@ -332,7 +332,7 @@
               "f:podIP": {},
               "f:podIPs": {
                 ".": {},
-                "k:{\"ip\":\"10.244.0.13\"}": {
+                "k:{\"ip\":\"10.244.0.15\"}": {
                   ".": {},
                   "f:ip": {}
                 }
@@ -344,10 +344,10 @@
           "manager": "kubelet",
           "operation": "Update",
           "subresource": "status",
-          "time": "2026-11-17T21:11:15Z"
+          "time": "2026-12-13T06:18:08Z"
         }
       ],
-      "name": "api-c8894f678-cfzbt",
+      "name": "api-c8894f678-hc2rd",
       "namespace": "overview",
       "ownerReferences": [
         {
@@ -356,11 +356,11 @@
           "controller": true,
           "kind": "ReplicaSet",
           "name": "api-c8894f678",
-          "uid": "bb2fdafb-6918-4456-b353-19065d9526c0"
+          "uid": "66b04588-c0a6-407c-824d-be6e99102006"
         }
       ],
-      "resourceVersion": "1768",
-      "uid": "eb1e0091-11c4-44fd-904a-0b44f17b7f2b"
+      "resourceVersion": "2519",
+      "uid": "99f2b7d5-ec7d-4c67-bb4d-bba1a1ac10fe"
     },
     "spec": {
       "containers": [
@@ -379,7 +379,7 @@
           "volumeMounts": [
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-j7zz4",
+              "name": "kube-api-access-8qpbk",
               "readOnly": true
             }
           ]
@@ -415,7 +415,7 @@
       ],
       "volumes": [
         {
-          "name": "kube-api-access-j7zz4",
+          "name": "kube-api-access-8qpbk",
           "projected": {
             "defaultMode": 420,
             "sources": [
@@ -458,21 +458,21 @@
       "conditions": [
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:32Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodReadyToStartContainers"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "Initialized"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:10:09Z",
+          "lastTransitionTime": "2026-12-13T06:17:05Z",
           "message": "containers with unready status: [api]",
           "observedGeneration": 1,
           "reason": "ContainersNotReady",
@@ -481,7 +481,7 @@
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:10:09Z",
+          "lastTransitionTime": "2026-12-13T06:17:05Z",
           "message": "containers with unready status: [api]",
           "observedGeneration": 1,
           "reason": "ContainersNotReady",
@@ -490,7 +490,7 @@
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:14:09Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodScheduled"
@@ -498,27 +498,27 @@
       ],
       "containerStatuses": [
         {
-          "containerID": "containerd://1d69f9e097819a3c2ecd9dde680a2eae4fff803aedd53aee2d213b28d77e6f08",
+          "containerID": "containerd://255734a765a573fea3fa8ddf78121fdd4cafb7b7a1f8f555df4d60f63bae85e0",
           "image": "docker.io/kindest/local-path-helper:v20260131-7181c60a",
           "imageID": "sha256:8f375e9f935137d1f92bd9bbfb860bbb6862a90c54e086f2696ce2385d0a5b78",
           "lastState": {
             "terminated": {
-              "containerID": "containerd://1d69f9e097819a3c2ecd9dde680a2eae4fff803aedd53aee2d213b28d77e6f08",
+              "containerID": "containerd://255734a765a573fea3fa8ddf78121fdd4cafb7b7a1f8f555df4d60f63bae85e0",
               "exitCode": 1,
-              "finishedAt": "2026-11-17T21:10:08Z",
+              "finishedAt": "2026-12-13T06:17:04Z",
               "message": "panic: dial tcp 10.96.0.20:5432: connect: connection refused\n",
               "reason": "Error",
-              "startedAt": "2026-11-17T21:10:08Z"
+              "startedAt": "2026-12-13T06:17:04Z"
             }
           },
           "name": "api",
           "ready": false,
           "resources": {},
-          "restartCount": 4,
+          "restartCount": 5,
           "started": false,
           "state": {
             "waiting": {
-              "message": "back-off 1m20s restarting failed container=api pod=api-c8894f678-cfzbt_overview(eb1e0091-11c4-44fd-904a-0b44f17b7f2b)",
+              "message": "back-off 2m40s restarting failed container=api pod=api-c8894f678-hc2rd_overview(99f2b7d5-ec7d-4c67-bb4d-bba1a1ac10fe)",
               "reason": "CrashLoopBackOff"
             }
           },
@@ -534,30 +534,30 @@
           "volumeMounts": [
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-j7zz4",
+              "name": "kube-api-access-8qpbk",
               "readOnly": true,
               "recursiveReadOnly": "Disabled"
             }
           ]
         }
       ],
-      "hostIP": "172.18.0.2",
+      "hostIP": "172.18.0.4",
       "hostIPs": [
         {
-          "ip": "172.18.0.2"
+          "ip": "172.18.0.4"
         }
       ],
       "observedGeneration": 1,
       "phase": "Running",
-      "podIP": "10.244.0.13",
+      "podIP": "10.244.0.15",
       "podIPs": [
         {
-          "ip": "10.244.0.13"
+          "ip": "10.244.0.15"
         }
       ],
       "qosClass": "BestEffort",
       "resources": {},
-      "startTime": "2026-11-17T21:08:31Z"
+      "startTime": "2026-12-13T06:14:09Z"
     }
   },
   "printed": [
@@ -571,11 +571,11 @@
     },
     {
       "column": "Restarts",
-      "value": "4 (67s ago)"
+      "value": "5 (2m32s ago)"
     },
     {
       "column": "IP",
-      "value": "10.244.0.13"
+      "value": "10.244.0.15"
     },
     {
       "column": "Node",

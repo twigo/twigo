@@ -8,7 +8,7 @@
             "apiVersion": "v1",
             "kind": "Service",
             "metadata": {
-              "creationTimestamp": "2026-11-17T21:08:31Z",
+              "creationTimestamp": "2026-12-13T06:14:09Z",
               "managedFields": [
                 {
                   "apiVersion": "v1",
@@ -28,18 +28,18 @@
                   },
                   "manager": "twigo-record",
                   "operation": "Apply",
-                  "time": "2026-11-17T21:08:31Z"
+                  "time": "2026-12-13T06:14:09Z"
                 }
               ],
               "name": "web",
               "namespace": "overview",
-              "resourceVersion": "1005",
-              "uid": "41666061-c43a-484a-98d6-ef3705f3619d"
+              "resourceVersion": "1061",
+              "uid": "37ace1b5-0189-4a41-a9a4-6002743ba94a"
             },
             "spec": {
-              "clusterIP": "10.96.253.133",
+              "clusterIP": "10.96.204.40",
               "clusterIPs": [
-                "10.96.253.133"
+                "10.96.204.40"
               ],
               "internalTrafficPolicy": "Cluster",
               "ipFamilies": [
@@ -95,14 +95,14 @@
                 "nodeName": "twigo-overviews-control-plane",
                 "targetRef": {
                   "kind": "Pod",
-                  "name": "web-54454cf656-2lllp",
+                  "name": "web-54454cf656-rkpl4",
                   "namespace": "overview",
-                  "uid": "d6a686fe-a22b-47df-89ee-d78bb6b2e422"
+                  "uid": "35ec3741-ce99-4dc1-9e14-1ae631f62d0b"
                 }
               },
               {
                 "addresses": [
-                  "10.244.0.17"
+                  "10.244.0.11"
                 ],
                 "conditions": {
                   "ready": true,
@@ -112,20 +112,20 @@
                 "nodeName": "twigo-overviews-control-plane",
                 "targetRef": {
                   "kind": "Pod",
-                  "name": "web-54454cf656-94nbs",
+                  "name": "web-54454cf656-6cmzk",
                   "namespace": "overview",
-                  "uid": "188170a4-a0a1-42e6-b2ac-bd0e9c594e49"
+                  "uid": "00f9ddfa-de05-424e-b393-65b4dbd7063b"
                 }
               }
             ],
             "kind": "EndpointSlice",
             "metadata": {
               "annotations": {
-                "endpoints.kubernetes.io/last-change-trigger-time": "2026-11-17T21:08:33Z"
+                "endpoints.kubernetes.io/last-change-trigger-time": "2026-12-13T06:14:09Z"
               },
-              "creationTimestamp": "2026-11-17T21:08:31Z",
+              "creationTimestamp": "2026-12-13T06:14:09Z",
               "generateName": "web-",
-              "generation": 7,
+              "generation": 1,
               "labels": {
                 "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io",
                 "kubernetes.io/service-name": "web"
@@ -150,17 +150,17 @@
                       },
                       "f:ownerReferences": {
                         ".": {},
-                        "k:{\"uid\":\"41666061-c43a-484a-98d6-ef3705f3619d\"}": {}
+                        "k:{\"uid\":\"37ace1b5-0189-4a41-a9a4-6002743ba94a\"}": {}
                       }
                     },
                     "f:ports": {}
                   },
                   "manager": "kube-controller-manager",
                   "operation": "Update",
-                  "time": "2026-11-17T21:08:33Z"
+                  "time": "2026-12-13T06:14:09Z"
                 }
               ],
-              "name": "web-p2zcd",
+              "name": "web-5j7gf",
               "namespace": "overview",
               "ownerReferences": [
                 {
@@ -169,11 +169,11 @@
                   "controller": true,
                   "kind": "Service",
                   "name": "web",
-                  "uid": "41666061-c43a-484a-98d6-ef3705f3619d"
+                  "uid": "37ace1b5-0189-4a41-a9a4-6002743ba94a"
                 }
               ],
-              "resourceVersion": "1178",
-              "uid": "45ba3458-ffc8-41c1-9a29-bc244bfdd83c"
+              "resourceVersion": "1062",
+              "uid": "e95261a9-92c9-4020-a921-45554fb134da"
             },
             "ports": [
               {
@@ -200,7 +200,7 @@
     "apiVersion": "networking.k8s.io/v1",
     "kind": "Ingress",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:14:09Z",
       "generation": 1,
       "managedFields": [
         {
@@ -215,13 +215,13 @@
           },
           "manager": "twigo-record",
           "operation": "Apply",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:14:09Z"
         }
       ],
       "name": "web",
       "namespace": "overview",
-      "resourceVersion": "1013",
-      "uid": "d1078b55-f266-4e0f-9a26-c7450f29d16b"
+      "resourceVersion": "1064",
+      "uid": "3ef24ad2-e8a9-46a1-8254-7ff2d61c227e"
     },
     "spec": {
       "ingressClassName": "nginx",

@@ -1,10 +1,30 @@
 {
   "events": [
     {
+      "count": 17,
+      "fieldPath": "spec.containers{api}",
+      "first": "2026-12-13T06:15:13Z",
+      "last": "2026-12-13T06:19:30Z",
+      "message": "Back-off pulling image \"registry.invalid/twigo/api:1.0\"",
+      "reason": "BackOff",
+      "source": "kubelet",
+      "type": "Normal"
+    },
+    {
+      "count": 15,
+      "fieldPath": "spec.containers{api}",
+      "first": "2026-12-13T06:15:13Z",
+      "last": "2026-12-13T06:19:04Z",
+      "message": "Error: ImagePullBackOff",
+      "reason": "Failed",
+      "source": "kubelet",
+      "type": "Warning"
+    },
+    {
       "count": 5,
       "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:11:12Z",
+      "first": "2026-12-13T06:15:12Z",
+      "last": "2026-12-13T06:18:04Z",
       "message": "Failed to pull image \"registry.invalid/twigo/api:1.0\": failed to pull and unpack image \"registry.invalid/twigo/api:1.0\": failed to resolve reference \"registry.invalid/twigo/api:1.0\": failed to do request: Head \"https://registry.invalid/v2/twigo/api/manifests/1.0\": dial tcp: lookup registry.invalid on 192.168.65.254:53: no such host",
       "reason": "Failed",
       "source": "kubelet",
@@ -13,8 +33,8 @@
     {
       "count": 5,
       "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:11:12Z",
+      "first": "2026-12-13T06:15:12Z",
+      "last": "2026-12-13T06:18:04Z",
       "message": "Error: ErrImagePull",
       "reason": "Failed",
       "source": "kubelet",
@@ -23,38 +43,18 @@
     {
       "count": 5,
       "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:32Z",
-      "last": "2026-11-17T21:11:12Z",
+      "first": "2026-12-13T06:15:12Z",
+      "last": "2026-12-13T06:18:04Z",
       "message": "Pulling image \"registry.invalid/twigo/api:1.0\"",
       "reason": "Pulling",
       "source": "kubelet",
       "type": "Normal"
     },
     {
-      "count": 9,
-      "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:33Z",
-      "last": "2026-11-17T21:10:59Z",
-      "message": "Error: ImagePullBackOff",
-      "reason": "Failed",
-      "source": "kubelet",
-      "type": "Warning"
-    },
-    {
-      "count": 9,
-      "fieldPath": "spec.containers{api}",
-      "first": "2026-11-17T21:08:33Z",
-      "last": "2026-11-17T21:10:59Z",
-      "message": "Back-off pulling image \"registry.invalid/twigo/api:1.0\"",
-      "reason": "BackOff",
-      "source": "kubelet",
-      "type": "Normal"
-    },
-    {
       "count": 1,
       "fieldPath": null,
-      "first": "2026-11-17T21:08:31Z",
-      "last": "2026-11-17T21:08:31Z",
+      "first": "2026-12-13T06:15:11Z",
+      "last": "2026-12-13T06:15:11Z",
       "message": "Successfully assigned overview/pull to twigo-overviews-control-plane",
       "reason": "Scheduled",
       "source": "default-scheduler",
@@ -66,7 +66,7 @@
     "apiVersion": "v1",
     "kind": "Pod",
     "metadata": {
-      "creationTimestamp": "2026-11-17T21:08:31Z",
+      "creationTimestamp": "2026-12-13T06:15:11Z",
       "generation": 1,
       "labels": {
         "app": "pull"
@@ -94,7 +94,7 @@
           },
           "manager": "twigo-record",
           "operation": "Apply",
-          "time": "2026-11-17T21:08:31Z"
+          "time": "2026-12-13T06:15:11Z"
         },
         {
           "apiVersion": "v1",
@@ -149,7 +149,7 @@
               "f:podIP": {},
               "f:podIPs": {
                 ".": {},
-                "k:{\"ip\":\"10.244.0.14\"}": {
+                "k:{\"ip\":\"10.244.0.33\"}": {
                   ".": {},
                   "f:ip": {}
                 }
@@ -161,13 +161,13 @@
           "manager": "kubelet",
           "operation": "Update",
           "subresource": "status",
-          "time": "2026-11-17T21:10:16Z"
+          "time": "2026-12-13T06:18:30Z"
         }
       ],
       "name": "pull",
       "namespace": "overview",
-      "resourceVersion": "1587",
-      "uid": "e1fe4fc6-8450-4eff-ad17-622ee279dc55"
+      "resourceVersion": "2594",
+      "uid": "f92df731-f873-4692-9a47-593af506018c"
     },
     "spec": {
       "containers": [
@@ -181,7 +181,7 @@
           "volumeMounts": [
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-czw2p",
+              "name": "kube-api-access-26ltf",
               "readOnly": true
             }
           ]
@@ -217,7 +217,7 @@
       ],
       "volumes": [
         {
-          "name": "kube-api-access-czw2p",
+          "name": "kube-api-access-26ltf",
           "projected": {
             "defaultMode": 420,
             "sources": [
@@ -260,21 +260,21 @@
       "conditions": [
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:32Z",
+          "lastTransitionTime": "2026-12-13T06:15:12Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodReadyToStartContainers"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:15:11Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "Initialized"
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:15:11Z",
           "message": "containers with unready status: [api]",
           "observedGeneration": 1,
           "reason": "ContainersNotReady",
@@ -283,7 +283,7 @@
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:15:11Z",
           "message": "containers with unready status: [api]",
           "observedGeneration": 1,
           "reason": "ContainersNotReady",
@@ -292,7 +292,7 @@
         },
         {
           "lastProbeTime": null,
-          "lastTransitionTime": "2026-11-17T21:08:31Z",
+          "lastTransitionTime": "2026-12-13T06:15:11Z",
           "observedGeneration": 1,
           "status": "True",
           "type": "PodScheduled"
@@ -316,30 +316,30 @@
           "volumeMounts": [
             {
               "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-              "name": "kube-api-access-czw2p",
+              "name": "kube-api-access-26ltf",
               "readOnly": true,
               "recursiveReadOnly": "Disabled"
             }
           ]
         }
       ],
-      "hostIP": "172.18.0.2",
+      "hostIP": "172.18.0.4",
       "hostIPs": [
         {
-          "ip": "172.18.0.2"
+          "ip": "172.18.0.4"
         }
       ],
       "observedGeneration": 1,
       "phase": "Pending",
-      "podIP": "10.244.0.14",
+      "podIP": "10.244.0.33",
       "podIPs": [
         {
-          "ip": "10.244.0.14"
+          "ip": "10.244.0.33"
         }
       ],
       "qosClass": "BestEffort",
       "resources": {},
-      "startTime": "2026-11-17T21:08:31Z"
+      "startTime": "2026-12-13T06:15:11Z"
     }
   },
   "printed": [
@@ -357,7 +357,7 @@
     },
     {
       "column": "IP",
-      "value": "10.244.0.14"
+      "value": "10.244.0.33"
     },
     {
       "column": "Node",

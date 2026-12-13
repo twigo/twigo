@@ -857,8 +857,6 @@ fn a_deployment_whose_new_revision_crashes_says_so_in_a_finding_its_sentence_and
     );
 }
 
-const WAITS_FOR_THE_RECORDING: &str = "waits for the recording of deployment-crashing, which `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-core --example record_objects` makes and the main session runs, then `TWIGO_UPDATE_OBJECTS=1 cargo test -p twigo-describe --test overviews`";
-
 fn recorded_crash() -> (Overview, u64) {
     let recorded = recorded().remove("deployment-crashing").unwrap();
     let revision = recorded.object["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
@@ -870,7 +868,6 @@ fn recorded_crash() -> (Overview, u64) {
 }
 
 #[test]
-#[ignore = "waits for the recording of deployment-crashing"]
 fn a_recorded_deployment_whose_new_revision_crashes_says_so_as_the_synthetic_one_does() {
     let (overview, revision) = recorded_crash();
     let [finding, ..] = findings(&overview) else {
@@ -881,8 +878,7 @@ fn a_recorded_deployment_whose_new_revision_crashes_says_so_as_the_synthetic_one
         (
             Tone::Danger,
             format!("Revision {revision} crashes on start").as_str()
-        ),
-        "{WAITS_FOR_THE_RECORDING}"
+        )
     );
     assert_eq!(
         text(&overview.header.sentence),
@@ -894,7 +890,6 @@ fn a_recorded_deployment_whose_new_revision_crashes_says_so_as_the_synthetic_one
 }
 
 #[test]
-#[ignore = "waits for the recording of deployment-crashing"]
 fn a_recorded_crash_loop_draws_two_pods_crashing_beside_three_that_run() {
     let (overview, revision) = recorded_crash();
     let lines: Vec<(Option<u64>, u32, u32, u32, Tone)> = replicas(&overview)
@@ -915,14 +910,12 @@ fn a_recorded_crash_loop_draws_two_pods_crashing_beside_three_that_run() {
         [
             (Some(revision - 1), 3, 0, 0, Tone::Success),
             (Some(revision), 0, 2, 2, Tone::Danger),
-        ],
-        "{WAITS_FOR_THE_RECORDING}"
+        ]
     );
     assert_eq!(section(&overview, "core.rollout").tone, Some(Tone::Danger));
 }
 
 #[test]
-#[ignore = "waits for the recording of deployment-crashing"]
 fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_was_made_not_the_later_writer()
  {
     let mut recorded = recorded().remove("deployment-crashing").unwrap();
@@ -941,7 +934,7 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
         .unwrap()
         .iter()
         .find(|entry| entry["manager"] == "ci-deploy")
-        .unwrap_or_else(|| panic!("{WAITS_FOR_THE_RECORDING}"))["time"]
+        .expect("ci-deploy's write is recorded")["time"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -952,11 +945,7 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
     let overview = edited_from(recorded);
     let changes = all_fields(&overview, "core.changes");
     assert_eq!(shown(field(&changes, "Revision")), revision.to_string());
-    assert_eq!(
-        shown(field(&changes, "When")),
-        made,
-        "{WAITS_FOR_THE_RECORDING}"
-    );
+    assert_eq!(shown(field(&changes, "When")), made);
     assert_eq!(shown(field(&changes, "Written by")), "twigo-record");
     let changed = shown(field(&changes, "Changed"));
     assert!(
@@ -966,14 +955,13 @@ fn a_recorded_revision_names_the_manager_of_its_fields_and_when_its_replica_set_
 }
 
 #[test]
-#[ignore = "waits for the recording of deployment-crashing"]
 fn a_recorded_crash_loop_says_the_back_off_events_of_its_two_pods() {
     let (overview, _) = recorded_crash();
     let changes = all_fields(&overview, "core.changes");
     let said = shown(field(&changes, "BackOff"));
     assert!(
         said.starts_with('×') && said.contains(" · 2 pods · last "),
-        "{said}: {WAITS_FOR_THE_RECORDING}"
+        "{said}"
     );
     assert_eq!(
         shown(field(&changes, "Limits")),
