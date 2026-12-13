@@ -38,8 +38,8 @@ pub struct Attention {
 /// A workload that needs attention, and why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Cause {
-    /// What Show opens: the workload whose pods fail, the pod itself where it has no controller
-    /// the core knows, or a Deployment short of ready.
+    /// What Show opens: the workload whose pods fail, the pod itself where it has no controller,
+    /// or a Deployment short of ready.
     pub workload: ObjectRef,
     /// Danger while pods of the workload fail, Warning for a Deployment short of ready that has
     /// none. Its detail says when the oldest failing pod was created, and its logs the container

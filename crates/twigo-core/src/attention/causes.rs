@@ -74,16 +74,11 @@ struct Workload<'a> {
 }
 
 impl<'a> Workload<'a> {
-    /// What `failing` is a cause of: the workload that the pod-owner index counts it under, but
-    /// for its own controller of a kind Twigo does not know to make pods, where the pod is its own
-    /// cause.
+    /// What `failing` is a cause of: the workload that the pod-owner index counts it under, else
+    /// the pod itself.
     fn of(failing: &Failing<'a>) -> Option<Self> {
         let pod = &failing.pod.meta;
-        let named = |owner: &&Owner| {
-            controller(pod) != Some(&*owner.uid)
-                || owner.known().is_some_and(|kind| kind.makes.contains(&PODS))
-        };
-        Some(match failing.workload.filter(named) {
+        Some(match failing.workload {
             Some(owner) => Self {
                 uid: &owner.uid,
                 name: &owner.name,

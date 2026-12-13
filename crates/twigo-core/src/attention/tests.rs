@@ -450,7 +450,7 @@ async fn a_statefulset_a_daemonset_and_a_job_whose_pods_crash_fold_into_their_ow
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pod_with_no_workload_the_core_knows_is_its_own_cause_and_names_no_pods() {
+async fn a_pod_with_no_controller_is_its_own_cause_and_names_no_pods() {
     let fake = cluster();
     pod(
         &fake,
@@ -459,32 +459,54 @@ async fn a_pod_with_no_workload_the_core_knows_is_its_own_cause_and_names_no_pod
         "CrashLoopBackOff",
         "2026-12-01T10:00:00Z",
     );
-    pod(
-        &fake,
-        "cache-0",
-        Some(("Redis", "cache")),
-        "ErrImagePull",
-        "2026-12-01T10:00:00Z",
-    );
     pod(&fake, "oneshot", None, "Error", "2026-12-01T10:00:00Z");
     let mut attended = Attended::open(&fake).await;
     let attention = attended
-        .until("three causes", |attention| attention.causes.len() == 3)
+        .until("two causes", |attention| attention.causes.len() == 2)
         .await;
+    assert_eq!(titles(&attention), ["debug can't start", "oneshot fails"]);
     assert_eq!(
-        titles(&attention),
-        [
-            "cache-0 can't pull its image",
-            "debug can't start",
-            "oneshot fails"
-        ]
-    );
-    assert_eq!(
-        attention.causes[1].workload,
+        attention.causes[0].workload,
         reference("", "v1", "Pod", "debug")
     );
     assert!(attention.causes.iter().all(|cause| cause.pods.is_empty()));
-    assert_eq!(attention.causes[1].failing, 1);
+    assert_eq!(attention.causes[0].failing, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pods_of_a_controller_of_a_kind_the_core_does_not_know_fold_into_it_as_the_tallies_count_them()
+ {
+    let fake = cluster();
+    for at in 0..2 {
+        pod(
+            &fake,
+            &format!("cache-{at}"),
+            Some(("Redis", "cache")),
+            "ErrImagePull",
+            "2026-12-01T10:00:00Z",
+        );
+    }
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut reading = Reading::open(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()], None)
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(600), async {
+        while !reading.settled || reading.folded.causes.is_empty() {
+            tokio::time::sleep(FLUSH).await;
+            reading.drain();
+        }
+    })
+    .await
+    .expect("the cause");
+    let attention = reading.attention();
+    assert_eq!(titles(&attention), ["cache can't pull its image"]);
+    let cause = &attention.causes[0];
+    assert_eq!(cause.workload, reference("apps", "v1", "Redis", "cache"));
+    assert_eq!(named(cause), ["cache-0", "cache-1"]);
+    assert_eq!(
+        reading.owners.tally("uid-cache").map(|tally| tally.failing),
+        Some(cause.failing)
+    );
 }
 
 #[tokio::test(start_paused = true)]

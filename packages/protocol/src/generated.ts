@@ -300,8 +300,8 @@ source: string, error: IpcError, };
  */
 export type Cause = { 
 /**
- * What Show opens: the workload whose pods fail, the pod itself where it has no controller
- * the core knows, or a Deployment short of ready.
+ * What Show opens: the workload whose pods fail, the pod itself where it has no controller,
+ * or a Deployment short of ready.
  */
 workload: ObjectRef, 
 /**

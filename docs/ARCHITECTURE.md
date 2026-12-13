@@ -1229,7 +1229,7 @@ What needs attention is the attention item (`attention_open`, `attention_ack`, `
 It reads the space's scope through the hub's upstreams that the home's counts and a list of Deployments hold, the Deployments, the pods and the ReplicaSets as Table rows, so nothing is read twice, and keeps beyond them the pod-owner index (3.4), the Deployments short of ready, the causes it folded and the lines read under them.
 It folds when what it reads changed, not on each tick.
 
-- A cause is a workload whose pods fail, the one the pod-owner index (3.4) counts them under, named by its owner reference: the controller of their ReplicaSet, a Deployment or another kind such as an Argo Rollout, else their own controller, a StatefulSet, a DaemonSet, a ReplicaSet or a Job; or the pod itself where it has no controller or one of a kind that Twigo does not know to make pods.
+- A cause is a workload whose pods fail, the one the pod-owner index (3.4) counts them under, named by its owner reference: the controller of their ReplicaSet, a Deployment or another kind such as an Argo Rollout, else their own controller, a StatefulSet, a DaemonSet, a ReplicaSet, a Job or a kind that Twigo does not know; or the pod itself where it has no controller.
   A Job's pods fold into the Job, not its CronJob.
   The Deployments short of ready that have no pod that fails follow, each its own cause in the warning tone; nodes not ready stay as the home draws them.
 - A cause is a finding, phrased in Rust as the describers phrase theirs (4.3) and sent as the same type, with the workload that Show opens, how many of its pods fail and up to three of them, the oldest first.
