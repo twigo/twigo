@@ -6,6 +6,7 @@ import {
   columnRule,
   healthValues,
   IN_FLIGHT,
+  JOINING,
   problemColumn,
   problemOf,
   rowFinished,
@@ -213,6 +214,15 @@ test("a list counts by the Health the core joins to it where the shared cases sa
         joins,
     ),
   ).toEqual([]);
+});
+
+test("the kinds the webview counts by Health are exactly the ones the shared cases say a list joins", () => {
+  expect([...JOINING].sort()).toEqual(
+    JOINED.cases
+      .filter(({ joins }) => joins)
+      .map(({ group, resource }) => `${group}/${resource}`)
+      .sort(),
+  );
 });
 
 test("every kind that owns pods takes its health from a column the core joins, drawn nowhere", () => {

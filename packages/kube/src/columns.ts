@@ -226,7 +226,7 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
 const JOINED_COLUMN = "Health";
 
 /** The kinds whose lists the core joins to their rows' pods, by `group/resource`, as `joined-kinds-cases.json` says. */
-const JOINING: ReadonlySet<string> = new Set([
+export const JOINING: ReadonlySet<string> = new Set([
   "apps/deployments",
   "apps/statefulsets",
   "apps/daemonsets",
