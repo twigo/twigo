@@ -1199,6 +1199,31 @@ fn a_refusal_a_need_already_says_is_not_said_again_as_the_pods_not_read() {
 }
 
 #[test]
+fn a_refusal_only_the_back_off_events_carry_is_still_said_as_the_pods_not_read() {
+    let message = "The cluster does not accept the credentials.";
+    let mut recorded = recorded().remove("deployment").unwrap();
+    for fact in &mut recorded.facts {
+        if fact.need.resource.resource == "events" {
+            fact.found = Found::Unavailable {
+                message: message.to_owned(),
+            };
+        }
+    }
+    let overview = describe(Input {
+        object: &recorded.object,
+        printed: &recorded.printed,
+        events: &EventList::default(),
+        facts: &recorded.facts,
+        pods: &[],
+        pods_unread: Some(message),
+    });
+    assert_eq!(
+        shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
+        format!("not read: {message}")
+    );
+}
+
+#[test]
 fn a_workload_whose_own_pods_fail_says_how_many_and_what_most_of_them_print() {
     for name in ["statefulset", "daemonset", "replicaset", "job"] {
         let (mut recorded, uid) = controlled_by_uid(name);
