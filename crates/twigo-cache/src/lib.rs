@@ -24,3 +24,4 @@ pub mod store;
 pub mod table;
 mod upstream;
 pub mod view;
+pub mod writes;

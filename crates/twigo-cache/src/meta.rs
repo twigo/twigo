@@ -337,7 +337,9 @@ fn labels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Labels, D::Error
     deserializer.deserialize_any(LabelsVisitor)
 }
 
-fn timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Timestamp>, D::Error> {
+pub(crate) fn timestamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Timestamp>, D::Error> {
     struct TimestampVisitor;
 
     impl<'de> Visitor<'de> for TimestampVisitor {
@@ -430,7 +432,7 @@ impl<'de> Visitor<'de> for WantedKey {
 }
 
 /// Compares a string with an expected value without allocating it.
-struct StrIs(&'static str);
+pub(crate) struct StrIs(pub(crate) &'static str);
 
 impl<'de> DeserializeSeed<'de> for StrIs {
     type Value = bool;

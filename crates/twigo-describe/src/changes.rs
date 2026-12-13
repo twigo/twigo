@@ -11,10 +11,10 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use jiff::Timestamp;
 use serde_json::{Value, json};
 use twigo_ipc::{Block, ObjectEvent, Section, Value as Shown};
 use twigo_kinds::EVENTS;
+use twigo_kinds::managed::Write;
 
 use crate::events::{event, newest_first};
 use crate::revisions::normalised;
@@ -40,57 +40,15 @@ fn limits(events: bool) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Operation {
-    Apply,
-    Update,
-}
-
-/// One write the API server remembers of an object: an entry of its managedFields.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Write {
-    pub manager: String,
-    pub operation: Operation,
-    pub subresource: Option<String>,
-    /// RFC 3339, when the manager last changed a field it owns.
-    pub time: Option<String>,
-    pub template: bool,
-}
-
-impl Write {
-    pub fn read(entry: &Value) -> Option<Self> {
-        let operation = match entry["operation"].as_str()? {
-            "Apply" => Operation::Apply,
-            "Update" => Operation::Update,
-            _ => return None,
-        };
-        Some(Self {
-            manager: text(&entry["manager"])?,
-            operation,
-            subresource: text(&entry["subresource"]),
-            time: text(&entry["time"]),
-            template: entry["fieldsV1"]["f:spec"]["f:template"].is_object(),
-        })
-    }
-
-    fn status(&self) -> bool {
-        self.subresource.as_deref() == Some("status")
-    }
-
-    fn moment(&self) -> Option<Timestamp> {
-        self.time.as_deref()?.parse().ok()
-    }
-}
-
 fn entries(object: &Value) -> Vec<(Write, &Value)> {
     let mut entries: Vec<(Write, &Value)> = object["metadata"]["managedFields"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| Some((Write::read(entry)?, &entry["fieldsV1"])))
-        .filter(|(write, _)| !write.status())
+        .filter(|(write, _)| !write.is_status())
         .collect();
-    entries.sort_by_key(|(write, _)| Reverse(write.moment()));
+    entries.sort_by_key(|(write, _)| Reverse(write.time));
     entries
 }
 
@@ -459,8 +417,8 @@ pub(crate) fn writers(object: &Value) -> Option<Section> {
     let newest = writes.first()?;
     let said = |write: &Write| {
         let summary = Summary::default().part(&write.manager);
-        match &write.time {
-            Some(at) => summary.ago("", at.clone()),
+        match write.time {
+            Some(at) => summary.ago("", at.to_string()),
             None => summary,
         }
         .done()
@@ -1004,49 +962,6 @@ mod tests {
         assert_eq!(
             limits(Some(plain("none left"))),
             "Events live an hour; managedFields keep each manager's last write."
-        );
-    }
-
-    #[test]
-    fn an_entry_is_a_write_with_what_it_owns() {
-        let write = Write::read(&entry(
-            "ci-deploy",
-            "Apply",
-            None,
-            "2026-12-01T11:00:00Z",
-            image_fields(),
-        ))
-        .unwrap();
-        assert_eq!(
-            write,
-            Write {
-                manager: "ci-deploy".to_owned(),
-                operation: Operation::Apply,
-                subresource: None,
-                time: Some("2026-12-01T11:00:00Z".to_owned()),
-                template: true,
-            }
-        );
-        assert!(
-            Write::read(&entry(
-                "x",
-                "Patch",
-                None,
-                "2026-12-01T11:00:00Z",
-                json!({})
-            ))
-            .is_none()
-        );
-        assert!(
-            !Write::read(&entry(
-                "x",
-                "Update",
-                Some("status"),
-                "2026-12-01T11:00:00Z",
-                json!({ "f:status": {} })
-            ))
-            .unwrap()
-            .template
         );
     }
 }

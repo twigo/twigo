@@ -1,9 +1,10 @@
 //! What Twigo knows of Kubernetes' resources whatever the cluster: the
 //! kinds it names, what their controllers make and how their pods are
 //! reached, a resource and the paths of its collections and objects, what a
-//! pod's status says, and resource quantities. Pure, as `twigo-describe` is:
-//! no I/O, and no tokio.
+//! pod's status says, what a managedFields entry says of a write, and
+//! resource quantities. Pure, as `twigo-describe` is: no I/O, and no tokio.
 
+pub mod managed;
 pub mod pod;
 pub mod quantity;
 mod resource;

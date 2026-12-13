@@ -47,7 +47,6 @@ use twigo_kinds::{Resource, group_version};
 use layout::Layout;
 use show::{Summary, named};
 
-pub use changes::{Operation, Write};
 pub use data::withheld;
 pub use events::{event, newest_first, newness};
 pub use show::{counted, section};
