@@ -15,7 +15,11 @@ pub use resource::{Resource, Scope, is_segment, segment};
 
 /// The group and version of an object's `apiVersion`, the core group empty.
 pub fn group_version(object: &Value) -> (&str, &str) {
-    let api_version = object["apiVersion"].as_str().unwrap_or_default();
+    split_api_version(object["apiVersion"].as_str().unwrap_or_default())
+}
+
+/// The group and version of an `apiVersion`, the core group empty.
+pub fn split_api_version(api_version: &str) -> (&str, &str) {
     api_version.split_once('/').unwrap_or(("", api_version))
 }
 

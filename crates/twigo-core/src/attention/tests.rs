@@ -86,7 +86,7 @@ fn pod_ready(
     let owners: Vec<Value> = owner
         .map(|(kind, owner)| {
             json!({
-                "apiVersion": "apps/v1",
+                "apiVersion": if kind == "Job" { "batch/v1" } else { "apps/v1" },
                 "kind": kind,
                 "name": owner,
                 "uid": format!("uid-{owner}"),
@@ -506,6 +506,66 @@ async fn a_replica_set_with_no_deployment_is_its_own_cause() {
     assert_eq!(
         attention.causes[0].workload,
         reference("apps", "v1", "ReplicaSet", "web-5f7")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pods_of_a_replica_set_that_a_rollout_controls_fold_into_the_rollout_that_tallies_them()
+{
+    let fake = cluster();
+    put(
+        &fake,
+        "apps",
+        "replicasets",
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "ReplicaSet",
+            "metadata": {
+                "name": "web-6d8f",
+                "namespace": NAMESPACE,
+                "uid": "uid-web-6d8f",
+                "ownerReferences": [{
+                    "apiVersion": "argoproj.io/v1alpha1",
+                    "kind": "Rollout",
+                    "name": "web",
+                    "uid": "uid-web",
+                    "controller": true,
+                }],
+            },
+        }),
+    );
+    for at in 0..2 {
+        pod(
+            &fake,
+            &format!("web-6d8f-{at}"),
+            Some(("ReplicaSet", "web-6d8f")),
+            "CrashLoopBackOff",
+            "2026-12-01T10:00:00Z",
+        );
+    }
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut reading = Reading::open(&hub, CONTEXT.to_owned(), vec![NAMESPACE.to_owned()], None)
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(600), async {
+        while !reading.settled || reading.folded.causes.is_empty() {
+            tokio::time::sleep(FLUSH).await;
+            reading.drain();
+        }
+    })
+    .await
+    .expect("the cause");
+    let attention = reading.attention();
+    assert_eq!(titles(&attention), ["web can't start"]);
+    let cause = &attention.causes[0];
+    assert_eq!(
+        cause.workload,
+        reference("argoproj.io", "v1alpha1", "Rollout", "web")
+    );
+    assert_eq!(named(cause), ["web-6d8f-0", "web-6d8f-1"]);
+    assert_eq!(
+        reading.owners.tally("uid-web").map(|tally| tally.failing),
+        Some(cause.failing)
     );
 }
 

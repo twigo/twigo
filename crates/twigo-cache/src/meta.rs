@@ -65,6 +65,7 @@ pub(crate) fn label<'a>(labels: &'a Labels, key: &str) -> Option<&'a str> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owner {
+    pub api_version: Box<str>,
     pub kind: Box<str>,
     pub name: Box<str>,
     pub uid: Box<str>,
@@ -262,6 +263,8 @@ pub fn generated_in(metadata: &serde_json::Value) -> Option<u32> {
 
 #[derive(Deserialize)]
 struct RawOwner {
+    #[serde(rename = "apiVersion")]
+    api_version: Box<str>,
     kind: Box<str>,
     name: Box<str>,
     uid: Box<str>,
@@ -272,6 +275,7 @@ struct RawOwner {
 impl From<RawOwner> for Owner {
     fn from(raw: RawOwner) -> Self {
         Owner {
+            api_version: raw.api_version,
             kind: raw.kind,
             name: raw.name,
             uid: raw.uid,

@@ -4,8 +4,8 @@
 //! It keeps only the pods whose Status [`status_tone`] calls Danger or Warning, as the rows the hub
 //! holds, and the ReplicaSets' rows, so what it holds follows the pods that are wrong and the
 //! ReplicaSets there are, not the pods there are. A workload is the controller of its pods; a
-//! ReplicaSet's pods are also its controller's, a Deployment's. A pod with no controller is kept
-//! and belongs to no workload.
+//! ReplicaSet's pods are also its controller's, as a Deployment's. A pod with no controller is
+//! kept and belongs to no workload.
 //!
 //! A pod that fails and whose ReplicaSet has all its desired replicas ready is replaced: the
 //! ReplicaSet makes a new pod for a pod that failed and leaves the failed one, so the pod is left
@@ -18,7 +18,7 @@ use twigo_ipc::Tone;
 use twigo_kinds::pod::status_tone;
 
 use crate::hub::Delta;
-use crate::meta::Meta;
+use crate::meta::{Meta, Owner};
 use crate::store::RowKey;
 use crate::table::{Cell, Row};
 
@@ -181,10 +181,10 @@ impl ReplicaSets {
                 .is_some_and(|row| self.complete(row))
     }
 
-    fn owner_of(&self, uid: &str) -> Option<&str> {
+    fn owner_of(&self, uid: &str) -> Option<&Owner> {
         self.rows
             .get(uid)
-            .and_then(|replica_set| controller(&replica_set.meta))
+            .and_then(|replica_set| controlling(&replica_set.meta))
     }
 }
 
@@ -194,6 +194,9 @@ pub struct Failing<'a> {
     pub pod: &'a Row,
     pub status: &'a str,
     pub restarts: u32,
+    /// The owner reference of the workload that the tallies count it under last: the controller
+    /// of its ReplicaSet where that has one, else its own controller.
+    pub workload: Option<&'a Owner>,
 }
 
 #[derive(Default)]
@@ -237,7 +240,17 @@ impl Owners {
                 pod: &unwell.row,
                 status: &unwell.status,
                 restarts: self.restarts(&unwell.row),
+                workload: self.workload(&unwell.row.meta),
             })
+    }
+
+    fn workload<'a>(&'a self, meta: &'a Meta) -> Option<&'a Owner> {
+        let controller = controlling(meta)?;
+        Some(
+            self.replica_sets
+                .owner_of(&controller.uid)
+                .unwrap_or(controller),
+        )
     }
 
     /// How many pods whose Status is Danger a ReplicaSet with all its replicas ready has left.
@@ -466,10 +479,11 @@ impl Owners {
 }
 
 pub fn controller(meta: &Meta) -> Option<&str> {
-    meta.owners
-        .iter()
-        .find(|owner| owner.controller)
-        .map(|owner| &*owner.uid)
+    controlling(meta).map(|owner| &*owner.uid)
+}
+
+fn controlling(meta: &Meta) -> Option<&Owner> {
+    meta.owners.iter().find(|owner| owner.controller)
 }
 
 /// The revision a ReplicaSet's row keeps as its last cell, after the columns its Table has.
@@ -491,7 +505,7 @@ fn attach(
     };
     add_to(tallies, controller, unwell, changed);
     if let Some(owner) = replica_sets.owner_of(controller) {
-        add_to(tallies, owner, unwell, changed);
+        add_to(tallies, &owner.uid, unwell, changed);
     }
 }
 
@@ -506,7 +520,7 @@ fn detach(
     };
     remove_from(tallies, controller, unwell, changed);
     if let Some(owner) = replica_sets.owner_of(controller) {
-        remove_from(tallies, owner, unwell, changed);
+        remove_from(tallies, &owner.uid, unwell, changed);
     }
 }
 
@@ -543,7 +557,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::meta::Owner;
     use crate::table::{Column, ColumnKind};
 
     fn columns() -> Arc<[Column]> {
@@ -570,6 +583,7 @@ mod tests {
                 owners: owner
                     .map(|owner| {
                         Box::new([Owner {
+                            api_version: "apps/v1".into(),
                             kind: "ReplicaSet".into(),
                             name: owner.into(),
                             uid: owner.into(),

@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use twigo_cache::meta::Owner;
 use twigo_cache::owners::{Failing, Owners, controller, revision};
 use twigo_cache::table::{self, Cell, Row};
 use twigo_describe::{failing_pods, running_pods};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
 use twigo_kinds::pod::failure;
-use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
+use twigo_kinds::{DEPLOYMENTS, Kind, PODS, by_kind, split_api_version};
 
 use super::lines::Chosen;
 use crate::actions::counted;
@@ -66,9 +67,57 @@ fn ratio(row: &Row, ready_at: Option<usize>) -> Option<(u64, u64)> {
 }
 
 struct Workload<'a> {
-    kind: Kind,
-    name: &'a str,
     uid: &'a str,
+    name: &'a str,
+    /// The owner reference that names it, none for a pod that is its own cause.
+    owner: Option<&'a Owner>,
+}
+
+impl<'a> Workload<'a> {
+    /// What `failing` is a cause of: the workload that the pod-owner index counts it under, but
+    /// for its own controller of a kind Twigo does not know to make pods, where the pod is its own
+    /// cause.
+    fn of(failing: &Failing<'a>) -> Option<Self> {
+        let pod = &failing.pod.meta;
+        let named = |owner: &&Owner| {
+            controller(pod) != Some(&*owner.uid)
+                || kind_of(owner).is_some_and(|kind| kind.makes.contains(&PODS))
+        };
+        Some(match failing.workload.filter(named) {
+            Some(owner) => Self {
+                uid: &owner.uid,
+                name: &owner.name,
+                owner: Some(owner),
+            },
+            None => Self {
+                uid: pod.uid.as_deref()?,
+                name: &pod.name,
+                owner: None,
+            },
+        })
+    }
+
+    fn is_deployment(&self) -> bool {
+        self.owner.and_then(kind_of) == Some(&DEPLOYMENTS)
+    }
+
+    fn reference(&self, namespace: Option<&str>) -> ObjectRef {
+        let Some(owner) = self.owner else {
+            return reference(PODS, namespace, self.name);
+        };
+        let (group, version) = split_api_version(&owner.api_version);
+        ObjectRef {
+            group: group.to_owned(),
+            version: version.to_owned(),
+            kind: owner.kind.to_string(),
+            namespace: namespace.map(str::to_owned),
+            name: owner.name.to_string(),
+        }
+    }
+}
+
+fn kind_of(owner: &Owner) -> Option<&'static Kind> {
+    by_kind(split_api_version(&owner.api_version).0, &owner.kind)
 }
 
 struct Group<'a> {
@@ -89,7 +138,7 @@ pub(super) fn fold(
     let mut groups: HashMap<&str, Group<'_>> = HashMap::new();
     if reading_pods {
         for failing in owners.failing() {
-            if let Some(workload) = workload_of(owners, failing.pod) {
+            if let Some(workload) = Workload::of(&failing) {
                 groups
                     .entry(workload.uid)
                     .or_insert_with(|| Group {
@@ -147,46 +196,6 @@ pub(super) fn fold(
     }
 }
 
-fn workload_of<'a>(owners: &'a Owners, pod: &'a Row) -> Option<Workload<'a>> {
-    let itself = || {
-        Some(Workload {
-            kind: PODS,
-            name: &pod.meta.name,
-            uid: pod.meta.uid.as_deref()?,
-        })
-    };
-    let Some(owner) = pod.meta.owners.iter().find(|owner| owner.controller) else {
-        return itself();
-    };
-    let owned = |kind| {
-        Some(Workload {
-            kind,
-            name: &owner.name,
-            uid: &owner.uid,
-        })
-    };
-    match &*owner.kind {
-        "ReplicaSet" => {
-            let deployment = owners
-                .replica_set(&owner.uid)
-                .and_then(|replica_set| replica_set.meta.owners.iter().find(|o| o.controller))
-                .filter(|deployment| &*deployment.kind == DEPLOYMENTS.kind);
-            match deployment {
-                Some(deployment) => Some(Workload {
-                    kind: DEPLOYMENTS,
-                    name: &deployment.name,
-                    uid: &deployment.uid,
-                }),
-                None => owned(REPLICA_SETS),
-            }
-        }
-        "StatefulSet" => owned(STATEFUL_SETS),
-        "DaemonSet" => owned(DAEMON_SETS),
-        "Job" => owned(JOBS),
-        _ => itself(),
-    }
-}
-
 /// How many pods run of each ReplicaSet of the Deployments among `groups`, those whose Ready cell
 /// says that all their containers are ready, as a ReplicaSet's `readyReplicas` counts them but for
 /// a pod whose readiness gate is not `True`, and that neither fail nor wait; and those ReplicaSets.
@@ -198,7 +207,7 @@ fn runs(
 ) -> (HashMap<Box<str>, u32>, HashSet<Box<str>>) {
     let watched: HashSet<Box<str>> = groups
         .iter()
-        .filter(|group| group.workload.kind == DEPLOYMENTS)
+        .filter(|group| group.workload.is_deployment())
         .flat_map(|group| owners.replica_sets_of(group.workload.uid))
         .filter_map(|replica_set| replica_set.meta.uid.clone())
         .collect();
@@ -275,7 +284,7 @@ fn failing_cause(
     let mut title = format!(
         "{} {}",
         workload.name,
-        cannot(status, workload.kind == PODS)
+        cannot(status, workload.owner.is_none())
     );
     let revision_of = |pod: &Failing<'_>| {
         controller(&pod.pod.meta)
@@ -286,7 +295,7 @@ fn failing_cause(
         .iter()
         .filter_map(revision_of)
         .max()
-        .filter(|_| workload.kind == DEPLOYMENTS);
+        .filter(|_| workload.is_deployment());
     if let Some(failed) = failed {
         title = format!("{title} on revision {failed}");
         sentence = format!(
@@ -309,7 +318,7 @@ fn failing_cause(
         ];
     }
     let cause = Cause {
-        workload: reference(workload.kind, namespace, workload.name),
+        workload: workload.reference(namespace),
         finding: Finding {
             tone: Tone::Danger,
             title,
@@ -318,7 +327,7 @@ fn failing_cause(
             logs: None,
         },
         failing,
-        pods: if workload.kind == PODS {
+        pods: if workload.owner.is_none() {
             Vec::new()
         } else {
             pods.iter()

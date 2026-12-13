@@ -157,6 +157,7 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
                 .owners
                 .iter()
                 .map(|owner| Owner {
+                    api_version: "apps/v1".into(),
                     kind: "ReplicaSet".into(),
                     name: owner.uid.as_str().into(),
                     uid: owner.uid.as_str().into(),
@@ -204,6 +205,7 @@ fn pods(list: &List, refused: &[String]) -> Delta<Row> {
             meta.uid = Some(format!("pod-{at}").into());
             meta.labels = Box::default();
             meta.owners = Box::new([Owner {
+                api_version: "apps/v1".into(),
                 kind: "StatefulSet".into(),
                 name: pod.of.as_str().into(),
                 uid: format!("uid-{controller}").into(),
