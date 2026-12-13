@@ -284,22 +284,29 @@ impl Page {
     }
 
     async fn until_unread(&mut self, wanted: &str) -> Overview {
+        self.until_pods_say(Some(wanted)).await
+    }
+
+    async fn until_read(&mut self) -> Overview {
+        self.until_pods_say(None).await
+    }
+
+    async fn until_pods_say(&mut self, wanted: Option<&str>) -> Overview {
         let waited = async {
             loop {
                 let batch = self.batches.recv().await.expect("the page runs");
                 self.opened.ack(batch.seq);
                 if let Some(overview) = batch.overview {
-                    let said = unread(&overview);
-                    if said.as_deref() == Some(wanted) {
+                    self.sentence = unread(&overview);
+                    if self.sentence.as_deref() == wanted {
                         return overview;
                     }
-                    self.sentence = said;
                 }
             }
         };
         timeout(Duration::from_secs(600), waited)
             .await
-            .unwrap_or_else(|_| panic!("the page said {wanted:?}, not {:?}", self.sentence))
+            .unwrap_or_else(|_| panic!("the page said {:?}, not {wanted:?}", self.sentence))
     }
 
     async fn sentences_until_it_rests(&mut self) -> Vec<String> {
@@ -472,6 +479,30 @@ async fn a_deployment_whose_replica_sets_the_cluster_refuses_says_its_pods_were_
     let mut page = Page::open(fake);
     page.until_unread("not read: You may not watch replicasets.apps.")
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_stops_saying_its_pods_were_not_read_once_the_cluster_lets_it_read_them() {
+    let fake = all_running();
+    let pods = format!("/api/v1/namespaces/{NAMESPACE}/pods");
+    fake.state().forbidden.insert(pods.clone());
+    let mut page = Page::of(fake, REPLICA_SETS.resource(), "checkout-api-1");
+    page.until_unread("not read: You may not watch pods.").await;
+    page.fake.state().forbidden.remove(&pods);
+    page.until_read().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_says_its_pods_were_not_read_once_the_cluster_stops_letting_it_read_them() {
+    let mut page = Page::of(all_running(), REPLICA_SETS.resource(), "checkout-api-1");
+    page.sentences_until_it_rests().await;
+    page.fake
+        .state()
+        .forbidden
+        .insert(format!("/api/v1/namespaces/{NAMESPACE}/pods"));
+    page.fake.compact();
+    page.fake.end_watches();
+    page.until_unread("not read: You may not watch pods.").await;
 }
 
 #[tokio::test(start_paused = true)]
