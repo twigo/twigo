@@ -299,12 +299,16 @@ fn labelled<'a>(items: &'a [Value], keys: &[&str], by_name: bool) -> Option<Vec<
 }
 
 fn owns(fields: &Value, steps: &[Step]) -> bool {
-    steps
-        .iter()
-        .fold(&fields["f:spec"]["f:template"], |at, step| {
-            &at[step.key().as_str()]
-        })
-        .is_object()
+    let mut at = &fields["f:spec"]["f:template"];
+    for step in steps {
+        match at.as_object() {
+            // A field owned with nothing beneath it is owned whole, as an atomic map is.
+            Some(set) if set.is_empty() => return true,
+            Some(_) => at = &at[step.key().as_str()],
+            None => return false,
+        }
+    }
+    at.is_object()
 }
 
 /// Who wrote the fields that changed: the newest manager that owns one, none where none does or
@@ -931,6 +935,27 @@ mod tests {
                 .collect::<Vec<_>>()
         ));
         assert!(!owns(&json!({}), &path));
+    }
+
+    #[test]
+    fn a_manager_that_owns_an_atomic_map_owns_each_key_that_changed_in_it() {
+        let fields = json!({ "f:spec": { "f:template": { "f:spec": { "f:nodeSelector": {} } } } });
+        let key = |key: &str| {
+            [
+                Step::Field("spec".to_owned()),
+                Step::Field("nodeSelector".to_owned()),
+                Step::Field(key.to_owned()),
+            ]
+        };
+        assert!(owns(&fields, &key("type")));
+        assert!(owns(&fields, &key("kubernetes.io/hostname")));
+        assert!(!owns(
+            &fields,
+            &[
+                Step::Field("spec".to_owned()),
+                Step::Field("tolerations".to_owned())
+            ]
+        ));
     }
 
     #[test]
