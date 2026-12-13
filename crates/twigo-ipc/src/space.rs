@@ -94,10 +94,11 @@ pub enum Trouble {
     /// namespaces whose pods the cluster let it list; `refused` names the
     /// others, empty where it refused none.
     Counted { failing: u32, refused: Vec<String> },
-    /// Why it is not counted: while the space is not the active one for a
-    /// failed credential or a `401`, while the context's clients last for a
-    /// `403` in every namespace of its scope, else until the next read.
-    Failed { error: IpcError },
+    /// Why it is not counted, and what the count waits for before it is read again.
+    Failed {
+        error: IpcError,
+        until: TroubleUntil,
+    },
     /// Not read, since its scope has more than `limit` namespaces to read in turn: the
     /// `namespaces` it names, or with `allowed` the namespaces the cluster lets the person list
     /// pods in, which a scope of every namespace came to.
@@ -106,4 +107,18 @@ pub enum Trouble {
         limit: u32,
         allowed: bool,
     },
+}
+
+/// What a failed count waits for, as the core decided it from the failure's class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TroubleUntil {
+    /// The person opens the space: a failed credential, a `401`, a credential plugin that timed
+    /// out or panicked would only fail again while the space is not the active one.
+    Opened,
+    /// The context has other clients, as when its kubeconfig changes, or the hub keeps other
+    /// namespaces: a `403` in every namespace of its scope.
+    NewClients,
+    /// The next read, a minute after the last one started.
+    NextRead,
 }

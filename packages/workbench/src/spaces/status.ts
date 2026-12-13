@@ -2,10 +2,10 @@ import type { Tone } from "@twigo/ui";
 import { Changes } from "../changes";
 
 /**
- * A count of what fails in a space, drawn on its tile in the error tone
- * where it is above zero, with what it counts in words for the tile's name
- * and tooltip (`2 pods failing`) and what it leaves out for the tooltip, or
- * why the space has none.
+ * A count of what fails in a space, above zero, drawn on its tile in the
+ * error tone, with what it counts in words for the tile's name and tooltip
+ * (`2 pods failing`) and what it leaves out for the tooltip, or why the space
+ * has none.
  */
 export type SpaceCount =
   | {

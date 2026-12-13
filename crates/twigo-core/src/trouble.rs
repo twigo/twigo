@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use twigo_cache::failing;
 use twigo_cache::once::Jobs;
-use twigo_ipc::{IpcError, SpaceScope, SpaceTrouble, Trouble, TroubleQuery};
+use twigo_ipc::{IpcError, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
 use twigo_kinds::PODS;
 use twigo_kube::client::{Build, Clients};
 use twigo_kube::errors::Class;
@@ -45,12 +45,33 @@ struct Counted {
 /// Why a space is not read even when its minute has passed.
 #[derive(Clone, PartialEq, Eq)]
 enum Stop {
-    /// A failed credential or a `401`, which a read would only meet again
-    /// until the person uses the space: while it is not the active one.
+    /// A failed credential, a credential plugin that timed out or panicked, or a `401`, which a
+    /// read would only meet again until the person uses the space: while it is not the active
+    /// one.
     UntilActive,
     /// A `403`: while the context has the clients that met it and the hub keeps what it kept then,
     /// the namespaces the person may list pods in that a scope of all namespaces is read as, or none.
     Forbidden(Build, Option<Vec<String>>),
+}
+
+impl Stop {
+    fn until(&self) -> TroubleUntil {
+        match self {
+            Self::UntilActive => TroubleUntil::Opened,
+            Self::Forbidden(..) => TroubleUntil::NewClients,
+        }
+    }
+}
+
+/// A failed count whose stop does not hold waits for the next read, whatever stopped it before.
+fn waiting(trouble: Trouble) -> Trouble {
+    match trouble {
+        Trouble::Failed { error, .. } => Trouble::Failed {
+            error,
+            until: TroubleUntil::NextRead,
+        },
+        other => other,
+    }
 }
 
 impl Counts {
@@ -90,27 +111,28 @@ impl Counts {
                 return (counted.trouble.clone(), now + EVERY);
             }
             if now < counted.next {
-                return (counted.trouble.clone(), counted.next);
+                return (counted.trouble.clone().map(waiting), counted.next);
             }
             counted.next = now + EVERY;
         }
         let read = read(&clients.kept(), &scope.namespaces, kept.as_deref()).await;
-        let (trouble, stop) = match read {
-            Ok(trouble) => (trouble, None),
+        let (trouble, stop, stopped) = match read {
+            Ok(trouble) => (trouble, None, false),
             Err(error) => {
-                let stop = match twigo_kube::errors::class(error.code) {
-                    Class::Credential { .. } => Some(Stop::UntilActive),
-                    Class::Forbidden => Some(Stop::Forbidden(clients.build(), kept)),
-                    _ => None,
+                let (stop, stopped) = match twigo_kube::errors::class(error.code) {
+                    Class::Credential { .. } => (Some(Stop::UntilActive), !active),
+                    Class::Forbidden => (Some(Stop::Forbidden(clients.build(), kept)), true),
+                    _ => (None, false),
                 };
-                (Trouble::Failed { error }, stop)
+                let until = stop.as_ref().map_or(TroubleUntil::NextRead, Stop::until);
+                (Trouble::Failed { error, until }, stop, stopped)
             }
         };
         let mut spaces = self.spaces.lock().expect("counts lock");
         let counted = spaces
             .get_mut(&scope.space)
             .expect("a space read stays counted");
-        if let (Some(stop), Trouble::Failed { error }) = (&stop, &trouble)
+        if let (Some(stop), Trouble::Failed { error, .. }) = (&stop, &trouble)
             && counted.stop.as_ref() != Some(stop)
         {
             match stop {
@@ -124,7 +146,10 @@ impl Counts {
         }
         counted.trouble = Some(trouble.clone());
         counted.stop = stop;
-        (Some(trouble), counted.next)
+        (
+            Some(if stopped { trouble } else { waiting(trouble) }),
+            counted.next,
+        )
     }
 }
 
@@ -295,6 +320,41 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_plugin_that_timed_out_stops_a_background_space_until_it_is_opened() {
+        let fake = Fake::default();
+        fake.state().plugin_timed_out = true;
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let scope = SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: vec!["a".to_owned()],
+        };
+        let until = |trouble: Option<Trouble>| match trouble {
+            Some(Trouble::Failed { error, until }) => {
+                assert_eq!(error.code, twigo_ipc::ErrorCode::CredentialsPluginTimeout);
+                until
+            }
+            other => panic!("a failed count: {other:?}"),
+        };
+        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        assert_eq!(until(trouble), TroubleUntil::Opened);
+        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        assert_eq!(until(trouble), TroubleUntil::Opened);
+        let (trouble, _) = counts.count(&scope, &clients, true, || None).await;
+        assert_eq!(
+            until(trouble),
+            TroubleUntil::NextRead,
+            "opened, it is read in its minute"
+        );
+        let (trouble, _) = counts.count(&scope, &clients, false, || None).await;
+        assert_eq!(
+            until(trouble),
+            TroubleUntil::Opened,
+            "left in the background again"
+        );
+    }
+
     fn printing_pods(fake: &Fake) {
         fake.print(
             "",
@@ -442,7 +502,7 @@ mod tests {
         let (trouble, _) = counts
             .count(&all_namespaces(), &clients, true, || kept(&hub, &clients))
             .await;
-        let Some(Trouble::Failed { error }) = trouble else {
+        let Some(Trouble::Failed { error, .. }) = trouble else {
             panic!("a refusal: {trouble:?}");
         };
         assert_eq!(error.code, twigo_ipc::ErrorCode::ServerForbidden);

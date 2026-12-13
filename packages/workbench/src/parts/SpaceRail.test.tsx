@@ -112,7 +112,7 @@ test("a tile's dot and tooltip follow its connection, and a tile without one has
   );
 });
 
-test("a tile counts what fails in its space and is named with it, none at zero, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
+test("a tile counts what fails in its space and is named with it, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const changes = new Changes();
   const failing = new Map<string, SpaceCount>([
@@ -124,7 +124,6 @@ test("a tile counts what fails in its space and is named with it, none at zero, 
         uncounted: "Pods of ledger not counted: you may not list them",
       },
     ],
-    ["staging", { count: 0, words: "0 pods failing" }],
     ["dev", { uncounted: "Pods not counted: you may not list them" }],
   ]);
   workbench.spaceStatus.register({

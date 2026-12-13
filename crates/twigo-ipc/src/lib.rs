@@ -108,7 +108,7 @@ pub use shell::{
 };
 pub use space::{
     Catalog, CatalogFailure, Context, ContextColor, Space, SpaceScope, SpaceTrouble, Trouble,
-    TroubleQuery,
+    TroubleQuery, TroubleUntil,
 };
 pub use state::{StateEntry, StateSnapshot};
 pub use terminal::{

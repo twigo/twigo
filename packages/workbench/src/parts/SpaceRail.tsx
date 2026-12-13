@@ -138,8 +138,7 @@ function RailTile({
       ? chipLabel(access)
       : undefined;
   const failing = state?.failing;
-  const counted =
-    failing && "count" in failing && failing.count > 0 ? failing : undefined;
+  const counted = failing && "count" in failing ? failing : undefined;
   return (
     <Tooltip>
       <TooltipTrigger asChild>

@@ -2889,7 +2889,7 @@ label: string, value: TreeValue, };
 
 export type TreeValue = { "type": "scalar", text: string, } | { "type": "map", entries: Array<TreeNode>, } | { "type": "list", items: Array<TreeNode>, };
 
-export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, } | { "state": "tooManyNamespaces", namespaces: number, limit: number, allowed: boolean, };
+export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, until: TroubleUntil, } | { "state": "tooManyNamespaces", namespaces: number, limit: number, allowed: boolean, };
 
 /**
  * What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
@@ -2901,6 +2901,11 @@ export type TroubleQuery = {
  * count of the others.
  */
 active: string | null, spaces: Array<SpaceScope>, };
+
+/**
+ * What a failed count waits for, as the core decided it from the failure's class.
+ */
+export type TroubleUntil = "opened" | "newClients" | "nextRead";
 
 export type UnreadDocument = { document: number, 
 /**

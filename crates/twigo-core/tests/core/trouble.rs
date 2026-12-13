@@ -17,7 +17,7 @@ use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
-use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery};
+use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
 
 /// What each namespace's pods answer: their statuses, or a status code.
 #[derive(Clone)]
@@ -145,14 +145,18 @@ fn counted(space: &str, failing: u32) -> SpaceTrouble {
     }
 }
 
-fn code(troubles: &[SpaceTrouble], space: &str) -> Option<ErrorCode> {
+fn failed(troubles: &[SpaceTrouble], space: &str) -> Option<(ErrorCode, TroubleUntil)> {
     troubles
         .iter()
         .find(|trouble| trouble.space == space)
         .and_then(|trouble| match &trouble.trouble {
-            Trouble::Failed { error } => Some(error.code),
+            Trouble::Failed { error, until } => Some((error.code, *until)),
             Trouble::Counted { .. } | Trouble::TooManyNamespaces { .. } => None,
         })
+}
+
+fn code(troubles: &[SpaceTrouble], space: &str) -> Option<ErrorCode> {
+    failed(troubles, space).map(|(code, _)| code)
 }
 
 #[tokio::test(start_paused = true)]
@@ -261,8 +265,14 @@ async fn a_401_stops_a_space_until_it_is_active_again_and_a_403_stops_it_for_its
     let main = windows.open("main");
     let mut sent = follow(&core, &main, query(None, &spaces)).await;
     let first = testing::next(&mut sent).await;
-    assert_eq!(code(&first, "kind-a"), Some(ErrorCode::ServerUnauthorized));
-    assert_eq!(code(&first, "kind-b"), Some(ErrorCode::ServerForbidden));
+    assert_eq!(
+        failed(&first, "kind-a"),
+        Some((ErrorCode::ServerUnauthorized, TroubleUntil::Opened))
+    );
+    assert_eq!(
+        failed(&first, "kind-b"),
+        Some((ErrorCode::ServerForbidden, TroubleUntil::NewClients))
+    );
 
     server.answer("a", Pods::Statuses(vec!["Error"]));
     server.answer("b", Pods::Statuses(vec!["Error"]));
@@ -296,7 +306,10 @@ async fn the_active_space_is_read_again_a_minute_after_a_401() {
     let main = windows.open("main");
     let mut sent = follow(&core, &main, query(Some("kind-a"), &[("kind-a", "a")])).await;
     let first = testing::next(&mut sent).await;
-    assert_eq!(code(&first, "kind-a"), Some(ErrorCode::ServerUnauthorized));
+    assert_eq!(
+        failed(&first, "kind-a"),
+        Some((ErrorCode::ServerUnauthorized, TroubleUntil::NextRead))
+    );
 
     server.answer("a", Pods::Statuses(vec!["Error"]));
     tokio::time::sleep(Duration::from_secs(61)).await;

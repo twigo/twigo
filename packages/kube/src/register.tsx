@@ -387,7 +387,7 @@ function registerSpaceStatus(
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
       const version = versions.get(space);
-      const failing = failingOf(counts.get(space), active);
+      const failing = failingOf(counts.get(space));
       const known = {
         ...(version !== undefined && { version }),
         ...(failing && { failing }),
@@ -453,23 +453,22 @@ function followTrouble(
 
 /**
  * What the rail draws of a space's count, and the namespaces it leaves out,
- * or why it has none, in words: a failed credential stops the count of a
- * space in the background until it is opened, and the active one's is read
- * again at its next minute.
+ * or why it has none, in words, and what the count waits for as the core
+ * decided it: a space in the background waits until it is opened.
  */
-function failingOf(
-  trouble: Trouble | undefined,
-  active: boolean,
-): SpaceCount | undefined {
+function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
   if (!trouble) return undefined;
   if (trouble.state === "counted") {
     const { failing: count, refused } = trouble;
+    const uncounted =
+      refused.length > 0
+        ? `Pods of ${refused.join(", ")} not counted: you may not list them`
+        : undefined;
+    if (count === 0) return uncounted === undefined ? undefined : { uncounted };
     return {
       count,
       words: `${count.toLocaleString("en")} ${unit(count, "pod", "pods")} failing`,
-      ...(refused.length > 0 && {
-        uncounted: `Pods of ${refused.join(", ")} not counted: you may not list them`,
-      }),
+      ...(uncounted !== undefined && { uncounted }),
     };
   }
   if (trouble.state === "tooManyNamespaces") {
@@ -478,12 +477,15 @@ function failingOf(
       uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the space names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
     };
   }
-  const { error } = trouble;
-  if (error.kind === "unauthorized" && !active)
-    return {
-      uncounted: `Pods not counted until you open the space: ${errorOneLine(error)}`,
-    };
-  if (error.kind === "forbidden")
-    return { uncounted: "Pods not counted: you may not list them" };
-  return { uncounted: `Pods not counted: ${errorOneLine(error)}` };
+  const { error, until } = trouble;
+  switch (until) {
+    case "opened":
+      return {
+        uncounted: `Pods not counted until you open the space: ${errorOneLine(error)}`,
+      };
+    case "newClients":
+      return { uncounted: "Pods not counted: you may not list them" };
+    case "nextRead":
+      return { uncounted: `Pods not counted: ${errorOneLine(error)}` };
+  }
 }
