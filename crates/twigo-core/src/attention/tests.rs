@@ -433,13 +433,18 @@ async fn a_pod_with_no_workload_the_core_knows_is_its_own_cause_and_names_no_pod
         "ErrImagePull",
         "2026-12-01T10:00:00Z",
     );
+    pod(&fake, "oneshot", None, "Error", "2026-12-01T10:00:00Z");
     let mut attended = Attended::open(&fake).await;
     let attention = attended
-        .until("two causes", |attention| attention.causes.len() == 2)
+        .until("three causes", |attention| attention.causes.len() == 3)
         .await;
     assert_eq!(
         titles(&attention),
-        ["cache-0 can't pull its image", "debug can't start"]
+        [
+            "cache-0 can't pull its image",
+            "debug can't start",
+            "oneshot fails"
+        ]
     );
     assert_eq!(
         attention.causes[1].workload,

@@ -219,8 +219,9 @@ fn pods_of(count: u32) -> String {
     }
 }
 
-/// What a workload cannot do while its pods print this Status, as a verb phrase.
-fn cannot(status: &str) -> &'static str {
+/// What a workload cannot do while its pods print this Status, as a verb phrase; a pod that has
+/// no workload is the one that fails.
+fn cannot(status: &str, pod: bool) -> &'static str {
     match status.strip_prefix("Init:").unwrap_or(status) {
         "CrashLoopBackOff" => "can't start",
         "ErrImagePull" | "ImagePullBackOff" | "ErrImageNeverPull" | "InvalidImageName"
@@ -228,6 +229,7 @@ fn cannot(status: &str) -> &'static str {
         "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
             "can't create its container"
         }
+        _ if pod => "fails",
         _ => "has failing pods",
     }
 }
@@ -266,7 +268,11 @@ fn failing_cause(
         (true, _) => format!("{} print {status}", pods_of(failing)),
         (false, _) => format!("{} fail, most print {status}", pods_of(failing)),
     };
-    let mut title = format!("{} {}", workload.name, cannot(status));
+    let mut title = format!(
+        "{} {}",
+        workload.name,
+        cannot(status, workload.kind == PODS)
+    );
     let revision_of = |pod: &Failing<'_>| {
         controller(&pod.pod.meta)
             .and_then(|uid| owners.replica_set(uid))
