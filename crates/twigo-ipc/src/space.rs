@@ -73,6 +73,7 @@ pub struct TroubleQuery {
     pub spaces: Vec<SpaceScope>,
 }
 
+/// A space and the namespaces of its scope that its home counts, as a list's `namespaces` say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SpaceScope {
     pub space: String,

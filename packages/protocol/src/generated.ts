@@ -240,12 +240,6 @@ changes: Changes, };
  */
 export type AttentionBatch = { seq: number, attention: Attention, };
 
-/**
- * The scope of a space's attention: the namespaces its home counts, none for every namespace the
- * person may list, as a list's `namespaces` say.
- */
-export type AttentionQuery = { space: string, namespaces: Array<string>, };
-
 export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "conditions", conditions: Array<Condition>, } | { "type": "data", entries: Array<DataEntry>, 
 /**
  * Whether [`GetValues`] sends their values: a ConfigMap's text
@@ -2786,6 +2780,9 @@ export type Space = { id: string, name: string,
  */
 contexts: Array<string>, };
 
+/**
+ * A space and the namespaces of its scope that its home counts, as a list's `namespaces` say.
+ */
 export type SpaceScope = { space: string, 
 /**
  * The namespaces of its scope; every namespace where none.
@@ -3067,10 +3064,10 @@ export type Commands = {
   object_ack: { request: Ack; response: null; message: null };
   object_values: { request: GetValues; response: Array<string | null>; message: null };
   object_close: { request: SubscriptionId; response: null; message: null };
-  attention_open: { request: AttentionQuery; response: SubscriptionId; message: AttentionBatch };
+  attention_open: { request: SpaceScope; response: SubscriptionId; message: AttentionBatch };
   attention_ack: { request: Ack; response: null; message: null };
   attention_close: { request: SubscriptionId; response: null; message: null };
-  attention_query: { request: AttentionQuery; response: Attention; message: null };
+  attention_query: { request: SpaceScope; response: Attention; message: null };
   revisions_get: { request: WorkloadRef; response: History; message: null };
   revisions_compare: { request: CompareWorkloadRevisions; response: ComparedTemplates; message: null };
   helm_list_subscribe: { request: ReleaseListQuery; response: SubscriptionId; message: ListBatch };

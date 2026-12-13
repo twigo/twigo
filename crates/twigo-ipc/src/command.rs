@@ -9,20 +9,20 @@ use ts_rs::TS;
 
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
-    ApplyRequest, ApprovalEvent, Attention, AttentionBatch, AttentionQuery, Catalog,
-    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
-    ComparedTemplates, ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, DraftId,
-    DraftOpened, ExecReview, Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts,
-    ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout,
-    KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
-    MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
-    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
-    RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel,
-    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings,
-    ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize,
-    Space, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
-    TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
+    ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
+    CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
+    DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview, Execute,
+    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
+    GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KubeconfigOffer,
+    KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient,
+    McpClientContext, McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue,
+    OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId,
+    PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, RollbackPreviewed,
+    RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel, SetLogSource, SetLogView,
+    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings, ShellAck,
+    ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
+    SpaceScope, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId,
+    TerminalSession, TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -453,7 +453,7 @@ pub struct AttentionOpen;
 
 impl Command for AttentionOpen {
     const NAME: &'static str = "attention_open";
-    type Request = AttentionQuery;
+    type Request = SpaceScope;
     type Response = SubscriptionId;
     type Message = AttentionBatch;
 }
@@ -484,7 +484,7 @@ pub struct AttentionQueryOnce;
 
 impl Command for AttentionQueryOnce {
     const NAME: &'static str = "attention_query";
-    type Request = AttentionQuery;
+    type Request = SpaceScope;
     type Response = Attention;
     type Message = NoChannel;
 }

@@ -6,14 +6,6 @@ use ts_rs::TS;
 
 use crate::{Finding, IpcError, ObjectRef, PodsJoin, ViewState};
 
-/// The scope of a space's attention: the namespaces its home counts, none for every namespace the
-/// person may list, as a list's `namespaces` say.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct AttentionQuery {
-    pub space: String,
-    pub namespaces: Vec<String>,
-}
-
 /// What needs attention now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Attention {

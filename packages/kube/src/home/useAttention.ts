@@ -3,7 +3,7 @@ import {
   AttentionView,
   INITIAL_ATTENTION,
   type Attention,
-  type AttentionQuery,
+  type SpaceScope,
 } from "@twigo/protocol";
 import { useWorkbench } from "@twigo/workbench";
 import { useOpenView } from "../object/useOpenView";
@@ -21,7 +21,7 @@ export function useAttention(
 ): Attention {
   const { backend, frames } = useWorkbench();
   const open = useCallback(
-    (query: AttentionQuery) => new AttentionView(backend, frames, query),
+    (query: SpaceScope) => new AttentionView(backend, frames, query),
     [backend, frames],
   );
   return useOpenView(

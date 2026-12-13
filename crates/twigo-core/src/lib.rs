@@ -59,12 +59,12 @@ use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
-    Attention, AttentionBatch, AttentionQuery, ClusterVersion, CompareRevisions,
-    CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows,
-    History, IpcError, ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs,
-    OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch,
-    ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery, ShellContainers, ShellPod,
-    SubscriptionId, ViewState, WorkloadRef,
+    Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
+    ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError,
+    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
+    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed,
+    RollbackRequest, SchemaQuery, ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState,
+    WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -916,7 +916,7 @@ impl Core {
     pub async fn attention_open(
         &self,
         window: &Window,
-        query: AttentionQuery,
+        query: SpaceScope,
         send: impl FnMut(AttentionBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
         let context = self.context(&query.space)?;
@@ -931,7 +931,7 @@ impl Core {
     }
 
     /// What needs attention in a space, read once ([`attention::read_once`], ARCHITECTURE 3.4).
-    pub async fn attention_query(&self, query: AttentionQuery) -> Result<Attention, IpcError> {
+    pub async fn attention_query(&self, query: SpaceScope) -> Result<Attention, IpcError> {
         let context = self.context(&query.space)?;
         attention::read_once(&self.hub, context, query.namespaces).await
     }

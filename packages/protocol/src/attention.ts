@@ -1,6 +1,6 @@
 import type { Backend } from "./backend";
 import type { Frames } from "./frames";
-import type { Attention, AttentionBatch, AttentionQuery } from "./generated";
+import type { Attention, AttentionBatch, SpaceScope } from "./generated";
 import { Stream } from "./stream";
 
 /** Before the first batch: nothing is listed, so nothing is known to be well. */
@@ -19,7 +19,7 @@ export const INITIAL_ATTENTION: Attention = {
  * last hour's writes with them.
  */
 export class AttentionView extends Stream<AttentionBatch, Attention> {
-  constructor(backend: Backend, frames: Frames, query: AttentionQuery) {
+  constructor(backend: Backend, frames: Frames, query: SpaceScope) {
     super(
       {
         open: (onBatch) => backend.subscribe("attention_open", query, onBatch),

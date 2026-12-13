@@ -49,7 +49,7 @@ pub use apply::{
 pub use approval::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId, NoDiff,
 };
-pub use attention::{Attention, AttentionBatch, AttentionQuery, Cause, Change, Changes};
+pub use attention::{Attention, AttentionBatch, Cause, Change, Changes};
 pub use channel::{Frame, Message, NoChannel};
 pub use command::NAMES;
 pub use credentials::{

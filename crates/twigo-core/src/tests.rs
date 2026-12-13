@@ -1032,8 +1032,8 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
     .expect("the object ended with its window");
 }
 
-fn attention(space: &str) -> twigo_ipc::AttentionQuery {
-    twigo_ipc::AttentionQuery {
+fn attention(space: &str) -> twigo_ipc::SpaceScope {
+    twigo_ipc::SpaceScope {
         space: space.to_owned(),
         namespaces: vec!["default".to_owned()],
     }

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AttentionQuery, Cause } from "./generated";
+import type { Cause, SpaceScope } from "./generated";
 import { AttentionView, INITIAL_ATTENTION } from "./attention";
 import { attentionBatch, createFake, drivenFrames } from "./testing";
 
-const QUERY: AttentionQuery = { space: "prod-eu", namespaces: ["payments"] };
+const QUERY: SpaceScope = { space: "prod-eu", namespaces: ["payments"] };
 
 const CAUSE: Cause = {
   workload: {
