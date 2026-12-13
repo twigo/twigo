@@ -98,6 +98,12 @@ pub enum Trouble {
     /// failed credential or a `401`, while the context's clients last for a
     /// `403` in every namespace of its scope, else until the next read.
     Failed { error: IpcError },
-    /// Not read, since its scope names `namespaces`, more than the `limit` that are read in turn.
-    TooManyNamespaces { namespaces: u32, limit: u32 },
+    /// Not read, since its scope has more than `limit` namespaces to read in turn: the
+    /// `namespaces` it names, or with `allowed` the namespaces the cluster lets the person list
+    /// pods in, which a scope of every namespace came to.
+    TooManyNamespaces {
+        namespaces: u32,
+        limit: u32,
+        allowed: bool,
+    },
 }

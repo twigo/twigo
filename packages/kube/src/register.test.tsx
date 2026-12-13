@@ -197,26 +197,46 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   );
 });
 
-test("a space the rail does not read for the namespaces it names says how many", async () => {
+test("a space the rail does not read for the namespaces it would have to read says how many, and whose they are", async () => {
   const fake = createFake();
+  fake.contexts(context("staging", { namespace: "payments" }));
   await mountKube(fake);
   await settle(1);
+  const tile = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
+      "button",
+      { name },
+    );
   act(() => {
     fake.stream("trouble_watch").push([
       {
         space: "prod-eu",
-        trouble: { state: "tooManyNamespaces", namespaces: 1234, limit: 30 },
+        trouble: {
+          state: "tooManyNamespaces",
+          namespaces: 41,
+          limit: 30,
+          allowed: false,
+        },
+      },
+      {
+        space: "staging",
+        trouble: {
+          state: "tooManyNamespaces",
+          namespaces: 1234,
+          limit: 30,
+          allowed: true,
+        },
       },
     ]);
   });
-  fireEvent.focus(
-    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
-      "button",
-      { name: "prod-eu" },
-    ),
-  );
+  fireEvent.focus(tile("prod-eu"));
   expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted: the space names 1,234 namespaces, more than the 30 counted",
+    "Pods not counted: the space names 41 namespaces, more than the 30 counted",
+  );
+  fireEvent.blur(tile("prod-eu"));
+  fireEvent.focus(tile("staging"));
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Pods not counted: you may list pods in 1,234 namespaces, more than the 30 counted",
   );
 });
 

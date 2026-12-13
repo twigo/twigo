@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use twigo_cache::failing;
 use twigo_cache::once::Jobs;
 use twigo_ipc::{IpcError, SpaceScope, SpaceTrouble, Trouble, TroubleQuery};
+use twigo_kinds::PODS;
 use twigo_kube::client::{Build, Clients};
 use twigo_kube::errors::Class;
 
@@ -47,7 +48,8 @@ enum Stop {
     /// A failed credential or a `401`, which a read would only meet again
     /// until the person uses the space: while it is not the active one.
     UntilActive,
-    /// A `403`: while the context has the clients that met it.
+    /// A `403`: while the context has the clients that met it, and the hub keeps no namespaces the
+    /// person may list pods in, which all namespaces are then read as.
     Forbidden(Build),
 }
 
@@ -55,15 +57,23 @@ impl Counts {
     /// The space's count, read with `clients` where its minute has passed and
     /// nothing stops it, and when it may be read next. A failed credential
     /// does not stop the `active` space, whose clients get a new one with the
-    /// person's next request.
+    /// person's next request. For a scope of every namespace, `kept` gives the
+    /// namespaces the hub has resolved as allowed, which are read in place of
+    /// the cluster, since the person may not list pods cluster-wide.
     async fn count(
         &self,
         scope: &SpaceScope,
         clients: &Clients,
         active: bool,
+        kept: impl FnOnce() -> Option<Vec<String>>,
     ) -> (Option<Trouble>, Instant) {
         let _reading = self.reading.lock().await;
         let now = Instant::now();
+        let kept = if scope.namespaces.is_empty() {
+            kept()
+        } else {
+            None
+        };
         {
             let mut spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
@@ -73,7 +83,7 @@ impl Counts {
             });
             let stopped = match counted.stop {
                 Some(Stop::UntilActive) => !active,
-                Some(Stop::Forbidden(build)) => build == clients.build(),
+                Some(Stop::Forbidden(build)) => build == clients.build() && kept.is_none(),
                 None => false,
             };
             if stopped {
@@ -84,7 +94,7 @@ impl Counts {
             }
             counted.next = now + EVERY;
         }
-        let read = read(&clients.kept(), &scope.namespaces).await;
+        let read = read(&clients.kept(), &scope.namespaces, kept.as_deref()).await;
         let (trouble, stop) = match read {
             Ok(trouble) => (trouble, None),
             Err(error) => {
@@ -119,11 +129,21 @@ impl Counts {
 }
 
 /// The failing pods of `namespaces`, each read in turn, or of every
-/// namespace where there are none: those of the namespaces whose pods the
-/// cluster lets it list, and the others named, or the refusal where it lets
-/// it list none. More than [`NAMESPACES`] are not read. Any other failure
-/// ends the read, as it would meet the next namespace too.
-async fn read(clients: &Clients, namespaces: &[String]) -> Result<Trouble, IpcError> {
+/// namespace where there are none and `allowed` names none: those of the
+/// namespaces whose pods the cluster lets it list, and the others named, or
+/// the refusal where it lets it list none. `allowed`, the namespaces the hub
+/// resolved the person may list pods in, stands for a scope of every
+/// namespace. More than [`NAMESPACES`] of them are not read. Any other
+/// failure ends the read, as it would meet the next namespace too.
+async fn read(
+    clients: &Clients,
+    namespaces: &[String],
+    allowed: Option<&[String]>,
+) -> Result<Trouble, IpcError> {
+    let (namespaces, of_allowed) = match allowed {
+        Some(allowed) if namespaces.is_empty() => (allowed, true),
+        _ => (namespaces, false),
+    };
     if namespaces.is_empty() {
         let failing = failing::count(clients, None, &Pool).await?;
         return Ok(Trouble::Counted {
@@ -136,6 +156,7 @@ async fn read(clients: &Clients, namespaces: &[String]) -> Result<Trouble, IpcEr
         return Ok(Trouble::TooManyNamespaces {
             namespaces: count,
             limit: NAMESPACES,
+            allowed: of_allowed,
         });
     }
     let (mut failing, mut refused, mut refusal) = (0, Vec::new(), None);
@@ -205,11 +226,17 @@ impl Core {
         let mut next = Instant::now() + EVERY;
         let mut troubles = Vec::new();
         for scope in &query.spaces {
-            let Some(clients) = self.built(&scope.space).await else {
+            let Some((context, clients)) = self.built(&scope.space).await else {
                 continue;
             };
             let active = query.active.as_ref() == Some(&scope.space);
-            let (trouble, due) = self.trouble.count(scope, &clients, active).await;
+            let (trouble, due) = self
+                .trouble
+                .count(scope, &clients, active, || {
+                    self.hub
+                        .allowed_namespaces(&context, &clients, &PODS.resource())
+                })
+                .await;
             next = next.min(due);
             if let Some(trouble) = trouble {
                 troubles.push(SpaceTrouble {
@@ -221,19 +248,22 @@ impl Core {
         (troubles, next)
     }
 
-    /// The clients of the space's context, where they were built from what
+    /// The space's context and its clients, where they were built from what
     /// it is now; none until then, as this builds none.
-    async fn built(&self, space: &str) -> Option<Arc<Clients>> {
+    async fn built(&self, space: &str) -> Option<(String, Arc<Clients>)> {
         let context = self.context(space).ok()?;
         let env = self.proxy_env.borrow().clone()?;
         let contexts = self.catalog.contexts().await;
-        self.connections.current(contexts.find(&context)?, &env)
+        let clients = self.connections.current(contexts.find(&context)?, &env)?;
+        Some((context, clients))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use twigo_cache::fake::Fake;
+    use twigo_cache::hub::{Hub, Query, RowFormat};
+    use twigo_cache::request::Selectors;
     use twigo_kube::client::Budgets;
 
     use super::*;
@@ -252,7 +282,7 @@ mod tests {
             namespaces: vec!["a".to_owned()],
         };
         for _ in 0..3 {
-            let (trouble, _) = counts.count(&scope, &clients, true).await;
+            let (trouble, _) = counts.count(&scope, &clients, true, || None).await;
             assert!(matches!(trouble, Some(Trouble::Failed { .. })));
             tokio::time::sleep(EVERY).await;
         }
@@ -293,12 +323,13 @@ mod tests {
         );
     }
 
-    fn reads(fake: &Fake) -> usize {
+    fn reads(fake: &Fake) -> Vec<String> {
         fake.state()
             .requests
             .iter()
-            .filter(|(_, uri)| uri.contains("includeObject=None"))
-            .count()
+            .map(|(_, uri)| uri.clone())
+            .filter(|uri| uri.contains("includeObject=None"))
+            .collect()
     }
 
     fn named(count: u32) -> SpaceScope {
@@ -317,7 +348,9 @@ mod tests {
         }
         let clients = fake.clients(Budgets::default());
         let counts = Counts::default();
-        let (trouble, _) = counts.count(&named(NAMESPACES), &clients, true).await;
+        let (trouble, _) = counts
+            .count(&named(NAMESPACES), &clients, true, || None)
+            .await;
         assert_eq!(
             trouble,
             Some(Trouble::Counted {
@@ -325,17 +358,133 @@ mod tests {
                 refused: Vec::new()
             })
         );
-        assert_eq!(reads(&fake), 30);
+        assert_eq!(reads(&fake).len(), 30);
 
         tokio::time::sleep(EVERY).await;
-        let (trouble, _) = counts.count(&named(NAMESPACES + 1), &clients, true).await;
+        let (trouble, _) = counts
+            .count(&named(NAMESPACES + 1), &clients, true, || None)
+            .await;
         assert_eq!(
             trouble,
             Some(Trouble::TooManyNamespaces {
                 namespaces: 31,
-                limit: 30
+                limit: 30,
+                allowed: false
             })
         );
-        assert_eq!(reads(&fake), 30, "it read none");
+        assert_eq!(reads(&fake).len(), 30, "it read none");
+    }
+
+    fn all_namespaces() -> SpaceScope {
+        SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: Vec::new(),
+        }
+    }
+
+    async fn refused_cluster_wide(allowed: &[&str]) -> (Fake, Hub, Arc<Clients>) {
+        let fake = Fake::default();
+        printing_pods(&fake);
+        fake.state().forbidden.insert("/api/v1/pods".to_owned());
+        for name in ["a", "b", "c"] {
+            fake.add("namespaces", None, name);
+            failing_pod(&fake, name);
+        }
+        for name in allowed {
+            fake.allow(Some(name), "list", "pods");
+        }
+        let (hub, clients) = fake.hub(Budgets::default());
+        let list = hub
+            .rows(Query {
+                context: "kind-test".to_owned(),
+                resource: twigo_kinds::PODS.resource(),
+                format: RowFormat::Table,
+                namespaces: Vec::new(),
+                selectors: Selectors::default(),
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(list);
+        fake.state().requests.clear();
+        (fake, hub, clients)
+    }
+
+    fn kept(hub: &Hub, clients: &Arc<Clients>) -> Option<Vec<String>> {
+        hub.allowed_namespaces("kind-test", clients, &twigo_kinds::PODS.resource())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_namespaces_refused_cluster_wide_count_the_namespaces_the_hub_resolved_as_allowed()
+    {
+        let (fake, hub, clients) = refused_cluster_wide(&["a", "b"]).await;
+        let counts = Counts::default();
+        let (trouble, _) = counts
+            .count(&all_namespaces(), &clients, true, || kept(&hub, &clients))
+            .await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 2,
+                refused: Vec::new()
+            })
+        );
+        let read = reads(&fake);
+        assert_eq!(read.len(), 2, "{read:?}");
+        assert!(read.iter().all(|uri| !uri.starts_with("/api/v1/pods")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_namespaces_refused_cluster_wide_with_nothing_kept_keep_the_refusal_until_something_is()
+     {
+        let (fake, hub, clients) = refused_cluster_wide(&[]).await;
+        let counts = Counts::default();
+        let (trouble, _) = counts
+            .count(&all_namespaces(), &clients, true, || kept(&hub, &clients))
+            .await;
+        let Some(Trouble::Failed { error }) = trouble else {
+            panic!("a refusal: {trouble:?}");
+        };
+        assert_eq!(error.code, twigo_ipc::ErrorCode::ServerForbidden);
+        assert_eq!(reads(&fake).len(), 1);
+        tokio::time::sleep(EVERY).await;
+        counts
+            .count(&all_namespaces(), &clients, true, || None)
+            .await;
+        assert_eq!(reads(&fake).len(), 1, "a 403 holds while the clients last");
+
+        tokio::time::sleep(EVERY).await;
+        let (trouble, _) = counts
+            .count(&all_namespaces(), &clients, true, || {
+                Some(vec!["a".to_owned()])
+            })
+            .await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 1,
+                refused: Vec::new()
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn more_than_thirty_namespaces_allowed_are_not_read_and_say_whose_they_are() {
+        let (fake, _hub, clients) = refused_cluster_wide(&[]).await;
+        let counts = Counts::default();
+        let (trouble, _) = counts
+            .count(&all_namespaces(), &clients, true, || {
+                Some((0..=NAMESPACES).map(|at| format!("ns-{at:02}")).collect())
+            })
+            .await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::TooManyNamespaces {
+                namespaces: 31,
+                limit: 30,
+                allowed: true
+            })
+        );
+        assert!(reads(&fake).is_empty());
     }
 }

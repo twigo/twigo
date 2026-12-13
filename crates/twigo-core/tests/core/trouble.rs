@@ -10,8 +10,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use twigo_cache::hub::{Query, RowFormat};
+use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
 use twigo_ipc::{ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery};
@@ -421,9 +424,63 @@ async fn a_space_naming_more_than_thirty_namespaces_is_not_read_and_says_how_man
             trouble: Trouble::TooManyNamespaces {
                 namespaces: 31,
                 limit: 30,
+                allowed: false,
             },
         }]
     );
     tokio::time::sleep(Duration::from_secs(61)).await;
     assert!(server.reads().is_empty(), "none of the 31 was read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_of_all_namespaces_refused_cluster_wide_is_counted_by_the_namespaces_the_hub_resolved()
+ {
+    let cluster = testing::Cluster::default();
+    let fake = &cluster.fake;
+    fake.print(
+        "",
+        "pods",
+        &[("Name", "string"), ("Status", "string")],
+        |object| vec![object["metadata"]["name"].clone(), json!("Error")],
+    );
+    fake.state().forbidden.insert("/api/v1/pods".to_owned());
+    for name in ["a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.add("pods", Some(name), "p");
+    }
+    for name in ["a", "b"] {
+        fake.allow(Some(name), "list", "pods");
+    }
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster
+        .core(&testing::kubeconfig(&[], None), data.path())
+        .await;
+    core.space_open("kind-a").await.unwrap();
+    core.cluster_version("kind-a").await.unwrap();
+    let main = windows.open("main");
+    let everywhere = TroubleQuery {
+        active: None,
+        spaces: vec![SpaceScope {
+            space: "kind-a".to_owned(),
+            namespaces: Vec::new(),
+        }],
+    };
+    let mut sent = follow(&core, &main, everywhere).await;
+    let refused = testing::next(&mut sent).await;
+    assert_eq!(code(&refused, "kind-a"), Some(ErrorCode::ServerForbidden));
+
+    let list = core
+        .hub()
+        .rows(Query {
+            context: "kind-a".to_owned(),
+            resource: twigo_kinds::PODS.resource(),
+            format: RowFormat::Table,
+            namespaces: Vec::new(),
+            selectors: Selectors::default(),
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(testing::next(&mut sent).await, [counted("kind-a", 2)]);
+    drop(list);
 }

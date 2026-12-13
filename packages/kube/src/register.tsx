@@ -473,9 +473,9 @@ function failingOf(
     };
   }
   if (trouble.state === "tooManyNamespaces") {
-    const { namespaces, limit } = trouble;
+    const { namespaces, limit, allowed } = trouble;
     return {
-      uncounted: `Pods not counted: the space names ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
+      uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the space names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
     };
   }
   const { error } = trouble;

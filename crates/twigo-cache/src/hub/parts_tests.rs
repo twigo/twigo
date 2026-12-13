@@ -918,6 +918,67 @@ fn three_of_forty() -> Parts {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_namespaces_a_resolution_kept_are_given_to_a_reader_that_sends_nothing() {
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let (hub, clients) = fake.hub(Budgets::default());
+    let kept =
+        |context: &str, resource: &Resource| hub.allowed_namespaces(context, &clients, resource);
+    assert_eq!(kept("kind-test", &pods()), None, "nothing resolved yet");
+    assert_eq!(fake.state().requests.len(), 0);
+
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+    until_shown(&mut list, &mut mirror, |m| m.names().len() == 3).await;
+    let sent = fake.state().requests.len();
+    assert_eq!(
+        kept("kind-test", &pods()),
+        Some(vec![
+            "ns-05".to_owned(),
+            "ns-18".to_owned(),
+            "ns-31".to_owned()
+        ])
+    );
+    assert_eq!(kept("kind-other", &pods()), None);
+    assert_eq!(
+        kept("kind-test", &twigo_kinds::DEPLOYMENTS.resource()),
+        None
+    );
+    assert_eq!(
+        fake.state().requests.len(),
+        sent,
+        "it asked the cluster nothing"
+    );
+
+    sleep(RESOLVED_FOR + Duration::from_secs(1)).await;
+    assert_eq!(
+        kept("kind-test", &pods()).map(|allowed| allowed.len()),
+        Some(3),
+        "past its time it is still what was kept"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_person_who_may_list_pods_cluster_wide_or_nowhere_has_no_namespaces_kept() {
+    for cluster_wide in [true, false] {
+        let fake = Fake::default();
+        forty_namespaces(&fake);
+        if cluster_wide {
+            fake.allow(None, "list", "pods");
+        }
+        let (hub, clients) = fake.hub(Budgets::default());
+        let mut list = hub.rows(query(&[])).await.unwrap();
+        let mut mirror = Mirror::default();
+        until_shown(&mut list, &mut mirror, |m| m.names().len() == 40).await;
+        assert_eq!(
+            hub.allowed_namespaces("kind-test", &clients, &pods()),
+            None,
+            "cluster-wide {cluster_wide}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_review_the_cluster_refuses_leaves_all_namespaces_to_the_clusters_own_answer() {
     let fake = Fake::default();
     allowed_in_three(&fake);
