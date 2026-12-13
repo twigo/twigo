@@ -197,6 +197,29 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   );
 });
 
+test("a change of the spaces that leaves the rail's query as it was asks for no new count", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(1);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      recent: [{ uri: "twigo://prod-eu/list/v1/pods", title: "Pods" }],
+    }));
+  });
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(1);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: ["payments"],
+    }));
+  });
+  await settle(1);
+  expect(fake.streams("trouble_watch")).toHaveLength(2);
+});
+
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
   const fake = createFake();
   fake.contexts(context("staging"));
