@@ -25,14 +25,27 @@ use causes::{Folded, Short, fold as fold_causes};
 use changes::{Hours, Recent};
 use lines::{Answers, Lines};
 
+use crate::last_line;
+
 const READY: &str = "Ready";
 
 /// What the open items of a core keep for each other: what the last read of each list of writes
-/// found, and the lines that the reads under the causes found.
+/// found, the containers that the reads under the causes found, and the lines of their instances,
+/// which the open pods read too.
 #[derive(Default)]
 pub(crate) struct Kept {
     hours: Hours,
     lines: Answers,
+    last_lines: Arc<last_line::Cache>,
+}
+
+impl Kept {
+    pub(crate) fn new(last_lines: Arc<last_line::Cache>) -> Self {
+        Self {
+            last_lines,
+            ..Self::default()
+        }
+    }
 }
 
 /// An open attention: dropping it ends its task and its upstreams.

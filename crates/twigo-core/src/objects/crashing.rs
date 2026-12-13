@@ -242,6 +242,7 @@ fn deployment_page(hub: &Hub, name: &str) -> (Opened, mpsc::UnboundedReceiver<Ob
         object,
         OVERVIEW,
         None,
+        Arc::default(),
         move |batch| sender.send(batch).is_ok(),
     );
     (opened, batches)
@@ -398,6 +399,7 @@ async fn the_pods_are_read_only_while_the_overview_is_shown_and_never_by_a_kind_
         object,
         OVERVIEW,
         None,
+        Arc::default(),
         move |batch| sender.send(batch).is_ok(),
     );
     loop {

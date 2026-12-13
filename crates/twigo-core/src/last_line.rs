@@ -1,9 +1,20 @@
 //! The line that says why a container's last instance ended, which an open pod and the home's
 //! attention show (ARCHITECTURE 4.1, 4.6): one read of the last lines of that instance, and from
-//! them the last that starts a crash report, else the last of all.
+//! them the last that starts a crash report, else the last of all; and what the core keeps of the
+//! reads, so that a page and a home read an instance once between them.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared, WeakShared};
+use tokio::time::Instant;
 use twigo_cache::hub::Hub;
 use twigo_kube::errors::{self, Class};
+
+/// How long an answer that nothing has asked for stays, until the next answer comes.
+pub(crate) const KEPT: Duration = Duration::from_secs(600);
 
 const TAIL: i64 = 20;
 
@@ -20,7 +31,7 @@ const MARKERS: &[&str] = &["panic:", "fatal error:", "Traceback", "Exception", "
 /// With `previous` there a quick crash loop's status may still name an instance the kubelet
 /// removed. A body it cannot read says why in a line without a time. A read that failed gives the
 /// class of its failure: the context's clients could not be had, or the request failed.
-pub(crate) async fn read(
+async fn read(
     hub: &Hub,
     context: &str,
     namespace: &str,
@@ -47,6 +58,126 @@ pub(crate) async fn read(
         .await
         .map_err(|error| errors::classify(&error))?;
     Ok(choose(&text))
+}
+
+/// Whether a read that failed of `class` may be made again: the cluster did not answer for now,
+/// or the credential plugin's run ended with no answer. Any other failure answers for the
+/// instance.
+pub(crate) fn passes(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Transient | Class::Credential { unanswered: true }
+    )
+}
+
+/// The instance of a container that a line is read for: the one that ended last, by the pod's uid
+/// and the container's restart count. `running` says that a new one runs, so the one that ended
+/// is the previous, which the same restart count names while the container waits or has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Instance {
+    pub context: String,
+    pub uid: Box<str>,
+    pub container: String,
+    pub restarts: u64,
+    pub running: bool,
+}
+
+type Read = BoxFuture<'static, Result<Option<String>, Class>>;
+
+#[derive(Default)]
+struct Held {
+    lines: HashMap<Instance, (Option<String>, Instant)>,
+    /// The reads on their way, which an item that wants one polls in place of making its own, for
+    /// as long as an item holds it.
+    reading: HashMap<Instance, WeakShared<Read>>,
+}
+
+/// The lines read of the instances, which every item that shows one takes as it is, and the reads
+/// on their way, so that items that want the same one run it once. A read that the cluster did
+/// not answer for now ([`passes`]) is no answer, so the next item that wants it makes it again;
+/// any other failure is the answer, no line.
+#[derive(Default)]
+pub(crate) struct Cache {
+    held: Mutex<Held>,
+}
+
+impl Cache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().expect("last line lock")
+    }
+
+    /// The line read for the instance, none while no read has answered for it.
+    pub(crate) fn of(&self, instance: &Instance) -> Option<Option<String>> {
+        let mut held = self.lock();
+        let (line, used) = held.lines.get_mut(instance)?;
+        *used = Instant::now();
+        Some(line.clone())
+    }
+
+    /// The read of the instance's line that is on its way for another item, else the one `hub`
+    /// makes of the pod's log, which puts its answer here as it ends; where the line is held, the
+    /// read is done. The reads are futures of the items that poll them, so a panic in one ends the
+    /// items that poll it and none runs on its own.
+    pub(crate) fn read(
+        self: &Arc<Self>,
+        hub: &Hub,
+        instance: Instance,
+        namespace: &str,
+        pod: &str,
+    ) -> Shared<Read> {
+        let mut held = self.lock();
+        if let Some((line, used)) = held.lines.get_mut(&instance) {
+            *used = Instant::now();
+            return futures::future::ready(Ok(line.clone())).boxed().shared();
+        }
+        held.reading
+            .retain(|_, on_its_way| on_its_way.upgrade().is_some());
+        if let Some(on_its_way) = held.reading.get(&instance).and_then(WeakShared::upgrade) {
+            return on_its_way;
+        }
+        let (cache, hub, namespace, pod) = (
+            Arc::clone(self),
+            hub.clone(),
+            namespace.to_owned(),
+            pod.to_owned(),
+        );
+        let key = instance.clone();
+        let read: Read = async move {
+            let read = read(
+                &hub,
+                &instance.context,
+                &namespace,
+                &pod,
+                &instance.container,
+                instance.running,
+            )
+            .await;
+            cache.put(&instance, &read);
+            read
+        }
+        .boxed();
+        let read = read.shared();
+        if let Some(on_its_way) = read.downgrade() {
+            held.reading.insert(key, on_its_way);
+        }
+        read
+    }
+
+    /// Takes in what a read came to, and lets go of the lines that nothing has asked for in
+    /// [`KEPT`].
+    fn put(&self, instance: &Instance, read: &Result<Option<String>, Class>) {
+        let now = Instant::now();
+        let mut held = self.lock();
+        held.lines
+            .retain(|_, (_, used)| now.duration_since(*used) < KEPT);
+        held.reading.remove(instance);
+        let line = match read {
+            Ok(line) => line.clone(),
+            Err(class) if passes(*class) => return,
+            Err(_) => None,
+        };
+        held.lines.insert(instance.clone(), (line, now));
+    }
 }
 
 fn choose(text: &str) -> Option<String> {
@@ -170,5 +301,88 @@ mod tests {
             );
         }
         assert!(!uris[0].contains("previous") && uris[1].contains("previous=true"));
+    }
+
+    fn instance(restarts: u64) -> Instance {
+        Instance {
+            context: "kind-test".to_owned(),
+            uid: "5c2f".into(),
+            container: "api".to_owned(),
+            restarts,
+            running: false,
+        }
+    }
+
+    const LOG: &str = "/api/v1/namespaces/shop/pods/api-0/log";
+
+    #[tokio::test(start_paused = true)]
+    async fn items_that_want_one_instance_run_one_read_and_a_later_one_takes_its_line() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped(&["panic: boom"]));
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let cache = Arc::new(Cache::default());
+        let first = cache.read(&hub, instance(3), "shop", "api-0");
+        let second = cache.read(&hub, instance(3), "shop", "api-0");
+        let line = Ok(Some("panic: boom".to_owned()));
+        assert_eq!(first.await, line);
+        assert_eq!(second.await, line);
+        assert_eq!(cache.read(&hub, instance(3), "shop", "api-0").await, line);
+        assert_eq!(fake.count("/log"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_the_cluster_did_not_answer_for_now_is_no_answer_and_any_other_failure_is_one() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped(&["panic: boom"]));
+        fake.state().no_endpoints.insert(LOG.to_owned());
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let cache = Arc::new(Cache::default());
+        let read = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert_eq!(read, Err(Class::Transient));
+        assert_eq!(cache.of(&instance(3)), None);
+
+        fake.state().no_endpoints.clear();
+        fake.state().forbidden.insert(LOG.to_owned());
+        let read = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert_eq!(read, Err(Class::Forbidden));
+        assert_eq!(cache.of(&instance(3)), Some(None));
+        let read = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert_eq!(read, Ok(None));
+        assert_eq!(fake.count("/log"), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_that_nothing_asked_for_in_ten_minutes_goes_with_the_next_answer() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped(&["panic: boom"]));
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let cache = Arc::new(Cache::default());
+        for restarts in [1, 2] {
+            let _ = cache.read(&hub, instance(restarts), "shop", "api-0").await;
+        }
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        assert!(cache.of(&instance(1)).is_some());
+        tokio::time::sleep(Duration::from_secs(301)).await;
+        let _ = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert!(cache.of(&instance(1)).is_some(), "asked for 301 s ago");
+        assert!(cache.of(&instance(2)).is_none(), "asked for 601 s ago");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_container_that_runs_and_one_that_waits_at_one_restart_count_are_two_instances() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped(&["panic: boom"]));
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let cache = Arc::new(Cache::default());
+        let running = Instance {
+            running: true,
+            ..instance(3)
+        };
+        let _ = cache.read(&hub, running.clone(), "shop", "api-0").await;
+        assert_eq!(cache.of(&instance(3)), None);
+        let _ = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert_eq!(fake.count("/log"), 2);
+        assert_eq!(fake.count("previous=true"), 1);
+        assert!(cache.of(&running).is_some() && cache.of(&instance(3)).is_some());
     }
 }

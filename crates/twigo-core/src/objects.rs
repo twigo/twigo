@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
+use futures::future::BoxFuture;
+use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
-use tokio::sync::mpsc;
 use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
@@ -26,7 +27,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::{EVENTS, PODS, REPLICA_SETS};
 
-use crate::last_line;
+use crate::last_line::{self, Instance};
 use crate::usage::{figures, subject};
 
 #[cfg(test)]
@@ -59,11 +60,20 @@ impl Opened {
         object: Subscription<Object>,
         parts: ObjectParts,
         metrics: Option<Opening>,
+        last_lines: Arc<last_line::Cache>,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Self {
         let context = target.context.as_str().into();
         let latest = Arc::new(Latest::default());
-        let open = Open::new(hub, target, object, parts, metrics, Arc::clone(&latest));
+        let open = Open::new(
+            hub,
+            target,
+            object,
+            parts,
+            metrics,
+            last_lines,
+            Arc::clone(&latest),
+        );
         Self {
             context,
             running: Running::spawn("object", open, send),
@@ -360,6 +370,7 @@ impl Open {
         object: Subscription<Object>,
         parts: ObjectParts,
         opening: Option<Opening>,
+        last_lines: Arc<last_line::Cache>,
         latest: Arc<Latest>,
     ) -> Self {
         Self {
@@ -382,7 +393,7 @@ impl Open {
             facts: Vec::new(),
             pods: Vec::new(),
             history: None,
-            last_lines: LastLines::new(),
+            last_lines: LastLines::new(last_lines),
             used: Used::new(),
         }
     }
@@ -406,10 +417,7 @@ impl Batches for Open {
     }
 
     async fn wake(&mut self) {
-        let Some((key, line)) = self.last_lines.read.recv().await else {
-            return std::future::pending().await;
-        };
-        self.last_lines.lines.insert(key, line);
+        self.last_lines.arrive().await;
         self.dirty.overview = true;
     }
 
@@ -652,27 +660,21 @@ impl Batches for Open {
     }
 }
 
-/// A container's previous instance, by its pod's uid, its name and its
-/// restart count, so a restart reads it again.
-type Previous = (Box<str>, String, u64);
-
-/// The last lines of the previous instances that a pod's findings name,
-/// read once each with `tailLines=1&previous=true`.
+/// The last lines of the instances that a pod's findings name, which the core reads once each
+/// for every page and attention that shows them (`last_line::Cache`); the reads are polled here,
+/// so they end with the page.
 struct LastLines {
-    lines: HashMap<Previous, Option<String>>,
-    asked: HashSet<Previous>,
-    sent: mpsc::UnboundedSender<(Previous, Option<String>)>,
-    read: mpsc::UnboundedReceiver<(Previous, Option<String>)>,
+    cache: Arc<last_line::Cache>,
+    asked: HashSet<Instance>,
+    pending: FuturesUnordered<BoxFuture<'static, Instance>>,
 }
 
 impl LastLines {
-    fn new() -> Self {
-        let (sent, read) = mpsc::unbounded_channel();
+    fn new(cache: Arc<last_line::Cache>) -> Self {
         Self {
-            lines: HashMap::new(),
+            cache,
             asked: HashSet::new(),
-            sent,
-            read,
+            pending: FuturesUnordered::new(),
         }
     }
 
@@ -699,13 +701,16 @@ impl LastLines {
             let Some(logs) = finding.logs.as_mut().filter(|logs| logs.previous) else {
                 continue;
             };
-            let key = (
-                uid.into(),
-                logs.container.clone(),
-                restarts(pod, &logs.container),
-            );
-            if let Some(line) = self.lines.get(&key) {
-                logs.last_line.clone_from(line);
+            let instance = Instance {
+                context: target.context.clone(),
+                uid: uid.into(),
+                container: logs.container.clone(),
+                restarts: restarts(pod, &logs.container),
+                running: status(pod, &logs.container)
+                    .is_some_and(|status| status["state"]["running"].is_object()),
+            };
+            if let Some(line) = self.cache.of(&instance) {
+                logs.last_line = line;
                 continue;
             }
             let (Some(namespace), Some(name)) =
@@ -713,28 +718,30 @@ impl LastLines {
             else {
                 continue;
             };
-            if self.asked.insert(key.clone()) {
-                let (hub, context, namespace, name) = (
-                    hub.clone(),
-                    target.context.clone(),
-                    namespace.clone(),
-                    name.to_owned(),
+            if self.asked.insert(instance.clone()) {
+                let read = self.cache.read(hub, instance.clone(), namespace, name);
+                self.pending.push(
+                    async move {
+                        drop(read.await);
+                        instance
+                    }
+                    .boxed(),
                 );
-                let sent = self.sent.clone();
-                let running = status(pod, &logs.container)
-                    .is_some_and(|status| status["state"]["running"].is_object());
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
-                )]
-                tokio::spawn(async move {
-                    let line = last_line::read(&hub, &context, &namespace, &name, &key.1, running)
-                        .await
-                        .ok()
-                        .flatten();
-                    // The object may have closed meanwhile.
-                    let _ = sent.send((key, line));
-                });
+            }
+        }
+    }
+
+    /// Completes once a read has answered, which a later [`LastLines::fill`] shows; a read the
+    /// cluster did not answer for now is asked again at the next fill. Pending while none is on
+    /// its way.
+    async fn arrive(&mut self) {
+        loop {
+            let Some(instance) = self.pending.next().await else {
+                return std::future::pending().await;
+            };
+            self.asked.remove(&instance);
+            if self.cache.of(&instance).is_some() {
+                return;
             }
         }
     }
@@ -1278,6 +1285,7 @@ mod metered;
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tokio::sync::mpsc;
     use twigo_ipc::ErrorKind;
 
     use super::*;
@@ -1299,6 +1307,7 @@ mod tests {
                 history: false,
             },
             None,
+            Arc::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let rest = async |batches: &mut mpsc::UnboundedReceiver<ObjectBatch>| {
@@ -1371,9 +1380,15 @@ mod tests {
     async fn a_part_shown_again_goes_again() {
         let (_fake, (hub, _clients), object) = listed_object();
         let (sender, mut batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(hub, target(), object, SHOWN, None, move |batch| {
-            sender.send(batch).is_ok()
-        });
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            SHOWN,
+            None,
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
         let mut settle = async || {
             let mut sent = Vec::new();
             while let Ok(Some(batch)) =
@@ -1414,22 +1429,164 @@ mod tests {
         assert!(again.iter().any(|batch| batch.events.is_some()));
     }
 
+    fn stamped(line: &str) -> String {
+        format!("2026-12-04T10:00:00.000000000Z {line}\n")
+    }
+
+    fn pod_restarted(restarts: u64) -> Value {
+        json!({
+            "metadata": { "name": "api-0" },
+            "status": { "containerStatuses": [{ "name": "api", "restartCount": restarts }] },
+        })
+    }
+
+    fn crashed_overview() -> Overview {
+        Overview {
+            header: twigo_ipc::Header::default(),
+            sections: vec![twigo_ipc::Section {
+                id: "core.diagnostics".to_owned(),
+                title: "Diagnostics".to_owned(),
+                summary: Vec::new(),
+                tone: None,
+                fold: twigo_ipc::Fold::Open,
+                blocks: vec![Block::Diagnostics {
+                    findings: vec![twigo_ipc::Finding {
+                        tone: twigo_ipc::Tone::Danger,
+                        title: "Container api keeps crashing".to_owned(),
+                        detail: Vec::new(),
+                        message: None,
+                        logs: Some(twigo_ipc::FindingLogs {
+                            container: "api".to_owned(),
+                            previous: true,
+                            last_line: None,
+                        }),
+                    }],
+                }],
+            }],
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_last_line_that_is_read_sends_the_overview_again() {
-        let (_fake, (hub, _clients), object) = listed_object();
-        let mut open = Open::new(hub, target(), object, SHOWN, None, Arc::default());
+        let (fake, (hub, _clients), object) = listed_object();
+        fake.log(stamped("panic: boom"));
+        let mut open = Open::new(
+            hub,
+            target(),
+            object,
+            SHOWN,
+            None,
+            Arc::default(),
+            Arc::default(),
+        );
         open.dirty = Dirty::default();
-        let key: Previous = ("5c2f".into(), "api".to_owned(), 3);
-        open.last_lines
-            .sent
-            .send((key.clone(), Some("panic: boom".to_owned())))
-            .unwrap();
+        open.last_lines.fill(
+            &mut crashed_overview(),
+            &pod_restarted(3),
+            "5c2f",
+            &open.hub,
+            &open.target,
+        );
         open.wake().await;
         assert!(open.dirty.overview);
-        assert_eq!(
-            open.last_lines.lines.get(&key),
-            Some(&Some("panic: boom".to_owned()))
+        let mut shown = crashed_overview();
+        open.last_lines.fill(
+            &mut shown,
+            &pod_restarted(3),
+            "5c2f",
+            &open.hub,
+            &open.target,
         );
+        assert_eq!(line_of(&shown).as_deref(), Some("panic: boom"));
+    }
+
+    fn crashing_pod(touched: &str) -> Value {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "api-0",
+                "namespace": "a",
+                "uid": "5c2f",
+                "labels": { "touched": touched },
+            },
+            "status": {
+                "containerStatuses": [{
+                    "name": "api",
+                    "restartCount": 3,
+                    "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                    "lastState": { "terminated": { "exitCode": 2 } },
+                }],
+            },
+        })
+    }
+
+    fn line_of(overview: &Overview) -> Option<String> {
+        overview
+            .sections
+            .iter()
+            .flat_map(|section| &section.blocks)
+            .find_map(|block| match block {
+                Block::Diagnostics { findings } => findings
+                    .iter()
+                    .find_map(|finding| finding.logs.as_ref())
+                    .and_then(|logs| logs.last_line.clone()),
+                _ => None,
+            })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_last_line_the_cluster_did_not_answer_for_now_is_read_again_by_the_page() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.put("", "pods", Some("a"), crashing_pod("no"));
+        fake.log(stamped("panic: boom"));
+        let log = "/api/v1/namespaces/a/pods/api-0/log".to_owned();
+        fake.state().no_endpoints.insert(log);
+        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
+        let object = hub
+            .object(
+                "kind-test",
+                twigo_kinds::PODS.resource(),
+                Some("a".to_owned()),
+                "api-0",
+            )
+            .unwrap();
+        let (sender, mut batches) = mpsc::unbounded_channel();
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            ObjectParts {
+                overview: true,
+                ..HIDDEN
+            },
+            None,
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
+        let mut lines = async || {
+            let mut seen = Vec::new();
+            while let Ok(Some(batch)) =
+                tokio::time::timeout(std::time::Duration::from_secs(30), batches.recv()).await
+            {
+                opened.ack(batch.seq);
+                seen.extend(batch.overview.as_ref().map(line_of));
+            }
+            seen
+        };
+        assert!(lines().await.iter().all(Option::is_none));
+        let refused = fake.count("/log");
+        assert!(refused >= 1);
+
+        fake.state().no_endpoints.clear();
+        fake.put("", "pods", Some("a"), crashing_pod("yes"));
+        let seen = lines().await;
+        assert_eq!(
+            seen.last(),
+            Some(&Some("panic: boom".to_owned())),
+            "{seen:?}"
+        );
+        assert_eq!(fake.count("/log"), refused + 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1440,9 +1597,15 @@ mod tests {
             panic!("a metrics bug")
         });
         let (sender, mut batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(hub, target(), object, HIDDEN, Some(opening), move |batch| {
-            sender.send(batch).is_ok()
-        });
+        let opened = Opened::spawn(
+            hub,
+            target(),
+            object,
+            HIDDEN,
+            Some(opening),
+            Arc::default(),
+            move |batch| sender.send(batch).is_ok(),
+        );
         let mut sent = Vec::new();
         let last = loop {
             let batch = batches.recv().await.unwrap();
@@ -1669,76 +1832,31 @@ mod tests {
         assert!(held.is_none(), "let go once the Overview hides");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_crashed_containers_last_line_is_read_once_per_restart() {
-        let connect: twigo_cache::hub::Connect = Arc::new(|_context| {
-            Box::pin(async {
-                Err(twigo_cache::hub::ConnectError::new(
-                    IpcError::new(ErrorCode::ConnectOther, "no cluster".to_owned()),
-                    twigo_kube::errors::Class::Refused,
-                ))
-            })
-        });
-        let hub = Hub::new(connect);
+        let fake = twigo_cache::fake::Fake::default();
+        fake.log(stamped("panic: boom"));
+        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
         let target = Target {
             context: "kind-test".to_owned(),
             namespace: Some("shop".to_owned()),
         };
-        let pod = |restarts: u64| {
-            json!({
-                "metadata": { "name": "api-0" },
-                "status": { "containerStatuses": [{ "name": "api", "restartCount": restarts }] },
-            })
-        };
-        let overview = || Overview {
-            header: twigo_ipc::Header::default(),
-            sections: vec![twigo_ipc::Section {
-                id: "core.diagnostics".to_owned(),
-                title: "Diagnostics".to_owned(),
-                summary: Vec::new(),
-                tone: None,
-                fold: twigo_ipc::Fold::Open,
-                blocks: vec![Block::Diagnostics {
-                    findings: vec![twigo_ipc::Finding {
-                        tone: twigo_ipc::Tone::Danger,
-                        title: "Container api keeps crashing".to_owned(),
-                        detail: Vec::new(),
-                        message: None,
-                        logs: Some(twigo_ipc::FindingLogs {
-                            container: "api".to_owned(),
-                            previous: true,
-                            last_line: None,
-                        }),
-                    }],
-                }],
-            }],
-        };
-        let last_line = |overview: &Overview| {
-            let Block::Diagnostics { findings } = &overview.sections[0].blocks[0] else {
-                unreachable!();
-            };
-            findings[0].logs.as_ref().unwrap().last_line.clone()
-        };
-        let mut lines = LastLines::new();
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(3), "5c2f", &hub, &target);
-        let (key, read) = lines.read.recv().await.unwrap();
-        assert_eq!(
-            (key.clone(), read),
-            (("5c2f".into(), "api".to_owned(), 3), None)
-        );
-        lines.lines.insert(key, Some("panic: boom".to_owned()));
+        let mut lines = LastLines::new(Arc::default());
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(3), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown), None);
+        lines.arrive().await;
 
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(3), "5c2f", &hub, &target);
-        assert_eq!(last_line(&shown).as_deref(), Some("panic: boom"));
-        assert!(lines.read.try_recv().is_err(), "read once");
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(3), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown).as_deref(), Some("panic: boom"));
+        assert_eq!(fake.count("/log"), 1, "read once");
 
-        let mut shown = overview();
-        lines.fill(&mut shown, &pod(4), "5c2f", &hub, &target);
-        assert_eq!(last_line(&shown), None);
-        let (key, _) = lines.read.recv().await.unwrap();
-        assert_eq!(key.2, 4, "read again after a restart");
+        let mut shown = crashed_overview();
+        lines.fill(&mut shown, &pod_restarted(4), "5c2f", &hub, &target);
+        assert_eq!(line_of(&shown), None);
+        lines.arrive().await;
+        assert_eq!(fake.count("/log"), 2, "read again after a restart");
     }
 
     #[test]

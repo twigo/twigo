@@ -1373,6 +1373,137 @@ async fn two_homes_shown_at_once_read_a_pods_line_once_per_restart_count_between
     assert_eq!(reads(&fake), (2, 2), "after a restart");
 }
 
+fn page_of(
+    hub: &Hub,
+    kept: &Kept,
+    name: &str,
+) -> (
+    crate::objects::Opened,
+    mpsc::UnboundedReceiver<twigo_ipc::ObjectBatch>,
+) {
+    let object = hub
+        .object(
+            CONTEXT,
+            twigo_kinds::PODS.resource(),
+            Some(NAMESPACE.to_owned()),
+            name,
+        )
+        .unwrap();
+    let (sender, batches) = mpsc::unbounded_channel();
+    let opened = crate::objects::Opened::spawn(
+        hub.clone(),
+        crate::objects::Target {
+            context: CONTEXT.to_owned(),
+            namespace: Some(NAMESPACE.to_owned()),
+        },
+        object,
+        twigo_ipc::ObjectParts {
+            overview: true,
+            ..Default::default()
+        },
+        None,
+        Arc::clone(&kept.last_lines),
+        move |batch| sender.send(batch).is_ok(),
+    );
+    (opened, batches)
+}
+
+async fn until_the_page_shows(
+    opened: &crate::objects::Opened,
+    batches: &mut mpsc::UnboundedReceiver<twigo_ipc::ObjectBatch>,
+    line: &str,
+) {
+    let shown = |batch: &twigo_ipc::ObjectBatch| {
+        batch.overview.iter().any(|overview| {
+            overview
+                .sections
+                .iter()
+                .flat_map(|section| &section.blocks)
+                .any(|block| match block {
+                    twigo_ipc::Block::Diagnostics { findings } => findings.iter().any(|finding| {
+                        finding
+                            .logs
+                            .as_ref()
+                            .is_some_and(|logs| logs.last_line.as_deref() == Some(line))
+                    }),
+                    _ => false,
+                })
+        })
+    };
+    let waited = async {
+        loop {
+            let batch = batches.recv().await.expect("the page runs");
+            opened.ack(batch.seq);
+            if shown(&batch) {
+                return;
+            }
+        }
+    };
+    timeout(Duration::from_secs(600), waited)
+        .await
+        .unwrap_or_else(|_| panic!("no page showed {line:?}"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_page_opened_beside_the_home_shows_the_line_the_home_read_without_reading_it_again() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let kept = Arc::new(Kept::default());
+    let mut attended =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    attended
+        .until("its line", |attention| {
+            attention.causes.first().and_then(logs_of).is_some()
+        })
+        .await;
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 1);
+
+    let (page, mut batches) = page_of(&attended.hub, &kept, "checkout-api-4-1");
+    until_the_page_shows(&page, &mut batches, PANIC[0]).await;
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_opened_beside_a_pod_page_shows_the_line_the_page_read_without_reading_it_again() {
+    let fake = cluster();
+    crashing(&fake);
+    crash(
+        &fake,
+        "checkout-api-4-1",
+        "checkout-api-4",
+        "2026-12-01T10:03:00Z",
+        3,
+    );
+    fake.log(stamped(PANIC));
+    let kept = Arc::new(Kept::default());
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let (page, mut batches) = page_of(&hub, &kept, "checkout-api-4-1");
+    until_the_page_shows(&page, &mut batches, PANIC[0]).await;
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 1);
+
+    let mut attended =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], Arc::clone(&kept)).await;
+    attended
+        .until("its line", |attention| {
+            attention
+                .causes
+                .first()
+                .and_then(logs_of)
+                .and_then(|logs| logs.last_line.as_deref())
+                == Some(PANIC[0])
+        })
+        .await;
+    assert_eq!(log_reads(&fake, "checkout-api-4-1"), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_oldest_pod_that_passes_through_running_is_read_again_at_its_next_restart_and_the_other_is_not()
  {

@@ -134,6 +134,9 @@ pub struct Core {
     /// The rail's counts of each space's failing pods.
     trouble: trouble::Counts,
     attention: Arc<attention::Kept>,
+    /// The lines of the containers' ended instances, which the open pods and the attention read
+    /// once between them.
+    last_lines: Arc<last_line::Cache>,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -269,6 +272,7 @@ impl Core {
         let undos = Arc::<Undos>::default();
         let agents = Arc::new(Agents::new(Arc::clone(&policy)));
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
+        let last_lines = Arc::<last_line::Cache>::default();
         let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
             let bus = Arc::new(Bus::new(
@@ -291,7 +295,8 @@ impl Core {
                 agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
-                attention: Arc::default(),
+                attention: Arc::new(attention::Kept::new(Arc::clone(&last_lines))),
+                last_lines,
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
@@ -901,6 +906,7 @@ impl Core {
             object,
             request.parts,
             metrics,
+            Arc::clone(&self.last_lines),
             send,
         ))
     }

@@ -6,7 +6,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
@@ -24,10 +23,7 @@ use twigo_kube::errors::{self, Class};
 
 use super::Kept;
 use super::causes::Folded;
-use crate::last_line;
-
-/// How long an answer that no fold has asked for stays, until the next answer comes.
-const KEPT: Duration = Duration::from_secs(600);
+use crate::last_line::{Cache, Instance, KEPT, passes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Chosen {
@@ -234,7 +230,7 @@ impl Lines {
             pod.clone(),
         );
         async move {
-            let read = logs(&hub, &context, &pod, found).await;
+            let read = logs(&hub, &kept.last_lines, &context, &pod, found).await;
             kept.lines.put(&context, pod.key(), &read);
             read
         }
@@ -265,20 +261,11 @@ impl Lines {
     }
 }
 
-/// Whether a read that failed of `class` may be made again: the cluster did not answer for now,
-/// or the credential plugin's run ended with no answer. Any other failure answers for the restart
-/// count.
-fn passes(class: Class) -> bool {
-    matches!(
-        class,
-        Class::Transient | Class::Credential { unanswered: true }
-    )
-}
-
 /// What the read of the pod and the read of its container's log came to, a refusal of either
 /// being an answer: of the pod's, with no container, of the log's, with the container and no line.
 async fn logs(
     hub: &Hub,
+    last_lines: &Arc<Cache>,
     context: &str,
     pod: &Chosen,
     found: Option<Crashed>,
@@ -293,15 +280,16 @@ async fn logs(
         },
     };
     let last_line = if crashed.ended {
-        match last_line::read(
-            hub,
-            context,
-            &pod.namespace,
-            &pod.name,
-            &crashed.container,
-            false,
-        )
-        .await
+        let instance = Instance {
+            context: context.to_owned(),
+            uid: pod.uid.clone(),
+            container: crashed.container.clone(),
+            restarts: crashed.restarts,
+            running: false,
+        };
+        match last_lines
+            .read(hub, instance, &pod.namespace, &pod.name)
+            .await
         {
             Ok(line) => line,
             Err(class) if passes(class) => {
@@ -346,6 +334,8 @@ async fn container(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<Cras
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Crashed {
     container: String,
+    /// The container's own restart count, which the pod's Restarts column sums over its containers.
+    restarts: u64,
     /// An instance of it ended, so its log has a line to read.
     ended: bool,
     /// As a finding of the pod's page says: it has a previous instance.
@@ -376,6 +366,7 @@ fn crashed(pod: &Value) -> Option<Crashed> {
     let previous = status["lastState"]["terminated"].is_object();
     Some(Crashed {
         container: status["name"].as_str()?.to_owned(),
+        restarts: status["restartCount"].as_u64().unwrap_or_default(),
         ended: previous || status["state"]["terminated"].is_object(),
         previous,
     })
@@ -383,6 +374,8 @@ fn crashed(pod: &Value) -> Option<Crashed> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn logs(container: &str) -> Option<FindingLogs> {
