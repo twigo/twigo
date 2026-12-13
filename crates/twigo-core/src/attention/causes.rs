@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use twigo_cache::owners::{Failing, Owners, controller, revision};
 use twigo_cache::table::{Cell, Row};
 use twigo_ipc::{Cause, Finding, ObjectRef, Span, Tone};
+use twigo_kinds::pod::failure;
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, JOBS, Kind, PODS, REPLICA_SETS, STATEFUL_SETS};
 
 use super::lines::Chosen;
@@ -224,15 +225,10 @@ fn pods_of(count: u32) -> String {
 /// What a workload cannot do while its pods print this Status, as a verb phrase; a pod that has
 /// no workload is the one that fails.
 fn cannot(status: &str, pod: bool) -> &'static str {
-    match status.strip_prefix("Init:").unwrap_or(status) {
-        "CrashLoopBackOff" => "can't start",
-        "ErrImagePull" | "ImagePullBackOff" | "ErrImageNeverPull" | "InvalidImageName"
-        | "ImageInspectError" => "can't pull its image",
-        "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
-            "can't create its container"
-        }
-        _ if pod => "fails",
-        _ => "has failing pods",
+    match failure(status) {
+        Some(failure) => failure.home,
+        None if pod => "fails",
+        None => "has failing pods",
     }
 }
 

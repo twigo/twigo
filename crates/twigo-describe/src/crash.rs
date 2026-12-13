@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use twigo_ipc::{Finding, Span, Tone};
+use twigo_kinds::pod::failure;
 
 use crate::{Controlled, text};
 
@@ -18,16 +19,6 @@ pub(crate) fn failing<'a>(pods: &'a [Controlled], uid: &str) -> Option<&'a Contr
 fn printed(pods: &Controlled) -> Option<(&str, bool)> {
     let (status, count) = pods.status.as_ref()?;
     Some((status, *count == pods.failing))
-}
-
-/// What a Status that fails says a pod does, as a sentence's verb phrase.
-fn failure(status: &str) -> &'static str {
-    match status {
-        "CrashLoopBackOff" => "crashes on start",
-        "ErrImagePull" | "ImagePullBackOff" | "InvalidImageName" => "cannot pull its image",
-        "CreateContainerConfigError" | "CreateContainerError" => "cannot create its container",
-        _ => "fails",
-    }
 }
 
 /// `2 of its 3 pods print CrashLoopBackOff`, or, where they print other Statuses too,
@@ -111,7 +102,9 @@ impl<'a> Crash<'a> {
     }
 
     fn title(&self) -> String {
-        let what = printed(self.pods).map_or("fails", |(status, _)| failure(status));
+        let what = printed(self.pods)
+            .and_then(|(status, _)| failure(status))
+            .map_or("fails", |failure| failure.page);
         format!("{} {what}", self.subject())
     }
 

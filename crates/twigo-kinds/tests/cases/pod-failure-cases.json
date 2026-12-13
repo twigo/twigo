@@ -1,0 +1,73 @@
+{
+  "about": "What a pod Status that fails says of the workload that owns the pod, as twigo_kinds::pod::failure gives it to the object page (`page`, after `Revision 4`) and to the home (`home`, after the workload's name); null where the Status has no phrase of its own and each says what it always did (ARCHITECTURE 3.4, 3.6).",
+  "cases": [
+    {
+      "status": "CrashLoopBackOff",
+      "page": "crashes on start",
+      "home": "can't start"
+    },
+    {
+      "status": "Init:CrashLoopBackOff",
+      "page": "crashes on start",
+      "home": "can't start"
+    },
+    {
+      "status": "ErrImagePull",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "ImagePullBackOff",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "Init:ImagePullBackOff",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "ErrImageNeverPull",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "InvalidImageName",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "ImageInspectError",
+      "page": "cannot pull its image",
+      "home": "can't pull its image"
+    },
+    {
+      "status": "CreateContainerConfigError",
+      "page": "cannot create its container",
+      "home": "can't create its container"
+    },
+    {
+      "status": "CreateContainerError",
+      "page": "cannot create its container",
+      "home": "can't create its container"
+    },
+    {
+      "status": "RunContainerError",
+      "page": "cannot create its container",
+      "home": "can't create its container"
+    },
+    {
+      "status": "Init:RunContainerError",
+      "page": "cannot create its container",
+      "home": "can't create its container"
+    },
+    { "status": "Error", "page": null, "home": null },
+    { "status": "Init:Error", "page": null, "home": null },
+    { "status": "OOMKilled", "page": null, "home": null },
+    { "status": "Evicted", "page": null, "home": null },
+    { "status": "Running", "page": null, "home": null },
+    { "status": "Init:Init:CrashLoopBackOff", "page": null, "home": null },
+    { "status": "crashloopbackoff", "page": null, "home": null },
+    { "status": "", "page": null, "home": null }
+  ]
+}

@@ -991,6 +991,14 @@ fn what_a_revision_does_depends_on_the_status_its_pods_print() {
             "Revision 2 cannot create its container",
         ),
         ("OOMKilled", "Revision 2 fails"),
+        ("Init:CrashLoopBackOff", "Revision 2 crashes on start"),
+        ("Init:ImagePullBackOff", "Revision 2 cannot pull its image"),
+        ("ErrImageNeverPull", "Revision 2 cannot pull its image"),
+        ("ImageInspectError", "Revision 2 cannot pull its image"),
+        (
+            "RunContainerError",
+            "Revision 2 cannot create its container",
+        ),
     ] {
         let (overview, _) = crashing_deployment(status);
         assert_eq!(findings(&overview)[0].title, said, "{status}");

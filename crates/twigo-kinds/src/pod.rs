@@ -37,6 +37,57 @@ pub fn status_tone(status: &str) -> Tone {
     }
 }
 
+/// What a pod Status that fails says of the workload that owns the pod, in the two places that
+/// word it: the object page after `Revision 4`, the home after the workload's name.
+pub struct Failure {
+    pub page: &'static str,
+    pub home: &'static str,
+}
+
+const FAILURES: &[(&[&str], Failure)] = &[
+    (
+        &["CrashLoopBackOff"],
+        Failure {
+            page: "crashes on start",
+            home: "can't start",
+        },
+    ),
+    (
+        &[
+            "ErrImagePull",
+            "ImagePullBackOff",
+            "ErrImageNeverPull",
+            "InvalidImageName",
+            "ImageInspectError",
+        ],
+        Failure {
+            page: "cannot pull its image",
+            home: "can't pull its image",
+        },
+    ),
+    (
+        &[
+            "CreateContainerConfigError",
+            "CreateContainerError",
+            "RunContainerError",
+        ],
+        Failure {
+            page: "cannot create its container",
+            home: "can't create its container",
+        },
+    ),
+];
+
+/// The phrase of a Status, whether it is an init container's or not; none for one that has no
+/// phrase of its own.
+pub fn failure(status: &str) -> Option<&'static Failure> {
+    let state = status.strip_prefix("Init:").unwrap_or(status);
+    FAILURES
+        .iter()
+        .find(|(statuses, _)| statuses.contains(&state))
+        .map(|(_, failure)| failure)
+}
+
 /// When the kubelet starts a crashing container again: its back-off after
 /// the last exit, which it names in the waiting message as Go writes a
 /// duration (kubernetes v1.37.1, `kuberuntime_manager.go` `doBackOff`:
@@ -85,6 +136,34 @@ mod tests {
                     _ => "other",
                 };
                 tone != case.tone
+            })
+            .map(|case| case.status.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_status_takes_the_phrases_the_shared_failure_cases_say() {
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            cases: Vec<Phrases>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Phrases {
+            status: String,
+            page: Option<String>,
+            home: Option<String>,
+        }
+
+        let cases: Cases =
+            serde_json::from_str(include_str!("../tests/cases/pod-failure-cases.json")).unwrap();
+        let wrong: Vec<&str> = cases
+            .cases
+            .iter()
+            .filter(|case| {
+                let said = failure(&case.status).map(|failure| (failure.page, failure.home));
+                said != case.page.as_deref().zip(case.home.as_deref())
             })
             .map(|case| case.status.as_str())
             .collect();
