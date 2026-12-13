@@ -26,8 +26,7 @@ export function WhatChanged({ changes }: { changes: Changes }) {
             ))}
           </ul>
           <p className="text-xs text-support">
-            {changes.total > changes.writes.length &&
-              `The newest ${String(changes.writes.length)} of ${changes.total.toLocaleString("en")} are shown. `}
+            {changes.total > changes.writes.length && `${count(changes)} `}
             The API server keeps each manager's last write only, so an earlier
             write of the same manager is not here.
           </p>
@@ -58,6 +57,20 @@ export function WhatChanged({ changes }: { changes: Changes }) {
       )}
     </section>
   );
+}
+
+/** How many writes the section shows: the newest and, for each cause, the write before it began, which may be older than the newest. */
+function count({
+  writes,
+  total,
+}: {
+  writes: readonly Change[];
+  total: number;
+}): string {
+  const of = `${String(writes.length)} of ${total.toLocaleString("en")} are shown`;
+  return writes.some((write) => write.cause)
+    ? `${of}, the newest and the write before each cause.`
+    : `The newest ${of}.`;
 }
 
 function Row({ change }: { change: Change }) {

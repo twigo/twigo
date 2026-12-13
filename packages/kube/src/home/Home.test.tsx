@@ -614,6 +614,24 @@ test("what changed lists the last hour's writes as they come, each with what, wh
   expect(changed()?.textContent).not.toContain("are shown");
 });
 
+test("what changed does not call a write shown for the cause it began one of the newest", async () => {
+  const fake = ready(
+    attentionBatch({
+      changes: {
+        state: "read",
+        total: 300,
+        writes: [write(), write({ cause: true })],
+      },
+    }),
+    NO_NODES,
+  );
+  await mountKube(fake);
+  expect(changed()?.textContent).toContain(
+    "2 of 300 are shown, the newest and the write before each cause.",
+  );
+  expect(changed()?.textContent).not.toContain("The newest");
+});
+
 test("what changed says how many of the writes it shows, and why it has none", async () => {
   const fake = ready(
     attentionBatch({
