@@ -100,10 +100,11 @@ impl Row {
 /// first object of each response, so the decoder keeps them across pages and
 /// reconnects.
 ///
-/// The rows of a numbered kind (`Kind::numbered`), a ReplicaSet's, have a column more than the
-/// server's, named for the annotation [`REVISION`] and holding the revision a Deployment's
-/// controller numbered the row's object by, or a null where it has none, so that what groups
-/// pods by revision reads it from held rows.
+/// A decoder told [`TableDecoder::numbered`], as the hub's registry tells the one of a numbered
+/// kind (`Kind::numbered`), a ReplicaSet, gives its rows a column more than the server's, named
+/// for the annotation [`REVISION`] and holding the revision a Deployment's controller numbered
+/// the row's object by, or a null where it has none, so that what groups pods by revision reads
+/// it from held rows.
 #[derive(Debug, Default)]
 pub struct TableDecoder {
     resource: Box<str>,

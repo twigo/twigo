@@ -30,8 +30,7 @@ const STATUS: &str = "Status";
 /// last restart.
 const RESTARTS: &str = "Restarts";
 
-/// The columns of a ReplicaSets Table that hold how many replicas it wants and how many are ready,
-/// and the one its decoder adds for its revision.
+/// The columns of a ReplicaSets Table that hold how many replicas it wants and how many are ready.
 const DESIRED: &str = "Desired";
 const READY: &str = "Ready";
 
