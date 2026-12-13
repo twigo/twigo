@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -1828,6 +1829,52 @@ async fn a_write_leaves_the_batch_an_hour_after_it_was_made_while_the_home_stays
     let last = attended.said.last().unwrap();
     assert_eq!(read(last).0, 0);
     assert!(read(last).1.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_attention_that_panics_after_folding_ends_with_a_batch_that_says_so_and_names_no_cause()
+ {
+    let fake = cluster();
+    crashing(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let reading = Reading::open(
+        &hub,
+        CONTEXT.to_owned(),
+        vec![NAMESPACE.to_owned()],
+        Some(Arc::default()),
+    )
+    .await
+    .unwrap();
+    let (sender, mut batches) = mpsc::unbounded_channel();
+    let panicked = AtomicBool::new(false);
+    let opened = Opened::spawn(reading, move |batch: AttentionBatch| {
+        if !batch.attention.causes.is_empty() && !panicked.swap(true, Ordering::SeqCst) {
+            panic!("a bug in the item");
+        }
+        sender.send(batch).is_ok()
+    });
+    let last = timeout(Duration::from_secs(600), async {
+        loop {
+            let batch = batches.recv().await.expect("the attention runs");
+            opened.ack(batch.seq);
+            if matches!(batch.attention.status, ViewState::Error { .. }) {
+                return batch;
+            }
+        }
+    })
+    .await
+    .expect("the attention ended");
+    let ViewState::Error { error } = &last.attention.status else {
+        unreachable!();
+    };
+    assert_eq!(error.code, ErrorCode::InternalPanic);
+    assert_eq!(last.attention.total, 0);
+    assert!(last.attention.causes.is_empty());
+    assert_eq!(last.attention.changes, Changes::Reading);
+    assert!(
+        batches.try_recv().is_err(),
+        "nothing follows the end, and nothing starts it again"
+    );
 }
 
 #[tokio::test(start_paused = true)]
