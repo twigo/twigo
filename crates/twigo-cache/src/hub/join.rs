@@ -262,16 +262,15 @@ impl Hub {
     /// namespaces `rows` names. It subscribes to nothing until it is first read.
     pub fn join(&self, rows: &Query, through: Through) -> Join {
         let hub = self.clone();
-        let query = |resource: &twigo_kinds::Kind, format| Query {
+        let query = |resource: &twigo_kinds::Kind| Query {
             context: rows.context.clone(),
             resource: resource.resource(),
-            format,
+            format: RowFormat::Table,
             namespaces: rows.namespaces.clone(),
             selectors: Selectors::default(),
         };
-        let pods = query(&PODS, RowFormat::Table);
-        let replica_sets =
-            (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS, RowFormat::Table));
+        let pods = query(&PODS);
+        let replica_sets = (through == Through::ReplicaSets).then(|| query(&REPLICA_SETS));
         Join {
             state: PodsJoin::Read,
             opening: Some(Opening::Asked(
