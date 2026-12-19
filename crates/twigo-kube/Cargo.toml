@@ -41,7 +41,7 @@ kube = { workspace = true, features = ["ws"] }
 nix = { workspace = true, features = ["fs"] }
 notify-debouncer-full.workspace = true
 percent-encoding.workspace = true
-rustls.workspace = true
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -66,7 +66,6 @@ hyper = { workspace = true, features = ["server"] }
 jsonschema.workspace = true
 kube = { workspace = true, features = ["runtime", "ws"] }
 rcgen.workspace = true
-rustls = { workspace = true, features = ["aws_lc_rs"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
 tokio-rustls.workspace = true
