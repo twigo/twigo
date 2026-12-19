@@ -5,16 +5,18 @@ use std::convert::Infallible;
 use std::future::{Future, Ready, ready};
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use http::{HeaderValue, Uri};
 use hyper::rt::{Read, ReadBufCursor, Write};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder, MaybeHttpsStream};
+use hyper_rustls::{ConfigBuilderExt, HttpsConnector, HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::connect::dns::GaiResolver;
 use hyper_util::client::legacy::connect::proxy::{SocksV5, Tunnel};
 use hyper_util::client::legacy::connect::{Connected, Connection, HttpConnector};
 use hyper_util::rt::TokioIo;
+use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tower::util::MapErr;
@@ -50,6 +52,11 @@ pub type Http = HttpConnector<Resolver>;
 
 pub fn http() -> Http {
     HttpConnector::new_with_resolver(GaiResolver::new().map_err(Unresolved as fn(_) -> _))
+}
+
+pub fn tls() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
 }
 
 #[derive(Clone)]
@@ -99,7 +106,7 @@ impl Dialer {
         // (`addTLS` in net/http). Twigo checks it against the OS's trust
         // store and gives it no certificate.
         let to_proxy = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()?
+            .with_tls_config(tls()?.try_with_platform_verifier()?.with_no_client_auth())
             .https_or_http()
             .enable_http1()
             .wrap_connector(http);

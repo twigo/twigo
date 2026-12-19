@@ -9,12 +9,12 @@ use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{Method, Request, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, Limited};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_rustls::{ConfigBuilderExt, HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use rustls::RootCertStore;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
-use rustls::{ClientConfig, RootCertStore};
 
 use super::dial::{self, Dialer};
 use super::proxy::{ProxyEnv, proxy_for};
@@ -45,7 +45,8 @@ pub enum IdpError {
 impl Idp {
     /// `ca` is PEM, from `idp-certificate-authority(-data)`.
     pub fn new(issuer: &Uri, ca: Option<&[u8]>, env: &ProxyEnv) -> Result<Self, IdpError> {
-        let builder = match ca {
+        let tls = dial::tls().map_err(|error| IdpError::Authority(error.to_string()))?;
+        let tls = match ca {
             Some(pem) => {
                 let mut roots = RootCertStore::empty();
                 for cert in CertificateDer::pem_slice_iter(pem) {
@@ -54,13 +55,9 @@ impl Idp {
                         .add(cert)
                         .map_err(|error| IdpError::Authority(error.to_string()))?;
                 }
-                HttpsConnectorBuilder::new().with_tls_config(
-                    ClientConfig::builder()
-                        .with_root_certificates(roots)
-                        .with_no_client_auth(),
-                )
+                tls.with_root_certificates(roots)
             }
-            None => HttpsConnectorBuilder::new()
+            None => tls
                 .try_with_platform_verifier()
                 .map_err(|error| IdpError::Authority(error.to_string()))?,
         };
@@ -70,7 +67,8 @@ impl Idp {
         http.enforce_http(false);
         let dialer = Dialer::new(http, proxy.as_ref(), None)
             .map_err(|error| IdpError::Proxy(error.to_string()))?;
-        let connector = builder
+        let connector = HttpsConnectorBuilder::new()
+            .with_tls_config(tls.with_no_client_auth())
             .https_or_http()
             .enable_http1()
             .wrap_connector(dialer);
