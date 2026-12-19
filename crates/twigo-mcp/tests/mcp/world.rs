@@ -89,7 +89,7 @@ impl World {
         );
     }
 
-    fn wire(&self, client: &str, session: u64) -> DuplexStream {
+    pub fn wire(&self, client: &str, session: u64) -> DuplexStream {
         let (near, far) = duplex(1 << 20);
         let server = Arc::clone(&self.server);
         let text = client.to_owned();

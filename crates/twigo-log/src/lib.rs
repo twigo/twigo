@@ -164,8 +164,8 @@ fn facts_directive() -> Directive {
     "twigo_log::facts=info".parse().expect("a filter directive")
 }
 
-/// rmcp logs each request's arguments and each result at `debug` (its issue
-/// #1561), so its target passes only from `info` up, whatever the filter says.
+/// rmcp logs each request's arguments and each result at `trace`, so its target
+/// passes only from `info` up, whatever the filter says.
 fn rmcp_cap() -> Targets {
     Targets::new()
         .with_default(LevelFilter::TRACE)

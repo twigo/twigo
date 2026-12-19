@@ -22,7 +22,7 @@ paths:
   On macOS the default is `$HOME/Library/Application Support/<identifier>/mcp/mcp.sock`, which leaves `HOME` 49 bytes for `io.twigo.ide` and 43 for `io.twigo.ide.check`, while `mktemp -d` made a directory of 63 bytes under `/var/folders` (macOS 27.2.1, 2026-12-04): give a check build a short `HOME` under `/tmp`, or `TWIGO_MCP_SOCKET`.
   `the_places_of_every_identifier_fit_a_user_whose_name_is_32_characters` holds the default paths of the four identifiers within the limit.
 - The listener serves only in a directory of the user's own with mode 0700, so `TWIGO_MCP_SOCKET=/tmp/x.sock` is refused: name a path in a private directory, as the tests' `socket()` does.
-- rmcp logs each request's arguments and each result at `debug`, and `twigo-log` caps its target at `info` whatever `TWIGO_LOG` says, so no filter shows rmcp's frames in the log: read them where they pass, on the shim's stdio.
+- rmcp logs each request's arguments and each result at `trace`, and `twigo-log` caps its target at `info` whatever `TWIGO_LOG` says, so no filter shows rmcp's frames in the log: read them where they pass, on the shim's stdio.
   `rmcp_leaves_what_a_call_carries_out_of_the_log_whatever_the_filter_says` captures at `trace` and holds the cap for a call, and `rmcp_logs_from_info_up_whatever_the_filter_says` in `twigo-log` holds it for the filter.
 - The shim's hand-over, to an app that comes up and to its own server when the app goes, rests on what `said.rs` keeps of the agent's side: its `initialize`, its `notifications/initialized` and each request by its `id` until the app's answer passes or a `notifications/cancelled` names it.
   A change to how a line's `method` and `id` are read (`Head::of`) breaks it, which `tests/mcp/away.rs` holds.
