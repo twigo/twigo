@@ -5,6 +5,7 @@ use rmcp::model::{
 };
 use rmcp::service::PeerRequestOptions;
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, split};
 use twigo_ipc::Namespaces;
 
 use crate::world::{World, call, invalid, refusal, until};
@@ -90,12 +91,17 @@ async fn a_call_rmcp_refuses_before_the_tool_is_reached_is_a_line_of_the_audit_l
     let mut params = CallToolRequestParams::new("list").with_arguments(read);
     params.meta = Some(meta);
     agent.call_tool(params).await.unwrap_err();
-    let shapeless = CustomRequest::new("tools/call", Some(json!({"arguments": 5})));
-    agent
-        .peer()
-        .send_request(ClientRequest::CustomRequest(shapeless))
-        .await
-        .unwrap_err();
+    for shapeless in [
+        json!({"arguments": 5}),
+        json!({"name": "list", "arguments": {"context": "kind-a"}, "requestState": null}),
+    ] {
+        let shapeless = CustomRequest::new("tools/call", Some(shapeless));
+        agent
+            .peer()
+            .send_request(ClientRequest::CustomRequest(shapeless))
+            .await
+            .unwrap_err();
+    }
     call(&agent, "contexts", json!({})).await;
 
     assert_eq!(
@@ -110,8 +116,49 @@ async fn a_call_rmcp_refuses_before_the_tool_is_reached_is_a_line_of_the_audit_l
                 "kind-a"
             ]),
             json!([client, "odd", "", "failed", "mcp.invalid-argument", null]),
+            json!([
+                client,
+                "odd",
+                "list",
+                "failed",
+                "mcp.invalid-argument",
+                "kind-a"
+            ]),
             json!([client, "odd", "contexts", "answered", null, null]),
         ]
+    );
+}
+
+#[tokio::test]
+async fn before_a_session_starts_a_call_leaves_a_line_only_where_its_params_fit_none() {
+    let world = World::new().await;
+    let client = world.client("early", Namespaces::All);
+    let (read, mut write) = split(world.wire(&client.to_string(), 1));
+    let mut answers = BufReader::new(read).lines();
+
+    for params in [
+        json!({"name": "list", "arguments": {"context": "kind-a", "kind": "pods"}}),
+        json!({"name": "contexts", "arguments": null}),
+    ] {
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        write
+            .write_all(format!("{call}\n").as_bytes())
+            .await
+            .unwrap();
+        let answer = answers.next_line().await.unwrap().unwrap();
+        assert!(answer.contains("\"error\""), "{answer}");
+    }
+
+    assert_eq!(
+        outcomes(&world.audited(client)),
+        [json!([
+            client,
+            "early",
+            "contexts",
+            "failed",
+            "mcp.invalid-argument",
+            null
+        ])]
     );
 }
 

@@ -9,10 +9,14 @@ use std::time::Duration;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientNotification, ClientRequest,
-    JsonObject, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerConfig,
-    ServerResult,
+    JsonObject, JsonRpcMessage, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ServerConfig, ServerResult,
 };
-use rmcp::service::{NotificationContext, RequestContext, RoleServer};
+use rmcp::service::{
+    NotificationContext, RequestContext, RoleServer, RxJsonRpcMessage, TxJsonRpcMessage,
+};
+use rmcp::transport::Transport;
+use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ServerHandler, Service, ServiceExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -126,16 +130,22 @@ impl Server {
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        let client = client.parse::<ClientId>().ok();
         let handler = Audited(Handler {
             server: Arc::clone(self),
-            agent: self.core.agent(client.parse::<ClientId>().ok(), session),
+            agent: self.core.agent(client, session),
         });
+        let (read, write) = tokio::io::split(stream);
+        let transport = Heard {
+            transport: AsyncRwTransport::new_server(read, write),
+            agent: self.core.agent(client, session),
+        };
         tracing::debug!(session, "an MCP connection opened");
         let served = self
             .connections
             .track_future(contain("mcp connection", async {
                 match handler
-                    .serve_with_ct(stream, self.ending.child_token())
+                    .serve_with_ct(transport, self.ending.child_token())
                     .await
                 {
                     Ok(running) => Some(running.waiting().await),
@@ -185,9 +195,11 @@ impl Service<RoleServer> for Audited {
         request: ClientRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<ServerResult, McpError> {
-        let Some((tool, named)) = called(&request) else {
+        let ClientRequest::CallToolRequest(call) = &request else {
             return Service::handle_request(&self.0, request, context).await;
         };
+        let tool = call.params.name.to_string();
+        let named = named_context(call.params.arguments.as_ref()).map(str::to_owned);
         let answered = Service::handle_request(&self.0, request, context).await;
         if answered.is_err() {
             self.0
@@ -214,29 +226,46 @@ impl Service<RoleServer> for Audited {
     }
 }
 
-/// The tool and the context that a `tools/call` names, as far as its text
-/// goes: rmcp takes one whose params fit no call for a custom request.
-fn called(request: &ClientRequest) -> Option<(String, Option<String>)> {
-    let (tool, arguments) = match request {
-        ClientRequest::CallToolRequest(call) => {
-            (call.params.name.to_string(), call.params.arguments.as_ref())
+/// A connection's transport, and the audit line of each `tools/call` whose
+/// params fit no call, naming the tool and the context as far as its text
+/// goes: rmcp takes it for a custom request and refuses it before any service
+/// hears it.
+struct Heard<T> {
+    transport: T,
+    agent: Agent,
+}
+
+impl<T: Transport<RoleServer>> Transport<RoleServer> for Heard<T> {
+    type Error = T::Error;
+
+    fn send(
+        &mut self,
+        item: TxJsonRpcMessage<RoleServer>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
+        self.transport.send(item)
+    }
+
+    async fn receive(&mut self) -> Option<RxJsonRpcMessage<RoleServer>> {
+        let message = self.transport.receive().await?;
+        if let JsonRpcMessage::Request(heard) = &message
+            && let ClientRequest::CustomRequest(custom) = &heard.request
+            && custom.method == "tools/call"
+        {
+            let params = custom.params.as_ref();
+            let tool = params.and_then(|params| params.get("name")?.as_str());
+            let arguments = params.and_then(|params| params.get("arguments")?.as_object());
+            self.agent.refused(
+                tool.unwrap_or_default(),
+                named_context(arguments),
+                ErrorCode::McpInvalidArgument,
+            );
         }
-        ClientRequest::CustomRequest(custom) if custom.method == "tools/call" => {
-            let params = custom.params.as_ref().and_then(Value::as_object);
-            (
-                params
-                    .and_then(|params| params.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                params
-                    .and_then(|params| params.get("arguments"))
-                    .and_then(Value::as_object),
-            )
-        }
-        _ => return None,
-    };
-    Some((tool, named_context(arguments).map(str::to_owned)))
+        Some(message)
+    }
+
+    fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.transport.close()
+    }
 }
 
 fn named_context(arguments: Option<&JsonObject>) -> Option<&str> {
@@ -286,8 +315,8 @@ impl ServerHandler for Handler {
         let called = contain("mcp call", entry.call(&self.agent, &arguments));
         // The call is polled first, so a cancel that arrived before it began
         // still finds its audit line, which the dropped call writes. rmcp
-        // 3.12.1 drops the answer to a call its agent cancelled (`service.rs`
-        // L1756-L1761, L1600-L1602), so the agent reads this one only where
+        // 3.15.0 drops the answer to a call its agent cancelled (`service.rs`
+        // L2225-L2232, L2000-L2004), so the agent reads this one only where
         // the server ended as Twigo quit.
         let called = tokio::select! {
             biased;

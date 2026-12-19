@@ -103,7 +103,7 @@ rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"
 regex = "1.13.1"
 regex-automata = { version = "0.4.19", default-features = false, features = ["dfa-build", "dfa-search", "std", "syntax", "unicode"] }
 # Pinned to the release: it carries the logging that the log's filter caps (`twigo-log`), and a new release is a change to review.
-rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["server"] }
 rustls = { version = "0.23.48", default-features = false }
 # The major rmcp derives its tools' schemas with.
 schemars = "1.2.3"
