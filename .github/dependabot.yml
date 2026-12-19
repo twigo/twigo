@@ -28,6 +28,8 @@ updates:
         patterns: [kube, k8s-openapi]
       cargo-minor-patch:
         update-types: [minor, patch]
+        # A new rmcp is reviewed in a PR of its own.
+        exclude-patterns: [rmcp]
 
   - package-ecosystem: npm
     directory: /
