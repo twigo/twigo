@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -245,6 +246,20 @@ export function LineList({
   // The list scrolls itself (ARCHITECTURE 4.6): virtual-core would move it
   // by the size a row above the top was measured at.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = NEVER;
+  // virtual-core leaves a row that mounts during a scroll, as each does
+  // while the list follows, to its ResizeObserver, whose render comes a
+  // frame late: measured here, the row stands right in the first one.
+  const measure = useCallback(
+    (row: HTMLDivElement | null) => {
+      virtualizer.measureElement(row);
+      if (row)
+        virtualizer.resizeItem(
+          virtualizer.indexFromElement(row),
+          row.offsetHeight,
+        );
+    },
+    [virtualizer],
+  );
   const virtual = virtualizer.getVirtualItems();
   const size = virtualizer.getTotalSize();
   const first = virtual[0]?.index ?? 0;
@@ -569,7 +584,7 @@ export function LineList({
               <div
                 key={row.key}
                 data-index={row.index}
-                ref={wrap ? virtualizer.measureElement : undefined}
+                ref={wrap ? measure : undefined}
                 className="absolute left-0 w-full"
                 style={{ transform: `translateY(${String(row.start)}px)` }}
               >
