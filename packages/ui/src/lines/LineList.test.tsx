@@ -186,6 +186,23 @@ const startOf = (log: HTMLElement, key: string) => {
   return Number(/translateY\((.+)px\)/.exec(row?.style.transform ?? "")?.[1]);
 };
 
+/** The distances between rows that are not next to one another as drawn. */
+const gapsOf = (log: HTMLElement) => {
+  const rows = [...log.querySelectorAll<HTMLElement>("[data-index]")]
+    .map((row) => ({
+      index: Number(row.dataset.index),
+      start: Number(/translateY\((.+)px\)/.exec(row.style.transform)?.[1]),
+      height: height(row),
+    }))
+    .sort((a, b) => a.index - b.index);
+  return rows
+    .slice(1)
+    .map(
+      (row, at) => row.start - (rows[at]?.start ?? 0) - (rows[at]?.height ?? 0),
+    )
+    .filter((gap) => gap !== 0);
+};
+
 function hide(log: HTMLElement) {
   act(() => {
     shown = 0;
@@ -778,7 +795,7 @@ test("with wrap, a new window that moves the lines, as the bound drops some befo
     });
   }
   scroll(log, log.scrollTop);
-  expect(onPlace).toHaveBeenLastCalledWith({ key: "108", offset: 20 });
+  expect(onPlace).toHaveBeenLastCalledWith({ key: "108", offset: 0 });
   update({ start: 103, items: lines(103, 153) });
   const top = log.scrollTop;
   const length = log.scrollHeight;
@@ -844,24 +861,23 @@ test("following with wrap through many lines, the rows on screen keep their size
     act(() => {
       resize();
     });
-    const rows = [...log.querySelectorAll<HTMLElement>("[data-index]")]
-      .map((row) => ({
-        index: Number(row.dataset.index),
-        start: Number(/translateY\((.+)px\)/.exec(row.style.transform)?.[1]),
-        height: height(row),
-      }))
-      .sort((a, b) => a.index - b.index);
-    const gaps = rows
-      .slice(1)
-      .map(
-        (row, at) =>
-          row.start - (rows[at]?.start ?? 0) - (rows[at]?.height ?? 0),
-      );
-    expect({ end, gaps: gaps.filter((gap) => gap !== 0) }).toEqual({
-      end,
-      gaps: [],
-    });
+    expect({ end, gaps: gapsOf(log) }).toEqual({ end, gaps: [] });
   }
+});
+
+test("following with wrap, the rows that come stand at their own heights at once, though the list is still scrolling", () => {
+  wrapped();
+  const { log, update } = mount({
+    wrap: true,
+    total: 100,
+    start: 60,
+    items: lines(60, 100),
+  });
+  scroll(log, log.scrollTop);
+  update({ total: 110, start: 70, items: lines(70, 110) });
+  scroll(log, log.scrollTop);
+  expect(startOf(log, "109")).toBeGreaterThan(0);
+  expect(gapsOf(log)).toEqual([]);
 });
 
 test("a row without its line is keyed apart from the lines, whose keys may read as its index", () => {
