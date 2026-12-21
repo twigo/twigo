@@ -13,6 +13,21 @@ Twigo opens the clusters in your kubeconfig and shows what needs attention first
 It reads the kubeconfig kubectl already uses, so contexts never live in two places.
 A native app built with Rust and Tauri, with no account and no telemetry.
 
+## Who makes it
+
+Twigo's maintainer also builds [Segla](https://segla.io), a commercial Kubernetes platform, and [Lodia](https://lodia.io), an open-source operator for hosted control planes.
+What they get from Twigo is that more people come to know them.
+Their clusters open here as anyone's do, and [CI fails a change](docs/decisions/neutral-core.md) that brings either name into the code.
+
+Twigo will never:
+
+- ask for an account;
+- charge for what is free today;
+- put a server of its own between you and your clusters;
+- carry code for one vendor in its core, the maintainer's products included.
+
+The name, the domain and the keys that sign releases are the maintainer's own, not a company's.
+
 ## Status
 
 Twigo is in early development and has no release yet, so you build it from source.

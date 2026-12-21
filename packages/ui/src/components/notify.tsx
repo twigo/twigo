@@ -100,8 +100,7 @@ function undoable(props: CountdownToastProps): { dismiss: () => void } {
 
 /**
  * A toast from anywhere: plain functions, no provider to be under. The app's
- * `<Toaster/>` shows them; sonner positions, stacks and times them, as in
- * Segla's front.
+ * `<Toaster/>` shows them; sonner positions, stacks and times them.
  */
 export const notify = {
   success: show("success"),

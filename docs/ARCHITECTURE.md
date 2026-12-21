@@ -52,8 +52,9 @@ Decisions taken with the owner on 2026-11-14, after the [strategic review](revie
    The UI, extensions and the MCP server always go through it.
    A terminal goes through a policy proxy where its context is not read-write when it starts, or the admin's policy file says so, and runs with the person's own kubeconfig on a read-write context.
    The proxy guards against accidents but is not a security boundary (6.4).
-4. **An open core that names no vendor.**
-   The core never mentions Segla or any cloud.
+4. **An open core that favours no vendor.**
+   The products that Twigo's maintainer works on are named in the README, and CI keeps their names out of everything else but the dated reviews ([decision](decisions/neutral-core.md)).
+   Another vendor's name is there only to work with that vendor's tool: a credential plugin, a controller's objects, an agent's configuration.
    Providers attach only through the extension API.
 5. **Lazy everything.**
    No cluster connection, exec plugin, extension or watch starts until the user needs it.
@@ -78,7 +79,7 @@ The sources are in the appendix.
 | Extension API removed, rewritten or put behind a paywall; extensions break with each host React/MobX bump                                               | Lens 2024.9 and 2026.10, Freelens 2.0              | Versioned WIT kept side by side (Zed), no host libraries shared as implicit API, a fixture extension in CI (5.3)                                                                                                        |
 | In-process plugins with no boundary; malware in plugin stores                                                                                           | Headlamp, Backstage, Obsidian, VS Code (GlassWorm) | WASM sandbox, capabilities declared and granted, signed packages, nothing executes in the workbench DOM (5.3, 5.6)                                                                                                      |
 | A local proxy that breaks SOCKS, bastion and corporate proxies                                                                                          | Freelens #766, Lens #6063                          | No proxy in the UI path. The core talks to the API server directly through the kubeconfig proxy settings (6.3)                                                                                                          |
-| Projects that died with their only sponsor                                                                                                              | Octant, Monokle, Kubernetic, Seabird               | Vendor-neutral core; Segla is an extension, not a dependency (0.2)                                                                                                                                                      |
+| Projects that died with their only sponsor                                                                                                              | Octant, Monokle, Kubernetic, Seabird               | Vendor-neutral core: no sponsor's product is in it (0.2)                                                                                                                                                                |
 
 Worth taking:
 

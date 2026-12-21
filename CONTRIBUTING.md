@@ -47,6 +47,7 @@ CI runs the same checks on every pull request; the Rust checks skip a change to 
   Keep code modular, easy to extend and no more complex than the problem.
   Leave nothing your change made obsolete, and bring what it touches into line with these rules ([decision](docs/decisions/code-quality.md)).
 - **Comments are minimal**: explain a non-obvious _why_, not _what_.
+- **Neutral core**: only the README names the maintainer's products, and CI fails a change that names them elsewhere ([decision](docs/decisions/neutral-core.md)).
 - **Evidence**: a claim about a library or upstream behaviour cites the source at a tag, and every number names the run that produced it ([decision](docs/decisions/evidence.md)).
 - **Markdown** has one sentence per line, with no breaks inside a sentence ([decision](docs/decisions/markdown-lines.md)).
 - **Commits** follow [Conventional Commits](https://www.conventionalcommits.org), with the types that `pr-title.yml` accepts ([decision](docs/decisions/branch-names.md)).
