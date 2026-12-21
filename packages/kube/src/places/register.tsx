@@ -33,7 +33,7 @@ import type { ListServices } from "../services";
 import { homeUri, listUri, parseListUri } from "../uri";
 import { ViewStatus } from "../ViewStatus";
 import { ALWAYS_LIVE, WORKLOAD_LIVE, type Counted } from "./live";
-import { MAX_NAMESPACES, openTally, tallyNumbers } from "./numbers";
+import { isCounted, openTally, tallyNumbers } from "./numbers";
 import { useWanted } from "./wanted";
 
 /** The sections that start folded; the others start open. */
@@ -137,7 +137,7 @@ function pinnedPlaces(services: ListServices) {
       const resource = input && servedAs(served, input.gvr);
       if (!input || !resource || !countable(input.gvr)) continue;
       const namespaces = input.namespaces ?? spaces.state(space).namespaces;
-      if (namespaces.length > MAX_NAMESPACES) continue;
+      if (!isCounted(resource.namespaced, namespaces)) continue;
       const text = input.text ?? "";
       counted.push({
         id: uri,
@@ -145,7 +145,7 @@ function pinnedPlaces(services: ListServices) {
           space,
           gvr: input.gvr,
           namespaced: resource.namespaced,
-          namespaces: [...namespaces],
+          namespaces: resource.namespaced ? [...namespaces] : [],
           labelSelector: input.labels ?? null,
           text: text === "" ? null : text,
           columns: readColumns(
@@ -200,7 +200,6 @@ function kindPlaces(services: ListServices) {
     const resources = useResources(discovery, space);
     const served = resources.state === "ready" ? resources.value : [];
     const { namespaces } = spaces.state(space);
-    const within = namespaces.length <= MAX_NAMESPACES;
     const captions = sections(served).map(({ id, title, items, groups }) => {
       const kinds = [...items, ...groups.flatMap((group) => group.items)];
       const grouped = groups.length > 0 && kinds.length > FLAT_CUSTOM;
@@ -230,29 +229,35 @@ function kindPlaces(services: ListServices) {
       ({ id, open }) => id === "workloads" && open,
     );
     const liveKinds = [...ALWAYS_LIVE, ...(workloads ? WORKLOAD_LIVE : [])];
-    const lists: Counted[] = (within ? served : [])
-      .filter(({ gvr }) => liveKinds.includes(kindKey(gvr)))
+    const lists: Counted[] = served
+      .filter(
+        ({ gvr, namespaced }) =>
+          liveKinds.includes(kindKey(gvr)) && isCounted(namespaced, namespaces),
+      )
       .map(({ gvr, namespaced }) => ({
         id: kindKey(gvr),
         query: listQuery({
           space,
           gvr,
           namespaced,
-          namespaces: [...namespaces],
+          namespaces: namespaced ? [...namespaces] : [],
           countBy: statusColumn(gvr),
         }),
       }));
     const isLive = (gvr: Gvr) =>
       ALWAYS_LIVE.includes(kindKey(gvr)) ||
       WORKLOAD_LIVE.includes(kindKey(gvr));
-    const others: CountedKind[] = (within ? open : [])
+    const others: CountedKind[] = open
       .flatMap(({ kinds }) => kinds)
-      .filter(({ gvr }) => !isLive(gvr) && countable(gvr))
+      .filter(
+        ({ gvr, namespaced }) =>
+          isCounted(namespaced, namespaces) && !isLive(gvr) && countable(gvr),
+      )
       .map(({ gvr, namespaced }) => ({ gvr, namespaced }));
     useWanted(live, space, lists);
     useWanted(totals, space, others);
-    const answered = ({ gvr }: Resource) => {
-      if (!within) return true;
+    const answered = ({ gvr, namespaced }: Resource) => {
+      if (!isCounted(namespaced, namespaces)) return true;
       if (isLive(gvr)) return live.answered(space, kindKey(gvr));
       return !countable(gvr) || totals.answered(space, gvr);
     };
@@ -263,20 +268,26 @@ function kindPlaces(services: ListServices) {
       lists.every(({ id }) => live.answered(space, id)),
     );
 
-    const numbersOf = (gvr: Gvr): PlaceNumbers | undefined => {
+    const tallyOf = (gvr: Gvr) => {
       const list = lists.find(({ id }) => id === kindKey(gvr));
       const tally =
         openTally(statuses, listUri({ space, gvr }), namespaces) ??
         (list && live.get(space, list));
-      if (tally) return tallyNumbers(gvr, tally);
-      const total = within ? totals.get(space, gvr) : undefined;
+      return tally && tallyNumbers(gvr, tally);
+    };
+    const numbersOf = (resource: Resource): PlaceNumbers | undefined => {
+      const tallied = tallyOf(resource.gvr);
+      if (tallied) return tallied;
+      const total = isCounted(resource.namespaced, namespaces)
+        ? totals.get(space, resource)
+        : undefined;
       return (
         total && { total: total.count, ...(total.stale && { stale: true }) }
       );
     };
     const placeOf = (resource: Resource): Place => {
       const title = pluralTitle(resource.kind, resource.gvr.resource);
-      const numbers = numbersOf(resource.gvr);
+      const numbers = numbersOf(resource);
       return {
         uri: listUri({ space, gvr: resource.gvr }),
         label: title,
@@ -287,7 +298,7 @@ function kindPlaces(services: ListServices) {
     };
     const failingOf = (caption: string) => {
       const gvr = TROUBLE[caption];
-      const marked = gvr && numbersOf(gvr)?.marked;
+      const marked = gvr && tallyOf(gvr)?.marked;
       return marked?.tone === "error" ? marked.count : undefined;
     };
 

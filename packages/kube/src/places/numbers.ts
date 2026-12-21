@@ -7,8 +7,12 @@ import type { ListServices } from "../services";
 import { listUri } from "../uri";
 import type { Read, Tally } from "./live";
 
-/** A scope of more namespaces than this is not counted: each kind would cost a request a namespace. */
-export const MAX_NAMESPACES = 10;
+/** A scope of more namespaces than this counts no namespaced kind: each would cost a request a namespace. */
+const MAX_NAMESPACES = 10;
+
+/** Whether a kind is counted in a scope: one of the cluster itself costs a request whatever the scope is. */
+export const isCounted = (namespaced: boolean, namespaces: readonly string[]) =>
+  !namespaced || namespaces.length <= MAX_NAMESPACES;
 
 /**
  * What the open list of `uri` says, while its rows are all of its kind in
@@ -31,7 +35,9 @@ export function openTally(
   return {
     total,
     counts: list.counts,
-    stale: JSON.stringify(list.query.namespaces) !== JSON.stringify(namespaces),
+    stale:
+      list.query.namespaced &&
+      JSON.stringify(list.query.namespaces) !== JSON.stringify(namespaces),
   };
 }
 
@@ -61,7 +67,7 @@ export function tallyNumbers(
   };
 }
 
-/** The pods of a space as the row of Pods counts them: none while the side bar is hidden, of a space that does not show, or past the bounds. */
+/** The pods of a space as the row of Pods counts them: none while the side bar is hidden, or of a space that does not show. */
 export function shownPods(
   { sideBar, spaces }: Pick<Workbench, "sideBar" | "spaces">,
   { statuses, live }: Pick<ListServices, "statuses" | "live">,
@@ -69,9 +75,8 @@ export function shownPods(
 ): Tally | undefined {
   if (!sideBar.shown || spaces.active?.id !== space) return undefined;
   const { namespaces } = spaces.state(space);
-  if (namespaces.length > MAX_NAMESPACES) return undefined;
   return (
     openTally(statuses, listUri({ space, gvr: PODS }), namespaces) ??
-    live.last(space, kindKey(PODS))
+    (isCounted(true, namespaces) ? live.last(space, kindKey(PODS)) : undefined)
   );
 }

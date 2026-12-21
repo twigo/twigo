@@ -10,7 +10,7 @@ import type { KindCount, RequestOf, ViewState } from "@twigo/protocol";
 import { context, listBatch, type FakeBackend } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { kubeWorkbench, mountKube } from "../../test/fake";
-import { DEPLOYMENTS, PODS } from "../kinds";
+import { DEPLOYMENTS, NODES, PODS } from "../kinds";
 import { listUri } from "../uri";
 import { PinnedLists } from "./pinned";
 import {
@@ -495,8 +495,15 @@ test("across a change of scope a list's numbers stay until the new list answers"
   await push("pods", 10);
   await wait(1000);
   await narrow(["payments"]);
-  expect(views().map(({ request }) => request.namespaces)).toEqual(
-    LIVE.map(() => ["payments"]),
+  expect(
+    views()
+      .map(({ request }) => [request.gvr.resource, request.namespaces])
+      .sort(),
+  ).toEqual(
+    LIVE.map((resource) => [
+      resource,
+      resource === "nodes" ? [] : ["payments"],
+    ]),
   );
   expect(numbers("Pods")).toEqual({ total: 10, stale: true });
   await push("pods", 4);
@@ -704,6 +711,19 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
   expect(numbers("Pods")).toEqual({ ...said, stale: true });
   await push("pods", 3, [["Running", 3]]);
   expect(numbers("Pods")).toEqual({ total: 3 });
+
+  await narrow(names(11));
+  await push("pods", 4, [["Running", 4]]);
+  expect(numbers("Pods")).toEqual({ total: 4 });
+  expect(workbench.spaceStatus.get("prod-eu")?.health?.words).toBe("4 pods");
+
+  const nodes = await open("twigo://prod-eu/list/v1/nodes", "nodes");
+  act(() => {
+    nodes.push(listBatch({ total: 2 }));
+  });
+  await settle(1);
+  await narrow(["payments"]);
+  expect(numbers("Nodes")).toEqual({ total: 2 });
 });
 
 test("the Helm releases row says its number only while its list is open", async () => {
@@ -808,14 +828,63 @@ test("a pinned list is read by its own query, one narrowed to a health says only
   );
 });
 
-test("past ten namespaces nothing is read and nothing waits", async () => {
-  const { source, lists, asked, numbers } = await mounted({
-    namespaces: names(11),
+test("past ten namespaces no namespaced kind is read or counted, while a kind of the cluster itself is, whatever the scope", async () => {
+  const fake = discovering([
+    ...CLUSTER,
+    kind("Namespace", "", "namespaces", [], false),
+  ]);
+  fake.reply(
+    "kinds_count",
+    answering({ namespaces: counted(12), configmaps: counted(5) }),
+  );
+  const {
+    workbench,
+    source,
+    views,
+    lists,
+    asked,
+    push,
+    caption,
+    numbers,
+    narrow,
+  } = await mounted({ fake, namespaces: names(11) });
+  expect(lists()).toEqual(["nodes"]);
+  expect(asked()).toEqual([["namespaces"]]);
+  expect(source.result.current.loading).toBe(true);
+
+  const failing = listUri({ space: "prod-eu", gvr: NODES, health: "error" });
+  act(() => {
+    new PinnedLists(workbench.spaces).pin("prod-eu", {
+      uri: failing,
+      title: "Nodes",
+      detail: "Failing",
+    });
   });
-  expect(lists()).toEqual([]);
-  expect(asked()).toEqual([]);
-  expect(source.result.current.loading).toBeUndefined();
+  const pinned = renderPlaces(workbench, "kube.pinned");
+  await settle(1);
+  await push("nodes", 3, [
+    ["Ready", 2],
+    ["NotReady", 1],
+  ]);
+  const marked = { tone: "error", count: 1, word: "failing" };
+  expect(numbers("Nodes")).toEqual({ marked, total: 3 });
+  expect(caption("cluster")?.failing).toBe(1);
+  expect(pinned.result.current.groups[0]?.places[0]?.numbers).toEqual({
+    marked,
+  });
+  expect(numbers("Namespaces")).toEqual({ total: 12 });
   expect(numbers("Pods")).toBeUndefined();
+  expect(numbers("Config Maps")).toBeUndefined();
+
+  const read = views().map(({ id }) => id);
+  await narrow(["payments"]);
+  expect(views().map(({ id }) => id)).toEqual(expect.arrayContaining(read));
+  expect(numbers("Nodes")).toEqual({ marked, total: 3 });
+  expect(numbers("Namespaces")).toEqual({ total: 12 });
+  expect(asked().slice(1).flat()).not.toContain("namespaces");
+  expect(numbers("Config Maps")).toEqual({ total: 5 });
+  await narrow(names(11));
+  expect(numbers("Config Maps")).toBeUndefined();
 });
 
 test("ten namespaces are read", async () => {

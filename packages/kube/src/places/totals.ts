@@ -76,13 +76,13 @@ export class KindTotals implements Asked<CountedKind> {
   /** A kind's last number, stale where it counted another scope than the space's. */
   get(
     space: string,
-    gvr: Gvr,
+    kind: CountedKind,
   ): { readonly count: number; readonly stale: boolean } | undefined {
-    const answer = this.#counts.get(space)?.get(kindKey(gvr));
+    const answer = this.#counts.get(space)?.get(kindKey(kind.gvr));
     if (answer?.count === undefined) return undefined;
     return {
       count: answer.count,
-      stale: answer.scope !== this.#scopeOf(space),
+      stale: answer.scope !== this.#scopeOf(space, kind),
     };
   }
 
@@ -91,7 +91,9 @@ export class KindTotals implements Asked<CountedKind> {
     return this.#counts.get(space)?.has(kindKey(gvr)) ?? false;
   }
 
-  #scopeOf(space: string): string {
+  /** The scope a number of the kind is of: a kind of the cluster itself has the one, whatever the space's is. */
+  #scopeOf(space: string, { namespaced }: CountedKind): string {
+    if (!namespaced) return "";
     return JSON.stringify(this.workbench.spaces.state(space).namespaces);
   }
 
@@ -110,10 +112,9 @@ export class KindTotals implements Asked<CountedKind> {
     }
     let asked = this.#asked.get(space);
     if (!asked) this.#asked.set(space, (asked = new Map<string, Ask>()));
-    const scope = this.#scopeOf(space);
-    const turn = [...kinds].filter(([key]) => {
+    const turn = [...kinds].filter(([key, kind]) => {
       const ask = asked.get(key);
-      return !(ask?.scope === scope && ask.settled);
+      return !(ask?.scope === this.#scopeOf(space, kind) && ask.settled);
     });
     if (turn.length === 0) return;
     const namespaces = this.workbench.spaces.state(space).namespaces;
@@ -124,9 +125,9 @@ export class KindTotals implements Asked<CountedKind> {
     );
     const every = Math.max(TURN_MS, requests * REQUEST_MS);
     const now = Date.now();
-    const due = turn.filter(([key]) => {
+    const due = turn.filter(([key, kind]) => {
       const ask = asked.get(key);
-      return ask?.scope !== scope || now - ask.at >= every;
+      return ask?.scope !== this.#scopeOf(space, kind) || now - ask.at >= every;
     });
     if (due.length > 0) this.#ask(space, asked, due);
     const next = Math.min(
@@ -142,22 +143,20 @@ export class KindTotals implements Asked<CountedKind> {
     asked: Map<string, Ask>,
     kinds: readonly (readonly [string, CountedKind])[],
   ): void {
-    const scope = this.#scopeOf(space);
-    const asks = kinds.map(([key]) => {
-      const ask: Ask = { scope, at: Date.now() };
+    const asks = kinds.map(([key, kind]) => {
+      const ask: Ask = { scope: this.#scopeOf(space, kind), at: Date.now() };
       asked.set(key, ask);
       return ask;
     });
     const take = (answers: readonly KindCount[]) => {
-      const current =
-        this.workbench.spaces.active?.id === space &&
-        this.#scopeOf(space) === scope;
+      const active = this.workbench.spaces.active?.id === space;
       let changed = false;
-      for (const [index, [key]] of kinds.entries()) {
+      for (const [index, [key, kind]] of kinds.entries()) {
         const ask = asks[index];
         if (!ask || this.#asked.get(space)?.get(key) !== ask) continue;
+        const { scope } = ask;
         // Dropped, and asked again when its space shows.
-        if (!current) {
+        if (!active || this.#scopeOf(space, kind) !== scope) {
           asked.delete(key);
           continue;
         }
