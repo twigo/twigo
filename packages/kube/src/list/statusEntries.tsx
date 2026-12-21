@@ -188,9 +188,9 @@ function spoken({ status, parts }: ListStatus): ViewState {
 }
 
 /**
- * What the entry says of a space when no list does: `Connected` while the rail's
- * tile is ok, else the tile's own words, `Connecting`, or the word a failed
- * list would say for the error that stopped discovery.
+ * What the entry says of a space when no list does: `Connected` while its
+ * connection is ok, else the connection's own words, `Connecting`, or the word
+ * a failed list would say for the error that stopped discovery.
  */
 function ofSpace(
   { tone, label }: { tone: Tone; label: string },
@@ -202,7 +202,7 @@ function ofSpace(
 
 /**
  * The active space's cluster after the space's own entry: its connection
- * as the active list sees it, else as the rail's tile does, and its
+ * as the active list sees it, else as the side bar draws it, and its
  * Kubernetes version when the space has one context. While connected it reads
  * `Connected · v1.37.0`, whatever editor is active, and while it is not,
  * `Connecting` or why it cannot; a list in a worse state says it while it is
