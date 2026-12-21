@@ -98,6 +98,7 @@ export function registerForwards(
     useEntries: forwardEntries(workbench, forwards),
   });
   keybindings.register("core", [
+    { key: "enter", command: "k8s.forward.openTab", when: "forwardsFocus" },
     { key: "mod+c", command: "k8s.forward.copyAddress", when: "forwardsFocus" },
     { key: "delete", command: "k8s.forward.remove", when: "forwardsFocus" },
     { key: "backspace", command: "k8s.forward.remove", when: "forwardsFocus" },

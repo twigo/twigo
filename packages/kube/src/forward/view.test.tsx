@@ -8,7 +8,6 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Forward } from "@twigo/protocol";
 import { context, createFake } from "@twigo/protocol/testing";
-import type { Workbench } from "@twigo/workbench";
 import { mountKube } from "../../test/fake";
 import {
   forward,
@@ -119,8 +118,6 @@ async function select(n: number) {
   await settle(4);
 }
 
-const panelTabs = (workbench: Workbench) => workbench.editors.active;
-
 test("the page lists the space's forwards as a table, under its column titles", async () => {
   await mounted();
   expect(
@@ -227,24 +224,67 @@ test("with no forwards the page says how to start one", async () => {
   expect(stop()).toBeNull();
 });
 
-test("Enter opens the selected forward's tab, which holds the keys of the list", async () => {
-  const { workbench } = await mounted();
-  await select(1);
-  press("Enter");
-  await settle(6);
-  expect(panelTabs(workbench)).toBe(forwardUri({ space: "prod-eu", id: 2 }));
-});
+const selectedRows = () =>
+  rows().flatMap((row, n) =>
+    row.getAttribute("aria-selected") === "true" ? [n] : [],
+  );
+const tabs = () =>
+  [...document.querySelectorAll<HTMLElement>(".twigo-tab-title")].map(
+    (title) => [title.textContent.trim(), title.dataset.preview] as const,
+  );
+const doubleClick = (row: HTMLElement) => {
+  fireEvent.mouseDown(row, { detail: 1 });
+  fireEvent.click(row, { detail: 1 });
+  fireEvent.mouseDown(row, { detail: 2 });
+  fireEvent.click(row, { detail: 2 });
+  fireEvent.doubleClick(row, { detail: 2 });
+};
 
-test("a click opens the forward's tab as a preview", async () => {
+test("a click selects a row and leaves the page where it is", async () => {
   const { workbench } = await mounted();
-  const open = vi.spyOn(workbench.editors, "open");
   fireEvent.click(row(2));
   await settle(6);
-  expect(open).toHaveBeenCalledWith(forwardUri({ space: "prod-eu", id: 3 }), {
-    preview: true,
-    preserveFocus: true,
-  });
+  expect(selectedRows()).toEqual([2]);
+  expect(workbench.editors.active).toBe(PAGE);
 });
+
+test.each(["a double click", "Enter", "the row's menu"])(
+  "%s opens the forward's tab as a tab of its own, and the page stays",
+  async (way) => {
+    const { workbench } = await mounted();
+    act(() => {
+      workbench.editors.close(PAGE);
+    });
+    act(() => {
+      workbench.editors.open(PAGE, { preview: true });
+    });
+    await settle(6);
+    if (way === "a double click") {
+      doubleClick(row(1));
+    } else if (way === "Enter") {
+      await select(1);
+      press("Enter");
+    } else {
+      fireEvent.contextMenu(row(1));
+      await settle(4);
+      const open = within(screen.getByRole("menu")).getByRole("menuitem", {
+        name: /^Open/,
+      });
+      expect(open.getAttribute("aria-disabled")).not.toBe("true");
+      fireEvent.click(open);
+    }
+    await settle(6);
+    expect(workbench.editors.active).toBe(
+      forwardUri({ space: "prod-eu", id: 2 }),
+    );
+    expect(tabs()).toEqual(
+      expect.arrayContaining([
+        ["Port forwards", "false"],
+        ["payments-gateway:metrics → 9090", "false"],
+      ]),
+    );
+  },
+);
 
 test("⌘C copies the selected forward's address, and ⌫ and Delete remove it", async () => {
   const { calls, core } = await mounted();
@@ -269,11 +309,6 @@ test("⌘C copies the selected forward's address, and ⌫ and Delete remove it",
   await settle(6);
   expect(calls("forward_remove")).toEqual([1, 2]);
 });
-
-const selectedRows = () =>
-  rows().flatMap((row, n) =>
-    row.getAttribute("aria-selected") === "true" ? [n] : [],
-  );
 
 test("a removal at the end of the list leaves the cursor on the row before it, and one in the middle on the row after", async () => {
   const { calls, core } = await mounted();
@@ -403,21 +438,6 @@ test("the first right click on a row opens its menu, which carries the tab's act
     "Change Local Port…",
     "Remove",
   ]);
-});
-
-test("Open in a row's menu opens the forward's tab, and is enabled there although no list has the focus", async () => {
-  const { workbench } = await mounted();
-  fireEvent.contextMenu(row(0));
-  await settle(4);
-  const open = within(screen.getByRole("menu")).getByRole("menuitem", {
-    name: "Open",
-  });
-  expect(open.getAttribute("aria-disabled")).not.toBe("true");
-  fireEvent.click(open);
-  await settle(4);
-  expect(workbench.editors.active).toBe(
-    forwardUri({ space: "prod-eu", id: 1 }),
-  );
 });
 
 const qa = () => forward({ id: 4, local: 8099, port: 80, portName: "http" });

@@ -82,6 +82,7 @@ export function registerForwardActions(
       onPage: true,
       menus: [["forward/context", "1_open"]],
       run: ({ id, target }) => {
+        editors.pin(forwardsUri({ space: target.space }));
         editors.open(forwardUri({ space: target.space, id }));
       },
     },

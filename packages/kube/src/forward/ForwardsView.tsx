@@ -17,7 +17,7 @@ import {
 } from "@twigo/workbench";
 import { KindIcon } from "../KindIcon";
 import { whereWords } from "../list/scope";
-import { forwardUri, parseForwardsUri } from "../uri";
+import { parseForwardsUri } from "../uri";
 import { forwardKeys, withForward } from "./keys";
 import type { Forwards } from "./service";
 import { addressOf, portWords, stateOf } from "./words";
@@ -70,8 +70,9 @@ function Cell({ forward, column }: { forward: Forward; column: string }) {
 
 /**
  * The Port forwards page (ARCHITECTURE 4.1, 4.6): the space's forwards in a
- * grid driven by the list service. Enter opens a forward's tab, and its menu
- * and keys act on the selected row.
+ * grid driven by the list service. A click selects a row, a double click and
+ * Enter open its forward's tab beside the page, and its menu and keys act on
+ * the selected row.
  */
 export function ForwardsView({
   uri,
@@ -143,11 +144,12 @@ function ForwardsGrid({
       onSelect={(_, forward) => {
         forwards.select(space, forward.id);
       }}
-      onActivate={(_, forward) => {
-        editors.open(forwardUri({ space, id: forward.id }), {
-          preview: true,
-          preserveFocus: true,
-        });
+      onActivate={() => undefined}
+      onOpen={(_, forward) => {
+        void workbench.commands.execute(
+          "k8s.forward.openTab",
+          keys.overlay(withForward(keys, forward), { forwardsFocus: true }),
+        );
       }}
       menu={workbench.actions("forward/context", lookup ?? keys.lookup(null))}
       loading={!forwards.loaded}
