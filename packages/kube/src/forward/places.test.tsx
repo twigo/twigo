@@ -2,7 +2,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Forward, ForwardState } from "@twigo/protocol";
 import { context, createFake } from "@twigo/protocol/testing";
-import { mountKube } from "../../test/fake";
+import { kubeWorkbench } from "../../test/fake";
 import { forward, forwarding, refused, SERVICES } from "../../test/forward";
 import { renderPlaces } from "../../test/places";
 import { settle } from "../../test/workbench";
@@ -34,7 +34,7 @@ async function mounted(forwards: Forward[]) {
   const fake = createFake();
   fake.contexts(context("prod-eu"));
   const core = forwarding(fake, forwards);
-  const workbench = await mountKube(fake);
+  const workbench = await kubeWorkbench(fake);
   const { result } = renderPlaces(workbench, "kube.forwards");
   const place = () => result.current.groups[0]?.places[0];
   return { core, place };

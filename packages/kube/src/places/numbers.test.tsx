@@ -8,7 +8,8 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { KindCount, RequestOf, ViewState } from "@twigo/protocol";
 import { context, listBatch, type FakeBackend } from "@twigo/protocol/testing";
-import { mountKube } from "../../test/fake";
+import type { Workbench } from "@twigo/workbench";
+import { kubeWorkbench, mountKube } from "../../test/fake";
 import { DEPLOYMENTS, PODS } from "../kinds";
 import { listUri } from "../uri";
 import { PinnedLists } from "./pinned";
@@ -77,7 +78,7 @@ const ALL_COUNTED = answering({
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
-const scope = (workbench: Awaited<ReturnType<typeof mountKube>>) =>
+const scope = (workbench: Workbench) =>
   async function narrow(namespaces: readonly string[]) {
     act(() => {
       workbench.spaces.update("prod-eu", (state) => ({ ...state, namespaces }));
@@ -92,22 +93,18 @@ interface Setup {
   readonly fake?: FakeBackend;
   readonly folds?: typeof AS_SHIPPED;
   readonly namespaces?: readonly string[];
+  readonly start?: typeof mountKube;
 }
 
 async function mounted({
   fake = discovering(CLUSTER),
   folds = AS_SHIPPED,
   namespaces,
+  start = kubeWorkbench,
 }: Setup = {}) {
-  const workbench = await mountKube(fake);
-  act(() => {
-    workbench.editors.open("twigo://prod-eu/forwards", { preview: false });
-    workbench.editors.close("twigo://prod-eu/home");
-  });
-  await settle(1);
+  const workbench = await start(fake);
   const narrow = scope(workbench);
   if (namespaces) await narrow(namespaces);
-  const before = fake.streams("list_subscribe").length;
   const source = renderPlaces(workbench, "kube.kinds", "prod-eu", folds);
   await settle(1);
 
@@ -115,10 +112,7 @@ async function mounted({
     const closed = new Set<number | undefined>(
       fake.requests("list_unsubscribe"),
     );
-    return fake
-      .streams("list_subscribe")
-      .slice(before)
-      .filter(({ id }) => !closed.has(id));
+    return fake.streams("list_subscribe").filter(({ id }) => !closed.has(id));
   };
   const lists = () => views().map(({ request }) => request.gvr.resource);
   const push = async (
@@ -127,18 +121,19 @@ async function mounted({
     counts: readonly (readonly [string, number])[] = [],
     status: ViewState = { state: "ready" },
   ) => {
-    const view = views().find(
+    const of = views().filter(
       ({ request }) => request.gvr.resource === resource,
     );
-    if (!view) throw new Error(`no list of ${resource} is open`);
+    if (of.length === 0) throw new Error(`no list of ${resource} is open`);
     act(() => {
-      view.push(
-        listBatch({
-          total,
-          status,
-          counts: counts.map(([value, count]) => ({ value, count })),
-        }),
-      );
+      for (const view of of)
+        view.push(
+          listBatch({
+            total,
+            status,
+            counts: counts.map(([value, count]) => ({ value, count })),
+          }),
+        );
     });
     await settle(1);
   };
@@ -531,6 +526,7 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
   const fake = discovering(CLUSTER);
   const { workbench, push, numbers, caption, narrow } = await mounted({
     fake,
+    start: mountKube,
   });
   await push("pods", 10);
   await wait(1000);
@@ -604,18 +600,9 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
   await shows(7);
   expect(numbers("Pods")).toEqual(said);
 
-  const before = fake.streams("list_subscribe").length;
   await narrow(["payments"]);
   expect(numbers("Pods")).toEqual({ ...said, stale: true });
-  act(() => {
-    for (const stream of fake.streams("list_subscribe").slice(before)) {
-      if (stream.request.gvr.resource !== "pods") continue;
-      stream.push(
-        listBatch({ total: 3, counts: [{ value: "Running", count: 3 }] }),
-      );
-    }
-  });
-  await settle(1);
+  await push("pods", 3, [["Running", 3]]);
   expect(numbers("Pods")).toEqual({ total: 3 });
 });
 
@@ -638,11 +625,7 @@ test("the Helm releases row says its number only while its list is open", async 
 
 test("a pinned list is read by its own query, one narrowed to a health says only how many of it, a 0 included, Secrets are not read, and a folded caption reads none", async () => {
   const fake = discovering(CLUSTER);
-  const workbench = await mountKube(fake);
-  act(() => {
-    workbench.editors.open("twigo://prod-eu/forwards", { preview: false });
-    workbench.editors.close("twigo://prod-eu/home");
-  });
+  const workbench = await kubeWorkbench(fake);
   const failing = listUri({
     space: "prod-eu",
     gvr: PODS,
@@ -663,10 +646,9 @@ test("a pinned list is read by its own query, one narrowed to a health says only
       pins.pin("prod-eu", { uri, title: "Pinned", detail: "" });
   });
   await settle(1);
-  const before = fake.streams("list_subscribe").length;
   const source = renderPlaces(workbench, "kube.pinned");
   await settle(1);
-  const views = fake.streams("list_subscribe").slice(before);
+  const views = fake.streams("list_subscribe");
   expect(views.map(({ request }) => request)).toMatchObject([
     {
       gvr: { resource: "pods" },
@@ -721,10 +703,7 @@ test("a pinned list is read by its own query, one narrowed to a health says only
   await settle(1);
   expect(fake.requests("list_unsubscribe")).toEqual(
     expect.arrayContaining(
-      fake
-        .streams("list_subscribe")
-        .slice(before)
-        .map(({ id }) => id),
+      fake.streams("list_subscribe").map(({ id }) => id),
     ) as unknown,
   );
 });

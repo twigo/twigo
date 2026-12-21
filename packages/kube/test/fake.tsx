@@ -19,9 +19,9 @@ import { settle } from "./workbench";
 
 /**
  * The workbench of `testWorkbench` with the kube package registered and
- * drawn, on the fake the test scripted.
+ * nothing drawn, on the fake the test scripted.
  */
-export async function mountKube(
+export async function kubeWorkbench(
   fake: FakeBackend = createFake(),
 ): Promise<Workbench> {
   const signal = testSignal();
@@ -31,6 +31,15 @@ export async function mountKube(
   const workbench = await pending;
   signal?.throwIfAborted();
   registerKube(workbench);
+  await settle();
+  return workbench;
+}
+
+/** `kubeWorkbench`, drawn. */
+export async function mountKube(
+  fake: FakeBackend = createFake(),
+): Promise<Workbench> {
+  const workbench = await kubeWorkbench(fake);
   render(<WorkbenchView workbench={workbench} />);
   await settle();
   return workbench;
