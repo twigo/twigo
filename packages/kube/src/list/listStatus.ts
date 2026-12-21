@@ -20,7 +20,7 @@ export interface ListStatus {
   readonly joined: PodsJoin | null;
 }
 
-/** What each open list editor shows, by URI, for the status bar, the explorer and its own title. */
+/** What each open list editor shows, by URI, for the status bar, the side bar and its own title. */
 export class ListStatuses {
   readonly changes = new Changes();
   readonly #lists = new Map<string, ListStatus>();
@@ -69,7 +69,7 @@ export function waitingLine(status: ViewState): string | undefined {
     : undefined;
 }
 
-/** What shows of a list is the same, so that a batch that changes only a measure repaints neither the status bar nor the explorer. */
+/** What shows of a list is the same, so that a batch that changes only a measure repaints neither the status bar nor the side bar. */
 function same(a: ListStatus, b: ListStatus): boolean {
   return (
     a.title === b.title &&

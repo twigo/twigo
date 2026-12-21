@@ -220,12 +220,6 @@
           "detail": "shop"
         }
       ]
-    },
-    "view/resources": {
-      "version": 1,
-      "value": {
-        "open": ["Workloads", "Helm"]
-      }
     }
   }
 }

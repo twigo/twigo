@@ -4,7 +4,7 @@ import { Discovery } from "./discovery";
 import { ListStatuses } from "./list/listStatus";
 import { KnownMeasures } from "./list/measures";
 import { ListStates } from "./listState";
-import { PinnedLists } from "./explorer/pinned";
+import { PinnedLists } from "./places/pinned";
 import { createEdits, type EditServices } from "./edit/services";
 import { OverviewStates } from "./object/overviewStates";
 import { PageStates } from "./object/pageStates";
@@ -22,11 +22,11 @@ export interface ListServices {
   readonly states: ListStates;
   /** Each list editor's selected row and marks. */
   readonly selection: Selection;
-  /** Each list editor's rows and state, for the status bar and the explorer. */
+  /** Each list editor's rows and state, for the status bar and the side bar. */
   readonly statuses: ListStatuses;
   /** Which columns of each kind are measures, as the session's lists learnt it. */
   readonly measures: KnownMeasures;
-  /** The lists each space pinned to its explorer. */
+  /** The lists each space pinned to its side bar. */
   readonly pinned: PinnedLists;
   /** What the person chose in each kind's Overviews. */
   readonly overviews: OverviewStates;

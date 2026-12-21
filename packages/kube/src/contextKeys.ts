@@ -9,7 +9,6 @@ const internal = (key: string, description: string): ContextKeyDescriptor => ({
 
 /** The context keys of kube's lists, pages and capabilities (ARCHITECTURE 5.1). */
 export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
-  { key: "treeFocus", description: "The focus is in the explorer's tree." },
   {
     key: "detailsOpen",
     description: "The details of the list's selected row are open.",

@@ -3,9 +3,10 @@ import {
   Box,
   Boxes,
   CalendarClock,
+  ChartPie,
   CirclePlay,
-  Cloud,
   Copy,
+  Cpu,
   Cylinder,
   Database,
   FileCog,
@@ -18,18 +19,19 @@ import {
   KeyRound,
   Layers,
   Link,
-  Network,
+  ListOrdered,
   Puzzle,
+  Route,
+  Ruler,
   Scale,
   Server,
   ShipWheel,
-  Shield,
   ShieldCheck,
   ShieldHalf,
-  SlidersHorizontal,
   Spline,
   TimerReset,
   Waypoints,
+  Webhook,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -46,8 +48,15 @@ export const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
   cronjobs: CalendarClock,
   horizontalpodautoscalers: Gauge,
   poddisruptionbudgets: Scale,
+  resourcequotas: ChartPie,
+  limitranges: Ruler,
+  priorityclasses: ListOrdered,
+  runtimeclasses: Cpu,
+  mutatingwebhookconfigurations: Webhook,
+  validatingwebhookconfigurations: Webhook,
   services: Waypoints,
   ingresses: Globe,
+  ingressclasses: Route,
   endpointslices: Spline,
   networkpolicies: ShieldHalf,
   configmaps: FileCog,
@@ -93,15 +102,15 @@ function isBuiltIn(gvr: Gvr): boolean {
   return !gvr.group.includes(".") || gvr.group.endsWith(".k8s.io");
 }
 
-/** The explorer's sections for built-in resources, by `group/resource`, after Lens's sidebar. */
+/** The side bar's sections for built-in resources, by `group/resource`, after Lens's sidebar. */
 const SECTIONS: readonly {
+  id: string;
   title: string;
-  icon: LucideIcon;
   resources: readonly string[];
 }[] = [
   {
+    id: "workloads",
     title: "Workloads",
-    icon: Boxes,
     resources: [
       "/pods",
       "apps/deployments",
@@ -113,8 +122,8 @@ const SECTIONS: readonly {
     ],
   },
   {
+    id: "config",
     title: "Config",
-    icon: SlidersHorizontal,
     resources: [
       "/configmaps",
       "/secrets",
@@ -130,8 +139,8 @@ const SECTIONS: readonly {
     ],
   },
   {
+    id: "network",
     title: "Network",
-    icon: Network,
     resources: [
       "/services",
       "discovery.k8s.io/endpointslices",
@@ -141,8 +150,8 @@ const SECTIONS: readonly {
     ],
   },
   {
+    id: "storage",
     title: "Storage",
-    icon: HardDrive,
     resources: [
       "/persistentvolumeclaims",
       "/persistentvolumes",
@@ -150,8 +159,8 @@ const SECTIONS: readonly {
     ],
   },
   {
+    id: "access",
     title: "Access Control",
-    icon: Shield,
     resources: [
       "/serviceaccounts",
       "rbac.authorization.k8s.io/clusterroles",
@@ -161,8 +170,8 @@ const SECTIONS: readonly {
     ],
   },
   {
+    id: "cluster",
     title: "Cluster",
-    icon: Cloud,
     resources: [
       "/nodes",
       "/namespaces",
@@ -173,17 +182,17 @@ const SECTIONS: readonly {
 ];
 
 export interface Section<T> {
+  /** A stable name: what a person folded is kept by it. */
+  readonly id: string;
   readonly title: string;
-  /** Top-level sections only; the kinds in them show none in the tree. */
-  readonly icon?: LucideIcon;
   readonly items: readonly T[];
   /** Custom resources come in one section, a group per API group, as in Lens. */
   readonly groups: readonly Section<T>[];
 }
 
 /**
- * The explorer's sections: the built-in ones in Lens's order, then Custom
- * Resources by API group. Other built-in resources stay out of the tree;
+ * The side bar's sections: the built-in ones in Lens's order, then Custom
+ * Resources by API group. Other built-in resources stay out of the side bar;
  * quick access still opens them.
  */
 export function sections<T extends { readonly gvr: Gvr }>(
@@ -195,9 +204,9 @@ export function sections<T extends { readonly gvr: Gvr }>(
       resource,
     ]),
   );
-  const builtIn = SECTIONS.map(({ title, icon, resources: keys }) => ({
+  const builtIn = SECTIONS.map(({ id, title, resources: keys }) => ({
+    id,
     title,
-    icon,
     items: keys.flatMap((key) => byKey.get(key) ?? []),
     groups: [],
   }));
@@ -211,11 +220,16 @@ export function sections<T extends { readonly gvr: Gvr }>(
   }
   const groups = [...custom.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([group, items]) => ({ title: group, items, groups: [] }));
+    .map(([group, items]) => ({
+      id: `custom:${group}`,
+      title: group,
+      items,
+      groups: [],
+    }));
   return [
     ...builtIn.filter((section) => section.items.length > 0),
     ...(groups.length > 0
-      ? [{ title: "Custom Resources", icon: Puzzle, items: [], groups }]
+      ? [{ id: "custom", title: "Custom Resources", items: [], groups }]
       : []),
   ];
 }

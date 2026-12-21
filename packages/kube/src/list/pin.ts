@@ -1,6 +1,6 @@
 import type { Workbench } from "@twigo/workbench";
 import { HEALTH } from "../columns";
-import type { PinnedList } from "../explorer/pinned";
+import type { PinnedList } from "../places/pinned";
 import type { ListServices } from "../services";
 import { listUri, parseListUri } from "../uri";
 import { namespacesOf } from "./scope";

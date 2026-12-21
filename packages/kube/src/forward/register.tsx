@@ -9,6 +9,7 @@ import { ForwardActions, ForwardsViewActions } from "./ForwardActions";
 import { ForwardEditor } from "./ForwardEditor";
 import { ForwardsView } from "./ForwardsView";
 import { canForward } from "./kinds";
+import { forwardPlaces } from "./places";
 import type { Forwards } from "./service";
 import { startForward } from "./start";
 import { forwardEntries } from "./statusEntries";
@@ -90,6 +91,11 @@ export function registerForwards(
     icon: ({ className }) => <ArrowLeftRight className={className} />,
     component: ({ uri }) => <ForwardsView uri={uri} forwards={forwards} />,
     actions: ForwardsViewActions,
+  });
+  views.registerPlaces({
+    id: "kube.forwards",
+    order: 200,
+    usePlaces: forwardPlaces(forwards),
   });
   views.registerStatusBarItem({
     id: "kube.forwards",

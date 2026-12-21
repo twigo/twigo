@@ -2,10 +2,10 @@ import * as v from "valibot";
 import { viewKey, type Workbench } from "@twigo/workbench";
 import { parseListUri } from "../uri";
 
-/** A list the user pinned to a space's explorer, with its filters in its URI. */
+/** A list the user pinned to a space's side bar, with its filters in its URI. */
 export interface PinnedList {
   readonly uri: string;
-  /** The kind, as the explorer names it: `Pods`. */
+  /** The kind, as the side bar names it: `Pods`. */
   readonly title: string;
   /** What narrows it, quieter: `Failing`, `payments`. */
   readonly detail: string;

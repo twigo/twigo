@@ -54,7 +54,7 @@ const ICON_BUTTON =
 /**
  * What a list editor shows at the right of its group's tab strip
  * (ARCHITECTURE 4.4): its health as one control, its text filter, its
- * grouping, and the pin that keeps it in the explorer.
+ * grouping, and the pin that keeps it in the side bar.
  */
 export function ListActions({
   uri,
@@ -400,7 +400,7 @@ function Actions({
       )}
       <IconButton
         icon={isPinned ? PinOff : Pin}
-        label={isPinned ? "Unpin from the explorer" : "Pin to the explorer"}
+        label={isPinned ? "Unpin from the side bar" : "Pin to the side bar"}
         pressed={isPinned}
         onClick={() => {
           if (!pin) return;

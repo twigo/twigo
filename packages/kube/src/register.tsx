@@ -1,11 +1,4 @@
-import {
-  Bot,
-  FileCode,
-  FolderTree,
-  GitCompare,
-  House,
-  ShipWheel,
-} from "lucide-react";
+import { Bot, FileCode, GitCompare, House, ShipWheel } from "lucide-react";
 import type { Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
@@ -16,7 +9,6 @@ import {
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { KUBE_KEYS } from "./contextKeys";
-import { Explorer, EXPLORER_VIEW } from "./explorer/Explorer";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
 import { DraftEditor } from "./edit/DraftEditor";
@@ -33,6 +25,7 @@ import { ObjectEditor } from "./object/ObjectEditor";
 import { OverviewStates } from "./object/overviewStates";
 import { OBJECT_FILTERED, OBJECT_URI } from "./object/pageStates";
 import { ObjectTabs } from "./object/tabs";
+import { registerKubePlaces } from "./places/register";
 import {
   listProvider,
   namespaceProvider,
@@ -101,19 +94,7 @@ export function registerKube(workbench: Workbench): void {
   });
   workbench.agentOpens.registerAddress(openedUri);
 
-  views.registerContainer({
-    id: "kube.explorer",
-    title: "Explorer",
-    icon: FolderTree,
-    location: "sidebar",
-    order: 0,
-  });
-  views.registerView({
-    id: EXPLORER_VIEW,
-    title: "Resources",
-    container: "kube.explorer",
-    component: ({ space }) => <Explorer services={services} space={space} />,
-  });
+  registerKubePlaces(workbench, services);
   views.registerStatusBarItem({
     id: "kube.cluster",
     alignment: "left",

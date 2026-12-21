@@ -92,7 +92,7 @@ function Grid({
   uri: string;
   input: ListInput;
   resource: Resource;
-  /** Plural, as the explorer names the kind: "Pods". */
+  /** Plural, as the side bar names the kind: "Pods". */
   title: string;
   services: ListServices;
   /**
