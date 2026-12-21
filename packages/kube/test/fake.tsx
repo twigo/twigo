@@ -35,11 +35,15 @@ export async function kubeWorkbench(
   return workbench;
 }
 
-/** `kubeWorkbench`, drawn. */
+/**
+ * `kubeWorkbench`, drawn with the side bar hidden, so that the lists a test
+ * sees are its own: a test of the side bar shows it.
+ */
 export async function mountKube(
   fake: FakeBackend = createFake(),
 ): Promise<Workbench> {
   const workbench = await kubeWorkbench(fake);
+  workbench.sideBar.show(false);
   render(<WorkbenchView workbench={workbench} />);
   await settle();
   return workbench;

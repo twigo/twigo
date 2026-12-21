@@ -589,11 +589,10 @@ test("opening the object from the details keeps the list in a tab of its own", a
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();
-  const sidebar = screen.getByRole("region", { name: "Primary Side Bar" });
   const views = screen.getByRole("tablist", { name: "Views of the object" });
   const tabs = screen
     .getAllByRole("tab")
-    .filter((tab) => !sidebar.contains(tab) && !views.contains(tab))
+    .filter((tab) => !views.contains(tab))
     .map((tab) => tab.textContent.trim());
   expect(tabs[1]).toBe("Pods");
   expect(tabs).toHaveLength(3);
@@ -1102,7 +1101,7 @@ test("the status bar's counts follow the active list while a maximized panel cov
   expect(screen.queryByRole("button", { name: /failing$/ })).toBeNull();
 
   act(() => {
-    workbench.spaces.setPart(workbench.spaces.active?.id ?? "", "panel", {
+    workbench.spaces.setPanel(workbench.spaces.active?.id ?? "", {
       visible: true,
       maximized: true,
     });

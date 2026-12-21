@@ -1,11 +1,6 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Discovered, Trouble } from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -15,7 +10,8 @@ import {
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import { mountKube } from "../test/fake";
+import type { Workbench } from "@twigo/workbench";
+import { kubeWorkbench, mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
 import { diffUri } from "./uri";
 
@@ -29,87 +25,95 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const dot = (space: string) => {
-  const tile = within(screen.getByRole("navigation", { name: "Spaces" }))
-    .getByRole("button", { name: space })
-    .querySelector("[aria-hidden].rounded-full");
-  if (!tile) return undefined;
-  const { className } = tile;
-  if (className.includes("bg-error")) return "error";
-  if (className.includes("var(--warn)"))
-    return className.includes("animate-pulse") ? "warn, pulsing" : "warn";
-  if (className.includes("bg-ok")) return "ok";
-  if (className.includes("bg-quiet")) return "idle";
-  return className;
-};
-
-function held(fail?: string) {
+const connecting = (...unanswered: string[]) => {
   const fake = createFake();
-  fake.contexts(context("staging"), context("dev"));
+  fake.contexts(...unanswered.map((name) => context(name)));
   fake.reply("resources_watch", () => null);
   return {
     fake,
-    answer: async (space: string) => {
+    answer: async (space: string, update: Discovered) => {
       act(() => {
-        fake
-          .stream("resources_watch", (id) => id === space)
-          .push(
-            space === fail
-              ? { state: "failed", error: wire("connect.other", "no route") }
-              : {
-                  state: "ready",
-                  cluster: `https://${space}.example:6443`,
-                  resources: [...RESOURCES],
-                },
-          );
+        fake.stream("resources_watch", (id) => id === space).push(update);
       });
       await settle(1);
     },
   };
-}
+};
 
-test("the active space's tile shows its connection from discovery, a space left behind idles", async () => {
-  const { fake, answer } = held();
-  const workbench = await mountKube(fake);
-  expect(dot("prod-eu")).toBe("warn, pulsing");
-  expect(dot("staging")).toBe("idle");
-  await answer("prod-eu");
-  expect(dot("prod-eu")).toBe("ok");
-
-  act(() => {
-    workbench.spaces.select("staging");
-  });
-  await settle(1);
-  expect(dot("staging")).toBe("warn, pulsing");
-  expect(dot("prod-eu")).toBe("idle");
-  await answer("staging");
-  expect(dot("staging")).toBe("ok");
-  expect(dot("dev")).toBe("idle");
+const reached = (space: string): Discovered => ({
+  state: "ready",
+  cluster: `https://${space}.example:6443`,
+  resources: [...RESOURCES],
 });
 
-test("a space whose discovery failed shows an error dot, active or not", async () => {
-  const { fake, answer } = held("staging");
+const says =
+  ({ spaceStatus }: Workbench) =>
+  (space: string) => {
+    const { tone, label } = spaceStatus.get(space) ?? {};
+    return [tone, label];
+  };
+
+const select = async ({ spaces }: Workbench, space: string) => {
+  act(() => {
+    spaces.select(space);
+  });
+  await settle(1);
+};
+
+test("the active cluster's status is what discovery answers, and a cluster left behind idles", async () => {
+  const { fake, answer } = connecting("staging", "dev");
   const workbench = await mountKube(fake);
-  await answer("prod-eu");
-  act(() => {
-    workbench.spaces.select("staging");
-  });
-  await settle(1);
-  await answer("staging");
-  expect(dot("staging")).toBe("error");
-  act(() => {
-    workbench.spaces.select("prod-eu");
-  });
-  await settle(1);
-  expect(dot("staging")).toBe("error");
-  expect(dot("prod-eu")).toBe("ok");
+  const status = says(workbench);
+  expect(status("prod-eu")).toEqual(["warn", "Connecting"]);
+  expect(status("staging")).toEqual(["idle", "Not connected yet"]);
+  await answer("prod-eu", reached("prod-eu"));
+  expect(status("prod-eu")).toEqual(["ok", "Connected"]);
+
+  await select(workbench, "staging");
+  expect(status("staging")).toEqual(["warn", "Connecting"]);
+  expect(status("prod-eu")).toEqual(["idle", "In the background"]);
+  await answer("staging", reached("staging"));
+  expect(status("staging")).toEqual(["ok", "Connected"]);
+  expect(status("dev")).toEqual(["idle", "Not connected yet"]);
 });
 
-test("Rust is asked to count the failing pods of the clusters in their scopes, again when the active one changes, and the latest answer is shown, a failed credential's waiting for its cluster to open only in the background", async () => {
+test("a cluster whose discovery failed says why, active or not", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  const status = says(workbench);
+  await answer("prod-eu", reached("prod-eu"));
+  await select(workbench, "staging");
+  await answer("staging", {
+    state: "failed",
+    error: wire("connect.other", "no route"),
+  });
+  const failed = ["error", "no route · connect.other"];
+  expect(status("staging")).toEqual(failed);
+  await select(workbench, "prod-eu");
+  expect(status("staging")).toEqual(failed);
+  expect(status("prod-eu")).toEqual(["ok", "Connected"]);
+});
+
+async function counting() {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));
-  const workbench = await mountKube(fake);
-  await settle(1);
+  const workbench = await kubeWorkbench(fake);
+  const count = (troubles: Readonly<Record<string, Trouble>>) => {
+    act(() => {
+      fake.stream("trouble_watch").push(
+        Object.entries(troubles).map(([space, trouble]) => ({
+          space,
+          trouble,
+        })),
+      );
+    });
+  };
+  const failing = (space: string) => workbench.spaceStatus.get(space)?.failing;
+  return { fake, workbench, count, failing };
+}
+
+test("Rust is asked to count the failing pods of the clusters in their scopes, again when the active one changes, and only the latest answer counts", async () => {
+  const { fake, workbench, count, failing } = await counting();
   const latest = () => fake.stream("trouble_watch").request;
   expect(latest()).toEqual({
     active: "prod-eu",
@@ -118,209 +122,85 @@ test("Rust is asked to count the failing pods of the clusters in their scopes, a
       { space: "staging", namespaces: ["payments"] },
     ],
   });
-  const tile = (name: string) =>
-    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
-      "button",
-      { name },
-    );
-  act(() => {
-    fake.stream("trouble_watch").push([
-      {
-        space: "staging",
-        trouble: {
-          state: "counted",
-          failing: 2,
-          refused: ["ledger", "search"],
-        },
-      },
-      {
-        space: "prod-eu",
-        trouble: {
-          state: "failed",
-          error: wire("server.unauthorized", "Unauthorized"),
-          until: "nextRead",
-        },
-      },
-    ]);
-  });
-  fireEvent.focus(tile("staging 2 pods failing"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "2 pods failingPods of ledger, search not counted: you may not list them",
-  );
-  fireEvent.blur(tile("staging 2 pods failing"));
-  fireEvent.focus(tile("prod-eu"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted: Unauthorized · server.unauthorized",
-  );
-  fireEvent.blur(tile("prod-eu"));
+  count({ staging: { state: "counted", failing: 2, refused: [] } });
+  expect(failing("staging")).toEqual({ count: 2, words: "2 pods failing" });
 
-  act(() => {
-    workbench.spaces.select("staging");
-  });
-  await settle(1);
+  await select(workbench, "staging");
   expect(latest().active).toBe("staging");
-  const before = fake.stream(
-    "trouble_watch",
-    ({ active }) => active === "prod-eu",
-  );
+  count({ staging: { state: "counted", failing: 3, refused: [] } });
   act(() => {
-    fake.stream("trouble_watch").push([
-      {
-        space: "staging",
-        trouble: {
-          state: "failed",
-          error: wire("server.forbidden", "pods is forbidden"),
-          until: "newClients",
+    fake
+      .stream("trouble_watch", ({ active }) => active === "prod-eu")
+      .push([
+        {
+          space: "staging",
+          trouble: { state: "counted", failing: 7, refused: [] },
         },
-      },
-      {
-        space: "prod-eu",
-        trouble: {
-          state: "failed",
-          error: wire("server.unauthorized", "Unauthorized"),
-          until: "opened",
-        },
-      },
-    ]);
-    before.push([
-      {
-        space: "staging",
-        trouble: { state: "counted", failing: 7, refused: [] },
-      },
-    ]);
+      ]);
   });
-  fireEvent.focus(tile("staging"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted: you may not list them",
-  );
-  fireEvent.blur(tile("staging"));
-  fireEvent.focus(tile("prod-eu"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
+  expect(failing("staging")).toEqual({ count: 3, words: "3 pods failing" });
+});
+
+test("a count says the namespaces it leaves out, and a count of none nothing else", async () => {
+  const { count, failing } = await counting();
+  count({
+    "prod-eu": { state: "counted", failing: 0, refused: [] },
+    staging: { state: "counted", failing: 2, refused: ["ledger", "search"] },
+  });
+  expect(failing("prod-eu")).toBeUndefined();
+  expect(failing("staging")).toEqual({
+    count: 2,
+    words: "2 pods failing",
+    uncounted: "Pods of ledger, search not counted: you may not list them",
+  });
+  count({ staging: { state: "counted", failing: 0, refused: ["ledger"] } });
+  expect(failing("staging")).toEqual({
+    uncounted: "Pods of ledger not counted: you may not list them",
+  });
+});
+
+test.each<[string, Trouble, string]>([
+  [
+    "a credential that failed, until its cluster is opened",
+    {
+      state: "failed",
+      error: wire("server.unauthorized", "Unauthorized"),
+      until: "opened",
+    },
     "Pods not counted until you open the cluster: Unauthorized · server.unauthorized",
-  );
-});
-
-test("a count of none draws no mark and no words, and only the namespaces it leaves out when there are some", async () => {
-  const fake = createFake();
-  fake.contexts(context("staging", { namespace: "payments" }));
-  await mountKube(fake);
-  await settle(1);
-  const tile = (name: string) =>
-    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
-      "button",
-      { name },
-    );
-  act(() => {
-    fake.stream("trouble_watch").push([
-      {
-        space: "prod-eu",
-        trouble: { state: "counted", failing: 0, refused: [] },
-      },
-      {
-        space: "staging",
-        trouble: { state: "counted", failing: 0, refused: ["ledger"] },
-      },
-    ]);
-  });
-  expect(
-    within(tile("prod-eu")).queryByRole("img", { name: /failing/ }),
-  ).toBeNull();
-  fireEvent.focus(tile("prod-eu"));
-  expect(screen.getByRole("tooltip").textContent).not.toContain("not counted");
-  expect(screen.getByRole("tooltip").textContent).not.toContain("failing");
-  fireEvent.blur(tile("prod-eu"));
-  expect(
-    within(tile("staging")).queryByRole("img", { name: /failing/ }),
-  ).toBeNull();
-  fireEvent.focus(tile("staging"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods of ledger not counted: you may not list them",
-  );
-  expect(screen.getByRole("tooltip").textContent).not.toContain("failing");
-});
-
-test("a failed count says what the core says it waits for, a plugin's timeout the opening of the space and a panic the next read", async () => {
-  const fake = createFake();
-  fake.contexts(context("staging", { namespace: "payments" }));
-  await mountKube(fake);
-  await settle(1);
-  const tile = (name: string) =>
-    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
-      "button",
-      { name },
-    );
-  act(() => {
-    fake.stream("trouble_watch").push([
-      {
-        space: "prod-eu",
-        trouble: {
-          state: "failed",
-          error: wire("internal.panic", "Twigo stopped this read"),
-          until: "nextRead",
-        },
-      },
-      {
-        space: "staging",
-        trouble: {
-          state: "failed",
-          error: wire("credentials.plugin-timeout", "the plugin timed out"),
-          until: "opened",
-        },
-      },
-    ]);
-  });
-  fireEvent.focus(tile("prod-eu"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
+  ],
+  [
+    "a read that failed, until the next one",
+    {
+      state: "failed",
+      error: wire("internal.panic", "Twigo stopped this read"),
+      until: "nextRead",
+    },
     "Pods not counted: Twigo stopped this read · internal.panic",
-  );
-  fireEvent.blur(tile("prod-eu"));
-  fireEvent.focus(tile("staging"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted until you open the cluster: the plugin timed out · credentials.plugin-timeout",
-  );
-});
-
-test("a cluster not read for the namespaces it would have to be read in says how many, and whose they are", async () => {
-  const fake = createFake();
-  fake.contexts(context("staging", { namespace: "payments" }));
-  await mountKube(fake);
-  await settle(1);
-  const tile = (name: string) =>
-    within(screen.getByRole("navigation", { name: "Spaces" })).getByRole(
-      "button",
-      { name },
-    );
-  act(() => {
-    fake.stream("trouble_watch").push([
-      {
-        space: "prod-eu",
-        trouble: {
-          state: "tooManyNamespaces",
-          namespaces: 41,
-          limit: 30,
-          allowed: false,
-        },
-      },
-      {
-        space: "staging",
-        trouble: {
-          state: "tooManyNamespaces",
-          namespaces: 1234,
-          limit: 30,
-          allowed: true,
-        },
-      },
-    ]);
-  });
-  fireEvent.focus(tile("prod-eu"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted: the cluster names 41 namespaces, more than the 30 counted",
-  );
-  fireEvent.blur(tile("prod-eu"));
-  fireEvent.focus(tile("staging"));
-  expect(screen.getByRole("tooltip").textContent).toContain(
+  ],
+  [
+    "pods the person may not list",
+    {
+      state: "failed",
+      error: wire("server.forbidden", "pods is forbidden"),
+      until: "newClients",
+    },
+    "Pods not counted: you may not list them",
+  ],
+  [
+    "a scope of too many namespaces",
+    { state: "tooManyNamespaces", namespaces: 41, limit: 30, allowed: false },
+    "Pods not counted: the scope names 41 namespaces, more than the 30 counted",
+  ],
+  [
+    "too many namespaces the person may read",
+    { state: "tooManyNamespaces", namespaces: 1234, limit: 30, allowed: true },
     "Pods not counted: you may list pods in 1,234 namespaces, more than the 30 counted",
-  );
+  ],
+])("a cluster with no count says why: %s", async (_why, trouble, uncounted) => {
+  const { count, failing } = await counting();
+  count({ staging: trouble });
+  expect(failing("staging")).toEqual({ uncounted });
 });
 
 test("a change of the clusters that leaves the query of their counts as it was asks for no new count", async () => {

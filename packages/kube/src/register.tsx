@@ -504,7 +504,7 @@ function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
   if (trouble.state === "tooManyNamespaces") {
     const { namespaces, limit, allowed } = trouble;
     return {
-      uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the cluster names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
+      uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the scope names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
     };
   }
   const { error, until } = trouble;

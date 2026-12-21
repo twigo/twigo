@@ -632,6 +632,10 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
     fake,
     start: mountKube,
   });
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await settle(1);
   await push("pods", 10);
   await wait(1000);
   const open = async (uri: string, resource: string) => {
