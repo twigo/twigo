@@ -215,7 +215,7 @@ test("a hidden panel takes the tab at once, as nothing the person sees changes",
   const { workbench, open } = await mounted();
   open("prod-eu", "twigo://prod-eu/session/x");
   expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
-  expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(false);
+  expect(workbench.spaces.state("prod-eu").panel.visible).toBe(false);
 });
 
 test("while another app has the focus, the open goes to its space and shows its editor, and the keys stay where the person left them", async () => {
@@ -346,9 +346,7 @@ const GIVE_BACK: readonly [string, GivesBack][] = [
         act(() => {
           workbench.editors.dismiss("twigo://prod-eu/session/x");
         });
-        expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(
-          false,
-        );
+        expect(workbench.spaces.state("prod-eu").panel.visible).toBe(false);
       },
     },
   ],
@@ -476,7 +474,7 @@ test("an open into the hidden panel is told of until the person shows the panel"
   open("prod-eu", "twigo://prod-eu/session/x");
   expect(entry()).not.toBeNull();
   act(() => {
-    workbench.spaces.setPart("prod-eu", "panel", { visible: true });
+    workbench.spaces.setPanel("prod-eu", { visible: true });
   });
   expect(entry()).toBeNull();
 });

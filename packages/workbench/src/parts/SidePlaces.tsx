@@ -29,7 +29,7 @@ export function SidePlaces({ space }: { space: string }) {
   const { views, spaces } = useWorkbench();
   useChanges(views.changes);
   useChanges(spaces.changes);
-  const folded = spaces.view(space, FOLDS);
+  const folded = spaces.kept(space, FOLDS);
   return (
     <Sources
       sources={views.places()}
@@ -113,8 +113,8 @@ function PlaceTree({
   });
 
   const keep = (key: string, value: boolean) => {
-    spaces.setView(space, FOLDS, {
-      ...spaces.view(space, FOLDS),
+    spaces.keep(space, FOLDS, {
+      ...spaces.kept(space, FOLDS),
       [key]: value,
     });
   };

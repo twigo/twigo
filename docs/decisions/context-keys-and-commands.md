@@ -20,7 +20,6 @@ Commands that act on what their caller names, a row's menu on the row it was bui
   A key that holds a value takes the kind's own word, `editor.type`, `helm.tab`.
 - **An editor provider has no id beside its address kind**, and `editor.type` is that kind, lower case with hyphens between words, `diff`, `list`, `helm-list`, so `editor.type == diff` is what a person writes (`docs/decisions/editor-addresses.md`).
   An app page's kind is the page's name, `agents`.
-  A view's id is a plain lower-case name, `resources`, `forwards`, which `view` holds.
 - **Every context key is registered**, in the workbench's registry, with a line of description and whether it is internal.
   A key that is set, scoped or answered without being registered throws in tests and in the development build.
   A key registered twice is refused.
@@ -30,11 +29,11 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - **A command is internal** where it acts on what its caller names and no person can run it from a list: the palette, completion and the schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands do.
   It is a flag on the command, never a menu item hidden by a `when` that is `false`.
 - **A `when` in a person's rule that reads a key nobody registered** leaves the rule out and is reported as `keybindings.unknown-context-key`, as a command that does not exist is as `keybindings.unknown-command`.
-- **State that holds an id is read as it is**: the command history and a space's view placement keep an id that no longer resolves, and the readers ignore it, as the palette ranks only the commands it lists and a view takes its place from its descriptor when it has none stored.
+- **State that holds an id is read as it is**: the command history keeps an id that no longer resolves, and its reader ignores it, as the palette ranks only the commands it lists.
   A rename keeps no alias for the old name.
 - **Before the first release** a rename changes every use of the name at once and writes no migration (`docs/decisions/kept-files.md`).
   From the first release on, a command id and a public key are what people's files name, so one is renamed or removed only on purpose and with the person's file in mind.
-- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id and view id has its shape, and ARCHITECTURE 5.1's list of public keys names every public key and no internal one.
+- **A completeness test holds all of it**, `packages/kube/src/completeness.test.ts`, over the workbench and kube registered as the app registers them: every key a built-in `when` reads or a family answers is registered, every built-in binding and menu item names a registered command, every command id has its shape, and ARCHITECTURE 5.1's list of public keys names every public key and no internal one.
 
 ## Why
 

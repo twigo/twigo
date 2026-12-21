@@ -128,7 +128,7 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
   expect(placed()).toEqual({ above: 32, under: 44 });
 
   act(() => {
-    workbench.spaces.setPart(space, "panel", { visible: true });
+    workbench.spaces.setPanel(space, { visible: true });
   });
   lay("rows", [400, 300]);
   expect(placed()).toEqual({ above: 332, under: 44 });
@@ -136,13 +136,13 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
   expect(placed()).toEqual({ above: 432, under: 44 });
 
   act(() => {
-    workbench.spaces.setPart(space, "panel", { maximized: true });
+    workbench.spaces.setPanel(space, { maximized: true });
   });
   lay("rows", [0, 700]);
   expect(placed()).toEqual({ above: 32, under: 44 });
 
   act(() => {
-    workbench.spaces.setPart(space, "panel", {
+    workbench.spaces.setPanel(space, {
       visible: false,
       maximized: false,
     });
@@ -158,14 +158,14 @@ test("a drag that takes the panel under its snap point hides it, and one that ta
   const workbench = await testWorkbench();
   render(<WorkbenchView workbench={workbench} />);
   const space = workbench.spaces.active?.id ?? "";
-  const visible = () => workbench.spaces.state(space).parts.panel.visible;
+  const visible = () => workbench.spaces.state(space).panel.visible;
   expect(
     [...document.querySelectorAll("[data-snap=true]")].map((pane) =>
       pane.getAttribute("data-size"),
     ),
   ).toEqual(["340"]);
   act(() => {
-    workbench.spaces.setPart(space, "panel", { visible: true });
+    workbench.spaces.setPanel(space, { visible: true });
   });
   lay("rows", [840, 0]);
   expect(visible()).toBe(true);
@@ -184,7 +184,7 @@ test("a drag that takes the panel under its snap point hides it, and one that ta
   drag("rows", [840, 0]);
 
   act(() => {
-    workbench.spaces.setPart(space, "panel", { visible: true });
+    workbench.spaces.setPanel(space, { visible: true });
   });
   lay("rows", [840, 0]);
   expect(visible()).toBe(true);
@@ -194,9 +194,9 @@ test("a hidden panel that is still maximized, dragged out by its sash, shows at 
   const workbench = await testWorkbench();
   render(<WorkbenchView workbench={workbench} />);
   const space = workbench.spaces.active?.id ?? "";
-  const panel = () => workbench.spaces.state(space).parts.panel;
+  const panel = () => workbench.spaces.state(space).panel;
   act(() => {
-    workbench.spaces.setPart(space, "panel", {
+    workbench.spaces.setPanel(space, {
       visible: false,
       maximized: true,
     });
@@ -210,7 +210,7 @@ test("a hidden panel that is still maximized, dragged out by its sash, shows at 
   expect(workbench.sizes.get("panel")).toBe(140);
 
   act(() => {
-    workbench.spaces.setPart(space, "panel", {
+    workbench.spaces.setPanel(space, {
       visible: true,
       maximized: true,
     });

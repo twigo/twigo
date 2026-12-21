@@ -10,31 +10,6 @@ import {
   type When,
 } from "../contextkey/when";
 
-/** A part that shows and hides, and keeps its size (ARCHITECTURE 4.1). */
-export type Location = "sidebar" | "panel" | "secondary";
-
-/** Where a view container sits; the panel holds inputs by URI instead (ARCHITECTURE 4.1). */
-export type SideBar = Exclude<Location, "panel">;
-
-export interface ViewContainer {
-  readonly id: string;
-  readonly title: string;
-  readonly icon: LucideIcon;
-  readonly location: SideBar;
-  readonly order?: number;
-}
-
-/** A view: a descriptor, so the user can move it to another container. */
-export interface View {
-  readonly id: string;
-  readonly title: string;
-  readonly container: string;
-  readonly when?: string;
-  readonly order?: number;
-  /** Drawn for the active space, keyed by it, so a view holds nothing of the space before. */
-  readonly component: ComponentType<{ readonly space: string }>;
-}
-
 export type Alignment = "left" | "right";
 
 /**
@@ -168,22 +143,12 @@ interface Conditional<T> {
   readonly when: When | undefined;
 }
 
-/** The view containers, views, status-bar items and watermarks that features contribute. */
+/** The status-bar items, watermarks and places that features contribute. */
 export class Views {
   readonly changes = new Changes();
-  readonly #containers = new Map<string, ViewContainer>();
-  readonly #views = new Map<string, Conditional<View>>();
   readonly #items = new Map<string, Conditional<StatusBarItem>>();
   readonly #watermarks = new Map<string, Conditional<Watermark>>();
   readonly #places = new Map<string, PlaceSource>();
-
-  registerContainer(container: ViewContainer): () => void {
-    return this.#add(this.#containers, container.id, container);
-  }
-
-  registerView(view: View): () => void {
-    return this.#add(this.#views, view.id, conditional(view));
-  }
 
   registerStatusBarItem(item: StatusBarItem): () => void {
     return this.#add(this.#items, item.id, conditional(item));
@@ -199,52 +164,14 @@ export class Views {
 
   /** The sources of the side bar's places, from the top down. */
   places(): PlaceSource[] {
-    return [...this.#places.values()].sort(byOrder);
+    return [...this.#places.values()].sort((a, b) => a.order - b.order);
   }
 
-  containers(location: SideBar): ViewContainer[] {
-    return [...this.#containers.values()]
-      .filter((container) => container.location === location)
-      .sort(byOrder);
-  }
-
-  container(id: string): ViewContainer | undefined {
-    return this.#containers.get(id);
-  }
-
-  view(id: string): View | undefined {
-    return this.#views.get(id)?.item;
-  }
-
-  allViews(): View[] {
-    return [...this.#views.values()].map(({ item }) => item);
-  }
-
-  /** Every `when` of a view, a status-bar item or a watermark. */
+  /** Every `when` of a status-bar item or a watermark. */
   whens(): string[] {
-    return [
-      ...this.#views.values(),
-      ...this.#items.values(),
-      ...this.#watermarks.values(),
-    ].flatMap(({ item }) => (item.when === undefined ? [] : [item.when]));
-  }
-
-  /**
-   * The views shown in a container: those placed there by the user, else by
-   * their descriptor, whose `when` holds.
-   */
-  viewsIn(
-    container: string,
-    placement: Readonly<Record<string, string>>,
-    lookup: Lookup,
-  ): View[] {
-    return [...this.#views.values()]
-      .filter(
-        ({ item }) => (placement[item.id] ?? item.container) === container,
-      )
-      .filter(({ when }) => !when || evaluate(when, lookup))
-      .map(({ item }) => item)
-      .sort(byOrder);
+    return [...this.#items.values(), ...this.#watermarks.values()].flatMap(
+      ({ item }) => (item.when === undefined ? [] : [item.when]),
+    );
   }
 
   statusBarItems(alignment: Alignment, lookup: Lookup): StatusBarItem[] {
@@ -286,11 +213,4 @@ function conditional<T extends { readonly when?: string }>(
     item,
     when: item.when === undefined ? undefined : parseWhen(item.when),
   };
-}
-
-function byOrder(
-  a: { readonly order?: number },
-  b: { readonly order?: number },
-) {
-  return (a.order ?? 0) - (b.order ?? 0);
 }

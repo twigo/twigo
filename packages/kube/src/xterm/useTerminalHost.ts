@@ -20,7 +20,7 @@ export function useTerminalHost(
   useChanges(spaces.changes);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const shown = useEditorShown();
-  const panelVisible = space ? spaces.state(space).parts.panel.visible : false;
+  const panelVisible = space ? spaces.state(space).panel.visible : false;
 
   useLayoutEffect(() => {
     if (!tab || !container) return;

@@ -82,7 +82,7 @@ async function mounted(script: Parameters<typeof shelling>[1] = {}) {
     await settle(10);
     await done;
   };
-  const panel = () => workbench.spaces.state(SPACE).parts.panel;
+  const panel = () => workbench.spaces.state(SPACE).panel;
   const closed = () => {
     const seen = fake.calls.length;
     return () =>

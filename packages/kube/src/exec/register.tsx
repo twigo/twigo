@@ -258,8 +258,7 @@ export function registerExec(
         .list()
         .filter(([, tab]) => tab.input.space === space && tab.live);
       const hidden =
-        space !== undefined &&
-        !workbench.spaces.state(space).parts.panel.visible;
+        space !== undefined && !workbench.spaces.state(space).panel.visible;
       const entry: StatusEntry = {
         id: "shells",
         text: live.length === 1 ? "1 shell" : `${String(live.length)} shells`,

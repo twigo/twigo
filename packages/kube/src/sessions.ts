@@ -45,7 +45,7 @@ export function registerSessions(
       useChanges(tabs.shells.changes);
       useChanges(tabs.terminals.changes);
       const space = spaces.active;
-      if (!space || spaces.state(space.id).parts.panel.visible) return [];
+      if (!space || spaces.state(space.id).panel.visible) return [];
       const count = live(space.id);
       return count === 0
         ? []
@@ -56,7 +56,7 @@ export function registerSessions(
               icon: SquareTerminal,
               tooltip: "Show the panel",
               run: () => {
-                spaces.setPart(space.id, "panel", { visible: true });
+                spaces.setPanel(space.id, { visible: true });
               },
             },
           ];

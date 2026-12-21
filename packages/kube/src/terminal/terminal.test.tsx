@@ -368,7 +368,7 @@ async function press(
 const TOGGLE = { ctrlKey: true };
 const NEW = { ctrlKey: true, shiftKey: true };
 const panelShown = (workbench: Workbench) =>
-  workbench.spaces.state("qa").parts.panel.visible;
+  workbench.spaces.state("qa").panel.visible;
 
 test("Toggle Terminal with no terminal in the space starts one and shows the panel with it focused", async () => {
   const { workbench, tabs } = await mounted();
@@ -388,7 +388,7 @@ test("Toggle Terminal shows the panel with the terminal that was last in use, an
   });
   await settle(4);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   expect(panelShown(workbench)).toBe(false);
@@ -418,7 +418,7 @@ test("Toggle Terminal shows a terminal the layout restored behind another tab, a
   });
   await settle(6);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   expect(workbench.editors.activeIn("panel")).toBe("twigo://qa/note/a");
@@ -442,7 +442,7 @@ test("Toggle Terminal hides the panel where a terminal has the focus, and focuse
   expect(panelShown(workbench)).toBe(false);
 
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(4);
   act(() => {
@@ -462,7 +462,7 @@ test("Toggle Terminal over a terminal the layout restored focuses its view, so a
   });
   await settle(10);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   expect(tabs.get(uriOf(1))?.getStatus().state).toBe("restored");

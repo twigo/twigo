@@ -111,9 +111,4 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
     key: "quickOpenCanPickMany",
     description: "Quick access takes ticked rows.",
   },
-  {
-    key: "view",
-    internal: true,
-    description: "The id of the view whose title menu is built.",
-  },
 ];

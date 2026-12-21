@@ -136,8 +136,8 @@ export function registerCore(workbench: Workbench): void {
       run: () => {
         const space = spaces.active;
         if (!space) return;
-        const { visible } = spaces.state(space.id).parts.panel;
-        spaces.setPart(space.id, "panel", { visible: !visible });
+        const { visible } = spaces.state(space.id).panel;
+        spaces.setPanel(space.id, { visible: !visible });
       },
     },
   ];
@@ -200,7 +200,7 @@ export function registerCore(workbench: Workbench): void {
       ...(enablement !== undefined && { enablement }),
       run: () => {
         const space = spaces.active;
-        if (space) spaces.setPart(space.id, "panel", part);
+        if (space) spaces.setPanel(space.id, part);
       },
     });
     menus.append("panel/title", {

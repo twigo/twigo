@@ -11,10 +11,11 @@ import {
 } from "@twigo/protocol/testing";
 import { stored } from "../fake";
 import { WORKBENCH_KEYS } from "../contextkey/keys";
+import { spaceKey } from "../state/keys";
 import { StateStore } from "../state/store";
 import { strictKeys } from "../testing";
 import { Catalog } from "./catalog";
-import { DEFAULT_STATE, Spaces, viewKey } from "./store";
+import { DEFAULT_STATE, Spaces } from "./store";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -24,7 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const TREE = viewKey("tree", {
+const TREE = spaceKey("tree", {
   version: 1,
   schema: v.object({ open: v.array(v.string()) }),
   fallback: { open: [] },
@@ -85,34 +86,32 @@ test("loading selects the first space and sets its context keys", async () => {
   expect(lookup("space.multiContext")).toBe(false);
 });
 
-test("the next window comes back to the space, its parts, namespaces and views", async () => {
+test("the next window comes back to the space, its panel, its namespaces and what a feature keeps in it", async () => {
   const first = await window();
   first.spaces.select("staging");
-  first.spaces.setPart("staging", "sidebar", { visible: false });
-  first.spaces.setPart("staging", "panel", { visible: true, maximized: true });
+  first.spaces.setPanel("staging", { visible: true, maximized: true });
   first.spaces.update("staging", (state) => ({
     ...state,
     namespaces: ["payments"],
   }));
-  first.spaces.setView("staging", TREE, { open: ["Config"] });
+  first.spaces.keep("staging", TREE, { open: ["Config"] });
   await settled(first.state.settled());
 
   const { spaces } = await window(next(first.fake));
   expect(spaces.active?.id).toBe("staging");
-  expect(spaces.state("staging").parts.sidebar.visible).toBe(false);
-  expect(spaces.state("staging").parts.panel).toEqual({
+  expect(spaces.state("staging").panel).toEqual({
     visible: true,
     maximized: true,
   });
   expect(spaces.state("staging").namespaces).toEqual(["payments"]);
-  expect(spaces.view("staging", TREE)).toEqual({ open: ["Config"] });
-  expect(spaces.view("prod-eu", TREE)).toEqual({ open: [] });
+  expect(spaces.kept("staging", TREE)).toEqual({ open: ["Config"] });
+  expect(spaces.kept("prod-eu", TREE)).toEqual({ open: [] });
 });
 
 test("a change goes to the backend at once, one key per part of the state", async () => {
   const { spaces, fake } = await window();
   const before = fake.calls.length;
-  spaces.setPart("prod-eu", "panel", { visible: true });
+  spaces.setPanel("prod-eu", { visible: true });
   spaces.update("prod-eu", (state) => ({ ...state, namespaces: ["a"] }));
   await Promise.resolve();
   expect(fake.calls.slice(before)).toEqual([
@@ -121,11 +120,8 @@ test("a change goes to the backend at once, one key per part of the state", asyn
       request: [
         {
           space: "prod-eu",
-          key: "parts",
-          value: at({
-            ...DEFAULT_STATE.parts,
-            panel: { visible: true, maximized: false },
-          }),
+          key: "panel",
+          value: at({ visible: true, maximized: false }),
         },
         { space: "prod-eu", key: "namespaces", value: at(["a"]) },
       ],
@@ -138,7 +134,7 @@ test("an update that changes nothing neither notifies nor saves", async () => {
   const before = fake.calls.length;
   const listener = vi.fn();
   spaces.changes.subscribe(listener);
-  spaces.setPart("prod-eu", "sidebar", { visible: true });
+  spaces.setPanel("prod-eu", { visible: false });
   await vi.runAllTimersAsync();
   expect(listener).not.toHaveBeenCalled();
   expect(fake.calls.slice(before)).toEqual([]);
@@ -151,12 +147,8 @@ test("what a key holds reads back as far as it fits", async () => {
     app: {},
     spaces: {
       "prod-eu": {
-        parts: at({
-          panel: { visible: "yes", maximized: true },
-          secondary: 3,
-        }),
+        panel: at({ visible: "yes", maximized: true }),
         namespaces: at(["a", 1]),
-        placement: at({ view: "there" }),
         editors: at([]),
       },
     },
@@ -164,11 +156,7 @@ test("what a key holds reads back as far as it fits", async () => {
   const { spaces } = await window(fake);
   expect(spaces.state("prod-eu")).toEqual({
     ...DEFAULT_STATE,
-    parts: {
-      ...DEFAULT_STATE.parts,
-      panel: { visible: false, maximized: true },
-    },
-    placement: { view: "there" },
+    panel: { visible: false, maximized: true },
   });
 });
 
@@ -193,7 +181,7 @@ test("opening the same context twice at once adds its space once", async () => {
 test("a failed save reaches onError", async () => {
   const { spaces, fake, onError } = await window();
   fake.reject("state_set", new Error("disk full"));
-  spaces.setPart("prod-eu", "panel", { visible: true });
+  spaces.setPanel("prod-eu", { visible: true });
   await vi.runAllTimersAsync();
   expect(onError).toHaveBeenCalledWith(new Error("disk full"));
 });

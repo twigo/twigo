@@ -54,9 +54,9 @@ export function Shell() {
   }, [keybindings]);
 
   const space = spaces.active;
-  const parts = space ? spaces.state(space.id).parts : undefined;
-  const panel = parts?.panel.visible ?? false;
-  const maximized = panel && (parts?.panel.maximized ?? false);
+  const state = space ? spaces.state(space.id).panel : undefined;
+  const panel = state?.visible ?? false;
+  const maximized = panel && (state?.maximized ?? false);
   const size = (location: Sized) =>
     sizes.get(location) ?? DEFAULT_SIZE[location];
   const remember =
@@ -110,9 +110,8 @@ export function Shell() {
                   setPanelHeight(height);
                   const shown = height > 0;
                   if (dragging.current && space && shown !== panel) {
-                    spaces.setPart(
+                    spaces.setPanel(
                       space.id,
-                      "panel",
                       shown
                         ? { visible: true, maximized: false }
                         : { visible: false },

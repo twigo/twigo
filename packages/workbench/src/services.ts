@@ -97,19 +97,15 @@ export class Workbench {
         if (!space) return;
         // A maximized panel covers the editor area, as VS Code's does until an
         // editor opens there.
-        this.spaces.setPart(
+        this.spaces.setPanel(
           space.id,
-          "panel",
           area === "panel" ? { visible: true } : { maximized: false },
         );
       },
       () => {
         const space = this.spaces.active;
         if (!space) return;
-        this.spaces.setPart(space.id, "panel", {
-          visible: false,
-          maximized: false,
-        });
+        this.spaces.setPanel(space.id, { visible: false, maximized: false });
       },
       (space, area) => {
         const state = this.spaces.state(space);
@@ -117,7 +113,7 @@ export class Workbench {
       },
       (area) => {
         const space = this.spaces.active;
-        const panel = space && this.spaces.state(space.id).parts.panel;
+        const panel = space && this.spaces.state(space.id).panel;
         const visible = panel?.visible ?? false;
         return area === "panel" ? visible : !(visible && panel?.maximized);
       },

@@ -421,7 +421,7 @@ describe("the main list", () => {
     const space = workbench.spaces.active?.id ?? "";
     expect(sent.reading()).toBe(true);
     act(() => {
-      workbench.spaces.setPart(space, "panel", {
+      workbench.spaces.setPanel(space, {
         visible: true,
         maximized: true,
       });
@@ -429,7 +429,7 @@ describe("the main list", () => {
     await settle();
     expect(sent.reading()).toBe(false);
     act(() => {
-      workbench.spaces.setPart(space, "panel", { maximized: false });
+      workbench.spaces.setPanel(space, { maximized: false });
     });
     await settle();
     expect(sent.reading()).toBe(true);

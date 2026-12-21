@@ -11,7 +11,6 @@ const SIZE = v.fallback(
 const SIZES = v.object({
   sidebar: SIZE,
   panel: SIZE,
-  secondary: SIZE,
   inspector: SIZE,
 });
 
@@ -23,7 +22,6 @@ const PART_SIZES = appKey("parts/sizes", {
   fallback: {
     sidebar: undefined,
     panel: undefined,
-    secondary: undefined,
     inspector: undefined,
   },
 });
@@ -31,8 +29,8 @@ const PART_SIZES = appKey("parts/sizes", {
 type Resizable = keyof Sizes;
 
 /**
- * The width of each side bar and of the details beside a list, and the
- * height of the panel, once the user resized them: the app's, not a
+ * The width of the side bar and of the details beside a list, and the height
+ * of the panel, once the user resized them: the app's, not a
  * space's, so switching spaces keeps the layout still, as VS Code keeps
  * sizes per profile.
  */

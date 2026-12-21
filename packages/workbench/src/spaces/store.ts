@@ -4,22 +4,10 @@ import type { Backend, Space } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { ContextKeys } from "../contextkey/service";
 import type { RecentEditor } from "../editors/recent";
-import {
-  appKey,
-  spaceKey,
-  type Declaration,
-  type SpaceKey,
-} from "../state/keys";
+import { appKey, spaceKey, type SpaceKey } from "../state/keys";
 import type { StateStore } from "../state/store";
-import type { Location } from "../views/registry";
 import type { Catalog } from "./catalog";
 import { LAYOUT } from "./layout";
-
-export interface SideBarState {
-  readonly visible: boolean;
-  /** The container shown, once the user picked one. */
-  readonly container?: string | undefined;
-}
 
 export interface PanelState {
   readonly visible: boolean;
@@ -27,20 +15,12 @@ export interface PanelState {
   readonly maximized: boolean;
 }
 
-export interface PartStates {
-  readonly sidebar: SideBarState;
-  readonly panel: PanelState;
-  readonly secondary: SideBarState;
-}
-
 /** What a space remembers (ARCHITECTURE 4.1, 4.2); part sizes are the app's ({@link PartSizes}). */
 export interface SpaceState {
   readonly editors: SerializedDockview | undefined;
   /** The panel's own editors, its logs tabs. */
   readonly panelEditors: SerializedDockview | undefined;
-  readonly parts: PartStates;
-  /** Views the user moved, by view ID: the container they now live in. */
-  readonly placement: Readonly<Record<string, string>>;
+  readonly panel: PanelState;
   /** Empty for every namespace; a space that has kept none starts on its first context's own. */
   readonly namespaces: readonly string[];
   /** The editors it opened, newest first ({@link RecentEditors}). */
@@ -50,26 +30,10 @@ export interface SpaceState {
 export const DEFAULT_STATE: SpaceState = {
   editors: undefined,
   panelEditors: undefined,
-  parts: {
-    sidebar: { visible: true, container: undefined },
-    panel: { visible: false, maximized: false },
-    secondary: { visible: false, container: undefined },
-  },
-  placement: {},
+  panel: { visible: false, maximized: false },
   namespaces: [],
   recent: [],
 };
-
-const sideBar = (fallback: SideBarState) =>
-  v.fallback(
-    v.object({
-      visible: v.fallback(v.boolean(), fallback.visible),
-      // Optional, not undefinedable: JSON drops an undefined container, and
-      // `v.object` rejects a missing key unless its schema is optional.
-      container: v.fallback(v.optional(v.string()), undefined),
-    }),
-    fallback,
-  );
 
 /** Each key of a space's state; what does not fit falls back to the default. */
 const KEYS: {
@@ -85,28 +49,13 @@ const KEYS: {
     schema: LAYOUT,
     fallback: DEFAULT_STATE.panelEditors,
   }),
-  parts: spaceKey("parts", {
+  panel: spaceKey("panel", {
     version: 1,
     schema: v.object({
-      sidebar: sideBar(DEFAULT_STATE.parts.sidebar),
-      panel: v.fallback(
-        v.object({
-          visible: v.fallback(v.boolean(), DEFAULT_STATE.parts.panel.visible),
-          maximized: v.fallback(
-            v.boolean(),
-            DEFAULT_STATE.parts.panel.maximized,
-          ),
-        }),
-        DEFAULT_STATE.parts.panel,
-      ),
-      secondary: sideBar(DEFAULT_STATE.parts.secondary),
+      visible: v.fallback(v.boolean(), DEFAULT_STATE.panel.visible),
+      maximized: v.fallback(v.boolean(), DEFAULT_STATE.panel.maximized),
     }),
-    fallback: DEFAULT_STATE.parts,
-  }),
-  placement: spaceKey("placement", {
-    version: 1,
-    schema: v.record(v.string(), v.string()),
-    fallback: DEFAULT_STATE.placement,
+    fallback: DEFAULT_STATE.panel,
   }),
   namespaces: spaceKey("namespaces", {
     version: 1,
@@ -127,13 +76,6 @@ const ACTIVE = appKey<string | undefined>("spaces/active", {
   schema: v.string(),
   fallback: undefined,
 });
-
-export function viewKey<T>(
-  view: string,
-  declaration: Declaration<T>,
-): SpaceKey<T> {
-  return spaceKey(`view/${view}`, declaration);
-}
 
 /**
  * The spaces of the window and the state of each. Switching spaces moves
@@ -284,8 +226,7 @@ export class Spaces {
       state = {
         editors: layout("editors"),
         panelEditors: layout("panelEditors"),
-        parts: read("parts"),
-        placement: read("placement"),
+        panel: read("panel"),
         namespaces: chosen ? read("namespaces") : this.#startsOn(id),
         recent: read("recent"),
       };
@@ -306,17 +247,13 @@ export class Spaces {
     this.changes.emit();
   }
 
-  setPart<L extends Location>(
-    id: string,
-    location: L,
-    part: Partial<PartStates[L]>,
-  ): void {
+  setPanel(id: string, change: Partial<PanelState>): void {
     this.update(id, (state) => {
-      const current = state.parts[location];
-      const next = { ...current, ...part };
-      const keys = Object.keys(next) as (keyof PartStates[L])[];
-      if (keys.every((key) => next[key] === current[key])) return state;
-      return { ...state, parts: { ...state.parts, [location]: next } };
+      const { visible, maximized } = { ...state.panel, ...change };
+      return visible === state.panel.visible &&
+        maximized === state.panel.maximized
+        ? state
+        : { ...state, panel: { visible, maximized } };
     });
   }
 
@@ -327,12 +264,12 @@ export class Spaces {
     return namespace ? [namespace] : DEFAULT_STATE.namespaces;
   }
 
-  /** What a view keeps in a space, under the key it declared with `viewKey`. */
-  view<T>(id: string, key: SpaceKey<T>): T {
+  /** What a feature keeps in a space, under a key of its own. */
+  kept<T>(id: string, key: SpaceKey<T>): T {
     return this.store.get(id, key);
   }
 
-  setView<T>(id: string, key: SpaceKey<T>, value: T): void {
+  keep<T>(id: string, key: SpaceKey<T>, value: T): void {
     this.store.set(id, key, value);
     this.changes.emit();
   }

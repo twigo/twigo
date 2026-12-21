@@ -94,7 +94,7 @@ test("> puts what ran last first and remembers it in the backend", async () => {
   await act(() => provider.accept(panel, "", NOWHERE));
   const found = await provider.items("", NOWHERE);
   expect(found[0]?.id).toBe("workbench.action.togglePanel");
-  expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state("prod-eu").panel.visible).toBe(true);
   await workbench.state.settled();
   const stored = fake
     .requests("state_set")

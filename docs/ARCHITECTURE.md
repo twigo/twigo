@@ -2391,7 +2391,7 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
     Until the person scopes it a space keeps no scope: it follows the namespace its first context names in the kubeconfig, else every namespace.
   - Part sizes are the app's, so switching spaces never moves the splits; VS Code keeps them per profile for the same reason.
     `parts/sizes` holds the side bar's width, the panel's height and the width of a list's details (4.3), each once the person has resized it; the details' is stored as it was clamped when the drag ended.
-  - Each value is a key that one module owns and declares beside its code with its scope, version, valibot schema and default, such as `parts`, `namespaces`, `recent` or `view/<id>` in a space, and `parts/sizes`, `quickaccess/history` or `window/zoom` in the app.
+  - Each value is a key that one module owns and declares beside its code with its scope, version, valibot schema and default, such as `panel`, `namespaces`, `recent` or `pinned` in a space, and `parts/sizes`, `quickaccess/history` or `window/zoom` in the app.
     The webview stores it as `{"version": <n>, "value": <value>}`.
     A read runs the migrations from the stored version up to the key's, then the schema, field by field, and what does not fit, a value with no version, an unknown version or a failed migration falls back to the key's default, so a bad value costs that value only.
     Rust reads two of the webview's keys, `namespaces` and `recent`, for the problem report, which hides those names, and takes each one's `value` at the one version it knows: a key stored at another reads as nothing there.

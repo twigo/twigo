@@ -10,7 +10,7 @@ test("a pinned list whose address does not parse, as an earlier build's did not,
     app: {},
     spaces: {
       "prod-eu": {
-        "view/kube.pinned": JSON.stringify({
+        pinned: JSON.stringify({
           version: 1,
           value: [
             pin("k8s-list://prod-eu/v1/pods"),

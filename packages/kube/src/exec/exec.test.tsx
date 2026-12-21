@@ -652,7 +652,7 @@ test("a panel shown again gives the focus to the active tab's terminal", async (
   expect(document.activeElement).toBe(textarea);
 
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   act(() => {
@@ -660,7 +660,7 @@ test("a panel shown again gives the focus to the active tab's terminal", async (
   });
   expect(document.activeElement).toBe(document.body);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(4);
   expect(document.activeElement).toBe(textarea);
@@ -670,7 +670,7 @@ test("a panel shown while quick access is open leaves the focus in it", async ()
   const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   act(() => {
@@ -680,7 +680,7 @@ test("a panel shown while quick access is open leaves the focus in it", async ()
   const field = screen.getByRole("combobox");
   expect(document.activeElement).toBe(field);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(4);
   expect(document.activeElement).toBe(field);
@@ -705,14 +705,14 @@ test("a panel shown with split groups gives the focus to the active group's tab 
   await settle(4);
   expect(workbench.editors.activeIn("panel")).toBe(first);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   act(() => {
     (document.activeElement as HTMLElement).blur();
   });
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(4);
   expect(document.activeElement).toBe(tabs.get(first)?.term.textarea);
@@ -723,7 +723,7 @@ test("a space that comes back with a maximized panel gives the focus to its shel
   const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { maximized: true });
+    workbench.spaces.setPanel("qa", { maximized: true });
   });
   await settle(4);
   await act(() => workbench.spaces.open("staging"));
@@ -778,7 +778,7 @@ const terminalOf = () => {
 };
 
 const panelShown = (workbench: Workbench) =>
-  workbench.spaces.state("qa").parts.panel.visible;
+  workbench.spaces.state("qa").panel.visible;
 
 test("a ⌘ binding stays the workbench's, and the second press of a chord goes to it, not to the shell", async () => {
   const { workbench, fake, open } = await mounted(ONE_CONTAINER);
@@ -839,7 +839,7 @@ test("on Linux and Windows quick access, the command palette and the panel's tog
   });
   expect(inputs()).toEqual([]);
 
-  const sidebar = () => workbench.spaces.state("qa").parts.sidebar.visible;
+  const sidebar = () => workbench.sideBar.shown;
   const before = sidebar();
   keydown(textarea, { key: "b", code: "KeyB", ctrlKey: true }, 66);
   await settle(4);
@@ -912,11 +912,11 @@ test("a tab that moves to another view keeps its terminal and its session", asyn
   expect(groups()).toHaveLength(2);
   expect(groups()[1]?.contains(host ?? null)).toBe(true);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(10);
   expect(tabs.get(uri)).toBe(tab);
@@ -947,12 +947,12 @@ test("a hidden panel or a tab behind another holds no WebGL, and showing it load
   expect(first?.renderer).toBe("webgl");
 
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: false });
+    workbench.spaces.setPanel("qa", { visible: false });
   });
   await settle(4);
   expect(first?.renderer).toBe("dom");
   act(() => {
-    workbench.spaces.setPart("qa", "panel", { visible: true });
+    workbench.spaces.setPanel("qa", { visible: true });
   });
   await settle(4);
   expect(first?.renderer).toBe("webgl");
