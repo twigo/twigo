@@ -975,7 +975,7 @@ export type ForwardState = { "state": "starting" } | { "state": "restored" } | {
 export type ForwardTarget = { space: string, gvr: Gvr, namespace: string, name: string, };
 
 /**
- * What the saved forwards of a space do when Twigo starts.
+ * What the saved forwards of a cluster do when Twigo starts.
  */
 export type ForwardsOnStart = "restore" | "stopped" | "none";
 
@@ -3186,7 +3186,7 @@ export const SETTINGS_SCHEMA: object = {
             "stopped",
             "none"
           ],
-          "markdownDescription": "What the saved forwards of a space do when Twigo starts.",
+          "markdownDescription": "What the saved forwards of a cluster do when Twigo starts.",
           "markdownEnumDescriptions": [
             "They come back as they were: running ones start again.",
             "They come back stopped.",
@@ -3211,7 +3211,7 @@ export const SETTINGS_SCHEMA: object = {
         "stopped",
         "none"
       ],
-      "markdownDescription": "What the saved forwards of a space do when Twigo starts.",
+      "markdownDescription": "What the saved forwards of a cluster do when Twigo starts.",
       "markdownEnumDescriptions": [
         "They come back as they were: running ones start again.",
         "They come back stopped.",

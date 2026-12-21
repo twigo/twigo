@@ -59,7 +59,7 @@ async function hoverOf(text: string, at: string): Promise<string | undefined> {
   return hover?.contents.join("\n\n");
 }
 
-const ON_START = "What the saved forwards of a space do when Twigo starts.";
+const ON_START = "What the saved forwards of a cluster do when Twigo starts.";
 
 test.each([
   ["", ""],
