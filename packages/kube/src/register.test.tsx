@@ -105,7 +105,7 @@ test("a space whose discovery failed shows an error dot, active or not", async (
   expect(dot("prod-eu")).toBe("ok");
 });
 
-test("the rail asks Rust to count the failing pods of its spaces in their scopes, again when the active space changes, and shows the latest answer, a failed credential's waiting for the space to open only in the background", async () => {
+test("Rust is asked to count the failing pods of the clusters in their scopes, again when the active one changes, and the latest answer is shown, a failed credential's waiting for its cluster to open only in the background", async () => {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));
   const workbench = await mountKube(fake);
@@ -196,7 +196,7 @@ test("the rail asks Rust to count the failing pods of its spaces in their scopes
   fireEvent.blur(tile("staging"));
   fireEvent.focus(tile("prod-eu"));
   expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted until you open the space: Unauthorized · server.unauthorized",
+    "Pods not counted until you open the cluster: Unauthorized · server.unauthorized",
   );
 });
 
@@ -276,11 +276,11 @@ test("a failed count says what the core says it waits for, a plugin's timeout th
   fireEvent.blur(tile("prod-eu"));
   fireEvent.focus(tile("staging"));
   expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted until you open the space: the plugin timed out · credentials.plugin-timeout",
+    "Pods not counted until you open the cluster: the plugin timed out · credentials.plugin-timeout",
   );
 });
 
-test("a space the rail does not read for the namespaces it would have to read says how many, and whose they are", async () => {
+test("a cluster not read for the namespaces it would have to be read in says how many, and whose they are", async () => {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));
   await mountKube(fake);
@@ -314,7 +314,7 @@ test("a space the rail does not read for the namespaces it would have to read sa
   });
   fireEvent.focus(tile("prod-eu"));
   expect(screen.getByRole("tooltip").textContent).toContain(
-    "Pods not counted: the space names 41 namespaces, more than the 30 counted",
+    "Pods not counted: the cluster names 41 namespaces, more than the 30 counted",
   );
   fireEvent.blur(tile("prod-eu"));
   fireEvent.focus(tile("staging"));
@@ -323,7 +323,7 @@ test("a space the rail does not read for the namespaces it would have to read sa
   );
 });
 
-test("a change of the spaces that leaves the rail's query as it was asks for no new count", async () => {
+test("a change of the clusters that leaves the query of their counts as it was asks for no new count", async () => {
   const fake = createFake();
   const workbench = await mountKube(fake);
   await settle(1);

@@ -114,6 +114,11 @@ export class LiveCounts implements Asked<Counted> {
     return { ...answer.tally, stale: answer.query !== JSON.stringify(query) };
   }
 
+  /** A list's last numbers, whatever query they answered. */
+  last(space: string, id: string): Tally | undefined {
+    return this.#tallies.get(space)?.get(id)?.tally ?? undefined;
+  }
+
   /** Whether a list has said what it holds, or that it cannot be read. */
   answered(space: string, id: string): boolean {
     return this.#tallies.get(space)?.has(id) ?? false;

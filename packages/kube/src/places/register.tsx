@@ -33,7 +33,7 @@ import type { ListServices } from "../services";
 import { homeUri, listUri, parseListUri } from "../uri";
 import { ViewStatus } from "../ViewStatus";
 import { ALWAYS_LIVE, WORKLOAD_LIVE, type Counted } from "./live";
-import { openTally, tallyNumbers } from "./numbers";
+import { MAX_NAMESPACES, openTally, tallyNumbers } from "./numbers";
 import { useWanted } from "./wanted";
 
 /** The sections that start folded; the others start open. */
@@ -41,9 +41,6 @@ const FOLDED: ReadonlySet<string> = new Set(["storage", "access"]);
 
 /** Past this many custom kinds they come by their API groups, each folded. */
 const FLAT_CUSTOM = 10;
-
-/** A scope of more namespaces than this is not counted: each kind would cost a request a namespace. */
-const MAX_NAMESPACES = 10;
 
 /** How long a group of kinds waits for its first numbers before its rows show without them. */
 const FIRST_NUMBERS_MS = 1_000;

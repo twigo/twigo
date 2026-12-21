@@ -3,9 +3,11 @@ import type { Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
   errorOneLine,
+  type SpaceConnection,
   type SpaceCount,
   type Workbench,
 } from "@twigo/workbench";
+import { byHealth } from "./columns";
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { KUBE_KEYS } from "./contextKeys";
@@ -18,6 +20,7 @@ import { ReleaseEditor } from "./helm/ReleaseEditor";
 import { unit } from "./home/attention";
 import { Home } from "./home/Home";
 import { ListIcon, ObjectIcon } from "./KindIcon";
+import { PODS } from "./kinds";
 import { ListActions } from "./list/ListActions";
 import { ListEditor } from "./list/ListEditor";
 import { clusterEntries, listEntries } from "./list/statusEntries";
@@ -25,6 +28,8 @@ import { ObjectEditor } from "./object/ObjectEditor";
 import { OverviewStates } from "./object/overviewStates";
 import { OBJECT_FILTERED, OBJECT_URI } from "./object/pageStates";
 import { ObjectTabs } from "./object/tabs";
+import type { Tally } from "./places/live";
+import { shownPods } from "./places/numbers";
 import { registerKubePlaces } from "./places/register";
 import {
   listProvider,
@@ -318,16 +323,18 @@ export function registerKube(workbench: Workbench): void {
 }
 
 /**
- * Each space's connection on its rail tile (ARCHITECTURE 4.2), as
- * discovery last answered: Rust follows the active space only, so a space
+ * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
+ * discovery last answered: Rust follows the active one only, so a cluster
  * left behind shows idle until it is active again, or the failure it had.
- * A one-context space's Kubernetes version comes once it first connects,
- * and its count of failing pods once Rust has read it.
+ * A one-context cluster's Kubernetes version comes once it first connects,
+ * and its count of failing pods once Rust has read it. The active one, while
+ * the side bar shows, stands as its row of Pods counts them.
  */
 function registerSpaceStatus(
   workbench: Workbench,
-  { discovery }: ListServices,
+  services: ListServices,
 ): void {
+  const { discovery, statuses, live } = services;
   const changes = new Changes();
   const versions = new Map<string, string>();
   const asked = new Set<string>();
@@ -359,19 +366,28 @@ function registerSpaceStatus(
     }
     changes.emit();
   });
-  workbench.spaces.changes.subscribe(() => {
-    changes.emit();
-  });
+  for (const source of [
+    workbench.spaces.changes,
+    workbench.sideBar.changes,
+    statuses.changes,
+    live.changes,
+  ])
+    source.subscribe(() => {
+      changes.emit();
+    });
   workbench.spaceStatus.register({
     changes,
     status: (space) => {
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
       const version = versions.get(space);
-      const failing = failingOf(counts.get(space));
+      const trouble = counts.get(space);
+      const pods = shownPods(workbench, services, space);
+      const failing = pods ? undefined : failingOf(trouble);
       const known = {
         ...(version !== undefined && { version }),
         ...(failing && { failing }),
+        ...(pods && podsStand(pods, trouble)),
       };
       if (last?.state === "failed")
         return { tone: "error", label: errorOneLine(last.error), ...known };
@@ -389,8 +405,8 @@ function registerSpaceStatus(
 }
 
 /**
- * Follows the failing pods of the rail's spaces in their scopes, which Rust
- * reads once a minute for each space whose context has connected: the
+ * Follows the failing pods of the clusters in their scopes, which Rust
+ * reads once a minute for each cluster whose context has connected: the
  * query goes again whenever the spaces, their scopes or the active space
  * change, once the one before has answered, as Rust keeps the page's
  * follow that took its turn last, and only the latest one's counts count.
@@ -432,10 +448,37 @@ function followTrouble(
   follow();
 }
 
+/** How the pods stand as the row of Pods counts them, in words, and how many fail, with what the count read for every cluster says it leaves out. */
+function podsStand(
+  { total, counts }: Tally,
+  trouble: Trouble | undefined,
+): Pick<SpaceConnection, "health" | "failing"> {
+  const { error, warn } = byHealth(PODS, "Status", counts);
+  const words = [
+    `${total.toLocaleString("en")} ${unit(total, "pod", "pods")}`,
+    error.count > 0 && `${error.count.toLocaleString("en")} failing`,
+    warn.count > 0 && `${warn.count.toLocaleString("en")} pending`,
+  ];
+  const failing = failingOf({
+    state: "counted",
+    failing: error.count,
+    refused: trouble?.state === "counted" ? trouble.refused : [],
+  });
+  return {
+    health: {
+      failing: error.count,
+      pending: warn.count,
+      healthy: total - error.count - warn.count,
+      words: words.filter(Boolean).join(", "),
+    },
+    ...(failing && { failing }),
+  };
+}
+
 /**
- * What the rail draws of a space's count, and the namespaces it leaves out,
- * or why it has none, in words, and what the count waits for as the core
- * decided it: a space in the background waits until it is opened.
+ * What the side bar draws of a cluster's count, and the namespaces it leaves
+ * out, or why it has none, in words, and what the count waits for as the core
+ * decided it: a cluster in the background waits until it is opened.
  */
 function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
   if (!trouble) return undefined;
@@ -455,14 +498,14 @@ function failingOf(trouble: Trouble | undefined): SpaceCount | undefined {
   if (trouble.state === "tooManyNamespaces") {
     const { namespaces, limit, allowed } = trouble;
     return {
-      uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the space names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
+      uncounted: `Pods not counted: ${allowed ? "you may list pods in" : "the cluster names"} ${namespaces.toLocaleString("en")} namespaces, more than the ${limit.toLocaleString("en")} counted`,
     };
   }
   const { error, until } = trouble;
   switch (until) {
     case "opened":
       return {
-        uncounted: `Pods not counted until you open the space: ${errorOneLine(error)}`,
+        uncounted: `Pods not counted until you open the cluster: ${errorOneLine(error)}`,
       };
     case "newClients":
       return { uncounted: "Pods not counted: you may not list them" };

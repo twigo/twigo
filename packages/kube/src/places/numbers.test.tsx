@@ -522,6 +522,103 @@ test("a cluster shown again starts from its last numbers", async () => {
   expect(numbers("Pods")).toEqual({ total: 10 });
 });
 
+test("the active cluster's card says how its pods stand as the row of Pods counts them, and tells as that changes", async () => {
+  const { workbench, fake, push, numbers } = await mounted();
+  const card = () => workbench.spaceStatus.get("prod-eu");
+  const told: (string | undefined)[] = [];
+  workbench.spaceStatus.changes.subscribe(() => {
+    told.push(card()?.health?.words);
+  });
+  expect(card()?.health).toBeUndefined();
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 9, refused: [] },
+      },
+    ]);
+  });
+
+  await push("pods", 5031, [
+    ["Running", 5027],
+    ["CrashLoopBackOff", 3],
+    ["Pending", 1],
+  ]);
+  await wait(1000);
+  const words = "5,031 pods, 3 failing, 1 pending";
+  expect(card()?.health).toEqual({
+    failing: 3,
+    pending: 1,
+    healthy: 5027,
+    words,
+  });
+  expect(card()?.failing).toEqual({ count: 3, words: "3 pods failing" });
+  expect(numbers("Pods")?.marked?.count).toBe(3);
+  expect(told).toContain(words);
+
+  await push("pods", 1, [["Running", 1]]);
+  expect(card()?.health?.words).toBe("1 pod");
+  expect(card()?.failing).toBeUndefined();
+});
+
+test("another cluster, and the active one while the side bar is hidden or past ten namespaces, keep the count of failing pods that is read for every cluster", async () => {
+  const fake = discovering(CLUSTER);
+  fake.contexts(context("qa"));
+  const { workbench, push, narrow } = await mounted({ fake });
+  const card = (space = "prod-eu") => workbench.spaceStatus.get(space);
+  act(() => {
+    fake.stream("trouble_watch").push(
+      ["prod-eu", "qa"].map((space) => ({
+        space,
+        trouble: { state: "counted", failing: 9, refused: ["kube-system"] },
+      })),
+    );
+  });
+  await push("pods", 5, [
+    ["Running", 2],
+    ["CrashLoopBackOff", 3],
+  ]);
+  const uncounted = "Pods of kube-system not counted: you may not list them";
+  const read = { count: 9, words: "9 pods failing", uncounted };
+  const live = { count: 3, words: "3 pods failing", uncounted };
+  expect(card()?.failing).toEqual(live);
+  expect(card("qa")?.failing).toEqual(read);
+  expect(card("qa")?.health).toBeUndefined();
+
+  const select = async (space: string) => {
+    act(() => {
+      workbench.spaces.select(space);
+    });
+    await settle(1);
+  };
+  await select("qa");
+  expect(card()?.health).toBeUndefined();
+  expect(card()?.failing).toEqual(read);
+  await select("prod-eu");
+  expect(card()?.failing).toEqual(live);
+
+  const show = async (shown: boolean) => {
+    act(() => {
+      workbench.sideBar.show(shown);
+    });
+    await settle(1);
+  };
+  const told: unknown[] = [];
+  workbench.spaceStatus.changes.subscribe(() => {
+    told.push(card()?.failing);
+  });
+  await show(false);
+  expect(card()?.health).toBeUndefined();
+  expect(card()?.failing).toEqual(read);
+  expect(told).toContainEqual(read);
+  await show(true);
+  expect(card()?.failing).toEqual(live);
+
+  await narrow(names(11));
+  expect(card()?.health).toBeUndefined();
+  expect(card()?.failing).toEqual(read);
+});
+
 test("an open list of a kind says its row's numbers, also of Secrets, which are never read while it is closed", async () => {
   const fake = discovering(CLUSTER);
   const { workbench, push, numbers, caption, narrow } = await mounted({
@@ -575,6 +672,9 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
   };
   expect(numbers("Pods")).toEqual(said);
   expect(caption("workloads")?.failing).toBe(1);
+  expect(workbench.spaceStatus.get("prod-eu")?.health?.words).toBe(
+    "7 pods, 1 failing",
+  );
 
   fireEvent.click(
     within(screen.getByRole("group", { name: "Rows by health" })).getByRole(

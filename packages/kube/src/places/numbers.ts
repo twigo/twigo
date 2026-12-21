@@ -1,8 +1,14 @@
 import { showsRows, type Gvr } from "@twigo/protocol";
-import type { PlaceNumbers } from "@twigo/workbench";
+import type { PlaceNumbers, Workbench } from "@twigo/workbench";
 import { byHealth, HEALTH, statusColumn, type Health } from "../columns";
+import { kindKey, PODS } from "../kinds";
 import type { ListStatuses } from "../list/listStatus";
-import type { Read } from "./live";
+import type { ListServices } from "../services";
+import { listUri } from "../uri";
+import type { Read, Tally } from "./live";
+
+/** A scope of more namespaces than this is not counted: each kind would cost a request a namespace. */
+export const MAX_NAMESPACES = 10;
 
 /**
  * What the open list of `uri` says, while its rows are all of its kind in
@@ -53,4 +59,19 @@ export function tallyNumbers(
     ...(!narrowed ? { total } : !marked && { total: 0 }),
     ...(stale && { stale }),
   };
+}
+
+/** The pods of a space as the row of Pods counts them: none while the side bar is hidden, of a space that does not show, or past the bounds. */
+export function shownPods(
+  { sideBar, spaces }: Pick<Workbench, "sideBar" | "spaces">,
+  { statuses, live }: Pick<ListServices, "statuses" | "live">,
+  space: string,
+): Tally | undefined {
+  if (!sideBar.shown || spaces.active?.id !== space) return undefined;
+  const { namespaces } = spaces.state(space);
+  if (namespaces.length > MAX_NAMESPACES) return undefined;
+  return (
+    openTally(statuses, listUri({ space, gvr: PODS }), namespaces) ??
+    live.last(space, kindKey(PODS))
+  );
 }

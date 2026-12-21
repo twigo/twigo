@@ -1219,7 +1219,7 @@ const groupOf = (row: HTMLElement) =>
   );
 const statusCount = (health: string) =>
   Number(
-    screen
+    within(screen.getByRole("contentinfo"))
       .getByRole("button", { name: new RegExp(` ${health}$`) })
       .textContent.split(" ")[0]
       ?.replace(/,/g, ""),
