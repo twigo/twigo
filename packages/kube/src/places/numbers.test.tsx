@@ -636,7 +636,7 @@ test("the Helm releases row says its number only while its list is open", async 
   expect(place()?.numbers).toEqual({ total: 3 });
 });
 
-test("a pinned list is read by its own query, one narrowed to a health says only how many of it, Secrets are not read, and a folded caption reads none", async () => {
+test("a pinned list is read by its own query, one narrowed to a health says only how many of it, a 0 included, Secrets are not read, and a folded caption reads none", async () => {
   const fake = discovering(CLUSTER);
   const workbench = await mountKube(fake);
   act(() => {
@@ -697,6 +697,12 @@ test("a pinned list is read by its own query, one narrowed to a health says only
     { marked: { tone: "ok", count: 4, word: "healthy" } },
     undefined,
   ]);
+
+  act(() => {
+    views[0]?.push(counts({ Running: 5 }));
+  });
+  await settle(1);
+  expect(places()[0]?.numbers).toEqual({ total: 0 });
 
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({

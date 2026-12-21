@@ -32,7 +32,7 @@ export function openTally(
 /**
  * A tally as its row says it: how many fail in red, else how many wait in
  * amber, then how many there are. A list narrowed to a health says only how
- * many of it.
+ * many of it, a 0 where it has none.
  */
 export function tallyNumbers(
   gvr: Gvr,
@@ -50,7 +50,7 @@ export function tallyNumbers(
     .find(({ count }) => count > 0);
   return {
     ...(marked && { marked }),
-    ...(!narrowed && { total }),
+    ...(!narrowed ? { total } : !marked && { total: 0 }),
     ...(stale && { stale }),
   };
 }
