@@ -97,7 +97,7 @@ export function registerTerminals(
       spaces.list.find((space) => space.id === input.space)?.contexts ?? [];
     if (context === undefined) return;
     const uri = terminalUri(input);
-    const watch = watchClose(editors, uri);
+    const watch = watchClose(workbench, uri);
     let created;
     try {
       created = await backend.invoke("terminal_create", {

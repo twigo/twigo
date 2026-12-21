@@ -52,6 +52,11 @@ export class KindTotals implements Asked<CountedKind> {
     // A space or a scope that changed comes with the next ask of a source.
     workbench.sideBar.changes.subscribe(sync);
     document.addEventListener("visibilitychange", sync);
+    workbench.spaces.onClose((space) => {
+      this.#asked.delete(space);
+      this.#counts.delete(space);
+      this.#sync();
+    });
     workbench.credentials.changes.subscribe(() => {
       const { ready } = workbench.credentials;
       if (ready === this.#ready) return;

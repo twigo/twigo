@@ -828,6 +828,40 @@ test("a pinned list is read by its own query, one narrowed to a health says only
   );
 });
 
+test("a closed cluster's lists are closed, and its numbers and its count of failing pods are forgotten", async () => {
+  const fake = discovering(CLUSTER);
+  fake.contexts(context("qa"));
+  fake.reply("kinds_count", ALL_COUNTED);
+  fake.reply("space_close", null);
+  const { workbench, source, views, push, numbers } = await mounted({ fake });
+  await push("pods", 10);
+  await wait(1000);
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 9, refused: [] },
+      },
+    ]);
+  });
+  expect(numbers("Config Maps")).toEqual({ total: 12 });
+  const status = () => workbench.spaceStatus.get("prod-eu");
+  expect(status()?.version).toBeDefined();
+  const read = views().map(({ id }) => id);
+
+  await act(() => workbench.spaces.close("prod-eu"));
+  await settle(1);
+  expect(fake.requests("list_unsubscribe")).toEqual(
+    expect.arrayContaining(read),
+  );
+  source.rerender({ space: "prod-eu", folds: AS_SHIPPED });
+  await wait(1000);
+  expect(numbers("Pods")).toBeUndefined();
+  expect(numbers("Config Maps")).toBeUndefined();
+  expect(status()?.failing).toBeUndefined();
+  expect(status()?.version).toBeUndefined();
+});
+
 test("past ten namespaces no namespaced kind is read or counted, while a kind of the cluster itself is, whatever the scope", async () => {
   const fake = discovering([
     ...CLUSTER,

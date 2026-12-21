@@ -22,6 +22,7 @@ import { NO_SHELL, shelling } from "../test/exec";
 import { bareTabPaths, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import {
+  KUBECONFIG,
   terminals as scriptTerminals,
   withTerminalLayout,
 } from "../test/terminal";
@@ -135,6 +136,56 @@ test("hiding the panel ends no session, and its tabs and sessions are there when
   expect(tabsIn("panel").sort()).toEqual(uris);
   expect(within(statusBar()).queryByText("3 sessions")).toBeNull();
   expect(workbench.editors.activeIn("panel")).toBeDefined();
+});
+
+test("closing a cluster ends its logs, shells and terminals, one still on its way among them, and another cluster's run on", async () => {
+  const { workbench, logs, shells, terminals, run, closed, fake } =
+    await mounted();
+  const show = async (space: string) => {
+    act(() => {
+      workbench.spaces.select(space);
+    });
+    await settle();
+  };
+  await show("prod-eu");
+  await run("k8s.terminal.new");
+  await show(SPACE);
+  await run("k8s.terminal.new");
+  await run("k8s.shell.open", { ...TARGET, container: "api" });
+  await run("k8s.logs.open", TARGET);
+  fake.reply("space_close", null);
+  const late = fake.hold("terminal_create");
+  act(() => {
+    void workbench.commands.execute(
+      "k8s.terminal.new",
+      workbench.keys.lookup(null),
+    );
+  });
+  await settle();
+  const ended = closed();
+  await act(() => workbench.spaces.close(SPACE));
+  await act(async () => {
+    late.release({
+      id: 9,
+      kind: KUBECONFIG,
+      shell: "zsh",
+      kubeconfigKept: true,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await settle();
+  expect(ended().sort()).toEqual([
+    "logs_close",
+    "shell_close",
+    "shell_close",
+    "shell_close",
+  ]);
+  expect(
+    terminals.list().map(([, tab]) => [tab.input.space, tab.live]),
+  ).toEqual([["prod-eu", true]]);
+  expect(shells.list()).toEqual([]);
+  expect(logs.uris(SPACE)).toEqual([]);
+  expect(fake.requests("logs_open")).toHaveLength(1);
 });
 
 test.each([

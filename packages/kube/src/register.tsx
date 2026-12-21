@@ -343,6 +343,12 @@ function registerSpaceStatus(
     counts = next;
     changes.emit();
   });
+  workbench.spaces.onClose((space) => {
+    versions.delete(space);
+    asked.delete(space);
+    counts.delete(space);
+    changes.emit();
+  });
   discovery.changes.subscribe(() => {
     const space = workbench.spaces.active;
     const [only, ...more] = space?.contexts ?? [];

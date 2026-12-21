@@ -5,8 +5,9 @@ import type { LogsTabs } from "./logs/state";
 import type { TerminalTabs } from "./terminal/tabs";
 
 /**
- * The status bar's count of a space's sessions that run on while the panel
- * is hidden, shells, terminals and logs alike; a click shows the panel.
+ * The sessions of a space, shells, terminals and logs alike: the status bar
+ * counts those that run on while the panel is hidden, where a click shows the
+ * panel, and they end with a closed cluster as closing their tabs ends them.
  */
 export function registerSessions(
   workbench: Workbench,
@@ -17,6 +18,14 @@ export function registerSessions(
   },
 ): void {
   const { spaces, views } = workbench;
+  spaces.onClose((space) => {
+    for (const uri of tabs.logs.uris(space)) tabs.logs.closed(uri);
+    for (const kind of [tabs.shells, tabs.terminals]) {
+      for (const [uri, tab] of kind.list()) {
+        if (tab.input.space === space) kind.closed(uri);
+      }
+    }
+  });
   const live = (space: string): number =>
     tabs.logs.live(space) +
     [tabs.shells, tabs.terminals].reduce(

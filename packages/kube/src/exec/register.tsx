@@ -96,7 +96,7 @@ export function registerExec(
   /** Plans a shell, and opens its tab at `input`'s URI once the run answers with a session. */
   const start = async (input: ExecInput): Promise<void> => {
     const uri = execUri(input);
-    const watch = watchClose(editors, uri);
+    const watch = watchClose(workbench, uri);
     let outcome;
     try {
       outcome = await operations.run(

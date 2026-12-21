@@ -82,6 +82,12 @@ export class LiveCounts implements Asked<Counted> {
     workbench.sideBar.changes.subscribe(() => {
       this.#sync();
     });
+    workbench.spaces.onClose((space) => {
+      this.#tallies.delete(space);
+      this.#allowed.delete(space);
+      this.#reviews.delete(space);
+      this.#sync();
+    });
     workbench.credentials.changes.subscribe(() => {
       const { ready } = workbench.credentials;
       if (ready === this.#ready) return;
