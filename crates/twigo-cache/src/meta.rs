@@ -2,6 +2,7 @@
 //! upstreams (ARCHITECTURE 3.3), which keep nothing else.
 
 use std::fmt;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -21,8 +22,8 @@ pub struct Meta {
     pub name: Box<str>,
     pub namespace: Option<Box<str>>,
     /// None for objects the server builds without one, such as
-    /// ComponentStatus.
-    pub uid: Option<Box<str>>,
+    /// ComponentStatus. Shared with every key of the row (`RowKey`).
+    pub uid: Option<Arc<str>>,
     pub resource_version: Box<str>,
     pub labels: Labels,
     pub owners: Box<[Owner]>,
@@ -226,7 +227,7 @@ impl RawMeta {
         Ok(Meta {
             name,
             namespace: self.namespace,
-            uid: self.uid,
+            uid: self.uid.map(Arc::from),
             resource_version: self.resource_version.unwrap_or_default(),
             labels: self.labels,
             owners: self.owner_references.into_iter().map(Owner::from).collect(),

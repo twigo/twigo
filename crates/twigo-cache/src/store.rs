@@ -91,7 +91,7 @@ fn keep_received<T: Item>(columns: Option<&[Column]>, item: &mut T, held: Option
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RowKey {
-    Uid(Box<str>),
+    Uid(Arc<str>),
     /// Objects the server builds without a uid, such as ComponentStatus.
     Name {
         namespace: Option<Box<str>>,
@@ -102,7 +102,7 @@ pub enum RowKey {
 impl RowKey {
     pub fn of(meta: &Meta) -> Self {
         match &meta.uid {
-            Some(uid) => RowKey::Uid(uid.clone()),
+            Some(uid) => RowKey::Uid(Arc::clone(uid)),
             None => RowKey::Name {
                 namespace: meta.namespace.clone(),
                 name: meta.name.clone(),

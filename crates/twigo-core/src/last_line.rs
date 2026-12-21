@@ -76,7 +76,7 @@ pub(crate) fn passes(class: Class) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Instance {
     pub context: String,
-    pub uid: Box<str>,
+    pub uid: Arc<str>,
     pub container: String,
     pub restarts: u64,
     pub running: bool,

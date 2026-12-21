@@ -78,7 +78,7 @@ pub(crate) struct Reading {
     deployments: Subscription<Row>,
     join: Join,
     owners: Owners,
-    short: HashMap<Box<str>, Short>,
+    short: HashMap<Arc<str>, Short>,
     ready_at: Option<usize>,
     running: RunningPods,
     status: ViewState,

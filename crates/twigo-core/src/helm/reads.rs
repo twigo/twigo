@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use backon::ExponentialBackoff;
 use tokio::time::Instant;
@@ -25,7 +26,7 @@ use super::fetch::Failed;
 /// when its status changes, which may change its description too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Stamp {
-    uid: Option<Box<str>>,
+    uid: Option<Arc<str>>,
     resource_version: Box<str>,
 }
 
