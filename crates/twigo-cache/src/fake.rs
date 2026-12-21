@@ -77,6 +77,8 @@ pub struct State {
     silent: Vec<mpsc::UnboundedSender<Result<Frame<Bytes>, Infallible>>>,
     /// Requests get `503` while this many remain.
     pub unavailable: usize,
+    /// Paths whose lists do not say how many objects remain.
+    pub remaining_unsaid: HashSet<String>,
     /// Requests for a list's next page, which carry `continue`, get `503`.
     pub continue_unavailable: bool,
     /// A watch from a version answers one `ERROR` event of 500, then ends.
@@ -1100,6 +1102,12 @@ impl Fake {
             let mut metadata = json!({ "resourceVersion": version });
             if end < items.len() {
                 metadata["continue"] = json!(format!("{version}:{end}"));
+                // As apiserver v1.37.1 (`storage/continue.go`,
+                // `PrepareContinueToken`): only where every object matches.
+                let unselected = target.labels.is_none() && target.fields.is_empty();
+                if unselected && !state.remaining_unsaid.contains(&path) {
+                    metadata["remainingItemCount"] = json!(items.len() - end);
+                }
             }
             let page = match &printer {
                 Some(printer) => printer.table(&items[start..end], metadata),

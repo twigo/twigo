@@ -20,7 +20,8 @@ use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
 use twigo_ipc::{
-    ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil, ViewState,
+    CountKinds, CountedKind, ErrorCode, Gvr, KindCount, SpaceScope, SpaceTrouble, Trouble,
+    TroubleQuery, TroubleUntil, ViewState,
 };
 
 /// What each namespace's pods answer: their statuses, or a status code.
@@ -468,6 +469,22 @@ async fn a_count_runs_no_credential_plugin() {
     assert_eq!(
         code(&troubles, "kind-p"),
         Some(ErrorCode::CredentialsNotKept)
+    );
+    let of_kinds = CountKinds {
+        space: "kind-p".to_owned(),
+        namespaces: vec!["a".to_owned()],
+        kinds: vec![CountedKind {
+            gvr: Gvr {
+                group: String::new(),
+                version: "v1".to_owned(),
+                resource: "pods".to_owned(),
+            },
+            namespaced: true,
+        }],
+    };
+    assert_eq!(
+        core.kinds_count(of_kinds).await.unwrap(),
+        [KindCount::Unknown]
     );
     assert_eq!(runs(), 1, "the expired credential is not got again");
     assert!(server.reads().is_empty());

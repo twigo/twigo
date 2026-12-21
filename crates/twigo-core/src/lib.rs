@@ -55,6 +55,7 @@ use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::once;
 use twigo_cache::request::Selectors;
+use twigo_cache::totals;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
@@ -97,6 +98,7 @@ pub use proxy::ProxyProcess;
 use settings::UserFiles;
 pub use settings::config_dir;
 use state::{Registered, State};
+use trouble::Pool;
 use trust::Trust;
 pub use twigo_policy::{ClientId, PolicyFile};
 use windows::{Follows, Pages};
@@ -816,10 +818,19 @@ impl Core {
         once::read(&self.hub, rows_of(context, query), spec, rows).await
     }
 
-    /// How many objects of each kind a scope holds.
+    /// How many objects of each kind a scope holds ([`totals::count`]), read
+    /// through the context's clients as they take only the credential kept,
+    /// since nobody asked for a count that would run a plugin or a sign-in.
     pub async fn kinds_count(&self, query: CountKinds) -> Result<Vec<KindCount>, IpcError> {
-        self.context(&query.space)?;
-        Ok(vec![KindCount::Unknown; query.kinds.len()])
+        let context = self.context(&query.space)?;
+        let clients = self
+            .clients(&context)
+            .await
+            .map_err(|e| IpcError::from(&e))?;
+        let CountKinds {
+            namespaces, kinds, ..
+        } = query;
+        Ok(totals::count(&clients.kept(), &kinds, &namespaces, &Pool).await)
     }
 
     /// The Helm releases of a space's namespaces as a list, whose batches go through `send` until
