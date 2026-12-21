@@ -1,5 +1,5 @@
-//! The rail's count of each connected space's failing pods (ARCHITECTURE 3.2,
-//! 4.2): a page's follower counts, once a minute, the pods of each space it
+//! The side bar's count of each connected space's failing pods (ARCHITECTURE
+//! 3.2, 4.2): a page's follower counts, once a minute, the pods of each space it
 //! names whose context has its clients, from the rows the hub holds of them
 //! where it holds them listed, else read as a Table without objects through
 //! those clients as they take only the credential kept, and sends the counts.

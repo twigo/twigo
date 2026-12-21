@@ -317,8 +317,8 @@ impl Command for ResourcesWatch {
     type Message = Discovered;
 }
 
-/// Follows the rail's count of the failing pods of each space it names whose
-/// context has its clients (ARCHITECTURE 4.2): answers at once, then sends
+/// Follows the side bar's count of the failing pods of each space it names
+/// whose context has its clients (ARCHITECTURE 4.2): answers at once, then sends
 /// the counts once a read ends and again whenever they change, each space read
 /// once a minute at most whatever pages follow it. A later follower of the
 /// same page replaces an earlier one.

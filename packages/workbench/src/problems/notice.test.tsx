@@ -19,7 +19,7 @@ afterEach(() => {
 
 const SET_ASIDE = wire(
   "state.set-aside",
-  "Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone",
+  "Twigo could not read its saved state, so it started without it: the clusters you opened and your forwards are gone",
 );
 
 const AUDIT_OFF = wire(

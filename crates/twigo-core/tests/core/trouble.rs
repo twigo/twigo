@@ -1,4 +1,4 @@
-//! The rail's count of each connected space's failing pods, read from a
+//! The side bar's count of each connected space's failing pods, read from a
 //! script that answers each namespace's pods as a Table without objects and
 //! notes when each read came.
 //!

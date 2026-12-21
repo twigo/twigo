@@ -63,8 +63,8 @@ pub enum ContextColor {
     Purple,
 }
 
-/// What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
-/// its scope, and the space the person has active.
+/// Whose failing pods the side bar counts (ARCHITECTURE 4.2): the spaces it
+/// shows, each with its scope, and the space the person has active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TroubleQuery {
     /// Read each minute where a failed credential or a `401` stops the

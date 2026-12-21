@@ -133,7 +133,7 @@ pub struct Core {
     agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
-    /// The rail's counts of each space's failing pods.
+    /// The side bar's counts of each space's failing pods.
     trouble: trouble::Counts,
     attention: Arc<attention::Kept>,
     /// The lines of the containers' ended instances, which the open pods and the attention read

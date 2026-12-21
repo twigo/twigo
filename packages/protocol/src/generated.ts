@@ -2366,7 +2366,7 @@ log: string, hidden: Hidden, };
 export type RequestClass = "read" | "dryRun" | "write" | "secretRead" | "forward" | "exec";
 
 /**
- * A resource the space's clusters serve, from discovery: what the explorer
+ * A resource the space's clusters serve, from discovery: what the side bar
  * lists and what `:` in quick access resolves names against (ARCHITECTURE 4.5).
  */
 export type Resource = { gvr: Gvr, kind: string, singular: string, shortNames: Array<string>, namespaced: boolean, 
@@ -2916,8 +2916,8 @@ export type TreeValue = { "type": "scalar", text: string, } | { "type": "map", e
 export type Trouble = { "state": "counted", failing: number, refused: Array<string>, } | { "state": "failed", error: IpcError, until: TroubleUntil, } | { "state": "tooManyNamespaces", namespaces: number, limit: number, allowed: boolean, };
 
 /**
- * What the rail counts (ARCHITECTURE 4.2): the spaces it shows, each with
- * its scope, and the space the person has active.
+ * Whose failing pods the side bar counts (ARCHITECTURE 4.2): the spaces it
+ * shows, each with its scope, and the space the person has active.
  */
 export type TroubleQuery = { 
 /**
