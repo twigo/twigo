@@ -491,7 +491,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     - What may fail is a list view with no window (3.4), counted by the column and the rule its list counts by: pods and nodes while the side bar shows, Deployments, StatefulSets, DaemonSets and Jobs while Workloads is open, and the pinned lists, each by its own query.
       They take the upstreams a list takes and share them with whatever else reads them, the ReplicaSets among them, which a list of Deployments reads to tell a pod that a newer one replaced (3.4): beside a home on screen, which holds the pods, the ReplicaSets, the Deployments and the nodes, they add the StatefulSets, the DaemonSets and the Jobs, and beside any other editor they hold all seven.
     - Every other kind is counted by `kinds_count`: one list of one object for each kind and namespace, metadata only and with no `resourceVersion`, since a server passes over the limit for `resourceVersion=0`, whose `remainingItemCount` says how many more there are; 8 at a time, no sooner than a minute after the last, and later where they are many, a quarter of a second for each request.
-      A kind the cluster refuses is not asked again until the scope or the context's credentials change, and one whose server sent every object, as an aggregated API may, once a scope.
+      A namespace that refuses a kind adds nothing to its number, and a kind that all of them refuse is not asked again until the scope or the context's credentials change, and one whose server sent every object, as an aggregated API may, once a scope.
       The reads go through the context's clients as they take only the credential kept (6.2), as the count of failing pods does.
     - Secrets and Helm releases are never counted so, since a list of Secrets a minute is noise in the cluster's audit log; they say their number while their list is open.
     - A scope that names more than 10 namespaces has no numbers, and in a scope of every namespace a kind is watched only where the person may list it across the cluster, since its list would else take a watch for each namespace.
@@ -2124,7 +2124,8 @@ Extensions add commands, not prefixes.
     Until the catalog has loaded, which outside the explicit mode waits for the login shell's environment, the restore refuses nothing, since neither the context nor its mode is known (the mode of a context the catalog does not list reads as read-only): a forward restored then is `Restored`, and the check that follows the load refuses it in place if it must.
     Once the catalog has loaded, one that its context's mode refuses as it is restored, or whose context the catalog does not list, begins `Failed` with that and closes whatever it accepts.
     A target that is gone is found once the forward is asked, and fails with `NotFound` and its name.
-    Every command that reads or changes the table (a port list, a start, a resume, a stop, a remove) waits until the saved forwards and ports are in it, so a start sees the local port its port last had and the forwards of its space, and what it saves replaces nothing.
+    Closing the space stops its forwards, their ports and connections with them, and keeps them as stopped ones, which the space has back once it is opened again (4.2).
+    Every command that reads or changes the table (a port list, a start, a resume, a stop, a remove, a close of the space) waits until the saved forwards and ports are in it, so a start sees the local port its port last had and the forwards of its space, and what it saves replaces nothing.
     The clients of a context built meanwhile are its space connecting, which its forwards are told once the restore ends.
     A window that follows the forwards does not wait for it, and learns of each forward as it is restored.
     A port of a target has one forward: a start, a resume, a stop and a remove claim it around their bind and their insert, never across a call to the cluster, and another command of that port waits until the one under way has ended, then acts on the forward as it left it.
@@ -2400,8 +2401,8 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
   - `twigo-core` holds the state in memory and in `state.json` in the app-data directory, mode 0600.
     It rewrites the file atomically (temporary file, fsync, rename) a second after a change, and at once on `RunEvent::Exit`.
     macOS delivers ⌘Q, the Dock's Quit and logout as `terminate:`, which ends the app without `ExitRequested` but still with `Exit`, so nothing waits for the webview at quit.
-  - A space is dropped with its state once the catalog, as noted at each start and at each change, has lacked one of its contexts for 90 days.
-    Only those notings move that clock, so a context that is back by the first reading after a long break keeps its space.
+  - A space is dropped with its state once it has been closed (4.2) for 90 days, or the catalog, as noted at each start and at each change, has lacked one of its contexts that long.
+    Only those notings move that clock, so a context that is back by the first reading after a long break keeps its space, and one that was closed before the break can still be opened again after it.
     It goes as the app starts, before the webview reads any space; VS Code's per-workspace state grew without bound.
   - A file that cannot be read, or has another version, moves aside as `state.json.unreadable`, and the app starts with nothing remembered, which `problems_watch` lists as `state.set-aside` (4.10).
     Every file Twigo keeps for a person, this one, `protection.json`, `trust.json` and `grants.json`, has a version and a fixture its test reads and writes back byte for byte, so a rename of a wire type that goes to disk fails it ([decision](decisions/kept-files.md)).
