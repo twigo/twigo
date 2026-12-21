@@ -89,10 +89,17 @@ export { DISMISS_AGENT_DRAFT } from "./agents/ids";
 export type {
   SpaceConnection,
   SpaceCount,
+  SpaceHealth,
   SpaceStatusProvider,
 } from "./spaces/status";
 export type {
+  Folds,
   Location,
+  Place,
+  PlaceGroup,
+  PlaceNumbers,
+  Places,
+  PlaceSource,
   StatusBarItem,
   StatusEntry,
   View,

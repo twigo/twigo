@@ -60,11 +60,11 @@ use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
     Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
-    ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError,
-    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
-    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed,
-    RollbackRequest, SchemaQuery, ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState,
-    WorkloadRef,
+    ComparedRevisions, ComparedTemplates, CountKinds, ErrorCode, Execute, FirstRows, History,
+    IpcError, KindCount, ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs,
+    OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch,
+    ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery, ShellContainers, ShellPod,
+    SpaceScope, SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -543,6 +543,11 @@ impl Core {
         Ok(self.state.open_space(context))
     }
 
+    /// Takes a space off the list; what it remembers stays.
+    pub async fn space_close(&self, space: &str) -> Result<(), IpcError> {
+        self.context(space).map(drop)
+    }
+
     /// The spaces the person has opened.
     pub fn spaces_list(&self) -> Vec<twigo_ipc::Space> {
         self.state.spaces()
@@ -809,6 +814,12 @@ impl Core {
         let context = self.context(&query.space)?;
         let spec = Spec::new(&context, &query)?;
         once::read(&self.hub, rows_of(context, query), spec, rows).await
+    }
+
+    /// How many objects of each kind a scope holds.
+    pub async fn kinds_count(&self, query: CountKinds) -> Result<Vec<KindCount>, IpcError> {
+        self.context(&query.space)?;
+        Ok(vec![KindCount::Unknown; query.kinds.len()])
     }
 
     /// The Helm releases of a space's namespaces as a list, whose batches go through `send` until

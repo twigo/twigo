@@ -15,6 +15,18 @@ export type SpaceCount =
     }
   | { readonly uncounted: string };
 
+/**
+ * How what runs in a space stands, as the bar under the active cluster's
+ * name draws it, and in words for the bar's name:
+ * `412 pods, 3 failing, 1 pending`.
+ */
+export interface SpaceHealth {
+  readonly failing: number;
+  readonly pending: number;
+  readonly healthy: number;
+  readonly words: string;
+}
+
 export interface SpaceConnection {
   readonly tone: Tone;
   /** Says the state in words, for the tile's tooltip: `Reconnecting`. */
@@ -22,6 +34,8 @@ export interface SpaceConnection {
   /** The version of what the space reaches, once known: `v1.33.4`. */
   readonly version?: string;
   readonly failing?: SpaceCount;
+  /** Known only while the side bar shows, of the active space. */
+  readonly health?: SpaceHealth;
 }
 
 /** What a feature knows about a space's connection, for its rail tile. */

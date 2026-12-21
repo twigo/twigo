@@ -96,5 +96,6 @@ export function startup(contexts: () => readonly Context[]): Replies {
     exec_review: { reviewed: true, plugins: [], denied: [] },
     context_auth_watch: { state: "none" },
     access_review: ({ checks }) => checks.map(() => true),
+    kinds_count: ({ kinds }) => kinds.map(() => ({ state: "unknown" })),
   };
 }

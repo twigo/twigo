@@ -147,6 +147,7 @@ export class Spaces {
   #active: string | undefined;
   #opening = false;
   readonly #states = new Map<string, SpaceState>();
+  readonly #closed = new Set<(id: string) => void>();
   /** The spaces whose scope no one has chosen, which follow what their context names. */
   readonly #unscoped = new Set<string>();
 
@@ -236,6 +237,28 @@ export class Spaces {
     this.#all = [...all, space];
     this.keys.set("space.count", this.list.length);
     this.changes.emit();
+  }
+
+  /**
+   * Takes a space off the list, which keeps what it remembers for when its
+   * context is opened again. One beside it takes the place of an active one.
+   */
+  async close(id: string): Promise<void> {
+    await this.backend.invoke("space_close", id);
+    const at = this.list.findIndex((space) => space.id === id);
+    this.#all = (this.#all ?? []).filter((space) => space.id !== id);
+    const next = this.list[at] ?? this.list[at - 1];
+    if (id === this.#active && next) this.select(next.id);
+    this.#refresh();
+    for (const closed of this.#closed) closed(id);
+  }
+
+  /** Tells `listener` the id of each space that {@link close} took off the list, whose sessions end with it. */
+  onClose(listener: (id: string) => void): () => void {
+    this.#closed.add(listener);
+    return () => {
+      this.#closed.delete(listener);
+    };
   }
 
   state(id: string): SpaceState {

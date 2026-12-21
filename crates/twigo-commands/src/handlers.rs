@@ -12,7 +12,7 @@ use twigo_ipc::command::{
     ContextSignInCancel, ContextsWatch, DiagnosticsLog, DraftDismiss, DraftOpen, ExecReviewGet,
     ExecTrust, ForwardPortsGet, ForwardRemove, ForwardResume, ForwardStart, ForwardStop,
     ForwardsWatch, HelmCompare, HelmListSubscribe, HelmReleaseAck, HelmReleaseClose,
-    HelmReleaseOpen, HelmReleaseSetView, KeybindingsWatch, KeyboardLayoutWatch,
+    HelmReleaseOpen, HelmReleaseSetView, KeybindingsWatch, KeyboardLayoutWatch, KindsCount,
     KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce, ListSetView,
     ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose,
     LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
@@ -21,7 +21,7 @@ use twigo_ipc::command::{
     ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
     SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
     ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, TroubleWatch, UrlOpen,
+    SpaceClose, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, TroubleWatch, UrlOpen,
     UserFileReveal, UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
@@ -95,6 +95,7 @@ macro_rules! of_the_core {
 of_the_core! {
     AccessReview => access_review,
     ListQueryOnce => list_query,
+    KindsCount => kinds_count,
     AttentionQueryOnce => attention_query,
     HelmCompare => helm_compare,
     RevisionsGet => revisions_get,
@@ -131,6 +132,7 @@ macro_rules! of_a_context {
 
 of_a_context! {
     SpaceOpen => space_open,
+    SpaceClose => space_close,
     ClusterVersionGet => cluster_version,
     NamespacesList => namespaces,
     ContextSignIn => sign_in,

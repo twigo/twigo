@@ -11,17 +11,17 @@ use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
     CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
-    DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview, Execute,
-    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
-    GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KubeconfigOffer,
-    KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient,
-    McpClientContext, McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue,
-    OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId,
-    PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, RollbackPreviewed,
-    RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel, SetLogSource, SetLogView,
-    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings, ShellAck,
-    ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
-    SpaceScope, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId,
+    CountKinds, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview,
+    Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
+    ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KindCount,
+    KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
+    MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
+    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
+    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
+    RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings,
+    ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize,
+    Space, SpaceScope, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId,
     TerminalSession, TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
 };
 
@@ -74,12 +74,14 @@ macro_rules! commands {
             $crate::command::ApplyPreview,
             $crate::command::RollbackPreview,
             $crate::command::SpaceOpen,
+            $crate::command::SpaceClose,
             $crate::command::ResourcesWatch,
             $crate::command::TroubleWatch,
             $crate::command::NamespacesList,
             $crate::command::ClusterVersionGet,
             $crate::command::ListSubscribe,
             $crate::command::ListQueryOnce,
+            $crate::command::KindsCount,
             $crate::command::ListSetWindow,
             $crate::command::ListSetView,
             $crate::command::ListAck,
@@ -291,6 +293,17 @@ impl Command for SpaceOpen {
     type Message = NoChannel;
 }
 
+/// Takes a space off the list, by its id: its forwards stop, and what it
+/// remembers stays for when its context is opened again (ARCHITECTURE 4.2).
+pub struct SpaceClose;
+
+impl Command for SpaceClose {
+    const NAME: &'static str = "space_close";
+    type Request = String;
+    type Response = ();
+    type Message = NoChannel;
+}
+
 /// Follows the resources a space's context serves, by the space's id
 /// (ARCHITECTURE 3.6): answers at once, then sends them once discovery
 /// answers and again on every change. Discovery may wait on the network or
@@ -355,6 +368,17 @@ impl Command for ListQueryOnce {
     const NAME: &'static str = "list_query";
     type Request = FirstRows;
     type Response = ListedRows;
+    type Message = NoChannel;
+}
+
+/// How many objects of each kind a space's scope holds, a request of one
+/// object for each kind and namespace.
+pub struct KindsCount;
+
+impl Command for KindsCount {
+    const NAME: &'static str = "kinds_count";
+    type Request = CountKinds;
+    type Response = Vec<KindCount>;
     type Message = NoChannel;
 }
 

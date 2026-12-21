@@ -99,6 +99,76 @@ export interface Watermark {
   readonly component: ComponentType<{ readonly space: string }>;
 }
 
+/** The numbers at the end of a place's row. */
+export interface PlaceNumbers {
+  /** How many stand out, above zero, in their tone: what fails, what waits, what runs. */
+  readonly marked?: {
+    readonly tone: Tone;
+    readonly count: number;
+    /** What the tone says, for who does not see it: `failing`. */
+    readonly word: string;
+  };
+  /** How many there are. */
+  readonly total?: number;
+}
+
+/** A row of the side bar that opens an editor. */
+export interface Place {
+  /** The editor it opens. */
+  readonly uri: string;
+  readonly label: string;
+  /** What narrows it, quieter: `Failing`, `payments`. */
+  readonly detail?: string;
+  /** Its icon, or the letter that stands for what has none of its own. */
+  readonly icon: LucideIcon | string;
+  /** What types it in quick access, shown under the pointer: `:po`. */
+  readonly hint?: string;
+  readonly numbers?: PlaceNumbers;
+}
+
+/** A run of places: under a caption that folds it, or with none, by itself. */
+export interface PlaceGroup {
+  /** Unique in the side bar, since what a person folded is kept by it. */
+  readonly id: string;
+  readonly caption?: string;
+  /** Whether its rows show, as {@link Folds} says; they do where no caption folds it. */
+  readonly open?: boolean;
+  /** How many fail in it, which its caption says while it is folded. */
+  readonly failing?: number;
+  /** Its places with a total of 0 wait behind `N empty`. */
+  readonly foldsEmpty?: boolean;
+  readonly places: readonly Place[];
+  /** Groups within it, each a row that folds, before its places. */
+  readonly groups?: readonly PlaceGroup[];
+}
+
+/** What one source puts in the side bar. */
+export interface Places {
+  readonly groups: readonly PlaceGroup[];
+  /** More are on their way. */
+  readonly loading?: boolean;
+  /** Under the rows, such as why there are no more. */
+  readonly notice?: ReactNode;
+}
+
+/** Which groups of a space are open: what the person chose, else what the group starts as. */
+export interface Folds {
+  isOpen(group: string, byDefault: boolean): boolean;
+}
+
+/**
+ * What a feature puts in the side bar, as data (ARCHITECTURE 4.1): the
+ * places of every source are one list, and what a place opens opens in the
+ * editor area, so a feature that has more to go to adds a row.
+ */
+export interface PlaceSource {
+  readonly id: string;
+  /** From the top down, ascending. */
+  readonly order: number;
+  /** A hook: its places in the space, read while the side bar shows. */
+  readonly usePlaces: (space: string, folds: Folds) => Places;
+}
+
 interface Conditional<T> {
   readonly item: T;
   readonly when: When | undefined;
@@ -111,6 +181,7 @@ export class Views {
   readonly #views = new Map<string, Conditional<View>>();
   readonly #items = new Map<string, Conditional<StatusBarItem>>();
   readonly #watermarks = new Map<string, Conditional<Watermark>>();
+  readonly #places = new Map<string, PlaceSource>();
 
   registerContainer(container: ViewContainer): () => void {
     return this.#add(this.#containers, container.id, container);
@@ -126,6 +197,15 @@ export class Views {
 
   registerWatermark(watermark: Watermark): () => void {
     return this.#add(this.#watermarks, watermark.id, conditional(watermark));
+  }
+
+  registerPlaces(source: PlaceSource): () => void {
+    return this.#add(this.#places, source.id, source);
+  }
+
+  /** The sources of the side bar's places, from the top down. */
+  places(): PlaceSource[] {
+    return [...this.#places.values()].sort(byOrder);
   }
 
   containers(location: SideBar): ViewContainer[] {

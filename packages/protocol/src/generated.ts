@@ -578,6 +578,22 @@ installHint: string | null, } | { "state": "untrusted", plugin: ExecPlugin, } | 
 
 export type ContextColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
 
+/**
+ * Asks how many objects of each kind a scope holds, which the side bar shows
+ * beside the kind (ARCHITECTURE 4.1); a [`KindCount`] for each of `kinds`
+ * answers, in their order.
+ */
+export type CountKinds = { space: string, 
+/**
+ * The namespaces of the scope; every namespace where none.
+ */
+namespaces: Array<string>, kinds: Array<CountedKind>, };
+
+/**
+ * A kind to count, by its resource as discovery names it.
+ */
+export type CountedKind = { gvr: Gvr, namespaced: boolean, };
+
 export type DataEntry = { key: string, bytes: number, 
 /**
  * From `binaryData`, or a Secret value that is not UTF-8.
@@ -1175,6 +1191,12 @@ id: string,
  * The writing-system keys, by `KeyboardEvent.code` (`KeyA`, `Slash`).
  */
 keys: { [key in string]: KeyMapping }, };
+
+/**
+ * How many objects of a kind a scope holds, as far as a list of one object
+ * tells, whose answer says how many remain.
+ */
+export type KindCount = { "state": "counted", count: number, whole: boolean, } | { "state": "refused" } | { "state": "unknown" };
 
 /**
  * Names of a kubeconfig's entries, by section.
@@ -3054,12 +3076,14 @@ export type Commands = {
   apply_preview: { request: ApplyRequest; response: ApplyPreviewed; message: null };
   rollback_preview: { request: RollbackRequest; response: RollbackPreviewed; message: null };
   space_open: { request: string; response: Space; message: null };
+  space_close: { request: string; response: null; message: null };
   resources_watch: { request: string; response: null; message: Discovered };
   trouble_watch: { request: TroubleQuery; response: null; message: Array<SpaceTrouble> };
   namespaces_list: { request: string; response: Array<string>; message: null };
   cluster_version: { request: string; response: ClusterVersion; message: null };
   list_subscribe: { request: ListQuery; response: SubscriptionId; message: ListBatch };
   list_query: { request: FirstRows; response: ListedRows; message: null };
+  kinds_count: { request: CountKinds; response: Array<KindCount>; message: null };
   list_set_window: { request: SetWindow; response: null; message: null };
   list_set_view: { request: SetView; response: null; message: null };
   list_ack: { request: Ack; response: null; message: null };

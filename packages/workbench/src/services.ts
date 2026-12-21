@@ -22,6 +22,7 @@ import { UserKeybindings } from "./keybindings/user";
 import { Lists } from "./lists/service";
 import { notifyError } from "./notifyError";
 import { CANCEL_COUNTDOWN, Operations, UNDO } from "./operations/service";
+import { SideBar } from "./parts/sideBar";
 import { PartSizes } from "./parts/sizes";
 import { announceProblem, dismissProblem } from "./problems/notice";
 import { Problems } from "./problems/service";
@@ -67,6 +68,7 @@ export class Workbench {
   readonly spaces: Spaces;
   readonly recent: RecentEditors;
   readonly sizes: PartSizes;
+  readonly sideBar: SideBar;
   readonly zoom: Zoom;
   readonly shellEnvironment: ShellEnvironmentStatus;
   readonly credentials: Credentials;
@@ -160,6 +162,7 @@ export class Workbench {
     );
     this.recent = new RecentEditors(this.editors, this.spaces);
     this.sizes = new PartSizes(state);
+    this.sideBar = new SideBar(state);
     this.zoom = new Zoom(state);
     this.shellEnvironment = new ShellEnvironmentStatus(backend, this.keys);
     this.credentials = new Credentials(backend, this.spaces, (error) => {
