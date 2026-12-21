@@ -6,8 +6,7 @@ paths:
   - "packages/kube/src/places/**"
   - "packages/kube/src/forward/**"
   - "packages/kube/src/register.tsx"
-  - "crates/twigo-core/src/kinds_count.rs"
-  - "crates/twigo-cache/src/count.rs"
+  - "crates/twigo-cache/src/totals.rs"
 ---
 
 # The side bar
