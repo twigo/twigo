@@ -288,7 +288,7 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
   };
   return {
     prefix: "ns ",
-    placeholder: "Scope the space to namespaces",
+    placeholder: "Scope the cluster to namespaces",
     help: "Set the namespace scope",
     acceptLabel: "Select",
     acceptAloneLabel: "Only this",

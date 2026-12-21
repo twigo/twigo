@@ -32,7 +32,7 @@ test("a list whose URI names namespaces says them as its own, in the words that 
   expect(listScope(ready, list("v1/pods?ns=auth,payments"))).toEqual({
     namespaces: ["auth", "payments"],
     own: true,
-    tooltip: "This list shows auth, payments whatever the space's scope is",
+    tooltip: "This list shows auth, payments whatever the cluster's scope is",
   });
 });
 
@@ -88,7 +88,7 @@ test("a list with a scope of its own says it in its tab and in the title bar, wh
   expect(tab()?.textContent).toBe("Pods · payments");
   expect(screen.getByRole("tab", { name: "Pods · payments" })).toBe(tab());
   const fact = screen.getByRole("group", {
-    name: "This list shows payments whatever the space's scope is",
+    name: "This list shows payments whatever the cluster's scope is",
   });
   expect(fact.textContent).toBe("payments");
   expect(fact.querySelector("svg")).not.toBeNull();

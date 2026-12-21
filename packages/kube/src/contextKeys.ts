@@ -72,7 +72,7 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
   ),
   internal(
     "cluster.streamNeedsCreate",
-    "The space's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
+    "The cluster's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
   ),
   internal(
     "marked.capability.delete",

@@ -785,7 +785,7 @@ test("the editor's title is cut in the middle at its floor, its end staying, and
 });
 
 const PLACED = "twigo://prod-eu/placed/deployments";
-const SAYS = "This list shows payments, auth whatever the space's scope is";
+const SAYS = "This list shows payments, auth whatever the cluster's scope is";
 
 test("an editor with namespaces of its own puts them in the breadcrumb as a fact marked with a pin, in place of the space's scope, and its tab says them", async () => {
   shown = { namespaces: ["payments", "auth"], tooltip: SAYS, own: true };

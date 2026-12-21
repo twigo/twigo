@@ -23,7 +23,7 @@ export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
   },
   {
     key: "forwards.runningCount",
-    description: "How many forwards of the active space are running.",
+    description: "How many forwards of the active cluster are running.",
   },
   {
     key: "forward.id",

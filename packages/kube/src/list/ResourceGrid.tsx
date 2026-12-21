@@ -627,7 +627,7 @@ function Grid({
                   ? `Nothing of this kind exists in them, and these credentials may not list ${isHelmList(gvr) ? "Secrets" : things} in the other ${String(snapshot.parts.omitted)}.`
                   : narrowed
                     ? "Nothing of this kind exists in these namespaces."
-                    : "Nothing of this kind exists in the space."}
+                    : "Nothing of this kind exists in the cluster."}
             </p>
           </EmptyState>
         )
