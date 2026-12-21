@@ -61,6 +61,11 @@ export {
 export { MIN_WIDTH as COLUMN_MIN_WIDTH } from "./grid/fit";
 export type { GridColumn, GridItem, GridSort } from "./grid/types";
 export { Tree, type TreeRow } from "./tree/Tree";
+export {
+  PlaceList,
+  type PlaceRow,
+  type PlaceRowNumbers,
+} from "./tree/PlaceList";
 export * from "./components/histogram";
 export {
   LineList,
