@@ -20,8 +20,8 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 - Radius follows height: 4 px up to 22 px (`rounded-sm`), 6 px from 24 to 32 px (`rounded-md`), 8 px for cards, popovers, menus, toasts and dialogs (`rounded-lg`).
   An inner radius is the outer one less the gap between them, never under 2 px (`rounded-xs`), the padding counting as the gap.
 - What a hover or an active state fills is rounded, but table rows and log lines, which run edge to edge, and the status bar's space entry, which fills the bar's corner.
-- Inside a part's edges a hover or a selection is a plate drawn in a hit box of the full size: a side bar tree's row and a status bar entry take clicks across the part, and their plates sit 6 px and 3 px in from its edges.
-- The views of a part are plates, and its places are tabs: tabs open into their content, while an object's views and a side bar's containers are the plates of one `TabBar`, the shown one filled with `--row-active`.
+- Inside a part's edges a hover or a selection is a plate drawn in a hit box of the full size: a side bar's row and a status bar entry take clicks across the part, and their plates sit 6 px and 3 px in from its edges.
+- The views of a part are plates, and its places are tabs: tabs open into their content, while an object's views are the plates of one `TabBar`, the shown one filled with `--row-active`.
 - Hairlines come in two tiers, `--border` and `--border-subtle`: the sashes between the parts take the full hairline, the panel's top edge is its sash's line alone, and the line under an object's views is the subtle one.
 
 ## Why

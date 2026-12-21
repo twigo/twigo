@@ -1,0 +1,45 @@
+# The side bar is one list of places, and nothing on top of it switches what it shows
+
+Decided 2026-12-21 with the owner, from three variants on a live cluster (ARCHITECTURE 3.2, 4.1, 4.2).
+
+## Context
+
+The window's left side was three things: a rail of two-letter tiles for the clusters, a side bar beside it, and on top of that a row of plates that switched between the Explorer and the Port forwards.
+A switcher holds two or three things: each next one, agents, access, charts or an extension's view, would have been a plate more, then a More menu, and what it opened would have had 170 to 300 px to show itself in.
+The tiles told clusters apart by two letters and a colour, and a kind said how many objects it had only while its list was open.
+
+## Decision
+
+- **One bar as tall as the window**: the opened clusters by name, then one list of places for the active one.
+- **A place is a row that opens an editor.**
+  A feature with more to go to adds a row and a page, never a second view of the side bar: port-forwards became a page, and an extension's views will be pages with rows of their own.
+- **Places are data** (`PlaceSource`, `packages/workbench/src/views/registry.ts`): a hook that answers with groups of places for a space.
+  The workbench joins the sources into one tree, keeps the folds, draws the rows and knows no kind; a source draws nothing.
+- **A row says how many and how many fail.**
+  - What may fail is watched: pods and nodes while the side bar shows, Deployments, StatefulSets, DaemonSets and Jobs while Workloads is open, each as a list view with no window (ARCHITECTURE 3.4), by the rule that their lists count by.
+    A caption that is folded says each trouble once, Workloads by its pods and Cluster by its nodes, since a Deployment that is short and its pods that fail are one trouble.
+  - Every other kind is counted by `kinds_count`, a list of one object whose answer says how many remain, for the groups that are open, once a minute at most.
+  - Secrets and Helm releases, which are Secrets, are never counted in the background: a list of Secrets a minute from every open Twigo is noise in a cluster's audit log, where a read of Secrets is what people look for.
+    They say their number while their list is open.
+  - Numbers stop where they would cost a request per namespace of a large set: they are for up to 10 named namespaces, or for all of them where the person may list the kind across the cluster.
+- **A row never leaves by itself while the side bar shows.**
+  Kinds with no object wait behind `N empty`, but a kind that falls to zero keeps its row until the scope changes, the space is shown again or the person hides the empty ones.
+- **Whether the side bar shows is the app's**, and hidden it is not mounted, so nothing counts for it.
+  The cluster, its mode and its colour are then in the title bar, and in one place at a time: while the side bar shows, the title bar and the status bar say none of them.
+- **A person reads "cluster"** where the code, the kept state and the context keys say space.
+
+## Why
+
+A list grows by a row, which needs no new place, no icon that must explain itself and no choice of what to hide; and a page has the width a table needs, with the tabs, splits and history every other page has.
+
+The numbers are cheap for what they save.
+On a kind cluster of 37,252 objects in 78 kinds, 5,031 of them pods, all 78 kinds were counted by `limit=1` in 24 ms with 113 KiB read, which cost the API server 52 ms of CPU, where the pods alone as Table cells took 28 ms and 761 KiB (Kubernetes 1.37, medians of 5 runs of a script that is not in the repository, on an Apple M4 Max at a load average of about 9, 2026-12-21).
+What the watched kinds hold of the core's memory there is 6.3 MiB for the pods, 1.2 MiB for 1,000 Jobs, 0.7 MiB for 504 Deployments, 0.2 MiB each for 100 StatefulSets and for 11 nodes and 0.1 MiB for 32 DaemonSets (live heap by dhat over the hub, the same cluster and day); the ReplicaSets, 6.2 MiB for 5,005, are not among them, since a ReplicaSet that is short is its Deployment's trouble.
+
+The API server says how many objects a list leaves out in `metadata.remainingItemCount`, which is meant for estimating a collection's size and is unset where the list has a selector ([`types.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go#L84-L94)), so one object is enough to count a kind.
+An aggregated API may pass over the limit and send every object, which `kinds_count` reports, so that such a kind is asked once.
+
+## Enforcement
+
+- The contract's types: a source can say places and numbers, and has no way to draw.
+- The rule file `.claude/rules/side-bar.md`.

@@ -49,10 +49,10 @@ The commands that follow run in another shell, which starts with `. $TWIGO_BENCH
 `review-rbac` is where the recipes make the service accounts they need.
 
 - **The host watches its kubeconfig.**
-  A context added to or removed from the copy appears in the page's "Open a space" list at once, with no restart.
+  A context added to or removed from the copy appears in the page's "Open a cluster" list at once, with no restart.
 - **A run keeps the page's state.**
   The open spaces, tabs and answers stay until the command stops, so a recipe that must start from the first start stops it and runs it again.
-  A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a space".
+  A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a cluster".
 - **Every run is a first start for the credential plugins.**
   The trust file lives in the run's directory, which the host removes at its end.
 - **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
@@ -69,7 +69,7 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 
 ### 5,000 pods
 
-Open a space on `$base`, then quick access (`⌘P`) with `:pods`.
+Open the cluster `$base`, then quick access (`⌘P`) with `:pods`.
 The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
 `:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
 
@@ -106,7 +106,7 @@ w config set-cluster slow --server=https://127.0.0.1:17001 --certificate-authori
 w config set-context kind-slow --cluster=slow --user=$base
 ```
 
-Open a space on `kind-slow` and `:pods`, as a new run: a space whose list was loaded before does not load again.
+Open the cluster `kind-slow` and `:pods`, as a new run: a space whose list was loaded before does not load again.
 The status bar says `Connecting…`, then `Loading · 2,625` at 1 s and `Loading · 3,709` at 5 s, with skeleton rows in the list, and the rows and `5,033 pods` at 9 s (polled every second from the list's opening, 2026-12-04; a second run showed `Loading · 2,620` at 1 s).
 Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
 
@@ -126,13 +126,13 @@ Undo: `docker unpause twigo-$name-control-plane`.
 ## Refused and unreachable
 
 Each recipe adds a context to the copy and opens its space.
-The home shows the failure on each count and the explorer once.
+The home shows the failure on each count and the side bar once.
 On all but `forbidden`, quick access shows the failure instead of the kinds, since discovery fails, so the home is where to look.
 
 | State                                              | Home and list say                                                                                                                                       |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `forbidden`                                        | `You may not watch pods.` with `server.forbidden`; a pod list: `Access denied · You may not list pods in every namespace at once.`, `Choose namespaces` |
-| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the explorer and each count                                                                               |
+| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the side bar and each count                                                                               |
 | a wrong CA                                         | `The cluster's certificate cannot be verified: UnknownIssuer` with `connect.certificate`                                                                |
 | an unreachable server                              | `The cluster refused the connection: Connection refused (os error 61)` with `connect.refused`                                                           |
 | a kubeconfig that cannot be read or parsed (below) | `The kubeconfig file could not be read`, the file and why, `kubeconfig.unreadable` or `kubeconfig.unparsable`                                           |
@@ -257,7 +257,7 @@ Stop the run and start it again, so that it is a first start.
   `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same status.
   A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the explorer and each count.
+  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the side bar and each count.
   The panel does not open by itself: click `Sign-in failed` in the status bar.
   It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
 
@@ -837,7 +837,7 @@ Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: 
 Write the file from outside (`printf … > <the run's directory>/data/keybindings.json`) while the tab has unsaved text: the tab shows `Changed on disk` with `Reload`, which takes the file's text, and `Keep mine`, which keeps the typed text so that `⌘S` is accepted and the file holds it; with no unsaved text the tab takes the file's text at once.
 A save on its way is reached by holding the host's frames for the page (Playwright's `page.routeWebSocket` between the page and the host's socket, forwarding everything else): hold the answer to `user_file_save` and the messages of `settings.json`'s `user_file_watch`, press `⌘S` and type a character, then let the watch's messages through: the text stays unsaved, as typed, with no `Changed on disk`, since the version the watch brought is the save's own write.
 Write the file from outside while the answer is still held: `Changed on disk` shows with `Reload` and `Keep mine` disabled, and `Discard Changes` too, so pressing them changes nothing; once the answer comes all three are enabled, the text typed during the save is still there, and `Keep mine` then `⌘S` writes it over the outside text.
-Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the Explorer's tab, and saves the file once it is in the editor.
+Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the side bar, and saves the file once it is in the editor.
 Undo: `rm -r $seed`.
 
 ## States no recipe reaches
@@ -848,6 +848,6 @@ Undo: `rm -r $seed`.
 | a rollback's `unchanged`           | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.                                                                                                                                                                |
 | `relisting`                        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list.                                                                                                                                                          |
 | `Waiting for a stream slot`        | A context holds 1,000 watches on connections of their own ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), so the 26 lists that reached it with 24 take 26 of them, by count, not run again; a person allowed about 350 namespaces with the home open would reach it, three kinds of 350 parts each, a setup not built yet. |
-| a settings file with no space open | `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` warn that the file needs a space, since it opens as a tab, and offer to reveal it; the palette has no `Close Space` (2026-12-08) and no other way to leave every space was tried, so only the unit tests reach it.                                                                 |
+| a settings file with no space open | `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` warn that the file needs a space, since it opens as a tab, and offer to reveal it; `Close Cluster` is off for the last cluster (ARCHITECTURE 4.2) and no other way to leave every space was tried, so only the unit tests reach it.                                                |
 
 Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.

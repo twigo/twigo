@@ -20,7 +20,7 @@ A width estimated by counting a text's characters misses for capitals and digits
 - A part that can be too narrow takes the fullest of its stages that fits, in a fixed order kept in one place beside it:
   - the title bar: Go to to its icon and its key, the mode chip to its icon, then the crumbs cut in the middle (ARCHITECTURE 4.1);
   - the details' row of actions: the keys, then the labels from the last pinned action back (4.3);
-  - a row of views, an object's in the details and in an editor and a side bar's containers (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
+  - a row of views, an object's in the details and in an editor (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
   - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, the field to an icon, the health control to a menu (4.4);
   - a list editor's columns: by each column rule's `drop`, the name column never (4.4);
   - an object's header, whose two lines are facts and not controls (4.3):
@@ -55,7 +55,7 @@ A width estimated by counting a text's characters misses for capitals and digits
   The second line cuts its node and then its owner's name in the middle, drops the owner's kind word and then the node, and cuts the namespace last; its age never cuts and never leaves.
   The title bar cuts its crumbs only once Go to and the chip have given way, and then in the middle, down to a floor of characters with a middle of at least 2em, the scope and the editor's title together and the name once they are at their floors.
   The row of actions only folds; a row of views folds its trailing tabs first and cuts the shown tab's label only where even that and More are too wide; a list's actions only fold; and a list editor's columns leave whole, once the name column has given up the free width it takes.
-- A part measures once, never once per row: one title bar, one row of actions per details, one row of views per details, editor or side bar, one strip per group, and a grid's own width, from which every row draws its columns; whether a row's hover icons have room comes from the columns' widths.
+- A part measures once, never once per row: one title bar, one row of actions per details, one row of views per details or editor, one strip per group, and a grid's own width, from which every row draws its columns; whether a row's hover icons have room comes from the columns' widths.
 
 ## Consequences
 
@@ -68,7 +68,7 @@ A width estimated by counting a text's characters misses for capitals and digits
   - "ResizeObserver loop" errors: none in any of these 36 runs.
   - The vitals, the containers and the full page report as the header's lines do, and were not measured.
   - The parts that read with `useWidth`, the header's `ActionRow`, the views' `TabBar`, the filter row, embedded lists, the title bar and a list's actions, set state in the observer's callback, so their render is a task of React's scheduler after the frame that reported (above): how many frames they paint at the old stage was not measured.
-- The hidden copies cost elements: a row of actions draws its pinned actions once more for each stage, a row of views its tabs once more for each fold, for one row per details, editor or side bar, and never for a list's rows; an object's header draws its first line four times and its second six, once per header, and its vitals two copies of a measure's cell.
+- The hidden copies cost elements: a row of actions draws its pinned actions once more for each stage, a row of views its tabs once more for each fold, for one row per details or editor, and never for a list's rows; an object's header draws its first line four times and its second six, once per header, and its vitals two copies of a measure's cell.
 - The upstream behaviour this rests on:
   - `ResizeObserver` reports an element's content box, without its padding ([content rect](https://www.w3.org/TR/2020/WD-resize-observer-1-20200211/#content-rect-h)), once layout is done and before paint ([event loop](https://www.w3.org/TR/2020/WD-resize-observer-1-20200211/#html-event-loop)); `useWidth` rounds it, and takes a report of 0 for an element that is not laid out, as a tab that dockview detaches, and keeps the width it had.
   - With `text-overflow: ellipsis` the first character on a line is clipped rather than ellipsed ([CSS Overflow 3](https://www.w3.org/TR/2025/WD-css-overflow-3-20251007/#text-overflow)), so a middle narrower than a glyph and the ellipsis shows a letter and no ellipsis, a name that does not exist.

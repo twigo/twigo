@@ -1,0 +1,22 @@
+---
+paths:
+  - "packages/workbench/src/views/**"
+  - "packages/workbench/src/parts/**"
+  - "packages/ui/src/tree/**"
+  - "packages/kube/src/places/**"
+  - "packages/kube/src/forward/**"
+  - "packages/kube/src/register.tsx"
+  - "crates/twigo-core/src/kinds_count.rs"
+  - "crates/twigo-cache/src/count.rs"
+---
+
+# The side bar
+
+- The side bar is the clusters and one list of places, with no switcher ([decision](../../docs/decisions/side-bar-places.md)): a feature with more to go to registers a `PlaceSource`, a row that opens a page in the editor area, and never a second view of the side bar.
+- A source is data: groups of places with their numbers; the workbench folds, orders and draws them, and `kube` says what they are.
+- What fails is watched only for pods, nodes and, while Workloads is open, Deployments, StatefulSets, DaemonSets and Jobs; every other kind is a total by `kinds_count`, for the open groups, once a minute at most, and nothing is asked while the bar or the window is hidden.
+- Never count Secrets or Helm releases in the background: they say their number while their list is open.
+- A number that could not be read is no number, never 0.
+- A row never leaves by itself while the bar shows: a kind that falls to zero keeps its row until the scope changes, the space is shown again or the person hides the empty ones.
+- While the side bar shows, the title bar and the status bar say neither the cluster nor its mode or colour; while it is hidden they do.
+- A person reads "cluster" where the code, the kept state and the context keys say space.
