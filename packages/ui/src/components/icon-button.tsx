@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { ButtonTip } from "./tip";
@@ -20,6 +21,7 @@ export function IconButton({
   size = "sm",
   onClick,
   className,
+  ref,
 }: {
   icon: LucideIcon;
   label: string;
@@ -31,11 +33,13 @@ export function IconButton({
   size?: "sm" | "md";
   onClick: () => void;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
+          ref={ref}
           type="button"
           aria-label={label}
           aria-pressed={pressed}

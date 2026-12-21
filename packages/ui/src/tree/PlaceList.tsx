@@ -38,7 +38,7 @@ export type PlaceRow =
     })
   | (Folding & {
       readonly kind: "group";
-      readonly parent: string;
+      readonly parent?: string;
       /** The letter in place of an icon. */
       readonly letter: string;
     })

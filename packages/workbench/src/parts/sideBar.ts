@@ -3,6 +3,8 @@ import { Changes } from "../changes";
 import { appKey } from "../state/keys";
 import type { StateStore } from "../state/store";
 
+export const TOGGLE_SIDE_BAR = "workbench.action.toggleSidebarVisibility";
+
 const SHOWN = appKey("parts/sidebar", {
   version: 1,
   schema: v.boolean(),

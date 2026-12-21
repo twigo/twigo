@@ -41,7 +41,7 @@ export function registerContextModes(workbench: Workbench): void {
   const { commands, menus, spaces, catalog, quickAccess, backend, operations } =
     workbench;
 
-  /** The context of the space the rail's menu names, or of the active one. */
+  /** The context of the space a row's menu names, or of the active one. */
   const contextOf = (args: unknown): string | undefined => {
     const space: Space | undefined =
       typeof args === "string"

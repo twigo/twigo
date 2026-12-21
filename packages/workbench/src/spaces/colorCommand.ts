@@ -11,9 +11,9 @@ export const SET_SPACE_COLOR = "workbench.action.setSpaceColor";
 const AUTOMATIC = "automatic";
 
 /**
- * Picks the colour of a space's context (ARCHITECTURE 4.2): the space the
- * rail's menu names, while the rail shows it, or the active one when none
- * is named. A colour from the kubeconfig stays, and the pick says so.
+ * Picks the colour of a space's context (ARCHITECTURE 4.2): the space a row's
+ * menu names, while the side bar shows it, or the active one when none is
+ * named. A colour from the kubeconfig stays, and the pick says so.
  */
 export function registerSpaceColor({
   commands,

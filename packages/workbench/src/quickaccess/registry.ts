@@ -22,7 +22,7 @@ export interface QuickPickItem {
   readonly icon?: ComponentType<{ className?: string }>;
   /** The icon in the warn tone, for a row that names a problem. */
   readonly iconTone?: "warn";
-  /** Two letters of the name on its colour before the icon, as the rail draws a space: a row of another space than the one shown. */
+  /** Two letters of the name on its colour before the icon, as a space's tile does: a row of another space than the one shown. */
   readonly tile?: {
     readonly name: string;
     readonly color: ContextColor | undefined;

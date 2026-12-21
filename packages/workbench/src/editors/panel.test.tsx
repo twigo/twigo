@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { House, PanelBottom } from "lucide-react";
+import { House } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
@@ -250,75 +250,41 @@ test("the panel is inert while hidden and the editor area while a maximized pane
   expect(note().closest("[inert]")).toBeNull();
 });
 
-function withSideBar(
-  workbench: Awaited<ReturnType<typeof mounted>>["workbench"],
-) {
-  act(() => {
-    workbench.views.registerContainer({
-      id: "test.bar",
-      title: "Bar",
-      icon: PanelBottom,
-      location: "sidebar",
-    });
-    workbench.views.registerView({
-      id: "test.tree",
-      title: "Tree",
-      container: "test.bar",
-      component: () => <input aria-label="tree" />,
-    });
-  });
-}
-
-const sideBar = () =>
-  document.querySelector('section[aria-label="Primary Side Bar"]');
-
-test("a side bar is inert while it is hidden, and the focus it held goes to the editor area's active editor", async () => {
-  const { workbench, editors, space } = await mounted();
+test("the side bar is not mounted while it is hidden, and the focus it held goes to the editor area's active editor", async () => {
+  const { workbench, editors } = await mounted();
   withFields(workbench);
-  withSideBar(workbench);
   act(() => {
     editors.open("twigo://prod-eu/field/a");
   });
-  expect(sideBar()?.hasAttribute("inert")).toBe(false);
   act(() => {
-    screen.getByLabelText("tree").focus();
+    screen.getByRole("button", { name: "Hide the side bar" }).focus();
   });
   act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: false });
+    workbench.sideBar.show(false);
   });
-  expect(sideBar()?.hasAttribute("inert")).toBe(true);
+  expect(screen.queryByRole("navigation", { name: "Clusters" })).toBeNull();
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/field/a"),
   );
   act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: true });
+    workbench.sideBar.show(true);
   });
-  expect(sideBar()?.hasAttribute("inert")).toBe(false);
+  expect(screen.getByRole("navigation", { name: "Clusters" })).not.toBeNull();
 });
 
-test("the focus does not go back into a side bar that was hidden meanwhile", async () => {
-  refuseInertFocus();
-  const { workbench, editors, space } = await mounted();
+test("Show the side bar leaves with the focus going to the editor area's active editor", async () => {
+  const { workbench, editors } = await mounted();
   withFields(workbench);
-  withSideBar(workbench);
   act(() => {
     editors.open("twigo://prod-eu/field/a");
+    workbench.sideBar.show(false);
   });
+  const show = screen.getByRole("button", { name: "Show the side bar" });
   act(() => {
-    screen.getByLabelText("tree").focus();
+    show.focus();
   });
-  act(() => {
-    editors.open("twigo://prod-eu/input/x");
-  });
-  act(() => {
-    screen.getByLabelText("twigo://prod-eu/input/x").focus();
-  });
-  act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: false });
-  });
-  act(() => {
-    editors.dismiss("twigo://prod-eu/input/x");
-  });
+  fireEvent.click(show);
+  expect(workbench.sideBar.shown).toBe(true);
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/field/a"),
   );

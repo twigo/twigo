@@ -40,6 +40,9 @@ type TypeChoice = Environment | typeof NO_TYPE;
 
 const CHIP =
   "mx-1 flex h-5 shrink-0 items-center gap-1 rounded-sm px-[7px] text-2xs font-semibold whitespace-nowrap";
+/** The chip under a cluster's name in the side bar, on the card there: words with no fill of their own. */
+const PLAIN =
+  "-ml-1 flex h-4 max-w-full items-center gap-1 rounded-sm px-1 text-2xs font-semibold whitespace-nowrap hover:bg-row-hover";
 
 function useChip() {
   const { spaces, catalog } = useWorkbench();
@@ -58,14 +61,21 @@ function useChip() {
  * The mode after the context's name (ARCHITECTURE 6.4), in the context's
  * colour, as NN/g asks of a mode: say it where you are looking. It opens
  * what set it, and the choices the person has; a context nobody marked has a
- * quiet one. Folded, it is its icon, and its words are the tooltip.
+ * quiet one. Folded, it is its icon, and its words are the tooltip; `plain`,
+ * it is its words with no fill.
  */
-export function ModeChip({ folded }: { folded: boolean }) {
+export function ModeChip({
+  folded,
+  plain = false,
+}: {
+  folded: boolean;
+  plain?: boolean;
+}) {
   const chip = useChip();
   if (!chip) return null;
   // Its own state per context, so a popover left open on one never opens on
   // the next.
-  return <Chip key={chip.context} {...chip} folded={folded} />;
+  return <Chip key={chip.context} {...chip} folded={folded} plain={plain} />;
 }
 
 /** The chip with its words as the title bar's hidden copy, to measure what it takes. */
@@ -112,13 +122,16 @@ function Chip({
   access,
   label,
   folded,
+  plain,
 }: {
   context: string;
   access: ContextAccess;
   label: string;
   folded: boolean;
+  plain: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const unmarked = access.source.kind === "unmarked";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
@@ -129,10 +142,15 @@ function Chip({
               aria-label={`Mode of ${context}: ${label}`}
               className={cn(
                 "outline-none focus-visible:shadow-[var(--focus-ring)]",
-                access.source.kind === "unmarked"
-                  ? "bg-well text-support"
-                  : "twigo-mode-chip",
-                CHIP,
+                plain
+                  ? [
+                      PLAIN,
+                      unmarked ? "text-support" : "text-(--twigo-context-ink)",
+                    ]
+                  : [
+                      unmarked ? "bg-well text-support" : "twigo-mode-chip",
+                      CHIP,
+                    ],
                 folded && "w-5 justify-center px-0",
               )}
             >

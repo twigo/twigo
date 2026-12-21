@@ -18,6 +18,14 @@ const lettersOf = (text: string): string => {
   ).toUpperCase();
 };
 
+const ownPart = (name: string): string | undefined =>
+  OWN_NAME.map((shared) => shared.exec(name)?.[1]).find(
+    (found) => found !== undefined,
+  );
+
+/** A cluster's name without what every context of its kind shares, as its row in the side bar says it. */
+export const ownName = (name: string): string => ownPart(name) ?? name;
+
 /**
  * Two letters for a space: the first of the first two words of its name, or
  * its first two, the name taken without what every context of its kind of
@@ -25,9 +33,7 @@ const lettersOf = (text: string): string => {
  * fewer than two, keeps the letters of the whole name.
  */
 export function initials(name: string): string {
-  const own = OWN_NAME.map((shared) => shared.exec(name)?.[1]).find(
-    (found) => found !== undefined,
-  );
+  const own = ownPart(name);
   const letters = own === undefined ? "" : lettersOf(own);
   return letters.length < 2 ? lettersOf(name) : letters;
 }

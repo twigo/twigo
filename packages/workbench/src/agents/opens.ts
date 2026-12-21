@@ -21,7 +21,7 @@ export interface Opened {
  * What agents open in the window (ARCHITECTURE 4.3, 6.6). An agent opens
  * while the person may be typing, so while the window has the focus an open
  * moves nothing the person uses: the editor joins its space as a tab that is
- * not active, the space joins the rail, and the status bar tells of the
+ * not active, the space joins the side bar, and the status bar tells of the
  * newest until the person goes there, by Show or to its tab, or ten minutes
  * pass. While another app has it, the open goes there as the person's own
  * would, and no editor takes the keys: they stay where the person left them

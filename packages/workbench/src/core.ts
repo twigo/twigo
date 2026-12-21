@@ -9,7 +9,7 @@ import {
   spacesProvider,
   symbolsProvider,
 } from "./quickaccess/providers";
-import { LOCATION_TITLES, SIDE_BARS, type Location } from "./views/registry";
+import { TOGGLE_SIDE_BAR } from "./parts/sideBar";
 import { useChordEntries, useSpaceEntries } from "./parts/StatusItems";
 import { useShellEnvironmentEntries } from "./parts/shellEnvironment";
 import {
@@ -31,32 +31,6 @@ import {
   UNDOABLE,
 } from "./operations/service";
 import { useOperationEntries } from "./operations/entries";
-
-const TOGGLES: readonly {
-  location: Location;
-  id: string;
-  title: string;
-  key: string;
-}[] = [
-  {
-    location: "sidebar",
-    id: "workbench.action.toggleSidebarVisibility",
-    title: "Toggle Primary Side Bar",
-    key: "mod+b",
-  },
-  {
-    location: "panel",
-    id: "workbench.action.togglePanel",
-    title: "Toggle Panel",
-    key: "mod+j",
-  },
-  {
-    location: "secondary",
-    id: "workbench.action.toggleAuxiliaryBar",
-    title: "Toggle Secondary Side Bar",
-    key: "mod+alt+b",
-  },
-];
 
 /** The last key of each is the one that menus and the palette show. */
 const ZOOM: readonly {
@@ -145,49 +119,29 @@ export function registerCore(workbench: Workbench): void {
     });
     if (key) rules.push({ key, command: id });
   }
-  commands.register({
-    id: "workbench.action.moveView",
-    title: "Move View…",
-    category: "View",
-    run: async () => {
-      const view = await quickAccess.pick(
-        "Pick a view to move",
-        views
-          .allViews()
-          .map((candidate) => ({ id: candidate.id, label: candidate.title })),
-      );
-      const space = spaces.active;
-      if (!view || !space) return;
-      const target = await quickAccess.pick(
-        `Move ${view.label} to`,
-        SIDE_BARS.flatMap((location) =>
-          views.containers(location).map((container) => ({
-            id: container.id,
-            label: container.title,
-            description: LOCATION_TITLES[location],
-          })),
-        ),
-      );
-      if (!target) return;
-      spaces.update(space.id, (state) => ({
-        ...state,
-        placement: { ...state.placement, [view.id]: target.id },
-      }));
+  const toggles = [
+    {
+      id: TOGGLE_SIDE_BAR,
+      title: "Toggle Side Bar",
+      key: "mod+b",
+      run: () => {
+        workbench.sideBar.show(!workbench.sideBar.shown);
+      },
     },
-  });
-
-  for (const { location, id, title, key } of TOGGLES) {
-    commands.register({
-      id,
-      title,
-      category: "View",
+    {
+      id: "workbench.action.togglePanel",
+      title: "Toggle Panel",
+      key: "mod+j",
       run: () => {
         const space = spaces.active;
         if (!space) return;
-        const { visible } = spaces.state(space.id).parts[location];
-        spaces.setPart(space.id, location, { visible: !visible });
+        const { visible } = spaces.state(space.id).parts.panel;
+        spaces.setPart(space.id, "panel", { visible: !visible });
       },
-    });
+    },
+  ];
+  for (const { id, title, key, run } of toggles) {
+    commands.register({ id, title, category: "View", run });
     rules.push({ key, command: id });
   }
   for (const { id, title, keys, method } of ZOOM) {
@@ -362,8 +316,7 @@ export function registerCore(workbench: Workbench): void {
         "workbench.action.reopenClosedEditor",
       ],
     ],
-    ["menubar/view", "1_parts", TOGGLES.map(({ id }) => id)],
-    ["menubar/view", "2_views", ["workbench.action.moveView"]],
+    ["menubar/view", "1_parts", toggles.map(({ id }) => id)],
     [
       "menubar/view",
       "3_editor",

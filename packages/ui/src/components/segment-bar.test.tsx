@@ -1,6 +1,6 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { SEGMENTS_SHOWN, SegmentBar } from "./segment-bar";
+import { SEGMENTS_SHOWN, SegmentBar, ShareBar } from "./segment-bar";
 
 afterEach(cleanup);
 
@@ -89,4 +89,30 @@ test("a bar is a picture of figures that words beside it say, so a screen reader
 test("a bar of nothing draws nothing", () => {
   const { container } = render(<SegmentBar groups={[[], [{ count: 0 }]]} />);
   expect(container).toBeEmptyDOMElement();
+});
+
+test("a share bar is named by its label and gives each run that is there its share, and a neutral track where nothing is counted", () => {
+  const { container, rerender } = render(
+    <ShareBar
+      label="10 pods, 3 failing"
+      runs={[
+        { tone: "error", count: 3 },
+        { tone: "warn", count: 0 },
+        { tone: "ok", count: 7 },
+      ]}
+    />,
+  );
+  const bar = screen.getByRole("img", { name: "10 pods, 3 failing" });
+  expect(
+    [...bar.querySelectorAll<HTMLElement>("[data-fill]")].map((run) => [
+      run.dataset.fill,
+      run.style.flexGrow,
+    ]),
+  ).toEqual([
+    ["error", "3"],
+    ["ok", "7"],
+  ]);
+  rerender(<ShareBar label="Pods not counted" runs={[]} />);
+  expect(screen.getByRole("img", { name: "Pods not counted" })).not.toBeNull();
+  expect(fills(container)).toEqual([]);
 });

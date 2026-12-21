@@ -23,9 +23,9 @@ vi.mock("./TitleBar", () => ({
   },
 }));
 
-vi.mock("./SpaceRail", () => ({
-  SpaceRail: () => {
-    throw new Error("space rail broke");
+vi.mock("./Clusters", () => ({
+  Clusters: () => {
+    throw new Error("cluster list broke");
   },
 }));
 
@@ -41,7 +41,7 @@ afterEach(() => {
 const alerts = () =>
   screen.getAllByRole("alert").map((a) => a.getAttribute("title"));
 
-test("a crashed title bar, space rail or status item leaves the rest of the window working", async () => {
+test("a crashed title bar, cluster list or status item leaves the rest of the window working", async () => {
   const workbench = await testWorkbench();
   workbench.views.registerStatusBarItem({
     id: "broken",
@@ -61,7 +61,7 @@ test("a crashed title bar, space rail or status item leaves the rest of the wind
   expect(alerts()).toEqual(
     expect.arrayContaining([
       expect.stringContaining("Title bar crashed: title bar broke"),
-      expect.stringContaining("Space rail crashed: space rail broke"),
+      expect.stringContaining("Clusters crashed: cluster list broke"),
       expect.stringContaining("broken crashed: status item broke"),
     ]),
   );

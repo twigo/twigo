@@ -84,17 +84,18 @@ test("dragged part sizes are the app's: they stay as spaces switch, and come bac
   const fake = threeSpaces();
   const workbench = await testWorkbench(fake);
   render(<WorkbenchView workbench={workbench} />);
-  expect(sizes()).toEqual([260, 340, 300]);
+  expect(sizes()).toEqual([256, 340]);
 
-  drag("columns", [300.4, 900, 0]);
+  drag("columns", [300.4, 900]);
   drag("rows", [500, 199.6]);
-  expect(sizes()).toEqual([300, 200, 300]);
-  expect(workbench.sizes.get("secondary")).toBeUndefined();
+  expect(sizes()).toEqual([300, 200]);
+  drag("columns", [0, 1200]);
+  expect(sizes()).toEqual([300, 200]);
 
   act(() => {
     workbench.spaces.select("staging");
   });
-  expect(sizes()).toEqual([300, 200, 300]);
+  expect(sizes()).toEqual([300, 200]);
 
   await act(() => workbench.state.settled());
   cleanup();
@@ -102,7 +103,7 @@ test("dragged part sizes are the app's: they stay as spaces switch, and come bac
   reopened.reply("state_load", stored(fake));
   const next = await testWorkbench(reopened);
   render(<WorkbenchView workbench={next} />);
-  expect(sizes()).toEqual([300, 200, 300]);
+  expect(sizes()).toEqual([300, 200]);
 });
 
 test("toasts stay above the panel's tab strip as far up as the panel measures while it shows, at the status bar's edge once it is hidden or maximized, and under the title bar", async () => {

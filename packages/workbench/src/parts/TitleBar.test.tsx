@@ -15,11 +15,13 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
+import type { Platform } from "../keybindings/chord";
 import { Changes } from "../changes";
 import type { EditorScope } from "../editors/registry";
 import { confirmAsking, inWorkbench, nameOf, tabOf } from "../testing";
 import { EditorArea } from "./EditorArea";
 import { TitleBar } from "./TitleBar";
+import { TRAFFIC_LIGHTS } from "./titleBarStage";
 
 const unsized = globalThis.ResizeObserver;
 const watching = new Set<{
@@ -102,8 +104,15 @@ function protecting(): FakeBackend {
   return fake;
 }
 
+/** A workbench whose side bar is hidden, so that the bar says the space. */
+async function bare(fake: FakeBackend, platform?: Platform) {
+  const workbench = await testWorkbench(fake, platform);
+  workbench.sideBar.show(false);
+  return workbench;
+}
+
 async function mounted(fake: FakeBackend = threeSpaces()) {
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   const view = render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return { workbench, ...view };
 }
@@ -113,6 +122,49 @@ test("the whole title bar drags the window, its controls excepted", async () => 
   expect(
     container.querySelector('header[data-tauri-drag-region="deep"]'),
   ).not.toBeNull();
+});
+
+test("with the side bar shown the bar says neither the space, its mode nor its colour, and keeps no room; hidden, it says them after the window's buttons and the button that shows the side bar", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { container } = render(<TitleBar />, {
+    wrapper: inWorkbench(workbench),
+  });
+  await settled();
+  const header = () => container.querySelector("header");
+  const room = () =>
+    (header()?.firstElementChild as HTMLElement).style.paddingLeft;
+  const said = () => [
+    screen.queryByRole("button", { name: /^Switch space/ }) !== null,
+    screen.queryByRole("button", { name: /^Mode of/ }) !== null,
+    header()?.getAttribute("data-color") ?? null,
+    screen.queryByRole("button", { name: "Show the side bar" }) !== null,
+  ];
+  expect(said()).toEqual([false, false, null, false]);
+  expect(room()).toBe("0px");
+  expect(
+    screen.getByRole("button", { name: /^Select namespace/ }),
+  ).not.toBeNull();
+
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  expect(said()).toEqual([true, true, "red", true]);
+  expect(room()).toBe(`${String(TRAFFIC_LIGHTS)}px`);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show the side bar" }));
+  expect(workbench.sideBar.shown).toBe(true);
+  expect(said()).toEqual([false, false, null, false]);
+});
+
+test("only macOS keeps room for the window's buttons", async () => {
+  const workbench = await bare(threeSpaces(), "linux");
+  const { container } = render(<TitleBar />, {
+    wrapper: inWorkbench(workbench),
+  });
+  expect(
+    (container.querySelector("header")?.firstElementChild as HTMLElement).style
+      .paddingLeft,
+  ).toBe("0px");
 });
 
 test("the breadcrumb names the space and its scope and opens their pickers", async () => {
@@ -355,7 +407,7 @@ test("under a policy file the popover names the rule and offers no way around it
       },
     }),
   );
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -389,7 +441,7 @@ test("while the person's protection file cannot be read the popover says why and
       friction: { kind: "typed", text: "protection.json" },
     }),
   );
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -580,7 +632,7 @@ async function inLongSpace() {
   fake.reply("spaces_list", [
     space("all", ["prod-eu", "staging", "dev", "qa", "kind-local"]),
   ]);
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return workbench;
 }
@@ -646,7 +698,7 @@ let shown: EditorScope | undefined;
 const scoped = new Changes();
 
 async function withEditors() {
-  const workbench = await testWorkbench(threeSpaces());
+  const workbench = await bare(threeSpaces());
   workbench.editors.register({
     kind: "note",
     title: nameOf,

@@ -6,7 +6,12 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { context, space, unlocked } from "@twigo/protocol/testing";
+import {
+  context,
+  space,
+  unlocked,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import { StatusBar, StatusEntries } from "./StatusBar";
@@ -14,8 +19,27 @@ import { useSpaceEntries } from "./StatusItems";
 
 afterEach(cleanup);
 
-test("the space entry is a mark with no name, filled with the active space's colour, and opens the space picker by the name its tooltip gives", async () => {
+/** A workbench whose side bar is hidden, where the status bar says the space. */
+async function hidden(fake?: FakeBackend) {
+  const workbench = await testWorkbench(fake);
+  workbench.sideBar.show(false);
+  return workbench;
+}
+
+test("the status bar says nothing of the space while the side bar does", async () => {
   const workbench = await testWorkbench(threeSpaces());
+  render(<StatusEntries useEntries={useSpaceEntries} />, {
+    wrapper: inWorkbench(workbench),
+  });
+  expect(screen.queryByRole("button", { name: "Switch space" })).toBeNull();
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  expect(screen.getByRole("button", { name: "Switch space" })).not.toBeNull();
+});
+
+test("the space entry is a mark with no name, filled with the active space's colour, and opens the space picker by the name its tooltip gives", async () => {
+  const workbench = await hidden(threeSpaces());
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -40,7 +64,7 @@ test("the space entry is a mark with no name, filled with the active space's col
 });
 
 test("the space entry keeps its solid foreground while hovered", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await hidden();
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -52,7 +76,7 @@ test("the space entry keeps its solid foreground while hovered", async () => {
 test("a space with several contexts has no colour and no lock, and leaves no entry", async () => {
   const fake = threeSpaces();
   fake.reply("spaces_list", [space("both", ["staging", "dev"])]);
-  const workbench = await testWorkbench(fake);
+  const workbench = await hidden(fake);
   const { container } = render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -71,7 +95,7 @@ const settled = () =>
 
 test("the space entry has a lock while its mode holds writes back, open during an unlock", async () => {
   const fake = threeSpaces();
-  const workbench = await testWorkbench(fake);
+  const workbench = await hidden(fake);
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });

@@ -22,11 +22,9 @@ test("the menu bar lists the core's items, with accelerators only where the OS m
     ),
   ).toEqual([
     [
-      ["Toggle Primary Side Bar", "Cmd+B"],
+      ["Toggle Side Bar", "Cmd+B"],
       ["Toggle Panel", "Cmd+J"],
-      ["Toggle Secondary Side Bar", "Alt+Cmd+B"],
     ],
-    [["Move View…", undefined]],
     [
       ["Keep Editor", undefined],
       ["Move Editor into New Group to the Right", "Cmd+\\"],
@@ -46,18 +44,16 @@ test("a binding with a when keeps its key away from the menu", async () => {
   workbench.keybindings.register("user", [
     {
       key: "mod+shift+m",
-      command: "workbench.action.moveView",
+      command: "workbench.action.moveEditorToBelowGroup",
       when: "listFocus",
     },
   ]);
   const view = nativeMenus(workbench).find((menu) => menu.title === "View");
-  expect(view?.groups[1]).toEqual([
-    {
-      command: "workbench.action.moveView",
-      title: "Move View…",
-      accelerator: undefined,
-    },
-  ]);
+  expect(view?.groups[1]?.[2]).toEqual({
+    command: "workbench.action.moveEditorToBelowGroup",
+    title: "Move Editor into New Group Below",
+    accelerator: undefined,
+  });
 });
 
 test("a rule on a core key for a command that does not exist leaves the menu's accelerator", async () => {
@@ -68,7 +64,7 @@ test("a rule on a core key for a command that does not exist leaves the menu's a
   const view = nativeMenus(workbench).find((menu) => menu.title === "View");
   expect(view?.groups[0]?.[0]).toEqual({
     command: "workbench.action.toggleSidebarVisibility",
-    title: "Toggle Primary Side Bar",
+    title: "Toggle Side Bar",
     accelerator: "Cmd+B",
   });
 });
@@ -100,7 +96,7 @@ test("an item keeps its accelerator where the layout types its character with �
     view?.groups.flat().map((item) => [item.title, item.accelerator]),
   ).toEqual(
     expect.arrayContaining([
-      ["Toggle Primary Side Bar", "Cmd+B"],
+      ["Toggle Side Bar", "Cmd+B"],
       ["Toggle Panel", "Cmd+J"],
       ["Move Editor into New Group to the Right", "Cmd+\\"],
     ]),

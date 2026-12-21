@@ -55,7 +55,7 @@ test("> lists enabled commands with their keys and filters them", async () => {
     (item) => item.id === "workbench.action.toggleSidebarVisibility",
   );
   expect(toggle).toMatchObject({
-    label: "View: Toggle Primary Side Bar",
+    label: "View: Toggle Side Bar",
     keybinding: { label: "⌘B", shortcut: "Meta+B" },
   });
   expect(

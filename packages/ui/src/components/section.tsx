@@ -2,30 +2,16 @@ import type { ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "../lib/cn";
 
-const SIZES = {
-  sm: {
-    header: "h-[26px] pr-1",
-    title: "px-2 text-2xs text-support hover:text-content",
-    chevron: "size-3.5",
-  },
-  md: {
-    header: "sticky top-0 z-10 bg-editor px-3.5",
-    bar: "h-6 border-b border-border-subtle",
-    title: "text-body text-strong",
-    chevron: "size-3 text-support group-hover/title:text-content",
-  },
-} as const;
-
 /**
- * A titled part of a view that folds: Overview's sections, the views of a
- * side bar. The chevron leads, and in an editor the title is strong over a
- * hairline and a hover shows on the chevron; the summary at the header's end
- * is cut before the title is, and chevron, title and summary are one toggle. A section holding what is wrong marks its header with a 3 px edge
- * in its tone, as a problem row of a list is marked, and the header of the
- * section in view sticks to the top of the part that scrolls, over its own
- * content, which is isolated so that nothing in it, a list's sticky header
- * as well, paints over the header or takes its clicks. The header holds the
- * section's actions at its end.
+ * A titled part of a view that folds, such as Overview's sections. The chevron
+ * leads, the title is strong over a hairline and a hover shows on the chevron;
+ * the summary at the header's end is cut before the title is, and chevron,
+ * title and summary are one toggle. A section holding what is wrong marks its
+ * header with a 3 px edge in its tone, as a problem row of a list is marked,
+ * and the header of the section in view sticks to the top of the part that
+ * scrolls, over its own content, which is isolated so that nothing in it, a
+ * list's sticky header as well, paints over the header or takes its clicks.
+ * The header holds the section's actions at its end.
  */
 export function Section({
   title,
@@ -34,7 +20,6 @@ export function Section({
   summary,
   tone,
   actions,
-  size = "md",
   id,
   className,
   children,
@@ -46,73 +31,49 @@ export function Section({
   summary?: ReactNode;
   tone?: "error" | "warn" | undefined;
   actions?: ReactNode;
-  /**
-   * `sm` for a side bar's views, `md` for an editor's sections.
-   */
-  size?: keyof typeof SIZES;
   /** What finds the section in the page, such as the place a scroll keeps. */
   id?: string;
   className?: string;
   children: ReactNode;
 }) {
   const Chevron = open ? ChevronDown : ChevronRight;
-  const { header, title: titleClass, chevron } = SIZES[size];
-  const bar = size === "md" ? SIZES.md.bar : undefined;
-  const toggle = (
-    <>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={(event) => {
-          onToggle(event.altKey);
-        }}
-        className={cn(
-          "group/title flex h-full min-w-0 flex-1 items-center gap-1 text-left font-semibold outline-none focus-visible:shadow-[var(--focus-ring)]",
-          titleClass,
-        )}
-      >
-        <Chevron aria-hidden className={cn("shrink-0", chevron)} />
-        <span
-          className={cn("truncate", size === "md" && "max-w-full shrink-0")}
-        >
-          {title}
-        </span>
-        {summary && (
-          <span className="ml-auto min-w-0 truncate pl-2 text-xs font-normal text-support">
-            {summary}
-          </span>
-        )}
-      </button>
-      {actions}
-    </>
-  );
   return (
     <section
       aria-label={title}
       data-section={id}
-      className={cn("flex flex-col", size !== "sm" && "gap-2", className)}
+      className={cn("flex flex-col gap-2", className)}
     >
       <div
         data-tone={tone}
         className={cn(
-          "shrink-0",
+          "sticky top-0 z-10 shrink-0 bg-editor px-3.5",
           tone && "shadow-[inset_3px_0_0_var(--edge)]",
-          header,
-          bar === undefined && "flex items-center gap-1",
         )}
       >
-        {bar === undefined ? (
-          toggle
-        ) : (
-          <div className={cn("flex items-center gap-1", bar)}>{toggle}</div>
-        )}
+        <div className="flex h-6 items-center gap-1 border-b border-border-subtle">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={(event) => {
+              onToggle(event.altKey);
+            }}
+            className="group/title flex h-full min-w-0 flex-1 items-center gap-1 text-left text-body font-semibold text-strong outline-none focus-visible:shadow-[var(--focus-ring)]"
+          >
+            <Chevron
+              aria-hidden
+              className="size-3 shrink-0 text-support group-hover/title:text-content"
+            />
+            <span className="max-w-full shrink-0 truncate">{title}</span>
+            {summary && (
+              <span className="ml-auto min-w-0 truncate pl-2 text-xs font-normal text-support">
+                {summary}
+              </span>
+            )}
+          </button>
+          {actions}
+        </div>
       </div>
-      {open &&
-        (size === "md" ? (
-          <div className="isolate px-3.5">{children}</div>
-        ) : (
-          children
-        ))}
+      {open && <div className="isolate px-3.5">{children}</div>}
     </section>
   );
 }

@@ -137,7 +137,7 @@ export function viewKey<T>(
 
 /**
  * The spaces of the window and the state of each. Switching spaces moves
- * the whole workbench. The rail shows the spaces whose contexts the catalog
+ * the whole workbench. The side bar shows the spaces whose contexts the catalog
  * lists; the others keep their state until their contexts come back.
  */
 export class Spaces {
@@ -171,14 +171,14 @@ export class Spaces {
     });
   }
 
-  /** The spaces the rail shows; every saved one until the catalog is read. */
+  /** The spaces the side bar shows; every saved one until the catalog is read. */
   get list(): readonly Space[] {
     return (this.#all ?? []).filter(
       (space) => this.lacking(space) === undefined,
     );
   }
 
-  /** The first context of `space` that the catalog does not list, which keeps the rail from showing the space; none until the catalog is read. */
+  /** The first context of `space` that the catalog does not list, which keeps the side bar from showing the space; none until the catalog is read. */
   lacking(space: Space): string | undefined {
     if (this.catalog.list === undefined) return undefined;
     return space.contexts.find((name) => !this.catalog.find(name));
@@ -229,7 +229,7 @@ export class Spaces {
     this.select(space.id);
   }
 
-  /** A space the core opened joins the rail; the active one stays. */
+  /** A space the core opened joins the side bar; the active one stays. */
   add(space: Space): void {
     // Another open of the same context may have added the space meanwhile.
     const all = this.#all ?? [];
@@ -338,7 +338,7 @@ export class Spaces {
   }
 
   /**
-   * Keeps the selection on a space the rail shows, and opens the first
+   * Keeps the selection on a space the side bar shows, and opens the first
    * context's space when the catalog lists contexts but no space has them.
    */
   #refresh(): void {

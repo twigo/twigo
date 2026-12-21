@@ -38,7 +38,7 @@ export interface SpaceConnection {
   readonly health?: SpaceHealth;
 }
 
-/** What a feature knows about a space's connection, for its rail tile. */
+/** What a feature knows about a space's connection, for its row in the side bar. */
 export interface SpaceStatusProvider {
   readonly changes: Changes;
   status(space: string): SpaceConnection | undefined;
@@ -46,7 +46,7 @@ export interface SpaceStatusProvider {
 
 /**
  * The connection of each space as features report it (ARCHITECTURE 4.2):
- * the workbench draws it on the rail without knowing what connects.
+ * the workbench draws it in the side bar without knowing what connects.
  */
 export class SpaceStatus {
   readonly changes = new Changes();

@@ -27,6 +27,17 @@
         "group": "Namespace"
       }
     },
+    "parts/clusters": {
+      "version": 1,
+      "value": {
+        "open": false,
+        "all": true
+      }
+    },
+    "parts/sidebar": {
+      "version": 1,
+      "value": false
+    },
     "parts/sizes": {
       "version": 1,
       "value": {
@@ -182,6 +193,13 @@
       "version": 1,
       "value": {
         "forwards": "panel"
+      }
+    },
+    "places": {
+      "version": 1,
+      "value": {
+        "Workloads": false,
+        "Workloads/empty": true
       }
     },
     "recent": {

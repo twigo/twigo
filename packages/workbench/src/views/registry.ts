@@ -16,14 +16,6 @@ export type Location = "sidebar" | "panel" | "secondary";
 /** Where a view container sits; the panel holds inputs by URI instead (ARCHITECTURE 4.1). */
 export type SideBar = Exclude<Location, "panel">;
 
-export const SIDE_BARS: readonly SideBar[] = ["sidebar", "secondary"];
-
-export const LOCATION_TITLES: Readonly<Record<Location, string>> = {
-  sidebar: "Primary Side Bar",
-  panel: "Panel",
-  secondary: "Secondary Side Bar",
-};
-
 export interface ViewContainer {
   readonly id: string;
   readonly title: string;
@@ -61,7 +53,7 @@ export interface StatusEntry {
   readonly tone?: Tone;
   /** The text in the quiet role: a fact more than a state. */
   readonly quiet?: boolean;
-  /** The context's colour behind the entry, as the rail's tile has it. */
+  /** The context's colour behind the entry, as the side bar's swatch has it. */
   readonly accent?: ContextColor;
   /** What hover shows, and the name of an entry with no text. */
   readonly tooltip?: string;
