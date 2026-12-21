@@ -19,6 +19,7 @@ import {
 import { useCredentialEntries } from "./parts/credentials/credentialEntries";
 import { registerAgents } from "./agents/register";
 import { registerListCommands } from "./lists/commands";
+import { CLOSE_SPACE, registerCloseSpace } from "./spaces/closeCommand";
 import { registerSpaceColor } from "./spaces/colorCommand";
 import { registerContextModes } from "./spaces/modeCommands";
 import { registerQuickInputCommands } from "./quickaccess/commands";
@@ -299,6 +300,7 @@ export function registerCore(workbench: Workbench): void {
   }
 
   registerListCommands(workbench, rules);
+  registerCloseSpace(workbench);
   registerSpaceColor(workbench);
   registerContextModes(workbench);
   registerQuickInputCommands(workbench, rules);
@@ -316,6 +318,7 @@ export function registerCore(workbench: Workbench): void {
         "workbench.action.reopenClosedEditor",
       ],
     ],
+    ["menubar/file", "2_cluster", [CLOSE_SPACE]],
     ["menubar/view", "1_parts", toggles.map(({ id }) => id)],
     [
       "menubar/view",

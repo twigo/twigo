@@ -270,6 +270,32 @@ test("a space no one scoped follows its context's namespace as the catalog comes
   expect(spaces.state("prod-eu").namespaces).toEqual(["auth"]);
 });
 
+test("closing a space takes it off the list, tells who listens, and an active one gives its place to the one beside it", async () => {
+  const fake = listing();
+  fake.reply("space_close", null);
+  const { spaces, keys } = await window(fake);
+  const closed = vi.fn();
+  spaces.onClose(closed);
+
+  spaces.select("dev");
+  await settled(spaces.close("prod-eu"));
+  expect(spaces.list.map(({ id }) => id)).toEqual(["staging", "dev"]);
+  expect(spaces.active?.id).toBe("dev");
+  expect(keys.lookup(null)("space.count")).toBe(2);
+  expect(closed).toHaveBeenLastCalledWith("prod-eu");
+
+  await settled(spaces.open("prod-eu"));
+  spaces.select("dev");
+  await settled(spaces.close("dev"));
+  expect(spaces.active?.id).toBe("prod-eu");
+  expect(keys.lookup(null)("context.name")).toBe("prod-eu");
+
+  await settled(spaces.open("dev"));
+  await settled(spaces.close("dev"));
+  expect(spaces.active?.id).toBe("prod-eu");
+  expect(fake.requests("space_close")).toEqual(["prod-eu", "dev", "dev"]);
+});
+
 test("with no space for any listed context, the first context's space opens", async () => {
   const { spaces } = await window(listing([named("kind-local", null)]));
   await vi.runAllTimersAsync();
