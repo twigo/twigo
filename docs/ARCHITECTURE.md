@@ -494,7 +494,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A namespace that refuses a kind adds nothing to its number, and a kind that all of them refuse is not asked again until the scope or the context's credentials change, and one whose server sent every object, as an aggregated API may, once a scope.
       The reads go through the context's clients as they take only the credential kept (6.2), as the count of failing pods does.
     - Secrets and Helm releases are never counted so, since a list of Secrets a minute is noise in the cluster's audit log; they say their number while their list is open.
-    - A scope that names more than 10 namespaces has no numbers, and in a scope of every namespace a kind is watched only where the person may list it across the cluster, since its list would else take a watch for each namespace.
+    - A scope that names more than 10 namespaces has no numbers but those of the kinds that are not namespaced, which cost one request in any scope, and in a scope of every namespace a kind is watched only where the person may list it across the cluster, since its list would else take a watch for each namespace.
     - The kinds wait for their first numbers for a second at most, and a caption opened later for its own, so that a kind that has nothing does not show only to go behind `N empty`.
       A number stands until the next one comes, over a read that failed too, and across a change of scope as the number of the scope before, which keeps no row in place (4.1).
   - The home's What changed · last hour (4.1) is read the same way, with no upstream and no watch: when the home opens its attention, the Deployments, StatefulSets and DaemonSets of the scope are read once in pages of 500 as Metadata, a kind after another and a namespace after another where the scope names some, each page decoded as writes (3.3) on the blocking pool, and each list no sooner than a minute after the start of its last read that finished.
@@ -3978,7 +3978,7 @@ Best effort:
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Catalog       | Kubeconfig source (several files, live reload), kubeconfig metadata, one-context spaces, per-context settings and policy                                                                                                                                                                                |
 | Auth          | Login-shell environment, the credential runner with interactive sign-in panel, kubeconfig trust, OIDC, certificates, proxies                                                                                                                                                                            |
-| Explorer      | Every built-in kind from Lens's list plus CRDs from discovery. Table watches, namespace scope (multi-select), label and text filters, wide columns                                                                                                                                                      |
+| Resources     | Every built-in kind from Lens's list plus CRDs from discovery. Table watches, namespace scope (multi-select), label and text filters, wide columns                                                                                                                                                      |
 | Editors       | Overview (core kinds plus generic), YAML with OpenAPI schemas, dry-run diff and SSA apply with conflicts, Events, Related (owners and children), Compare with…, new manifest                                                                                                                            |
 | Actions       | Delete, scale, rollout restart, rollback to a revision, cordon, uncordon, drain, CronJob trigger, Job suspend                                                                                                                                                                                           |
 | Sessions      | Pod logs, exec and attach, the policy proxy for child processes, the port-forward manager (pod, Service and workload targets, whose pod is taken again when it leaves, port-forward tabs and one status-bar entry with a count, persisted per space), integrated terminal pinned to the space's context |
@@ -4032,7 +4032,7 @@ Best effort:
   - The kwok bench.
   - Spikes: HTTP/2 connector, Table decoder, tier-2 isolation on WebKitGTK, the Tauri isolation pattern's cost.
 - **M1, read path.**
-  Catalog, environment, credentials, discovery, the watch hub with every upstream kind, explorer tables, resource editors (read), logs.
+  Catalog, environment, credentials, discovery, the watch hub with every upstream kind, resource tables, resource editors (read), logs.
   Budgets green at 5k pods.
 - **M2, write path and sessions.**
   Modes and the gate below every client; the command bus, with friction checked in Rust, Reveal, undo and the audit log; delete of one or several objects, scale, rollout restart, cordon and uncordon, drain, CronJob trigger, and suspend and resume of Jobs and CronJobs.

@@ -123,6 +123,70 @@ The status bar says `Connecting…`, then `Connecting · unreachable` and `Conne
 The list shows the same line over no rows.
 Undo: `docker unpause twigo-$name-control-plane`.
 
+## The side bar
+
+The base's one cluster shows most of it: every caption, `N empty`, and kwok's twelve custom kinds behind their API group.
+
+### More clusters than it shows
+
+```sh
+for n in 1 2 3 4 5 6 7; do w config set-context kind-more-$n --cluster=$base --user=$base; done
+```
+
+Open them one after another with the `+` of `Clusters`.
+Seven clusters all have a row; with the eighth six do, and `2 more` opens the rest and turns into `Show fewer`.
+The caption `Clusters` folds the group to the active one, and unfolds it.
+Undo: `for n in 1 2 3 4 5 6 7; do w config unset contexts.kind-more-$n; done`, and their rows go at once.
+
+### What fails
+
+```sh
+k -n twigo-smoke create deployment broken --image=registry.example.com/none:1
+```
+
+`Pods` and `Deployments` say `1` in red before their number, the cluster's card says `1` with a red part in its bar, and the caption `Workloads`, once folded, says `1`: the pod, and not its Deployment again.
+Undo: `k -n twigo-smoke delete deployment broken`.
+
+### A kind that becomes empty
+
+```sh
+k -n twigo-smoke create cronjob yearly --image=registry.k8s.io/pause:3.10 --schedule='0 0 1 1 *'
+```
+
+Within a minute `Cron Jobs 1` comes from behind `3 empty`, which says `2 empty` then.
+`k -n twigo-smoke delete cronjob yearly`, and within a minute the row says `Cron Jobs 0` and stays, until the scope changes, another cluster and then this one are shown, or a click on `2 empty` shows the empty ones and one more hides them.
+
+### Custom kinds by API group
+
+```sh
+for group in alpha beta gamma; do for n in 1 2 3 4; do cat <<EOF
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: thing${n}s.$group.review.example.com }
+spec:
+  group: $group.review.example.com
+  scope: Namespaced
+  names: { plural: thing${n}s, singular: thing$n, kind: Thing$n }
+  versions: [{ name: v1, served: true, storage: true, schema: { openAPIV3Schema: { type: object } } }]
+---
+EOF
+done; done | k apply -f -
+```
+
+Under `Custom Resources` three more API groups join kwok's, each folded, with the first letter of its name for an icon; one that is opened lists its four kinds with `0`.
+Undo: `k get crd -o name | grep review.example.com | xargs kubectl --kubeconfig $kubeconfig delete`.
+Up to ten custom kinds show as one list, which this base never does, since kwok has twelve of its own.
+
+### A scope with no numbers
+
+```sh
+for n in 01 02 03 04 05 06 07 08 09 10 11; do k create namespace review-scope-$n; done
+```
+
+In the picker of the namespaces' crumb type `review-scope`, tick ten of them with Space and take them with Enter: `Config Maps 10`, and `Workloads` with `7 empty`.
+Tick the eleventh too: every namespaced kind shows, with no number, and only what is not namespaced keeps its own, as `Nodes 11`.
+Undo: `All namespaces` in the picker, and `k get namespace -o name | grep review-scope | xargs kubectl --kubeconfig $kubeconfig delete`.
+
 ## Refused and unreachable
 
 Each recipe adds a context to the copy and opens its cluster.

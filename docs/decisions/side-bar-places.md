@@ -22,6 +22,7 @@ The tiles told clusters apart by two letters and a colour, and a kind said how m
   - Secrets and Helm releases, which are Secrets, are never counted in the background: a list of Secrets a minute from every open Twigo is noise in a cluster's audit log, where a read of Secrets is what people look for.
     They say their number while their list is open.
   - Numbers stop where they would cost a request per namespace of a large set: they are for up to 10 named namespaces, or for all of them where the person may list the kind across the cluster.
+    A kind that is not namespaced, as nodes, costs one request in any scope and keeps its number.
 - **A row never leaves by itself while the side bar shows.**
   Kinds with no object wait behind `N empty`, but a kind that falls to zero keeps its row until the scope changes, the space is shown again or the person hides the empty ones.
 - **Whether the side bar shows is the app's**, and hidden it is not mounted, so nothing counts for it.
