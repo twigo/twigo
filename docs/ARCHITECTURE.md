@@ -799,6 +799,8 @@ It reads the same upstreams as the home's attention through the hub, so a warm o
 It reads no pod and no log for the line under a cause, whose `logs` stay empty.
 
 - Rust keeps an incremental ordered index per query view, indexset's two-level B-tree with a Fenwick tree over its nodes: a change finds its place in O(log n) and shifts at most a node of 1,024 entries, and one that fills or empties a node rebuilds the Fenwick tree, O(n/1,024).
+  - The index comes with the first window that has room for a row.
+    A view that only counts, as each of the home's tiles and of the side bar's numbers is one (4.1), has an empty window and so keeps no order, no ids and no samples, only the values its counts take; a list says its window as it subscribes, so its index is there before its rows.
   - Cells carry their column type, but many core columns are formatted strings: Pod Ready `1/2`, Restarts `3 (5m ago)`, Age.
   - Rust derives sort keys: a ratio by its fraction, then its total, `0/0` as whole; a count such as `3 (5m ago)` by the count, then the duration; durations such as `1h5m` in seconds; Age by `creationTimestamp`, the youngest first.
   - A column that prints a duration (3.3) sorts instead by the moment its cell stands for, the row's `received` less the printed age, the latest first as in Age, and a pod's Restarts by the count, then that moment: the moment does not move as time passes, so nothing is sorted again as the ages grow, and the order is the order of the ages the webview draws.

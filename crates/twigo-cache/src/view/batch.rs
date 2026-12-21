@@ -14,7 +14,6 @@ use super::COMPUTES;
 use super::QueryView;
 use super::health::Health;
 use super::index::Entry;
-use super::layout::Joins;
 use crate::table::Row;
 
 /// What the webview holds: the last batches' window, rows and counts.
@@ -42,11 +41,14 @@ impl QueryView {
     pub fn set_window(&mut self, start: u32, end: u32) {
         self.dirty |= self.window != (start, end);
         self.window = (start, end);
+        if start < end && self.index.is_none() {
+            self.order();
+        }
     }
 
     /// The rows that match, those of collapsed groups included.
     fn total(&self) -> u32 {
-        u32::try_from(self.index.len()).unwrap_or(u32::MAX)
+        self.kept
     }
 
     /// The matching rows per value of the count column, largest first.
@@ -76,7 +78,7 @@ impl QueryView {
     /// or with a group column those of the groups not collapsed.
     fn readable(&self) -> Vec<Range<usize>> {
         let Some((_, collapsed)) = &self.layout.group else {
-            return std::iter::once(0..self.index.len()).collect();
+            return std::iter::once(0..self.kept as usize).collect();
         };
         let mut ranges: Vec<Range<usize>> = Vec::new();
         let mut at = 0;
@@ -100,6 +102,9 @@ impl QueryView {
 
     /// The entries from `wanted.start` up to `wanted.end`, of the rows a window reads.
     fn read(&self, wanted: Range<u32>) -> Vec<&Entry> {
+        let Some(index) = &self.index else {
+            return Vec::new();
+        };
         let (start, end) = (wanted.start as usize, wanted.end as usize);
         let mut shown = Vec::new();
         let mut before = 0;
@@ -107,7 +112,7 @@ impl QueryView {
             let from = start.max(before) - before;
             let to = end.min(before + range.len()).saturating_sub(before);
             if from < to {
-                shown.extend(self.index.range_idx(range.start + from..range.start + to));
+                shown.extend(index.range_idx(range.start + from..range.start + to));
             }
             before += range.len();
         }
@@ -122,26 +127,20 @@ impl QueryView {
             .into_iter()
             .map(|entry| {
                 let tracked = &self.rows[&entry.row];
-                self.layout.wire_row(
-                    &tracked.row,
-                    Joins {
-                        sample: tracked.sample.as_deref(),
-                        health: entry.health,
-                    },
-                    &tracked.id,
-                )
+                self.layout
+                    .wire_row(&tracked.row, tracked.joins(), &entry.id)
             })
             .collect()
     }
 
-    /// What a read of the first `rows` rows answers, with the state and the parts of the list
+    /// What a read of the rows of the window answers, with the state and the parts of the list
     /// the rows come from: the total, the columns and the counts as a first batch has them, and
     /// the rows in the query's order.
-    pub fn listed(&self, rows: u32, status: ViewState, parts: Parts) -> ListedRows {
+    pub fn listed(&self, status: ViewState, parts: Parts) -> ListedRows {
         ListedRows {
             total: self.total(),
             columns: self.layout.wire.clone(),
-            rows: self.ordered(0..rows),
+            rows: self.ordered(self.window.0..self.window.1),
             counts: self.counts(),
             status,
             parts,
@@ -192,21 +191,17 @@ impl QueryView {
                     .is_some_and(|(sent, sent_usage, sent_health)| {
                         unchanged(sent, &tracked.row)
                             && *sent_usage == usage
-                            && *sent_health == entry.health
+                            && *sent_health == tracked.health
                     });
             if !same {
-                upserts.push(self.layout.wire_row(
-                    &tracked.row,
-                    Joins {
-                        sample: tracked.sample.as_deref(),
-                        health: entry.health,
-                    },
-                    &tracked.id,
-                ));
+                upserts.push(
+                    self.layout
+                        .wire_row(&tracked.row, tracked.joins(), &entry.id),
+                );
             }
             rows.insert(
                 Arc::clone(&entry.id),
-                (Arc::clone(&tracked.row), usage, entry.health),
+                (Arc::clone(&tracked.row), usage, tracked.health),
             );
         }
         let total = self.total();
