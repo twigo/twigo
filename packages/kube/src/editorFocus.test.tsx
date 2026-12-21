@@ -33,6 +33,7 @@ import {
   diffUri,
   draftUri,
   execUri,
+  forwardsUri,
   forwardUri,
   helmUri,
   homeUri,
@@ -241,6 +242,13 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
   manifest: {
     open: (workbench) =>
       opening(workbench, manifestUri({ space: "prod-eu", n: 1 })),
+  },
+  forwards: {
+    script: (fake) => {
+      forwarding(fake, [forward()]);
+    },
+    open: (workbench) => opening(workbench, forwardsUri({ space: "prod-eu" })),
+    focused: () => ({ listFocus: true, forwardsFocus: true }),
   },
   forward: {
     script: (fake) => {

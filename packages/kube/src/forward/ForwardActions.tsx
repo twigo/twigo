@@ -39,3 +39,19 @@ export function ForwardActions({
     </div>
   );
 }
+
+/**
+ * What the group shows of the active Port forwards page at the right of its
+ * tab strip: the actions of the `editor/title` menu that act on every forward.
+ */
+export function ForwardsViewActions() {
+  const workbench = useWorkbench();
+  useChanges(workbench.menus.changes);
+  useChanges(workbench.keys.changes);
+  const lookup = workbench.keys.overlay(workbench.keys.lookup(null), {
+    "forwards.page": true,
+  });
+  return (
+    <InlineActions actions={workbench.actions("editor/title", lookup).flat()} />
+  );
+}

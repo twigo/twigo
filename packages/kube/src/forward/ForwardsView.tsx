@@ -4,6 +4,7 @@ import type { Forward } from "@twigo/protocol";
 import {
   DataGrid,
   EmptyState,
+  StatusDot,
   type GridColumn,
   type GridItem,
   type ListController,
@@ -12,30 +13,81 @@ import {
   useChanges,
   useListRegistration,
   useWorkbench,
+  type EditorProps,
 } from "@twigo/workbench";
+import { KindIcon } from "../KindIcon";
 import { whereWords } from "../list/scope";
-import { forwardUri } from "../uri";
-import { ForwardLine } from "./ForwardLine";
+import { forwardUri, parseForwardsUri } from "../uri";
 import { forwardKeys, withForward } from "./keys";
 import type { Forwards } from "./service";
-import { stateOf } from "./words";
+import { addressOf, portWords, stateOf } from "./words";
 
 const COLUMNS: readonly GridColumn[] = [
-  { id: "forward", title: "Port forward", width: 120, grow: true },
+  { id: "name", title: "Name", width: 240, grow: true },
+  { id: "namespace", title: "Namespace", width: 140 },
+  { id: "port", title: "Port", width: 110 },
+  { id: "address", title: "On this machine", width: 160 },
+  { id: "status", title: "Status", width: 220 },
 ];
 
+function Cell({ forward, column }: { forward: Forward; column: string }) {
+  switch (column) {
+    case "name":
+      return (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-2 align-top">
+          <span role="img" aria-label={forward.kind} className="flex shrink-0">
+            <KindIcon
+              gvr={forward.target.gvr}
+              className="size-4 text-support"
+            />
+          </span>{" "}
+          <span className="truncate">{forward.target.name}</span>
+        </span>
+      );
+    case "namespace":
+      return <span className="text-support">{forward.target.namespace}</span>;
+    case "port":
+      return portWords(forward);
+    case "address":
+      return addressOf(forward);
+    default: {
+      const { label, tone, pulse, hollow, detail } = stateOf(forward);
+      return (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 align-top">
+          <StatusDot tone={tone} pulse={pulse} hollow={hollow} />
+          <span className="shrink-0">{label}</span>
+          {detail !== undefined && (
+            <>
+              {" "}
+              <span className="truncate text-support">{detail}</span>
+            </>
+          )}
+        </span>
+      );
+    }
+  }
+}
+
 /**
- * The space's port-forwards (ARCHITECTURE 4.1, 4.6) in a grid driven by the
- * list service: Enter opens a forward's tab, and its menu and keys act on
- * the selected row.
+ * The Port forwards page (ARCHITECTURE 4.1, 4.6): the space's forwards in a
+ * grid driven by the list service. Enter opens a forward's tab, and its menu
+ * and keys act on the selected row.
  */
 export function ForwardsView({
+  uri,
   forwards,
+}: EditorProps & { forwards: Forwards }) {
+  const space = parseForwardsUri(uri)?.space;
+  return space === undefined ? null : (
+    <ForwardsGrid uri={uri} space={space} forwards={forwards} />
+  );
+}
+
+function ForwardsGrid({
+  uri,
   space,
-}: {
-  forwards: Forwards;
-  space: string;
-}) {
+  forwards,
+}: EditorProps & { space: string; forwards: Forwards }) {
   const workbench = useWorkbench();
   const { editors, keys, menus, spaces } = workbench;
   useChanges(forwards.changes);
@@ -52,13 +104,13 @@ export function ForwardsView({
   const register = useCallback(
     (element: HTMLElement, controller: ListController) => {
       const unregister = registerList(element, controller);
-      const detach = forwards.attach(space, element);
+      const unfocus = editors.focus.register(uri, element);
       return () => {
-        detach();
+        unfocus();
         unregister();
       };
     },
-    [registerList, forwards, space],
+    [registerList, editors, uri],
   );
 
   const item = (index: number): GridItem<Forward, never> | undefined => {
@@ -80,14 +132,13 @@ export function ForwardsView({
   return (
     <DataGrid<Forward, never>
       label="Port forwards"
-      header={false}
       columns={COLUMNS}
       length={rows.length}
       query={space}
       item={item}
       indexOf={(id) => rows.findIndex((forward) => String(forward.id) === id)}
       onRange={onRange}
-      cell={(forward) => <ForwardLine forward={forward} />}
+      cell={(forward, column) => <Cell forward={forward} column={column.id} />}
       selected={selectedId === undefined ? undefined : String(selectedId)}
       onSelect={(_, forward) => {
         forwards.select(space, forward.id);
@@ -98,8 +149,7 @@ export function ForwardsView({
           preserveFocus: true,
         });
       }}
-      menu={workbench.actions("view/item", lookup ?? keys.lookup(null))}
-      overlayMenu
+      menu={workbench.actions("forward/context", lookup ?? keys.lookup(null))}
       loading={!forwards.loaded}
       empty={
         <EmptyState

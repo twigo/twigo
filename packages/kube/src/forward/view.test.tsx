@@ -19,7 +19,7 @@ import {
 } from "../../test/forward";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { forwardUri } from "../uri";
+import { forwardsUri, forwardUri } from "../uri";
 
 withScreenSize(1400);
 
@@ -34,12 +34,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const PAGE = forwardsUri({ space: "prod-eu" });
+
 async function mounted(initial: readonly Forward[] = restored()) {
   const fake = createFake();
   fake.contexts(context("qa"));
   const core = forwarding(fake, initial);
   const workbench = await mountKube(fake);
-  fireEvent.click(screen.getByRole("tab", { name: "Port forwards" }));
+  act(() => {
+    workbench.editors.open(PAGE);
+  });
   await settle(6);
   return {
     workbench,
@@ -75,33 +79,18 @@ const resumed = (core: ReturnType<typeof forwarding>) => {
 };
 
 const grid = () => screen.getByRole("grid", { name: "Port forwards" });
-const rows = () => within(grid()).getAllByRole("row");
-const line = (row: HTMLElement | undefined) =>
-  row?.querySelector('[data-fit="forward"] > span') ?? undefined;
-const parts = (row: HTMLElement | undefined) =>
-  [...(line(row)?.children ?? [])].map((part) =>
-    part.tagName === "svg"
-      ? "icon"
-      : part.classList.contains("rounded-full")
-        ? "dot"
-        : part.textContent,
-  );
+const rows = () => within(grid()).getAllByRole("row").slice(1);
+const cells = (row: HTMLElement | undefined) =>
+  row
+    ? within(row)
+        .getAllByRole("gridcell")
+        .slice(0, 5)
+        .map((cell) => cell.textContent.trim())
+    : [];
 const dot = (row: HTMLElement | undefined) =>
-  line(row)?.querySelector(".rounded-full");
-const stateWords = (row: HTMLElement | undefined) => {
-  const all = parts(row);
-  return all.length === 5 ? all[3] : undefined;
-};
-const tooltip = async (target: HTMLElement | undefined) => {
-  const trigger = line(target);
-  if (!trigger) throw new Error("no line");
-  fireEvent.focus(trigger);
-  await settle(2);
-  const text = screen.getByRole("tooltip").textContent;
-  fireEvent.blur(trigger);
-  await settle(2);
-  return text;
-};
+  row?.querySelector(".rounded-full");
+const stateWords = (row: HTMLElement | undefined) =>
+  dot(row)?.nextElementSibling?.textContent;
 const press = (code: string, init: KeyboardEventInit = {}) => {
   fireEvent.keyDown(grid(), { code, key: code, ...init });
 };
@@ -132,40 +121,37 @@ async function select(n: number) {
 
 const panelTabs = (workbench: Workbench) => workbench.editors.active;
 
-test("the Port forwards container joins the Explorer in the side bar's header, and lists the space's forwards as one line each, without column headers", async () => {
+test("the page lists the space's forwards as a table, under its column titles", async () => {
   await mounted();
-  screen.getByRole("tab", { name: "Explorer" });
   expect(
-    screen.getByRole("tab", { name: "Port forwards", selected: true }),
-  ).toBeTruthy();
-  expect(within(grid()).queryAllByRole("columnheader")).toEqual([]);
-  expect(rows().map(parts)).toEqual([
-    ["dot", "icon", "payments-api:http", "Restored", "→ 8081"],
-    ["dot", "icon", "payments-gateway:metrics", "Stopped", "→ 9090"],
-    ["dot", "icon", "payments-legacy:http", "Failed", "→ 8082"],
+    within(grid())
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent)
+      .filter((title) => title !== ""),
+  ).toEqual(["Name", "Namespace", "Port", "On this machine", "Status"]);
+  expect(rows().map(cells)).toEqual([
+    ["payments-api", "payments", "http 8080", "localhost:8081", "Restored"],
+    [
+      "payments-gateway",
+      "payments",
+      "metrics 9090",
+      "localhost:9090",
+      "Stopped",
+    ],
+    [
+      "payments-legacy",
+      "payments",
+      "http 8080",
+      "localhost:8082",
+      "Failed Deployment payments-legacy is gone · target.gone",
+    ],
   ]);
 });
 
-test("the state's words show only while a forward is not ready, and a ready row's dot says its state instead", async () => {
-  const { core } = await mounted();
-  expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
-  expect(rows().map((row) => dot(row)?.getAttribute("aria-hidden"))).toEqual([
-    "true",
-    "true",
-    "true",
-  ]);
-
-  resumed(core);
-  await settle(2);
-  expect(parts(row(1))).toEqual([
-    "dot",
-    "icon",
-    "payments-gateway:metrics",
-    "→ 9090",
-  ]);
-  expect(stateWords(row(1))).toBeUndefined();
-  expect(dot(row(1))?.getAttribute("role")).toBe("img");
-  expect(dot(row(1))?.getAttribute("aria-label")).toBe("Ready");
+test("a row's icon is named by the kind of its target", async () => {
+  await mounted();
+  within(row(1)).getByRole("img", { name: "Service" });
+  within(row(2)).getByRole("img", { name: "Deployment" });
 });
 
 test("the dot keeps the state's tone, and pulses while the state is in flight", async () => {
@@ -192,7 +178,7 @@ test("the dot keeps the state's tone, and pulses while the state is in flight", 
 
   core.told({ ...starting, state: { state: "ready" } });
   await settle(2);
-  expect(stateWords(row(3))).toBeUndefined();
+  expect(stateWords(row(3))).toBe("Ready");
   expect(tones()[3]).toContain("bg-ok");
   expect(tones()[3]).not.toContain("animate-pulse");
 });
@@ -217,45 +203,12 @@ test("a stopped forward's dot is a ring in the list and in its tab, and a restor
     await settle(6);
     return [
       ...document.querySelectorAll(".inline-flex.gap-1\\.5 > .rounded-full"),
-    ].map(shape);
+    ]
+      .filter((found) => found.closest('[role="grid"]') === null)
+      .map(shape);
   };
   expect(await tabDots(1)).toEqual(["filled", "filled"]);
   expect(await tabDots(2)).toEqual(["ring", "ring"]);
-});
-
-test("a row's tooltip carries its kind, its ports, its state with the reason, and its pod", async () => {
-  const { core } = await mounted();
-  const failed = await tooltip(row(2));
-  expect(failed).toContain("Deployment payments-legacy");
-  expect(failed).toContain("http 8080 → localhost:8082");
-  expect(failed).toContain("Failed · Deployment payments-legacy is gone");
-  expect(failed).not.toContain("Pod ");
-
-  resumed(core);
-  await settle(2);
-  const ready = await tooltip(row(1));
-  expect(ready).toContain("Service payments-gateway");
-  expect(ready).toContain("metrics 9090 → localhost:9090");
-  expect(ready).toContain("Ready");
-  expect(ready).toMatch(/Pod payments-gateway-\S+$/);
-});
-
-test("a forward's row has no track of its own for the menu: the ⋯ lies over the row's end", async () => {
-  await mounted();
-  expect(row(0).style.gridTemplateColumns).not.toContain("32px");
-  expect(row(0).parentElement?.style.minWidth).toBe("120px");
-});
-
-test("the local port goes, whole, with the ⋯ that lies over it: on the row's hover, on the focus within it and while its menu is open", async () => {
-  await mounted();
-  const port = line(row(0))?.lastElementChild;
-  expect(port?.textContent).toBe("→ 8081");
-  for (const hidden of [
-    "group-hover/row:opacity-0",
-    "group-focus-within/row:opacity-0",
-    "group-has-[[data-state=open]]/row:opacity-0",
-  ])
-    expect(port?.classList.contains(hidden)).toBe(true);
 });
 
 test("a failed row carries its tone, and a ready one has none", async () => {
@@ -267,7 +220,7 @@ test("a failed row carries its tone, and a ready one has none", async () => {
   expect(ready?.hasAttribute("data-tone")).toBe(false);
 });
 
-test("with no forwards the view says how to start one", async () => {
+test("with no forwards the page says how to start one", async () => {
   await mounted([]);
   screen.getByText("No port forwards in prod-eu");
   screen.getByText(/press f to forward a port of it to this machine/);
@@ -379,9 +332,9 @@ test("Stop all leaves the focus in the list, where the keys of the list go on wo
 
 test("Stop all run from the command palette leaves the focus where the palette gives it back", async () => {
   const { workbench, calls } = await mounted();
-  const explorer = screen.getByRole("tab", { name: "Explorer" });
+  const elsewhere = document.body.appendChild(document.createElement("button"));
   act(() => {
-    explorer.focus();
+    elsewhere.focus();
   });
   act(() => {
     workbench.quickAccess.show(">Stop All Port");
@@ -393,7 +346,8 @@ test("Stop all run from the command palette leaves the focus where the palette g
   });
   await settle(6);
   expect(calls("forward_stop")).toEqual([1, 3]);
-  expect(document.activeElement).toBe(explorer);
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.remove();
 });
 
 test("the keys of the list do nothing without a selected row, or once the focus has left the list", async () => {
@@ -482,10 +436,10 @@ test("forwards of other spaces are not listed: one told in another space while t
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
   core.told(qa());
   await settle(4);
-  expect(rows().map((row) => row.textContent)).toEqual([
-    "payments-api:httpRestored→ 8081",
-    "payments-gateway:metricsStopped→ 9090",
-    "payments-legacy:httpFailed→ 8082",
+  expect(rows().map((row) => cells(row)[0])).toEqual([
+    "payments-api",
+    "payments-gateway",
+    "payments-legacy",
   ]);
 
   await act(() => workbench.spaces.open("qa"));
@@ -493,9 +447,13 @@ test("forwards of other spaces are not listed: one told in another space while t
     workbench.spaces.select("qa");
   });
   await settle(6);
-  fireEvent.click(screen.getByRole("tab", { name: "Port forwards" }));
-  await settle(4);
-  expect(rows().map((row) => row.textContent)).toEqual(["auth-api:http→ 8099"]);
+  act(() => {
+    workbench.editors.open(forwardsUri({ space: "qa" }));
+  });
+  await settle(6);
+  expect(rows().map((row) => cells(row).slice(0, 4))).toEqual([
+    ["auth-api", "auth", "http 80", "localhost:8099"],
+  ]);
 });
 
 test("a row's menu shows the keys that do the same", async () => {

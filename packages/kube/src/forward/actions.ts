@@ -11,30 +11,20 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type { Forward } from "@twigo/protocol";
 import type { Lookup, MenuId, Workbench } from "@twigo/workbench";
-import { forwardUri } from "../uri";
+import { forwardsUri, forwardUri } from "../uri";
 import { tellBind, tellFailure, unlessRefused, validPort } from "./busy";
 import type { Forwards } from "./service";
 import { addressOf, listensOn, targetWords, webUrl } from "./words";
 
-/** The Port forwards view: the container in the side bar, and its one view. */
-export const FORWARDS_CONTAINER = "kube.forwards";
-export const FORWARDS_VIEW = "forwards";
-
-/** Shows the side bar's Port forwards container in the space. */
+/** Opens the Port forwards page of the active space. */
 export function showForwards(workbench: Workbench): void {
-  const { spaces } = workbench;
-  const space = spaces.active;
-  if (space) {
-    spaces.setPart(space.id, "sidebar", {
-      visible: true,
-      container: FORWARDS_CONTAINER,
-    });
-  }
+  const space = workbench.spaces.active;
+  if (space) workbench.editors.open(forwardsUri({ space: space.id }));
 }
 
 /**
  * What a person does to a forward, as commands the tab's title and the
- * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward of the
+ * page's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward of the
  * row or tab it is run from, which the keys `forward.*` name, and is enabled
  * only where those keys say one is in hand, so the palette offers it only
  * there.
@@ -78,8 +68,8 @@ export function registerForwardActions(
     icon: LucideIcon;
     /** What the forward must be, as when-expressions of `forwardKeys` say. */
     when: string;
-    /** Whether only the Port forwards view offers it, since a forward's tab is the forward it would open. */
-    inView?: true;
+    /** Whether only the Port forwards page offers it, since a forward's tab is the forward it would open. */
+    onPage?: true;
     /** The menus that place it, each with the group it stands in. */
     menus: readonly (readonly [MenuId, string])[];
     run: (forward: Forward) => void | Promise<void>;
@@ -89,8 +79,8 @@ export function registerForwardActions(
       title: "Open",
       icon: PanelRight,
       when: "forward.selected",
-      inView: true,
-      menus: [["view/item", "1_open"]],
+      onPage: true,
+      menus: [["forward/context", "1_open"]],
       run: ({ id, target }) => {
         editors.open(forwardUri({ space: target.space, id }));
       },
@@ -102,7 +92,7 @@ export function registerForwardActions(
       when: "forward.web",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "2_use"],
+        ["forward/context", "2_use"],
       ],
       run: (forward) => {
         const url = webUrl(forward);
@@ -116,7 +106,7 @@ export function registerForwardActions(
       when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "2_use"],
+        ["forward/context", "2_use"],
       ],
       run: async (forward) => {
         await navigator.clipboard.writeText(addressOf(forward));
@@ -129,7 +119,7 @@ export function registerForwardActions(
       when: "forward.running",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "3_state"],
+        ["forward/context", "3_state"],
       ],
       run: async ({ id }) => {
         await backend.invoke("forward_stop", id);
@@ -142,7 +132,7 @@ export function registerForwardActions(
       when: "forward.startable",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "3_state"],
+        ["forward/context", "3_state"],
       ],
       run: (forward) => resume(forward, null),
     },
@@ -153,7 +143,7 @@ export function registerForwardActions(
       when: "forward.movable",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "3_state"],
+        ["forward/context", "3_state"],
       ],
       run: async (forward) => {
         const typed = await quickAccess.input({
@@ -173,7 +163,7 @@ export function registerForwardActions(
       when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
-        ["view/item", "9_remove"],
+        ["forward/context", "9_remove"],
       ],
       run: async ({ id, target }) => {
         await backend.invoke("forward_remove", id);
@@ -183,13 +173,13 @@ export function registerForwardActions(
   ];
 
   actions.forEach(
-    ({ id, title, icon, when, inView, menus: placed, run }, order) => {
+    ({ id, title, icon, when, onPage, menus: placed, run }, order) => {
       commands.register({
         id,
         title,
         category: "Port Forward",
         icon,
-        enablement: inView ? `${when} && forwardsFocus` : when,
+        enablement: onPage ? `${when} && forwardsFocus` : when,
         run: async (_args, lookup) => {
           const forward = forwardOf(lookup);
           if (forward) await run(forward);
@@ -200,7 +190,9 @@ export function registerForwardActions(
         // selected, so the first right click on a row has a menu to open, as
         // the resource lists' has.
         const shown =
-          menu === "view/item" && when === "forward.selected" ? {} : { when };
+          menu === "forward/context" && when === "forward.selected"
+            ? {}
+            : { when };
         menus.append(menu, { command: id, group, order, ...shown });
       }
     },
@@ -215,18 +207,18 @@ export function registerForwardActions(
     run: async (_args, lookup) => {
       const space = workbench.spaces.active?.id;
       const running = space === undefined ? [] : forwards.running(space);
-      // The view's title button goes once none runs and takes the focus with it; run from anywhere else the focus stays.
-      if (space !== undefined && lookup("view") === FORWARDS_VIEW)
-        forwards.focus(space);
+      // The page's button goes once none runs and takes the focus with it; run from anywhere else the focus stays.
+      if (space !== undefined && lookup("forwards.page") === true)
+        editors.focus.request(forwardsUri({ space }));
       await Promise.all(
         running.map(({ id }) => backend.invoke("forward_stop", id)),
       );
     },
   });
-  menus.append("view/title", {
+  menus.append("editor/title", {
     command: "k8s.forward.stopAll",
     group: "navigation",
-    when: `view == ${FORWARDS_VIEW}`,
+    when: "forwards.page",
   });
 
   commands.register({

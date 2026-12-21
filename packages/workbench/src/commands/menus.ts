@@ -24,6 +24,7 @@ export type MenuId =
   | "panel/title"
   | "panel/empty"
   | "view/item"
+  | "forward/context"
   | "editor/title"
   | "edit/toolbar"
   | "edit/changed"

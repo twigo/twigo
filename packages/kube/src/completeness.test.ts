@@ -102,7 +102,7 @@ test("every built-in binding and menu item names a registered command", async ()
   expect(named.filter((id) => !commands.get(id))).toEqual([]);
 });
 
-test("the forward commands are public, and the palette offers them only where a forward is in hand, Open only from the Port forwards view", async () => {
+test("the forward commands are public, and the palette offers them only where a forward is in hand, Open only from the Port forwards page", async () => {
   const workbench = await app();
   const own = [
     "k8s.forward.openTab",
@@ -152,7 +152,7 @@ test("every command id has the shape of a dotted camelCase name", async () => {
 test("every view id is lower case with hyphens", async () => {
   const { views } = await app();
   const ids = views.allViews().map(({ id }) => id);
-  expect(ids.length).toBeGreaterThan(1);
+  expect(ids.length).toBeGreaterThan(0);
   expect(ids.filter((id) => !KIND.test(id))).toEqual([]);
 });
 

@@ -3,13 +3,9 @@ import * as v from "valibot";
 import type { Workbench } from "@twigo/workbench";
 import { FORWARD_KEYS } from "./keys";
 import type { TabPaths } from "../tabPaths";
-import { FORWARD_KIND, parseForwardUri } from "../uri";
-import {
-  FORWARDS_CONTAINER,
-  FORWARDS_VIEW,
-  registerForwardActions,
-} from "./actions";
-import { ForwardActions } from "./ForwardActions";
+import { FORWARD_KIND, FORWARDS_KIND, parseForwardUri } from "../uri";
+import { registerForwardActions } from "./actions";
+import { ForwardActions, ForwardsViewActions } from "./ForwardActions";
 import { ForwardEditor } from "./ForwardEditor";
 import { ForwardsView } from "./ForwardsView";
 import { canForward } from "./kinds";
@@ -88,20 +84,12 @@ export function registerForwards(
     },
   });
 
-  views.registerContainer({
-    id: FORWARDS_CONTAINER,
-    title: "Port forwards",
-    icon: ArrowLeftRight,
-    location: "sidebar",
-    order: 1,
-  });
-  views.registerView({
-    id: FORWARDS_VIEW,
-    title: "Port forwards",
-    container: FORWARDS_CONTAINER,
-    component: ({ space }) => (
-      <ForwardsView forwards={forwards} space={space} />
-    ),
+  editors.register({
+    kind: FORWARDS_KIND,
+    title: () => "Port forwards",
+    icon: ({ className }) => <ArrowLeftRight className={className} />,
+    component: ({ uri }) => <ForwardsView uri={uri} forwards={forwards} />,
+    actions: ForwardsViewActions,
   });
   views.registerStatusBarItem({
     id: "kube.forwards",
