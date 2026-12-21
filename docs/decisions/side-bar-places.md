@@ -34,7 +34,9 @@ A list grows by a row, which needs no new place, no icon that must explain itsel
 
 The numbers are cheap for what they save.
 On a kind cluster of 37,252 objects in 78 kinds, 5,031 of them pods, all 78 kinds were counted by `limit=1` in 24 ms with 113 KiB read, which cost the API server 52 ms of CPU, where the pods alone as Table cells took 28 ms and 761 KiB (Kubernetes 1.37, medians of 5 runs of a script that is not in the repository, on an Apple M4 Max at a load average of about 9, 2026-12-21).
-What the watched kinds hold of the core's memory there is 6.3 MiB for the pods, 1.2 MiB for 1,000 Jobs, 0.7 MiB for 504 Deployments, 0.2 MiB each for 100 StatefulSets and for 11 nodes and 0.1 MiB for 32 DaemonSets (live heap by dhat over the hub, the same cluster and day); the ReplicaSets, 6.2 MiB for 5,005, are not among them, since a ReplicaSet that is short is its Deployment's trouble.
+What the watched kinds hold of the core's memory there is 6.3 MiB for the pods, 1.2 MiB for 1,000 Jobs, 0.7 MiB for 504 Deployments, 0.2 MiB each for 100 StatefulSets and for 11 nodes and 0.1 MiB for 32 DaemonSets (live heap by dhat over the hub, the same cluster and day).
+The list view of the Deployments reads the ReplicaSets too, 6.2 MiB for 5,005 of them there, to tell a pod that a newer one replaced (ARCHITECTURE 3.4).
+They have a total and no red number of their own, since a ReplicaSet that is short is its Deployment's trouble.
 
 The API server says how many objects a list leaves out in `metadata.remainingItemCount`, which is meant for estimating a collection's size and is unset where the list has a selector ([`types.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go#L84-L94)), so one object is enough to count a kind.
 An aggregated API may pass over the limit and send every object, which `kinds_count` reports, so that such a kind is asked once.
