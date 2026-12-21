@@ -36,11 +36,11 @@ test("the first start opens the cluster's space on its home", async ({
   }
   await accessible(page);
 
-  await page.getByRole("button", { name: "Open a space" }).click();
+  await page.getByRole("button", { name: "Open a cluster" }).click();
   await expect(
     page
       .getByRole("listbox", { name: "Suggestions" })
-      .getByRole("group", { name: "Open spaces" })
+      .getByRole("group", { name: "Open clusters" })
       .getByRole("option", { name: /kind-/ }),
   ).toBeVisible();
   await accessible(page);

@@ -76,7 +76,7 @@ export function registerUserFiles(workbench: Workbench): void {
       icon: Icon,
       run: () => {
         if (spaces.active === undefined) {
-          notify.warning(`${opens} needs a space, since it opens as a tab.`, {
+          notify.warning(`${opens} needs a cluster, since it opens as a tab.`, {
             key: open,
             action: {
               label: revealTitle,

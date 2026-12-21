@@ -131,8 +131,8 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
   const { spaces, catalog, colors, spaceStatus, keybindings } = workbench;
   return {
     prefix: "ctx ",
-    placeholder: "Switch to a space, or open one for a context",
-    help: "Switch or open a space",
+    placeholder: "Switch to a cluster, or open one for a context",
+    help: "Switch or open a cluster",
     acceptLabel: "Switch",
     items(filter) {
       const open = spaces.list.map((space, index): QuickPickItem => {
@@ -164,7 +164,7 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
             },
           }),
           ...(keybinding && { keybinding }),
-          group: "Open spaces",
+          group: "Open clusters",
         };
       });
       const own = new Set(

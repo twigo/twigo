@@ -78,7 +78,7 @@ test("with no space open the command says it needs one and offers to show the fi
   expect(warning).toHaveBeenCalledTimes(1);
   const [message, options] = warning.mock.calls[0] ?? [];
   expect(message).toBe(
-    "Open Keyboard Shortcuts (JSON) needs a space, since it opens as a tab.",
+    "Open Keyboard Shortcuts (JSON) needs a cluster, since it opens as a tab.",
   );
   expect(options?.action?.label).toBe("Reveal Keyboard Shortcuts File");
   await act(async () => {

@@ -24,8 +24,8 @@ export function registerSpaceColor({
 }: Workbench): void {
   commands.register({
     id: SET_SPACE_COLOR,
-    title: "Set Space Colour…",
-    category: "Space",
+    title: "Set Cluster Colour…",
+    category: "Cluster",
     icon: Palette,
     enablement: "space.count > 0",
     run: async (args) => {

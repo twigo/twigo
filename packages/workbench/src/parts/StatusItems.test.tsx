@@ -31,11 +31,11 @@ test("the status bar says nothing of the space while the side bar does", async (
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
-  expect(screen.queryByRole("button", { name: "Switch space" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Switch cluster" })).toBeNull();
   act(() => {
     workbench.sideBar.show(false);
   });
-  expect(screen.getByRole("button", { name: "Switch space" })).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Switch cluster" })).not.toBeNull();
 });
 
 test("the space entry is a mark with no name, filled with the active space's colour, and opens the space picker by the name its tooltip gives", async () => {
@@ -43,11 +43,11 @@ test("the space entry is a mark with no name, filled with the active space's col
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
-  const entry = () => screen.getByRole("button", { name: "Switch space" });
+  const entry = () => screen.getByRole("button", { name: "Switch cluster" });
   const filled = (color: string) =>
     entry().classList.contains(`before:bg-context-${color}-solid`);
   expect(entry().textContent).toBe("");
-  expect(entry().getAttribute("title")).toBe("Switch space");
+  expect(entry().getAttribute("title")).toBe("Switch cluster");
   expect(filled("red")).toBe(true);
 
   await act(() => workbench.spaces.open("qa"));
@@ -68,7 +68,7 @@ test("the space entry keeps its solid foreground while hovered", async () => {
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
-  const { classList } = screen.getByTitle("Switch space");
+  const { classList } = screen.getByTitle("Switch cluster");
   expect(classList.contains("text-context-solid-foreground")).toBe(true);
   expect(classList.contains("hover:text-content")).toBe(false);
 });
@@ -82,7 +82,7 @@ test("a space with several contexts has no colour and no lock, and leaves no ent
   });
   expect(workbench.spaces.active?.contexts).toEqual(["staging", "dev"]);
   expect(container.textContent).toBe("");
-  expect(screen.queryByTitle("Switch space")).toBeNull();
+  expect(screen.queryByTitle("Switch cluster")).toBeNull();
 });
 
 const settled = () =>
@@ -100,7 +100,7 @@ test("the space entry has a lock while its mode holds writes back, open during a
     wrapper: inWorkbench(workbench),
   });
   await settled();
-  const icon = () => screen.getByTitle("Switch space").querySelector("svg");
+  const icon = () => screen.getByTitle("Switch cluster").querySelector("svg");
   expect(icon()?.classList.contains("lucide-lock")).toBe(true);
 
   act(() => {

@@ -45,7 +45,7 @@ export function useSpaceEntries(): readonly StatusEntry[] {
       text: "",
       ...(accent && { accent }),
       ...(icon && { icon }),
-      tooltip: "Switch space",
+      tooltip: "Switch cluster",
       run: () => {
         quickAccess.show("ctx ");
       },

@@ -99,7 +99,7 @@ export function registerCore(workbench: Workbench): void {
     },
     {
       id: "workbench.action.switchSpace",
-      title: "Switch Space…",
+      title: "Switch Cluster…",
       prefix: "ctx ",
     },
     {
@@ -215,8 +215,8 @@ export function registerCore(workbench: Workbench): void {
     const id = `workbench.action.selectSpace${String(index)}`;
     commands.register({
       id,
-      title: `Select Space ${String(index)}`,
-      category: "Space",
+      title: `Select Cluster ${String(index)}`,
+      category: "Cluster",
       enablement: `space.count > ${String(index - 1)}`,
       run: () => {
         const space = spaces.list[index - 1];

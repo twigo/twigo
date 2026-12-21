@@ -8,23 +8,23 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
   },
   {
     key: "space.id",
-    description: "The id of the active space.",
+    description: "The id of the active cluster.",
   },
   {
     key: "space.contexts",
-    description: "The contexts of the active space.",
+    description: "The contexts of the active cluster.",
   },
   {
     key: "space.multiContext",
-    description: "The active space has more than one context.",
+    description: "The active cluster has more than one context.",
   },
   {
     key: "space.count",
-    description: "How many spaces are open.",
+    description: "How many clusters are open.",
   },
   {
     key: "context.name",
-    description: "The context of the active space, when it has just one.",
+    description: "The context of the active cluster, when it has just one.",
   },
   {
     key: "context.mode",
@@ -46,7 +46,7 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: "editor.permanent",
     description:
-      "The active editor is its space's permanent one, which never closes or moves.",
+      "The active editor is its cluster's permanent one, which never closes or moves.",
   },
   {
     key: "editor.type",
@@ -77,7 +77,7 @@ export const WORKBENCH_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: "operationUndo",
     internal: true,
-    description: "The spaces that have an operation to undo.",
+    description: "The clusters that have an operation to undo.",
   },
   {
     key: "inputFocus",

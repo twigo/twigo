@@ -134,7 +134,7 @@ test("with the side bar shown the bar says neither the space, its mode nor its c
   const room = () =>
     (header()?.firstElementChild as HTMLElement).style.paddingLeft;
   const said = () => [
-    screen.queryByRole("button", { name: /^Switch space/ }) !== null,
+    screen.queryByRole("button", { name: /^Switch cluster/ }) !== null,
     screen.queryByRole("button", { name: /^Mode of/ }) !== null,
     header()?.getAttribute("data-color") ?? null,
     screen.queryByRole("button", { name: "Show the side bar" }) !== null,
@@ -169,7 +169,7 @@ test("only macOS keeps room for the window's buttons", async () => {
 
 test("the breadcrumb names the space and its scope and opens their pickers", async () => {
   const { workbench } = await mounted();
-  const space = screen.getByRole("button", { name: "Switch space, prod-eu" });
+  const space = screen.getByRole("button", { name: "Switch cluster, prod-eu" });
   expect(space.textContent).toBe("prod-eu");
   expect(space.querySelector("[data-color]")).toBeNull();
   expect(
@@ -196,7 +196,7 @@ test("the breadcrumb follows the space and its namespace scope", async () => {
       namespaces: ["payments"],
     }));
   });
-  const space = screen.getByRole("button", { name: "Switch space, staging" });
+  const space = screen.getByRole("button", { name: "Switch cluster, staging" });
   expect(space.textContent).toBe("staging");
   expect(
     screen.getByRole("button", { name: "Select namespace, payments" })
@@ -648,8 +648,8 @@ const parts = (label: string) =>
 test("a long name is cut in the middle: the first characters and the end stay, 28 in all, and a short one is whole", async () => {
   await inLongSpace();
   const name = "prod-eu + staging + dev + qa + kind-local";
-  expect(named("Switch space").textContent).toBe(name);
-  expect(parts("Switch space")).toEqual([
+  expect(named("Switch cluster").textContent).toBe(name);
+  expect(parts("Switch cluster")).toEqual([
     "prod-eu + stagin",
     "g + dev + qa ",
     "+ kind-local",
@@ -657,8 +657,8 @@ test("a long name is cut in the middle: the first characters and the end stay, 2
   cleanup();
 
   await mounted();
-  expect(parts("Switch space")).toEqual([]);
-  expect(named("Switch space").textContent).toBe("prod-eu");
+  expect(parts("Switch cluster")).toEqual([]);
+  expect(named("Switch cluster").textContent).toBe("prod-eu");
 });
 
 test("the first namespace is cut in the middle too, its end staying, and All namespaces is never cut", async () => {
@@ -690,7 +690,7 @@ test("with no active space the bar shows Go to whole, whatever the last space's 
     workbench.spaces.changes.emit();
   });
   measure(590);
-  expect(screen.queryByRole("button", { name: /^Switch space/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Switch cluster/ })).toBeNull();
   expect(goTo().textContent).toBe("Go to⌘P");
 });
 

@@ -249,7 +249,7 @@ test("a row's menu picks the colour of its own cluster, in a picker that has the
     { wrapper: inWorkbench(workbench) },
   );
   fireEvent.contextMenu(cluster("qa"));
-  fireEvent.click(screen.getByRole("menuitem", { name: /Set Space Colour/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Set Cluster Colour/ }));
   await act(() => new Promise((resolve) => setTimeout(resolve)));
   const picker = document.activeElement ?? document.body;
   expect(picker.getAttribute("placeholder")).toBe("Colour of qa");

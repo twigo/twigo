@@ -213,7 +213,7 @@ function Breadcrumb({
       {!bare && (
         <>
           <Crumb
-            label={`Switch space, ${name}`}
+            label={`Switch cluster, ${name}`}
             onClick={opening("ctx ")}
             className="font-medium"
           >

@@ -113,9 +113,9 @@ test("> puts what ran last first and remembers it in the backend", async () => {
 test("ctx lists the open spaces, then the other contexts by the file that defines them, in their colours", async () => {
   const { found, workbench, provider } = await items("ctx ");
   expect(found.map((item) => [item.group, item.label])).toEqual([
-    ["Open spaces", "prod-eu"],
-    ["Open spaces", "staging"],
-    ["Open spaces", "dev"],
+    ["Open clusters", "prod-eu"],
+    ["Open clusters", "staging"],
+    ["Open clusters", "dev"],
     ["~/.kube/config", "qa"],
     ["~/.kube/config", "analytics"],
     ["~/.kube/kind.yaml", "kind-local"],
@@ -234,7 +234,7 @@ test("ctx keeps its sections in order as it filters, best first in each", async 
   expect(found[1]?.matches).toEqual([{ start: 5, end: 6 }]);
   const some = await provider.items("a", NOWHERE);
   expect(some.map((item) => [item.group, item.label])).toEqual([
-    ["Open spaces", "staging"],
+    ["Open clusters", "staging"],
     ["~/.kube/config", "analytics"],
     ["~/.kube/config", "qa"],
     ["~/.kube/kind.yaml", "kind-local"],
