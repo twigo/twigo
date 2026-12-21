@@ -2824,7 +2824,7 @@ interface Command extends CommandDescriptor {
   The public keys:
   - `space.id`, `space.contexts`, `space.multiContext`, `space.count`
   - `context.name`, `context.readOnly`, `context.mode`, `context.unlocked`
-  - `listFocus`, `treeFocus` (a tree, which is also a list: left and right close and open), `editorFocus`, `inputFocus`
+  - `listFocus`, `editorFocus`, `inputFocus`
   - `pageFocus`: the focus is in the details or an object editor while their Overview view is shown, which the bare keys of 5.2 and the filter's `/` and Escape read
   - `object.filtered`: that page's filter holds text
   - `inQuickOpen`, `quickOpenToSide` (the open provider opens rows to the side), `quickOpenCanPickMany` (it takes ticked rows)
