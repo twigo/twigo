@@ -256,9 +256,8 @@ function secondsLeft(until: number): number {
 /**
  * Sonner's CSS for a window of 600 px or less spreads the list across it from
  * `--mobile-offset-left` and gives each toast the rest of its width, which
- * puts a card over the activity bar and the Explorer. An inline style wins
- * over it, so the list keeps its own width at its right offset, as in a wider
- * window.
+ * puts a card over the whole side bar. An inline style wins over it, so the
+ * list keeps its own width at its right offset, as in a wider window.
  */
 /** Under a dialog's z-50, where sonner's own sits over it and its buttons. */
 const LIST = {

@@ -335,7 +335,7 @@ test("the palette's Default and None send no value, and the current None sends n
   expect(fake.requests("command_plan")).toHaveLength(3);
 });
 
-test("the rail's menu offers the mode and the type", async () => {
+test("a space's menu offers the mode and the type", async () => {
   const { menus } = await testWorkbench();
   const commands = menus
     .groups("space/context")
@@ -523,7 +523,7 @@ test("a policy file's entry cannot be changed and says who set it", async () => 
   }
 });
 
-test("the rail's menu sets the mode and the type of the space it names", async () => {
+test("a space's menu sets the mode and the type of that space", async () => {
   const fake = threeSpaces();
   fake.action(AT_ONCE);
   const { commands, keys, quickAccess } = await testWorkbench(fake);

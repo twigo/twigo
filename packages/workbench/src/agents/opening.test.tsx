@@ -160,7 +160,7 @@ test("while the window has the focus, an open in the active space adds a tab beh
   expect(screen.queryByText("body of twigo://prod-eu/note/web")).toBeNull();
 });
 
-test("while the window has the focus, an open in another space adds the space to the rail and the tab there, however many spaces show first", async () => {
+test("while the window has the focus, an open in another space adds the space to the side bar and the tab there, however many spaces show first", async () => {
   const { workbench, open } = await mounted();
   const mine = await keysIn(workbench, "twigo://prod-eu/note/mine");
   open("qa", "twigo://qa/note/api");

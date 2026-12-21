@@ -198,7 +198,7 @@ test("a failed save reaches onError", async () => {
   expect(onError).toHaveBeenCalledWith(new Error("disk full"));
 });
 
-test("the rail hides a space whose context no source lists, and shows it again when it comes back", async () => {
+test("the side bar hides a space whose context no source lists, and shows it again when it comes back", async () => {
   const all = THREE;
   const { spaces, keys, fake } = await window(listing(all));
   expect(spaces.active?.id).toBe("prod-eu");
