@@ -8,10 +8,13 @@ import { stateOf } from "./words";
 export function forwardPlaces(forwards: Forwards) {
   return function useForwardPlaces(space: string): Places {
     useChanges(forwards.changes);
-    const running = forwards.running(space);
-    const failed = running.filter(
-      (forward) => stateOf(forward).tone === "error",
-    ).length;
+    // One that the cluster's mode refuses has ended, and is no failure.
+    const running = forwards
+      .running(space)
+      .filter(({ state }) => state.state !== "failed");
+    const failed = forwards
+      .ofSpace(space)
+      .filter((forward) => stateOf(forward).tone === "error").length;
     return {
       groups: [
         {
@@ -21,7 +24,7 @@ export function forwardPlaces(forwards: Forwards) {
               uri: forwardsUri({ space }),
               label: "Port forwards",
               icon: ArrowLeftRight,
-              ...(running.length > 0 && {
+              ...(failed + running.length > 0 && {
                 numbers: {
                   marked:
                     failed > 0

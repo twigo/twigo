@@ -70,7 +70,22 @@ test("forwards that failed are counted in red in place of the running ones", asy
   );
   core.told(at(3, { state: "failed", error: refused("prod-eu", "payments") }));
   await settle(2);
+  const failing = { marked: { tone: "error", count: 1, word: "failing" } };
+  expect(place()?.numbers).toEqual(failing);
+  core.told(at(1, { state: "stopped" }));
+  await settle(2);
+  expect(place()?.numbers).toEqual(failing);
+});
+
+test("a forward that the cluster's mode blocks neither runs nor fails", async () => {
+  const { core, place } = await mounted([
+    at(1, { state: "ready" }),
+    at(2, { state: "failed", error: refused("prod-eu", "payments") }),
+  ]);
   expect(place()?.numbers).toEqual({
-    marked: { tone: "error", count: 1, word: "failing" },
+    marked: { tone: "ok", count: 1, word: "running" },
   });
+  core.told(at(1, { state: "stopped" }));
+  await settle(2);
+  expect(place()?.numbers).toBeUndefined();
 });
