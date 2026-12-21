@@ -40,7 +40,6 @@ export type MenuId =
   | "agents/grant"
   | "agents/ask"
   | "agents/draft"
-  | "statusBar"
   | "menubar/file"
   | "menubar/edit"
   | "menubar/view"

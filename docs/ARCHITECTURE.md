@@ -2766,7 +2766,6 @@ interface Command extends CommandDescriptor {
   - `forward/context` (a row of the Port forwards page, 4.6)
   - `space/context` (a cluster's row in the side bar, 4.2)
   - `menubar/file`, `menubar/edit`, `menubar/view`, `menubar/go`, `menubar/window`, `menubar/help` (the native menu bar)
-  - `statusBar` (declared; nothing is in it yet)
 
   The native macOS menu is generated from the registry, replacing legacy `menu.ts`'s hand-written list.
 
