@@ -209,7 +209,7 @@ export class Workbench {
     );
   }
 
-  /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a tile's menu is about. */
+  /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a cluster row's menu is about. */
   actions(menu: MenuId, lookup: Lookup, args?: unknown): ActionGroups {
     return menuActions(this, menu, lookup, args);
   }

@@ -110,7 +110,11 @@ test("a row's dot and tooltip follow its connection, and only a cluster that is 
   fireEvent.focus(cluster("staging Reconnecting"));
   expect(screen.getByRole("tooltip").textContent).toBe("staging⌘2Reconnecting");
 
-  staging = { tone: "error", label: "Unauthorized" };
+  staging = {
+    tone: "error",
+    label: "Unauthorized",
+    failing: { count: 2, words: "2 pods failing" },
+  };
   changed();
   expect(dot("staging Unauthorized", "Unauthorized")?.classList).toContain(
     "bg-error",

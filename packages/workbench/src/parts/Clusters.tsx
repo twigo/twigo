@@ -47,8 +47,11 @@ const FOLD = appKey("parts/clusters", {
 const NOTE_ROW =
   "relative isolate flex h-[26px] w-full items-center pr-3.5 pl-9 text-left text-xs text-support outline-none before:absolute before:inset-x-1.5 before:inset-y-0 before:-z-10 before:rounded-md hover:before:bg-row-hover focus-visible:shadow-[inset_var(--focus-ring)]";
 
-const failingOf = (state: SpaceConnection | undefined): number =>
-  state?.failing && "count" in state.failing ? state.failing.count : 0;
+/** What a row says fails: nothing where the cluster is not reached, since that count is an old one. */
+const countedOf = (state: SpaceConnection | undefined) =>
+  state?.failing && state.tone !== "error" && "count" in state.failing
+    ? state.failing
+    : undefined;
 
 /**
  * The open clusters by name (ARCHITECTURE 4.2), the active one as a card with
@@ -79,7 +82,7 @@ export function Clusters() {
     (open && (all || index < SHOWN || list.length === SHOWN + 1));
   const hidden = list.filter((space, index) => !shows(space, index));
   const failing = hidden.reduce(
-    (sum, space) => sum + failingOf(spaceStatus.get(space.id)),
+    (sum, space) => sum + (countedOf(spaceStatus.get(space.id))?.count ?? 0),
     0,
   );
   const openCluster = () => {
@@ -192,8 +195,7 @@ function ClusterRow({
   const access = accessOfSpace(catalog, space);
   const lock = lockOf(access);
   const state = spaceStatus.get(space.id);
-  const failing = state?.failing;
-  const counted = failing && "count" in failing ? failing : undefined;
+  const counted = countedOf(state);
   const binding = keybindings.primary(
     `workbench.action.selectSpace${String(index + 1)}`,
   );
@@ -256,7 +258,7 @@ function ClusterRow({
                 />
               )}
               <span className="ml-auto flex shrink-0 items-center">
-                {counted && counted.count > 0 ? (
+                {counted ? (
                   <Failing count={counted.count} words={counted.words} />
                 ) : (
                   state &&
@@ -288,8 +290,8 @@ function ClusterRow({
               {state && <span className="text-support">{state.label}</span>}
               {counted && <span className="text-support">{counted.words}</span>}
             </div>
-            {failing?.uncounted && (
-              <p className="max-w-sm text-support">{failing.uncounted}</p>
+            {state?.failing?.uncounted && (
+              <p className="max-w-sm text-support">{state.failing.uncounted}</p>
             )}
           </TooltipContent>
         </Tooltip>
