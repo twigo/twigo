@@ -1246,7 +1246,7 @@ What it lists is data: a feature registers a source of places (`views.registerPl
 The workbench joins the sources in their order into one tree with one tab stop and keeps what the person folds per space.
 `kube` registers five: the home, the port-forwards, the Helm releases, the lists the person pinned (4.4), and the kinds under captions, the built-in ones in Lens's order.
 Every kind has an icon, a custom one the first letter of its name; up to 10 custom kinds show as one list, and more come by API group, folded.
-Storage and Access Control start folded, and a caption that is folded says how many of its rows' objects fail.
+Storage and Access Control start folded, and a caption that is folded says how many fail under it, Workloads by its pods and Cluster by its nodes.
 A row says how many objects its kind has in the space's scope and, before that, how many of them fail, or wait where none fails (3.2); a kind that has none waits behind `N empty` at its caption, but the one whose list is active.
 Such a row never leaves by itself while the bar shows, since a list whose rows go under the pointer opens the wrong one: a kind that falls to zero keeps its row, with a quiet 0, until the scope changes, the space is shown again or the person hides the empty ones.
 Under the pointer a row says what types it in quick access, `:deploy`.
@@ -2238,7 +2238,7 @@ Extensions add commands, not prefixes.
     The content is `visibility: hidden` as well, so the buttons of such a toast are out of the tab order and the accessibility tree while the stack is closed, and a hover gives them back; the box itself stays a tab stop, as sonner gives every toast `tabindex=0`, and focusing it shows the app's focus ring and nothing to press.
     A toast past the three that show, which sonner draws at no opacity even while the stack is open, is `visibility: hidden` whole, so neither it nor its buttons take the focus.
     A window of 600 px or less, where sonner reads other offsets and spreads the list across the window from its left offset, gets the same offsets and the same place, the toaster's own width at the right, so no list box reaches across the window.
-    A card is 356 px wide, sonner's own width, at 12 px from the right edge and the window has no minimum width, so in a narrow one it covers what is at the right: below 586 px the Explorer's right edge, 106 px of it at 480 px, and below 416 px the space rail's (Chromium in the browser mode, 2026-12-07, with the Explorer at its minimum of 170 px).
+    A card is 356 px wide, sonner's own width, at 12 px from the right edge and the window has no minimum width, so in a narrow one it covers what is at the right: below 624 px the side bar's right edge, 48 px of it at 576 px and 88 px at 480 px (Chromium in the browser mode, 2026-12-22, with the side bar at its first width of 256 px, which gives way below a window of 576 px, to its least 200 px at 520 px).
     An offer sent again with its id changes the words of its toast, and a withdrawn one takes its toast down.
     The buttons answer with the revision their toast was drawn with, not the one the window holds, since sonner shows a replacement one timer tick after the window has it (2.0.8), and a click in that gap answers what the person read.
     Offers belong to the page: they outlive the terminal's tab and end with the page, a reload included.
