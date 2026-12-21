@@ -18,6 +18,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Only the README names the maintainer's products (docs/decisions/neutral-core.md)
+        run: |
+          status=0
+          git grep -n -i -E 'segla|lodia|(^|[^[:alnum:]_])sgl([^[:alnum:]_]|$)' -- \
+            ':!README.md' ':!docs/reviews' ':!.github/workflows/ci.yml' || status=$?
+          test "$status" -eq 1 # git grep's exit status when nothing matches
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           cache: true

@@ -52,8 +52,9 @@ Decisions taken with the owner on 2026-11-14, after the [strategic review](revie
    The UI, extensions and the MCP server always go through it.
    A terminal goes through a policy proxy where its context is not read-write when it starts, or the admin's policy file says so, and runs with the person's own kubeconfig on a read-write context.
    The proxy guards against accidents but is not a security boundary (6.4).
-4. **An open core that names no vendor.**
-   The core never mentions Segla or any cloud.
+4. **An open core that favours no vendor.**
+   The products that Twigo's maintainer works on are named in the README, and CI keeps their names out of everything else but the dated reviews ([decision](decisions/neutral-core.md)).
+   Another vendor's name is there only to work with that vendor's tool: a credential plugin, a controller's objects, an agent's configuration.
    Providers attach only through the extension API.
 5. **Lazy everything.**
    No cluster connection, exec plugin, extension or watch starts until the user needs it.
@@ -78,7 +79,7 @@ The sources are in the appendix.
 | Extension API removed, rewritten or put behind a paywall; extensions break with each host React/MobX bump                                               | Lens 2024.9 and 2026.10, Freelens 2.0              | Versioned WIT kept side by side (Zed), no host libraries shared as implicit API, a fixture extension in CI (5.3)                                                                                                        |
 | In-process plugins with no boundary; malware in plugin stores                                                                                           | Headlamp, Backstage, Obsidian, VS Code (GlassWorm) | WASM sandbox, capabilities declared and granted, signed packages, nothing executes in the workbench DOM (5.3, 5.6)                                                                                                      |
 | A local proxy that breaks SOCKS, bastion and corporate proxies                                                                                          | Freelens #766, Lens #6063                          | No proxy in the UI path. The core talks to the API server directly through the kubeconfig proxy settings (6.3)                                                                                                          |
-| Projects that died with their only sponsor                                                                                                              | Octant, Monokle, Kubernetic, Seabird               | Vendor-neutral core; Segla is an extension, not a dependency (0.2)                                                                                                                                                      |
+| Projects that died with their only sponsor                                                                                                              | Octant, Monokle, Kubernetic, Seabird               | Vendor-neutral core: no sponsor's product is in it (0.2)                                                                                                                                                                |
 
 Worth taking:
 
@@ -2924,6 +2925,7 @@ interface types {
   record token-cred { token: string, expires-at: option<u64> }
   record cert-cred { cert-pem: string, key-pem: string, expires-at: option<u64> }
   variant credential { token(token-cred), client-cert(cert-cred) }   // stays in Rust
+  record resolved { credential: credential, ca-data: option<list<u8>> }   // the CA too, where only the credential's source holds it
   record http-request { method: string, url: string, headers: list<tuple<string, string>>, body: option<list<u8>> }
   record http-response { status: u16, headers: list<tuple<string, string>>, body: list<u8> }
 }
@@ -2936,7 +2938,7 @@ interface host-ui      { notify: func(level: string, msg: string); quick-pick: f
 
 interface cluster-provider {
   list-clusters: func() -> result<list<cluster>, string>;
-  resolve-credential: func(cluster-id: string) -> result<credential, string>;
+  resolve-credential: func(cluster-id: string) -> result<resolved, string>;
 }
 interface handlers {
   execute-command: func(id: string, args-json: string) -> result<string, string>;
@@ -2953,24 +2955,24 @@ world extension {
 ### 5.4 Manifest and contribution points
 
 ```jsonc
-// extension.json (Segla example; the extension itself lives outside this repository)
+// extension.json of a Cluster API provider
 {
-  "id": "segla.segla",
+  "id": "twigo.capi",
   "version": "0.1.0",
   "engines": { "twigo": "^0.1.0", "api": "0.1" },
-  "component": "segla.wasm",
+  "component": "capi.wasm",
   "capabilities": {
-    "http": ["https://api.segla.io"],
-    "auth": { "oauth": { "issuer": "https://auth.segla.io" } },
-    "kube": { "contexts": "provided", "resources": ["nodes", "pods"], "verbs": ["get", "list", "watch"] },
-    "secrets": true, // the extension's own keychain namespace, not Kubernetes Secrets
+    // "chosen": contexts the person picks; "provided": contexts the extension lists
+    "kube": [
+      { "contexts": "chosen", "resources": ["clusters.cluster.x-k8s.io"], "verbs": ["list", "create"] },
+      { "contexts": "chosen", "resources": ["secrets"], "verbs": ["get"] }, // a grant of its own (5.6)
+    ],
   },
   "contributes": {
-    "clusterProviders": [{ "id": "segla", "title": "Segla", "icon": "segla.svg", "create": "segla.createCluster" }],
-    "commands": [{ "id": "segla.createCluster", "title": "Create cluster", "category": "Segla" }],
-    "forms": [{ "id": "segla.createCluster", "schema": "forms/create-cluster.schema.json" }],
-    "configuration": { "segla.organization": { "type": "string" } },
-    "mcpServers": [{ "id": "segla", "url": "https://api.segla.io/mcp", "auth": "provider:segla" }], // v1.x
+    "clusterProviders": [{ "id": "capi", "title": "Cluster API", "icon": "capi.svg", "create": "capi.createCluster" }],
+    "commands": [{ "id": "capi.createCluster", "title": "Create cluster", "category": "Cluster API" }],
+    "forms": [{ "id": "capi.createCluster", "schema": "forms/create-cluster.schema.json" }],
+    "configuration": { "capi.namespace": { "type": "string" } },
   },
 }
 ```
@@ -3035,7 +3037,7 @@ A section takes over a core one only by naming its id in `replaces`, and its hea
   - `Provider { provider, clusterId, server, caData }`, whose credentials come from the provider's `resolve-credential`.
     The token or certificate stays in Rust, is cached until 60 s before it expires, and is refreshed on 401.
   - Unlike Lens and Headlamp, **providers never write kubeconfig files**.
-    "Export to kubeconfig" is an explicit command; for Segla it writes an exec entry for `sgl cluster credentials <label>`.
+    "Export to kubeconfig" is an explicit command, and writes an exec entry for the provider's own CLI.
 - **Metadata from kubeconfig** `extensions` (name `twigo`): `color`, `tags`, `readOnly`, `environment`, `order`.
   Twigo reads it and never writes it.
   Each field is read on its own, so a value Twigo does not know drops only that field; `readOnly` alone reads anything but `false` as a lock, and `environment` counts only as Production or Staging, which tighten (6.4).
@@ -3047,30 +3049,40 @@ A section takes over a core one only by naming its id in `replaces`, and its hea
   Submit goes to the provider's handler, which reports progress, and the new cluster appears in the catalog once the provider lists it.
   The core knows nothing about any provider.
 
-**Segla, end to end, as a test of the model:**
+**A Cluster API provider, end to end, as a test of the model:**
 
-1. Sign-in uses the host's `oauth-loopback` (RFC 8252).
-   The refresh token goes to the keychain under the extension's namespace.
-2. `list-clusters` calls Segla's GraphQL API, which is in its `http` grant.
-3. `resolve-credential` mints a short-lived cluster token, using the same RFC 8693 exchange that `sgl` uses.
-4. "Segla: Create cluster" is a tier-0 form whose submit is handled in tier 1.
-5. Segla's remote MCP server is declared in the manifest and re-exposed through Twigo's MCP gateway (v1.x).
-   The provider's auth stays in Rust.
-6. Nothing Segla-specific lives in this repository.
+1. The person picks the contexts of their management clusters, and the `kube` grant covers those alone.
+   What the extension asks through `host-kube` goes out as that context's user, so it has no sign-in of its own.
+2. `list-clusters` lists the `Cluster` objects there, and takes each one's server from `spec.controlPlaneEndpoint` ([cluster_types.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/api/core/v1beta2/cluster_types.go#L490-L492)).
+3. `resolve-credential` reads the cluster's `<name>-kubeconfig` Secret, as `clusterctl get kubeconfig` does ([workload_cluster.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/cmd/clusterctl/client/cluster/workload_cluster.go#L46-L61)), and returns the credential and the CA in it.
+   Every control plane provider has to write that Secret ([contract](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/docs/book/src/developer/providers/contracts/control-plane.md#cluster-kubeconfig-management)), so the extension needs to know none of them.
+   The certificate Cluster API's own helper puts there is an administrator's, of `system:masters` ([kubeconfig.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/util/kubeconfig/kubeconfig.go#L57-L62)); as nothing marks the context, it opens `guarded`, and its first write asks what it is (6.4).
+4. "Cluster API: Create cluster" is a tier-0 form whose submit, in tier 1, creates a `Cluster` from a `ClusterClass`.
+   That is a write to the management cluster through `host-kube`, so it passes that context's policy layer (6.4).
+5. Nothing of Cluster API lives in the core.
+
+**A hosted platform's provider** differs in where it signs in and what it asks:
+
+- Sign-in uses the host's `oauth-loopback` (RFC 8252).
+  The refresh token goes to the keychain under the extension's namespace, which the `secrets` capability gives and which is not Kubernetes Secrets.
+- `list-clusters` calls the platform's API, which is in the extension's `http` grant.
+- `resolve-credential` mints a short-lived cluster token, by an RFC 8693 exchange for example.
+- The platform's remote MCP server is declared under `mcpServers` and re-exposed through Twigo's MCP gateway (v1.x).
+  The provider's auth stays in Rust.
 
 ### 5.6 Distribution and trust
 
 - **The registry** is an index repository.
   CI builds every package from its tagged source, as `zed-industries/extensions` does.
 - Packages are signed (minisign or Sigstore) and verified against their SHA-256 at install.
-- Users and policy can add registries (Segla's, for example) and allowlists.
+- Users and policy can add registries (a company's own, for example) and allowlists.
   The core ships no proprietary registry.
-- **Install** shows the requested capabilities in plain words, for example "talk to api.segla.io" or "read nodes and pods in contexts it provides".
+- **Install** shows the requested capabilities in plain words, for example "read Secrets in the contexts you choose" or "talk to api.example.com".
   Kubernetes `secrets` are never covered by a wildcard: reading them is a separately named grant.
   The user grants them, and they can be narrowed or revoked later in the extension's page.
 - **Updates** keep the grants.
   A new capability triggers a new prompt.
-- **Built-in first-party extensions** live in `extensions/`: the fixture extension, and later Flux, Argo CD, cert-manager and NATS.
+- **Built-in first-party extensions** live in `extensions/`: the fixture extension, the Cluster API provider, and later Flux, Argo CD, cert-manager and NATS.
   They use the public API only, so the API is proven before third parties rely on it.
 
 ## 6. Auth, security and read-only enforcement
@@ -3410,7 +3422,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   6. nothing marks it: `guarded`, source `unmarked`, until someone says what it is.
 
   The mode is read for every request, so a change reaches clients already built.
-  A provider's lock (Segla can mark production clusters), `guarded` or `read-only` and never `read-write`, joins these locks when a provider lists contexts (5.5); until then the policy has no code for it ([decision](decisions/policy-names-what-exists.md)).
+  A provider's lock (it can mark its production clusters), `guarded` or `read-only` and never `read-write`, joins these locks when a provider lists contexts (5.5); until then the policy has no code for it ([decision](decisions/policy-names-what-exists.md)).
   The person's "no type" holds whatever the kubeconfig says, and with no other lock leaves the context unmarked again.
 
 - **A context nobody marked** lets through what `guarded` does, reads, dry runs, Secret reads and port-forwards, and no actor's write or exec, the UI's included, whatever approval it carries: the gate refuses it as `unmarked`, and so a dry run to a group-version kube-apiserver may not serve itself, which the classification above takes for a write.
@@ -3953,7 +3965,7 @@ Best effort:
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
 7. **Extensions** (D3, D4), last by D14:
-   - tiers 0 and 1, the WIT API at `0.x` (unstable; release builds load allowlisted IDs only), cluster providers and the fixture extension; private at first, with the Segla extension as the first consumer and no public registry yet;
+   - tiers 0 and 1, the WIT API at `0.x` (unstable; release builds load allowlisted IDs only), cluster providers and the fixture extension; private at first, with a Cluster API provider as the first consumer and no public registry yet;
    - the public extension API: the WIT freezes at `1.0`, plus the registry, tier 2 frames, tier 3 processes (including actions) and the k9s `plugins.yaml` importer;
    - built-in extensions: Flux, Argo CD, cert-manager, and NATS (D1);
    - the MCP gateway for remote servers that extensions contribute.
@@ -3965,8 +3977,8 @@ Best effort:
 | The api connection carries every request and log of a cluster, and watch connections its watches                                | A dead or slow connection stalls what it carries; streams wait once a server's limit is reached | Keep-alive pings; every connection is retired on wake and on a network change that moves its route, and a watch connection alone when its probe fails over HTTP/2, or every one when it fails over HTTP/1.1; one stream counter per context, below every actor, keeps logs, proxied streams and requests within 76 streams of the api connection and watches within 1,000 and what 24 watch connections take, and shows `queued`; the hub reads every stream at once (3.2, [HTTP/2 spike](spikes/http2.md)). |
 | Table watch edge cases: columns only in the first event, conversion fallbacks, aggregated APIs without Table, frozen date cells | Wrong or missing columns                                                                        | Decoder conformance tests against kind 1.33 to 1.37 plus aggregated API fixtures; fall back to metadata columns.                                                                                                                                                                                                                                                                                                                                                                                             |
 | WebKit and WebKitGTK performance (virtualized tables, Monaco, WebGL context loss)                                               | Linux feels slower than macOS                                                                   | The budgets run on macOS for now; the release work brings them to Linux and CI. DOM fallback for xterm; Monaco loads lazily.                                                                                                                                                                                                                                                                                                                                                                                 |
-| Component-model maturity (WASI 0.3 async is new; jco output is large; TinyGo limits)                                            | Extension authoring friction                                                                    | The host drives async through imports; the Rust SDK comes first; TS SDK after the API freeze; the Segla extension proves the model before it opens.                                                                                                                                                                                                                                                                                                                                                          |
-| Exec auth diversity: device code, browser, Teleport, Pinniped, SSO chains                                                       | "Can't connect" in the first minute                                                             | A test matrix with EKS, GKE, AKS, kubelogin (all modes), oidc-login and Segla; interactive classification; a visible sign-in panel.                                                                                                                                                                                                                                                                                                                                                                          |
+| Component-model maturity (WASI 0.3 async is new; jco output is large; TinyGo limits)                                            | Extension authoring friction                                                                    | The host drives async through imports; the Rust SDK comes first; TS SDK after the API freeze; the Cluster API provider proves the model before it opens.                                                                                                                                                                                                                                                                                                                                                     |
+| Exec auth diversity: device code, browser, Teleport, Pinniped, SSO chains                                                       | "Can't connect" in the first minute                                                             | A test matrix with EKS, GKE, AKS, kubelogin (all modes) and oidc-login; interactive classification; a visible sign-in panel.                                                                                                                                                                                                                                                                                                                                                                                 |
 | Sandboxed-frame IPC isolation on Linux                                                                                          | A malicious tier-2 frame invokes commands                                                       | The M0 spike showed that a sandboxed frame invokes nothing on WebKitGTK and macOS, and CI repeats it on every Tauri and wry update ([isolation spike](spikes/tauri-isolation.md)); frames never get `allow-same-origin`, and the relay passes only data.                                                                                                                                                                                                                                                     |
 | Prompt injection through cluster text; approval fatigue                                                                         | An agent causes a write                                                                         | An agent only reads through Twigo, under the person's grants, and a change it wants is a draft the person applies with its diff (D15); the tools say that cluster text is data; audit.                                                                                                                                                                                                                                                                                                                       |
 | Scope: chasing Lens's list feature by feature                                                                                   | A late, shallow MVP                                                                             | The MVP list above is the contract. Everything else waits for v1.x.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
