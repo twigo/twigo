@@ -80,8 +80,10 @@ export interface DataGridProps<R, G> {
   readonly header?: boolean;
   /** Widths the user dragged or fitted, by column id. */
   readonly widths?: Readonly<Record<string, number>>;
+  /** Without it the columns have no edges to drag. */
   readonly onResize?: (column: string, width: number) => void;
   readonly sort?: GridSort | null;
+  /** Without it the column titles are no buttons. */
   readonly onSort?: (sort: GridSort) => void;
   /** Items in the sequence: rows, and group headers when grouped. */
   readonly length: number;
@@ -654,12 +656,13 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
               {...(order === 0 &&
                 holding && { held: marking ? MARK_WIDTH : 0 })}
               sort={sort}
-              onSort={(next) => {
-                onSort?.(next);
-              }}
-              onResize={(width) => {
-                onResize?.(column.id, width);
-              }}
+              onSort={onSort}
+              onResize={
+                onResize &&
+                ((width) => {
+                  onResize(column.id, width);
+                })
+              }
               onFit={() => {
                 if (element)
                   onResize?.(column.id, fitWidth(element, column.id));

@@ -899,6 +899,28 @@ test("a header is a column header with a button that sorts, and a double click o
   expect(handlers.onResize).toHaveBeenCalledWith("Name", expect.any(Number));
 });
 
+test("the titles of a grid that is neither sorted nor sized are words, with no button and no edge", () => {
+  render(
+    <DataGrid<Pod, string>
+      label="Pods"
+      columns={[{ id: "Name", title: "Name", width: 200, grow: true }]}
+      query=""
+      {...list(ITEMS)}
+      onRange={() => undefined}
+      cell={(pod) => pod.name}
+      group={(value) => value}
+      selected={undefined}
+      onSelect={() => undefined}
+      onActivate={() => undefined}
+      loading={false}
+    />,
+  );
+  const name = screen.getByRole("columnheader", { name: "Name" });
+  expect(name.hasAttribute("aria-sort")).toBe(false);
+  expect(within(name).queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("separator")).toBeNull();
+});
+
 function doubleClick(target: Element, first: Element = target) {
   fireEvent.mouseDown(first, { detail: 1 });
   fireEvent.mouseUp(first, { detail: 1 });
