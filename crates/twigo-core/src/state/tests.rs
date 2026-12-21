@@ -51,7 +51,7 @@ fn values_come_back_after_a_restart() {
     assert_eq!(snapshot.spaces["kind-a"]["namespaces"], r#"["default"]"#);
     assert!(snapshot.spaces["kind-b"].is_empty());
     let ids: Vec<String> = reopened.spaces().into_iter().map(|s| s.id).collect();
-    assert_eq!(ids, ["kind-b", "kind-a"], "the rail's order");
+    assert_eq!(ids, ["kind-b", "kind-a"], "in the order they were opened");
 }
 
 #[test]
@@ -81,6 +81,41 @@ fn opening_a_context_twice_gives_one_space() {
     let first = state.open_space("kind-a");
     assert_eq!(state.open_space("kind-a"), first);
     assert_eq!(state.spaces(), [first]);
+}
+
+#[test]
+fn a_closed_space_is_off_the_list_and_opens_again_at_its_end_with_what_it_remembers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, state) = store(&dir);
+    let ids = |state: &State| -> Vec<String> { state.spaces().into_iter().map(|s| s.id).collect() };
+    for context in ["kind-a", "kind-b"] {
+        state.open_space(context);
+    }
+    state
+        .set(vec![entry(Some("kind-a"), "layout", "1")])
+        .unwrap();
+    state.close_space("kind-a", Timestamp::now()).unwrap();
+    assert_eq!(ids(&state), ["kind-b"]);
+    for not_open in ["kind-a", "kind-c"] {
+        let refused = state.close_space(not_open, Timestamp::now());
+        assert!(matches!(refused, Err(Error::NoSpace(id)) if id == not_open));
+    }
+    state
+        .set(vec![entry(Some("kind-a"), "recent", "2")])
+        .unwrap();
+    state.flush().unwrap();
+    drop(state);
+
+    let state = opened(path.clone());
+    assert_eq!(ids(&state), ["kind-b"]);
+    let kept = state.snapshot().spaces["kind-a"].clone();
+    assert_eq!((&*kept["layout"], &*kept["recent"]), ("1", "2"));
+    assert_eq!(state.open_space("kind-a").id, "kind-a");
+    assert_eq!(ids(&state), ["kind-b", "kind-a"]);
+    assert_eq!(state.snapshot().spaces["kind-a"], kept);
+    state.flush().unwrap();
+    drop(state);
+    assert_eq!(ids(&opened(path)), ["kind-b", "kind-a"]);
 }
 
 #[test]
@@ -192,6 +227,27 @@ fn a_space_missing_for_ninety_days_of_readings_is_dropped_as_the_store_opens() {
     assert_eq!(ids(&reopen()), ["kind-kept"]);
 }
 
+#[test]
+fn a_space_closed_for_ninety_days_of_readings_is_dropped_as_the_store_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, state) = store(&dir);
+    state.open_space("kind-a");
+    let listed = HashSet::new();
+    let closed = Timestamp::now();
+    let day = |n: i64| closed + SignedDuration::from_hours(n * 24);
+    state.close_space("kind-a", closed).unwrap();
+    state.saw(&listed, day(89));
+    state.flush().unwrap();
+    drop(state);
+
+    let state = opened(path.clone());
+    assert!(state.snapshot().spaces.contains_key("kind-a"));
+    state.saw(&listed, day(90));
+    state.flush().unwrap();
+    drop(state);
+    assert!(opened(path).snapshot().spaces.is_empty());
+}
+
 struct Probe;
 
 const PROBE: &[Registered] = &[Registered::of::<Probe>()];
@@ -296,12 +352,14 @@ fn kept_forwards() -> Saved {
 const SIZES: &str = r#"{"version":1,"value":{"sidebar":300}}"#;
 const ZOOM: &str = r#"{"version":1,"value":1.1}"#;
 const NAMESPACES_BILLING: &str = r#"{"version":1,"value":["billing"]}"#;
+const NAMESPACES_STOCK: &str = r#"{"version":1,"value":["stock"]}"#;
 const RECENT_BOOKS: &str = r#"{"version":1,"value":[{"uri":"twigo://kind-b/object/apps/v1/deployments/ledger/books","title":"books"}]}"#;
 
 #[test]
 fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     let saw: Timestamp = "2026-11-20T10:00:00Z".parse().unwrap();
     let since: Timestamp = "2026-11-01T08:00:00Z".parse().unwrap();
+    let closed: Timestamp = "2026-11-19T17:30:00Z".parse().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("read.json");
     std::fs::write(&path, KEPT).unwrap();
@@ -311,20 +369,33 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     assert_eq!(snapshot.app["window/zoom"], ZOOM);
     assert_eq!(snapshot.spaces["kind-a"]["namespaces"], NAMESPACES_BILLING);
     assert_eq!(snapshot.spaces["kind-b"]["recent"], RECENT_BOOKS);
+    assert_eq!(snapshot.spaces["kind-c"]["namespaces"], NAMESPACES_STOCK);
     let ids: Vec<String> = read.spaces().into_iter().map(|s| s.id).collect();
     assert_eq!(ids, ["kind-a", "kind-b"]);
     {
         let data = read.inner.lock();
         assert_eq!(data.file.saw, Some(saw));
-        let missing: Vec<_> = data.file.spaces.iter().map(|s| s.missing_since).collect();
-        assert_eq!(missing, [None, Some(since)]);
+        let away: Vec<_> = data
+            .file
+            .spaces
+            .iter()
+            .map(|s| (s.missing_since, s.closed))
+            .collect();
+        assert_eq!(
+            away,
+            [(None, None), (Some(since), None), (None, Some(closed))]
+        );
     }
     assert_eq!(read.section::<SavedForwards>("kind-a"), kept_forwards());
     assert_eq!(next_id(&read, 0), twigo_ipc::ForwardId(8));
     let named = read.named();
     assert_eq!(
+        named.contexts,
+        BTreeSet::from(["kind-a", "kind-b", "kind-c"].map(str::to_owned))
+    );
+    assert_eq!(
         named.namespaces,
-        BTreeSet::from(["billing", "ledger", "shop"].map(str::to_owned))
+        BTreeSet::from(["billing", "ledger", "shop", "stock"].map(str::to_owned))
     );
     assert_eq!(
         named.objects,
@@ -335,19 +406,22 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     let written = opened(path.clone());
     written.open_space("kind-a");
     written.open_space("kind-b");
+    written.open_space("kind-c");
+    written.close_space("kind-c", closed).unwrap();
     written
         .set(vec![
             entry(None, "parts/sizes", SIZES),
             entry(None, "window/zoom", ZOOM),
             entry(Some("kind-a"), "namespaces", NAMESPACES_BILLING),
             entry(Some("kind-b"), "recent", RECENT_BOOKS),
+            entry(Some("kind-c"), "namespaces", NAMESPACES_STOCK),
         ])
         .unwrap();
     written
         .set_section::<SavedForwards>("kind-a", &kept_forwards())
         .unwrap();
     assert_eq!(next_id(&written, 6), twigo_ipc::ForwardId(7));
-    let listed: HashSet<String> = HashSet::from(["kind-a".to_owned()]);
+    let listed: HashSet<String> = HashSet::from(["kind-a", "kind-c"].map(str::to_owned));
     written.saw(&listed, since);
     written.saw(&listed, saw);
     written.flush().unwrap();

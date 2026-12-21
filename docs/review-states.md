@@ -743,7 +743,7 @@ echo '{{{' > $seed/data/state.json
 ```
 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/state-unreadable pnpm --filter @twigo/desktop browser`.
-The page opens with a notification: `Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
+The page opens with a notification: `Twigo could not read its saved state, so it started without it: the clusters you opened and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
 The run's `data` holds `state.json.unreadable` beside a new `state.json`.
 Undo: `rm -r $seed`.
 

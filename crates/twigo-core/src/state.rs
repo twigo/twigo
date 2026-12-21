@@ -1,5 +1,5 @@
 //! The state store (ARCHITECTURE 4.8): what the UI leaves behind, such as
-//! layouts and recent items, and the spaces the rail shows. It lives in
+//! layouts and recent items, and the spaces the person opened. It lives in
 //! memory and in one JSON file, which a thread of its own rewrites
 //! atomically a moment after a change; [`State::flush`] writes at once, for
 //! the app's exit.
@@ -34,11 +34,12 @@ pub(crate) use section::{Registered, Section};
 const WRITE_DELAY: Duration = Duration::from_secs(1);
 
 /// A space is dropped, with its state, as the store opens once the catalog
-/// has been noted this long after it first lacked one of its contexts, and
-/// lacked it every time in between. Only a noting moves the clock: each
-/// run's first reading of the sources and each change of the catalog. So a
-/// context back at the first reading after a long break keeps its space.
-const MISSING: SignedDuration = SignedDuration::from_hours(90 * 24);
+/// has been noted this long after the space was closed, or after the catalog
+/// first lacked one of its contexts, and lacked it every time in between.
+/// Only a noting moves the clock: each run's first reading of the sources and
+/// each change of the catalog. So a context back at the first reading after a
+/// long break keeps its space, and so does opening a closed one again.
+const AWAY: SignedDuration = SignedDuration::from_hours(90 * 24);
 
 /// Bumped when the file's shape changes; a file of another version is set
 /// aside, and the store starts empty.
@@ -59,6 +60,7 @@ const RECENT_VERSION: u32 = 1;
 
 #[derive(Debug, Default)]
 pub(crate) struct Named {
+    pub contexts: BTreeSet<String>,
     pub namespaces: BTreeSet<String>,
     pub objects: BTreeSet<String>,
 }
@@ -168,7 +170,7 @@ fn list_scope(uri: &str) -> Vec<String> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("no space {0:?}")]
+    #[error("no cluster {0:?} is open")]
     NoSpace(String),
     #[error("{0:?} is set only through its command")]
     Reserved(String),
@@ -214,7 +216,7 @@ struct File {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saw: Option<Timestamp>,
     app: BTreeMap<String, Box<RawValue>>,
-    /// In the rail's order.
+    /// The open ones in the order the person sees them, among the closed.
     spaces: Vec<SpaceRecord>,
 }
 
@@ -225,6 +227,10 @@ struct SpaceRecord {
     /// Since when a context of the space has been missing from the sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     missing_since: Option<Timestamp>,
+    /// When the person closed the space, which stays off the list until it is
+    /// opened again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<Timestamp>,
     state: BTreeMap<String, Box<RawValue>>,
 }
 
@@ -236,14 +242,19 @@ impl SpaceRecord {
             contexts: self.contexts.clone(),
         }
     }
+
+    /// Since when nobody can have used the space.
+    fn away_since(&self) -> Option<Timestamp> {
+        self.missing_since.into_iter().chain(self.closed).min()
+    }
 }
 
 impl State {
-    /// Reads the file at `path`, and drops the spaces whose contexts have
-    /// been missing too long: here, before the webview reads any, so it
-    /// never holds a space the store has dropped. A file that cannot be read
-    /// as state is moved aside, so the app starts, with nothing remembered.
-    /// `sections` are the features that keep state here.
+    /// Reads the file at `path`, and drops the spaces that have been [`AWAY`]
+    /// too long: here, before the webview reads any, so it never holds a
+    /// space the store has dropped. A file that cannot be read as state is
+    /// moved aside, so the app starts, with nothing remembered. `sections`
+    /// are the features that keep state here.
     pub(crate) fn open(path: PathBuf, sections: &'static [Registered]) -> Self {
         Self::open_with(path, WRITE_DELAY, sections)
     }
@@ -253,8 +264,8 @@ impl State {
         if let Some(saw) = file.saw {
             file.spaces.retain(|record| {
                 record
-                    .missing_since
-                    .is_none_or(|since| saw.duration_since(since) < MISSING)
+                    .away_since()
+                    .is_none_or(|since| saw.duration_since(since) < AWAY)
             });
         }
         let inner = Arc::new(Inner {
@@ -311,13 +322,14 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// The namespaces the spaces are on, and the namespaces and the names of
-    /// the objects their sections and their recent editors name, as far as
-    /// they read back.
+    /// The contexts of the spaces, closed ones too, the namespaces they are
+    /// on, and the namespaces and the names of the objects their sections and
+    /// their recent editors name, as far as they read back.
     pub(crate) fn named(&self) -> Named {
         let data = self.inner.lock();
         let mut named = Named::default();
         for record in &data.file.spaces {
+            named.contexts.extend(record.contexts.iter().cloned());
             let chosen = record
                 .state
                 .get(NAMESPACES)
@@ -422,20 +434,22 @@ impl State {
         Ok(())
     }
 
-    /// The spaces the rail shows, in its order.
+    /// The open spaces, in the order the person sees them.
     pub fn spaces(&self) -> Vec<Space> {
         self.inner
             .lock()
             .file
             .spaces
             .iter()
+            .filter(|record| record.closed.is_none())
             .map(SpaceRecord::space)
             .collect()
     }
 
-    /// The one-context space of `context`, added at the end of the rail if it
-    /// has none. The space's id is the context's name, which stays the same
-    /// wherever its kubeconfig moves.
+    /// The one-context space of `context`, added at the end of the list if it
+    /// has none open: a closed one, with all it remembers, else a new one. The
+    /// space's id is the context's name, which stays the same wherever its
+    /// kubeconfig moves.
     pub fn open_space(&self, context: &str) -> Space {
         let mut data = self.inner.lock();
         let at = data
@@ -443,19 +457,41 @@ impl State {
             .spaces
             .iter()
             .position(|record| record.contexts == [context]);
-        if let Some(at) = at {
-            return data.file.spaces[at].space();
-        }
-        let record = SpaceRecord {
-            id: context.to_owned(),
-            contexts: vec![context.to_owned()],
-            missing_since: None,
-            state: BTreeMap::new(),
+        let record = match at {
+            Some(at) if data.file.spaces[at].closed.is_none() => {
+                return data.file.spaces[at].space();
+            }
+            Some(at) => SpaceRecord {
+                closed: None,
+                ..data.file.spaces.remove(at)
+            },
+            None => SpaceRecord {
+                id: context.to_owned(),
+                contexts: vec![context.to_owned()],
+                missing_since: None,
+                closed: None,
+                state: BTreeMap::new(),
+            },
         };
         let space = record.space();
         data.file.spaces.push(record);
         self.changed(&mut data);
         space
+    }
+
+    /// Takes an open space off the list, as of `now`. Its state stays, and
+    /// can still be changed.
+    pub(crate) fn close_space(&self, space: &str, now: Timestamp) -> Result<(), Error> {
+        let mut data = self.inner.lock();
+        let record = data
+            .file
+            .spaces
+            .iter_mut()
+            .find(|record| record.id == space && record.closed.is_none())
+            .ok_or_else(|| Error::NoSpace(space.to_owned()))?;
+        record.closed = Some(now);
+        self.changed(&mut data);
+        Ok(())
     }
 
     /// Notes which contexts the sources list now, so that a space knows
@@ -597,7 +633,7 @@ fn set_aside(path: &Path, reason: &dyn std::fmt::Display) -> File {
         reason,
         IpcError::new(
             ErrorCode::StateSetAside,
-            "Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone",
+            "Twigo could not read its saved state, so it started without it: the clusters you opened and your forwards are gone",
         ),
     );
     File {

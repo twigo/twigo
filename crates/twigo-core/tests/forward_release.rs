@@ -1,8 +1,8 @@
-//! A stop, a move and a shutdown leave the forward's port free when they
-//! return. The test binds the port straight after, so this binary holds this
-//! test alone: on macOS a child that another test spawns meanwhile holds a
-//! copy of the closed listeners until its program starts, and the port stays
-//! in use for that moment.
+//! A stop, a move, a close of the space and a shutdown leave the forward's
+//! port free when they return. The test binds the port straight after, so
+//! this binary holds this test alone: on macOS a child that another test
+//! spawns meanwhile holds a copy of the closed listeners until its program
+//! starts, and the port stays in use for that moment.
 //!
 //! cargo test -p twigo-core --test forward_release
 
@@ -134,7 +134,7 @@ async fn restored(core: &Core, poll: &Window, id: u32) {
 }
 
 #[tokio::test]
-async fn a_stop_a_move_and_a_shutdown_leave_the_port_free_when_they_return() {
+async fn a_stop_a_move_a_close_and_a_shutdown_leave_the_port_free_when_they_return() {
     let dir = tempfile::tempdir().unwrap();
     let (_claim, [first, second, third]) = claimed_ports();
     keep(
@@ -156,6 +156,15 @@ async fn a_stop_a_move_and_a_shutdown_leave_the_port_free_when_they_return() {
     .await
     .unwrap();
     assert!(released(second), "a move leaves the port it left free");
+    core.space_close("kind-plain").await.unwrap();
+    assert!(released(third), "a close of its space leaves the port free");
+    core.space_open("kind-plain").await.unwrap();
+    core.forward_resume(ResumeForward {
+        id: ForwardId(2),
+        local: None,
+    })
+    .await
+    .unwrap();
     core.shutdown();
     assert!(released(third), "a shutdown leaves the port free");
 }

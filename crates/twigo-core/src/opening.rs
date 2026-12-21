@@ -13,7 +13,7 @@ use crate::helm::releases;
 impl Core {
     /// Shows `opening` of `context` in Twigo's window for the agent of the
     /// client the person named `label`, in the context's space, which it
-    /// opens if the person has none: in the page that had the focus last,
+    /// opens if the person has none open: in the page that had the focus last,
     /// else in one other page; whether a page heard it. With no page to hear
     /// it nothing changes, no space opened.
     /// [`crate::Agent::open`] checks first that the agent's grant covers what
@@ -26,9 +26,12 @@ impl Core {
     ) -> Result<bool, IpcError> {
         self.listed(context).await?;
         let focused = self.pages.focused();
-        Ok(self.agents.open(focused.as_ref(), label, opening, || {
-            self.state.open_space(context)
-        }))
+        let open = || {
+            self.agents.open(focused.as_ref(), label, opening, || {
+                self.state.open_space(context)
+            })
+        };
+        Ok(self.opening_spaces(open).await)
     }
 }
 

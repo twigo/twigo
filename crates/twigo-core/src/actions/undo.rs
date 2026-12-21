@@ -204,7 +204,7 @@ pub(crate) async fn undo(
     let (id, connection, mut revert) = cx.undo(space).ok_or_else(|| {
         IpcError::new(
             ErrorCode::UndoNothing,
-            "nothing in this space can be undone now",
+            "nothing in this cluster can be undone now",
         )
     })?;
     let attributes = revert.target.attributes(Method::PATCH, revert.subresource);

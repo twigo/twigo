@@ -539,18 +539,14 @@ impl Core {
         }
     }
 
-    /// The space of a context the catalog lists, opened if the person has none yet.
+    /// The space of a context the catalog lists, opened if the person has none open: one that
+    /// [`Core::space_close`] closed comes back with all it remembers.
     pub async fn space_open(&self, context: &str) -> Result<twigo_ipc::Space, IpcError> {
         self.listed(context).await?;
-        Ok(self.state.open_space(context))
+        Ok(self.opening_spaces(|| self.state.open_space(context)).await)
     }
 
-    /// Takes a space off the list; what it remembers stays.
-    pub async fn space_close(&self, space: &str) -> Result<(), IpcError> {
-        self.context(space).map(drop)
-    }
-
-    /// The spaces the person has opened.
+    /// The spaces the person has open.
     pub fn spaces_list(&self) -> Vec<twigo_ipc::Space> {
         self.state.spaces()
     }
@@ -768,7 +764,7 @@ impl Core {
             .into_iter()
             .find(|candidate| candidate.id == space)
             .and_then(|space| space.contexts.into_iter().next())
-            .ok_or_else(|| IpcError::new(ErrorCode::SpaceNotFound, format!("no space {space:?}")))
+            .ok_or_else(|| IpcError::from(&state::Error::NoSpace(space.to_owned())))
     }
 
     /// The context's discovery, followed once for the webview's watches and for the lists and
