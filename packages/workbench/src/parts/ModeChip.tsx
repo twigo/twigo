@@ -39,10 +39,10 @@ const NO_TYPE = "none";
 type TypeChoice = Environment | typeof NO_TYPE;
 
 const CHIP =
-  "mx-1 flex h-5 shrink-0 items-center gap-1 rounded-sm px-[7px] text-2xs font-semibold whitespace-nowrap";
-/** The chip under a cluster's name in the side bar, on the card there: words with no fill of their own. */
+  "mx-1 flex h-5 shrink-0 items-center gap-1 rounded-sm px-[7px] text-2xs font-semibold whitespace-nowrap focus-visible:shadow-[var(--focus-ring)]";
+/** The chip under a cluster's name in the side bar, on the card there: a line of words with no fill of their own, in a box of 24 px to point at. */
 const PLAIN =
-  "-ml-1 flex h-4 max-w-full items-center gap-1 rounded-sm px-1 text-2xs font-semibold whitespace-nowrap hover:bg-row-hover";
+  "relative isolate -my-1 -ml-1 flex h-6 max-w-full items-center gap-1 px-1 text-2xs font-semibold whitespace-nowrap before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-sm hover:before:bg-row-hover focus-visible:before:shadow-[var(--focus-ring)]";
 
 function useChip() {
   const { spaces, catalog } = useWorkbench();
@@ -141,7 +141,7 @@ function Chip({
               type="button"
               aria-label={`Mode of ${context}: ${label}`}
               className={cn(
-                "outline-none focus-visible:shadow-[var(--focus-ring)]",
+                "outline-none",
                 plain
                   ? [
                       PLAIN,
