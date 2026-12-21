@@ -4,7 +4,9 @@ import { Discovery } from "./discovery";
 import { ListStatuses } from "./list/listStatus";
 import { KnownMeasures } from "./list/measures";
 import { ListStates } from "./listState";
+import { LiveCounts } from "./places/live";
 import { PinnedLists } from "./places/pinned";
+import { KindTotals } from "./places/totals";
 import { createEdits, type EditServices } from "./edit/services";
 import { OverviewStates } from "./object/overviewStates";
 import { PageStates } from "./object/pageStates";
@@ -28,6 +30,10 @@ export interface ListServices {
   readonly measures: KnownMeasures;
   /** The lists each space pinned to its side bar. */
   readonly pinned: PinnedLists;
+  /** What fails among the rows of the side bar, and how many the live kinds are. */
+  readonly live: LiveCounts;
+  /** How many there are of the side bar's other kinds. */
+  readonly totals: KindTotals;
   /** What the person chose in each kind's Overviews. */
   readonly overviews: OverviewStates;
   /** Each Overview's filter and place, by its editor's URI. */
@@ -65,6 +71,8 @@ export function createServices(workbench: Workbench): ListServices {
     statuses: new ListStatuses(),
     measures: new KnownMeasures(),
     pinned: new PinnedLists(workbench.spaces),
+    live: new LiveCounts(workbench),
+    totals: new KindTotals(workbench),
     overviews: new OverviewStates(),
     pages,
     capabilities,

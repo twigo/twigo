@@ -1,5 +1,6 @@
 import type {
   Column,
+  ListQuery,
   Parts,
   PodsJoin,
   ValueCount,
@@ -10,6 +11,8 @@ import { caused } from "./errorWords";
 
 export interface ListStatus {
   readonly title: string;
+  /** What its rows answer, which trails a new scope or filter until their first batch. */
+  readonly query: ListQuery | undefined;
   readonly total: number;
   readonly status: ViewState;
   readonly parts: Parts;
@@ -73,6 +76,7 @@ export function waitingLine(status: ViewState): string | undefined {
 function same(a: ListStatus, b: ListStatus): boolean {
   return (
     a.title === b.title &&
+    a.query === b.query &&
     a.total === b.total &&
     a.columns === b.columns &&
     a.counts === b.counts &&

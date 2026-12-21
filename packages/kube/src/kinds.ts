@@ -97,6 +97,9 @@ export const DEPLOYMENTS: Gvr = {
 };
 export const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
 
+/** A resource by its group and name, whichever version of it is meant: `apps/deployments`, `/pods`. */
+export const kindKey = ({ group, resource }: Gvr) => `${group}/${resource}`;
+
 /** True for the groups Kubernetes itself serves; a custom group holds a dot outside k8s.io. */
 function isBuiltIn(gvr: Gvr): boolean {
   return !gvr.group.includes(".") || gvr.group.endsWith(".k8s.io");
@@ -199,10 +202,7 @@ export function sections<T extends { readonly gvr: Gvr }>(
   resources: readonly T[],
 ): Section<T>[] {
   const byKey = new Map(
-    resources.map((resource) => [
-      `${resource.gvr.group}/${resource.gvr.resource}`,
-      resource,
-    ]),
+    resources.map((resource) => [kindKey(resource.gvr), resource]),
   );
   const builtIn = SECTIONS.map(({ id, title, resources: keys }) => ({
     id,

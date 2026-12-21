@@ -1,11 +1,10 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Resource } from "@twigo/protocol";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import type { PlaceGroup } from "@twigo/workbench";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { mountKube } from "../../test/fake";
-import { renderPlaces, toggled } from "../../test/places";
+import { discovering, kind, renderPlaces, toggled } from "../../test/places";
 import { PinnedLists } from "./pinned";
 
 beforeEach(() => {
@@ -18,20 +17,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const kind = (
-  name: string,
-  group: string,
-  resource: string,
-  shortNames: string[] = [],
-): Resource => ({
-  gvr: { group, version: "v1", resource },
-  kind: name,
-  singular: name.toLowerCase(),
-  shortNames,
-  namespaced: true,
-  subresources: [],
-});
-
 const PODS = kind("Pod", "", "pods", ["po"]);
 const SMALL = [
   PODS,
@@ -40,11 +25,10 @@ const SMALL = [
   kind("Secret", "", "secrets"),
   kind("PersistentVolumeClaim", "", "persistentvolumeclaims", ["pvc"]),
   kind("ServiceAccount", "", "serviceaccounts", ["sa"]),
-  kind("Node", "", "nodes", ["no"]),
+  kind("Node", "", "nodes", ["no"], false),
   kind("Widget", "example.com", "widgets", ["wd"]),
 ];
 
-/** `count` custom kinds, spread over two API groups. */
 const customKinds = (count: number) =>
   Array.from({ length: count }, (_, index) =>
     kind(
@@ -54,28 +38,19 @@ const customKinds = (count: number) =>
     ),
   );
 
-function serving(resources: readonly Resource[]): FakeBackend {
-  const fake = createFake();
-  fake.reply("resources_watch", (space, stream) => {
-    stream.push({
-      state: "ready",
-      cluster: `https://${space}.example:6443`,
-      resources: [...resources],
-    });
-    return null;
-  });
-  return fake;
-}
-
 const labels = ({ places }: PlaceGroup) => places.map(({ label }) => label);
+
+const waited = () => act(() => vi.advanceTimersByTimeAsync(1000));
 
 async function kindsOf(fake: FakeBackend) {
   const workbench = await mountKube(fake);
-  return renderPlaces(workbench, "kube.kinds").result.current;
+  const source = renderPlaces(workbench, "kube.kinds");
+  await waited();
+  return source.result.current;
 }
 
 test("home, port forwards, releases, the pinned lists and the kinds are the side bar's places, in that order", async () => {
-  const workbench = await mountKube(serving(SMALL));
+  const workbench = await mountKube(discovering(SMALL));
   expect(workbench.views.places().map(({ id }) => id)).toEqual([
     "kube.home",
     "kube.forwards",
@@ -136,7 +111,7 @@ test("kinds that could not be read say why under the rows", async () => {
 });
 
 test("each kind the cluster serves comes under its caption, open but Storage and Access Control, with its icon or its letter and the word that types it", async () => {
-  const { groups } = await kindsOf(serving(SMALL));
+  const { groups } = await kindsOf(discovering(SMALL));
   expect(groups.map(({ id, caption, open }) => [id, caption, open])).toEqual([
     ["workloads", "Workloads", true],
     ["config", "Config", true],
@@ -180,7 +155,9 @@ test("each kind the cluster serves comes under its caption, open but Storage and
 
 test("built-in kinds are drawn with icons of their own, never with letters", async () => {
   const workbench = await mountKube(createFake());
-  const { groups } = renderPlaces(workbench, "kube.kinds").result.current;
+  const source = renderPlaces(workbench, "kube.kinds");
+  await waited();
+  const { groups } = source.result.current;
   const builtIn = groups
     .filter(({ id }) => id !== "custom")
     .flatMap((group) => group.places);
@@ -193,13 +170,14 @@ test("built-in kinds are drawn with icons of their own, never with letters", asy
 });
 
 test("custom kinds come flat up to ten, and past that by their API groups, each folded until opened", async () => {
-  const flat = await kindsOf(serving([PODS, ...customKinds(10)]));
+  const flat = await kindsOf(discovering([PODS, ...customKinds(10)]));
   expect(flat.groups[1]?.places).toHaveLength(10);
   expect(flat.groups[1]?.groups).toBeUndefined();
   cleanup();
 
-  const workbench = await mountKube(serving([PODS, ...customKinds(11)]));
+  const workbench = await mountKube(discovering([PODS, ...customKinds(11)]));
   const source = renderPlaces(workbench, "kube.kinds");
+  await waited();
   const custom = () => source.result.current.groups[1];
   expect(custom()?.places).toEqual([]);
   expect(
@@ -218,13 +196,14 @@ test("custom kinds come flat up to ten, and past that by their API groups, each 
 });
 
 test("the person's own choice of a caption stands over how it starts", async () => {
-  const workbench = await mountKube(serving(SMALL));
+  const workbench = await mountKube(discovering(SMALL));
   const { result } = renderPlaces(
     workbench,
     "kube.kinds",
     "prod-eu",
     toggled("config", "storage"),
   );
+  await waited();
   const open = Object.fromEntries(
     result.current.groups.map((group) => [group.id, group.open]),
   );
@@ -232,7 +211,7 @@ test("the person's own choice of a caption stands over how it starts", async () 
 });
 
 test("the pinned lists come under their own caption, each with what narrows it, and none without any", async () => {
-  const workbench = await mountKube(serving(SMALL));
+  const workbench = await mountKube(discovering(SMALL));
   const source = renderPlaces(workbench, "kube.pinned");
   expect(source.result.current.groups).toEqual([]);
 

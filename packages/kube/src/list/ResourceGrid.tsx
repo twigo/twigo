@@ -60,6 +60,7 @@ import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
 import { fitGrid } from "./fit";
+import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
 import { mayListWords, namespacesOf, whereWords } from "./scope";
 import { sequence } from "./sequence";
@@ -135,10 +136,6 @@ function Grid({
   const health = states.health(uri);
   const picked = health === null ? undefined : (health?.health ?? input.health);
   const collapsed = states.collapsed(uri);
-  const known = measures.get(input.space, gvr);
-  const choices = Object.fromEntries(
-    Object.entries(preset.columns).filter(([name]) => !known.has(name)),
-  );
   const query = listQuery({
     space: input.space,
     gvr,
@@ -146,11 +143,7 @@ function Grid({
     namespaces: [...namespacesOf(spaces, input)],
     labelSelector: input.labels,
     text: text === "" ? null : text,
-    // Without a text the choices change no rows, so they stay out of the
-    // query and a column toggle does not change the view, and the filter never
-    // reads a column of a measure's kind, so once a list of the kind has
-    // said which those are, their choices stay out too.
-    columns: text !== "" && Object.keys(choices).length > 0 ? choices : null,
+    columns: readColumns(preset.columns, measures.get(input.space, gvr), text),
     sort: states.sort(uri),
     countBy,
     groupBy: preset.group
@@ -251,7 +244,7 @@ function Grid({
       every.length > 0
         ? every.filter((column) => column.rule.metric).map(({ name }) => name)
         : measures.knows(input.space, gvr)
-          ? [...known]
+          ? [...measures.get(input.space, gvr)]
           : undefined,
     drawn: (name) =>
       every.length > 0
@@ -346,6 +339,7 @@ function Grid({
   useEffect(() => {
     statuses.set(uri, {
       title,
+      query: shown,
       total: snapshot.total,
       status: snapshot.status,
       parts: snapshot.parts,
@@ -362,7 +356,7 @@ function Grid({
         values: healthValues(counts[picked]),
       });
     }
-  }, [statuses, states, uri, title, gvr, countBy, snapshot, picked]);
+  }, [statuses, states, uri, title, shown, gvr, countBy, snapshot, picked]);
   useEffect(
     () => () => {
       statuses.set(uri, undefined);
