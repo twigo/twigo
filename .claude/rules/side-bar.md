@@ -17,5 +17,5 @@ paths:
 - Never count Secrets or Helm releases in the background: they say their number while their list is open.
 - A number that could not be read is no number, never 0.
 - A row never leaves by itself while the bar shows: a kind that falls to zero keeps its row until the scope changes, the space is shown again or the person hides the empty ones.
-- While the side bar shows, the title bar and the status bar say neither the cluster nor its mode or colour; while it is hidden they do.
+- While the side bar shows, the title bar and the status bar say neither the cluster nor its mode or colour, but for the status bar's tint in a production context; while it is hidden they do.
 - A person reads "cluster" where the code, the kept state and the context keys say space.
