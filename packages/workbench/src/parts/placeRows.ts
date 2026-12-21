@@ -14,7 +14,8 @@ const foldsEmpty = (group: PlaceGroup): boolean =>
 
 /**
  * The rows that must not leave a group that folds its empty places when they
- * empty: the ones with something in them, and the one that is open.
+ * empty: the ones with something in them, not in the scope before, and the
+ * one that is open.
  */
 export function stayingPlaces(
   groups: readonly PlaceGroup[],
@@ -25,7 +26,8 @@ export function stayingPlaces(
     .flatMap((group) =>
       group.places
         .filter(
-          (place) => place.uri === active || (place.numbers?.total ?? 0) > 0,
+          ({ uri, numbers }) =>
+            uri === active || (!numbers?.stale && (numbers?.total ?? 0) > 0),
         )
         .map((place) => placeRowId(group, place)),
     );

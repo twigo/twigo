@@ -102,6 +102,8 @@ export interface PlaceNumbers {
   };
   /** How many there are. */
   readonly total?: number;
+  /** Set while they are of the scope before, until their own come: such numbers keep no row in place. */
+  readonly stale?: boolean;
 }
 
 /** A row of the side bar that opens an editor. */

@@ -123,6 +123,18 @@ test("a place that had something or was open stays at nothing until it is forgot
   expect(lines(rows(after))).toEqual(["caption Workloads open 2"]);
 });
 
+test("a number of the scope before keeps no row in place", () => {
+  const before: PlaceGroup = {
+    ...WORKLOADS,
+    places: [{ ...place("jobs"), numbers: { total: 2, stale: true } }],
+  };
+  expect(lines(rows([before]))).toEqual([
+    "caption Workloads open",
+    "workloads jobs",
+  ]);
+  expect(stayingPlaces([before], undefined)).toEqual([]);
+});
+
 test("a pinned list and its kind are two rows of one address", () => {
   const ids = rows([
     { id: "pinned", places: [place("pods")] },
