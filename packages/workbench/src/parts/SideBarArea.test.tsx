@@ -113,13 +113,15 @@ test("a row's dot and tooltip follow its connection, and only a cluster that is 
   staging = {
     tone: "error",
     label: "Unauthorized",
-    failing: { count: 2, words: "2 pods failing" },
+    failing: { uncounted: "Pods not counted until you open the cluster" },
   };
   changed();
   expect(dot("staging Unauthorized", "Unauthorized")?.classList).toContain(
     "bg-error",
   );
-  expect(screen.getByRole("tooltip").textContent).toBe("staging⌘2Unauthorized");
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "staging⌘2UnauthorizedPods not counted until you open the cluster",
+  );
 });
 
 test("a row counts what fails in its cluster and is named with it, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
@@ -281,7 +283,7 @@ test("Open a cluster opens quick access on the contexts, and so does the row tha
   expect(screen.queryByRole("tree")).toBeNull();
 });
 
-test("under the active cluster's name its pods' health is a picture named by its words, and a neutral one until they are counted and while the cluster is not reached", async () => {
+test("under the active cluster's name its pods' health is a picture named by its words, and a neutral one while they are not counted", async () => {
   const workbench = await testWorkbench(threeSpaces());
   let now: SpaceConnection = { tone: "ok", label: "Connected" };
   const changed = statusOf(workbench, () => now);
@@ -292,11 +294,9 @@ test("under the active cluster's name its pods' health is a picture named by its
   now = { ...now, health: { failing: 3, pending: 0, healthy: 409, words } };
   changed();
   expect(picture()).toBe(words);
-  now = { ...now, tone: "error", label: "Unreachable" };
+  now = { tone: "ok", label: "Connected" };
   changed();
-  expect(
-    within(clusters()).getByRole("img", { name: "Pods not counted" }),
-  ).not.toBeNull();
+  expect(picture()).toBe("Pods not counted");
 });
 
 async function manyClusters(count: number, fake: FakeBackend = createFake()) {

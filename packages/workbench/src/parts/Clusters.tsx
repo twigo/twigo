@@ -48,16 +48,8 @@ const FOLD = appKey("parts/clusters", {
 const NOTE_ROW =
   "relative isolate flex h-[26px] w-full items-center pr-3.5 pl-9 text-left text-xs text-support outline-none before:absolute before:inset-x-1.5 before:inset-y-0 before:-z-10 before:rounded-md hover:before:bg-row-hover focus-visible:shadow-[inset_var(--focus-ring)]";
 
-/** What is known of a cluster's pods now: nothing where it is not reached, since what was counted is old. */
-const podsOf = (
-  state: SpaceConnection | undefined,
-): Pick<SpaceConnection, "failing" | "health"> =>
-  state && state.tone !== "error" ? state : {};
-
-const countedOf = (state: SpaceConnection | undefined) => {
-  const { failing } = podsOf(state);
-  return failing && "count" in failing ? failing : undefined;
-};
+const countedOf = (state: SpaceConnection | undefined) =>
+  state?.failing && "count" in state.failing ? state.failing : undefined;
 
 /**
  * The open clusters by name (ARCHITECTURE 4.2), the active one as a card with
@@ -202,7 +194,7 @@ function ClusterRow({
   const lock = lockOf(access);
   const state = spaceStatus.get(space.id);
   const counted = countedOf(state);
-  const { failing, health } = podsOf(state);
+  const health = state?.health;
   const ref = useHandOnFocus<HTMLDivElement>();
   const binding = keybindings.primary(
     `workbench.action.selectSpace${String(index + 1)}`,
@@ -299,8 +291,8 @@ function ClusterRow({
               {state && <span className="text-support">{state.label}</span>}
               {counted && <span className="text-support">{counted.words}</span>}
             </div>
-            {failing?.uncounted && (
-              <p className="max-w-sm text-support">{failing.uncounted}</p>
+            {state?.failing?.uncounted && (
+              <p className="max-w-sm text-support">{state.failing.uncounted}</p>
             )}
           </TooltipContent>
         </Tooltip>

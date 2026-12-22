@@ -37,6 +37,7 @@ export class Discovery {
   readonly #reached = new Map<string, string>();
   readonly #moved = new Set<(space: string) => void>();
   readonly #versions = new Map<string, Promise<ClusterVersion>>();
+  #moves = 0;
   #space: string | undefined;
   #ready: number;
   /**
@@ -86,6 +87,11 @@ export class Discovery {
     };
   }
 
+  /** How many times a context came to reach another cluster, whose version is asked anew. */
+  get moves(): number {
+    return this.#moves;
+  }
+
   /** The space's resources once they come, or why they did not. */
   resources(space: string): Promise<readonly Resource[]> {
     return new Promise((resolve, reject) => {
@@ -101,7 +107,7 @@ export class Discovery {
     });
   }
 
-  /** A context's Kubernetes version, asked once. */
+  /** The Kubernetes version of the cluster a context reaches, asked once. */
   version(context: string): Promise<ClusterVersion> {
     let pending = this.#versions.get(context);
     if (!pending) {
@@ -140,8 +146,12 @@ export class Discovery {
       const { cluster } = discovered;
       const before = this.#reached.get(space);
       this.#reached.set(space, cluster);
-      if (before !== undefined && before !== cluster)
+      if (before !== undefined && before !== cluster) {
+        this.#moves++;
+        for (const context of this.workbench.spaces.get(space)?.contexts ?? [])
+          this.#versions.delete(context);
         for (const moved of this.#moved) moved(space);
+      }
     }
     switch (discovered.state) {
       case "pending":
@@ -216,16 +226,19 @@ export function servedAs(
   );
 }
 
-/** A context's Kubernetes version once Rust answers, asked again once its credential comes. */
+/** A context's Kubernetes version once Rust answers, asked again once its credential comes or it reaches another cluster. */
 export function useClusterVersion(
   discovery: Discovery,
   context: string | undefined,
 ): ClusterVersion | undefined {
   const { credentials } = useWorkbench();
   useChanges(credentials.changes);
+  useChanges(discovery.changes);
   const { ready } = credentials;
+  const { moves } = discovery;
   const [version, setVersion] = useState<{
     context: string;
+    moves: number;
     value: ClusterVersion;
   }>();
   useEffect(() => {
@@ -233,15 +246,15 @@ export function useClusterVersion(
     let live = true;
     discovery.version(context).then(
       (value) => {
-        if (live) setVersion({ context, value });
+        if (live) setVersion({ context, moves, value });
       },
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [discovery, context, ready]);
-  return version !== undefined && version.context === context
+  }, [discovery, context, ready, moves]);
+  return version?.context === context && version?.moves === moves
     ? version.value
     : undefined;
 }

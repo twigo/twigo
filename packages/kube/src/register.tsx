@@ -1,5 +1,5 @@
 import { Bot, FileCode, GitCompare, House, ShipWheel } from "lucide-react";
-import type { Trouble, TroubleQuery } from "@twigo/protocol";
+import type { ClusterVersion, Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
   errorOneLine,
@@ -325,10 +325,12 @@ export function registerKube(workbench: Workbench): void {
 /**
  * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active one only, so a cluster
- * left behind shows idle until it is active again, or the failure it had.
- * A one-context cluster's Kubernetes version comes once it first connects,
- * and its count of failing pods once Rust has read it. The active one, while
- * the side bar shows, stands as its row of Pods counts them.
+ * left behind shows idle until it is active again, or the failure it had
+ * until Rust has counted its pods since. A one-context cluster's Kubernetes
+ * version comes once it first connects, and its count of failing pods once
+ * Rust has read it. The active one, while the side bar shows, stands as its
+ * row of Pods counts them, and one that is not reached has no count, since
+ * what it had is old.
  */
 function registerSpaceStatus(
   workbench: Workbench,
@@ -337,17 +339,22 @@ function registerSpaceStatus(
   const { discovery, statuses, live } = services;
   const changes = new Changes();
   const versions = new Map<string, string>();
-  const asked = new Set<string>();
+  const asked = new Map<string, Promise<ClusterVersion>>();
   let counts = new Map<string, Trouble>();
-  followTrouble(workbench, (next) => {
+  const countAnew = followTrouble(workbench, (next) => {
     counts = next;
     changes.emit();
   });
-  workbench.spaces.onClose((space) => {
+  const forget = (space: string) => {
     versions.delete(space);
     asked.delete(space);
     counts.delete(space);
     changes.emit();
+  };
+  workbench.spaces.onClose(forget);
+  discovery.onMoved((space) => {
+    forget(space);
+    countAnew();
   });
   discovery.changes.subscribe(() => {
     const space = workbench.spaces.active;
@@ -359,14 +366,17 @@ function registerSpaceStatus(
       !asked.has(space.id) &&
       discovery.last(space.id)?.state === "ready"
     ) {
-      asked.add(space.id);
-      discovery.version(only).then(
-        (version) => {
-          versions.set(space.id, version.gitVersion);
+      const version = discovery.version(only);
+      asked.set(space.id, version);
+      const current = () => asked.get(space.id) === version;
+      version.then(
+        ({ gitVersion }) => {
+          if (!current()) return;
+          versions.set(space.id, gitVersion);
           changes.emit();
         },
         () => {
-          asked.delete(space.id);
+          if (current()) asked.delete(space.id);
         },
       );
     }
@@ -388,15 +398,19 @@ function registerSpaceStatus(
       const active = workbench.spaces.active?.id === space;
       const version = versions.get(space);
       const trouble = counts.get(space);
-      const pods = shownPods(workbench, services, space);
-      const failing = pods ? undefined : failingOf(trouble);
+      const counted = trouble?.state === "counted";
+      const failure =
+        last?.state === "failed" && (active || !counted)
+          ? last.error
+          : undefined;
+      const pods = failure ? undefined : shownPods(workbench, services, space);
+      const failing = failure && counted ? undefined : failingOf(trouble);
       const known = {
         ...(version !== undefined && { version }),
-        ...(failing && { failing }),
-        ...(pods && podsStand(pods, trouble)),
+        ...(pods ? podsStand(pods, trouble) : failing && { failing }),
       };
-      if (last?.state === "failed")
-        return { tone: "error", label: errorOneLine(last.error), ...known };
+      if (failure)
+        return { tone: "error", label: errorOneLine(failure), ...known };
       if (!active)
         return {
           tone: "idle",
@@ -417,12 +431,13 @@ function registerSpaceStatus(
  * change, once the one before has answered, as Rust keeps the page's
  * follow that took its turn last, and only the latest one's counts count.
  * While the side bar or the window is hidden it names no cluster, and the
- * counts stay as they were.
+ * counts stay as they were. What it returns sends the query again as it is,
+ * since Rust tells a follow no count that it has told it already.
  */
 function followTrouble(
   workbench: Workbench,
   onCounts: (counts: Map<string, Trouble>) => void,
-): void {
+): () => void {
   const { spaces, sideBar, backend } = workbench;
   let sent: string | undefined;
   let latest = 0;
@@ -457,6 +472,10 @@ function followTrouble(
   sideBar.changes.subscribe(follow);
   document.addEventListener("visibilitychange", follow);
   follow();
+  return () => {
+    sent = undefined;
+    follow();
+  };
 }
 
 /** How the pods stand as the row of Pods counts them, in words, and how many fail, with what the count read for every cluster says it leaves out. */

@@ -95,6 +95,39 @@ test("a cluster whose discovery failed says why, active or not", async () => {
   expect(status("prod-eu")).toEqual(["ok", "Connected"]);
 });
 
+test("a cluster that is not reached says why its pods are not counted and no count it had, and one in the background is reached again once Rust counts them", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await kubeWorkbench(fake);
+  const status = says(workbench);
+  const failing = () => workbench.spaceStatus.get("prod-eu")?.failing;
+  const count = (trouble: Trouble) => {
+    act(() => {
+      fake.stream("trouble_watch").push([{ space: "prod-eu", trouble }]);
+    });
+  };
+  const counted: Trouble = { state: "counted", failing: 2, refused: [] };
+  const error = wire("connect.other", "no route");
+  const unread: Trouble = { state: "failed", error, until: "nextRead" };
+  const failed = ["error", "no route · connect.other"];
+  const uncounted = "Pods not counted: no route · connect.other";
+  await answer("prod-eu", reached("prod-eu"));
+  count(counted);
+  expect(failing()).toEqual({ count: 2, words: "2 pods failing" });
+  await answer("prod-eu", { state: "failed", error });
+  expect(status("prod-eu")).toEqual(failed);
+  expect(failing()).toBeUndefined();
+  count(unread);
+  expect(failing()).toEqual({ uncounted });
+
+  await select(workbench, "staging");
+  count(unread);
+  expect(status("prod-eu")).toEqual(failed);
+  expect(failing()).toEqual({ uncounted });
+  count(counted);
+  expect(status("prod-eu")).toEqual(["idle", "In the background"]);
+  expect(failing()).toEqual({ count: 2, words: "2 pods failing" });
+});
+
 async function counting() {
   const fake = createFake();
   fake.contexts(context("staging", { namespace: "payments" }));

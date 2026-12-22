@@ -7,7 +7,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { KindCount, RequestOf, ViewState } from "@twigo/protocol";
-import { context, listBatch, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  context,
+  listBatch,
+  wire,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { kubeWorkbench, mountKube } from "../../test/fake";
 import { DEPLOYMENTS, NODES, PODS } from "../kinds";
@@ -547,20 +552,32 @@ test("an answer that comes once another cluster is active stands as its own show
   expect(asked()).toHaveLength(2);
 });
 
-test("once a context reaches another cluster nothing the one before said stands: its numbers, its refusals and what the person may list", async () => {
+test("once a context reaches another cluster nothing the one before said stands: its numbers, its count of failing pods, its version, its refusals and what the person may list", async () => {
   const fake = discovering(CLUSTER);
   fake.reply(
     "kinds_count",
     answering({ configmaps: counted(12), widgets: { state: "refused" } }),
   );
-  const { source, push, numbers, asked } = await mounted({ fake });
+  const { workbench, source, push, numbers, asked } = await mounted({ fake });
+  const card = () => workbench.spaceStatus.get("prod-eu");
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 9, refused: [] },
+      },
+    ]);
+  });
   await push("pods", 10);
   await wait(1000);
   expect(numbers("Pods")).toEqual({ total: 10 });
   expect(numbers("Config Maps")).toEqual({ total: 12 });
   expect(asked()).toHaveLength(1);
+  expect(card()?.version).toBe("v1.37.0");
+  const { request: counting } = fake.stream("trouble_watch");
 
   fake.hold("kinds_count");
+  fake.reply("cluster_version", { gitVersion: "v1.38.0" });
   const reach = async (state: "pending" | "ready") => {
     act(() => {
       fake.stream("resources_watch").push({
@@ -573,8 +590,15 @@ test("once a context reaches another cluster nothing the one before said stands:
   };
   await reach("pending");
   expect(source.result.current.loading).toBe(true);
+  expect(card()).toEqual({ tone: "warn", label: "Connecting" });
+  expect(fake.requests("trouble_watch")).toEqual([counting, counting]);
   await reach("ready");
   expect(source.result.current.loading).toBe(true);
+  expect(card()).toEqual({
+    tone: "ok",
+    label: "Connected",
+    version: "v1.38.0",
+  });
   expect(asked().slice(1)).toEqual([
     ["configmaps", "cronjobs", "replicasets", "widgets"],
   ]);
@@ -661,6 +685,15 @@ test("the active cluster's card says how its pods stand as the row of Pods count
   await push("pods", 1, [["Running", 1]]);
   expect(card()?.health?.words).toBe("1 pod");
   expect(card()?.failing).toBeUndefined();
+
+  act(() => {
+    fake.stream("resources_watch").push({
+      state: "failed",
+      error: wire("connect.refused", "The cluster refused the connection"),
+    });
+  });
+  await settle(1);
+  expect(card()?.health).toBeUndefined();
 });
 
 test("another cluster, and the active one while the side bar is hidden or past ten namespaces, keep the count of failing pods that is read for every cluster", async () => {
