@@ -1,5 +1,5 @@
 import { Bot, FileCode, GitCompare, House, ShipWheel } from "lucide-react";
-import type { ClusterVersion, Trouble, TroubleQuery } from "@twigo/protocol";
+import type { Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
   errorOneLine,
@@ -316,12 +316,11 @@ export function registerKube(workbench: Workbench): void {
  * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active one only, so a cluster
  * left behind shows idle until it is active again, or the failure it had
- * while Rust has no count of its pods. Once discovery has answered, what
- * reads the active one tells when its connection is lost (`Connections`). A
- * one-context cluster's Kubernetes version comes once it first connects, and
- * its count of failing pods once Rust has read it. The active one, while the
- * side bar shows, stands as its row of Pods counts them, and one that
- * discovery failed for has no count, since what it had is old.
+ * while Rust has no count of its pods. What reads the active one tells when
+ * its connection is lost (`Connections`). A cluster's count of failing pods
+ * comes once Rust has read it. The active one, while the side bar shows,
+ * stands as its row of Pods counts them, and one that discovery failed for
+ * has no count, since what it had is old.
  */
 function registerSpaceStatus(
   workbench: Workbench,
@@ -329,16 +328,12 @@ function registerSpaceStatus(
 ): void {
   const { discovery, connections, statuses, live } = services;
   const changes = new Changes();
-  const versions = new Map<string, string>();
-  const asked = new Map<string, Promise<ClusterVersion>>();
   let counts = new Map<string, Trouble>();
   const countAnew = followTrouble(workbench, (next) => {
     counts = next;
     changes.emit();
   });
   const forget = (space: string) => {
-    versions.delete(space);
-    asked.delete(space);
     counts.delete(space);
     changes.emit();
   };
@@ -347,35 +342,10 @@ function registerSpaceStatus(
     forget(space);
     countAnew();
   });
-  discovery.changes.subscribe(() => {
-    const space = workbench.spaces.active;
-    const [only, ...more] = space?.contexts ?? [];
-    if (
-      space &&
-      only !== undefined &&
-      more.length === 0 &&
-      !asked.has(space.id) &&
-      discovery.last(space.id)?.state === "ready"
-    ) {
-      const version = discovery.version(only);
-      asked.set(space.id, version);
-      const current = () => asked.get(space.id) === version;
-      version.then(
-        ({ gitVersion }) => {
-          if (!current()) return;
-          versions.set(space.id, gitVersion);
-          changes.emit();
-        },
-        () => {
-          if (current()) asked.delete(space.id);
-        },
-      );
-    }
-    changes.emit();
-  });
   for (const source of [
     workbench.spaces.changes,
     workbench.sideBar.changes,
+    discovery.changes,
     connections.changes,
     statuses.changes,
     live.changes,
@@ -388,7 +358,7 @@ function registerSpaceStatus(
     status: (space) => {
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
-      const version = versions.get(space);
+      const version = discovery.version(space)?.gitVersion;
       const trouble = counts.get(space);
       const counted = trouble?.state === "counted";
       const failure =
@@ -411,17 +381,17 @@ function registerSpaceStatus(
           label: last ? "In the background" : "Not connected yet",
           ...known,
         };
-      if (last?.state !== "ready")
+      const lost = connections.lost(space);
+      if (lost) return { ...lostWords(lost), ...known };
+      const slow = discovery.slow(space);
+      if (last?.state !== "ready" || slow)
         return {
           tone: "warn",
           label: "Connecting",
-          ...(discovery.slow(space) && { trouble: "connecting" }),
+          ...(slow && { trouble: "connecting" }),
           ...known,
         };
-      const lost = connections.lost(space);
-      return lost
-        ? { ...lostWords(lost), ...known }
-        : { tone: "ok", label: "Connected", ...known };
+      return { tone: "ok", label: "Connected", ...known };
     },
   });
 }

@@ -7,26 +7,20 @@ import {
   type IpcError,
   type Resource,
 } from "@twigo/protocol";
-import { useEffect, useState } from "react";
 import { HELM_RESOURCE } from "./helm/status";
-import {
-  Changes,
-  useChanges,
-  useWorkbench,
-  type Workbench,
-} from "@twigo/workbench";
+import { Changes, useChanges, type Workbench } from "@twigo/workbench";
 
 export type Loaded<T> =
   | { readonly state: "loading" }
   | { readonly state: "ready"; readonly value: T }
   | { readonly state: "failed"; readonly error: IpcError };
 
-/** How long a cluster may take to answer first before it is said to be waited for. */
+/** How long the active space's cluster may take to answer before it is said to be waited for. */
 const SLOW_MS = 2000;
 
 /**
  * The resources of the active space, as Rust follows them (ARCHITECTURE
- * 3.6), and each context's version. A space shown again keeps its last
+ * 3.6), and its cluster's version. A space shown again keeps its last
  * resources, so it shows at once, while the cluster its context reaches is
  * still theirs, which Rust tells before it asks the cluster for its
  * discovery.
@@ -39,8 +33,8 @@ export class Discovery {
   /** The cluster each space's context reached last, whatever became of its resources. */
   readonly #reached = new Map<string, string>();
   readonly #moved = new Set<(space: string) => void>();
-  readonly #versions = new Map<string, Promise<ClusterVersion>>();
-  #moves = 0;
+  /** The version each space's cluster said, none while it is asked. */
+  readonly #versions = new Map<string, { value?: ClusterVersion }>();
   #space: string | undefined;
   /** The active space, once its cluster is slow to answer. */
   #slow: string | undefined;
@@ -63,9 +57,11 @@ export class Discovery {
     workbench.spaces.changes.subscribe(() => {
       this.#follow(workbench.spaces.active?.id);
     });
-    // Rust stops following the discovery whose credential failed until the
-    // context's kubeconfig entry changes; so the space is followed again
-    // once a credential comes, whatever the last answer was.
+    workbench.spaces.onClose((space) => {
+      this.#versions.delete(space);
+    });
+    // Rust looks again for a plugin the person has just trusted only after a
+    // pause; a new follow, whatever the last answer was, ends it.
     workbench.credentials.changes.subscribe(() => {
       const { ready } = workbench.credentials;
       if (ready === this.#ready) return;
@@ -84,9 +80,9 @@ export class Discovery {
     return this.#spaces.get(space);
   }
 
-  /** Whether the active space's cluster has not answered yet, and has taken its time. */
+  /** Whether the space is the active one, and its cluster takes its time to answer since it became so. */
   slow(space: string): boolean {
-    return this.#slow === space && !this.#spaces.has(space);
+    return this.#slow === space;
   }
 
   /** Tells `listener` each space whose context has come to reach another cluster, so that what the one before said goes. */
@@ -95,11 +91,6 @@ export class Discovery {
     return () => {
       this.#moved.delete(listener);
     };
-  }
-
-  /** How many times a context came to reach another cluster, whose version is asked anew. */
-  get moves(): number {
-    return this.#moves;
   }
 
   /** The space's resources once they come, or why they did not. */
@@ -117,30 +108,40 @@ export class Discovery {
     });
   }
 
-  /** The Kubernetes version of the cluster a context reaches, asked once. */
-  version(context: string): Promise<ClusterVersion> {
-    let pending = this.#versions.get(context);
-    if (!pending) {
-      pending = this.workbench.backend.invoke("cluster_version", context);
-      pending.catch(() => this.#versions.delete(context));
-      this.#versions.set(context, pending);
-    }
-    return pending;
+  /** The Kubernetes version of the space's cluster, which is asked once it has answered. */
+  version(space: string): ClusterVersion | undefined {
+    return this.#versions.get(space)?.value;
+  }
+
+  #askVersion(space: string): void {
+    const [context, ...more] = this.workbench.spaces.get(space)?.contexts ?? [];
+    if (context === undefined || more.length > 0 || this.#versions.has(space))
+      return;
+    const version: { value?: ClusterVersion } = {};
+    this.#versions.set(space, version);
+    this.workbench.backend.invoke("cluster_version", context).then(
+      (value) => {
+        version.value = value;
+        this.changes.emit();
+      },
+      () => {
+        if (this.#versions.get(space) === version) this.#versions.delete(space);
+      },
+    );
   }
 
   #follow(space: string | undefined): void {
     if (space === this.#space) return;
     this.#space = space;
-    this.#time();
+    this.#wait(space);
     if (space !== undefined) this.#watch(space);
   }
 
-  /** Counts from now how long the active space's cluster takes to answer, unless it has. */
-  #time(): void {
+  /** Counts from now how long the cluster of `space` takes to answer, or with none counts no more. */
+  #wait(space: string | undefined): void {
     clearTimeout(this.#slowing);
     this.#slow = undefined;
-    const space = this.#space;
-    if (space === undefined || this.#spaces.has(space)) return;
+    if (space === undefined) return;
     this.#slowing = setTimeout(() => {
       this.#slow = space;
       this.changes.emit();
@@ -170,9 +171,7 @@ export class Discovery {
       const before = this.#reached.get(space);
       this.#reached.set(space, cluster);
       if (before !== undefined && before !== cluster) {
-        this.#moves++;
-        for (const context of this.workbench.spaces.get(space)?.contexts ?? [])
-          this.#versions.delete(context);
+        this.#versions.delete(space);
         for (const moved of this.#moved) moved(space);
       }
     }
@@ -188,6 +187,7 @@ export class Discovery {
           value: discovered.resources,
         });
         this.#clusters.set(space, discovered.cluster);
+        this.#askVersion(space);
         break;
       case "failed":
         this.#spaces.set(space, {
@@ -197,7 +197,8 @@ export class Discovery {
         this.#clusters.delete(space);
         break;
     }
-    if (space === this.#space) this.#time();
+    if (space === this.#space)
+      this.#wait(discovered.state === "pending" ? space : undefined);
     this.changes.emit();
   }
 }
@@ -250,35 +251,11 @@ export function servedAs(
   );
 }
 
-/** A context's Kubernetes version once Rust answers, asked again once its credential comes or it reaches another cluster. */
+/** The Kubernetes version of a space's cluster, once it has said it. */
 export function useClusterVersion(
   discovery: Discovery,
-  context: string | undefined,
+  space: string | undefined,
 ): ClusterVersion | undefined {
-  const { credentials } = useWorkbench();
-  useChanges(credentials.changes);
   useChanges(discovery.changes);
-  const { ready } = credentials;
-  const { moves } = discovery;
-  const [version, setVersion] = useState<{
-    context: string;
-    moves: number;
-    value: ClusterVersion;
-  }>();
-  useEffect(() => {
-    if (!context) return;
-    let live = true;
-    discovery.version(context).then(
-      (value) => {
-        if (live) setVersion({ context, moves, value });
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [discovery, context, ready, moves]);
-  return version?.context === context && version?.moves === moves
-    ? version.value
-    : undefined;
+  return space === undefined ? undefined : discovery.version(space);
 }

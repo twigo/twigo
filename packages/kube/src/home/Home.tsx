@@ -104,11 +104,7 @@ function HomeCounts({
   );
   const events = useTally(connections, id, resources, EVENTS, "Type", scope);
   const attention = useAttention(id, scope);
-  const [only, ...more] = space?.contexts ?? [];
-  const version = useClusterVersion(
-    discovery,
-    more.length === 0 ? only : undefined,
-  )?.gitVersion;
+  const version = useClusterVersion(discovery, id)?.gitVersion;
 
   const open = (
     tally: Tally,

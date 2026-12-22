@@ -1,4 +1,3 @@
-import { useChanges, useWorkbench } from "@twigo/workbench";
 import { useClusterVersion, type Discovery } from "../discovery";
 
 export const STREAM_NEEDS_CREATE = "cluster.streamNeedsCreate";
@@ -7,10 +6,7 @@ export function useStreamNeedsCreate(
   discovery: Discovery,
   space: string | undefined,
 ): boolean {
-  const { spaces } = useWorkbench();
-  useChanges(spaces.changes);
-  const context = spaces.list.find(({ id }) => id === space)?.contexts[0];
-  return useClusterVersion(discovery, context)?.streamNeedsCreate === true;
+  return useClusterVersion(discovery, space)?.streamNeedsCreate === true;
 }
 
 export function streamRequires(

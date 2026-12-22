@@ -102,6 +102,34 @@ test("the active cluster's card says that it connects once its first answer take
   await slow();
 });
 
+test("a cluster shown again says that it connects too once it takes long, though its last resources show, and why once a view of it knows", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  await select(workbench, "staging");
+  await select(workbench, "prod-eu");
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
+  expect(told(workbench)).toEqual(CONNECTED);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(told(workbench)).toEqual({
+    tone: "warn",
+    trouble: "connecting",
+    label: "Connecting",
+  });
+  const push = pushing(fake, "nodes");
+  await push({ state: "connecting", cause: LOST });
+  expect(told(workbench)).toEqual({
+    ...RECONNECTING,
+    label: "Reconnecting: The connection was closed · connect.lost",
+  });
+  await push({ state: "ready" });
+  await answer("prod-eu", reached("prod-eu"));
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
 test("a cluster whose discovery failed says why, active or not", async () => {
   const { fake, answer } = connecting("staging");
   const workbench = await mountKube(fake);
