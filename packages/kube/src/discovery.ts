@@ -7,6 +7,7 @@ import {
   type IpcError,
   type Resource,
 } from "@twigo/protocol";
+import { useEffect } from "react";
 import { HELM_RESOURCE } from "./helm/status";
 import { Changes, useChanges, type Workbench } from "@twigo/workbench";
 
@@ -113,9 +114,15 @@ export class Discovery {
     return this.#versions.get(space)?.value;
   }
 
-  #askVersion(space: string): void {
+  /** Asks for the version of a cluster that has answered and not said it yet. */
+  askVersion(space: string): void {
     const [context, ...more] = this.workbench.spaces.get(space)?.contexts ?? [];
-    if (context === undefined || more.length > 0 || this.#versions.has(space))
+    if (
+      context === undefined ||
+      more.length > 0 ||
+      this.get(space).state !== "ready" ||
+      this.#versions.has(space)
+    )
       return;
     const version: { value?: ClusterVersion } = {};
     this.#versions.set(space, version);
@@ -140,6 +147,7 @@ export class Discovery {
   /** Counts from now how long the cluster of `space` takes to answer, or with none counts no more. */
   #wait(space: string | undefined): void {
     clearTimeout(this.#slowing);
+    this.#slowing = undefined;
     this.#slow = undefined;
     if (space === undefined) return;
     this.#slowing = setTimeout(() => {
@@ -187,7 +195,7 @@ export class Discovery {
           value: discovered.resources,
         });
         this.#clusters.set(space, discovered.cluster);
-        this.#askVersion(space);
+        this.askVersion(space);
         break;
       case "failed":
         this.#spaces.set(space, {
@@ -197,8 +205,10 @@ export class Discovery {
         this.#clusters.delete(space);
         break;
     }
-    if (space === this.#space)
-      this.#wait(discovered.state === "pending" ? space : undefined);
+    if (space === this.#space) {
+      if (discovered.state !== "pending") this.#wait(undefined);
+      else if (this.#slowing === undefined) this.#wait(space);
+    }
     this.changes.emit();
   }
 }
@@ -251,11 +261,14 @@ export function servedAs(
   );
 }
 
-/** The Kubernetes version of a space's cluster, once it has said it. */
+/** The Kubernetes version of a space's cluster, once it has said it; a view that comes to show one that failed asks again. */
 export function useClusterVersion(
   discovery: Discovery,
   space: string | undefined,
 ): ClusterVersion | undefined {
   useChanges(discovery.changes);
+  useEffect(() => {
+    if (space !== undefined) discovery.askVersion(space);
+  }, [discovery, space]);
   return space === undefined ? undefined : discovery.version(space);
 }

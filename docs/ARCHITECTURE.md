@@ -2726,7 +2726,7 @@ What a bug report holds, and how it leaves the machine, is Rust's to decide, sin
     An address is found bare, with a port, in brackets, in a list, after a word and a colon (`node:10.0.0.21`) or a dot, and as a prefix (`fd00:10:96::/112`).
     What a letter, a digit or `_` joins to a word (`pod10.0.0.16`) stays, and so do the tail of a longer dotted number (`2.8.11.9` of WebKit's `22625.2.8.11.9`), a time, a port and a version of three parts; a four-part number up to 255 (`1.0.0.1`) and a serial of eight hex groups go as addresses.
   - No hashing: a hash of `prod` or `default` is reversed by trying names, while an alias says nothing outside its report.
-- **The Kubernetes versions** are what `cluster_version` last got from each context's clients, which the window asks for the open space's context, kept with those clients, so a context whose kubeconfig changed forgets its version.
+- **The Kubernetes versions** are what `cluster_version` last got from each context's clients, which the window asks for the open space's context once its cluster has answered, and after a failure again as a view that shows it opens, kept with those clients, so a context whose kubeconfig changed forgets its version.
   The report sends no request, and a context nobody opened has no version in it.
 - **What leaves the machine, and how.**
   Twigo itself sends nothing: the person chooses a way out, and every one is theirs to press.

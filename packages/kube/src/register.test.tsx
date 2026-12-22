@@ -84,6 +84,11 @@ test("the active cluster's card says that it connects once its first answer take
   const workbench = await mountKube(fake);
   await answer("prod-eu", reached("prod-eu"));
   const trouble = () => workbench.spaceStatus.get("staging")?.trouble;
+  const pending = (cluster: string) =>
+    answer("staging", {
+      state: "pending",
+      cluster: `https://${cluster}.example:6443`,
+    });
   const slow = async () => {
     await act(() => vi.advanceTimersByTimeAsync(1800));
     expect(trouble()).toBeUndefined();
@@ -92,13 +97,12 @@ test("the active cluster's card says that it connects once its first answer take
   };
   await select(workbench, "staging");
   await slow();
+  await pending("staging");
+  expect(trouble()).toBe("connecting");
   await answer("staging", reached("staging"));
   expect(trouble()).toBeUndefined();
 
-  await answer("staging", {
-    state: "pending",
-    cluster: "https://moved.example:6443",
-  });
+  await pending("moved");
   await slow();
 });
 

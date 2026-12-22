@@ -325,13 +325,18 @@ test("the cluster's version shows once the cluster says it, though it did not as
     cluster: "https://prod-eu.example:6443",
     resources: [...RESOURCES],
   };
-  await mountKube(fake);
+  const workbench = await mountKube(fake);
   await answer({ state: "failed", error: wire("connect.other", "no route") });
   await answer(ready);
   expect(screen.getByText("6 nodes")).toBeTruthy();
 
   fake.reply("cluster_version", { gitVersion: "v1.37.0" });
-  await answer(ready);
+  for (const uri of ["twigo://prod-eu/list/v1/pods", "twigo://prod-eu/home"]) {
+    act(() => {
+      workbench.editors.open(uri);
+    });
+    await settle();
+  }
   expect(screen.getByText("Kubernetes v1.37.0 · 6 nodes")).toBeTruthy();
 });
 
