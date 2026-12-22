@@ -43,6 +43,20 @@ What the watched kinds hold of the core's memory there is 6.2 MiB for the pods, 
 The list view of the Deployments reads the ReplicaSets too, 6.1 MiB for 5,005 of them there, to tell a pod that a newer one replaced (ARCHITECTURE 3.4).
 They have a total and no red number of their own, since a ReplicaSet that is short is its Deployment's trouble.
 
+The core as a whole takes what it took before the side bar, by its physical footprint:
+
+| Pods   | What is open                                                          | Before  | With it |
+| ------ | --------------------------------------------------------------------- | ------- | ------- |
+| 5,000  | The pod list, opened as the core starts, 100 pods changing a second   | 54–55   | 52–54   |
+| 20,000 | The same                                                              | 118–124 | 119–122 |
+| 20,000 | The home, 11 s after the start                                        | 148–149 | 110–111 |
+| 20,000 | The pod list opened over that home, while the home's upstreams linger | 111–112 | 118–119 |
+| 20,000 | The same list a minute later                                          | 125     | 119–120 |
+
+In MB, three runs of each build in turn for the first two rows and two for the others.
+On the home it takes less, since a view that only counts now keeps no order of its rows (ARCHITECTURE 3.4).
+Measured on the development host at opt-level 3, on a kind cluster of kwok nodes with 5,688 Deployments at 20,000 pods and the 26,505 events that resizing the fixture left (Kubernetes 1.37, an Apple M4 Max, 2026-12-22).
+
 The API server says how many objects a list leaves out in `metadata.remainingItemCount`, which is meant for estimating a collection's size and is unset where the list has a selector ([`types.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go#L84-L94)), so one object is enough to count a kind.
 An aggregated API may pass over the limit and send every object, which `kinds_count` reports, so that such a kind is asked once.
 
