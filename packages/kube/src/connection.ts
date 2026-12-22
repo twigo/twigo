@@ -1,6 +1,7 @@
 import { useEffect, useId } from "react";
 import { refusal, type Gvr, type Parts, type ViewState } from "@twigo/protocol";
 import { Changes, type ErrorLike } from "@twigo/workbench";
+import { isServersOwn } from "./kinds";
 import { familyOf } from "./list/errorWords";
 
 /**
@@ -24,10 +25,11 @@ const CONNECTION: ReadonlySet<string> = new Set([
 /**
  * What the state of a view of `gvr` says is wrong with the connection: a
  * stream that broke off, or credentials the cluster does not take. An answer
- * of the server that may pass, such as a `503`, is the cluster's only where
- * the API server itself serves the kind, since another API can be down alone.
+ * of the server, a `503` that may pass or a `401`, is the cluster's only where
+ * the API server itself serves the kind, since another API can be down, or
+ * refuse, alone.
  */
-export function lostBy(state: ViewState, { group }: Gvr): Lost | undefined {
+export function lostBy(state: ViewState, gvr: Gvr): Lost | undefined {
   const every = ({ code }: ErrorLike) => CONNECTION.has(familyOf(code));
   switch (state.state) {
     case "stale":
@@ -35,7 +37,7 @@ export function lostBy(state: ViewState, { group }: Gvr): Lost | undefined {
       const { cause } = state;
       if (!cause)
         return state.state === "stale" ? { retried: true } : undefined;
-      return group === "" || every(cause)
+      return isServersOwn(gvr) || every(cause)
         ? { error: cause, retried: true }
         : undefined;
     }
@@ -44,7 +46,9 @@ export function lostBy(state: ViewState, { group }: Gvr): Lost | undefined {
         ? { error: state.error, retried: false }
         : undefined;
     case "unauthorized":
-      return { error: refusal(state), retried: false };
+      return isServersOwn(gvr)
+        ? { error: refusal(state), retried: false }
+        : undefined;
     case "queued":
     case "syncing":
     case "ready":

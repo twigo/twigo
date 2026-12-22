@@ -105,6 +105,15 @@ function isBuiltIn(gvr: Gvr): boolean {
   return !gvr.group.includes(".") || gvr.group.endsWith(".k8s.io");
 }
 
+/**
+ * Whether the API server answers for the kind itself, as for the Secrets that
+ * Helm's releases are, and does not hand its requests to an API that can be
+ * down alone, as metrics-server's.
+ */
+export const isServersOwn = (gvr: Gvr): boolean =>
+  isHelmList(gvr) ||
+  (isBuiltIn(gvr) && !/(^|\.)metrics\.k8s\.io$/.test(gvr.group));
+
 /** The side bar's sections for built-in resources, by `group/resource`, after Lens's sidebar. */
 const SECTIONS: readonly {
   id: string;

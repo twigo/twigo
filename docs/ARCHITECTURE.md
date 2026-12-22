@@ -1376,36 +1376,36 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   While the side bar is hidden the title bar's chip says the same.
   A card that says neither is of a cluster that answers: nothing says `Connected` but the row's tooltip, beside the cluster's Kubernetes version.
   What says that a connection is lost is every view that reads the cluster (`Connections`, `packages/kube/src/connection.ts`): the lists, those open and those the side bar counts by, and, while they show, the home, an object's page and a release's.
-  - One whose stream broke off or went silent is `reconnecting` before any try has failed, since after a sleep or a change of network a try fails only as it times out; the numbers the core counted stay, and the reason comes with the first failure.
-  - One whose credentials the cluster or their plugin refuses is `not signed in`.
-  - An answer of the server that may pass, as a `503`, is the cluster's only where the API server serves the kind itself, since an aggregated API can be down alone; else the list says it (4.4).
-    The name is the cluster's own, a name without what every context of its kind of cluster shares, which is `kind-` or `kwok-` at its start, an EKS cluster's ARN up to `cluster/` (`aws eks update-kubeconfig` names the context by it), or a GKE context's `gke_<project>_<location>_` (`gcloud container clusters get-credentials`), and it is cut in the middle where the row is too narrow.
-    A row whose context is read-only carries a lock after its name, and an open lock while an unlock lifts that (6.4), the mode in words in its tooltip; a guarded context, which asks before a write and holds none back, has none.
-    Past six the rest wait behind `N more`, where a seventh alone is shown; the caption folds the group to the active cluster; both say how many pods fail in what they hide.
-    The group takes at most half of the side bar's height and scrolls past it, so the places stay in sight.
-    A row whose space's pods the core has counted (3.2) ends in how many of them have a Status the pod list calls Danger, in the error tone, and in nothing at zero; the row's name and tooltip say it in words, `2 pods failing`.
-    The active space's count, its bar and its row of pods are one number: what its open list of pods says, else the side bar's own live one, which a scope of more than 10 named namespaces has none of; with neither it has the count of every space alone (3.2).
-    A cluster that could not be reached says why, and no count it had, since that is old: the active one until its discovery answers, one in the background until its pods are counted again.
-    One left right after it failed says the count the core has of it, which its next read, within the minute, replaces with why it fails.
-    The tooltip says why a counted space has no count, in the words of what the core says the count waits for (3.2): a credential that failed, a credential plugin that timed out or panicked, or a `401`, until the space is opened where it is in the background, pods the person may not list, or a scope of more than 30 namespaces, named or allowed, which is not read (3.2); and beside a count, the namespaces of the scope whose pods they may not list, which it leaves out.
-    Elsewhere a space is a tile: two letters on the tint of its context's colour, the first of the first two words of the cluster's own name, so `kind-prod-eu` is `PE` and not `KP`, as `kind-prod-us` is `PU`; a name that is nothing but what its kind of cluster shares, or whose own part gives fewer than two letters, as `kind-a`, which is `KA`, keeps the letters of the whole name.
-    Every tile draws them the same, the home's header, the rows of the `ctx ` picker and what can outlive its space (below) (`initials`, `packages/workbench/src/parts/spaceBadge.ts`).
-    A space not opened this session, or whose context's clients were never built, has no count and costs no request.
-    The title bar's breadcrumb names the namespace of what you look at and the active editor, and before them the active space while the side bar is hidden (4.1).
-    The space's crumb opens the space picker.
-    The scope crumb says the space's namespace scope and opens the namespace picker where the active editor follows it: a list with no namespaces in its URI, any other editor, and no editor.
-    An editor's registration can say the namespaces it shows instead (`scope(uri)`, and `scopeChanges` for an answer that depends on what the editor learns later), and `kube` does for lists and objects.
-    A list whose URI names namespaces of its own, of a kind that has namespaces, shows them as a fact with a pin; its tooltip says it shows them whatever the cluster's scope is, and its tab says them after its title, `Deployments · payments`, cut in the middle as a title that ends in what tells tabs apart is.
-    The workbench gives the panel that title, so dockview names the tab by the words it shows, and two such lists of one kind in different namespaces are told apart by name too.
-    A space's saved layout holds each editor's own title instead, without the namespaces, and the tab's words are made again from it and the scope as the layout comes back, so a restored editor reads as one just opened and loses its namespaces when its scope goes.
-    An object's page shows its namespace as a fact with no pin, and its tooltip says `checkout-api is in payments`; a cluster-scoped object leaves the crumb as the space's.
-    The space's scope stays reachable while such an editor is active through the `ns ` prefix of quick access.
-    Where the bar is too narrow, the scope is among the last of the bar's parts to give way, cut in the middle (4.1).
-    Every context has a colour, the only extra colour, from six tokens: red, orange, yellow, green, blue and purple.
-    It comes from the context's kubeconfig metadata (5.5), else from the user's pick in Twigo (Set Cluster Colour… in the palette and the row's menu, kept in the app's state), else from its environment type (6.4), Production red, Staging orange, Development green and Local blue, else from its name, the same each time, among blue, purple, green and orange: red and yellow stay for the user and the environment types (6.4), so neither says danger by chance.
-    Decided with the owner on 2026-11-03, after contexts without metadata left the workbench grey.
-    It tints the tile, the top of the side bar and the active cluster's card, and while the side bar is hidden the title bar's left end behind the breadcrumb, as JetBrains does with a project's colour.
-    A space with several contexts shows none.
+  One whose stream broke off or went silent is `reconnecting` before any try has failed, since after a sleep or a change of network a try fails only as it times out; the numbers the core counted stay, and the reason comes with the first failure.
+  One whose credentials the cluster or their plugin refuses is `not signed in`.
+  An answer of the server, a `503` that may pass or a `401`, is the cluster's only for a kind of Kubernetes itself, the Secrets of Helm's releases among them, since another API, as metrics-server's, can be down or refuse alone; else the list says it (4.4).
+  The name is the cluster's own, a name without what every context of its kind of cluster shares, which is `kind-` or `kwok-` at its start, an EKS cluster's ARN up to `cluster/` (`aws eks update-kubeconfig` names the context by it), or a GKE context's `gke_<project>_<location>_` (`gcloud container clusters get-credentials`), and it is cut in the middle where the row is too narrow.
+  A row whose context is read-only carries a lock after its name, and an open lock while an unlock lifts that (6.4), the mode in words in its tooltip; a guarded context, which asks before a write and holds none back, has none.
+  Past six the rest wait behind `N more`, where a seventh alone is shown; the caption folds the group to the active cluster; both say how many pods fail in what they hide.
+  The group takes at most half of the side bar's height and scrolls past it, so the places stay in sight.
+  A row whose space's pods the core has counted (3.2) ends in how many of them have a Status the pod list calls Danger, in the error tone, and in nothing at zero; the row's name and tooltip say it in words, `2 pods failing`.
+  The active space's count, its bar and its row of pods are one number: what its open list of pods says, else the side bar's own live one, which a scope of more than 10 named namespaces has none of; with neither it has the count of every space alone (3.2).
+  A cluster that could not be reached says why, and no count it had, since that is old: the active one until its discovery answers, one in the background until its pods are counted again.
+  One left right after it failed says the count the core has of it, which its next read, within the minute, replaces with why it fails.
+  The tooltip says why a counted space has no count, in the words of what the core says the count waits for (3.2): a credential that failed, a credential plugin that timed out or panicked, or a `401`, until the space is opened where it is in the background, pods the person may not list, or a scope of more than 30 namespaces, named or allowed, which is not read (3.2); and beside a count, the namespaces of the scope whose pods they may not list, which it leaves out.
+  Elsewhere a space is a tile: two letters on the tint of its context's colour, the first of the first two words of the cluster's own name, so `kind-prod-eu` is `PE` and not `KP`, as `kind-prod-us` is `PU`; a name that is nothing but what its kind of cluster shares, or whose own part gives fewer than two letters, as `kind-a`, which is `KA`, keeps the letters of the whole name.
+  Every tile draws them the same, the home's header, the rows of the `ctx ` picker and what can outlive its space (below) (`initials`, `packages/workbench/src/parts/spaceBadge.ts`).
+  A space not opened this session, or whose context's clients were never built, has no count and costs no request.
+  The title bar's breadcrumb names the namespace of what you look at and the active editor, and before them the active space while the side bar is hidden (4.1).
+  The space's crumb opens the space picker.
+  The scope crumb says the space's namespace scope and opens the namespace picker where the active editor follows it: a list with no namespaces in its URI, any other editor, and no editor.
+  An editor's registration can say the namespaces it shows instead (`scope(uri)`, and `scopeChanges` for an answer that depends on what the editor learns later), and `kube` does for lists and objects.
+  A list whose URI names namespaces of its own, of a kind that has namespaces, shows them as a fact with a pin; its tooltip says it shows them whatever the cluster's scope is, and its tab says them after its title, `Deployments · payments`, cut in the middle as a title that ends in what tells tabs apart is.
+  The workbench gives the panel that title, so dockview names the tab by the words it shows, and two such lists of one kind in different namespaces are told apart by name too.
+  A space's saved layout holds each editor's own title instead, without the namespaces, and the tab's words are made again from it and the scope as the layout comes back, so a restored editor reads as one just opened and loses its namespaces when its scope goes.
+  An object's page shows its namespace as a fact with no pin, and its tooltip says `checkout-api is in payments`; a cluster-scoped object leaves the crumb as the space's.
+  The space's scope stays reachable while such an editor is active through the `ns ` prefix of quick access.
+  Where the bar is too narrow, the scope is among the last of the bar's parts to give way, cut in the middle (4.1).
+  Every context has a colour, the only extra colour, from six tokens: red, orange, yellow, green, blue and purple.
+  It comes from the context's kubeconfig metadata (5.5), else from the user's pick in Twigo (Set Cluster Colour… in the palette and the row's menu, kept in the app's state), else from its environment type (6.4), Production red, Staging orange, Development green and Local blue, else from its name, the same each time, among blue, purple, green and orange: red and yellow stay for the user and the environment types (6.4), so neither says danger by chance.
+  Decided with the owner on 2026-11-03, after contexts without metadata left the workbench grey.
+  It tints the tile, the top of the side bar and the active cluster's card, and while the side bar is hidden the title bar's left end behind the breadcrumb, as JetBrains does with a project's colour.
+  A space with several contexts shows none.
 - What can outlive its space, or be left with the person while another space shows, leads with that space's 20 px tile, so it says whose it is whichever space shows: a toast about a space or a context, a command's or a forward's failure that the gate refused among them; the confirm and approval dialogs, before the badge with the context's type or mode; the unlock banner; a terminal's offer (4.6); and a row of quick access that opens something in another space (4.5).
   What belongs to no space, as the app's own failures, has no tile.
 - Every editor in a space belongs to that space's contexts.

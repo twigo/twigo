@@ -1,7 +1,13 @@
 import { expect, test } from "vitest";
-import type { Parts, PartState, ViewState } from "@twigo/protocol";
+import {
+  HELM_RELEASES,
+  type Gvr,
+  type Parts,
+  type PartState,
+  type ViewState,
+} from "@twigo/protocol";
 import { wire } from "@twigo/protocol/testing";
-import { PODS } from "./kinds";
+import { DEPLOYMENTS, PODS } from "./kinds";
 import { Connections, lostIn } from "./connection";
 
 const CUSTOM = { group: "example.com", version: "v1", resource: "widgets" };
@@ -54,15 +60,29 @@ test("a list that cannot reach its cluster at all, or whose credentials it does 
   });
 });
 
-test("an answer that the server is not ready is the cluster's trouble only for a kind the API server itself serves", () => {
-  const stale: ViewState = { state: "stale", cause: unavailable };
-  expect(lost(stale)).toEqual({ retried: true, error: unavailable });
-  expect(lost(stale, CUSTOM)).toBeUndefined();
-  expect(lost({ state: "stale", cause: refused }, CUSTOM)).toEqual({
-    retried: true,
-    error: refused,
-  });
-});
+test.each<[string, Gvr, boolean]>([
+  ["pods", PODS, true],
+  ["deployments", DEPLOYMENTS, true],
+  ["roles", { ...DEPLOYMENTS, group: "rbac.authorization.k8s.io" }, true],
+  ["Helm releases", HELM_RELEASES, true],
+  ["usage of pods", { ...PODS, group: "metrics.k8s.io" }, false],
+  ["another API's kind", CUSTOM, false],
+])(
+  "what the server answers for %s says so of the cluster only where the API server itself serves the kind",
+  (_, gvr, servers) => {
+    const stale: ViewState = { state: "stale", cause: unavailable };
+    expect(lost(stale, gvr)).toEqual(
+      servers ? { retried: true, error: unavailable } : undefined,
+    );
+    expect(lost({ state: "unauthorized" }, gvr)?.retried).toBe(
+      servers ? false : undefined,
+    );
+    expect(lost({ state: "stale", cause: refused }, gvr)).toEqual({
+      retried: true,
+      error: refused,
+    });
+  },
+);
 
 test("the parts of a list tell what is lost, one that says why before one that does not, and not the list's own state, which calls a part that waits for a slot stale", () => {
   const part = (name: string, state: ViewState): PartState => ({
