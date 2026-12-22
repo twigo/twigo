@@ -79,6 +79,29 @@ test("the active cluster's status is what discovery answers, and a cluster left 
   expect(status("dev")).toEqual(["idle", "Not connected yet"]);
 });
 
+test("the active cluster's card says that it connects once its first answer takes long, and until it comes", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  const trouble = () => workbench.spaceStatus.get("staging")?.trouble;
+  const slow = async () => {
+    await act(() => vi.advanceTimersByTimeAsync(1800));
+    expect(trouble()).toBeUndefined();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(trouble()).toBe("connecting");
+  };
+  await select(workbench, "staging");
+  await slow();
+  await answer("staging", reached("staging"));
+  expect(trouble()).toBeUndefined();
+
+  await answer("staging", {
+    state: "pending",
+    cluster: "https://moved.example:6443",
+  });
+  await slow();
+});
+
 test("a cluster whose discovery failed says why, active or not", async () => {
   const { fake, answer } = connecting("staging");
   const workbench = await mountKube(fake);

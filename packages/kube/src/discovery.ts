@@ -21,6 +21,9 @@ export type Loaded<T> =
   | { readonly state: "ready"; readonly value: T }
   | { readonly state: "failed"; readonly error: IpcError };
 
+/** How long a cluster may take to answer first before it is said to be waited for. */
+const SLOW_MS = 2000;
+
 /**
  * The resources of the active space, as Rust follows them (ARCHITECTURE
  * 3.6), and each context's version. A space shown again keeps its last
@@ -39,6 +42,9 @@ export class Discovery {
   readonly #versions = new Map<string, Promise<ClusterVersion>>();
   #moves = 0;
   #space: string | undefined;
+  /** The active space, once its cluster is slow to answer. */
+  #slow: string | undefined;
+  #slowing: ReturnType<typeof setTimeout> | undefined;
   #ready: number;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
@@ -76,6 +82,11 @@ export class Discovery {
   /** Whether the space's resources came, or why not; undefined until Rust answered. */
   last(space: string): Loaded<readonly Resource[]> | undefined {
     return this.#spaces.get(space);
+  }
+
+  /** Whether the active space's cluster has not answered yet, and has taken its time. */
+  slow(space: string): boolean {
+    return this.#slow === space && !this.#spaces.has(space);
   }
 
   /** Tells `listener` each space whose context has come to reach another cluster, so that what the one before said goes. */
@@ -120,7 +131,20 @@ export class Discovery {
   #follow(space: string | undefined): void {
     if (space === this.#space) return;
     this.#space = space;
+    this.#time();
     if (space !== undefined) this.#watch(space);
+  }
+
+  /** Counts from now how long the active space's cluster takes to answer, unless it has. */
+  #time(): void {
+    clearTimeout(this.#slowing);
+    this.#slow = undefined;
+    const space = this.#space;
+    if (space === undefined || this.#spaces.has(space)) return;
+    this.#slowing = setTimeout(() => {
+      this.#slow = space;
+      this.changes.emit();
+    }, SLOW_MS);
   }
 
   #watch(space: string): void {
@@ -173,6 +197,7 @@ export class Discovery {
         this.#clusters.delete(space);
         break;
     }
+    if (space === this.#space) this.#time();
     this.changes.emit();
   }
 }

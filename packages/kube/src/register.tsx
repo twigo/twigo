@@ -412,7 +412,12 @@ function registerSpaceStatus(
           ...known,
         };
       if (last?.state !== "ready")
-        return { tone: "warn", label: "Connecting", ...known };
+        return {
+          tone: "warn",
+          label: "Connecting",
+          ...(discovery.slow(space) && { trouble: "connecting" }),
+          ...known,
+        };
       const lost = connections.lost(space);
       return lost
         ? { ...lostWords(lost), ...known }
