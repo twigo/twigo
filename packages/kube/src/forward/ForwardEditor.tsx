@@ -249,7 +249,7 @@ function Notices({ forward }: { forward: Forward }) {
       {state.state === "restored" && (
         <Banner tone="info" icon={Info} title="Restored.">
           It listens on {addressOf(forward)} and asks its cluster at the first
-          connection, or when its space connects.
+          connection, or when its cluster connects.
         </Banner>
       )}
       {state.state === "stopped" && (

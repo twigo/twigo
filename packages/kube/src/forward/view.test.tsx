@@ -145,6 +145,35 @@ test("the page lists the space's forwards as a table, under its column titles", 
   ]);
 });
 
+test("a cut name and a cut state say the whole of themselves in their tooltips, the state its pod too", async () => {
+  const { core } = await mounted();
+  resumed(core);
+  await settle(2);
+  const says = (text: string) => {
+    const part = within(grid()).getByText(text);
+    fireEvent.focus(part);
+    const [tooltip] = screen
+      .getByRole("tooltip")
+      .querySelectorAll(":scope > *");
+    const lines = tooltip?.parentElement?.children ?? [];
+    const said = [...lines].map((line) => line.textContent);
+    fireEvent.blur(part);
+    return said;
+  };
+  expect(says("payments-gateway")).toEqual([
+    "Service payments-gateway",
+    "in payments",
+  ]);
+  expect(says("Ready")).toEqual([
+    "Ready",
+    "Pod payments-gateway-6d8b9c7f5-4tkzn",
+  ]);
+  expect(says("Failed")).toEqual([
+    "Failed",
+    "Deployment payments-legacy is gone · target.gone",
+  ]);
+});
+
 test("a row's icon is named by the kind of its target", async () => {
   await mounted();
   within(row(1)).getByRole("img", { name: "Service" });

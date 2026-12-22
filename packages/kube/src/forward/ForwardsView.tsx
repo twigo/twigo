@@ -1,10 +1,14 @@
-import { useCallback } from "react";
+import { useCallback, type ReactNode } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import type { Forward } from "@twigo/protocol";
 import {
   DataGrid,
   EmptyState,
   StatusDot,
+  TonedText,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   type GridColumn,
   type GridItem,
   type ListController,
@@ -30,22 +34,49 @@ const COLUMNS: readonly GridColumn[] = [
   { id: "status", title: "Status", width: 220 },
 ];
 
+/** A cell of several parts that the column may cut, with the whole of it in its tooltip. */
+function Whole({ about, children }: { about: ReactNode; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex max-w-full min-w-0 items-center align-top">
+          {children}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        side="bottom"
+        align="start"
+        className="grid gap-0.5 break-words"
+      >
+        {about}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function Cell({ forward, column }: { forward: Forward; column: string }) {
+  const { kind, target, pod } = forward;
   switch (column) {
     case "name":
       return (
-        <span className="inline-flex max-w-full min-w-0 items-center gap-2 align-top">
-          <span role="img" aria-label={forward.kind} className="flex shrink-0">
-            <KindIcon
-              gvr={forward.target.gvr}
-              className="size-4 text-support"
-            />
+        <Whole
+          about={
+            <>
+              <span>
+                {kind} {target.name}
+              </span>
+              <span className="text-support">in {target.namespace}</span>
+            </>
+          }
+        >
+          <span role="img" aria-label={kind} className="mr-2 flex shrink-0">
+            <KindIcon gvr={target.gvr} className="size-4 text-support" />
           </span>{" "}
-          <span className="truncate">{forward.target.name}</span>
-        </span>
+          <span className="truncate">{target.name}</span>
+        </Whole>
       );
     case "namespace":
-      return <span className="text-support">{forward.target.namespace}</span>;
+      return <span className="text-support">{target.namespace}</span>;
     case "port":
       return portWords(forward);
     case "address":
@@ -53,16 +84,29 @@ function Cell({ forward, column }: { forward: Forward; column: string }) {
     default: {
       const { label, tone, pulse, hollow, detail } = stateOf(forward);
       return (
-        <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 align-top">
-          <StatusDot tone={tone} pulse={pulse} hollow={hollow} />
+        <Whole
+          about={
+            <>
+              <TonedText tone={tone}>{label}</TonedText>
+              {detail !== undefined && <span>{detail}</span>}
+              {pod !== null && <span className="text-support">Pod {pod}</span>}
+            </>
+          }
+        >
+          <StatusDot
+            tone={tone}
+            pulse={pulse}
+            hollow={hollow}
+            className="mr-1.5"
+          />
           <span className="shrink-0">{label}</span>
           {detail !== undefined && (
             <>
               {" "}
-              <span className="truncate text-support">{detail}</span>
+              <span className="ml-1.5 truncate text-support">{detail}</span>
             </>
           )}
-        </span>
+        </Whole>
       );
     }
   }
