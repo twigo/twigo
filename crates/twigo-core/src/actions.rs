@@ -20,6 +20,8 @@ mod suspend;
 mod trigger;
 pub(crate) mod undo;
 
+use std::collections::HashSet;
+
 pub(crate) use apply::{
     Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, dry_run_probe, preview,
     previewing, send, sides, unsure_server,
@@ -39,6 +41,8 @@ pub(crate) use shell::{containers, shell};
 pub(crate) use start_over::{start_over, start_over_refused};
 pub(crate) use suspend::suspend;
 pub(crate) use trigger::trigger;
+use twigo_cache::hub::Subscription;
+use twigo_cache::table::Row;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
@@ -320,6 +324,24 @@ pub(crate) fn kind_words(kind: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// How many of the objects `uids` names a list that has held them still
+/// holds, or `None` once it started over: its context reaches another
+/// cluster, whose objects say nothing of these.
+pub(crate) fn left(followed: &Subscription<Row>, uids: &HashSet<String>) -> Option<usize> {
+    // Before `listed`, which a list that starts over loses before its rows.
+    let rows = followed.items();
+    followed.listed().then(|| {
+        rows.iter()
+            .filter(|row| {
+                row.meta
+                    .uid
+                    .as_deref()
+                    .is_some_and(|uid| uids.contains(uid))
+            })
+            .count()
+    })
 }
 
 /// `count` of a kind's words, as a sentence counts them: `1 pod`, `3 network

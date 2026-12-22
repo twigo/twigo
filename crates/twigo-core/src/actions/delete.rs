@@ -18,7 +18,9 @@ use twigo_kinds::Resource;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
-use super::{Found, Target, counted, find, kind_words, object_ref, plural, sentence, shell_line};
+use super::{
+    Found, Target, counted, find, kind_words, left, object_ref, plural, sentence, shell_line,
+};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
@@ -446,40 +448,28 @@ impl Run {
                 failed: refused.clone(),
             }
         };
-        let mut followed = match watched {
-            Ok(followed) => followed,
-            Err(_) => {
-                return finish(format!(
-                    "{deleted}; Twigo cannot watch {} go",
-                    if self.targets.len() == 1 {
-                        "it"
-                    } else {
-                        "them"
-                    }
-                ));
-            }
+        let unseen = || {
+            let them = if self.targets.len() == 1 {
+                "it"
+            } else {
+                "them"
+            };
+            finish(format!("{deleted}; Twigo cannot watch {them} go"))
+        };
+        let Ok(mut followed) = watched else {
+            return unseen();
         };
         tokio::select! {
             whole = followed.whole() => if whole.is_err() {
-                return finish(format!(
-                    "{deleted}; Twigo cannot watch {} go",
-                    if self.targets.len() == 1 { "it" } else { "them" }
-                ));
+                return unseen();
             },
             () = progress.stopped() => return Ok(stopped(waiting.len())),
         }
         let mut told = None;
         loop {
-            let left = followed
-                .items()
-                .iter()
-                .filter(|row| {
-                    row.meta
-                        .uid
-                        .as_deref()
-                        .is_some_and(|uid| waiting.contains(uid))
-                })
-                .count();
+            let Some(left) = left(&followed, &waiting) else {
+                return unseen();
+            };
             if left == 0 {
                 return finish(deleted);
             }

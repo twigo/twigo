@@ -26,7 +26,7 @@ use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{Found, STRATEGIC_MERGE_PATCH, Target, counted, find, get, same, write};
+use super::{Found, STRATEGIC_MERGE_PATCH, Target, counted, find, get, left, same, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Progress, RunCx};
 
@@ -495,27 +495,23 @@ impl Run {
                 format!("Node {name} stays cordoned: {failures}"),
             )),
         };
+        let unseen = || {
+            finish(format!(
+                "Evicted {} from node {name}; Twigo cannot watch them go",
+                counted(uids.len(), "pod")
+            ))
+        };
         tokio::select! {
             whole = followed.whole() => if whole.is_err() {
-                return finish(format!(
-                    "Evicted {} from node {name}; Twigo cannot watch them go",
-                    counted(uids.len(), "pod")
-                ));
+                return unseen();
             },
             () = progress.stopped() => return Ok(stopped()),
         }
         let mut told = None;
         loop {
-            let left = followed
-                .items()
-                .iter()
-                .filter(|row| {
-                    row.meta
-                        .uid
-                        .as_deref()
-                        .is_some_and(|uid| uids.contains(uid))
-                })
-                .count();
+            let Some(left) = left(&followed, &uids) else {
+                return unseen();
+            };
             if left == 0 {
                 return finish(format!("Drained node {name}"));
             }

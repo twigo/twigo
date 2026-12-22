@@ -2749,6 +2749,7 @@ interface Command extends CommandDescriptor {
     The UI writes only through a plan's run: its own clients refuse every write and exec, and a run's pass only the writes its plan listed, under the mode (6.4), so a run that sends one its plan did not show is refused and the cluster receives nothing.
     A drain therefore evicts no pod that came on its node after its plan: one still running stops it, the node cordoned, with the pods named and the way on, a drain planned again, and one that has finished it leaves and names in its result, as it holds nothing on the node.
     The one exception is an apply preview's dry run that the gate takes for a write (6.4).
+    A delete or a drain that waits for its objects to go says that it cannot watch them once the context reaches another cluster, since what that one holds says nothing of them.
   - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing, as the wait for a deleted object to go.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
