@@ -1619,6 +1619,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     A text that is the object again ends the copy.
     An agent's draft (6.5) is the exception: its copy is made as the draft opens, stays whatever its text says, and goes once the draft has ended and no editor shows it.
   - A dirty editor pins its tab and marks it, and the live object does not overwrite its text, so the object stays followed on the other views while the copy lives.
+  - The copy stays on screen while the object is gone, cannot be read or has yet to come, as from the cluster its context names now, with why in its bar where there is a reason.
   - When the live object changes underneath, the editor shows "changed on server" with Compare, Reload and Keep mine.
     An agent's draft's editor says the object changed after the agent read it, and offers Keep mine and Dismiss Proposal, which ends the draft, but no Compare or Reload.
     It compares the live object with `locked`, else `base`, without `resourceVersion` and `generation`, and without `status` where the resource has the `status` subresource, so a controller's status write raises nothing.

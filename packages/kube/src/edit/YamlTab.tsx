@@ -17,7 +17,8 @@ export function YamlTab({
   space,
   json,
   statusLocked,
-  gone,
+  away = false,
+  problem,
   onReopen,
 }: {
   edits: EditServices;
@@ -25,8 +26,10 @@ export function YamlTab({
   space: string;
   json: string;
   statusLocked: boolean;
-  /** Why the object is not there to follow: `json` is then the one the edit was based on. */
-  gone?: ObjectProblem;
+  /** The object is not there to follow: `json` is then the one the edit was based on. */
+  away?: boolean;
+  /** Why it is not there, unless it has yet to come. */
+  problem?: ObjectProblem | undefined;
   onReopen?: (() => void) | undefined;
 }) {
   const { copies, previews } = edits;
@@ -34,7 +37,6 @@ export function YamlTab({
   const live = useMemo(() => yamlOfJson(json), [json]);
   const kind = useMemo(() => kindOf(JSON.parse(json)), [json]);
   const text = copies.get(uri)?.text ?? copies.held(uri) ?? live;
-  const away = gone !== undefined;
   useEffect(() => {
     if (!away) copies.see(uri, json, statusLocked);
   }, [copies, uri, json, statusLocked, away]);
@@ -55,7 +57,7 @@ export function YamlTab({
       }}
       statusLocked={statusLocked}
       schemaKind={kind}
-      {...(gone && { gone })}
+      {...(problem && { gone: problem })}
       onReopen={onReopen}
       note={
         copies.get(uri)
