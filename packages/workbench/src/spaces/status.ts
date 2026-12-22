@@ -38,7 +38,7 @@ export interface SpaceConnection {
   readonly trouble?: string;
   /** The version of what the space reaches, once known: `v1.33.4`. */
   readonly version?: string;
-  /** Of a space that was not reached only why it has no count: one from before is old, but while the connection is tried again it stands. */
+  /** Of a space that was not reached only what its count waits for besides: one from before is old, but while the connection is tried again it stands. */
   readonly failing?: SpaceCount;
   /** Known only while the side bar shows, of the active space while it is reached. */
   readonly health?: SpaceHealth;

@@ -213,7 +213,7 @@ test("the home and an object's page tell a lost connection too, each while it sh
   expect(told(workbench)).toEqual(CONNECTED);
 });
 
-test("a cluster that is not reached says why its pods are not counted and no count it had, and one in the background is reached again once Rust counts them", async () => {
+test("a cluster that is not reached says no count it had nor why twice, only what a count waits for, and one in the background is reached again once Rust counts them", async () => {
   const { fake, answer } = connecting("staging");
   const workbench = await kubeWorkbench(fake);
   const status = says(workbench);
@@ -227,7 +227,6 @@ test("a cluster that is not reached says why its pods are not counted and no cou
   const error = wire("connect.other", "no route");
   const unread: Trouble = { state: "failed", error, until: "nextRead" };
   const failed = ["error", "no route · connect.other"];
-  const uncounted = "Pods not counted: no route · connect.other";
   await answer("prod-eu", reached("prod-eu"));
   count(counted);
   expect(failing()).toEqual({ count: 2, words: "2 pods failing" });
@@ -235,12 +234,17 @@ test("a cluster that is not reached says why its pods are not counted and no cou
   expect(status("prod-eu")).toEqual(failed);
   expect(failing()).toBeUndefined();
   count(unread);
-  expect(failing()).toEqual({ uncounted });
+  expect(failing()).toBeUndefined();
 
   await select(workbench, "staging");
   count(unread);
   expect(status("prod-eu")).toEqual(failed);
-  expect(failing()).toEqual({ uncounted });
+  expect(failing()).toBeUndefined();
+  count({ ...unread, until: "opened" });
+  expect(failing()).toEqual({
+    uncounted:
+      "Pods not counted until you open the cluster: no route · connect.other",
+  });
   count(counted);
   expect(status("prod-eu")).toEqual(["idle", "In the background"]);
   expect(failing()).toEqual({ count: 2, words: "2 pods failing" });

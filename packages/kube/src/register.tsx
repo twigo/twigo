@@ -396,7 +396,10 @@ function registerSpaceStatus(
           ? last.error
           : undefined;
       const pods = failure ? undefined : shownPods(workbench, services, space);
-      const failing = failure && counted ? undefined : failingOf(trouble);
+      const unread =
+        trouble?.state === "failed" && trouble.until === "nextRead";
+      const failing =
+        failure && (counted || unread) ? undefined : failingOf(trouble);
       const known = {
         ...(version !== undefined && { version }),
         ...(pods ? podsStand(pods, trouble) : failing && { failing }),
