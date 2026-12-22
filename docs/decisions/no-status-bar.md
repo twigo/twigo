@@ -18,12 +18,15 @@ The variants were no bar, a footer at the bottom of the side bar, and a capsule 
   - **A cluster**: its card in the side bar, or the title bar's chip while the side bar is hidden.
     A lost connection stands in the mode's place, `Production · reconnecting`, so that no row moves.
   - **A list**: before its filter, `79 config maps`, `Forbidden · 2 of 3 namespaces`, `Loading · 2,625`.
-  - **What waits for the person, or runs on wherever they look**: the title bar's right end, only while there is any: the sessions of a hidden panel, a sign-in, an agent's ask or draft, a deletion that waits.
+  - **What waits for the person, or runs on wherever they look**: the title bar's right end, only while there is any.
+    The first key of a chord and the sessions of a hidden panel stand there on their own.
+    All else is a `Wait` of a registered source: credentials that need the person, a login shell's environment that did not load, an agent's ask or draft, what an agent opened, a port-forward that failed while the side bar is hidden, a deletion that waits.
     The first is said in its own words and the rest are counted, so that a new source needs no room of its own.
 - **What runs on and has a page** is counted on its row in the side bar, as port-forwards are.
 - **Silence means that all is well.**
-  Nothing says `Connected` but a tooltip, so every view that reads a cluster has to say that its connection is lost, and says it to one place (`Connections`, `packages/kube/src/connection.ts`), which the card reads.
+  Nothing in the window says `Connected` but a tooltip, and the `ctx ` picker until it knows the cluster's version, so every view that reads a cluster has to say that its connection is lost, and says it to one place (`Connections`, `packages/kube/src/connection.ts`), which the card reads.
   A stream that broke off counts before any try has failed: after a sleep or a change of network a try fails only as it times out, and until then the card would be silent over old rows.
+  A cluster that takes more than 2 s to answer at first is said too.
   And what is said must end by itself: a list that a refused credential stopped goes on once the cluster takes one, whoever asked for it (ARCHITECTURE 3.2), or the card would say `not signed in` after the person has signed in.
 - **A production context lights the window's top**, over the side bar and the title bar alike, in place of the tinted bar: the second cue of its mode (ARCHITECTURE 6.4) stays on a large surface that is always in sight.
 
@@ -43,6 +46,10 @@ The list takes one row more.
 - The right end gives way before the cluster's mode and the crumbs do, Go to first and what waits last ([decision](parts-give-way-by-width.md)).
 - The words of what is wrong with a list outlast its filter's field, which an icon and `/` still open: the bar said them in words at any width, and without them the rows read as all there are.
 - With the side bar hidden nothing counts for it, so a lost connection is then heard only from the views on screen: a list, the home, an object's page or a release's.
+  A port-forward that reconnects, which goes on by itself, is then said by its tab and its page alone.
+- The Statuses behind a list's counts, `CrashLoopBackOff, Error`, which the bar said in a tooltip, are said by the rows alone: a click on a count shows only those.
+- The cluster's Kubernetes version is on its home and in its row's tooltip.
+- A screen reader still hears what the bar's entries told it, `Connected` included, from a region of its own (`Announcer`, `packages/workbench/src/parts/Announcer.tsx`), and what is wrong with a list from one in the list's strip.
 
 ## Enforcement
 

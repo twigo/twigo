@@ -1263,11 +1263,15 @@ There is no status bar ([decision](decisions/no-status-bar.md)): each thing is s
 That end holds Go to and, before it, only while there are any:
 
 - the first key of a chord, while it waits for the next;
-- the sessions of the space while the panel is hidden, `2 sessions`, and a click shows the panel (below);
+- the sessions of the space while the panel is hidden, `2 sessions`, and a click shows the panel (below) and gives the session the focus;
 - what waits, which is data: a feature registers a source (`waits.register`, `packages/workbench/src/waits/service.ts`), and the bar says the first thing in its own words and counts the rest, `Claude Code asks for prod-eu +1`.
-  In their order they are the active context's credentials while they need the person (6.2), the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
+  In their order they are the active context's credentials while they need the person (6.2), the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row says so, is hidden (4.6), what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
   A click on what waits alone does what there is to do about it.
   Where more wait, where one has more to read than its words, or where its action ends something, as Stop waiting does, the click opens a menu with a row for each, its words whole and its actions beside them.
+  It is one button either way, so it keeps the focus as more comes to wait and goes, and the editor takes the focus once there is nothing to do.
+  A source that throws is reported (4.10) and says nothing until it changes, and the others go on.
+
+A screen reader hears from one region that stays (`Announcer`) how the active cluster is reached, `prod-eu: Connected` or `prod-eu: reconnecting`, and what comes to wait, and from one in a list's strip what is wrong with the list (4.4).
 
 The side bar is one list and has no switcher: a row opens an editor, so a feature with more to go to adds a row and a page, and nothing else moves ([decision](decisions/side-bar-places.md)).
 What it lists is data: a feature registers a source of places (`views.registerPlaces`), a hook that answers with groups of places for a space, each place the address it opens, its label, its icon, what types it in quick access and its numbers.
@@ -1333,7 +1337,7 @@ A saved layout is read through a schema of what dockview serializes (`packages/w
 A saved editor whose URI does not parse is left out of the layout as it loads, and of what the space keeps, with a warning in the log (4.10).
 
 The title bar gives way in a fixed order where it is too narrow, by the widths of hidden copies of its parts at their natural size ([decision](decisions/parts-give-way-by-width.md)).
-First Go to folds to its icon and its key, ⌘P, which still open quick access; then the sessions of a hidden panel to their icon and their number, and what waits to the icon of the first and how many more there are, the words of each in its tooltip; then the mode chip, which the bar has while the side bar is hidden, folds to its icon, a 20 px square, its words in its tooltip; only then are the crumbs cut.
+First Go to folds to its icon and its key, ⌘P, which still open quick access; then the sessions of a hidden panel to their icon and their number, and what waits to the icon of the first and how many more there are, its words in its tooltip; then the mode chip, which the bar has while the side bar is hidden, folds to its icon, a 20 px square, its words in its tooltip; only then are the crumbs cut.
 Each crumb is cut in the middle, a fixed head and tail around a middle that shrinks to no less than 2em, so that a whole glyph and the ellipsis always show.
 The scope and the editor's title share what the name leaves them, and the name is cut only once both are at their floors: the name is what the space's colour and the chip belong to, and the other two say where in it you are.
 The name keeps 28 characters, head and tail together, its tail the part after its last `:` or `/` while that leaves the head 4 characters, 1 to 24, else its last 12, so that an EKS ARN keeps its cluster's name; the scope keeps 16, its tail the part after its name's last `-` by the same rule, so `All namespaces` is never cut, and no text as short as its floor is; the editor's title keeps the 16 of a tab's, cut as a tab cuts it.
@@ -1373,8 +1377,9 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   The side bar's group Clusters has a row per open space: a swatch of its context's colour, its name, and at the end how many of its pods fail, or a dot of its connection where the cluster is not reached.
   The active one is a card in its context's colour, with its type and mode under its name, as the title bar's chip says them (6.4), and under those how its pods stand as one bar, the failing, the pending and the healthy ones as shares, which a screen reader hears in words, `5,031 pods, 3 failing, 1 pending`; the bar is neutral where the pods are not counted.
   While the cluster is not reached the card says so after the type, in the mode's place and in the tone of it, `Production · reconnecting`, `Production · unreachable`, and dims the bar, whose numbers are old; the chip still shows the lock, its tooltip says why, and what it opens says that and the mode (6.4).
+  A cluster that has not answered yet is `connecting` there from 2 s on (`Discovery.slow`), so that one that answers at once moves no word.
   While the side bar is hidden the title bar's chip says the same.
-  A card that says neither is of a cluster that answers: nothing says `Connected` but the row's tooltip, beside the cluster's Kubernetes version.
+  A card that says none of this is of a cluster that answers: nothing in the window says `Connected` but the row's tooltip, beside the cluster's Kubernetes version, and the `ctx ` picker until it knows the version.
   What says that a connection is lost is every view that reads the cluster (`Connections`, `packages/kube/src/connection.ts`): the lists, those open and those the side bar counts by, and, while they show, the home, an object's page and a release's.
   One whose stream broke off or went silent is `reconnecting` before any try has failed, since after a sleep or a change of network a try fails only as it times out; the numbers the core counted stay, and the reason comes with the first failure.
   One whose credentials the cluster or their plugin refuses is `not signed in`.
@@ -1812,6 +1817,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   They take no row of their own, so a table sits under three bars: title, tabs, header.
   Each open list keeps its own.
   Before them the list says what is so of itself (`packages/kube/src/list/notes.ts`), each in its tone and with more in its tooltip: the namespaces that are not up to date, the worst state of them with how many, `Forbidden · 2 of 3 namespaces` (3.7); `Loading · 2,625` while its first rows arrive; the namespaces it leaves out (below); `Pods not read` (3.4); and, for a kind with no health, whose control counts the rows of the others, how many rows there are, `79 config maps`, or as many as its text leaves.
+  One with a tooltip takes the keyboard's focus, which opens it, and a screen reader hears the words of trouble as they come, never the count of rows, which moves with each batch.
   What the body says in the rows' place, as a denial or a first connection, is the body's alone, and a lost connection the cluster's card's (4.2).
   A list's namespaces are not in its actions: the title bar's scope crumb says them, those of the space's scope for a list that follows it and those of its URI for a list that has some of its own (4.2).
   The tabs come first: the actions take what the strip leaves beside its tabs, each at the width it asks for (4.9), less the 4 px before the first tab, the 2 px between tabs, the 28 px of dockview's overflow button with the space after it, and the 6 px after the actions.
@@ -1833,6 +1839,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A click selects a row, for its keys and its menu; a double-click, Enter and the menu's Open open the forward's tab, and the page's own tab stays, pinned.
   Stop All Port Forwards stands at the right end of its strip while any runs.
   Its row in the side bar says how many failed, else how many reconnect, in the warning tone, else how many run.
+  While the side bar is hidden those that failed wait at the title bar's right end (4.1), `Port forward to web:http failed`, with why in the tooltip and the page a click away; one that reconnects goes on by itself, and its tab and the page say it.
 - A pinned list keeps its namespaces, text and health in its URI and shows in the side bar under Pinned, above the kinds, with its own count: only what fails, for a list narrowed to that (3.2).
   A pin is a row of its own whose address is its list's: a row opens its `address`, apart from its `id`, so a pin of a kind's list with no filter, which opens what the kind's row opens, is a second row, both show as active while that list is, and unpinning removes it.
 - An empty list names where it looked, the context, then the namespaces it is narrowed to: `No pods in prod-eu`, `No pods in prod-eu · payments`, and `No matching pods in dev · payments-x, auth-x` under a filter; so do a list inside an Overview and the Port forwards page, as the empty panel names its space (4.1).
