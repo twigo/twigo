@@ -178,10 +178,11 @@ test("an unknown detail says why, and shows the body as code only when it comes"
   });
   expect(screen.getByText("Twigo cannot show what this changes.")).toBeTruthy();
   expect(
-    screen.getByText(
-      "The server refused the dry run: webhook does not support dry run",
-    ),
-  ).toBeTruthy();
+    screen.getByText("webhook does not support dry run").closest("p")
+      ?.textContent,
+  ).toContain(
+    "The server refused the dry run: webhook does not support dry run",
+  );
   const body = screen.getByText('{"spec":{"replicas":5}}');
   expect(body.tagName).toBe("PRE");
   expect(screen.getByRole("region", { name: "Request body" })).toBeTruthy();
