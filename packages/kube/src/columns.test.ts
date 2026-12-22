@@ -13,7 +13,6 @@ import {
   rowTone,
   statusColumn,
   wordColumn,
-  worstHealth,
 } from "./columns";
 import JOINED from "../../protocol/src/joined-kinds-cases.json";
 import CASES from "../../protocol/src/pod-status-cases.json";
@@ -262,20 +261,6 @@ test("a health's values stay the same when their counts swap", () => {
     );
   expect(values(5, 3)).toEqual(["CrashLoopBackOff", "Error"]);
   expect(values(3, 5)).toEqual(values(5, 3));
-});
-
-test("the worst health of counts is what a group or a list sums up to", () => {
-  const worst = (values: readonly string[]) =>
-    worstHealth(
-      byHealth(
-        PODS,
-        "Status",
-        values.map((value) => ({ value, count: 1 })),
-      ),
-    );
-  expect(worst(["Running"])).toBe("ok");
-  expect(worst(["Running", "Pending"])).toBe("warn");
-  expect(worst(["Pending", "Error"])).toBe("error");
 });
 
 test("a row's tone is the abnormal value of its resource's health column", () => {

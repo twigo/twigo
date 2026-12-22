@@ -28,13 +28,11 @@ export function SideBarArea() {
       aria-label="Side Bar"
       data-color={color}
       style={
-        {
-          "--surface": "var(--sidebar)",
-          ...(color && {
-            "--twigo-context": `var(--context-${color})`,
-            "--twigo-context-ink": `var(--context-${color}-ink)`,
-          }),
-        } as CSSProperties
+        color &&
+        ({
+          "--twigo-context": `var(--context-${color})`,
+          "--twigo-context-ink": `var(--context-${color}-ink)`,
+        } as CSSProperties)
       }
       className="twigo-side flex h-full min-h-0 flex-col bg-sidebar"
     >

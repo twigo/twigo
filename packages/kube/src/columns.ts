@@ -478,12 +478,3 @@ export function byHealth(
 export function healthValues(count: HealthCount): string[] {
   return count.values.map((value) => value.value).sort();
 }
-
-/** The worst health among counts, for a dot that sums a list or a group up. */
-export function worstHealth(
-  counts: Readonly<Record<Health, HealthCount>>,
-): Health {
-  if (counts.error.count > 0) return "error";
-  if (counts.warn.count > 0) return "warn";
-  return "ok";
-}

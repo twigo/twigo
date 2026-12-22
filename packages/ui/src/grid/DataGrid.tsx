@@ -44,7 +44,7 @@ export const GUTTERS_WIDTH = MARK_WIDTH + ACTIONS_WIDTH;
  * sit at `z-[2]`, lie over them.
  */
 const HELD =
-  "sticky z-[1] isolate bg-[var(--surface,var(--editor))] before:pointer-events-none before:absolute before:inset-0 before:-z-10";
+  "sticky z-[1] isolate bg-editor before:pointer-events-none before:absolute before:inset-0 before:-z-10";
 /**
  * A problem row's edge and band, which its tone sets through `--edge` and
  * `--band` (index.css). The pointer's hover lies over the band; the cursor and
@@ -72,12 +72,6 @@ const iconsWidth = (count: number) =>
 export interface DataGridProps<R, G> {
   readonly label: string;
   readonly columns: readonly GridColumn[];
-  /**
-   * Whether the column titles show, to sort and to size the columns; true
-   * unless a grid reads as one flowing line, as in a side bar, and has
-   * neither to do.
-   */
-  readonly header?: boolean;
   /** Widths the user dragged or fitted, by column id. */
   readonly widths?: Readonly<Record<string, number>>;
   /** Without it the columns have no edges to drag. */
@@ -121,15 +115,6 @@ export interface DataGridProps<R, G> {
   readonly onMark?: (ids: readonly string[], marked: boolean) => void;
   /** The selected row's menu: a right click and its ⋯ select the row first. */
   readonly menu?: ActionGroups;
-  /**
-   * Lays the ⋯ over the end of a row on hover and focus, instead of
-   * reserving a column of its own for it: for a grid so narrow that the
-   * column costs its rows more than the button is worth. Not with `inline`
-   * or `headerEnd`, which sit beside that column. The button lies over the
-   * surface the grid sits on, which is `--surface`: the editor's unless the
-   * part holding the grid sets its own.
-   */
-  readonly overlayMenu?: boolean;
   /**
    * A row's first actions, as icons over the end of the row once the pointer
    * rests on it, run on that row; they show only where the columns at the
@@ -181,7 +166,6 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const {
     label,
     columns,
-    header = true,
     widths = {},
     onResize,
     sort = null,
@@ -201,7 +185,6 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     marked,
     onMark,
     menu = [],
-    overlayMenu = false,
     inline,
     onRest,
     headerEnd,
@@ -211,7 +194,6 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     flash,
     register,
   } = props;
-  const headerHeight = header ? HEADER_HEIGHT : 0;
   const ids = useId();
   const rowId = (index: number) => `${ids}-${String(index)}`;
   const [element, setElement] = useState<HTMLDivElement | null>(null);
@@ -230,8 +212,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     overscan: 8,
     initialRect: { width: 0, height: 600 },
     // The header scrolls with the rows, ahead of them, and covers them once it sticks.
-    scrollMargin: headerHeight,
-    scrollPaddingStart: headerHeight,
+    scrollMargin: HEADER_HEIGHT,
+    scrollPaddingStart: HEADER_HEIGHT,
   });
   const virtual = virtualizer.getVirtualItems();
   const first = virtual[0]?.index ?? 0;
@@ -398,7 +380,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           return;
         }
         const top = virtualizer.getVirtualItemForOffset(
-          (virtualizer.scrollOffset ?? 0) + headerHeight,
+          (virtualizer.scrollOffset ?? 0) + HEADER_HEIGHT,
         );
         go(top?.index ?? 0, extend);
       },
@@ -442,7 +424,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           latest.current.onToggleGroup?.(target.id);
       },
     };
-  }, [virtualizer, headerHeight]);
+  }, [virtualizer]);
 
   useEffect(() => {
     if (!element || !register) return;
@@ -462,12 +444,12 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         : `${String(widthOf(column))}px`,
     ),
     ...(filler ? ["minmax(0, 1fr)"] : []),
-    ...(overlayMenu ? [] : [`${String(ACTIONS_WIDTH)}px`]),
+    `${String(ACTIONS_WIDTH)}px`,
   ].join(" ");
   const minWidth =
     (marking ? MARK_WIDTH : 0) +
     columns.reduce((sum, column) => sum + widthOf(column), 0) +
-    (overlayMenu ? 0 : ACTIONS_WIDTH);
+    ACTIONS_WIDTH;
   // A held first column that reaches the actions column would lie over the
   // rows' ⋯ and the choice of columns.
   const holding =
@@ -475,7 +457,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     minWidth > shown &&
     (marking ? MARK_WIDTH : 0) +
       (columns[0] ? widthOf(columns[0]) : 0) +
-      (overlayMenu ? 0 : ACTIONS_WIDTH) <=
+      ACTIONS_WIDTH <=
       shown;
   // The menu's trigger wraps every row, and opens the selected row's menu
   // unless a row prevents the event's default.
@@ -504,7 +486,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const rows: ReactNode[] = [];
   for (const at of virtual) {
     const target = item(at.index);
-    const top = at.start - headerHeight;
+    const top = at.start - HEADER_HEIGHT;
     const place = {
       transform: `translateY(${String(top)}px)`,
       height: ROW_HEIGHT,
@@ -514,7 +496,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         <div
           key={`pending-${String(at.index)}`}
           role="row"
-          aria-rowindex={at.index + (header ? 2 : 1)}
+          aria-rowindex={at.index + 2}
           onContextMenu={withoutMenu}
           className="absolute inset-x-0 top-0 grid items-center"
           style={{ ...place, gridTemplateColumns: template }}
@@ -526,7 +508,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
             </div>
           ))}
           {filler && <div role="gridcell" />}
-          {!overlayMenu && <div role="gridcell" />}
+          <div role="gridcell" />
         </div>,
       );
       continue;
@@ -540,7 +522,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           key={target.id}
           id={rowId(at.index)}
           role="row"
-          aria-rowindex={at.index + (header ? 2 : 1)}
+          aria-rowindex={at.index + 2}
           aria-expanded={target.open}
           aria-selected={!anyMarked && isCursor}
           data-cursor={isCursor || undefined}
@@ -571,7 +553,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       <GridRow
         key={target.id}
         domId={rowId(at.index)}
-        rowIndex={at.index + (header ? 2 : 1)}
+        rowIndex={at.index + 2}
         top={top}
         id={target.id}
         data={target.data}
@@ -581,7 +563,6 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         anyMarked={anyMarked}
         marking={marking}
         holding={holding}
-        overlayMenu={overlayMenu}
         filler={filler}
         canOpen={onOpen !== undefined}
         template={template}
@@ -615,71 +596,62 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       onMouseDownCapture={(event) => {
         if (event.detail <= 1) firstPress.current = undefined;
       }}
-      aria-rowcount={length + (header ? 1 : 0)}
+      aria-rowcount={length + 1}
       aria-multiselectable={marking || undefined}
       aria-activedescendant={active === undefined ? undefined : rowId(active)}
       className="group/grid h-full min-h-0 overflow-auto outline-none"
     >
-      {header && (
-        <div
-          role="row"
-          aria-rowindex={1}
-          className="group/header sticky top-0 z-10 grid items-center border-b border-border bg-editor text-xs font-semibold text-support"
-          style={{
-            gridTemplateColumns: template,
-            minWidth,
-            height: HEADER_HEIGHT,
-          }}
-        >
-          {marking && (
-            <div
-              role="columnheader"
-              className={holding ? MARK_HEADER_HELD : MARK_CELL}
-            >
-              {marked.size > 0 && (
-                <MarkBox
-                  checked={false}
-                  partial
-                  label="Clear marks"
-                  onToggle={() => {
-                    onMark([...marked], false);
-                  }}
-                />
-              )}
-            </div>
-          )}
-          {columns.map((column, order) => (
-            <HeaderCell
-              key={column.id}
-              column={column}
-              width={widthOf(column)}
-              {...(order === 0 &&
-                holding && { held: marking ? MARK_WIDTH : 0 })}
-              sort={sort}
-              onSort={onSort}
-              onResize={
-                onResize &&
-                ((width) => {
-                  onResize(column.id, width);
-                })
-              }
-              onFit={() => {
-                if (element)
-                  onResize?.(column.id, fitWidth(element, column.id));
-              }}
-            />
-          ))}
-          {filler && <div role="columnheader" />}
-          {!overlayMenu && (
-            <div
-              role="columnheader"
-              className="flex items-center justify-center"
-            >
-              {headerEnd}
-            </div>
-          )}
+      <div
+        role="row"
+        aria-rowindex={1}
+        className="group/header sticky top-0 z-10 grid items-center border-b border-border bg-editor text-xs font-semibold text-support"
+        style={{
+          gridTemplateColumns: template,
+          minWidth,
+          height: HEADER_HEIGHT,
+        }}
+      >
+        {marking && (
+          <div
+            role="columnheader"
+            className={holding ? MARK_HEADER_HELD : MARK_CELL}
+          >
+            {marked.size > 0 && (
+              <MarkBox
+                checked={false}
+                partial
+                label="Clear marks"
+                onToggle={() => {
+                  onMark([...marked], false);
+                }}
+              />
+            )}
+          </div>
+        )}
+        {columns.map((column, order) => (
+          <HeaderCell
+            key={column.id}
+            column={column}
+            width={widthOf(column)}
+            {...(order === 0 && holding && { held: marking ? MARK_WIDTH : 0 })}
+            sort={sort}
+            onSort={onSort}
+            onResize={
+              onResize &&
+              ((width) => {
+                onResize(column.id, width);
+              })
+            }
+            onFit={() => {
+              if (element) onResize?.(column.id, fitWidth(element, column.id));
+            }}
+          />
+        ))}
+        {filler && <div role="columnheader" />}
+        <div role="columnheader" className="flex items-center justify-center">
+          {headerEnd}
         </div>
-      )}
+      </div>
       {loading ? (
         <>
           {waiting && (
@@ -756,7 +728,6 @@ interface GridRowProps<R> {
   readonly anyMarked: boolean;
   readonly marking: boolean;
   readonly holding: boolean;
-  readonly overlayMenu: boolean;
   readonly filler: boolean;
   readonly canOpen: boolean;
   readonly template: string;
@@ -784,7 +755,6 @@ const GridRow = memo(function GridRow<R>({
   anyMarked,
   marking,
   holding,
-  overlayMenu,
   filler,
   canOpen,
   template,
@@ -822,15 +792,7 @@ const GridRow = memo(function GridRow<R>({
       aria-selected={anyMarked ? marked : cursor}
       data-cursor={cursor || undefined}
       keepActions={cursor}
-      overlay={overlayMenu ? (ends ?? "bg-row-hover") : undefined}
-      actions={
-        <RowMenu
-          id={id}
-          data={data}
-          cursor={cursor}
-          overlayMenu={overlayMenu}
-        />
-      }
+      actions={<RowMenu id={id} data={data} cursor={cursor} />}
       icons={<RowInline id={id} data={data} tint={ends} />}
       onClick={(event) => {
         // A click in a menu the row opened reaches it through the portal.
@@ -930,12 +892,10 @@ function RowMenu({
   id,
   data,
   cursor,
-  overlayMenu,
 }: {
   id: string;
   data: unknown;
   cursor: boolean;
-  overlayMenu: boolean;
 }) {
   const { menu, select } = useLive();
   if (menu.length === 0) return null;
@@ -953,10 +913,8 @@ function RowMenu({
           event.stopPropagation();
         }}
         className={cn(
-          "flex size-6 items-center justify-center rounded-md text-support outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover",
-          !overlayMenu &&
-            "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
-          !overlayMenu && cursor && "opacity-100",
+          "flex size-6 items-center justify-center rounded-md text-support opacity-0 outline-none group-hover/row:opacity-100 hover:bg-row-hover hover:text-content focus-visible:opacity-100 focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover data-[state=open]:opacity-100",
+          cursor && "opacity-100",
         )}
       >
         <Ellipsis aria-hidden className="size-3.5" />
@@ -1000,15 +958,12 @@ function RowInline({
  */
 function DataRow({
   keepActions,
-  overlay,
   actions,
   icons,
   children,
   ...row
 }: ComponentProps<"div"> & {
   keepActions: boolean;
-  /** The row's tint, when the actions lie over its end rather than in a column. */
-  overlay: string | undefined;
   actions: ReactNode;
   icons: ReactNode;
 }) {
@@ -1044,23 +999,10 @@ function DataRow({
       }}
     >
       {children}
-      {overlay === undefined ? (
-        <div role="gridcell" className="flex items-center justify-center">
-          {shown && actions}
-          {rested && icons}
-        </div>
-      ) : (
-        shown && (
-          <div
-            role="gridcell"
-            className="absolute inset-y-0 right-0 z-[2] flex items-center bg-[var(--surface,var(--editor))] opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
-          >
-            <div className={cn("flex h-full items-center px-1", overlay)}>
-              {actions}
-            </div>
-          </div>
-        )
-      )}
+      <div role="gridcell" className="flex items-center justify-center">
+        {shown && actions}
+        {rested && icons}
+      </div>
     </div>
   );
 }
