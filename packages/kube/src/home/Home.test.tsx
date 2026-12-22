@@ -458,6 +458,28 @@ test("the home lists the space's recent editors, each opening again", async () =
   expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
 });
 
+test("a recent editor has its tab's icon, a list's by its kind and a page's its own", async () => {
+  const workbench = await mountKube(counting());
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      recent: [
+        { uri: "twigo://prod-eu/forwards", title: "Port forwards" },
+        { uri: "twigo://prod-eu/list/v1/pods", title: "Pods" },
+      ],
+    }));
+  });
+  await settle(2);
+  const recent = screen.getByRole("region", { name: "Recent" });
+  const icon = (name: RegExp) =>
+    within(recent)
+      .getByRole("button", { name })
+      .querySelector("svg")
+      ?.getAttribute("class");
+  expect(icon(/^Port forwards/)).toContain("lucide-arrow-left-right");
+  expect(icon(/^Pods/)).toContain("lucide-box");
+});
+
 const ready = (
   attending: Pushed<"attention_open">,
   stopped: Readonly<Record<string, Pushed<"list_subscribe">>> = {},

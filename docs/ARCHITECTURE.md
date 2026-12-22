@@ -1853,7 +1853,7 @@ Extensions add commands, not prefixes.
   Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are the first rows of a `list_query` (3.4) of the space's namespaces by the text typed, filtered in Rust by substring of the name alone (`nameOnly`), so that a `1` is not every pod that is `1/1` ready, and highlight that.
 - **The empty field** shows three groups, and typing a value shows others.
   Needs attention is the first five causes of `attention_query` (3.4, 4.1), each followed by up to three of its failing pods: the cause's row says how many of its pods fail, or carries a warning icon where a Deployment is short of ready with none failing, and opens the workload's page, as its Show does, and a pod's row opens the pod's page.
-  Recent is the space's recently opened editors, each with its kind and namespace; `workbench.recent` keeps them per space (4.8).
+  Recent is the space's recently opened editors, each with its tab's icon, its kind and namespace; `workbench.recent` keeps them per space (4.8).
   Lists is the home's kinds, nodes, pods, Deployments and events, as the cluster serves them, each with its total in the space's scope, from a `list_query` that asks for no row, and the word `:` opens it by, the first short name discovery gives it, `:po`, `:deploy`; a row opens its list, and its total is left out where it cannot be had.
   Under the rows a quiet tip says how to search: a provider's `tip` shows there while the field is empty, and goes once a value is typed.
   The empty field waits for the space's discovery, which gives the lists, the causes' icons and the recent editors their kinds, so a palette opened before it came shows them all once it has.

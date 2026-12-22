@@ -1,4 +1,10 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   attention,
@@ -152,7 +158,10 @@ test("with the field empty quick access shows what needs attention, the recent e
   const workbench = await mountKube(fake);
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
-    recent: [{ uri: "twigo://prod-eu/list/v1/pods", title: "Pods" }],
+    recent: [
+      { uri: "twigo://prod-eu/forwards", title: "Port forwards" },
+      { uri: "twigo://prod-eu/list/v1/pods", title: "Pods" },
+    ],
   }));
   act(() => {
     workbench.quickAccess.show("");
@@ -163,6 +172,13 @@ test("with the field empty quick access shows what needs attention, the recent e
     .map((group) => group.getAttribute("aria-labelledby"))
     .map((id) => document.getElementById(id ?? "")?.textContent);
   expect(headings).toEqual(["Needs attention", "Recent", "Lists"]);
+  const icons = within(screen.getByRole("group", { name: "Recent" }))
+    .getAllByRole("option")
+    .map((option) => option.querySelector("svg")?.getAttribute("class"));
+  expect(icons).toEqual([
+    expect.stringContaining("lucide-arrow-left-right"),
+    expect.stringContaining("lucide-box"),
+  ]);
   expect(
     screen.getByText("checkout-api can't start on revision 4"),
   ).toBeTruthy();
