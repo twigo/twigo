@@ -701,7 +701,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - The fact is kept per group-version, the unit an APIService serves, with the context's clients, as are the access reviews of the scope: clients rebuilt for another server learn them again, a retirement keeps them, and a group-version once paged is not asked for a stream again while its clients live.
   - A relist, after `410 Gone` or over clients rebuilt for the same cluster, keeps the rows on screen and replaces them with its own once it ends.
     Over clients that reach another cluster, as an edit of the kubeconfig makes them (3.6), the list starts over: the rows go at once and a first list follows, since they would show as the new cluster's until a relist ended.
-    One whose try fails is `stale` with the cause, and stays so until the server sends the first of the objects, since `relisting` says that the cluster answers.
+    It is `relisting` from the server's answer on, the `410` or the first of the objects, and `stale` until then, with the cause once a try has failed, so the cluster's card says the connection for as long as nothing answers (4.2).
   - A changed fingerprint or proxy variables, a login shell's `PATH` that resolves its exec plugin to another program, or a context no source lists any more, retire the connections of its clients at once, so its watches re-open over rebuilt clients and relist, or show that no source lists the context.
     Such clients are abandoned, not only retired: a watch that starts on them later still learns that they were replaced, which a count of retirements, followed from the moment it subscribes, would not tell it; so are clients a build finishes after such a change.
   - A resource the server cannot watch, which answers a watch with 405 as ComponentStatus does ([`handleWatch`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/get.go#L268-L270)), is listed in pages again every 15 s.
@@ -721,7 +721,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   The tries carry only that credential until the server answers one, through an outage too, since a cluster out of reach says nothing of the credential: one that refuses it again as it is back runs no plugin.
   For the same reason the upstream stays `unauthorized` through the outage, until the plugin has given another credential: from then on a try that fails says why, as any other, so a person who has signed in no longer reads that they should.
   A subscription that holds the upstream anew, as Retry does, ends the wait and tries at once with an ordinary request, which may run the plugin.
-  An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff, and a subscription that holds it anew shows `connecting` (`relisting` once it has listed) at once and ends the wait, so a forward's proof after the person trusts the plugin (4.6) does not read the error of the try before.
+  An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff, and a subscription that holds it anew shows `connecting` (`stale` once it has listed) at once and ends the wait, so a forward's proof after the person trusts the plugin (4.6) does not read the error of the try before.
 
 ### 3.3 Three upstream kinds
 
@@ -1152,8 +1152,8 @@ Each upstream reports one of:
 - `connecting`
 - `syncing` (with a progress count)
 - `ready`
-- `relisting`
-- `stale` (no event or bookmark in time, or the stream broke; reconnecting)
+- `relisting` (the cluster answers, and what it has is listed again)
+- `stale` (no event or bookmark in time, the stream broke, or a try of a list that has listed waits for its answer; reconnecting)
 - `forbidden` (verb and resource from the 403)
 - `unauthorized` (a sign-in action is offered)
 - `error` (an `IpcError`, with its code and its kind, plus a retry)

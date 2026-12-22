@@ -166,20 +166,23 @@ struct Status {
 
 impl Status {
     /// The next try says itself, in place of what the ones before met, and
-    /// carries whichever credential the context gets.
+    /// carries whichever credential the context gets. A list that has listed
+    /// is stale until the cluster answers it.
     fn again(&mut self) {
         self.cause = None;
         self.kept = false;
         self.phase = if self.listed {
-            Phase::Relisting
+            Phase::Stale
         } else {
             Phase::Connecting
         };
     }
 
-    /// The last try failed, and what it met holds until the server answers.
-    fn failing(&self) -> bool {
-        self.cause.is_some() || matches!(self.phase, Phase::Refused(_) | Phase::Unconnected(_))
+    /// The cluster answers, and what it has is still to be listed again.
+    fn answered(&mut self) {
+        if self.listed {
+            self.phase = Phase::Relisting;
+        }
     }
 }
 
@@ -301,7 +304,7 @@ impl<T: Item> Upstream<T> {
         }
         if matches!(
             status.phase,
-            Phase::Syncing(_) | Phase::Ready | Phase::Refused(_)
+            Phase::Syncing(_) | Phase::Ready | Phase::Relisting | Phase::Refused(_)
         ) {
             status.kept = false;
         }
@@ -479,8 +482,6 @@ enum Outcome {
         next: Next,
         connection: WatchConnection,
     },
-    /// `410 Gone`: the server no longer has what the watch resumes from.
-    Gone,
     Failed {
         error: kube::Error,
         verb: &'static str,
@@ -580,7 +581,6 @@ where
                     next
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
-                Outcome::Gone => Next::List,
                 Outcome::NoColumns(next) => {
                     self.interrupted(None);
                     self.pause(&clients).await;
@@ -605,7 +605,10 @@ where
                 }
                 Outcome::Failed { error, verb, next } => {
                     match failure(&error, verb, &self.spec.resource) {
-                        Failure::Gone => Next::List,
+                        Failure::Gone => {
+                            self.upstream.update(Status::answered);
+                            Next::List
+                        }
                         Failure::Transient(cause) => {
                             self.interrupted(Some(cause));
                             self.pause(&clients).await;
@@ -638,13 +641,6 @@ where
         let listed = self.upstream.status().listed;
         if !listed {
             self.forget_partial();
-        }
-        if listed && !self.unwatchable {
-            self.upstream.update(|status| {
-                if !status.failing() {
-                    status.phase = Phase::Relisting;
-                }
-            });
         }
         let listing = || Listing {
             collected: listed.then(Items::new),
@@ -881,7 +877,6 @@ where
                     }
                 }
                 Event::Error(_) if listing.is_some() => return Outcome::NotStreamed,
-                Event::Error(status) if status.code == 410 => return Outcome::Gone,
                 Event::Error(status) => {
                     let next = again(&from, &listing);
                     let error = kube::Error::Api(Box::new(
@@ -903,8 +898,8 @@ where
         match &mut listing.collected {
             Some(items) => {
                 self.upstream.store.collect(items, item);
-                if listing.loaded == 1 && self.upstream.status().failing() {
-                    self.set_phase(Phase::Relisting);
+                if listing.loaded == 1 && !self.unwatchable {
+                    self.upstream.update(Status::answered);
                 }
             }
             None => {
@@ -926,8 +921,8 @@ where
     }
 
     /// A list or watch broke off: the upstream is stale while it
-    /// reconnects, but still relisting where nothing failed, and still
-    /// unauthorized while the context has no credential but the one refused.
+    /// reconnects, but still unauthorized while the context has no credential
+    /// but the one refused.
     /// `cause` is the failure that broke it, when one did; it replaces the
     /// last one, which stays till then.
     fn interrupted(&self, cause: Option<IpcError>) {
@@ -935,9 +930,7 @@ where
             if status.phase == Phase::Unconnected(ViewState::Unauthorized) && !self.given {
                 return;
             }
-            if cause.is_some() || status.phase != Phase::Relisting {
-                status.phase = Phase::Stale;
-            }
+            status.phase = Phase::Stale;
             status.cause = cause.or(status.cause.take());
         });
     }

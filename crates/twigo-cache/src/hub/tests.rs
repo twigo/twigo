@@ -1367,6 +1367,29 @@ async fn a_watch_resumed_from_a_compacted_version_relists_with_its_rows() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_relist_whose_connection_goes_says_that_it_reconnects() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    fake.state().hold_initial = true;
+    fake.end_watches();
+    fake.add("pods", Some("a"), "p2");
+    fake.compact();
+    until(&mut pods, |state| *state == ViewState::Relisting).await;
+
+    clients.connections().retire();
+    let reconnecting = ViewState::Stale { cause: None };
+    until(&mut pods, |state| *state == reconnecting).await;
+    assert_eq!(names(&pods), ["p1"]);
+
+    fake.release_initial();
+    ready(&mut pods).await;
+    assert_eq!(names(&pods), ["p1", "p2"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_relist_that_fails_says_why_until_the_server_answers() {
     for refuses in ["the connection", "RBAC"] {
         let (before, after) = (Fake::default(), Fake::default());
@@ -1857,10 +1880,17 @@ async fn rebuilt_clients_keep_the_rows_of_their_cluster_and_start_over_on_anothe
         Unauthorized,
         OutOfReach,
     }
+    let reconnecting = ViewState::Stale { cause: None };
     let connecting = ViewState::Connecting { cause: None };
     for (cluster, stood, rows, state) in [
-        ("one", Before::Watched, vec!["old"], ViewState::Relisting),
-        ("one", Before::OutOfReach, vec!["old"], ViewState::Relisting),
+        ("one", Before::Watched, vec!["old"], reconnecting.clone()),
+        (
+            "one",
+            Before::Unauthorized,
+            vec!["old"],
+            reconnecting.clone(),
+        ),
+        ("one", Before::OutOfReach, vec!["old"], reconnecting),
         ("another", Before::Watched, vec![], connecting.clone()),
         ("another", Before::Unauthorized, vec![], connecting.clone()),
         ("another", Before::OutOfReach, vec![], connecting),

@@ -1326,7 +1326,7 @@ async fn a_list_held_anew_while_its_clients_cannot_be_had_says_it_connects_and_t
             let began = tokio::time::Instant::now();
             let mut second = hub.rows(query(&["a"])).await.unwrap();
             let connecting = if listed {
-                ViewState::Relisting
+                ViewState::Stale { cause: None }
             } else {
                 ViewState::Connecting { cause: None }
             };
