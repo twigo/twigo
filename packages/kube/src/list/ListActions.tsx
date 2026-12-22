@@ -42,7 +42,7 @@ import {
   type NotesFold,
 } from "./notes";
 import { pinOf } from "./pin";
-import { stageFor } from "./stages";
+import { asideOf, stageFor } from "./stages";
 
 const ORDER: readonly Health[] = ["error", "warn", "ok"];
 
@@ -117,8 +117,14 @@ function Actions({
   const field = useRef<HTMLInputElement>(null);
   const fieldBox = useRef<HTMLDivElement>(null);
   const wanted = states.wantsFocus(uri);
-  const room = useActionRoom();
-  const inspector = states.inspector(uri);
+  const strip = useActionRoom();
+  const { room } = strip;
+  const kept = stripKept(editors.sharesGroupWithPermanent(uri));
+  const aside = asideOf(
+    states.inspector(uri),
+    strip,
+    Math.max(0, states.stripMin(uri) - kept),
+  );
   const { gvr } = input;
   const column = statusColumn(gvr);
   const shows = list !== undefined && showsRows(list.status);
@@ -234,10 +240,7 @@ function Actions({
     );
     const least = needs[STAGES.health];
     if (least !== undefined) {
-      states.setStripMin(
-        uri,
-        stripKept(editors.sharesGroupWithPermanent(uri)) + least,
-      );
+      states.setStripMin(uri, kept + least);
     }
     const focused = fieldBox.current?.contains(document.activeElement) === true;
     if (back.current !== undefined) {
@@ -251,7 +254,7 @@ function Actions({
       setStage(STAGES.health);
       return;
     }
-    const next = stageFor(needs, stage, room - inspector, STAGES.health);
+    const next = stageFor(needs, stage, room - aside, STAGES.health);
     const settled = focused
       ? stage
       : filtering
@@ -261,7 +264,7 @@ function Actions({
   }, [
     row,
     room,
-    inspector,
+    aside,
     stage,
     taken,
     fit,
@@ -270,7 +273,7 @@ function Actions({
     shows,
     last,
     wanted,
-    editors,
+    kept,
     states,
     uri,
   ]);
@@ -307,7 +310,7 @@ function Actions({
   return (
     <div
       ref={setRow}
-      style={{ marginRight: inspector }}
+      style={{ marginRight: aside }}
       onFocus={() => {
         setFocusMoves((moves) => moves + 1);
       }}

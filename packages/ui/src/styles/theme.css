@@ -54,10 +54,6 @@
   --content: oklch(0.25 0.008 250);
   --support: oklch(0.48 0.008 250);
   --quiet: oklch(0.55 0.008 250);
-  /* Support and quiet on the title bar while a production context lights it
-     (ARCHITECTURE 6.4): halfway to content, since a key on a hovered control
-     reads under 4.5:1 there in either. */
-  --support-lit: color-mix(in oklab, var(--support) 50%, var(--content));
   --accent: oklch(0.945 0.008 250);
   --accent-foreground: var(--content);
   --destructive: oklch(0.577 0.245 27.325);
@@ -105,7 +101,7 @@
   /* Hairlines in alpha tiers. */
   --border-subtle: oklch(0 0 0 / 4%);
 
-  /* The shell carries the title bar.
+  /* The shell carries the tab strips, the window's top row among them.
      The side bar and the panel share its tone; the editor is the one
      surface that stands out: white on light, darkest on dark. */
   --shell: oklch(0.975 0.008 250);
@@ -130,9 +126,9 @@
   --context-green: oklch(0.62 0.14 150);
   --context-blue: oklch(0.58 0.15 245);
   --context-purple: oklch(0.58 0.17 300);
-  /* A context's colour as text: the mode's chip in the title bar, at 4.5:1
-     or more on the chip's tint over the bar's gradient where it is
-     strongest under a chip. */
+  /* A context's colour as text: the words of its mode, at 4.5:1 or more on
+     its cluster's card and in the window's top row, hovered too, and on the
+     tint of a dialog's badge. */
   --context-red-ink: oklch(0.46 0.19 25);
   --context-orange-ink: oklch(0.48 0.13 55);
   --context-yellow-ink: oklch(0.46 0.1 90);

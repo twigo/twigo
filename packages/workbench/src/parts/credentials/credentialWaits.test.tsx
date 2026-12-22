@@ -25,9 +25,8 @@ import {
 } from "../../credentials.fake";
 import { testWorkbench, threeSpaces } from "../../fake";
 import { inWorkbench } from "../../testing";
-import { WaitsButton } from "../WaitsButton";
+import { SideFoot } from "../SideFoot";
 import { SignInBody } from "./SignIn";
-import { SignInPanel } from "./SignInPanel";
 import { ReviewDialog, TrustDialog } from "./TrustDialog";
 
 afterEach(cleanup);
@@ -46,8 +45,7 @@ async function show(fake: FakeBackend) {
   await act(() => workbench.credentials.start());
   render(
     <>
-      <WaitsButton folded={false} />
-      <SignInPanel />
+      <SideFoot />
       <TrustDialog />
     </>,
     { wrapper: inWorkbench(workbench) },
@@ -283,7 +281,7 @@ test("the output opens when the run fails after it printed", async () => {
   ).toBeTruthy();
 });
 
-test("the title bar names a plugin by its command's name, not its path", async () => {
+test("a plugin that waits is named by its command's name, not its path", async () => {
   const auths = {
     "prod-eu": untrusted(AZURE),
     staging: untrusted(OIDC),
@@ -323,7 +321,7 @@ test("a copy the clipboard refuses is reported", async () => {
   expect(writeText).toHaveBeenCalledWith("F3JQ7K9PL");
 });
 
-test("a click on what the title bar says of a sign-in hides its panel and shows it, and the words say whether it shows", async () => {
+test("a click on the words of a sign-in hides its panel and shows it, and the words say whether it shows", async () => {
   await show(scripted(DEVICE).fake);
   const panel = () => screen.queryByRole("region", { name: "Sign in" });
   const words = await screen.findByRole("button", { name: "Signing in…" });

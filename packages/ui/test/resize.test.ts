@@ -50,3 +50,15 @@ describe("on a screen", () => {
     expect(reports).toEqual([[900], [500], [500]]);
   });
 });
+
+describe("on a screen that lays each element out by itself", () => {
+  const screen = withScreenSize((element) => 10 * element.textContent.length);
+
+  test("an element is as wide as the screen says of it, until it is sized", () => {
+    const element = document.createElement("div");
+    element.textContent = "abcd";
+    expect(element.clientWidth).toBe(40);
+    screen.resize(element, 500);
+    expect(element.clientWidth).toBe(500);
+  });
+});

@@ -7,30 +7,28 @@ import { SignInBody } from "./SignIn";
 import { useSignIn } from "./useSignIn";
 
 /**
- * The sign-in panel, under the title bar's right end, whose words for the run
- * show and hide it. Not a popover: a popover's dismissable layer takes Escape
- * for itself, and the code must stay in view while the person works elsewhere,
- * in Twigo or a browser. It takes no focus, and closes from its close button,
- * the title bar, or a run that succeeds; a failure seen in the space opens it
- * again. It is drawn beside the title bar, not in it, since what lies in it
- * drags the window.
+ * What a sign-in needs, by the words for its run, which show and hide it: over
+ * them in the side bar's foot, or under the window's top row while the side bar
+ * is hidden. Not a popover: a popover's dismissable layer takes Escape for
+ * itself, and the code must stay in view while the person works elsewhere, in
+ * Twigo or a browser. It takes no focus, and closes from its close button, those
+ * words, or a run that succeeds; a failure seen in the space opens it again.
  */
-export function SignInPanel() {
+export function SignInPanel({ className }: { className: string }) {
   const { credentials } = useWorkbench();
   const run = useSignIn();
   if (!run || !credentials.panelOpen) return null;
-  return <OpenPanel {...run} />;
+  return <OpenPanel {...run} className={className} />;
 }
 
-function OpenPanel(run: ComponentProps<typeof SignInBody>) {
+function OpenPanel({
+  className,
+  ...run
+}: ComponentProps<typeof SignInBody> & { className: string }) {
   const { credentials } = useWorkbench();
   const ref = useHandOnFocus<HTMLElement>();
   return (
-    <section
-      ref={ref}
-      aria-label="Sign in"
-      className="absolute top-full right-2 z-50 mt-1 w-96 max-w-[calc(100%-1rem)] rounded-lg border border-border bg-popover/90 p-3 text-popover-foreground shadow-lg backdrop-blur-xl"
-    >
+    <section ref={ref} aria-label="Sign in" className={className}>
       <IconButton
         icon={X}
         label="Hide"

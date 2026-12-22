@@ -16,3 +16,19 @@ export function stageFor(
   while (fullest > 0 && (needs[fullest - 1] ?? Infinity) <= room) fullest--;
   return fullest;
 }
+
+/**
+ * What a list's actions leave free at their right, to end where the list does
+ * beside details `inspector` px wide: less what stands after them in the strip
+ * (`end`), and nothing where that would leave them under their `least` of the
+ * `most` the strip has for them: they stay at the strip's end then, over the
+ * details.
+ */
+export function asideOf(
+  inspector: number,
+  { most, end }: { readonly most: number; readonly end: number },
+  least: number,
+): number {
+  const aside = inspector - end;
+  return aside > 0 && aside <= most - least ? aside : 0;
+}

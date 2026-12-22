@@ -12,6 +12,10 @@ import { CUT_PENDING } from "../components/cut-in-the-middle";
 /** Spare width a fuller stage needs before it comes back, so that a width on a boundary does not flicker. */
 export const STAGE_MARGIN = 16;
 
+/** The hidden box of a part's stages at their natural size, one child each, which `useStage` reads. */
+export const STAGE_COPIES =
+  "pointer-events-none invisible absolute top-0 left-0 h-0 overflow-hidden";
+
 /** The two widths that are each rounded to a pixel when a stage's width is held against the room. */
 const ROUNDED = 1;
 

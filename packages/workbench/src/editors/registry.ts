@@ -28,18 +28,6 @@ export interface SessionStates {
 }
 
 /**
- * The namespaces an editor shows where they are not the space's scope
- * (ARCHITECTURE 4.2): what the title bar's scope crumb says in their place.
- */
-export interface EditorScope {
-  readonly namespaces: readonly string[];
-  /** What the crumb says on hover and by name. */
-  readonly tooltip: string;
-  /** The namespaces were chosen for the editor, as a pinned list's are, and are not where its object lives: the crumb marks them and the tab says them. */
-  readonly own: boolean;
-}
-
-/**
  * An editor pane for a kind of address (ARCHITECTURE 4.3). The resolver takes
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
@@ -54,8 +42,8 @@ export interface EditorProvider {
   readonly titleEndTells?: boolean;
   /** What the tab's tooltip says: where the editor's subject is, from its context down. */
   readonly tooltip?: (uri: URL) => string | undefined;
-  /** The namespaces the editor shows where they are not the space's scope; none where it shows the space's. */
-  readonly scope?: (uri: URL) => EditorScope | undefined;
+  /** The namespaces chosen for the editor, as a pinned list's are, which its tab says after its name; none where it shows the space's (ARCHITECTURE 4.2). */
+  readonly scope?: (uri: URL) => readonly string[] | undefined;
   /** Fires where an answer of `scope` may have changed. */
   readonly scopeChanges?: Changes;
   /** For an editor that is a session, such as logs or a shell: what its tab says of how the session stands. */
@@ -282,8 +270,8 @@ export class Editors {
 
   /**
    * Tells `listener` the URI of each {@link open} that reaches an editor
-   * already open, which it only brings to the front, as the title bar's Open
-   * of an agent's draft does when the draft's tab is in front.
+   * already open, which it only brings to the front, as Open among what waits
+   * does for an agent's draft whose tab is in front.
    */
   onOpenedAgain(listener: (uri: string) => void): () => void {
     this.#openedAgain.add(listener);
@@ -583,11 +571,6 @@ export class Editors {
   }
 
   /**
-   * An area's layout as its space keeps it: each panel holds what its editor
-   * is called, not the words its tab shows, which {@link attach} makes again
-   * from that title and the editor's scope as the layout comes back.
-   */
-  /**
    * The layout a dock loads: each panel named by the title it was saved
    * with, unless its editor has named it since, and its tab given the words
    * it shows from that name and the editor's scope, so a tab its space brings
@@ -612,6 +595,11 @@ export class Editors {
     return { ...saved, panels };
   }
 
+  /**
+   * An area's layout as its space keeps it: each panel holds what its editor
+   * is called, not the words its tab shows, which {@link loaded} makes again
+   * from that title and the editor's scope as the layout comes back.
+   */
   layout(api: DockviewApi): SerializedDockview {
     const layout = api.toJSON();
     for (const [uri, panel] of Object.entries(layout.panels)) {
@@ -790,11 +778,13 @@ export class Editors {
 
   /**
    * Gives the focus to an area's active group and editor, if the area is on
-   * screen, and tells whether it holds the focus now.
+   * screen and has one, and tells whether it holds the focus now. The group
+   * that an area with no editor keeps does nothing with a key.
    */
   #focusIn(area: Area): boolean {
-    if (!this.onScreen(area)) return false;
-    this.#focus(area, this.activeIn(area));
+    const uri = this.activeIn(area);
+    if (uri === undefined || !this.onScreen(area)) return false;
+    this.#focus(area, uri);
     return (
       this.#apis
         .get(area)
@@ -934,8 +924,8 @@ export class Editors {
   }
 
   #shown(provider: EditorProvider, uri: string, name: string): string {
-    const scope = provider.scope?.(new URL(uri));
-    return scope?.own ? `${name} · ${scopeWords(scope.namespaces).all}` : name;
+    const own = provider.scope?.(new URL(uri));
+    return own ? `${name} · ${scopeWords(own).all}` : name;
   }
 
   #retitle(panel: IDockviewPanel): boolean {

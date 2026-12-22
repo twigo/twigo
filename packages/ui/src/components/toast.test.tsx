@@ -323,7 +323,7 @@ test("only the toasts that show are spread, three of them", async () => {
   vi.useRealTimers();
 });
 
-test("a stack taller than the window under the title bar keeps the front toast at the window's edge and lets its top go past the title bar", async () => {
+test("a stack taller than the window under the ceiling keeps the front toast at the window's edge and lets its top go past the ceiling", async () => {
   vi.useFakeTimers();
   measureToasts({ Held: 250 });
   render(<Toaster clearance={580} ceiling={36} />);

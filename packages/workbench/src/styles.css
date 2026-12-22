@@ -22,54 +22,8 @@
   --separator-border: transparent;
 }
 
-/* The side bar's top takes the active cluster's colour, and its card with it. */
-.twigo-side[data-color] {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--twigo-context) 11%, transparent),
-    transparent 120px
-  );
-}
-.twigo-side-active::before {
-  background: var(--row-active);
-}
-.twigo-side[data-color] .twigo-side-active::before {
-  background: color-mix(in oklab, var(--twigo-context) 13%, transparent);
-}
-/* A coloured context tints the title bar's left end, behind the breadcrumb. */
-.twigo-titlebar[data-color] {
-  /* --twigo-context is the context's colour token, set inline. */
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--twigo-context) 30%, transparent),
-    transparent 360px
-  );
-}
-/* A context whose mode wants to be seen (ARCHITECTURE 6.4): one light in its
-   colour along the window's top, over the side bar and the title bar alike. */
-.twigo-side[data-color][data-strong],
-.twigo-titlebar[data-color][data-strong] {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--twigo-context) 18%, transparent),
-    transparent 96px
-  );
-}
-.twigo-titlebar[data-color][data-strong] {
-  --support: var(--support-lit);
-  --quiet: var(--support-lit);
-  border-bottom-color: color-mix(
-    in oklab,
-    var(--twigo-context) 32%,
-    transparent
-  );
-}
-.twigo-mode-chip {
-  color: var(--twigo-context-ink);
-  background: color-mix(in oklab, var(--twigo-context) 14%, transparent);
-}
 /* What the chip says of its cluster's trouble: the tone a step towards the
-   text, since on the context's tint it reads under 4.5:1 by itself. */
+   text, since hovered on the cluster's card it reads under 4.5:1 by itself. */
 .twigo-mode-trouble[data-trouble="error"] {
   color: color-mix(in oklab, var(--error) 70%, var(--strong));
 }
@@ -106,6 +60,20 @@
   color-scheme: dark;
 }
 
+/* A strip at the window's top is the window's top row (ARCHITECTURE 4.1):
+   40 px, whose middle pairs with `trafficLightPosition` in tauri.conf.json. A
+   tab's words stand at that middle, 20 px down. */
+.twigo-dockview .dv-tabs-and-actions-container[data-top] {
+  --dv-tabs-and-actions-container-height: 40px;
+}
+.twigo-dockview [data-top] .dv-tabs-container > .dv-tab {
+  height: 36px;
+  padding-bottom: 5px;
+}
+.twigo-dockview .dv-void-container {
+  min-width: var(--twigo-drag-room, 0);
+}
+
 /* The strip scrolls by wheel; dockview's own scrollbars crowd it. */
 .twigo-dockview .dv-scrollbar-horizontal {
   display: none;
@@ -117,7 +85,7 @@
   align-items: flex-end;
   gap: 2px;
   padding-left: 4px;
-  /* The strip's bottom edge is 68 px down, a fractional device pixel at most
+  /* The strip's bottom edge lies on a fractional device pixel at most
      interface zooms, and the edge of anything drawn there is anti-aliased: the
      active tab, clipped by its scrolling list at that edge, left a faint row of
      the strip's line and fill under itself. The list reaches 2 px past the
@@ -158,7 +126,7 @@
    16 px, and the 1 px edge (`PERMANENT_TAB` in strip.ts). */
 .twigo-dockview .dv-tabs-container > .dv-tab:has(.twigo-tab-permanent) {
   min-width: 0;
-  padding: 0 7px;
+  padding-inline: 7px;
 }
 /* A title that ends in a name is cut in the middle, and never below its floor:
    a box narrower than the cut's head, middle and tail would draw them over what
@@ -241,9 +209,9 @@
    and dockview shifts it into view. It shifts it by 10 px inside its area's
    element, and the area's pane clips what lies outside, so the list is held to
    that element's size, which is why the element is a container: no wider than
-   it less 10 px on each side, and no taller than what is left under the strip
-   less 10 px, scrolling inside itself past that. Dockview's own cap on the
-   height stays in the `min`. */
+   it less 10 px on each side, and no taller than what is left under the tallest
+   strip, 40 px, less 10 px, scrolling inside itself past that. Dockview's own
+   cap on the height stays in the `min`. */
 .twigo-dockview {
   container-type: size;
 }
@@ -252,11 +220,7 @@
   width: max-content;
   min-width: 176px;
   max-width: calc(100cqw - 20px);
-  max-height: min(
-    50vh,
-    400px,
-    calc(100cqh - var(--dv-tabs-and-actions-container-height) - 10px)
-  );
+  max-height: min(50vh, 400px, calc(100cqh - 50px));
   margin-top: 28px;
   padding: 4px;
   border: 1px solid var(--border);

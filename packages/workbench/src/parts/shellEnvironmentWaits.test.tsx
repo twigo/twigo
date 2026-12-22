@@ -25,7 +25,7 @@ const TIMED_OUT: ShellEnvironment = {
 async function show(fake: FakeBackend) {
   const workbench = await testWorkbench(fake);
   await act(() => workbench.shellEnvironment.watch());
-  render(<WaitsButton folded={false} />, { wrapper: inWorkbench(workbench) });
+  render(<WaitsButton look="row" />, { wrapper: inWorkbench(workbench) });
   return workbench;
 }
 

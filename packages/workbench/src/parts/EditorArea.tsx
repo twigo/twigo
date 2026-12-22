@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type FunctionComponent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import {
   DockviewReact,
@@ -42,18 +43,32 @@ import {
   EditorShownContext,
   useChanges,
   useWorkbench,
+  type ActionRoom,
 } from "../react";
+import {
+  DockTopContext,
+  startOf,
+  STRIP,
+  useDockTop,
+  useTopPlace,
+} from "./dockTop";
 import { KubeconfigFailures } from "./KubeconfigFailures";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import {
+  ACTIONS_GAP,
   ACTIONS_PADDING,
+  DRAG_ROOM,
   OVERFLOW_BUTTON,
+  STRIP_LEAVES,
   TABS_GAP,
   TABS_START,
   TITLE_FLOOR,
   TITLE_SEPARATOR,
 } from "./strip";
 import { TabTooltip } from "./TabTooltip";
+import { TopRow } from "./TopRow";
+import { GroupEnd } from "./TopRowEnd";
+import { GroupStart } from "./TopRowStart";
 import { useInertWhile } from "./useInertWhile";
 
 const THEME: DockviewTheme = {
@@ -62,8 +77,12 @@ const THEME: DockviewTheme = {
   gap: 0,
 };
 
-/** The active space's editor groups; each space has its own layout (ARCHITECTURE 4.1, 4.2). */
-export function EditorArea() {
+/**
+ * The active space's editor groups; each space has its own layout
+ * (ARCHITECTURE 4.1, 4.2). `atTop`, the strips along its top are the window's
+ * top row, and with no space a plain row stands there.
+ */
+export function EditorArea({ atTop }: { atTop: boolean }) {
   const { spaces, keys, catalog } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(catalog.changes);
@@ -89,15 +108,20 @@ export function EditorArea() {
           key={space.id}
           space={space.id}
           area="editor"
+          atTop={atTop}
           theme={THEME}
-          actions={GroupActions}
+          actions={EditorGroupActions}
           watermark={Watermark}
         />
       ) : (
-        catalog.list?.length === 0 &&
-        catalog.failures.length > 0 && (
-          <KubeconfigFailures failures={catalog.failures} />
-        )
+        <div className="flex h-full flex-col">
+          <TopRow />
+          <div className="min-h-0 flex-1">
+            {catalog.list?.length === 0 && catalog.failures.length > 0 && (
+              <KubeconfigFailures failures={catalog.failures} />
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -110,12 +134,15 @@ export function EditorArea() {
 export function SpaceDock({
   space,
   area,
+  atTop,
   theme,
   actions,
   watermark,
 }: {
   space: string;
   area: Area;
+  /** Whether it stands at the window's top. */
+  atTop: boolean;
   theme: DockviewTheme;
   actions: FunctionComponent<IDockviewHeaderActionsProps>;
   watermark: FunctionComponent<IWatermarkPanelProps>;
@@ -123,6 +150,7 @@ export function SpaceDock({
   const workbench = useWorkbench();
   const [api, setApi] = useState<DockviewApi>();
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const { top, begin } = useDockTop(api, atTop);
   const key = area === "editor" ? "editors" : "panelEditors";
 
   // Dockview 8.8 lays out a frame after its ResizeObserver fires
@@ -203,7 +231,8 @@ export function SpaceDock({
       }));
     }
     workbench.editors.addPermanent(ready, area, space);
-    if (area === "panel" && ready.groups.length === 0) ready.addGroup();
+    if (ready.groups.length === 0) ready.addGroup();
+    begin(ready);
     setApi(ready);
   };
 
@@ -241,17 +270,20 @@ export function SpaceDock({
         }
       }}
     >
-      <DockviewReact
-        theme={theme}
-        components={COMPONENTS}
-        tabComponents={TABS}
-        rightHeaderActionsComponent={actions}
-        watermarkComponent={watermark}
-        noPanelsOverlay={area === "panel" ? "emptyGroup" : undefined}
-        disableFloatingGroups={area === "editor"}
-        disableAutoResizing
-        onReady={onReady}
-      />
+      <DockTopContext value={top}>
+        <DockviewReact
+          theme={theme}
+          components={COMPONENTS}
+          tabComponents={TABS}
+          prefixHeaderActionsComponent={GroupStart}
+          rightHeaderActionsComponent={actions}
+          watermarkComponent={watermark}
+          noPanelsOverlay="emptyGroup"
+          disableFloatingGroups={area === "editor"}
+          disableAutoResizing
+          onReady={onReady}
+        />
+      </DockTopContext>
     </div>
   );
 }
@@ -348,38 +380,58 @@ function EditorBody({ params: raw, api }: IDockviewPanelProps) {
   );
 }
 
+/** The tabs that a group's actions never cover: the active one, and the permanent editor's. */
+const KEPT_TABS = ".dv-active-tab, :has(.twigo-tab-permanent)";
+
 /**
  * The width a group's actions may take without a tab giving way: the
- * strip's, less every tab at the width it asks for, the space before the
- * first tab and between the tabs, the overflow button and the space after the
- * actions. Undefined until measured. Each measure also brings the active tab
- * back into view, since dockview does that only as a tab activates, before the
+ * strip's, less what it starts with, every tab at the width it asks for, the
+ * space before the first tab and between the tabs, the overflow button, the
+ * room to drag the window by in a strip at its top, what stands `after` the
+ * actions and the space at the end. That room is held against the tabs too,
+ * but in a strip too narrow for a list with its actions, whose tab it would
+ * cut. Each measure also brings the active tab back into view, since dockview does that only as a tab activates, before the
  * actions settle: by the tab list's own scroll, as dockview 8.8.3's
  * `Tabs._scrollTabIntoView` does, since `scrollIntoView` would scroll the split
  * views around the strip too.
  */
-function useActionsRoom(wrapper: HTMLElement | null): number | undefined {
-  const [room, setRoom] = useState<number>();
+function useActionsRoom(after: HTMLElement | null, onTop: boolean): ActionRoom {
+  const [measured, setMeasured] = useState<ActionRoom>({
+    room: undefined,
+    most: 0,
+    end: 0,
+  });
   useLayoutEffect(() => {
-    const strip = wrapper?.closest<HTMLElement>(
-      ".dv-tabs-and-actions-container",
-    );
+    const strip = after?.closest<HTMLElement>(STRIP);
+    const start = startOf(strip ?? null);
     const list = strip?.querySelector(".dv-tabs-container");
-    if (!wrapper || !strip || !list) return;
+    if (!after || !strip || !start || !list) return;
     const measure = () => {
-      const tabs = [...list.children].reduce(
-        (sum, tab) => sum + (tab as HTMLElement).offsetWidth,
-        0,
+      const last = after.offsetWidth;
+      const end = last > 0 ? ACTIONS_GAP + last : 0;
+      const width = strip.clientWidth - start.offsetWidth - end;
+      const free =
+        width - OVERFLOW_BUTTON - (onTop ? DRAG_ROOM : 0) - ACTIONS_PADDING;
+      strip.style.setProperty(
+        "--twigo-drag-room",
+        `${String(onTop && width >= STRIP_LEAVES ? DRAG_ROOM : 0)}px`,
       );
-      const spaces =
-        list.childElementCount === 0
-          ? 0
-          : TABS_START + TABS_GAP * (list.childElementCount - 1);
-      setRoom(
+      const tabs = [...list.children] as HTMLElement[];
+      const without = (kept: readonly HTMLElement[]) =>
         Math.max(
           0,
-          strip.clientWidth - tabs - spaces - OVERFLOW_BUTTON - ACTIONS_PADDING,
-        ),
+          kept.reduce(
+            (left, tab, index) =>
+              left - (index === 0 ? TABS_START : TABS_GAP) - tab.offsetWidth,
+            free,
+          ),
+        );
+      const room = without(tabs);
+      const most = without(tabs.filter((tab) => tab.matches(KEPT_TABS)));
+      setMeasured((was) =>
+        was.room === room && was.most === most && was.end === end
+          ? was
+          : { room, most, end },
       );
       const active = list.querySelector<HTMLElement>(".dv-active-tab");
       if (
@@ -393,9 +445,9 @@ function useActionsRoom(wrapper: HTMLElement | null): number | undefined {
     const observer = new ResizeObserver(measure);
     const watch = () => {
       observer.disconnect();
-      observer.observe(strip);
-      observer.observe(list);
-      for (const tab of list.children) observer.observe(tab);
+      for (const part of [strip, start, list, after, ...list.children]) {
+        observer.observe(part);
+      }
       measure();
     };
     const changed = new MutationObserver(watch);
@@ -405,42 +457,60 @@ function useActionsRoom(wrapper: HTMLElement | null): number | undefined {
       observer.disconnect();
       changed.disconnect();
     };
-  }, [wrapper]);
-  return room;
+  }, [after, onTop]);
+  return measured;
 }
 
+/** The right end of a group's strip: what its active editor puts there, and what stands `after` that. */
 export function GroupActions({
   activePanel,
   panels,
-}: IDockviewHeaderActionsProps) {
-  const { editors } = useWorkbench();
-  const [wrapper, setWrapper] = useState<HTMLDivElement | null>(null);
-  const room = useActionsRoom(wrapper);
+  group,
+  after,
+}: IDockviewHeaderActionsProps & { after: ReactNode }) {
+  const { onTop } = useTopPlace(group);
+  const [last, setLast] = useState<HTMLDivElement | null>(null);
+  const room = useActionsRoom(last, onTop);
   const params = readParams(
     activePanel && panels.includes(activePanel)
       ? activePanel.params
       : undefined,
   );
-  const provider = params && editors.resolve(params.uri);
-  if (!params || !provider?.actions) return null;
-  const Actions = provider.actions;
   return (
     <div
-      ref={setWrapper}
-      style={{ paddingRight: ACTIONS_PADDING }}
+      style={{ columnGap: ACTIONS_GAP, paddingRight: ACTIONS_PADDING }}
       className="flex h-full items-center"
     >
-      <ActionRoomContext.Provider value={room}>
-        <PanelBoundary
-          key={params.uri}
-          label="Actions"
-          fallback={(crash) => <PartCrash crash={crash} iconOnly />}
-        >
-          <Actions uri={params.uri} />
-        </PanelBoundary>
-      </ActionRoomContext.Provider>
+      <ActionRoomContext value={room}>
+        {params && <EditorActions key={params.uri} uri={params.uri} />}
+      </ActionRoomContext>
+      <div
+        ref={setLast}
+        className="flex shrink-0 items-center gap-1 empty:hidden"
+      >
+        {after}
+      </div>
     </div>
   );
+}
+
+function EditorActions({ uri }: { uri: string }) {
+  const { editors } = useWorkbench();
+  const provider = editors.resolve(uri);
+  if (!provider?.actions) return null;
+  const Actions = provider.actions;
+  return (
+    <PanelBoundary
+      label="Actions"
+      fallback={(crash) => <PartCrash crash={crash} iconOnly />}
+    >
+      <Actions uri={uri} />
+    </PanelBoundary>
+  );
+}
+
+function EditorGroupActions(props: IDockviewHeaderActionsProps) {
+  return <GroupActions {...props} after={<GroupEnd group={props.group} />} />;
 }
 
 export function EditorTab(props: IDockviewPanelHeaderProps) {
@@ -484,10 +554,10 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
       </TabTooltip>
     );
   }
-  const scope = params && provider?.scope?.(new URL(params.uri));
   const title = api.title ?? "";
   const cutInTheMiddle =
-    provider?.titleEndTells === true || scope?.own === true;
+    provider?.titleEndTells === true ||
+    (params && provider?.scope?.(new URL(params.uri))) !== undefined;
   return (
     <TabTooltip
       tooltip={() => params && provider?.tooltip?.(new URL(params.uri))}

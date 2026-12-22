@@ -106,7 +106,7 @@ const only = <T,>(list: readonly (readonly [string, T])[]) => {
   if (!first) throw new Error("no tab");
   return first;
 };
-/** The title bar's count of the sessions that run on in the hidden panel. */
+/** The count of the sessions that run on in the hidden panel. */
 const hidden = () => screen.queryByRole("button", { name: /^\d+ sessions?$/ });
 
 test("hiding the panel ends no session, and its tabs and sessions are there when it shows again", async () => {

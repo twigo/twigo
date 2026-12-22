@@ -342,7 +342,7 @@ function useSpreadHeight() {
  * its top that they must not reach. The toasts sit above the clearance while
  * they fit there, spread by a hover, else as low as it takes to keep them
  * whole under the ceiling, but never below the window's edge: a stack taller
- * than the window lets its top go past the title bar, and the front toast
+ * than the window lets its top go past the ceiling, and the front toast
  * stays in the window. A window of 600 px or less, where sonner takes other
  * offsets, gets the same ones.
  */

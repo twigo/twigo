@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
-import { Toaster } from "@twigo/ui";
+import { cn, Toaster } from "@twigo/ui";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import { useChanges, useWorkbench } from "../react";
 import { SignInPanel } from "./credentials/SignInPanel";
@@ -11,14 +11,33 @@ import { ReportDialog } from "../report/ReportDialog";
 import { ConfirmHost } from "../operations/ConfirmHost";
 import { Announcer } from "./Announcer";
 import { EditorArea } from "./EditorArea";
-import { PanelBoundary, PartCrash } from "./PanelBoundary";
+import { ChordHint } from "./ChordHint";
+import {
+  PanelBoundary,
+  PanelCrash,
+  PartCrash,
+  type Crash,
+} from "./PanelBoundary";
 import { PanelArea } from "./PanelArea";
 import { SideBarArea } from "./SideBarArea";
-import { TitleBar } from "./TitleBar";
-import { UnlockBanner } from "./UnlockBanner";
+import { TopRow } from "./TopRow";
 
-// TitleBar's h-9, which Shell.test.tsx holds it to.
-const TITLE_BAR = 36;
+/** The window's top row, as tall as the strips at its top (`[data-top]` in `styles.css`), the side bar's top and `TopRow` beside them. */
+const TOP_ROW = 40;
+
+/** What the window's top row lets hang under its right end. */
+const FLOATING =
+  "absolute top-11 right-2 z-50 rounded-lg border border-border bg-popover/90 text-popover-foreground shadow-lg backdrop-blur-xl";
+
+/** A crashed part at the window's top, under a row that still drags the window. */
+const crashedAtTop = (crash: Crash) => (
+  <div className="flex h-full flex-col">
+    <TopRow />
+    <div className="min-h-0 flex-1">
+      <PanelCrash crash={crash} />
+    </div>
+  </div>
+);
 
 type Sized = "sidebar" | "panel";
 
@@ -28,8 +47,9 @@ const DEFAULT_SIZE: Readonly<Record<Sized, number>> = {
 };
 
 /**
- * The parts of ARCHITECTURE 4.1: the side bar beside a column of the title
- * bar and the editor area over the panel, down to the window's lower edge.
+ * The parts of ARCHITECTURE 4.1: the side bar beside the editor area over the
+ * panel, from the window's top edge to its lower one, so that the tabs are the
+ * window's top row.
  * Whether the side bar shows is the app's; whether the panel does belongs to
  * the active space, so the split of the editor area and the panel remounts
  * with it. Sizes are the app's.
@@ -71,7 +91,7 @@ export function Shell() {
     };
 
   return (
-    <div className="twigo-workbench flex h-full bg-shell">
+    <div className="twigo-workbench relative flex h-full bg-shell">
       <Allotment
         className="min-w-0 flex-1"
         proportionalLayout={false}
@@ -85,87 +105,82 @@ export function Shell() {
           {sideBar.shown && <SideBarArea />}
         </Allotment.Pane>
         <Allotment.Pane minSize={320} priority={LayoutPriority.High}>
-          <div className="flex h-full flex-col">
-            <div className="relative shrink-0">
-              <PanelBoundary
-                label="Title bar"
-                fallback={(crash) => (
-                  <div
-                    data-tauri-drag-region
-                    className="flex h-9 shrink-0 items-center border-b border-border bg-shell pl-[92px]"
-                  >
-                    <PartCrash crash={crash} />
-                  </div>
-                )}
+          <div className="relative h-full">
+            <Allotment
+              key={space?.id}
+              ref={split}
+              vertical
+              proportionalLayout={false}
+              onChange={([, measured]) => {
+                const height = Math.round(measured ?? 0);
+                setPanelHeight(height);
+                const shown = height > 0;
+                if (dragging.current && space && shown !== panel) {
+                  spaces.setPanel(
+                    space.id,
+                    shown
+                      ? { visible: true, maximized: false }
+                      : { visible: false },
+                  );
+                }
+              }}
+              onDragStart={() => {
+                dragging.current = true;
+              }}
+              onDragEnd={(measured) => {
+                dragging.current = false;
+                if (!maximized) remember([undefined, "panel"])(measured);
+              }}
+              onReset={() => {
+                sizes.set("panel", DEFAULT_SIZE.panel);
+                split.current?.resize([0, DEFAULT_SIZE.panel]);
+              }}
+            >
+              <Allotment.Pane
+                minSize={120}
+                priority={LayoutPriority.High}
+                visible={!maximized}
               >
-                <TitleBar />
-                <Announcer />
-              </PanelBoundary>
+                <PanelBoundary label="Editor area" fallback={crashedAtTop}>
+                  <EditorArea atTop={!maximized} />
+                </PanelBoundary>
+              </Allotment.Pane>
+              <Allotment.Pane
+                minSize={80}
+                preferredSize={size("panel")}
+                visible={panel}
+                snap
+              >
+                <PanelBoundary
+                  label="Panel"
+                  {...(maximized && { fallback: crashedAtTop })}
+                >
+                  <PanelArea />
+                </PanelBoundary>
+              </Allotment.Pane>
+            </Allotment>
+            {!sideBar.shown && (
               <PanelBoundary
                 label="Sign in"
                 fallback={(crash) => (
-                  <PartCrash crash={crash} className="h-7 px-3.5" />
+                  <PartCrash
+                    crash={crash}
+                    className={cn(FLOATING, "h-7 px-3.5")}
+                  />
                 )}
               >
-                <SignInPanel />
+                <SignInPanel
+                  className={cn(FLOATING, "w-96 max-w-[calc(100%-1rem)] p-3")}
+                />
               </PanelBoundary>
-            </div>
-            <UnlockBanner />
-            <div className="min-h-0 flex-1">
-              <Allotment
-                key={space?.id}
-                ref={split}
-                vertical
-                proportionalLayout={false}
-                onChange={([, measured]) => {
-                  const height = Math.round(measured ?? 0);
-                  setPanelHeight(height);
-                  const shown = height > 0;
-                  if (dragging.current && space && shown !== panel) {
-                    spaces.setPanel(
-                      space.id,
-                      shown
-                        ? { visible: true, maximized: false }
-                        : { visible: false },
-                    );
-                  }
-                }}
-                onDragStart={() => {
-                  dragging.current = true;
-                }}
-                onDragEnd={(measured) => {
-                  dragging.current = false;
-                  if (!maximized) remember([undefined, "panel"])(measured);
-                }}
-                onReset={() => {
-                  sizes.set("panel", DEFAULT_SIZE.panel);
-                  split.current?.resize([0, DEFAULT_SIZE.panel]);
-                }}
-              >
-                <Allotment.Pane
-                  minSize={120}
-                  priority={LayoutPriority.High}
-                  visible={!maximized}
-                >
-                  <PanelBoundary label="Editor area">
-                    <EditorArea />
-                  </PanelBoundary>
-                </Allotment.Pane>
-                <Allotment.Pane
-                  minSize={80}
-                  preferredSize={size("panel")}
-                  visible={panel}
-                  snap
-                >
-                  <PanelBoundary label="Panel">
-                    <PanelArea />
-                  </PanelBoundary>
-                </Allotment.Pane>
-              </Allotment>
-            </div>
+            )}
           </div>
         </Allotment.Pane>
       </Allotment>
+      <PanelBoundary label="Announcer" fallback={() => null}>
+        <Announcer />
+      </PanelBoundary>
+      <ChordHint />
       <QuickAccessWidget />
       <ReviewDialog />
       <TrustDialog />
@@ -173,7 +188,7 @@ export function Shell() {
       <AgentsHost />
       <ApprovalHost />
       <ReportDialog />
-      <Toaster clearance={maximized ? 0 : panelHeight} ceiling={TITLE_BAR} />
+      <Toaster clearance={maximized ? 0 : panelHeight} ceiling={TOP_ROW} />
     </div>
   );
 }

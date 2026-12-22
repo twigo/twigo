@@ -44,6 +44,11 @@ export function contextAccent(color: ContextColor): string {
   return `var(--context-${color})`;
 }
 
+/** The colour as text. */
+export function contextInk(color: ContextColor): string {
+  return `var(--context-${color}-ink)`;
+}
+
 /** Where a context's colour comes from, strongest first. */
 export type ColorSource = "kubeconfig" | "chosen" | "environment" | "automatic";
 

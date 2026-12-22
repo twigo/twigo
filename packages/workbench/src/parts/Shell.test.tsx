@@ -106,7 +106,7 @@ test("dragged part sizes are the app's: they stay as spaces switch, and come bac
   expect(sizes()).toEqual([300, 200]);
 });
 
-test("toasts stay above the panel's tab strip as far up as the panel measures while it shows, at the window's edge once it is hidden or maximized, and under the title bar", async () => {
+test("toasts stay above the panel's tab strip as far up as the panel measures while it shows, at the window's edge once it is hidden or maximized, and under the window's top row", async () => {
   const workbench = await testWorkbench();
   render(<WorkbenchView workbench={workbench} />);
   const space = workbench.spaces.active?.id ?? "";
@@ -125,21 +125,21 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
     return { above: Number(match[1]), under: Number(match[2]) };
   };
   lay("rows", [700, 0]);
-  expect(placed()).toEqual({ above: 12, under: 44 });
+  expect(placed()).toEqual({ above: 12, under: 48 });
 
   act(() => {
     workbench.spaces.setPanel(space, { visible: true });
   });
   lay("rows", [400, 300]);
-  expect(placed()).toEqual({ above: 312, under: 44 });
+  expect(placed()).toEqual({ above: 312, under: 48 });
   lay("rows", [300, 399.6]);
-  expect(placed()).toEqual({ above: 412, under: 44 });
+  expect(placed()).toEqual({ above: 412, under: 48 });
 
   act(() => {
     workbench.spaces.setPanel(space, { maximized: true });
   });
   lay("rows", [0, 700]);
-  expect(placed()).toEqual({ above: 12, under: 44 });
+  expect(placed()).toEqual({ above: 12, under: 48 });
 
   act(() => {
     workbench.spaces.setPanel(space, {
@@ -148,10 +148,7 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
     });
   });
   lay("rows", [700, 0]);
-  expect(placed()).toEqual({ above: 12, under: 44 });
-  expect([
-    ...(document.querySelector(".twigo-titlebar")?.classList ?? []),
-  ]).toContain("h-9");
+  expect(placed()).toEqual({ above: 12, under: 48 });
 });
 
 test("a drag that takes the panel under its snap point hides it, and one that takes it past again shows it, while a layout nobody dragged leaves visibility to the store", async () => {

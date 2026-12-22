@@ -9,7 +9,7 @@ import {
   type Workbench,
 } from "@twigo/workbench";
 import { byHealth } from "./columns";
-import { listScope, objectScope } from "./editorScope";
+import { listScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
 import type { Lost } from "./connection";
 import { KUBE_KEYS } from "./contextKeys";
@@ -162,7 +162,6 @@ export function registerKube(workbench: Workbench): void {
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     titleEndTells: true,
     tooltip: (uri) => paths.object(uri.href),
-    scope: objectScope,
     icon: ObjectIcon,
     component: ({ uri }) => (
       <ObjectEditor

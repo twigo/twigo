@@ -71,10 +71,13 @@ export function resize(): void {
 }
 
 /**
- * Lays every element out `width` wide and 600 high, as the observers of the
- * file's tests see them, until a test sizes one with `resize`.
+ * Lays every element out `width` wide, or as wide as `width` says of it, and
+ * 600 high, as the observers of the file's tests see them, until a test sizes
+ * one with `resize`.
  */
-export function withScreenSize(width = 800) {
+export function withScreenSize(
+  width: number | ((element: HTMLElement) => number) = 800,
+) {
   const unsized = globalThis.ResizeObserver;
   const widths = new Map<Element, number>();
   beforeAll(() => {
@@ -85,7 +88,9 @@ export function withScreenSize(width = 800) {
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true,
       get(this: HTMLElement) {
-        return widths.get(this) ?? width;
+        return (
+          widths.get(this) ?? (typeof width === "number" ? width : width(this))
+        );
       },
     });
     globalThis.ResizeObserver = Observer;

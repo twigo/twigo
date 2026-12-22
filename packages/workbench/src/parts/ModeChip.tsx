@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Lock, LockOpen, RotateCcw, ShieldAlert, Tag } from "lucide-react";
 import type { ContextAccess, Environment, Mode } from "@twigo/protocol";
 import {
@@ -10,13 +10,13 @@ import {
   PopoverTrigger,
   Segmented,
   StatusDot,
-  type Tone,
   TonedText,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@twigo/ui";
-import { useChanges, useWorkbench } from "../react";
+import { useWorkbench } from "../react";
+import { contextInk } from "../spaces/colors";
 import {
   RELOCK_CONTEXT,
   SET_CONTEXT_ENVIRONMENT,
@@ -26,9 +26,6 @@ import {
   type SetArgs,
 } from "../spaces/modeCommands";
 import {
-  accessOfSpace,
-  chipLabel,
-  chipLead,
   currentMode,
   describeAccess,
   ENVIRONMENTS,
@@ -38,95 +35,88 @@ import {
   modeLabel,
   unchangeable,
 } from "../spaces/modes";
+import { Countdown } from "./Countdown";
+import {
+  isNotable,
+  saidOf,
+  useChip,
+  type ChipWords,
+  type Trouble,
+} from "./useChip";
 
 const NO_TYPE = "none";
 type TypeChoice = Environment | typeof NO_TYPE;
 
+/** A line of words with no fill of their own, in a box of 24 px to point at. */
 const CHIP =
-  "mx-1 flex h-5 shrink-0 items-center gap-1 rounded-sm px-[7px] text-2xs font-semibold whitespace-nowrap focus-visible:shadow-[var(--focus-ring)]";
-/** The chip under a cluster's name in the side bar, on the card there: a line of words with no fill of their own, in a box of 24 px to point at. */
-const PLAIN =
-  "relative isolate -my-1 -ml-1 flex h-6 max-w-full items-center gap-1 px-1 text-2xs font-semibold whitespace-nowrap before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-sm hover:before:bg-row-hover focus-visible:before:shadow-[var(--focus-ring)]";
+  "relative isolate flex h-6 max-w-full items-center gap-1 px-1 text-2xs font-semibold whitespace-nowrap before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-sm";
+const LIVE =
+  "outline-none hover:before:bg-row-hover focus-visible:before:shadow-[var(--focus-ring)]";
 
-/** What the chip says of the active context, and of its cluster's trouble in the mode's place while there is some. */
-interface ChipWords {
-  readonly access: ContextAccess;
-  readonly context: string;
-  readonly label: string;
-  readonly trouble: Trouble | undefined;
-}
-
-interface Trouble {
-  readonly tone: Tone;
-  /** `reconnecting` */
-  readonly words: string;
-  readonly why: string;
-}
-
-function useChip(): ChipWords | undefined {
-  const { spaces, catalog, spaceStatus } = useWorkbench();
-  useChanges(spaces.changes);
-  useChanges(catalog.changes);
-  useChanges(spaceStatus.changes);
-  const space = spaces.active;
-  const access = space && accessOfSpace(catalog, space);
-  const [context] = space?.contexts ?? [];
-  if (!access || context === undefined) return undefined;
-  const status = spaceStatus.get(space.id);
-  return status?.trouble === undefined
-    ? { access, context, label: chipLabel(access), trouble: undefined }
-    : {
-        access,
-        context,
-        label: chipLead(access),
-        trouble: {
-          tone: status.tone,
-          words: status.trouble,
-          why: status.label,
-        },
-      };
-}
+/** How much of its words the chip shows: all, those of a mode to notice and an icon for any other, or an icon. */
+export type Words = "all" | "notable" | "none";
 
 /**
- * The mode after the context's name (ARCHITECTURE 6.4), in the context's
- * colour, as NN/g asks of a mode: say it where you are looking. It opens
- * what set it, and the choices the person has; a context nobody marked has a
- * quiet one. While the cluster is not reached it says so in the mode's place,
- * after the type. Folded, it is its icon, or a dot for the trouble, and its
- * words are the tooltip; `plain`, it is its words with no fill.
+ * The mode of the active context (ARCHITECTURE 6.4), in the context's colour,
+ * as NN/g asks of a mode: say it where you are looking, which is by the
+ * cluster's name. It opens what set it, and the choices the person has; a
+ * context nobody marked has a quiet one. While the cluster is not reached it
+ * says so in the mode's place, after the type. Without its words it is its
+ * icon, or a dot for the trouble, and its words are the tooltip. `ticking`, it
+ * ends in what is left of an unlock. As a `copy` it is only the look of it, to
+ * be measured.
  */
 export function ModeChip({
-  folded,
-  plain = false,
+  words = "all",
+  ticking = false,
+  copy = false,
+  className,
 }: {
-  folded: boolean;
-  plain?: boolean;
+  words?: Words;
+  ticking?: boolean;
+  copy?: boolean;
+  className?: string;
 }) {
   const chip = useChip();
   if (!chip) return null;
+  const folded = words === "none" || (words === "notable" && !isNotable(chip));
+  const { unlockedUntil } = chip.access;
+  const left = !ticking || unlockedUntil === null ? undefined : unlockedUntil;
+  const face = (
+    <ChipFace
+      chip={chip}
+      folded={folded}
+      left={
+        left === undefined ? undefined : copy ? (
+          <span className="tabular-nums">{WIDEST_COUNTDOWN}</span>
+        ) : (
+          <Countdown key={left} until={left} />
+        )
+      }
+    />
+  );
+  const classes = cn(CHIP, folded && "w-6 justify-center px-0", className);
+  if (copy) return <span className={classes}>{face}</span>;
   // Its own state per context, so a popover left open on one never opens on
   // the next.
-  return <Chip key={chip.context} chip={chip} folded={folded} plain={plain} />;
-}
-
-/** The chip with its words as the title bar's hidden copy, to measure what it takes. */
-export function ModeChipCopy() {
-  const chip = useChip();
   return (
-    chip && (
-      <span className={CHIP}>
-        <ChipFace chip={chip} folded={false} />
-      </span>
-    )
+    <Chip key={chip.context} chip={chip} folded={folded} className={classes}>
+      {face}
+    </Chip>
   );
 }
+
+/** What an unlock's fifteen minutes take at most. */
+const WIDEST_COUNTDOWN = "15:00";
 
 function ChipFace({
   chip: { access, label, trouble },
   folded,
+  left,
 }: {
   chip: ChipWords;
   folded: boolean;
+  left: ReactNode;
 }) {
   if (folded && trouble) {
     return <StatusDot tone={trouble.tone} pulse={trouble.tone === "warn"} />;
@@ -148,11 +138,14 @@ function ChipFace({
         <span className="truncate">
           {label}
           {trouble && (
-            <span className="twigo-mode-trouble" data-trouble={trouble.tone}>
+            <>
               {" "}
-              · {trouble.words}
-            </span>
+              <span className="twigo-mode-trouble" data-trouble={trouble.tone}>
+                · {trouble.words}
+              </span>
+            </>
           )}
+          {left && <> {left}</>}
         </span>
       )}
     </>
@@ -162,16 +155,17 @@ function ChipFace({
 function Chip({
   chip,
   folded,
-  plain,
+  className,
+  children,
 }: {
   chip: ChipWords;
   folded: boolean;
-  plain: boolean;
+  className: string;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const { access, context, label, trouble } = chip;
-  const unmarked = access.source.kind === "unmarked";
-  const said = trouble ? `${label} · ${trouble.words}` : label;
+  const { access, context, color, trouble } = chip;
+  const said = saidOf(chip);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
@@ -179,22 +173,17 @@ function Chip({
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label={`Mode of ${context}: ${said}`}
-              className={cn(
-                "outline-none",
-                plain
-                  ? [
-                      PLAIN,
-                      unmarked ? "text-support" : "text-(--twigo-context-ink)",
-                    ]
-                  : [
-                      unmarked ? "bg-well text-support" : "twigo-mode-chip",
-                      CHIP,
-                    ],
-                folded && "w-5 justify-center px-0",
-              )}
+              {...(access.source.kind === "unmarked"
+                ? { className: cn(className, LIVE, "text-support") }
+                : {
+                    className: cn(className, LIVE),
+                    style: { color: contextInk(color) },
+                  })}
             >
-              <ChipFace chip={chip} folded={folded} />
+              <span className="sr-only">
+                Mode of {context}: {folded && said}
+              </span>{" "}
+              {children}
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
@@ -358,13 +347,7 @@ function ModeDetails({
   );
 }
 
-function Row({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2">
       <span className="text-support">{label}</span>

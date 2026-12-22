@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import type { Change, Changes, ObjectRef } from "@twigo/protocol";
-import { cn, useClientWidth } from "@twigo/ui";
+import { cn, STAGE_COPIES, useClientWidth } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
 import { useFits } from "../object/pageStage";
 import { Age } from "../object/values";
@@ -52,11 +52,7 @@ export const WhatChanged = memo(function WhatChanged({
               <Row key={keyOf(change)} change={change} wide={wide} />
             ))}
           </ul>
-          <div
-            aria-hidden
-            inert
-            className="pointer-events-none invisible absolute top-0 left-0 h-0 overflow-hidden"
-          >
+          <div aria-hidden inert className={STAGE_COPIES}>
             <div ref={setWidest} className="w-max">
               {changes.writes.map((change) => (
                 <div key={keyOf(change)} className={cn("grid gap-x-3", WIDEST)}>

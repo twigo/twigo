@@ -424,11 +424,13 @@ test("an open of a space whose context the catalog lacks moves nothing, tells th
   }
 });
 
-test("the title bar says an open while the window has the focus, its tooltip where Show goes", async () => {
+test("the side bar's foot says an open while the window has the focus, its tooltip where Show goes", async () => {
   const { open } = await mounted();
   open("dev", "twigo://dev/note/web");
   const button = screen.getByRole("button", { name: "Claude Code opened web" });
-  expect(screen.getByRole("banner").contains(button)).toBe(true);
+  expect(
+    screen.getByRole("region", { name: "Side Bar" }).contains(button),
+  ).toBe(true);
   fireEvent.focus(button);
   expect(screen.getByRole("tooltip").textContent).toBe("Show web");
 });

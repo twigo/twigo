@@ -11,22 +11,25 @@ import {
 } from "@twigo/ui";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
 import { opensMenu, type Wait } from "../waits/service";
-import { BAR_BUTTON, BAR_BUTTON_LIVE } from "./barButton";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
+import { FOOT_ROW, ROW_BUTTON } from "./rowButton";
 import { useHandOnFocus } from "./useHandOnFocus";
 
+/** Where it stands: a row of the side bar's foot, or at the end of the window's top row in words or as an icon. */
+type Look = "row" | "words" | "icon";
+
 /**
- * What waits for the person, at the title bar's right end while anything does
- * (ARCHITECTURE 4.1): the first thing in its own words, or folded to its icon,
- * and how many more. Alone it does what there is to do about it; else, and
- * where that ends something or takes more words, it opens the menu of all of
- * them. As a `copy` it is what the bar measures.
+ * What waits for the person, while anything does (ARCHITECTURE 4.1): the first
+ * thing in its own words, or as its icon, and how many more. Alone it does what
+ * there is to do about it; else, and where that ends something or takes more
+ * words, it opens the menu of all of them. As a `copy` it is only the look of
+ * it, to be measured.
  */
 export function WaitsButton({
-  folded,
+  look,
   copy = false,
 }: {
-  folded: boolean;
+  look: Look;
   copy?: boolean;
 }) {
   const { waits } = useWorkbench();
@@ -35,10 +38,27 @@ export function WaitsButton({
   const { list } = waits;
   const [first, ...more] = list;
   if (!first) return null;
+  const inFoot = look === "row";
+  const folded = look === "icon";
+  const { box, live } = inFoot ? FOOT_ROW : ROW_BUTTON;
   const face = (
     <>
-      <WaitIcon wait={first} named={folded} />
-      {!folded && <span className="max-w-72 truncate">{first.text}</span>}
+      <WaitIcon
+        wait={first}
+        named={folded}
+        className={cn(inFoot && "size-4")}
+      />
+      {!folded && (
+        <span
+          className={
+            inFoot
+              ? "line-clamp-2 min-w-0 flex-1 wrap-anywhere"
+              : "max-w-72 truncate"
+          }
+        >
+          {first.text}
+        </span>
+      )}
       {more.length > 0 && (
         <>
           {" "}
@@ -47,14 +67,15 @@ export function WaitsButton({
       )}
     </>
   );
-  if (copy) return <span className={BAR_BUTTON}>{face}</span>;
+  if (copy) return <span className={box}>{face}</span>;
+  const side = inFoot ? "top" : "bottom";
   const lines = tooltipOf(list, folded);
   const menu = opensMenu(list);
   const { action } = first;
   if (!menu && !action) {
     return (
-      <Told lines={lines}>
-        <span className={cn(BAR_BUTTON, "text-content")}>{face}</span>
+      <Told lines={lines} side={side}>
+        <span className={cn(box, "text-content")}>{face}</span>
       </Told>
     );
   }
@@ -69,7 +90,7 @@ export function WaitsButton({
           else action?.run();
         }}
       >
-        <Told lines={lines}>
+        <Told lines={lines} side={side}>
           <PopoverTrigger asChild>
             <button
               type="button"
@@ -77,7 +98,7 @@ export function WaitsButton({
                 "aria-haspopup": undefined,
                 "aria-expanded": action?.expanded,
               })}
-              className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
+              className={cn(box, live, "text-content")}
             >
               {face}
             </button>
@@ -85,7 +106,8 @@ export function WaitsButton({
         </Told>
         <PopoverContent
           aria-label="Waiting"
-          align="end"
+          side={side}
+          align={inFoot ? "start" : "end"}
           className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-1.5 text-xs"
           onCloseAutoFocus={returnFocus}
         >
@@ -96,7 +118,7 @@ export function WaitsButton({
   );
 }
 
-/** What the tooltip adds to the words: nothing while what they opened hangs right under them, where it would cover it. */
+/** What the tooltip adds to the words: nothing while what they opened stands right by them, where it would cover it. */
 function tooltipOf(list: readonly Wait[], folded: boolean): readonly string[] {
   if (list.some(({ action }) => action?.expanded)) return [];
   const [first, second] = list;
@@ -113,16 +135,18 @@ function Held({ children }: { children: ReactNode }) {
 
 function Told({
   lines,
+  side,
   children,
 }: {
   lines: readonly string[];
+  side: "top" | "bottom";
   children: ReactNode;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       {lines.length > 0 && (
-        <TooltipContent className="wrap-anywhere">
+        <TooltipContent side={side} className="wrap-anywhere">
           {lines.map((line, index) => (
             <p key={index}>{line}</p>
           ))}

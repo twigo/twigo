@@ -29,8 +29,8 @@ import type {
 } from "./registry";
 
 /**
- * Quick access (ARCHITECTURE 4.5), dropped under the title bar and centred,
- * as VS Code's quick input.
+ * Quick access (ARCHITECTURE 4.5), dropped under the window's top row and
+ * centred.
  */
 export function QuickAccessWidget() {
   const workbench = useWorkbench();
@@ -302,7 +302,7 @@ function Open({ session }: { session: Session }) {
     >
       <QuickInput
         ref={root}
-        className="absolute top-10 left-1/2 h-auto w-[min(600px,62vw)] -translate-x-1/2"
+        className="absolute top-11 left-1/2 h-auto w-[min(600px,62vw)] -translate-x-1/2"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { stageFor } from "./stages";
+import { asideOf, stageFor } from "./stages";
 
 const LAST = 4;
 
@@ -57,4 +57,13 @@ test("a stage not shown yet is tried before the room is given up on", () => {
 test("a stage that proves wider than it was learnt to be is left again at once", () => {
   expect(stageFor([620, 500], 1, 650, LAST)).toBe(0);
   expect(stageFor([700, 500], 0, 650, LAST)).toBe(1);
+});
+
+test("beside details the actions leave free what the details take, less what stands after them in the strip, and nothing where the strip has not the least of theirs left", () => {
+  expect(asideOf(470, { most: 900, end: 0 }, 330)).toBe(470);
+  expect(asideOf(470, { most: 900, end: 100 }, 330)).toBe(370);
+  expect(asideOf(470, { most: 800, end: 0 }, 330)).toBe(470);
+  expect(asideOf(470, { most: 799, end: 0 }, 330)).toBe(0);
+  expect(asideOf(80, { most: 900, end: 100 }, 330)).toBe(0);
+  expect(asideOf(0, { most: 900, end: 100 }, 330)).toBe(0);
 });

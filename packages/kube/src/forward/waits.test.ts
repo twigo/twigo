@@ -28,7 +28,7 @@ const FAILED: ForwardState = {
   error: wire("target.gone", "it is gone"),
 };
 
-test("a forward that failed waits at the title bar only while the side bar is hidden, with why, and opens the page", async () => {
+test("a forward that failed waits only while the side bar, whose place says it, is hidden, with why, and opens the page", async () => {
   const fake = createFake();
   fake.contexts(context("prod-eu"));
   const core = forwarding(fake, [

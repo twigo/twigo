@@ -110,7 +110,7 @@ const TYPES = { Staging: "Staging · guarded", None: "Not marked" };
  */
 export async function setType(page: Page, type: keyof typeof TYPES) {
   const chip = page.getByRole("button", { name: /^Mode of kind-/ });
-  if ((await chip.getAttribute("aria-label"))?.endsWith(TYPES[type])) return;
+  if ((await chip.textContent())?.endsWith(TYPES[type])) return;
   await page.getByRole("button", { name: "Go to" }).click();
   await page
     .getByRole("combobox", { name: "Quick access" })

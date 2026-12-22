@@ -9,6 +9,7 @@ import {
 import { Box } from "lucide-react";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
+  ACCESS,
   context,
   createFake,
   space,
@@ -42,6 +43,7 @@ afterAll(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const bar = (workbench: Workbench) =>
@@ -146,7 +148,7 @@ test("the active cluster's card says it is not reached in the mode's place, over
   bar(workbench);
   const mode = () => screen.getByRole("button", { name: /^Mode of prod-eu/ });
   const pods = () => screen.getByRole("img", { name: "1 of 10 fail" });
-  expect(mode().textContent).toBe("Production · read-only");
+  expect(mode().textContent).toContain("Production · read-only");
   expect(pods().classList).not.toContain("opacity-40");
   status = {
     tone: "warn",
@@ -155,25 +157,98 @@ test("the active cluster's card says it is not reached in the mode's place, over
     health,
   };
   changed();
-  expect(mode().textContent).toBe("Production · reconnecting");
+  expect(mode().textContent).toContain("Production · reconnecting");
   expect(pods().classList).toContain("opacity-40");
 });
 
-test("the bar's top takes the active cluster's colour, in the light of a production one", async () => {
+/** What the active cluster's card says. */
+const card = () => {
+  const found = clusters()
+    .querySelector<HTMLElement>('button[aria-current="true"]')
+    ?.closest<HTMLElement>(".isolate");
+  if (!found) throw new Error("no active cluster");
+  return found;
+};
+
+test("the active cluster's card says its namespaces and opens their picker", async () => {
   const workbench = await testWorkbench(threeSpaces());
-  const { container } = bar(workbench);
-  const top = () => {
-    const side = container.querySelector<HTMLElement>(".twigo-side");
-    return [
-      side?.style.getPropertyValue("--twigo-context"),
-      side?.dataset.strong !== undefined,
-    ];
-  };
-  expect(top()).toEqual(["var(--context-red)", true]);
+  bar(workbench);
   act(() => {
-    workbench.spaces.select("staging");
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: ["auth", "payments"],
+    }));
   });
-  expect(top()).toEqual(["var(--context-orange)", false]);
+  const picker = screen.getByRole("button", {
+    name: "Select namespace, auth +1",
+  });
+  expect(card().contains(picker)).toBe(true);
+  fireEvent.click(picker);
+  expect(workbench.quickAccess.session?.value).toBe("ns ");
+});
+
+const QUARTER_HOUR = 15 * 60_000;
+
+const unlockedNow = () =>
+  context("prod-eu", {
+    color: "red",
+    access: unlocked(Date.now() + QUARTER_HOUR),
+  });
+
+const production = () =>
+  context("prod-eu", { color: "red", access: ACCESS.production });
+
+test("the active cluster's card counts an unlock down while it lasts, anew with a new one, and is without it on another cluster", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fake = threeSpaces();
+  const workbench = await testWorkbench(fake);
+  bar(workbench);
+  const left = () => screen.queryByText(/^Locks again in/)?.textContent;
+  expect(left()).toBeUndefined();
+  act(() => {
+    fake.contexts(unlockedNow());
+  });
+  expect(left()).toBe("Locks again in 15:00");
+  expect(card().textContent).toContain("Locks again in 15:00");
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(left()).toBe("Locks again in 14:00");
+
+  act(() => {
+    workbench.spaces.select("dev");
+  });
+  expect(left()).toBeUndefined();
+  act(() => {
+    workbench.spaces.select("prod-eu");
+  });
+  expect(left()).toBe("Locks again in 14:00");
+
+  act(() => {
+    fake.contexts(unlockedNow());
+  });
+  expect(left()).toBe("Locks again in 15:00");
+  act(() => {
+    fake.contexts(production());
+  });
+  expect(left()).toBeUndefined();
+});
+
+test("Lock now on the card asks Rust to relock the context, and the count goes when the catalog says it is locked", async () => {
+  const fake = threeSpaces();
+  fake.reply("context_relock", () => {
+    fake.contexts(production());
+    return null;
+  });
+  const workbench = await testWorkbench(fake);
+  bar(workbench);
+  act(() => {
+    fake.contexts(unlockedNow());
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+    await Promise.resolve();
+  });
+  expect(fake.requests("context_relock")).toEqual(["prod-eu"]);
+  expect(screen.queryByText(/^Locks again in/)).toBeNull();
 });
 
 test("a row counts what fails in its cluster and is named with it, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
@@ -255,10 +330,10 @@ test("a row carries a shut lock while its mode holds writes back, an open one wh
     cluster(name).querySelector<HTMLElement>("[data-lock]")?.dataset.lock;
   expect(lock("prod-eu")).toBeUndefined();
   expect(
-    within(clusters()).getByRole("button", {
+    within(card()).getByRole("button", {
       name: "Mode of prod-eu: Production · read-only",
     }).textContent,
-  ).toBe("Production · read-only");
+  ).toContain("Production · read-only");
 
   act(() => {
     workbench.spaces.select("staging");
@@ -271,7 +346,7 @@ test("a row carries a shut lock while its mode holds writes back, an open one wh
     fake.contexts(
       context("prod-eu", {
         color: "red",
-        access: unlocked(Date.now() + 15 * 60_000),
+        access: unlocked(Date.now() + QUARTER_HOUR),
       }),
     );
   });

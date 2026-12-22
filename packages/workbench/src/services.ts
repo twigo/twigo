@@ -266,7 +266,7 @@ export async function createWorkbench(
   );
   target.workbench = workbench;
   registerCore(workbench);
-  // Nothing waits for it: the title bar says so if it did not load.
+  // Nothing here waits for it: a `Wait` says so if it did not load.
   workbench.shellEnvironment.watch().catch((error: unknown) => {
     workbench.report(error);
   });

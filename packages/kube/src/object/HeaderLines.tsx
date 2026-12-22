@@ -1,7 +1,13 @@
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { ContextColor, Gvr, ObjectRef } from "@twigo/protocol";
-import { cn, CutInTheMiddle, LinkButton, useStage } from "@twigo/ui";
+import {
+  cn,
+  CutInTheMiddle,
+  LinkButton,
+  STAGE_COPIES,
+  useStage,
+} from "@twigo/ui";
 import { humanDuration, widestDuration } from "@twigo/utils";
 import { ageRole } from "../age";
 import { KindIcon } from "../KindIcon";
@@ -17,7 +23,7 @@ import {
   type TitleStage,
 } from "./headerStage";
 
-/** A context's colour as text, by the tokens the title bar's tint uses. */
+/** A context's colour as text. */
 const INK: Readonly<Record<ContextColor, string>> = {
   red: "text-context-red-ink",
   orange: "text-context-orange-ink",
@@ -28,10 +34,6 @@ const INK: Readonly<Record<ContextColor, string>> = {
 };
 
 const LINK = "flex items-center gap-1";
-
-/** A hidden box of a line's stages drawn at their narrowest, one child each, which `useStage` reads. */
-const COPIES =
-  "pointer-events-none invisible absolute top-0 left-0 h-0 overflow-hidden";
 
 export interface HeaderOwner {
   readonly target: ObjectRef;
@@ -208,7 +210,7 @@ const TitleCopies = memo(
     generated: number | null;
   }) {
     return (
-      <div aria-hidden inert ref={copies} className={COPIES}>
+      <div aria-hidden inert ref={copies} className={STAGE_COPIES}>
         {TITLE_STAGES.map((each, index) => (
           <div
             key={index}
@@ -442,7 +444,7 @@ const PlaceCopies = memo(
     place: Place;
   }) {
     return (
-      <div aria-hidden inert ref={copies} className={COPIES}>
+      <div aria-hidden inert ref={copies} className={STAGE_COPIES}>
         {PLACE_STAGES.map((each, index) => (
           <div
             key={index}
