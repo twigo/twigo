@@ -1,5 +1,3 @@
-import { MARGIN } from "./pageStage";
-
 /**
  * How a text of a header's line is drawn at a stage: whole, cut in the
  * middle by CSS down to its floor and no further, or held at its floor.
@@ -47,28 +45,3 @@ export const PLACE_STAGES: readonly [PlaceStage, ...PlaceStage[]] = [
   { namespace: "whole", ownerKind: false, owner: "cut", node: "left" },
   { namespace: "cut", ownerKind: false, owner: "floor", node: "left" },
 ];
-
-/** The two widths that are each rounded to a pixel when a stage's width is held against the room. */
-const ROUNDED = 1;
-
-/**
- * The fullest stage whose width fits `room`, where `needs` holds the width
- * each takes with its cut texts at their floors; a fuller stage than `current`
- * only with `MARGIN` to spare, unless `held` is false, as `current` was not
- * decided from measured widths. The last stage when none fits, and `current`
- * until the room and every stage are measured.
- */
-export function fitStage(
-  needs: readonly number[],
-  room: number,
-  current: number,
-  held = true,
-): number {
-  if (room <= 0 || needs.length === 0 || needs.some((need) => need <= 0))
-    return current;
-  const fits = needs.findIndex(
-    (need, stage) =>
-      need + ROUNDED + (held && stage < current ? MARGIN : 0) <= room,
-  );
-  return fits < 0 ? needs.length - 1 : fits;
-}

@@ -1,8 +1,8 @@
 import { memo, useState } from "react";
 import type { Change, Changes, ObjectRef } from "@twigo/protocol";
-import { cn } from "@twigo/ui";
+import { cn, useClientWidth } from "@twigo/ui";
 import { ErrorMessage } from "@twigo/workbench";
-import { useClientWidth, useFits } from "../object/pageStage";
+import { useFits } from "../object/pageStage";
 import { Age } from "../object/values";
 
 const CAUSE = "Pods began to fail after this change";

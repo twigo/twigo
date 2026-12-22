@@ -18,6 +18,7 @@ import {
   LinkButton,
   Skeleton,
   TabBar,
+  useClientWidth,
 } from "@twigo/ui";
 import {
   ErrorMessage,
@@ -34,7 +35,7 @@ import { yamlOfObject } from "../edit/object";
 import { ObjectHeader } from "../object/ObjectHeader";
 import { Overview } from "../object/Overview";
 import { ObjectViews } from "../object/ObjectViews";
-import { FULL_PAGE, useClientWidth, useHeld } from "../object/pageStage";
+import { FULL_PAGE, useHeld } from "../object/pageStage";
 import {
   OBJECT_FILTERED,
   OBJECT_SUBJECT,

@@ -14,6 +14,7 @@ import {
   Pill,
   PropertyList,
   type Property,
+  useClientWidth,
 } from "@twigo/ui";
 import { useChanges } from "@twigo/workbench";
 import { DefaultsLink, Fields } from "./defaults";
@@ -22,7 +23,7 @@ import { CONTAINER_GROUPS, containerGroup, defaultsId } from "./pageFilter";
 import type { GroupFolds } from "./pageStates";
 import { TONE } from "./tone";
 import { LABEL, WIDEST } from "./figures";
-import { useClientWidth, useFits } from "./pageStage";
+import { useFits } from "./pageStage";
 import { usePropertyColumns } from "./propertyColumns";
 import { ContainerMeter, UsageNote } from "./Usage";
 import { ImageName } from "./values";

@@ -1,4 +1,4 @@
-import { MARGIN } from "./pageStage";
+import { STAGE_MARGIN } from "@twigo/ui";
 
 /** Where the page filter's field sits in the views row, and how its count is worded. */
 interface FilterStage {
@@ -38,12 +38,12 @@ function need(
   return (beside ? views : 0) + FIELD + (count > 0 ? GAP + count : 0) + GAP;
 }
 
-/** The fullest stage that fits the row, and a fuller one than `current` only with `MARGIN` to spare; `current` until the row and the views are measured. */
+/** The fullest stage that fits the row, and a fuller one than `current` only with `STAGE_MARGIN` to spare; `current` until the row and the views are measured. */
 export function fitFilter(widths: FilterWidths, current: number): number {
   if (widths.row <= 0 || widths.views <= 0) return current;
   const fits = FILTER_STAGES.findIndex(
     (stage, index) =>
-      need(stage, widths) + (index < current ? MARGIN : 0) <= widths.row,
+      need(stage, widths) + (index < current ? STAGE_MARGIN : 0) <= widths.row,
   );
   return fits < 0 ? FILTER_STAGES.length - 1 : fits;
 }
