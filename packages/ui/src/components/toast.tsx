@@ -79,8 +79,8 @@ export function Toast({
       <span className="flex h-5 shrink-0 items-center">
         <Icon aria-hidden className={cn("size-3.5", text)} />
       </span>
-      <span className="grid min-w-0 flex-1 justify-items-start gap-1 leading-5">
-        <span className="break-words text-content">{message}</span>
+      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] justify-items-start gap-1 leading-5">
+        <span className="wrap-anywhere text-content">{message}</span>
         {actions.length > 0 && (
           <span className="-ml-1.5 flex flex-wrap gap-x-1">
             {actions.map(({ label, run }) => (
@@ -166,7 +166,7 @@ export function CountdownToast({
       <span className="flex h-5 shrink-0 items-center">
         <Icon aria-hidden className="size-3.5 text-support" />
       </span>
-      <span className="grid min-w-0 flex-1 gap-0.5 leading-5">
+      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5 leading-5">
         <span className="break-words text-content">{message}</span>
         <span className="flex items-center justify-between gap-2">
           <span className="min-w-0 text-2xs text-support">{detail(shown)}</span>
@@ -256,9 +256,8 @@ function secondsLeft(until: number): number {
 /**
  * Sonner's CSS for a window of 600 px or less spreads the list across it from
  * `--mobile-offset-left` and gives each toast the rest of its width, which
- * puts a card over the activity bar and the Explorer. An inline style wins
- * over it, so the list keeps its own width at its right offset, as in a wider
- * window.
+ * puts a card over the whole side bar. An inline style wins over it, so the
+ * list keeps its own width at its right offset, as in a wider window.
  */
 /** Under a dialog's z-50, where sonner's own sits over it and its buttons. */
 const LIST = {

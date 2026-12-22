@@ -20,8 +20,8 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 - Radius follows height: 4 px up to 22 px (`rounded-sm`), 6 px from 24 to 32 px (`rounded-md`), 8 px for cards, popovers, menus, toasts and dialogs (`rounded-lg`).
   An inner radius is the outer one less the gap between them, never under 2 px (`rounded-xs`), the padding counting as the gap.
 - What a hover or an active state fills is rounded, but table rows and log lines, which run edge to edge, and the status bar's space entry, which fills the bar's corner.
-- Inside a part's edges a hover or a selection is a plate drawn in a hit box of the full size: a side bar tree's row and a status bar entry take clicks across the part, and their plates sit 6 px and 3 px in from its edges.
-- The views of a part are plates, and its places are tabs: tabs open into their content, while an object's views and a side bar's containers are the plates of one `TabBar`, the shown one filled with `--row-active`.
+- Inside a part's edges a hover or a selection is a plate drawn in a hit box of the full size: a side bar's row and a status bar entry take clicks across the part, and their plates sit 6 px and 3 px in from its edges.
+- The views of a part are plates, and its places are tabs: tabs open into their content, while an object's views are the plates of one `TabBar`, the shown one filled with `--row-active`.
 - Hairlines come in two tiers, `--border` and `--border-subtle`: the sashes between the parts take the full hairline, the panel's top edge is its sash's line alone, and the line under an object's views is the subtle one.
 
 ## Why
@@ -54,6 +54,6 @@ The owner chose the full hairline for the sashes over the subtle one, and the fu
 
 - The tokens: `--well`, `--well-hover`, `--plate`, `--keycap` and the radii in [`packages/ui/src/styles/theme.css`](../../packages/ui/src/styles/theme.css).
 - The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx) and [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) in `packages/ui/src/components`, and the title bar's Go to in [`packages/workbench/src/parts/TitleBar.tsx`](../../packages/workbench/src/parts/TitleBar.tsx).
-- The plates in full-size hit boxes: [`packages/ui/src/tree/Tree.tsx`](../../packages/ui/src/tree/Tree.tsx) and [`packages/workbench/src/parts/StatusBar.tsx`](../../packages/workbench/src/parts/StatusBar.tsx).
+- The plates in full-size hit boxes: [`packages/ui/src/tree/PlaceList.tsx`](../../packages/ui/src/tree/PlaceList.tsx) and [`packages/workbench/src/parts/StatusBar.tsx`](../../packages/workbench/src/parts/StatusBar.tsx).
 - The tabs and the sashes: [`packages/workbench/src/styles.css`](../../packages/workbench/src/styles.css).
 - The rule [`.claude/rules/shapes.md`](../../.claude/rules/shapes.md) holds it for work in the frontend packages.

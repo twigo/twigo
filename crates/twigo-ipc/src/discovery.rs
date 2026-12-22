@@ -3,7 +3,7 @@ use ts_rs::TS;
 
 use crate::{Gvr, IpcError};
 
-/// A resource the space's clusters serve, from discovery: what the explorer
+/// A resource the space's clusters serve, from discovery: what the side bar
 /// lists and what `:` in quick access resolves names against (ARCHITECTURE 4.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

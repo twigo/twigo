@@ -9,7 +9,6 @@ const internal = (key: string, description: string): ContextKeyDescriptor => ({
 
 /** The context keys of kube's lists, pages and capabilities (ARCHITECTURE 5.1). */
 export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
-  { key: "treeFocus", description: "The focus is in the explorer's tree." },
   {
     key: "detailsOpen",
     description: "The details of the list's selected row are open.",
@@ -72,7 +71,7 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
   ),
   internal(
     "cluster.streamNeedsCreate",
-    "The space's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
+    "The cluster's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
   ),
   internal(
     "marked.capability.delete",

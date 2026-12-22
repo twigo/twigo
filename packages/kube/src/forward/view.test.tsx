@@ -3,12 +3,12 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Forward } from "@twigo/protocol";
 import { context, createFake } from "@twigo/protocol/testing";
-import type { Workbench } from "@twigo/workbench";
 import { mountKube } from "../../test/fake";
 import {
   forward,
@@ -19,7 +19,7 @@ import {
 } from "../../test/forward";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { forwardUri } from "../uri";
+import { forwardsUri, forwardUri } from "../uri";
 
 withScreenSize(1400);
 
@@ -34,12 +34,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const PAGE = forwardsUri({ space: "prod-eu" });
+
 async function mounted(initial: readonly Forward[] = restored()) {
   const fake = createFake();
   fake.contexts(context("qa"));
   const core = forwarding(fake, initial);
   const workbench = await mountKube(fake);
-  fireEvent.click(screen.getByRole("tab", { name: "Port forwards" }));
+  act(() => {
+    workbench.editors.open(PAGE);
+  });
   await settle(6);
   return {
     workbench,
@@ -75,33 +79,18 @@ const resumed = (core: ReturnType<typeof forwarding>) => {
 };
 
 const grid = () => screen.getByRole("grid", { name: "Port forwards" });
-const rows = () => within(grid()).getAllByRole("row");
-const line = (row: HTMLElement | undefined) =>
-  row?.querySelector('[data-fit="forward"] > span') ?? undefined;
-const parts = (row: HTMLElement | undefined) =>
-  [...(line(row)?.children ?? [])].map((part) =>
-    part.tagName === "svg"
-      ? "icon"
-      : part.classList.contains("rounded-full")
-        ? "dot"
-        : part.textContent,
-  );
+const rows = () => within(grid()).getAllByRole("row").slice(1);
+const cells = (row: HTMLElement | undefined) =>
+  row
+    ? within(row)
+        .getAllByRole("gridcell")
+        .slice(0, 5)
+        .map((cell) => cell.textContent.trim())
+    : [];
 const dot = (row: HTMLElement | undefined) =>
-  line(row)?.querySelector(".rounded-full");
-const stateWords = (row: HTMLElement | undefined) => {
-  const all = parts(row);
-  return all.length === 5 ? all[3] : undefined;
-};
-const tooltip = async (target: HTMLElement | undefined) => {
-  const trigger = line(target);
-  if (!trigger) throw new Error("no line");
-  fireEvent.focus(trigger);
-  await settle(2);
-  const text = screen.getByRole("tooltip").textContent;
-  fireEvent.blur(trigger);
-  await settle(2);
-  return text;
-};
+  row?.querySelector(".rounded-full");
+const stateWords = (row: HTMLElement | undefined) =>
+  dot(row)?.nextElementSibling?.textContent;
 const press = (code: string, init: KeyboardEventInit = {}) => {
   fireEvent.keyDown(grid(), { code, key: code, ...init });
 };
@@ -130,42 +119,79 @@ async function select(n: number) {
   await settle(4);
 }
 
-const panelTabs = (workbench: Workbench) => workbench.editors.active;
-
-test("the Port forwards container joins the Explorer in the side bar's header, and lists the space's forwards as one line each, without column headers", async () => {
+test("the page lists the space's forwards as a table, under its column titles", async () => {
   await mounted();
-  screen.getByRole("tab", { name: "Explorer" });
   expect(
-    screen.getByRole("tab", { name: "Port forwards", selected: true }),
-  ).toBeTruthy();
-  expect(within(grid()).queryAllByRole("columnheader")).toEqual([]);
-  expect(rows().map(parts)).toEqual([
-    ["dot", "icon", "payments-api:http", "Restored", "→ 8081"],
-    ["dot", "icon", "payments-gateway:metrics", "Stopped", "→ 9090"],
-    ["dot", "icon", "payments-legacy:http", "Failed", "→ 8082"],
+    within(grid())
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent)
+      .filter((title) => title !== ""),
+  ).toEqual(["Name", "Namespace", "Port", "On this machine", "Status"]);
+  expect(rows().map(cells)).toEqual([
+    ["payments-api", "payments", "http 8080", "localhost:8081", "Restored"],
+    [
+      "payments-gateway",
+      "payments",
+      "metrics 9090",
+      "localhost:9090",
+      "Stopped",
+    ],
+    [
+      "payments-legacy",
+      "payments",
+      "http 8080",
+      "localhost:8082",
+      "Failed Deployment payments-legacy is gone · target.gone",
+    ],
   ]);
 });
 
-test("the state's words show only while a forward is not ready, and a ready row's dot says its state instead", async () => {
-  const { core } = await mounted();
-  expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
-  expect(rows().map((row) => dot(row)?.getAttribute("aria-hidden"))).toEqual([
-    "true",
-    "true",
-    "true",
-  ]);
+test("a tooltip goes as the pointer leaves its cell, so that the rows it lies over keep their clicks", async () => {
+  await mounted();
+  vi.useRealTimers();
+  const name = within(grid()).getByText("payments-api");
+  fireEvent.pointerMove(name, { pointerType: "mouse" });
+  await screen.findByRole("tooltip");
+  fireEvent.pointerLeave(name.parentElement ?? name, { pointerType: "mouse" });
+  await waitFor(() => {
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
 
+test("a cut name, a cut port and a cut state say the whole of themselves in their tooltips, the state its pod too", async () => {
+  const { core } = await mounted();
   resumed(core);
   await settle(2);
-  expect(parts(row(1))).toEqual([
-    "dot",
-    "icon",
-    "payments-gateway:metrics",
-    "→ 9090",
+  const says = (text: string) => {
+    const part = within(grid()).getByText(text);
+    fireEvent.focus(part);
+    const [tooltip] = screen
+      .getByRole("tooltip")
+      .querySelectorAll(":scope > *");
+    const lines = tooltip?.parentElement?.children ?? [];
+    const said = [...lines].map((line) => line.textContent);
+    fireEvent.blur(part);
+    return said;
+  };
+  expect(says("payments-gateway")).toEqual([
+    "Service payments-gateway",
+    "in payments",
   ]);
-  expect(stateWords(row(1))).toBeUndefined();
-  expect(dot(row(1))?.getAttribute("role")).toBe("img");
-  expect(dot(row(1))?.getAttribute("aria-label")).toBe("Ready");
+  expect(says("metrics 9090")).toEqual(["metrics 9090"]);
+  expect(says("Ready")).toEqual([
+    "Ready",
+    "Pod payments-gateway-6d8b9c7f5-4tkzn",
+  ]);
+  expect(says("Failed")).toEqual([
+    "Failed",
+    "Deployment payments-legacy is gone · target.gone",
+  ]);
+});
+
+test("a row's icon is named by the kind of its target", async () => {
+  await mounted();
+  within(row(1)).getByRole("img", { name: "Service" });
+  within(row(2)).getByRole("img", { name: "Deployment" });
 });
 
 test("the dot keeps the state's tone, and pulses while the state is in flight", async () => {
@@ -192,7 +218,7 @@ test("the dot keeps the state's tone, and pulses while the state is in flight", 
 
   core.told({ ...starting, state: { state: "ready" } });
   await settle(2);
-  expect(stateWords(row(3))).toBeUndefined();
+  expect(stateWords(row(3))).toBe("Ready");
   expect(tones()[3]).toContain("bg-ok");
   expect(tones()[3]).not.toContain("animate-pulse");
 });
@@ -217,45 +243,12 @@ test("a stopped forward's dot is a ring in the list and in its tab, and a restor
     await settle(6);
     return [
       ...document.querySelectorAll(".inline-flex.gap-1\\.5 > .rounded-full"),
-    ].map(shape);
+    ]
+      .filter((found) => found.closest('[role="grid"]') === null)
+      .map(shape);
   };
   expect(await tabDots(1)).toEqual(["filled", "filled"]);
   expect(await tabDots(2)).toEqual(["ring", "ring"]);
-});
-
-test("a row's tooltip carries its kind, its ports, its state with the reason, and its pod", async () => {
-  const { core } = await mounted();
-  const failed = await tooltip(row(2));
-  expect(failed).toContain("Deployment payments-legacy");
-  expect(failed).toContain("http 8080 → localhost:8082");
-  expect(failed).toContain("Failed · Deployment payments-legacy is gone");
-  expect(failed).not.toContain("Pod ");
-
-  resumed(core);
-  await settle(2);
-  const ready = await tooltip(row(1));
-  expect(ready).toContain("Service payments-gateway");
-  expect(ready).toContain("metrics 9090 → localhost:9090");
-  expect(ready).toContain("Ready");
-  expect(ready).toMatch(/Pod payments-gateway-\S+$/);
-});
-
-test("a forward's row has no track of its own for the menu: the ⋯ lies over the row's end", async () => {
-  await mounted();
-  expect(row(0).style.gridTemplateColumns).not.toContain("32px");
-  expect(row(0).parentElement?.style.minWidth).toBe("120px");
-});
-
-test("the local port goes, whole, with the ⋯ that lies over it: on the row's hover, on the focus within it and while its menu is open", async () => {
-  await mounted();
-  const port = line(row(0))?.lastElementChild;
-  expect(port?.textContent).toBe("→ 8081");
-  for (const hidden of [
-    "group-hover/row:opacity-0",
-    "group-focus-within/row:opacity-0",
-    "group-has-[[data-state=open]]/row:opacity-0",
-  ])
-    expect(port?.classList.contains(hidden)).toBe(true);
 });
 
 test("a failed row carries its tone, and a ready one has none", async () => {
@@ -267,31 +260,74 @@ test("a failed row carries its tone, and a ready one has none", async () => {
   expect(ready?.hasAttribute("data-tone")).toBe(false);
 });
 
-test("with no forwards the view says how to start one", async () => {
+test("with no forwards the page says how to start one", async () => {
   await mounted([]);
   screen.getByText("No port forwards in prod-eu");
   screen.getByText(/press f to forward a port of it to this machine/);
   expect(stop()).toBeNull();
 });
 
-test("Enter opens the selected forward's tab, which holds the keys of the list", async () => {
-  const { workbench } = await mounted();
-  await select(1);
-  press("Enter");
-  await settle(6);
-  expect(panelTabs(workbench)).toBe(forwardUri({ space: "prod-eu", id: 2 }));
-});
+const selectedRows = () =>
+  rows().flatMap((row, n) =>
+    row.getAttribute("aria-selected") === "true" ? [n] : [],
+  );
+const tabs = () =>
+  [...document.querySelectorAll<HTMLElement>(".twigo-tab-title")].map(
+    (title) => [title.textContent.trim(), title.dataset.preview] as const,
+  );
+const doubleClick = (row: HTMLElement) => {
+  fireEvent.mouseDown(row, { detail: 1 });
+  fireEvent.click(row, { detail: 1 });
+  fireEvent.mouseDown(row, { detail: 2 });
+  fireEvent.click(row, { detail: 2 });
+  fireEvent.doubleClick(row, { detail: 2 });
+};
 
-test("a click opens the forward's tab as a preview", async () => {
+test("a click selects a row and leaves the page where it is", async () => {
   const { workbench } = await mounted();
-  const open = vi.spyOn(workbench.editors, "open");
   fireEvent.click(row(2));
   await settle(6);
-  expect(open).toHaveBeenCalledWith(forwardUri({ space: "prod-eu", id: 3 }), {
-    preview: true,
-    preserveFocus: true,
-  });
+  expect(selectedRows()).toEqual([2]);
+  expect(workbench.editors.active).toBe(PAGE);
 });
+
+test.each(["a double click", "Enter", "the row's menu"])(
+  "%s opens the forward's tab as a tab of its own, and the page stays",
+  async (way) => {
+    const { workbench } = await mounted();
+    act(() => {
+      workbench.editors.close(PAGE);
+    });
+    act(() => {
+      workbench.editors.open(PAGE, { preview: true });
+    });
+    await settle(6);
+    if (way === "a double click") {
+      doubleClick(row(1));
+    } else if (way === "Enter") {
+      await select(1);
+      press("Enter");
+    } else {
+      fireEvent.contextMenu(row(1));
+      await settle(4);
+      const open = within(screen.getByRole("menu")).getByRole("menuitem", {
+        name: /^Open/,
+      });
+      expect(open.getAttribute("aria-disabled")).not.toBe("true");
+      fireEvent.click(open);
+    }
+    await settle(6);
+    expect(workbench.editors.active).toBe(
+      forwardUri({ space: "prod-eu", id: 2 }),
+    );
+    expect(tabs()).toEqual(
+      expect.arrayContaining([
+        ["Port forwards", "false"],
+        ["payments-gateway:metrics → 9090", "false"],
+      ]),
+    );
+  },
+);
 
 test("⌘C copies the selected forward's address, and ⌫ and Delete remove it", async () => {
   const { calls, core } = await mounted();
@@ -316,11 +352,6 @@ test("⌘C copies the selected forward's address, and ⌫ and Delete remove it",
   await settle(6);
   expect(calls("forward_remove")).toEqual([1, 2]);
 });
-
-const selectedRows = () =>
-  rows().flatMap((row, n) =>
-    row.getAttribute("aria-selected") === "true" ? [n] : [],
-  );
 
 test("a removal at the end of the list leaves the cursor on the row before it, and one in the middle on the row after", async () => {
   const { calls, core } = await mounted();
@@ -379,9 +410,9 @@ test("Stop all leaves the focus in the list, where the keys of the list go on wo
 
 test("Stop all run from the command palette leaves the focus where the palette gives it back", async () => {
   const { workbench, calls } = await mounted();
-  const explorer = screen.getByRole("tab", { name: "Explorer" });
+  const elsewhere = document.body.appendChild(document.createElement("button"));
   act(() => {
-    explorer.focus();
+    elsewhere.focus();
   });
   act(() => {
     workbench.quickAccess.show(">Stop All Port");
@@ -393,7 +424,8 @@ test("Stop all run from the command palette leaves the focus where the palette g
   });
   await settle(6);
   expect(calls("forward_stop")).toEqual([1, 3]);
-  expect(document.activeElement).toBe(explorer);
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.remove();
 });
 
 test("the keys of the list do nothing without a selected row, or once the focus has left the list", async () => {
@@ -451,21 +483,6 @@ test("the first right click on a row opens its menu, which carries the tab's act
   ]);
 });
 
-test("Open in a row's menu opens the forward's tab, and is enabled there although no list has the focus", async () => {
-  const { workbench } = await mounted();
-  fireEvent.contextMenu(row(0));
-  await settle(4);
-  const open = within(screen.getByRole("menu")).getByRole("menuitem", {
-    name: "Open",
-  });
-  expect(open.getAttribute("aria-disabled")).not.toBe("true");
-  fireEvent.click(open);
-  await settle(4);
-  expect(workbench.editors.active).toBe(
-    forwardUri({ space: "prod-eu", id: 1 }),
-  );
-});
-
 const qa = () => forward({ id: 4, local: 8099, port: 80, portName: "http" });
 
 test("Stop all leaves the forwards of other spaces running", async () => {
@@ -482,10 +499,10 @@ test("forwards of other spaces are not listed: one told in another space while t
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
   core.told(qa());
   await settle(4);
-  expect(rows().map((row) => row.textContent)).toEqual([
-    "payments-api:httpRestored→ 8081",
-    "payments-gateway:metricsStopped→ 9090",
-    "payments-legacy:httpFailed→ 8082",
+  expect(rows().map((row) => cells(row)[0])).toEqual([
+    "payments-api",
+    "payments-gateway",
+    "payments-legacy",
   ]);
 
   await act(() => workbench.spaces.open("qa"));
@@ -493,9 +510,13 @@ test("forwards of other spaces are not listed: one told in another space while t
     workbench.spaces.select("qa");
   });
   await settle(6);
-  fireEvent.click(screen.getByRole("tab", { name: "Port forwards" }));
-  await settle(4);
-  expect(rows().map((row) => row.textContent)).toEqual(["auth-api:http→ 8099"]);
+  act(() => {
+    workbench.editors.open(forwardsUri({ space: "qa" }));
+  });
+  await settle(6);
+  expect(rows().map((row) => cells(row).slice(0, 4))).toEqual([
+    ["auth-api", "auth", "http 80", "localhost:8099"],
+  ]);
 });
 
 test("a row's menu shows the keys that do the same", async () => {

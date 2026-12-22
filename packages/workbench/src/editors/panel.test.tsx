@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { House, PanelBottom } from "lucide-react";
+import { House } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
@@ -53,7 +53,7 @@ async function mounted(fake: FakeBackend = threeSpaces()) {
   });
   render(<WorkbenchView workbench={workbench} />);
   const space = () => workbench.spaces.active?.id ?? "";
-  const panel = () => workbench.spaces.state(space()).parts.panel;
+  const panel = () => workbench.spaces.state(space()).panel;
   return { workbench, editors: workbench.editors, space, panel };
 }
 
@@ -86,11 +86,11 @@ test("an editor is shown only while it is the active tab of its group and no max
   expect(shown.get("twigo://prod-eu/shown/a")).toBe(false);
   expect(shown.get("twigo://prod-eu/shown/b")).toBe(true);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { maximized: true });
+    workbench.spaces.setPanel(space(), { maximized: true });
   });
   expect(shown.get("twigo://prod-eu/shown/b")).toBe(false);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { maximized: false });
+    workbench.spaces.setPanel(space(), { maximized: false });
   });
   expect(shown.get("twigo://prod-eu/shown/b")).toBe(true);
 });
@@ -103,15 +103,15 @@ test("an editor of the panel is shown only while it is the active tab of its gro
   });
   expect(shown.get(uri)).toBe(true);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { maximized: true });
+    workbench.spaces.setPanel(space(), { maximized: true });
   });
   expect(shown.get(uri)).toBe(true);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(shown.get(uri)).toBe(false);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: true });
+    workbench.spaces.setPanel(space(), { visible: true });
   });
   expect(shown.get(uri)).toBe(true);
 });
@@ -127,7 +127,7 @@ test("a focus that fell to the page goes to the panel when it is maximized over 
   });
   expect(document.activeElement).toBe(document.body);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { maximized: true });
+    workbench.spaces.setPanel(space(), { maximized: true });
   });
   expect(document.activeElement?.closest('[aria-label="Panel"]')).toBeTruthy();
 });
@@ -159,7 +159,7 @@ test("hiding the panel moves the focus it held to the editor area's active edito
     screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/field/a"),
@@ -176,7 +176,7 @@ test("hiding the panel leaves the page without a focus when the editor area has 
     screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(document.activeElement).toBe(document.body);
 });
@@ -193,7 +193,7 @@ test("hiding the panel does not take a focus that is elsewhere", async () => {
     outside.focus();
   });
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(document.activeElement).toBe(outside);
   outside.remove();
@@ -215,7 +215,7 @@ test("a panel maximized over the editor area takes the focus the editors held", 
       workbench.keys.lookup(null),
     ),
   );
-  expect(workbench.spaces.state(space()).parts.panel.maximized).toBe(true);
+  expect(workbench.spaces.state(space()).panel.maximized).toBe(true);
   expect(document.activeElement?.closest('[aria-label="Panel"]')).toBeTruthy();
 });
 
@@ -231,12 +231,12 @@ test("the panel is inert while hidden and the editor area while a maximized pane
   expect(panelElement()?.hasAttribute("inert")).toBe(false);
   expect(note().closest("[inert]")).toBeNull();
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(panelElement()?.hasAttribute("inert")).toBe(true);
   expect(note().closest("[inert]")).toBeNull();
   act(() => {
-    workbench.spaces.setPart(space(), "panel", {
+    workbench.spaces.setPanel(space(), {
       visible: true,
       maximized: true,
     });
@@ -244,85 +244,77 @@ test("the panel is inert while hidden and the editor area while a maximized pane
   expect(panelElement()?.hasAttribute("inert")).toBe(false);
   expect(note().closest("[inert]")).not.toBeNull();
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(panelElement()?.hasAttribute("inert")).toBe(true);
   expect(note().closest("[inert]")).toBeNull();
 });
 
-function withSideBar(
-  workbench: Awaited<ReturnType<typeof mounted>>["workbench"],
-) {
-  act(() => {
-    workbench.views.registerContainer({
-      id: "test.bar",
-      title: "Bar",
-      icon: PanelBottom,
-      location: "sidebar",
-    });
-    workbench.views.registerView({
-      id: "test.tree",
-      title: "Tree",
-      container: "test.bar",
-      component: () => <input aria-label="tree" />,
-    });
-  });
-}
-
-const sideBar = () =>
-  document.querySelector('section[aria-label="Primary Side Bar"]');
-
-test("a side bar is inert while it is hidden, and the focus it held goes to the editor area's active editor", async () => {
-  const { workbench, editors, space } = await mounted();
+test("the side bar is not mounted while it is hidden, and the focus it held goes to the editor area's active editor", async () => {
+  const { workbench, editors } = await mounted();
   withFields(workbench);
-  withSideBar(workbench);
-  act(() => {
-    editors.open("twigo://prod-eu/field/a");
-  });
-  expect(sideBar()?.hasAttribute("inert")).toBe(false);
-  act(() => {
-    screen.getByLabelText("tree").focus();
-  });
-  act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: false });
-  });
-  expect(sideBar()?.hasAttribute("inert")).toBe(true);
-  expect(document.activeElement).toBe(
-    screen.getByLabelText("twigo://prod-eu/field/a"),
-  );
-  act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: true });
-  });
-  expect(sideBar()?.hasAttribute("inert")).toBe(false);
-});
-
-test("the focus does not go back into a side bar that was hidden meanwhile", async () => {
-  refuseInertFocus();
-  const { workbench, editors, space } = await mounted();
-  withFields(workbench);
-  withSideBar(workbench);
   act(() => {
     editors.open("twigo://prod-eu/field/a");
   });
   act(() => {
-    screen.getByLabelText("tree").focus();
+    screen.getByRole("button", { name: "Hide the side bar" }).focus();
   });
   act(() => {
-    editors.open("twigo://prod-eu/input/x");
+    workbench.sideBar.show(false);
   });
+  expect(screen.queryByRole("navigation", { name: "Clusters" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   act(() => {
-    screen.getByLabelText("twigo://prod-eu/input/x").focus();
+    workbench.sideBar.show(true);
   });
+  expect(screen.getByRole("navigation", { name: "Clusters" })).not.toBeNull();
+});
+
+test("Show the side bar leaves with the focus going to the editor area's active editor", async () => {
+  const { workbench, editors } = await mounted();
+  withFields(workbench);
   act(() => {
-    workbench.spaces.setPart(space(), "sidebar", { visible: false });
+    editors.open("twigo://prod-eu/field/a");
+    workbench.sideBar.show(false);
   });
+  const show = screen.getByRole("button", { name: "Show the side bar" });
   act(() => {
-    editors.dismiss("twigo://prod-eu/input/x");
+    show.focus();
   });
+  fireEvent.click(show);
+  expect(workbench.sideBar.shown).toBe(true);
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/field/a"),
   );
 });
+
+test.each(["staging", "prod-eu"])(
+  "the focus on the row of %s goes to the editor area's active editor as the cluster is closed",
+  async (closing) => {
+    const { workbench, editors } = await mounted(threeSpaces());
+    withFields(workbench);
+    act(() => {
+      workbench.spaces.select("staging");
+    });
+    act(() => {
+      editors.open("twigo://staging/field/b");
+      workbench.spaces.select("prod-eu");
+    });
+    act(() => {
+      editors.open("twigo://prod-eu/field/a");
+    });
+    act(() => {
+      screen.getByRole("button", { name: closing }).focus();
+    });
+    await act(() => workbench.spaces.close(closing));
+    expect(screen.queryByRole("button", { name: closing })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByLabelText(editors.active ?? ""),
+    );
+  },
+);
 
 test("the focus leaves a part before the part goes inert", async () => {
   const { workbench, editors, space } = await mounted();
@@ -340,7 +332,7 @@ test("the focus leaves a part before the part goes inert", async () => {
   });
   document.addEventListener("focusin", record);
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   document.removeEventListener("focusin", record);
   expect(document.activeElement).toBe(
@@ -379,7 +371,7 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
     editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   expect(panelElement()?.hasAttribute("inert")).toBe(true);
   act(() => {
@@ -388,7 +380,7 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
   expect(inertAtFocus).toEqual(["panel:false"]);
 
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { maximized: true });
+    workbench.spaces.setPanel(space(), { maximized: true });
   });
   expect(root("editor")?.closest("[inert]")).not.toBeNull();
   expect(root("panel")?.closest("[inert]")).toBeNull();
@@ -486,7 +478,7 @@ test("an open URI is focused where it is, in either area", async () => {
     editors.open("twigo://prod-eu/session/y");
   });
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   act(() => {
     editors.open("twigo://prod-eu/session/x");
@@ -496,7 +488,7 @@ test("an open URI is focused where it is, in either area", async () => {
     "twigo://prod-eu/session/y",
   ]);
   expect(editors.activeIn("panel")).toBe("twigo://prod-eu/session/x");
-  expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state(space()).panel.visible).toBe(true);
 });
 
 test("closing a panel editor tells the close listeners, and its title can change", async () => {
@@ -619,7 +611,7 @@ test("the panel's layout comes back with its space", async () => {
   const saved = workbench.spaces.state(space()).panelEditors;
   expect(JSON.stringify(saved)).toContain("twigo://prod-eu/session/x");
   cleanup();
-  expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state(space()).panel.visible).toBe(true);
   render(<WorkbenchView workbench={workbench} />);
   expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
 });
@@ -755,7 +747,7 @@ test("a space that comes back with a maximized panel gives the focus to the pane
     workbench.spaces.select(first);
   });
   await act(() => Promise.resolve());
-  expect(workbench.spaces.state(first).parts.panel.maximized).toBe(true);
+  expect(workbench.spaces.state(first).panel.maximized).toBe(true);
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/terminal/x"),
   );
@@ -816,7 +808,7 @@ test("a hidden panel is not asked for the focus", async () => {
   });
   focus.mockClear();
   act(() => {
-    workbench.spaces.setPart(space(), "panel", { visible: false });
+    workbench.spaces.setPanel(space(), { visible: false });
   });
   act(() => {
     editors.returnFocus(undefined);
@@ -1246,7 +1238,7 @@ test("a space that gives way, and an editor moved to another group, hide nothing
   act(() => {
     workbench.spaces.select(other.id);
   });
-  expect(workbench.spaces.state(first).parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state(first).panel.visible).toBe(true);
   act(() => {
     workbench.spaces.select(first);
   });
@@ -1393,7 +1385,7 @@ test("a hidden panel with an editor in it is shown again by opening it, and the 
     editors.open("twigo://prod-eu/session/y");
   });
   act(() => {
-    workbench.spaces.setPart(workbench.spaces.active?.id ?? "", "panel", {
+    workbench.spaces.setPanel(workbench.spaces.active?.id ?? "", {
       visible: false,
     });
   });
@@ -1433,7 +1425,7 @@ test("an empty panel shown on purpose keeps its strip with Hide, and names the s
       workbench.keys.lookup(null),
     ),
   );
-  expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state(space()).panel.visible).toBe(true);
   const contexts = workbench.spaces.active?.contexts.join(" + ") ?? "";
   expect(emptyPanel().getByText(`No sessions in ${contexts}`)).toBeTruthy();
   expect(
@@ -1453,7 +1445,7 @@ test("a panel that never held an editor, and one restored empty, keep their stri
       workbench.keys.lookup(null),
     ),
   );
-  expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state(space()).panel.visible).toBe(true);
   expect(emptyPanel().getByRole("button", { name: "Hide Panel" })).toBeTruthy();
   await act(() => Promise.resolve());
   cleanup();
@@ -1492,5 +1484,5 @@ test("an editor closed for a space whose dock is not shown closes when it mounts
     workbench.spaces.select("staging");
   });
   expect(tabsIn("panel")).toEqual([]);
-  expect(workbench.spaces.state("staging").parts.panel.visible).toBe(true);
+  expect(workbench.spaces.state("staging").panel.visible).toBe(true);
 });

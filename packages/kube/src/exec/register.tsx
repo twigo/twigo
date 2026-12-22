@@ -96,7 +96,7 @@ export function registerExec(
   /** Plans a shell, and opens its tab at `input`'s URI once the run answers with a session. */
   const start = async (input: ExecInput): Promise<void> => {
     const uri = execUri(input);
-    const watch = watchClose(editors, uri);
+    const watch = watchClose(workbench, uri);
     let outcome;
     try {
       outcome = await operations.run(
@@ -258,8 +258,7 @@ export function registerExec(
         .list()
         .filter(([, tab]) => tab.input.space === space && tab.live);
       const hidden =
-        space !== undefined &&
-        !workbench.spaces.state(space).parts.panel.visible;
+        space !== undefined && !workbench.spaces.state(space).panel.visible;
       const entry: StatusEntry = {
         id: "shells",
         text: live.length === 1 ? "1 shell" : `${String(live.length)} shells`,

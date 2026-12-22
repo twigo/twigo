@@ -55,9 +55,9 @@ function yamlOf(snapshot: ObjectSnapshot, kept?: boolean) {
       values={{} as never}
       yaml={() => <p>the live editor</p>}
       {...(kept && {
-        kept: ({ title, body }: { title: string; body: string }) => (
+        kept: (problem: { title: string; body: string } | undefined) => (
           <p>
-            the edit stays: {title}. {body}
+            the edit stays{problem && `: ${problem.title}. ${problem.body}`}
           </p>
         ),
       })}
@@ -67,7 +67,7 @@ function yamlOf(snapshot: ObjectSnapshot, kept?: boolean) {
   );
 }
 
-test("an object that is gone, or cannot be read, leaves its edit reachable when it has one", () => {
+test("an object that is gone, cannot be read or has yet to come leaves its edit reachable when it has one", () => {
   const unreadable: Record<string, ObjectSnapshot> = {
     "not found": deleted,
     error: {
@@ -84,6 +84,11 @@ test("an object that is gone, or cannot be read, leaves its edit reachable when 
     forbidden: {
       ...INITIAL_OBJECT,
       status: { state: "forbidden", verb: "get", resource: "deployments" },
+    },
+    connecting: {
+      ...INITIAL_OBJECT,
+      status: { state: "connecting" },
+      exists: false,
     },
   };
   for (const [why, snapshot] of Object.entries(unreadable)) {

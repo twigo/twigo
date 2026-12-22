@@ -8,7 +8,6 @@ async function withEveryEnablement() {
   const workbench = await testWorkbench();
   registerKube(workbench);
   workbench.keys.set("listFocus", true);
-  workbench.keys.set("treeFocus", true);
   workbench.keys.set("resource.namespaced", true);
   workbench.keys.set("detailsOpen", true);
   workbench.keys.set("list.uri", "twigo://dev/list/v1/pods");

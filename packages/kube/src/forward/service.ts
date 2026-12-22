@@ -23,7 +23,6 @@ export class Forwards {
   >();
   readonly #bySpace = new Map<string, readonly Forward[]>();
   readonly #selected = new Map<string, ForwardId>();
-  readonly #lists = new Map<string, HTMLElement>();
   #loaded = false;
 
   constructor(private readonly backend: Backend) {}
@@ -72,18 +71,6 @@ export class Forwards {
     if (this.#selected.get(space) === id) return;
     this.#selected.set(space, id);
     this.changes.emit();
-  }
-
-  /** The mounted list of a space, which a command can hand the focus back to. */
-  attach(space: string, list: HTMLElement): () => void {
-    this.#lists.set(space, list);
-    return () => {
-      if (this.#lists.get(space) === list) this.#lists.delete(space);
-    };
-  }
-
-  focus(space: string): void {
-    this.#lists.get(space)?.focus();
   }
 
   /** Follows the core's forwards; a later watch of the window replaces this one. */

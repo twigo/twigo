@@ -6,17 +6,17 @@ Decided 2026-11-03 with the workbench redesign (ARCHITECTURE 2.3, 4.1, 4.4, 4.9;
 
 ### Layers
 
-| Package        | Owns                                                                                                                                                                                              | Knows nothing of               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `ui`           | Tokens and the primitives that draw every recurring pattern: actions and menus, status, counts, keys, fields, segmented controls, the data grid, the tree, property lists, sections, empty states | Kubernetes, IPC, the workbench |
-| `workbench`    | Services and registries, and the parts that render what features contribute: title bar, space rail, side bars, panel, editor area, status bar, quick access, the list service                     | Kubernetes                     |
-| `kube`         | Kubernetes contributions: column rules and cells, the list and object editors, the explorer, details, status entries, quick-access providers                                                      | —                              |
-| `apps/desktop` | Bootstrap only                                                                                                                                                                                    | —                              |
+| Package        | Owns                                                                                                                                                                                                        | Knows nothing of               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `ui`           | Tokens and the primitives that draw every recurring pattern: actions and menus, status, counts, keys, fields, segmented controls, the data grid, the list of places, property lists, sections, empty states | Kubernetes, IPC, the workbench |
+| `workbench`    | Services and registries, and the parts that render what features contribute: side bar, title bar, panel, editor area, status bar, quick access, the list service                                            | Kubernetes                     |
+| `kube`         | Kubernetes contributions: column rules and cells, the list and object editors, the side bar's places, details, status entries, quick-access providers                                                       | —                              |
+| `apps/desktop` | Bootstrap only                                                                                                                                                                                              | —                              |
 
 ### Rules
 
 1. **Contributions are data.**
-   A view, an editor, a watermark, a status-bar entry, a menu item, a quick-pick item, an explorer node and a column rule are descriptors.
+   An editor, a place of the side bar ([side bar](side-bar-places.md)), a watermark, a status-bar entry, a menu item, a quick-pick item and a column rule are descriptors.
    The workbench renders them; a feature supplies data and callbacks, not chrome.
 2. **One action model.**
    A command (id, title, icon, enablement, keybinding) is the only way to act on objects and the workbench.
@@ -31,10 +31,10 @@ Decided 2026-11-03 with the workbench redesign (ARCHITECTURE 2.3, 4.1, 4.4, 4.9;
 5. **State lives in services.**
    Components read services through `useChanges`; what an editor shows (filters, grouping, collapsed groups, selection, marks) lives in a service keyed by the editor's URI, so an editor remounts without losing it.
 6. **Lists are widgets.**
-   `ui` has a virtualized `DataGrid` and a `Tree`, controlled and domain-free, each with an imperative controller.
+   `ui` has a virtualized `DataGrid` and a `PlaceList`, controlled and domain-free, each with an imperative controller.
    The workbench's list service routes the `list.*` commands to the focused one, so every list and tree moves, opens, marks, folds and filters with the same keys.
 7. **View states are drawn once.**
-   One component in `kube` renders a `ViewState` (loading, forbidden, unauthorized, error) for lists, the explorer, details and object editors; `ui`'s `EmptyState` draws it.
+   One component in `kube` renders a `ViewState` (loading, forbidden, unauthorized, error) for lists, the side bar, details and object editors; `ui`'s `EmptyState` draws it.
 
 ## Why
 

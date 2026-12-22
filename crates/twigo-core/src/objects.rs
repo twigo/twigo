@@ -168,7 +168,7 @@ impl Dirty {
 
 struct Used {
     sample: Option<Arc<Sample>>,
-    uid: Option<Box<str>>,
+    uid: Option<Arc<str>>,
     state: MetricsState,
     served: bool,
     /// The scope that serves the object has answered or failed once, and the object has stayed
@@ -300,7 +300,7 @@ impl Used {
 
 /// The events, owned objects and facts held for the object with `uid`.
 struct Around {
-    uid: Box<str>,
+    uid: Arc<str>,
     events: Option<Subscription<Object>>,
     owned: Option<Vec<(&'static twigo_kinds::Kind, Subscription<Row>)>>,
     /// What its describer needs, while the Overview part is asked, which the page
@@ -320,9 +320,9 @@ struct PodRows {
     owners: Owners,
     /// The uids of the controllers whose pods the page tells of: its object and the object's
     /// ReplicaSets.
-    watched: HashSet<Box<str>>,
+    watched: HashSet<Arc<str>>,
     /// The uids of the pods of `watched` that neither fail nor wait, as the page last told them.
-    well: HashSet<Box<str>>,
+    well: HashSet<Arc<str>>,
     /// Whether the page was not told yet, or what the pods say changed since it was last told, and
     /// what the join reads was not yet listed or refused to tell it.
     unsent: bool,

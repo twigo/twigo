@@ -100,7 +100,7 @@ async function mounted() {
         }),
     );
   };
-  return { workbench, open, focused, raise, withdraw };
+  return { workbench, fake, open, focused, raise, withdraw };
 }
 
 type Mounted = Awaited<ReturnType<typeof mounted>>;
@@ -160,7 +160,7 @@ test("while the window has the focus, an open in the active space adds a tab beh
   expect(screen.queryByText("body of twigo://prod-eu/note/web")).toBeNull();
 });
 
-test("while the window has the focus, an open in another space adds the space to the rail and the tab there, however many spaces show first", async () => {
+test("while the window has the focus, an open in another space adds the space to the side bar and the tab there, however many spaces show first", async () => {
   const { workbench, open } = await mounted();
   const mine = await keysIn(workbench, "twigo://prod-eu/note/mine");
   open("qa", "twigo://qa/note/api");
@@ -215,7 +215,7 @@ test("a hidden panel takes the tab at once, as nothing the person sees changes",
   const { workbench, open } = await mounted();
   open("prod-eu", "twigo://prod-eu/session/x");
   expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
-  expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(false);
+  expect(workbench.spaces.state("prod-eu").panel.visible).toBe(false);
 });
 
 test("while another app has the focus, the open goes to its space and shows its editor, and the keys stay where the person left them", async () => {
@@ -346,9 +346,7 @@ const GIVE_BACK: readonly [string, GivesBack][] = [
         act(() => {
           workbench.editors.dismiss("twigo://prod-eu/session/x");
         });
-        expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(
-          false,
-        );
+        expect(workbench.spaces.state("prod-eu").panel.visible).toBe(false);
       },
     },
   ],
@@ -471,12 +469,21 @@ test("the entry goes once the person moves to its tab, and an open of what the p
   expect(entry()).toBeNull();
 });
 
+test("the entry goes with its cluster, once the person closes it", async () => {
+  const { workbench, open } = await mounted();
+  open("dev", "twigo://dev/note/web");
+  await act(() => workbench.spaces.close("staging"));
+  expect(entry()).not.toBeNull();
+  await act(() => workbench.spaces.close("dev"));
+  expect(entry()).toBeNull();
+});
+
 test("an open into the hidden panel is told of until the person shows the panel", async () => {
   const { workbench, open } = await mounted();
   open("prod-eu", "twigo://prod-eu/session/x");
   expect(entry()).not.toBeNull();
   act(() => {
-    workbench.spaces.setPart("prod-eu", "panel", { visible: true });
+    workbench.spaces.setPanel("prod-eu", { visible: true });
   });
   expect(entry()).toBeNull();
 });

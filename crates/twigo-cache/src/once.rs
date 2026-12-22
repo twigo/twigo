@@ -36,6 +36,7 @@ pub const SETTLE: Duration = Duration::from_secs(3);
 pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<ListedRows, IpcError> {
     let until = Instant::now() + SETTLE;
     let mut view = QueryView::new(spec);
+    view.set_window(0, rows);
     let mut subscription = hub.rows(query).await?;
     let (mut late, mut passed) = (false, false);
     loop {
@@ -51,7 +52,7 @@ pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<List
                 shown
             };
             view.apply(delta);
-            return Ok(view.listed(rows, status, parts));
+            return Ok(view.listed(status, parts));
         }
         passed = true;
         late = timeout_at(until, subscription.changed()).await.is_err();

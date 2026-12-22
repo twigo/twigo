@@ -101,8 +101,8 @@
   /* Hairlines in alpha tiers. */
   --border-subtle: oklch(0 0 0 / 4%);
 
-  /* The shell carries the title bar, the space rail and the status bar.
-     The side bars and the panel share its tone; the editor is the one
+  /* The shell carries the title bar and the status bar.
+     The side bar and the panel share its tone; the editor is the one
      surface that stands out: white on light, darkest on dark. */
   --shell: oklch(0.975 0.008 250);
   --editor: oklch(1 0 0);

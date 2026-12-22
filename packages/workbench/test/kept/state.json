@@ -27,12 +27,22 @@
         "group": "Namespace"
       }
     },
+    "parts/clusters": {
+      "version": 1,
+      "value": {
+        "open": false,
+        "all": true
+      }
+    },
+    "parts/sidebar": {
+      "version": 1,
+      "value": false
+    },
     "parts/sizes": {
       "version": 1,
       "value": {
         "sidebar": 300,
         "panel": 240,
-        "secondary": 280,
         "inspector": 320
       }
     },
@@ -124,6 +134,13 @@
       "version": 1,
       "value": ["shop", "billing"]
     },
+    "panel": {
+      "version": 1,
+      "value": {
+        "visible": true,
+        "maximized": false
+      }
+    },
     "panelEditors": {
       "version": 1,
       "value": {
@@ -162,26 +179,21 @@
         "activeGroup": "1"
       }
     },
-    "parts": {
+    "pinned": {
       "version": 1,
-      "value": {
-        "sidebar": {
-          "visible": true,
-          "container": "kube.explorer"
-        },
-        "panel": {
-          "visible": true,
-          "maximized": false
-        },
-        "secondary": {
-          "visible": false
+      "value": [
+        {
+          "uri": "twigo://prod-eu/list/v1/pods?ns=shop",
+          "title": "Pods",
+          "detail": "shop"
         }
-      }
+      ]
     },
-    "placement": {
+    "places": {
       "version": 1,
       "value": {
-        "forwards": "panel"
+        "Workloads": false,
+        "Workloads/empty": true
       }
     },
     "recent": {
@@ -192,22 +204,6 @@
           "title": "api"
         }
       ]
-    },
-    "view/kube.pinned": {
-      "version": 1,
-      "value": [
-        {
-          "uri": "twigo://prod-eu/list/v1/pods?ns=shop",
-          "title": "Pods",
-          "detail": "shop"
-        }
-      ]
-    },
-    "view/resources": {
-      "version": 1,
-      "value": {
-        "open": ["Workloads", "Helm"]
-      }
     }
   }
 }

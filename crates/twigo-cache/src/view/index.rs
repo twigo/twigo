@@ -4,11 +4,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use indexset::BTreeSet;
+
 #[cfg(test)]
 use super::INSERTS;
 use super::QueryView;
 use super::health::Health;
-use super::layout::Joins;
+use super::layout::{Joins, Layout};
 use super::sort::{SortKey, natural};
 use crate::metrics::Sample;
 use crate::store::RowKey;
@@ -45,8 +47,31 @@ pub(super) struct Entry {
     descending: bool,
     /// A row without a sample is no zero, so it comes last whichever the direction.
     empty_last: bool,
-    /// Held here, where padding is free: a field of `Tracked` makes it 168 bytes of 160.
-    pub(super) health: Health,
+}
+
+impl Entry {
+    /// Where `tracked` stands among the rows of a view, under the id it has there already.
+    fn of(layout: &Layout, context: &str, key: &RowKey, tracked: &Tracked) -> Self {
+        Self {
+            group: tracked.group.clone(),
+            key: layout.sort_key(&tracked.row, tracked.joins()),
+            id: match &tracked.entry {
+                Some(entry) => Arc::clone(&entry.id),
+                None => id(context, &tracked.row),
+            },
+            row: key.clone(),
+            descending: layout.descending,
+            empty_last: layout.sort_metric,
+        }
+    }
+}
+
+fn id(context: &str, row: &Row) -> Arc<str> {
+    let name = &row.meta.name;
+    match &row.meta.namespace {
+        Some(namespace) => format!("{context}/{namespace}/{name}").into(),
+        None => format!("{context}/{name}").into(),
+    }
 }
 
 impl Ord for Entry {
@@ -78,15 +103,27 @@ impl PartialEq for Entry {
 
 impl Eq for Entry {}
 
-/// A row that passes the labels and the text: it is counted, and is in the
-/// index unless the values drop it.
+/// A row that passes the labels and the text: it is counted, and kept unless
+/// the values drop it.
 pub(super) struct Tracked {
     pub(super) row: Arc<Row>,
     pub(super) sample: Option<Arc<Sample>>,
-    pub(super) id: Arc<str>,
-    count: Option<Box<str>>,
+    pub(super) health: Health,
+    /// What it is counted under, one text for every row counted so.
+    count: Option<Arc<str>>,
     group: Option<GroupKey>,
-    pub(super) entry: Option<Entry>,
+    kept: bool,
+    /// Its place in the index, of a kept row in a view that has one.
+    pub(super) entry: Option<Box<Entry>>,
+}
+
+impl Tracked {
+    pub(super) fn joins(&self) -> Joins<'_> {
+        Joins {
+            sample: self.sample.as_deref(),
+            health: self.health,
+        }
+    }
 }
 
 /// The rows of one value of the group column that the labels and the text
@@ -94,16 +131,25 @@ pub(super) struct Tracked {
 #[derive(Default)]
 pub(super) struct Group {
     tracked: u32,
-    /// Those in the index.
+    /// Those the values keep.
     pub(super) rows: u32,
-    pub(super) counts: HashMap<Box<str>, u32>,
+    pub(super) counts: HashMap<Arc<str>, u32>,
 }
 
 impl QueryView {
     fn clear(&mut self) {
-        self.index.clear();
+        self.kept = 0;
+        if let Some(index) = &mut self.index {
+            index.clear();
+        }
         self.counts.clear();
         self.groups.clear();
+    }
+
+    /// From here on the view keeps its rows in order, and what a window reads of them.
+    pub(super) fn order(&mut self) {
+        self.index = Some(BTreeSet::new());
+        self.place_again();
     }
 
     /// Drops every row and its place, and gives back the samples the rows had.
@@ -139,36 +185,19 @@ impl QueryView {
 
     /// Orders the rows it holds anew, which counts, groups and keeps as before.
     pub(super) fn order_again(&mut self) {
-        self.index.clear();
-        let layout = &self.layout;
-        let mut entries = Vec::with_capacity(self.rows.len());
-        for tracked in self.rows.values_mut() {
-            let Some(entry) = &mut tracked.entry else {
-                continue;
-            };
-            entry.key = layout.sort_key(
-                &tracked.row,
-                Joins {
-                    sample: tracked.sample.as_deref(),
-                    health: entry.health,
-                },
-            );
-            entry.descending = layout.descending;
-            entry.empty_last = layout.sort_metric;
+        let Some(index) = &mut self.index else {
+            return;
+        };
+        index.clear();
+        let mut entries = Vec::with_capacity(self.kept as usize);
+        for (key, tracked) in self.rows.iter_mut().filter(|(_, tracked)| tracked.kept) {
+            let entry = Entry::of(&self.layout, &self.spec.context, key, tracked);
             entries.push(entry.clone());
+            tracked.entry = Some(Box::new(entry));
         }
         entries.sort_unstable();
         for entry in entries {
-            self.index.insert(entry);
-        }
-    }
-
-    fn id(&self, row: &Row) -> Arc<str> {
-        let context = &self.spec.context;
-        let name = &row.meta.name;
-        match &row.meta.namespace {
-            Some(namespace) => format!("{context}/{namespace}/{name}").into(),
-            None => format!("{context}/{name}").into(),
+            index.insert(entry);
         }
     }
 
@@ -201,10 +230,14 @@ impl QueryView {
         {
             return;
         }
-        let count = layout.counted(&row, health);
-        if let Some(count) = &count {
-            *self.counts.entry(count.clone()).or_default() += 1;
-        }
+        let count = layout.counted(&row, health).map(|text| {
+            let text = match self.counts.get_key_value(&*text) {
+                Some((held, _)) => Arc::clone(held),
+                None => text.into(),
+            };
+            *self.counts.entry(Arc::clone(&text)).or_default() += 1;
+            text
+        });
         let kept = match &layout.values {
             Some((at, values)) => values.contains(&*layout.text(&row, health, *at)),
             None => true,
@@ -218,50 +251,39 @@ impl QueryView {
             tally.tracked += 1;
             tally.rows += u32::from(kept);
             if let Some(count) = &count {
-                *tally.counts.entry(count.clone()).or_default() += 1;
+                *tally.counts.entry(Arc::clone(count)).or_default() += 1;
             }
         }
-        let id = self.id(&row);
+        self.kept += u32::from(kept);
         let key = RowKey::of(&row.meta);
-        let entry = kept.then(|| Entry {
-            group: group.clone(),
-            key: layout.sort_key(
-                &row,
-                Joins {
-                    sample: sample.as_deref(),
-                    health,
-                },
-            ),
-            id: Arc::clone(&id),
-            row: key.clone(),
-            descending: layout.descending,
-            empty_last: layout.sort_metric,
+        let mut tracked = Tracked {
+            row,
+            sample,
             health,
-        });
-        if let Some(entry) = &entry {
-            self.index.insert(entry.clone());
-        }
-        if let Some(metrics) = &mut self.metrics {
-            metrics
-                .names
-                .entry(row.meta.namespace.clone().unwrap_or_default())
-                .or_default()
-                .insert(row.meta.name.clone(), key.clone());
-            if sample.is_none() {
-                self.entered.push(key.clone());
+            count,
+            group,
+            kept,
+            entry: None,
+        };
+        if let Some(index) = &mut self.index {
+            if kept {
+                let entry = Entry::of(layout, &self.spec.context, &key, &tracked);
+                index.insert(entry.clone());
+                tracked.entry = Some(Box::new(entry));
+            }
+            if let Some(metrics) = &mut self.metrics {
+                let meta = &tracked.row.meta;
+                metrics
+                    .names
+                    .entry(meta.namespace.clone().unwrap_or_default())
+                    .or_default()
+                    .insert(meta.name.clone(), key.clone());
+                if tracked.sample.is_none() {
+                    self.entered.push(key.clone());
+                }
             }
         }
-        self.rows.insert(
-            key,
-            Tracked {
-                row,
-                sample,
-                id,
-                count,
-                group,
-                entry,
-            },
-        );
+        self.rows.insert(key, tracked);
     }
 
     /// Its sample goes with it, and is given back for the row's next version.
@@ -278,6 +300,7 @@ impl QueryView {
                 }
             }
         }
+        self.kept -= u32::from(tracked.kept);
         if let Some(value) = &tracked.count {
             uncount(&mut self.counts, value);
         }
@@ -285,7 +308,7 @@ impl QueryView {
             && let Some(tally) = self.groups.get_mut(group)
         {
             tally.tracked -= 1;
-            tally.rows -= u32::from(tracked.entry.is_some());
+            tally.rows -= u32::from(tracked.kept);
             if let Some(value) = &tracked.count {
                 uncount(&mut tally.counts, value);
             }
@@ -293,14 +316,14 @@ impl QueryView {
                 self.groups.remove(group);
             }
         }
-        if let Some(entry) = tracked.entry {
-            self.index.remove(&entry);
+        if let (Some(index), Some(entry)) = (&mut self.index, &tracked.entry) {
+            index.remove(&**entry);
         }
         tracked.sample
     }
 }
 
-fn uncount(counts: &mut HashMap<Box<str>, u32>, value: &str) {
+fn uncount(counts: &mut HashMap<Arc<str>, u32>, value: &str) {
     if let Some(count) = counts.get_mut(value) {
         *count -= 1;
         if *count == 0 {

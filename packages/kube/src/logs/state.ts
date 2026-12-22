@@ -146,6 +146,12 @@ export class LogsTabs {
     this.changes.emit();
   }
 
+  /** The URIs of a space's tabs that hold choices or a session. */
+  uris(space: string): readonly string[] {
+    const uris = new Set([...this.#tabs.keys(), ...this.#sessions.keys()]);
+    return [...uris].filter((uri) => parseLogsUri(uri)?.space === space);
+  }
+
   /** How many tabs of a space hold a session that reads. */
   live(space: string): number {
     return [...this.#sessions.keys()].filter((uri) => {

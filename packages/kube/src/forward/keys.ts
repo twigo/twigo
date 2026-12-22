@@ -19,11 +19,16 @@ function startMayPass(blocked: Blocked): boolean {
 export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
   {
     key: "forwardsFocus",
-    description: "The focus is in the Port forwards view.",
+    description: "The focus is in the Port forwards page.",
+  },
+  {
+    key: "forwards.page",
+    description: "The actions are the Port forwards page's.",
+    internal: true,
   },
   {
     key: "forwards.runningCount",
-    description: "How many forwards of the active space are running.",
+    description: "How many forwards of the active cluster are running.",
   },
   {
     key: "forward.id",

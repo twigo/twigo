@@ -101,11 +101,17 @@ struct Rig {
 
 impl Rig {
     fn new(query: &ListQuery) -> Self {
+        let mut rig = Self::unread(query);
+        rig.view.set_window(0, 100);
+        rig
+    }
+
+    /// Of a view that no window reads yet.
+    fn unread(query: &ListQuery) -> Self {
         let store = Store::default();
         store.set_columns(Some(&pod_columns()));
         let feed = store.feed();
-        let mut view = QueryView::new(Spec::new("kind-test", query).unwrap());
-        view.set_window(0, 100);
+        let view = QueryView::new(Spec::new("kind-test", query).unwrap());
         Self { store, feed, view }
     }
 
@@ -823,6 +829,40 @@ fn a_collapsed_value_no_group_has_does_nothing() {
 }
 
 #[test]
+fn a_list_that_only_counted_orders_its_rows_and_takes_their_samples_once_a_window_reads_them() {
+    let mut by_cpu = query();
+    by_cpu.sort = Some(Sort {
+        column: "CPU".to_owned(),
+        descending: true,
+    });
+    by_cpu.count_by = Some("Status".to_owned());
+    let mut rig = Rig::unread(&by_cpu);
+    rig.view.set_api(served());
+    rig.view.set_window(0, 0);
+    let held = |_: &str, name: &str| used(if name == "web-2" { 90 } else { 10 }, 1);
+    for (name, status) in [
+        ("web-1", "Running"),
+        ("web-2", "Error"),
+        ("web-3", "Running"),
+    ] {
+        rig.store.upsert(pod("a", name, status, "0"));
+    }
+    let counted = rig.flush_with(held).unwrap();
+    assert_eq!(counted.total, 3);
+    assert_eq!(
+        counts(counted.counts.as_ref().unwrap()),
+        [("Running", 2), ("Error", 1)]
+    );
+    assert!(rig.view.index.is_none());
+
+    rig.view.set_window(0, 2);
+    let read = rig.flush_with(held).unwrap();
+    assert_eq!(ids(&read), ["kind-test/a/web-2", "kind-test/a/web-1"]);
+    assert_eq!(read.upserts[0].cells[5], ipc::Cell::Int(90));
+    assert_eq!((read.total, read.counts), (3, None));
+}
+
+#[test]
 fn a_change_to_the_groups_alone_is_a_batch() {
     let mut grouped = query();
     grouped.group_by = grouping("Restarts", &[]);
@@ -1208,11 +1248,16 @@ fn random_change_sets(
         let mut query = query();
         random_shape(&mut random, &mut query);
         query.label_selector = random.bool().then(|| "app notin (db)".to_owned());
-        let mut rig = Rig::new(&query);
+        let mut rig = Rig::unread(&query);
         let mut mirror = Mirror::default();
         let mut rows: HashMap<String, Row> = HashMap::new();
         let mut view = 0;
-        for _ in 0..rounds {
+        let read_from = if random.bool() {
+            random.usize(..rounds)
+        } else {
+            0
+        };
+        for round in 0..rounds {
             for _ in 0..random.usize(1..burst) {
                 let name = format!(
                     "{}-{}",
@@ -1245,13 +1290,17 @@ fn random_change_sets(
                 }
             }
             let start = random.u32(..30);
-            rig.view.set_window(start, start + random.u32(..40));
+            let (start, end) = if round < read_from {
+                (0, 0)
+            } else {
+                (start, start + random.u32(..40))
+            };
+            rig.view.set_window(start, end);
             if let Some(batch) = rig.flush() {
                 mirror.apply(batch);
             }
             assert_eq!(rig.view.sent.view, view, "seed {seed}");
             let expected = naive(&rows, &query);
-            let (start, end) = rig.view.window;
             let window: Vec<&str> = expected
                 .readable
                 .iter()
@@ -1269,15 +1318,21 @@ fn random_change_sets(
                     .collect()
             };
             assert_eq!(ordered(start..end), window, "seed {seed}: ordered");
-            let (from, to) = (start / 2, end / 2 + 1);
-            let other: Vec<&str> = expected
-                .readable
-                .iter()
-                .skip(from as usize)
-                .take(to.saturating_sub(from) as usize)
-                .map(String::as_str)
-                .collect();
-            assert_eq!(ordered(from..to), other, "seed {seed}: another range");
+            if let Some(index) = &rig.view.index {
+                let (from, to) = (start / 2, end / 2 + 1);
+                let other: Vec<&str> = expected
+                    .readable
+                    .iter()
+                    .skip(from as usize)
+                    .take(to.saturating_sub(from) as usize)
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(ordered(from..to), other, "seed {seed}: another range");
+                let every: Vec<&str> = index.iter().map(|entry| &*entry.id).collect();
+                assert_eq!(every, expected.every, "seed {seed}: the whole index");
+            } else {
+                assert_eq!(start, end, "seed {seed}: a window read rows in no order");
+            }
             assert_eq!(
                 rig.view.sent.total as usize,
                 expected.every.len(),
@@ -1291,8 +1346,6 @@ fn random_change_sets(
                 );
             }
             assert_eq!(rig.view.sent.groups, expected.groups, "seed {seed}");
-            let every: Vec<&str> = rig.view.index.iter().map(|entry| &*entry.id).collect();
-            assert_eq!(every, expected.every, "seed {seed}: the whole index");
             assert_eq!(mirror.start, start, "seed {seed}: the webview's start");
             assert_eq!(mirror.ids, window, "seed {seed}: the webview's window");
             assert_eq!(

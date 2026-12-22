@@ -203,6 +203,13 @@
       "fields": {}
     },
     {
+      "name": "a space's port forwards, with an empty rest",
+      "address": "twigo://prod-eu/forwards",
+      "space": "prod-eu",
+      "kind": "forwards",
+      "fields": {}
+    },
+    {
       "name": "a change an agent proposed, by the id the core gave it",
       "address": "twigo://prod-eu/draft/0123456789abcdef0123456789abcdef",
       "space": "prod-eu",
@@ -437,6 +444,10 @@
       "address": "twigo://prod-eu/home/payments"
     },
     {
+      "name": "port forwards with a path",
+      "address": "twigo://prod-eu/forwards/7"
+    },
+    {
       "name": "a draft whose id has a capital",
       "address": "twigo://prod-eu/draft/0123456789ABCDEF0123456789abcdef"
     },
@@ -471,6 +482,10 @@
     {
       "name": "a shared link to a port-forward",
       "address": "twigo:///share/forward/7?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to the port forwards of a space",
+      "address": "twigo:///share/forwards?cluster=https%3A%2F%2F10.0.0.1%3A6443"
     },
     {
       "name": "a shared link to a shell",

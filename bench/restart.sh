@@ -44,18 +44,15 @@ contexts:
 YAML
 state="$home/Library/Application Support/io.twigo.ide/state.json"
 
-# Prints the side bar's visibility in the context's space, or "none".
+# Prints whether the app keeps the side bar shown, or "none".
 sidebar() {
-  python3 - "$state" "$context" <<'PY'
+  python3 - "$state" <<'PY'
 import json, sys
-path, context = sys.argv[1:]
 try:
-    spaces = json.load(open(path))["spaces"]
+    kept = json.load(open(sys.argv[1]))["app"].get("parts/sidebar")
 except FileNotFoundError:
-    spaces = []
-space = next((s for s in spaces if s["id"] == context), None)
-parts = space and space["state"].get("parts")
-print("none" if not parts else str(parts["sidebar"]["visible"]).lower())
+    kept = None
+print("none" if kept is None else str(kept["value"]).lower())
 PY
 }
 

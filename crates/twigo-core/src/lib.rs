@@ -55,16 +55,17 @@ use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::once;
 use twigo_cache::request::Selectors;
+use twigo_cache::totals;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
     Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
-    ComparedRevisions, ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError,
-    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
-    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed,
-    RollbackRequest, SchemaQuery, ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState,
-    WorkloadRef,
+    ComparedRevisions, ComparedTemplates, CountKinds, ErrorCode, Execute, FirstRows, History,
+    IpcError, KindCount, ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs,
+    OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch,
+    ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery, ShellContainers, ShellPod,
+    SpaceScope, SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -97,6 +98,7 @@ pub use proxy::ProxyProcess;
 use settings::UserFiles;
 pub use settings::config_dir;
 use state::{Registered, State};
+use trouble::Pool;
 use trust::Trust;
 pub use twigo_policy::{ClientId, PolicyFile};
 use windows::{Follows, Pages};
@@ -131,7 +133,7 @@ pub struct Core {
     agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
-    /// The rail's counts of each space's failing pods.
+    /// The side bar's counts of each space's failing pods.
     trouble: trouble::Counts,
     attention: Arc<attention::Kept>,
     /// The lines of the containers' ended instances, which the open pods and the attention read
@@ -537,13 +539,14 @@ impl Core {
         }
     }
 
-    /// The space of a context the catalog lists, opened if the person has none yet.
+    /// The space of a context the catalog lists, opened if the person has none open: one that
+    /// [`Core::space_close`] closed comes back with all it remembers.
     pub async fn space_open(&self, context: &str) -> Result<twigo_ipc::Space, IpcError> {
         self.listed(context).await?;
-        Ok(self.state.open_space(context))
+        Ok(self.opening_spaces(|| self.state.open_space(context)).await)
     }
 
-    /// The spaces the person has opened.
+    /// The spaces the person has open.
     pub fn spaces_list(&self) -> Vec<twigo_ipc::Space> {
         self.state.spaces()
     }
@@ -761,7 +764,7 @@ impl Core {
             .into_iter()
             .find(|candidate| candidate.id == space)
             .and_then(|space| space.contexts.into_iter().next())
-            .ok_or_else(|| IpcError::new(ErrorCode::SpaceNotFound, format!("no space {space:?}")))
+            .ok_or_else(|| IpcError::from(&state::Error::NoSpace(space.to_owned())))
     }
 
     /// The context's discovery, followed once for the webview's watches and for the lists and
@@ -809,6 +812,21 @@ impl Core {
         let context = self.context(&query.space)?;
         let spec = Spec::new(&context, &query)?;
         once::read(&self.hub, rows_of(context, query), spec, rows).await
+    }
+
+    /// How many objects of each kind a scope holds ([`totals::count`]), read
+    /// through the context's clients as they take only the credential kept,
+    /// since nobody asked for a count that would run a plugin or a sign-in.
+    pub async fn kinds_count(&self, query: CountKinds) -> Result<Vec<KindCount>, IpcError> {
+        let context = self.context(&query.space)?;
+        let clients = self
+            .clients(&context)
+            .await
+            .map_err(|e| IpcError::from(&e))?;
+        let CountKinds {
+            namespaces, kinds, ..
+        } = query;
+        Ok(totals::count(&clients.kept(), &kinds, &namespaces, &Pool).await)
     }
 
     /// The Helm releases of a space's namespaces as a list, whose batches go through `send` until

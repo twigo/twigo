@@ -10,6 +10,7 @@ import {
   plan,
   podRow,
   POD_COLUMNS,
+  space,
 } from "./builders";
 import { createFake, FakeBackend } from "./fake";
 
@@ -400,6 +401,20 @@ test("a context added to the catalog is a space of its own, and one of a known n
   const spaces = await fake.invoke("spaces_list", null);
   expect(spaces.map(({ id }) => id)).toEqual(["prod-eu", "dev"]);
   await expect(fake.invoke("space_open", "dev")).resolves.toEqual(spaces[1]);
+});
+
+test("a space closed or opened leaves or joins the list, which a test may give in place of a space for each context", async () => {
+  const fake = createFake();
+  fake.contexts(context("dev"), context("qa"));
+  const ids = async () =>
+    (await fake.invoke("spaces_list", null)).map(({ id }) => id);
+  await fake.invoke("space_close", "prod-eu");
+  expect(await ids()).toEqual(["dev", "qa"]);
+  await fake.invoke("space_open", "prod-eu");
+  await fake.invoke("space_open", "dev");
+  expect(await ids()).toEqual(["dev", "qa", "prod-eu"]);
+  fake.spaces(space("both", ["dev", "qa"]));
+  expect(await ids()).toEqual(["both"]);
 });
 
 test("a space of a context the catalog the test gave does not list fails the test", async () => {

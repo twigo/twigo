@@ -21,12 +21,12 @@ test("groups come navigation first, then by name, then the unnamed group", () =>
 
 test("items sort by order within a group and keep registration order on ties", () => {
   const menus = new Menus();
-  menus.append("view/title", { command: "c", group: "g", order: 2 });
-  menus.append("view/title", { command: "a", group: "g" });
-  menus.append("view/title", { command: "b", group: "g" });
-  menus.append("view/title", { command: "d", group: "g", order: 1 });
+  menus.append("panel/title", { command: "c", group: "g", order: 2 });
+  menus.append("panel/title", { command: "a", group: "g" });
+  menus.append("panel/title", { command: "b", group: "g" });
+  menus.append("panel/title", { command: "d", group: "g", order: 1 });
   expect(
-    menus.groups("view/title", lookup({}))[0]?.map((item) => item.command),
+    menus.groups("panel/title", lookup({}))[0]?.map((item) => item.command),
   ).toEqual(["a", "b", "d", "c"]);
 });
 
@@ -48,15 +48,15 @@ test("removing an item notifies and drops it", () => {
   const menus = new Menus();
   const listener = vi.fn();
   menus.changes.subscribe(listener);
-  const remove = menus.append("statusBar", { command: "x" });
+  const remove = menus.append("panel/title", { command: "x" });
   remove();
-  expect(menus.groups("statusBar", lookup({}))).toEqual([]);
+  expect(menus.groups("panel/title", lookup({}))).toEqual([]);
   expect(listener).toHaveBeenCalledTimes(2);
 });
 
 test("a bad when fails at registration", () => {
   expect(() =>
-    new Menus().append("statusBar", { command: "x", when: "a ==" }),
+    new Menus().append("panel/title", { command: "x", when: "a ==" }),
   ).toThrow();
 });
 

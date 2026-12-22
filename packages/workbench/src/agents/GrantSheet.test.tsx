@@ -199,7 +199,7 @@ test("a context no space of the person's is open on is typed too", async () => {
   );
   fireEvent.click(dialog.getByRole("button", { name: "These namespaces" }));
   expect(
-    await dialog.findByText(/No space of yours is open on kind-local/),
+    await dialog.findByText(/No cluster of yours is open on kind-local/),
   ).toBeTruthy();
   expect(fake.requests("namespaces_list")).toEqual([]);
 });

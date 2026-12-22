@@ -110,7 +110,7 @@ impl Tally {
 }
 
 /// The uids of the workloads whose [`Tally`] changed.
-pub type Changed = HashSet<Box<str>>;
+pub type Changed = HashSet<Arc<str>>;
 
 struct Unwell {
     row: Arc<Row>,
@@ -133,15 +133,15 @@ struct ReplicaSets {
     desired_at: Option<usize>,
     ready_at: Option<usize>,
     revision_at: Option<usize>,
-    rows: HashMap<Box<str>, Arc<Row>>,
+    rows: HashMap<Arc<str>, Arc<Row>>,
     /// The uids of the ReplicaSets of each controller, by its uid.
-    by_controller: HashMap<Box<str>, HashSet<Box<str>>>,
+    by_controller: HashMap<Box<str>, HashSet<Arc<str>>>,
 }
 
 impl ReplicaSets {
-    fn set(&mut self, uid: &str, row: Option<Arc<Row>>) {
+    fn set(&mut self, uid: &Arc<str>, row: Option<Arc<Row>>) {
         let held = match row {
-            Some(row) => self.rows.insert(uid.into(), row),
+            Some(row) => self.rows.insert(Arc::clone(uid), row),
             None => self.rows.remove(uid),
         };
         let before = held.as_deref().and_then(|held| controller(&held.meta));
@@ -161,7 +161,7 @@ impl ReplicaSets {
             self.by_controller
                 .entry(now.into())
                 .or_default()
-                .insert(uid.into());
+                .insert(Arc::clone(uid));
         }
     }
 
@@ -213,12 +213,12 @@ pub struct Owners {
     status_at: Option<usize>,
     restarts_at: Option<usize>,
     /// By pod uid.
-    pods: HashMap<Box<str>, Unwell>,
+    pods: HashMap<Arc<str>, Unwell>,
     replica_sets: ReplicaSets,
     /// By the uid of the workloads that have pods which fail or wait and no ReplicaSet replaced:
     /// the controllers of those pods, and the controllers of those controllers where they are
     /// ReplicaSets.
-    tallies: HashMap<Box<str>, Tally>,
+    tallies: HashMap<Arc<str>, Tally>,
     /// A pod that fails or waits came or went, or changed its Status, controller or restarts, or
     /// was replaced or no more, or a ReplicaSet's controller or revision changed, since
     /// [`Owners::take_moved`].
@@ -426,7 +426,7 @@ impl Owners {
             };
             unwell.replaced = self.replica_sets.replaces(&unwell);
             attach(&mut self.tallies, &self.replica_sets, &unwell, changed);
-            self.pods.insert(uid.clone(), unwell);
+            self.pods.insert(Arc::clone(uid), unwell);
             self.moved = true;
         }
     }
@@ -442,7 +442,7 @@ impl Owners {
     /// fail or wait move from the tally of the old controller to that of the new, and where its
     /// row crossed the line of having all its replicas ready, the pods that fail leave its tallies
     /// or come back to them.
-    fn set_replica_set(&mut self, uid: &str, row: Option<&Arc<Row>>, changed: &mut Changed) {
+    fn set_replica_set(&mut self, uid: &Arc<str>, row: Option<&Arc<Row>>, changed: &mut Changed) {
         let held = self.replica_sets.rows.get(uid);
         let (before, now) = (
             held.and_then(|held| controller(&held.meta)).map(Box::from),
@@ -503,7 +503,7 @@ fn controlling(meta: &Meta) -> Option<&Owner> {
 }
 
 fn attach(
-    tallies: &mut HashMap<Box<str>, Tally>,
+    tallies: &mut HashMap<Arc<str>, Tally>,
     replica_sets: &ReplicaSets,
     unwell: &Unwell,
     changed: &mut Changed,
@@ -518,7 +518,7 @@ fn attach(
 }
 
 fn detach(
-    tallies: &mut HashMap<Box<str>, Tally>,
+    tallies: &mut HashMap<Arc<str>, Tally>,
     replica_sets: &ReplicaSets,
     unwell: &Unwell,
     changed: &mut Changed,
@@ -533,7 +533,7 @@ fn detach(
 }
 
 fn add_to(
-    tallies: &mut HashMap<Box<str>, Tally>,
+    tallies: &mut HashMap<Arc<str>, Tally>,
     workload: &str,
     unwell: &Unwell,
     changed: &mut Changed,
@@ -546,7 +546,7 @@ fn add_to(
 }
 
 fn remove_from(
-    tallies: &mut HashMap<Box<str>, Tally>,
+    tallies: &mut HashMap<Arc<str>, Tally>,
     workload: &str,
     unwell: &Unwell,
     changed: &mut Changed,

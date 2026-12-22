@@ -50,7 +50,7 @@ function useNamespaces(context: string): Listing {
   return space === undefined
     ? {
         state: "unlisted",
-        why: `No space of yours is open on ${context}, so type the names`,
+        why: `No cluster of yours is open on ${context}, so type the names`,
       }
     : listing;
 }

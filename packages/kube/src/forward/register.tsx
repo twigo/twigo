@@ -3,16 +3,13 @@ import * as v from "valibot";
 import type { Workbench } from "@twigo/workbench";
 import { FORWARD_KEYS } from "./keys";
 import type { TabPaths } from "../tabPaths";
-import { FORWARD_KIND, parseForwardUri } from "../uri";
-import {
-  FORWARDS_CONTAINER,
-  FORWARDS_VIEW,
-  registerForwardActions,
-} from "./actions";
-import { ForwardActions } from "./ForwardActions";
+import { FORWARD_KIND, FORWARDS_KIND, parseForwardUri } from "../uri";
+import { registerForwardActions } from "./actions";
+import { ForwardActions, ForwardsViewActions } from "./ForwardActions";
 import { ForwardEditor } from "./ForwardEditor";
 import { ForwardsView } from "./ForwardsView";
 import { canForward } from "./kinds";
+import { forwardPlaces } from "./places";
 import type { Forwards } from "./service";
 import { startForward } from "./start";
 import { forwardEntries } from "./statusEntries";
@@ -88,20 +85,17 @@ export function registerForwards(
     },
   });
 
-  views.registerContainer({
-    id: FORWARDS_CONTAINER,
-    title: "Port forwards",
-    icon: ArrowLeftRight,
-    location: "sidebar",
-    order: 1,
+  editors.register({
+    kind: FORWARDS_KIND,
+    title: () => "Port forwards",
+    icon: ({ className }) => <ArrowLeftRight className={className} />,
+    component: ({ uri }) => <ForwardsView uri={uri} forwards={forwards} />,
+    actions: ForwardsViewActions,
   });
-  views.registerView({
-    id: FORWARDS_VIEW,
-    title: "Port forwards",
-    container: FORWARDS_CONTAINER,
-    component: ({ space }) => (
-      <ForwardsView forwards={forwards} space={space} />
-    ),
+  views.registerPlaces({
+    id: "kube.forwards",
+    order: 200,
+    usePlaces: forwardPlaces(forwards),
   });
   views.registerStatusBarItem({
     id: "kube.forwards",
@@ -110,6 +104,7 @@ export function registerForwards(
     useEntries: forwardEntries(workbench, forwards),
   });
   keybindings.register("core", [
+    { key: "enter", command: "k8s.forward.openTab", when: "forwardsFocus" },
     { key: "mod+c", command: "k8s.forward.copyAddress", when: "forwardsFocus" },
     { key: "delete", command: "k8s.forward.remove", when: "forwardsFocus" },
     { key: "backspace", command: "k8s.forward.remove", when: "forwardsFocus" },

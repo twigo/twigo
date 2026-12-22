@@ -10,39 +10,6 @@ import {
   type When,
 } from "../contextkey/when";
 
-/** A part that shows and hides, and keeps its size (ARCHITECTURE 4.1). */
-export type Location = "sidebar" | "panel" | "secondary";
-
-/** Where a view container sits; the panel holds inputs by URI instead (ARCHITECTURE 4.1). */
-export type SideBar = Exclude<Location, "panel">;
-
-export const SIDE_BARS: readonly SideBar[] = ["sidebar", "secondary"];
-
-export const LOCATION_TITLES: Readonly<Record<Location, string>> = {
-  sidebar: "Primary Side Bar",
-  panel: "Panel",
-  secondary: "Secondary Side Bar",
-};
-
-export interface ViewContainer {
-  readonly id: string;
-  readonly title: string;
-  readonly icon: LucideIcon;
-  readonly location: SideBar;
-  readonly order?: number;
-}
-
-/** A view: a descriptor, so the user can move it to another container. */
-export interface View {
-  readonly id: string;
-  readonly title: string;
-  readonly container: string;
-  readonly when?: string;
-  readonly order?: number;
-  /** Drawn for the active space, keyed by it, so a view holds nothing of the space before. */
-  readonly component: ComponentType<{ readonly space: string }>;
-}
-
 export type Alignment = "left" | "right";
 
 /**
@@ -61,7 +28,7 @@ export interface StatusEntry {
   readonly tone?: Tone;
   /** The text in the quiet role: a fact more than a state. */
   readonly quiet?: boolean;
-  /** The context's colour behind the entry, as the rail's tile has it. */
+  /** The context's colour behind the entry, as the side bar's swatch has it. */
   readonly accent?: ContextColor;
   /** What hover shows, and the name of an entry with no text. */
   readonly tooltip?: string;
@@ -99,26 +66,89 @@ export interface Watermark {
   readonly component: ComponentType<{ readonly space: string }>;
 }
 
+/** The numbers at the end of a place's row. */
+export interface PlaceNumbers {
+  /** How many stand out, above zero, in their tone: what fails, what waits, what runs. */
+  readonly marked?: {
+    readonly tone: Tone;
+    readonly count: number;
+    /** What the tone says, for who does not see it: `failing`. */
+    readonly word: string;
+  };
+  /** How many there are. */
+  readonly total?: number;
+  /** Set while they are of the scope before, until their own come: they dim where those are late, and keep no row in place. */
+  readonly stale?: boolean;
+}
+
+/** A row of the side bar that opens an editor. */
+export interface Place {
+  /** The editor it opens. */
+  readonly uri: string;
+  readonly label: string;
+  /** What narrows it, quieter: `Failing`, `payments`. */
+  readonly detail?: string;
+  /** Its icon, or the letter that stands for what has none of its own. */
+  readonly icon: LucideIcon | string;
+  /** What types it in quick access, shown under the pointer: `:po`. */
+  readonly hint?: string;
+  readonly numbers?: PlaceNumbers;
+}
+
+/** A run of places: under a caption that folds it, or with none, by itself. */
+export interface PlaceGroup {
+  /** Unique in the side bar, since what a person folded is kept by it. */
+  readonly id: string;
+  readonly caption?: string;
+  /** Whether its rows show, as {@link Folds} says; they do where no caption folds it. */
+  readonly open?: boolean;
+  /** What its caption says of it while it is folded, such as how many fail. */
+  readonly numbers?: PlaceNumbers;
+  /** Its places with a total of 0 wait behind `N empty`. */
+  readonly foldsEmpty?: boolean;
+  readonly places: readonly Place[];
+  /** Groups within it, each a row that folds, before its places. */
+  readonly groups?: readonly PlaceGroup[];
+}
+
+/** What one source puts in the side bar. */
+export interface Places {
+  readonly groups: readonly PlaceGroup[];
+  /** More are on their way. */
+  readonly loading?: boolean;
+  /** Under the rows, such as why there are no more. */
+  readonly notice?: ReactNode;
+}
+
+/** Which groups of a space are open: what the person chose, else what the group starts as. */
+export interface Folds {
+  isOpen(group: string, byDefault: boolean): boolean;
+}
+
+/**
+ * What a feature puts in the side bar, as data (ARCHITECTURE 4.1): the
+ * places of every source are one list, and what a place opens opens in the
+ * editor area, so a feature that has more to go to adds a row.
+ */
+export interface PlaceSource {
+  readonly id: string;
+  /** From the top down, ascending. */
+  readonly order: number;
+  /** A hook: its places in the space, read while the side bar shows, and mounted anew for another space. */
+  readonly usePlaces: (space: string, folds: Folds) => Places;
+}
+
 interface Conditional<T> {
   readonly item: T;
   readonly when: When | undefined;
 }
 
-/** The view containers, views, status-bar items and watermarks that features contribute. */
+/** The status-bar items, watermarks and places that features contribute. */
 export class Views {
   readonly changes = new Changes();
-  readonly #containers = new Map<string, ViewContainer>();
-  readonly #views = new Map<string, Conditional<View>>();
   readonly #items = new Map<string, Conditional<StatusBarItem>>();
   readonly #watermarks = new Map<string, Conditional<Watermark>>();
-
-  registerContainer(container: ViewContainer): () => void {
-    return this.#add(this.#containers, container.id, container);
-  }
-
-  registerView(view: View): () => void {
-    return this.#add(this.#views, view.id, conditional(view));
-  }
+  readonly #places = new Map<string, PlaceSource>();
 
   registerStatusBarItem(item: StatusBarItem): () => void {
     return this.#add(this.#items, item.id, conditional(item));
@@ -128,49 +158,20 @@ export class Views {
     return this.#add(this.#watermarks, watermark.id, conditional(watermark));
   }
 
-  containers(location: SideBar): ViewContainer[] {
-    return [...this.#containers.values()]
-      .filter((container) => container.location === location)
-      .sort(byOrder);
+  registerPlaces(source: PlaceSource): () => void {
+    return this.#add(this.#places, source.id, source);
   }
 
-  container(id: string): ViewContainer | undefined {
-    return this.#containers.get(id);
+  /** The sources of the side bar's places, from the top down. */
+  places(): PlaceSource[] {
+    return [...this.#places.values()].sort((a, b) => a.order - b.order);
   }
 
-  view(id: string): View | undefined {
-    return this.#views.get(id)?.item;
-  }
-
-  allViews(): View[] {
-    return [...this.#views.values()].map(({ item }) => item);
-  }
-
-  /** Every `when` of a view, a status-bar item or a watermark. */
+  /** Every `when` of a status-bar item or a watermark. */
   whens(): string[] {
-    return [
-      ...this.#views.values(),
-      ...this.#items.values(),
-      ...this.#watermarks.values(),
-    ].flatMap(({ item }) => (item.when === undefined ? [] : [item.when]));
-  }
-
-  /**
-   * The views shown in a container: those placed there by the user, else by
-   * their descriptor, whose `when` holds.
-   */
-  viewsIn(
-    container: string,
-    placement: Readonly<Record<string, string>>,
-    lookup: Lookup,
-  ): View[] {
-    return [...this.#views.values()]
-      .filter(
-        ({ item }) => (placement[item.id] ?? item.container) === container,
-      )
-      .filter(({ when }) => !when || evaluate(when, lookup))
-      .map(({ item }) => item)
-      .sort(byOrder);
+    return [...this.#items.values(), ...this.#watermarks.values()].flatMap(
+      ({ item }) => (item.when === undefined ? [] : [item.when]),
+    );
   }
 
   statusBarItems(alignment: Alignment, lookup: Lookup): StatusBarItem[] {
@@ -212,11 +213,4 @@ function conditional<T extends { readonly when?: string }>(
     item,
     when: item.when === undefined ? undefined : parseWhen(item.when),
   };
-}
-
-function byOrder(
-  a: { readonly order?: number },
-  b: { readonly order?: number },
-) {
-  return (a.order ?? 0) - (b.order ?? 0);
 }

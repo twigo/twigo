@@ -97,7 +97,7 @@ export function registerTerminals(
       spaces.list.find((space) => space.id === input.space)?.contexts ?? [];
     if (context === undefined) return;
     const uri = terminalUri(input);
-    const watch = watchClose(editors, uri);
+    const watch = watchClose(workbench, uri);
     let created;
     try {
       created = await backend.invoke("terminal_create", {
@@ -175,11 +175,8 @@ export function registerTerminals(
     run: async (_args, lookup) => {
       const space = spaces.active;
       if (!space) return;
-      if (
-        spaces.state(space.id).parts.panel.visible &&
-        lookup("terminalFocus")
-      ) {
-        spaces.setPart(space.id, "panel", { visible: false });
+      if (spaces.state(space.id).panel.visible && lookup("terminalFocus")) {
+        spaces.setPanel(space.id, { visible: false });
         return;
       }
       const last = tabs.last(space.id);

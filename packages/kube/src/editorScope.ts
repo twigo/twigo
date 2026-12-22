@@ -23,7 +23,7 @@ export function listScope(
   return {
     namespaces,
     own: true,
-    tooltip: `This list shows ${scopeWords(namespaces).all} whatever the space's scope is`,
+    tooltip: `This list shows ${scopeWords(namespaces).all} whatever the cluster's scope is`,
   };
 }
 

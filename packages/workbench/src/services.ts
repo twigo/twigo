@@ -22,6 +22,7 @@ import { UserKeybindings } from "./keybindings/user";
 import { Lists } from "./lists/service";
 import { notifyError } from "./notifyError";
 import { CANCEL_COUNTDOWN, Operations, UNDO } from "./operations/service";
+import { SideBar } from "./parts/sideBar";
 import { PartSizes } from "./parts/sizes";
 import { announceProblem, dismissProblem } from "./problems/notice";
 import { Problems } from "./problems/service";
@@ -67,6 +68,7 @@ export class Workbench {
   readonly spaces: Spaces;
   readonly recent: RecentEditors;
   readonly sizes: PartSizes;
+  readonly sideBar: SideBar;
   readonly zoom: Zoom;
   readonly shellEnvironment: ShellEnvironmentStatus;
   readonly credentials: Credentials;
@@ -95,19 +97,15 @@ export class Workbench {
         if (!space) return;
         // A maximized panel covers the editor area, as VS Code's does until an
         // editor opens there.
-        this.spaces.setPart(
+        this.spaces.setPanel(
           space.id,
-          "panel",
           area === "panel" ? { visible: true } : { maximized: false },
         );
       },
       () => {
         const space = this.spaces.active;
         if (!space) return;
-        this.spaces.setPart(space.id, "panel", {
-          visible: false,
-          maximized: false,
-        });
+        this.spaces.setPanel(space.id, { visible: false, maximized: false });
       },
       (space, area) => {
         const state = this.spaces.state(space);
@@ -115,7 +113,7 @@ export class Workbench {
       },
       (area) => {
         const space = this.spaces.active;
-        const panel = space && this.spaces.state(space.id).parts.panel;
+        const panel = space && this.spaces.state(space.id).panel;
         const visible = panel?.visible ?? false;
         return area === "panel" ? visible : !(visible && panel?.maximized);
       },
@@ -160,6 +158,7 @@ export class Workbench {
     );
     this.recent = new RecentEditors(this.editors, this.spaces);
     this.sizes = new PartSizes(state);
+    this.sideBar = new SideBar(state);
     this.zoom = new Zoom(state);
     this.shellEnvironment = new ShellEnvironmentStatus(backend, this.keys);
     this.credentials = new Credentials(backend, this.spaces, (error) => {
@@ -206,7 +205,7 @@ export class Workbench {
     );
   }
 
-  /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a tile's menu is about. */
+  /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a cluster row's menu is about. */
   actions(menu: MenuId, lookup: Lookup, args?: unknown): ActionGroups {
     return menuActions(this, menu, lookup, args);
   }

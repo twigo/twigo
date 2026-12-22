@@ -143,7 +143,7 @@ pub(crate) fn all() -> &'static [Entry] {
             entry::<OpenArgs, OpenResult>(
                 "open_in_twigo",
                 "Opens what `view` says in Twigo's window for the person, in the context's \
-                 space. It opens only what this agent may read, and tells whether a Twigo window \
+                 cluster. It opens only what this agent may read, and tells whether a Twigo window \
                  was open to show it.",
                 true,
                 |agent, args| Box::pin(agent.open(args)),

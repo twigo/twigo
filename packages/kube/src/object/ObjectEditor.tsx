@@ -359,14 +359,15 @@ function ObjectPage({
                 />
               )}
               {...(opened !== undefined && {
-                kept: (problem: ObjectProblem) => (
+                kept: (problem: ObjectProblem | undefined) => (
                   <YamlTab
                     edits={edits}
                     uri={uri}
                     space={input.space}
                     json={opened}
                     statusLocked={statusLocked}
-                    gone={problem}
+                    away
+                    problem={problem}
                     onReopen={onReopen}
                   />
                 ),

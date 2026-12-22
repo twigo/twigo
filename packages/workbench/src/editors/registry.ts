@@ -100,7 +100,7 @@ export interface OpenOptions {
   /**
    * The open did not come from the person's own act, such as the answer to a
    * request, or the person's keys belong to a list that goes on, such as the
-   * explorer's. The editor then takes the focus only from the page and from
+   * side bar's. The editor then takes the focus only from the page and from
    * the dock's own elements, never from anything outside the editors or from
    * another editor's content. Without it the person asked, and the editor
    * opened takes the focus from whatever held it but a field outside the

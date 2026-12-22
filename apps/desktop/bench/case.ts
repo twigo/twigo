@@ -38,7 +38,7 @@ interface ListSpec {
   filter?: string;
   /**
    * Holds the list until the home's upstreams have lingered out before it
-   * reports it settled, so that the memory sampled is the list's own.
+   * reports it settled, so that the memory sampled holds nothing of the home.
    */
   homeLingeredOut?: boolean;
 }

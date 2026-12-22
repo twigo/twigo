@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 
 /** The colours a person may give a context (ARCHITECTURE 4.2). */
@@ -15,33 +14,26 @@ const TINT: Readonly<Record<TileColor, string>> = {
 };
 
 /**
- * Two letters on the tint of a colour, as the rail draws a space and the
- * pickers draw a space or a context; without a colour, quieter on the card.
- * What it holds, such as a status dot, sits over it. With a `label` its
- * letters are an image of what it stands for, so that a control that holds the
- * tile takes its name from it.
+ * Two letters on the tint of a colour, as a space's home and the pickers draw
+ * a space or a context; without a colour, quieter on the card. The name beside
+ * it says what it stands for.
  */
 export function Tile({
   letters,
-  label,
   color,
   size = "md",
   className,
-  children,
 }: {
   letters: string;
-  /** What the letters stand for: the tile's name as an image. */
-  label?: string;
   color: TileColor | undefined;
-  /** `sm` in a row, `md` on the rail. */
+  /** `sm` in a row. */
   size?: "sm" | "md";
   className?: string;
-  children?: ReactNode;
 }) {
   return (
     <span
       className={cn(
-        "relative flex shrink-0 items-center justify-center font-medium",
+        "flex shrink-0 items-center justify-center font-medium",
         size === "md"
           ? "size-8 rounded-md text-2xs"
           : "size-5 rounded-sm text-[9px] leading-[13px] font-semibold",
@@ -49,14 +41,7 @@ export function Tile({
         className,
       )}
     >
-      {label === undefined ? (
-        letters
-      ) : (
-        <span role="img" aria-label={label}>
-          {letters}
-        </span>
-      )}
-      {children}
+      {letters}
     </span>
   );
 }

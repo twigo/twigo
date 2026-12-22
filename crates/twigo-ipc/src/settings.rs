@@ -207,7 +207,7 @@ fn described_values(schema: &Schema) -> Option<(Vec<Value>, Vec<Value>)> {
     Some((values, descriptions))
 }
 
-/// What the saved forwards of a space do when Twigo starts.
+/// What the saved forwards of a cluster do when Twigo starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ForwardsOnStart {

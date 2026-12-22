@@ -67,10 +67,10 @@ impl Item for Object {
 /// (`printed::keeps_stamp`): the webview counts those ages back from the
 /// stamp, so a row printed again sends nothing. A changed age, or a
 /// repeated event's `0s`, takes the new stamp.
-fn keep_received<T: Item>(columns: Option<&[Column]>, item: &mut T, held: Option<&Arc<T>>) {
-    let Some(held) = held.filter(|held| held.cells().len() == item.cells().len()) else {
+fn keep_received<T: Item>(columns: Option<&[Column]>, item: &mut T, held: &T) {
+    if held.cells().len() != item.cells().len() {
         return;
-    };
+    }
     fn text(cell: &Cell) -> Option<&str> {
         match cell {
             Cell::Text(text) => Some(text),
@@ -91,22 +91,31 @@ fn keep_received<T: Item>(columns: Option<&[Column]>, item: &mut T, held: Option
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RowKey {
-    Uid(Box<str>),
+    Uid(Arc<str>),
     /// Objects the server builds without a uid, such as ComponentStatus.
-    Name {
-        namespace: Option<Box<str>>,
-        name: Box<str>,
-    },
+    Name(Box<Named>),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Named {
+    pub namespace: Option<Box<str>>,
+    pub name: Box<str>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<RowKey>() == 16,
+    "a key that grows past 16 bytes widens the store's map and every list view's: 16 bytes more cost 512 KB in each at 20,000 rows"
+);
 
 impl RowKey {
     pub fn of(meta: &Meta) -> Self {
         match &meta.uid {
-            Some(uid) => RowKey::Uid(uid.clone()),
-            None => RowKey::Name {
+            Some(uid) => RowKey::Uid(Arc::clone(uid)),
+            None => RowKey::Name(Box::new(Named {
                 namespace: meta.namespace.clone(),
                 name: meta.name.clone(),
-            },
+            })),
         }
     }
 }
@@ -213,6 +222,20 @@ impl<T> Contents<T> {
     }
 }
 
+impl<T: Item> Contents<T> {
+    /// Gives `item` what it keeps of the one it replaces, its stamp and its uid, which the item
+    /// and every key of it then share, and answers its key.
+    fn keep(&self, item: &mut T) -> RowKey {
+        let key = RowKey::of(item.meta());
+        let Some((key, held)) = self.items.get_key_value(&key) else {
+            return key;
+        };
+        keep_received(self.columns.as_deref(), item, held);
+        item.meta_mut().uid.clone_from(&held.meta().uid);
+        key.clone()
+    }
+}
+
 impl<T: Item> Store<T> {
     pub fn is_empty(&self) -> bool {
         self.contents().items.is_empty()
@@ -223,14 +246,9 @@ impl<T: Item> Store<T> {
     }
 
     pub fn upsert(&self, mut item: T) {
-        let key = RowKey::of(item.meta());
         let mut contents = self.contents();
         inject::check("store lock");
-        keep_received(
-            contents.columns.as_deref(),
-            &mut item,
-            contents.items.get(&key),
-        );
+        let key = contents.keep(&mut item);
         let change = match contents.items.insert(key.clone(), Arc::new(item)) {
             Some(_) => Change::Modified,
             None => Change::Added,
@@ -255,14 +273,7 @@ impl<T: Item> Store<T> {
 
     /// Inserts `item` into `items`, as a relist collects them.
     pub fn collect(&self, items: &mut Items<T>, mut item: T) {
-        let key = RowKey::of(item.meta());
-        let contents = self.contents();
-        keep_received(
-            contents.columns.as_deref(),
-            &mut item,
-            contents.items.get(&key),
-        );
-        drop(contents);
+        let key = self.contents().keep(&mut item);
         items.insert(key, Arc::new(item));
     }
 
@@ -540,6 +551,39 @@ mod tests {
         assert_eq!(reset(store.drain(&feed)), ["b"]);
         store.set_columns(Some(&columns));
         assert_eq!(changed(store.drain(&feed)), []);
+    }
+
+    #[test]
+    fn a_row_and_its_keys_share_one_uid_through_a_change_and_a_relist() {
+        let store = Store::default();
+        let feed = store.feed();
+        store.upsert(row("a", "1"));
+        store.drain(&feed);
+        let share = |key: &RowKey, row: &Row| match (key, &row.meta.uid) {
+            (RowKey::Uid(key), Some(uid)) => Arc::ptr_eq(key, uid),
+            _ => false,
+        };
+
+        store.upsert(row("a", "2"));
+        let Drained::Changed(changes) = store.drain(&feed) else {
+            panic!("a reset");
+        };
+        let (key, Some(changed)) = &changes[0] else {
+            panic!("a deletion");
+        };
+        assert!(share(key, changed), "the key a reader gets");
+        let shared = || {
+            let contents = store.contents();
+            contents.items.iter().all(|(key, row)| share(key, row))
+        };
+        assert!(shared(), "changed");
+
+        let mut items = Items::new();
+        store.collect(&mut items, row("a", "3"));
+        store.replace(items);
+        assert!(shared(), "relisted");
+        store.upsert(row("a", "4"));
+        assert!(shared(), "changed since");
     }
 
     fn printing(columns: &[(&str, bool)]) -> Store<Row> {

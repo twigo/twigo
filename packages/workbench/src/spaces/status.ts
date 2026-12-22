@@ -2,8 +2,8 @@ import type { Tone } from "@twigo/ui";
 import { Changes } from "../changes";
 
 /**
- * A count of what fails in a space, above zero, drawn on its tile in the
- * error tone, with what it counts in words for the tile's name and tooltip
+ * A count of what fails in a space, above zero, drawn in its row in the
+ * error tone, with what it counts in words for the row's name and tooltip
  * (`2 pods failing`) and what it leaves out for the tooltip, or why the space
  * has none.
  */
@@ -15,16 +15,31 @@ export type SpaceCount =
     }
   | { readonly uncounted: string };
 
+/**
+ * How what runs in a space stands, as the bar under the active cluster's
+ * name draws it, and in words for the bar's name:
+ * `412 pods, 3 failing, 1 pending`.
+ */
+export interface SpaceHealth {
+  readonly failing: number;
+  readonly pending: number;
+  readonly healthy: number;
+  readonly words: string;
+}
+
 export interface SpaceConnection {
   readonly tone: Tone;
-  /** Says the state in words, for the tile's tooltip: `Reconnecting`. */
+  /** Says the state in words, for the row's tooltip: `Reconnecting`. */
   readonly label: string;
   /** The version of what the space reaches, once known: `v1.33.4`. */
   readonly version?: string;
+  /** Of a space that is not reached only why it has no count: one from before is old. */
   readonly failing?: SpaceCount;
+  /** Known only while the side bar shows, of the active space while it is reached. */
+  readonly health?: SpaceHealth;
 }
 
-/** What a feature knows about a space's connection, for its rail tile. */
+/** What a feature knows about a space's connection, for its row in the side bar. */
 export interface SpaceStatusProvider {
   readonly changes: Changes;
   status(space: string): SpaceConnection | undefined;
@@ -32,7 +47,7 @@ export interface SpaceStatusProvider {
 
 /**
  * The connection of each space as features report it (ARCHITECTURE 4.2):
- * the workbench draws it on the rail without knowing what connects.
+ * the workbench draws it in the side bar without knowing what connects.
  */
 export class SpaceStatus {
   readonly changes = new Changes();

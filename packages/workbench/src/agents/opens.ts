@@ -21,12 +21,12 @@ export interface Opened {
  * What agents open in the window (ARCHITECTURE 4.3, 6.6). An agent opens
  * while the person may be typing, so while the window has the focus an open
  * moves nothing the person uses: the editor joins its space as a tab that is
- * not active, the space joins the rail, and the status bar tells of the
- * newest until the person goes there, by Show or to its tab, or ten minutes
- * pass. While another app has it, the open goes there as the person's own
- * would, and no editor takes the keys: they stay where the person left them
- * in the window, or on the page where the open took that away, until the
- * person presses a key or a pointer button there.
+ * not active, the space joins the side bar, and the status bar tells of the
+ * newest until the person goes there, by Show or to its tab, closes its
+ * cluster, or ten minutes pass. While another app has it, the open goes there
+ * as the person's own would, and no editor takes the keys: they stay where
+ * the person left them in the window, or on the page where the open took that
+ * away, until the person presses a key or a pointer button there.
  */
 export class AgentOpens {
   readonly changes = new Changes();
@@ -44,6 +44,9 @@ export class AgentOpens {
     };
     editors.changes.subscribe(seen);
     spaces.changes.subscribe(seen);
+    spaces.onClose((space) => {
+      if (this.#told?.space.id === space) this.#drop();
+    });
   }
 
   /** The open the status bar tells of. */

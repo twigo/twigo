@@ -11,7 +11,6 @@ import ukrainian from "../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import us from "../../../crates/twigo-keyboard/layouts/us.json";
 import { markKeys } from "./rollout/keys";
 import {
-  KIND,
   parseWhen,
   keysOf,
   type Lookup,
@@ -102,7 +101,7 @@ test("every built-in binding and menu item names a registered command", async ()
   expect(named.filter((id) => !commands.get(id))).toEqual([]);
 });
 
-test("the forward commands are public, and the palette offers them only where a forward is in hand, Open only from the Port forwards view", async () => {
+test("the forward commands are public, and the palette offers them only where a forward is in hand, Open only from the Port forwards page", async () => {
   const workbench = await app();
   const own = [
     "k8s.forward.openTab",
@@ -147,13 +146,6 @@ test("every command id has the shape of a dotted camelCase name", async () => {
       .map(({ id }) => id)
       .filter((id) => !COMMAND.test(id)),
   ).toEqual([]);
-});
-
-test("every view id is lower case with hyphens", async () => {
-  const { views } = await app();
-  const ids = views.allViews().map(({ id }) => id);
-  expect(ids.length).toBeGreaterThan(1);
-  expect(ids.filter((id) => !KIND.test(id))).toEqual([]);
 });
 
 function publicKeys(): string {

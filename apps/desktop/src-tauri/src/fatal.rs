@@ -11,7 +11,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use twigo_core::Core;
 
 const TITLE: &str = "Twigo must restart";
-const MESSAGE: &str = "Twigo ran into an internal error that it cannot recover from.\n\nWhat happened is in its log. Restart brings back your spaces and your forwards.";
+const MESSAGE: &str = "Twigo ran into an internal error that it cannot recover from.\n\nWhat happened is in its log. Restart brings back your clusters and your forwards.";
 const RESTART: &str = "Restart";
 const QUIT: &str = "Quit";
 

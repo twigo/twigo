@@ -27,7 +27,7 @@ export function PanelArea() {
   useChanges(editors.changes);
   const space = spaces.active;
   const ref = useRef<HTMLDivElement>(null);
-  const panel = space ? spaces.state(space.id).parts.panel : undefined;
+  const panel = space ? spaces.state(space.id).panel : undefined;
   const visible = panel?.visible ?? false;
   const maximized = visible && (panel?.maximized ?? false);
   const occupied = editors.holds("panel");

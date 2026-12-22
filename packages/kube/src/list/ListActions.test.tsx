@@ -50,7 +50,7 @@ const strip = () => {
 };
 const grid = () => screen.getByRole("grid");
 const actions = () => {
-  const pin = screen.getByRole("button", { name: /to the explorer$/ });
+  const pin = screen.getByRole("button", { name: /to the side bar$/ });
   if (!pin.parentElement) throw new Error("no actions");
   return pin.parentElement;
 };
@@ -70,7 +70,7 @@ function laidOut(narrowed: (row: HTMLElement) => number = () => 0) {
     configurable: true,
     get(this: HTMLElement) {
       return this ===
-        screen.queryByRole("button", { name: /to the explorer$/ })
+        screen.queryByRole("button", { name: /to the side bar$/ })
           ?.parentElement
         ? (TAKES[stageOf(this)] ?? 0) - narrowed(this)
         : 0;

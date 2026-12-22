@@ -22,6 +22,7 @@ mod printed;
 pub mod request;
 pub mod store;
 pub mod table;
+pub mod totals;
 mod upstream;
 pub mod view;
 pub mod writes;

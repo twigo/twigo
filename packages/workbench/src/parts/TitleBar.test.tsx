@@ -15,11 +15,13 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
+import type { Platform } from "../keybindings/chord";
 import { Changes } from "../changes";
 import type { EditorScope } from "../editors/registry";
 import { confirmAsking, inWorkbench, nameOf, tabOf } from "../testing";
 import { EditorArea } from "./EditorArea";
 import { TitleBar } from "./TitleBar";
+import { TRAFFIC_LIGHTS } from "./titleBarStage";
 
 const unsized = globalThis.ResizeObserver;
 const watching = new Set<{
@@ -102,8 +104,15 @@ function protecting(): FakeBackend {
   return fake;
 }
 
+/** A workbench whose side bar is hidden, so that the bar says the space. */
+async function bare(fake: FakeBackend, platform?: Platform) {
+  const workbench = await testWorkbench(fake, platform);
+  workbench.sideBar.show(false);
+  return workbench;
+}
+
 async function mounted(fake: FakeBackend = threeSpaces()) {
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   const view = render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return { workbench, ...view };
 }
@@ -115,9 +124,52 @@ test("the whole title bar drags the window, its controls excepted", async () => 
   ).not.toBeNull();
 });
 
+test("with the side bar shown the bar says neither the space, its mode nor its colour, and keeps no room; hidden, it says them after the window's buttons and the button that shows the side bar", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { container } = render(<TitleBar />, {
+    wrapper: inWorkbench(workbench),
+  });
+  await settled();
+  const header = () => container.querySelector("header");
+  const room = () =>
+    (header()?.firstElementChild as HTMLElement).style.paddingLeft;
+  const said = () => [
+    screen.queryByRole("button", { name: /^Switch cluster/ }) !== null,
+    screen.queryByRole("button", { name: /^Mode of/ }) !== null,
+    header()?.getAttribute("data-color") ?? null,
+    screen.queryByRole("button", { name: "Show the side bar" }) !== null,
+  ];
+  expect(said()).toEqual([false, false, null, false]);
+  expect(room()).toBe("0px");
+  expect(
+    screen.getByRole("button", { name: /^Select namespace/ }),
+  ).not.toBeNull();
+
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  expect(said()).toEqual([true, true, "red", true]);
+  expect(room()).toBe(`${String(TRAFFIC_LIGHTS)}px`);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show the side bar" }));
+  expect(workbench.sideBar.shown).toBe(true);
+  expect(said()).toEqual([false, false, null, false]);
+});
+
+test("only macOS keeps room for the window's buttons", async () => {
+  const workbench = await bare(threeSpaces(), "linux");
+  const { container } = render(<TitleBar />, {
+    wrapper: inWorkbench(workbench),
+  });
+  expect(
+    (container.querySelector("header")?.firstElementChild as HTMLElement).style
+      .paddingLeft,
+  ).toBe("0px");
+});
+
 test("the breadcrumb names the space and its scope and opens their pickers", async () => {
   const { workbench } = await mounted();
-  const space = screen.getByRole("button", { name: "Switch space, prod-eu" });
+  const space = screen.getByRole("button", { name: "Switch cluster, prod-eu" });
   expect(space.textContent).toBe("prod-eu");
   expect(space.querySelector("[data-color]")).toBeNull();
   expect(
@@ -144,7 +196,7 @@ test("the breadcrumb follows the space and its namespace scope", async () => {
       namespaces: ["payments"],
     }));
   });
-  const space = screen.getByRole("button", { name: "Switch space, staging" });
+  const space = screen.getByRole("button", { name: "Switch cluster, staging" });
   expect(space.textContent).toBe("staging");
   expect(
     screen.getByRole("button", { name: "Select namespace, payments" })
@@ -355,7 +407,7 @@ test("under a policy file the popover names the rule and offers no way around it
       },
     }),
   );
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -389,7 +441,7 @@ test("while the person's protection file cannot be read the popover says why and
       friction: { kind: "typed", text: "protection.json" },
     }),
   );
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -580,7 +632,7 @@ async function inLongSpace() {
   fake.reply("spaces_list", [
     space("all", ["prod-eu", "staging", "dev", "qa", "kind-local"]),
   ]);
-  const workbench = await testWorkbench(fake);
+  const workbench = await bare(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return workbench;
 }
@@ -596,8 +648,8 @@ const parts = (label: string) =>
 test("a long name is cut in the middle: the first characters and the end stay, 28 in all, and a short one is whole", async () => {
   await inLongSpace();
   const name = "prod-eu + staging + dev + qa + kind-local";
-  expect(named("Switch space").textContent).toBe(name);
-  expect(parts("Switch space")).toEqual([
+  expect(named("Switch cluster").textContent).toBe(name);
+  expect(parts("Switch cluster")).toEqual([
     "prod-eu + stagin",
     "g + dev + qa ",
     "+ kind-local",
@@ -605,8 +657,8 @@ test("a long name is cut in the middle: the first characters and the end stay, 2
   cleanup();
 
   await mounted();
-  expect(parts("Switch space")).toEqual([]);
-  expect(named("Switch space").textContent).toBe("prod-eu");
+  expect(parts("Switch cluster")).toEqual([]);
+  expect(named("Switch cluster").textContent).toBe("prod-eu");
 });
 
 test("the first namespace is cut in the middle too, its end staying, and All namespaces is never cut", async () => {
@@ -638,7 +690,7 @@ test("with no active space the bar shows Go to whole, whatever the last space's 
     workbench.spaces.changes.emit();
   });
   measure(590);
-  expect(screen.queryByRole("button", { name: /^Switch space/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Switch cluster/ })).toBeNull();
   expect(goTo().textContent).toBe("Go to⌘P");
 });
 
@@ -646,7 +698,7 @@ let shown: EditorScope | undefined;
 const scoped = new Changes();
 
 async function withEditors() {
-  const workbench = await testWorkbench(threeSpaces());
+  const workbench = await bare(threeSpaces());
   workbench.editors.register({
     kind: "note",
     title: nameOf,
@@ -733,7 +785,7 @@ test("the editor's title is cut in the middle at its floor, its end staying, and
 });
 
 const PLACED = "twigo://prod-eu/placed/deployments";
-const SAYS = "This list shows payments, auth whatever the space's scope is";
+const SAYS = "This list shows payments, auth whatever the cluster's scope is";
 
 test("an editor with namespaces of its own puts them in the breadcrumb as a fact marked with a pin, in place of the space's scope, and its tab says them", async () => {
   shown = { namespaces: ["payments", "auth"], tooltip: SAYS, own: true };

@@ -139,7 +139,7 @@ test("the forwards of other spaces are not counted", async () => {
   expect(entry()).toBeNull();
 });
 
-test("a click on the entry shows the Port forwards in the side bar", async () => {
+test("a click on the entry opens the Port forwards page", async () => {
   const { workbench } = await mounted(restored());
   expect(screen.queryByRole("grid", { name: "Port forwards" })).toBeNull();
   const button = entry();
@@ -147,9 +147,7 @@ test("a click on the entry shows the Port forwards in the side bar", async () =>
   fireEvent.click(button);
   await settle(6);
   screen.getByRole("grid", { name: "Port forwards" });
-  expect(workbench.spaces.state("prod-eu").parts.sidebar.container).toBe(
-    "kube.forwards",
-  );
+  expect(workbench.editors.active).toBe("twigo://prod-eu/forwards");
 });
 
 test("stopping the last running forward takes the entry away", async () => {

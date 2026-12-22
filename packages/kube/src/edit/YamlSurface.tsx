@@ -127,7 +127,7 @@ export function YamlSurface({
             <EditActions edits={edits} uri={uri} menus={["edit/preview"]} />
           }
         >
-          It came while you were in another space.
+          It came while you were in another cluster.
         </Banner>
       )}
       {answered && barred && (

@@ -1,4 +1,4 @@
-//! The rail's count of each connected space's failing pods, read from a
+//! The side bar's count of each connected space's failing pods, read from a
 //! script that answers each namespace's pods as a Table without objects and
 //! notes when each read came.
 //!
@@ -20,7 +20,8 @@ use twigo_cache::request::Selectors;
 use twigo_core::testing::{self, Script, TestCore};
 use twigo_core::{Started, Window, Windows};
 use twigo_ipc::{
-    ErrorCode, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil, ViewState,
+    CountKinds, CountedKind, ErrorCode, Gvr, KindCount, SpaceScope, SpaceTrouble, Trouble,
+    TroubleQuery, TroubleUntil, ViewState,
 };
 
 /// What each namespace's pods answer: their statuses, or a status code.
@@ -254,6 +255,26 @@ async fn two_spaces_are_never_read_at_once_whatever_pages_follow_them() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cluster_that_does_not_answer_holds_up_no_other_count_as_the_page_follows_anew() {
+    let server = Server::default();
+    server.answer("b", Pods::Statuses(vec!["Error"]));
+    let script = server.script(|line| line.starts_with("GET /api/v1/namespaces/a/"));
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = core(&testing::kubeconfig(&[], None), data.path(), &script).await;
+    for context in ["kind-a", "kind-b"] {
+        core.space_open(context).await.unwrap();
+        core.cluster_version(context).await.unwrap();
+    }
+    let main = windows.open("main");
+    let spaces = [("kind-a", "a"), ("kind-b", "b")];
+    for _ in 0..30 {
+        let _sent = follow(&core, &main, query(None, &spaces)).await;
+        tokio::time::sleep(Duration::from_secs(11)).await;
+    }
+    assert_eq!(server.of("b").len(), 5, "once a minute, from the second on");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_401_stops_a_space_until_it_is_active_again_and_a_403_stops_it_for_its_clients() {
     let server = Server::default();
     server.answer("a", Pods::Refused(401));
@@ -468,6 +489,22 @@ async fn a_count_runs_no_credential_plugin() {
     assert_eq!(
         code(&troubles, "kind-p"),
         Some(ErrorCode::CredentialsNotKept)
+    );
+    let of_kinds = CountKinds {
+        space: "kind-p".to_owned(),
+        namespaces: vec!["a".to_owned()],
+        kinds: vec![CountedKind {
+            gvr: Gvr {
+                group: String::new(),
+                version: "v1".to_owned(),
+                resource: "pods".to_owned(),
+            },
+            namespaced: true,
+        }],
+    };
+    assert_eq!(
+        core.kinds_count(of_kinds).await.unwrap(),
+        [KindCount::Unknown]
     );
     assert_eq!(runs(), 1, "the expired credential is not got again");
     assert!(server.reads().is_empty());

@@ -44,3 +44,19 @@ export class KnownMeasures {
 function key(space: string, { group, resource }: Gvr): string {
   return `${space}\n${group}/${resource}`;
 }
+
+/**
+ * The column choices a query carries, which its text filter reads: none
+ * without a text, since they then change no rows, and none of a measure's
+ * column, which the filter never reads.
+ */
+export function readColumns(
+  columns: Readonly<Record<string, boolean>>,
+  measured: ReadonlySet<string>,
+  text: string,
+): Record<string, boolean> | null {
+  const choices = Object.entries(columns).filter(
+    ([name]) => !measured.has(name),
+  );
+  return text !== "" && choices.length > 0 ? Object.fromEntries(choices) : null;
+}

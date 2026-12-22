@@ -8,7 +8,7 @@ use twigo_kube::client::{Budgets, Class, Clients};
 use super::access::list_access;
 use super::*;
 use crate::decode::{Decode, DecodeError, Event, Page};
-use crate::fake::{Fake, Streams};
+use crate::fake::{Fake, Streams, switching};
 use crate::meta::MetaDecoder;
 use crate::printed::Printed;
 use crate::store::Item;
@@ -1767,33 +1767,13 @@ async fn a_relist_that_falls_back_keeps_its_rows_until_its_pages_end() {
     assert_eq!(names(&pods), ["p2", "p3"]);
 }
 
-fn switching(fake: &Fake) -> (Hub, Arc<Clients>, impl Fn()) {
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-    let first = fake.clients(Budgets::default());
-    let second = fake.clients(Budgets::default());
-    let switched = Arc::new(AtomicBool::new(false));
-    let connect: Connect = {
-        let (first, switched) = (Arc::clone(&first), Arc::clone(&switched));
-        Arc::new(move |_context| {
-            let clients = Arc::clone(if switched.load(Relaxed) {
-                &second
-            } else {
-                &first
-            });
-            Box::pin(async move { Ok(clients) })
-        })
-    };
-    (Hub::new(connect), first, move || {
-        switched.store(true, Relaxed)
-    })
-}
-
 #[tokio::test(start_paused = true)]
 async fn rebuilt_clients_forget_a_refusal_and_a_retirement_keeps_it() {
     let fake = Fake::default();
     fake.streams("", Streams::NoWatchList);
     fake.add("pods", Some("a"), "p1");
-    let (hub, first, switch) = switching(&fake);
+    let first = fake.clients(Budgets::default());
+    let (hub, switch) = switching(&first, fake.clients(Budgets::default()));
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
     assert_eq!(streamed(&fake, PODS_A), 1);
@@ -1811,11 +1791,83 @@ async fn rebuilt_clients_forget_a_refusal_and_a_retirement_keeps_it() {
     );
 
     switch();
-    first.connections().abandon();
     sleep(Duration::from_secs(10)).await;
     assert_eq!(streamed(&fake, PODS_A), 2, "new clients ask again");
     assert_eq!(paged(&fake, PODS_A), 3);
     ready(&mut pods).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn rebuilt_clients_keep_the_rows_of_their_cluster_and_start_over_on_another() {
+    #[derive(Debug)]
+    enum Before {
+        Watched,
+        Unauthorized,
+        OutOfReach,
+    }
+    let connecting = ViewState::Connecting { cause: None };
+    for (cluster, stood, rows, state) in [
+        ("one", Before::Watched, vec!["old"], ViewState::Relisting),
+        ("one", Before::OutOfReach, vec!["old"], ViewState::Relisting),
+        ("another", Before::Watched, vec![], connecting.clone()),
+        ("another", Before::Unauthorized, vec![], connecting.clone()),
+        ("another", Before::OutOfReach, vec![], connecting),
+    ] {
+        let (before, after) = (Fake::default(), Fake::default());
+        before.add("pods", Some("a"), "old");
+        after.add("pods", Some("a"), "new");
+        after.streams("", Streams::NoWatchList);
+        after.state().body_takes = Duration::from_secs(5);
+        let first = before.clients_reaching(Budgets::default(), "one");
+        let second = after.clients_reaching(Budgets::default(), cluster);
+        let (hub, switch) = switching(&first, second);
+        let mut pods = hub.rows(query(&["a"])).await.unwrap();
+        ready(&mut pods).await;
+        match stood {
+            Before::Watched => {}
+            Before::Unauthorized => {
+                before.state().unauthorized.insert(PODS_A.to_owned());
+                before.end_watches();
+                until(&mut pods, |state| *state == ViewState::Unauthorized).await;
+            }
+            Before::OutOfReach => {
+                before.state().refused = true;
+                first.connections().retire();
+                before.end_watches();
+                // Its pauses are the longest by now.
+                sleep(Duration::from_secs(60)).await;
+            }
+        }
+
+        switch();
+        let mut again = hub.rows(query(&["a"])).await.unwrap();
+        sleep(Duration::from_millis(10)).await;
+        assert_eq!(names(&again), rows, "{cluster}, {stood:?}");
+        assert_eq!(again.state(), state, "{cluster}, {stood:?}");
+        assert_eq!(again.listed(), !rows.is_empty());
+
+        ready(&mut again).await;
+        assert_eq!(names(&again), ["new"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_ends_with_the_clients_that_met_it() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().forbidden.insert(PODS_A.to_owned());
+    let first = fake.clients(Budgets::default());
+    let (hub, switch) = switching(&first, fake.clients(Budgets::default()));
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| {
+        matches!(state, ViewState::Forbidden { .. })
+    })
+    .await;
+
+    fake.state().forbidden.clear();
+    switch();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(names(&pods), ["p1"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2148,12 +2200,12 @@ async fn a_name_that_can_be_no_path_segment_is_refused() {
 async fn a_poll_leaves_clients_abandoned_meanwhile() {
     let fake = Fake::default();
     fake.state().unwatchable.insert("pods".to_owned());
-    let (hub, first, switch) = switching(&fake);
+    let first = fake.clients(Budgets::default());
+    let (hub, switch) = switching(&first, fake.clients(Budgets::default()));
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
     let lists = fake.count("limit=500");
     switch();
-    first.connections().abandon();
     sleep(Duration::from_secs(1)).await;
     assert_eq!(
         fake.count("limit=500"),

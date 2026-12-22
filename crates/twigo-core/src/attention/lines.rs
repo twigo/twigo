@@ -27,7 +27,7 @@ use crate::last_line::{Cache, Instance, KEPT, passes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Chosen {
-    uid: Box<str>,
+    uid: Arc<str>,
     name: Box<str>,
     namespace: Box<str>,
     restarts: u32,
@@ -49,7 +49,7 @@ impl Chosen {
 }
 
 /// A pod by its uid and its restart count, which a read answers for.
-type Key = (Box<str>, u32);
+type Key = (Arc<str>, u32);
 
 struct Pod {
     /// The last answer, which every item shows, and the restart count it was read at.
@@ -71,7 +71,7 @@ type Read = BoxFuture<'static, Result<Option<FindingLogs>, Unanswered>>;
 
 #[derive(Default)]
 struct Held {
-    answers: HashMap<String, HashMap<Box<str>, Pod>>,
+    answers: HashMap<String, HashMap<Arc<str>, Pod>>,
     /// The reads on their way, which an item that wants one polls in place of making its own, for
     /// as long as an item holds it.
     reading: HashMap<(String, Key), WeakShared<Read>>,

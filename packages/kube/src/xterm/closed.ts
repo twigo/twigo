@@ -1,22 +1,29 @@
-import type { Workbench } from "@twigo/workbench";
+import { parseAddress, type Workbench } from "@twigo/workbench";
 
 /**
- * Tells whether the editor at `uri` closes from now until `stop`, so that a
- * session whose answer comes after the person closed the tab is closed too
- * and does not open the tab again.
+ * Tells whether the editor at `uri`, or its cluster, closes from now until
+ * `stop`, so that a session whose answer comes after the person closed either
+ * is closed too and does not open the tab again.
  */
 export function watchClose(
-  editors: Pick<Workbench["editors"], "onClose">,
+  { editors, spaces }: Pick<Workbench, "editors" | "spaces">,
   uri: string,
 ): { readonly closed: boolean; readonly stop: () => void } {
   let closed = false;
-  const stop = editors.onClose((each) => {
-    if (each === uri) closed = true;
-  });
+  const stops = [
+    editors.onClose((each) => {
+      if (each === uri) closed = true;
+    }),
+    spaces.onClose((space) => {
+      if (parseAddress(uri)?.space === space) closed = true;
+    }),
+  ];
   return {
     get closed() {
       return closed;
     },
-    stop,
+    stop: () => {
+      for (const stop of stops) stop();
+    },
   };
 }

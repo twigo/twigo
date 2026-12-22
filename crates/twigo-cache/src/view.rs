@@ -64,8 +64,11 @@ pub struct QueryView {
     spec: Spec,
     layout: Layout,
     rows: HashMap<RowKey, Tracked>,
-    index: BTreeSet<Entry>,
-    counts: HashMap<Box<str>, u32>,
+    /// How many of them the values keep.
+    kept: u32,
+    /// The order of those, from the first window that reads rows: a view that only counts has none.
+    index: Option<BTreeSet<Entry>>,
+    counts: HashMap<Arc<str>, u32>,
     /// In the index's order, so the groups' rows add up to their place in it.
     groups: BTreeMap<GroupKey, Group>,
     window: (u32, u32),
@@ -92,7 +95,8 @@ impl QueryView {
             spec,
             layout,
             rows: HashMap::new(),
-            index: BTreeSet::new(),
+            kept: 0,
+            index: None,
             counts: HashMap::new(),
             groups: BTreeMap::new(),
             window: (0, 0),
@@ -124,6 +128,9 @@ impl QueryView {
                     Some(held) => held,
                     None => self.forget_rows(),
                 };
+                if self.spec.takes_all() {
+                    self.rows.reserve(rows.len());
+                }
                 for row in rows {
                     let sample = held.get(&RowKey::of(&row.meta)).cloned();
                     self.insert(row, sample);

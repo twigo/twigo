@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CircleCheck, LockOpen, Tag, type LucideIcon } from "lucide-react";
 import type {
   Backend,
@@ -136,9 +137,10 @@ export class Operations {
   ) {}
 
   /**
-   * What leads a toast about a run: the tile of its space, which stays
-   * whichever space is shown. A request that names no space, a Reveal or a
-   * shell, has its context stand for one, and one on no context has none.
+   * What leads every toast about a run, taken as it is planned: the tile of
+   * its space, which stays whichever space is shown, and once it is closed.
+   * A request that names no space, a Reveal or a shell, has its context stand
+   * for one, and one on no context has none.
    */
   #tile(space: string | undefined, context: string | null | undefined) {
     if (space !== undefined) return spaceMark(this.spaces.get(space));
@@ -182,6 +184,7 @@ export class Operations {
     undo: Undo | undefined,
   ): Promise<Outcome> {
     let plan: Plan;
+    let tile: ReactNode;
     let asked: Promise<{ typed: string | undefined } | undefined>;
     let release: (() => void) | undefined;
     try {
@@ -192,7 +195,11 @@ export class Operations {
         } catch (error) {
           const { blocked } = toIpcError(error);
           if (blocked?.reason !== "unmarked") {
-            this.#fail(error, spaceOf(request), unlockAction(this, error));
+            this.#fail(
+              error,
+              this.#tile(spaceOf(request), blocked?.context),
+              unlockAction(this, error),
+            );
             return {
               state:
                 toIpcError(error).blocked === undefined ? "failed" : "refused",
@@ -213,7 +220,8 @@ export class Operations {
         }
         undo.plan = plan.id;
       }
-      asked = this.#ask(plan, look, request);
+      tile = this.#tile(spaceOf(request), plan.context?.name);
+      asked = this.#ask(plan, look, request, tile);
     } finally {
       release?.();
     }
@@ -234,14 +242,7 @@ export class Operations {
             }
           }
         : undefined;
-    return this.#execute(
-      plan,
-      agreed.typed,
-      space,
-      spaceOf(request),
-      look,
-      taken,
-    );
+    return this.#execute(plan, agreed.typed, space, tile, look, taken);
   }
 
   /**
@@ -310,30 +311,27 @@ export class Operations {
   }
 
   /**
-   * Says why a plan was refused or a run failed, led by its space's tile as
-   * what the run says when it goes well is. A context that is read-only by
-   * what the person may lift offers the unlock right there (`action`), which
-   * a policy file's lock or a context no source lists does not.
+   * Says why a plan was refused or a run failed, led by its tile as what the
+   * run says when it goes well is. A context that is read-only by what the
+   * person may lift offers the unlock right there (`action`), which a policy
+   * file's lock or a context no source lists does not.
    */
-  #fail(error: unknown, space: string | undefined, action?: ToastAction): void {
-    const ipc = toIpcError(error);
-    notifyError(ipc, {
-      tile: this.#tile(space, ipc.blocked?.context),
-      ...(action && { action }),
-    });
+  #fail(error: unknown, tile: ReactNode, action?: ToastAction): void {
+    notifyError(toIpcError(error), { tile, ...(action && { action }) });
   }
 
   #ask(
     plan: Plan,
     look: Look,
     request: PlanRequest,
+    tile: ReactNode,
   ): Promise<{ typed: string | undefined } | undefined> {
     const { friction } = plan;
     if (friction.kind === "atOnce") {
       return Promise.resolve({ typed: undefined });
     }
     if (friction.kind === "countdown") {
-      return this.#countdown(plan, friction.seconds, look, request);
+      return this.#countdown(plan, friction.seconds, look, request, tile);
     }
     return new Promise((resolve) => {
       this.#asking?.cancel();
@@ -364,6 +362,7 @@ export class Operations {
     seconds: number,
     look: Look,
     asked: PlanRequest,
+    tile: ReactNode,
   ): Promise<{ typed: undefined } | undefined> {
     const request = JSON.stringify(asked);
     this.#countdowns.find((other) => other.request === request)?.cancel();
@@ -388,7 +387,7 @@ export class Operations {
         end(false);
       };
       const toast = notify.countdown({
-        tile: this.#tile(spaceOf(asked), context),
+        tile,
         icon: look.icon,
         message: plan.doing,
         detail: (left) => along(context, `sends in ${String(left)}\u00a0s`),
@@ -415,7 +414,7 @@ export class Operations {
     plan: Plan,
     typed: string | undefined,
     space: string | undefined,
-    home: string | undefined,
+    tile: ReactNode,
     look: Look,
     taken: (() => void) | undefined,
   ): Promise<Outcome> {
@@ -448,11 +447,9 @@ export class Operations {
           begun &&
           this.#latest.get(space) === plan.id
         ) {
-          this.#offer(space, context, look, done.text, undoUntil);
+          this.#offer(space, context, look, done.text, undoUntil, tile);
         } else if (done !== undefined) {
-          notify.success(done.text, {
-            tile: this.#tile(home, context),
-          });
+          notify.success(done.text, { tile });
         }
         resolve(outcome);
       };
@@ -476,9 +473,7 @@ export class Operations {
             end({ state: "done" }, event);
             return;
           case "stopped":
-            notify.info(event.text, {
-              tile: this.#tile(home, context),
-            });
+            notify.info(event.text, { tile });
             end({ state: "stopped" });
             return;
           case "revealed":
@@ -497,7 +492,7 @@ export class Operations {
             });
             return;
           case "failed":
-            this.#fail(event.error, home);
+            this.#fail(event.error, tile);
             end({ state: "failed" });
             return;
         }
@@ -509,7 +504,7 @@ export class Operations {
           told,
         )
         .then(begin, (error: unknown) => {
-          this.#fail(error, home);
+          this.#fail(error, tile);
           end({ state: "failed" });
         });
     });
@@ -540,10 +535,11 @@ export class Operations {
     look: Look,
     text: string,
     until: number,
+    tile: ReactNode,
   ): void {
     const keys = this.undoKeys();
     const toast = notify.undoable({
-      tile: this.#tile(space, context),
+      tile,
       icon: CircleCheck,
       message: text,
       detail: (left) => along(context, `undo for ${String(left)}\u00a0s`),

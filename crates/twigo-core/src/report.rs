@@ -95,10 +95,10 @@ impl Core {
                 }
             }
         }
-        for context in self.state.spaces().iter().flat_map(|space| &space.contexts) {
+        let named = self.state.named();
+        for context in &named.contexts {
             name(context, Kind::Context, context);
         }
-        let named = self.state.named();
         for namespace in &named.namespaces {
             name(namespace, Kind::Namespace, namespace);
         }

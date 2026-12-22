@@ -1,6 +1,6 @@
 //! The pods of a scope whose Status the pod list calls Danger, counted from
-//! Tables without their rows' objects (ARCHITECTURE 3.2) for a space's tile
-//! on the rail (4.2): no row is kept. The rows a pods Table upstream holds
+//! Tables without their rows' objects (ARCHITECTURE 3.2) for a space's row
+//! in the side bar (4.2): no row is kept. The rows a pods Table upstream holds
 //! are counted by the same rule ([`held`]).
 
 use std::borrow::Cow;

@@ -90,3 +90,42 @@ export function SegmentBar({
     </div>
   );
 }
+
+const SHARE: Readonly<Record<Tone, string>> = { ...FILL, ok: "bg-ok/70" };
+
+/**
+ * Shares of a whole as one thin bar, which a screen reader reads by its
+ * `label`: each run takes its share of the width, and where nothing is counted
+ * a neutral track stands in, so that nothing moves when the counts come.
+ */
+export function ShareBar({
+  runs,
+  label,
+  className,
+}: {
+  runs: readonly Required<BarRun>[];
+  label: string;
+  className?: string;
+}) {
+  const kept = runs.filter((run) => run.count > 0);
+  return (
+    <div
+      role="img"
+      aria-label={label}
+      className={cn("flex h-[3px] gap-0.5", className)}
+    >
+      {kept.length === 0 ? (
+        <span className="flex-1 rounded-full bg-row-active" />
+      ) : (
+        kept.map(({ count, tone }, at) => (
+          <span
+            key={at}
+            data-fill={tone}
+            className={cn("min-w-1 basis-0 rounded-full", SHARE[tone])}
+            style={{ flexGrow: count }}
+          />
+        ))
+      )}
+    </div>
+  );
+}

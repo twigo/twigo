@@ -7,7 +7,12 @@ import {
   type TitleBarWidths,
 } from "./titleBarStage";
 
-const WIDTHS: TitleBarWidths = { crumbs: 400, goTo: 100, folded: 60 };
+const WIDTHS: TitleBarWidths = {
+  lead: TRAFFIC_LIGHTS,
+  crumbs: 400,
+  goTo: 100,
+  folded: 60,
+};
 
 const STAGES: Record<string, string> = {
   "false false": "unfolded",
@@ -52,10 +57,11 @@ test("Go to folds where the breadcrumb no longer fits beside it, with the half p
   expect(stageName(folded + 1)).toBe("go to, chip");
 });
 
-test("a longer breadcrumb folds at a wider bar", () => {
+test("a longer breadcrumb folds at a wider bar, and so does more standing before it", () => {
   const wide = firstFoldAt(WIDTHS);
   expect(wide).toBeGreaterThan(0);
   expect(firstFoldAt({ ...WIDTHS, crumbs: 500 })).toBeGreaterThan(wide);
+  expect(firstFoldAt({ ...WIDTHS, lead: 114 })).toBe(wide + 30);
 });
 
 test("a bar or a part not yet measured shows everything", () => {
@@ -74,6 +80,7 @@ test("a part stays as it is only where the layout fits, whichever way the widths
       for (const folded of folds) {
         for (let width = 600; width < 1100; width += 0.0625) {
           const stage = titleBarStage(Math.round(width), {
+            lead: TRAFFIC_LIGHTS,
             crumbs: Math.round(crumbs),
             goTo: Math.round(goTo),
             folded: Math.round(folded),

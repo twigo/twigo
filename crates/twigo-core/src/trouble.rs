@@ -1,10 +1,11 @@
-//! The rail's count of each connected space's failing pods (ARCHITECTURE 3.2,
-//! 4.2): a page's follower counts, once a minute, the pods of each space it
+//! The side bar's count of each connected space's failing pods (ARCHITECTURE
+//! 3.2, 4.2): a page's follower counts, once a minute, the pods of each space it
 //! names whose context has its clients, from the rows the hub holds of them
 //! where it holds them listed, else read as a Table without objects through
 //! those clients as they take only the credential kept, and sends the counts.
 //! The counts are the core's, whatever pages follow: one at a time, and a
-//! space counted again no sooner than a minute after its last count started.
+//! space counted again no sooner than a minute after the start of its last
+//! count that ended.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,7 @@ use twigo_cache::failing;
 use twigo_cache::once::Jobs;
 use twigo_ipc::{IpcError, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
 use twigo_kinds::PODS;
-use twigo_kube::client::{Build, Clients};
+use twigo_kube::client::{Build, Clients, Cluster};
 use twigo_kube::errors::Class;
 
 use crate::Core;
@@ -36,6 +37,10 @@ pub(crate) struct Counts {
 }
 
 struct Counted {
+    /// The cluster its context reached: a count of another says nothing of the one it reaches now.
+    cluster: Cluster,
+    /// When its last count began, one that was cut short too; none before the first.
+    began: Option<Instant>,
     /// When the space may be counted again.
     next: Instant,
     /// What its last count ended with; none while the first runs.
@@ -44,6 +49,17 @@ struct Counted {
 }
 
 impl Counted {
+    /// A space in `cluster` not counted yet, which may be counted from `next` on.
+    fn never(cluster: &Cluster, next: Instant) -> Self {
+        Self {
+            cluster: cluster.clone(),
+            began: None,
+            next,
+            trouble: None,
+            stop: None,
+        }
+    }
+
     fn stopped(&self, active: bool, build: Build, namespaces: &[String]) -> bool {
         match &self.stop {
             Some(Stop::UntilActive) => !active,
@@ -102,8 +118,17 @@ fn covered<'a>(scope: &'a SpaceScope, kept: &'a Option<Vec<String>>) -> &'a [Str
 }
 
 impl Counts {
+    /// `spaces` with their places, those never counted first, then the one counted longest ago, so
+    /// that a cluster slow to answer, whose count each new follower cuts short, holds up no other.
+    fn in_turn<'a>(&self, spaces: &'a [SpaceScope]) -> Vec<(usize, &'a SpaceScope)> {
+        let counted = self.spaces.lock().expect("counts lock");
+        let mut turns: Vec<_> = spaces.iter().enumerate().collect();
+        turns.sort_by_key(|(_, scope)| counted.get(&scope.space).and_then(|counted| counted.began));
+        turns
+    }
+
     /// What the last count of the space left, worded as its next count would word it, which
-    /// counts nothing; none for a space not counted yet.
+    /// counts nothing; none for a space not counted yet, or not in the cluster `clients` reach.
     fn held(
         &self,
         scope: &SpaceScope,
@@ -114,7 +139,9 @@ impl Counts {
         let kept = kept_for(scope, kept);
         let namespaces = covered(scope, &kept);
         let spaces = self.spaces.lock().expect("counts lock");
-        let counted = spaces.get(&scope.space)?;
+        let counted = spaces
+            .get(&scope.space)
+            .filter(|counted| counted.cluster == *clients.cluster())?;
         let trouble = counted.trouble.clone()?;
         Some(if counted.stopped(active, clients.build(), namespaces) {
             trouble
@@ -147,11 +174,12 @@ impl Counts {
         let namespaces = covered(scope, &kept);
         let stopped = {
             let mut spaces = self.spaces.lock().expect("counts lock");
-            let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
-                next: now,
-                trouble: None,
-                stop: None,
-            });
+            let counted = spaces
+                .entry(scope.space.clone())
+                .or_insert_with(|| Counted::never(clients.cluster(), now));
+            if counted.cluster != *clients.cluster() {
+                *counted = Counted::never(clients.cluster(), now);
+            }
             let stopped = counted.stopped(active, clients.build(), namespaces);
             if now < counted.next {
                 let trouble = counted.trouble.clone();
@@ -183,7 +211,7 @@ impl Counts {
             if stopped && !whole {
                 return (counted.trouble.clone(), now + EVERY);
             }
-            counted.next = now + EVERY;
+            counted.began = Some(now);
         }
         let read = match looked {
             Ok(parts) => read(&clients.kept(), &parts).await,
@@ -222,6 +250,7 @@ impl Counts {
         }
         counted.trouble = Some(trouble.clone());
         counted.stop = stop;
+        counted.next = now + EVERY;
         (
             Some(if stopped { trouble } else { waiting(trouble) }),
             counted.next,
@@ -340,7 +369,7 @@ impl Core {
     ) -> (Vec<SpaceTrouble>, Instant) {
         let mut next = Instant::now() + EVERY;
         let mut troubles = Vec::new();
-        for scope in &query.spaces {
+        for (place, scope) in self.trouble.in_turn(&query.spaces) {
             let Some((context, clients)) = self.built(&scope.space).await else {
                 continue;
             };
@@ -358,12 +387,12 @@ impl Core {
                 self.trouble.held(scope, &clients, active, kept)
             };
             if let Some(trouble) = trouble {
-                troubles.push(SpaceTrouble {
-                    space: scope.space.clone(),
-                    trouble,
-                });
+                let space = scope.space.clone();
+                troubles.push((place, SpaceTrouble { space, trouble }));
             }
         }
+        troubles.sort_by_key(|(place, _)| *place);
+        let troubles = troubles.into_iter().map(|(_, trouble)| trouble).collect();
         (troubles, next)
     }
 
@@ -416,6 +445,54 @@ mod tests {
             .filter(|line| line["target"] == "twigo_core::trouble")
             .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_is_of_the_cluster_its_clients_reach_and_of_another_it_is_made_at_once() {
+        let fake = Fake::default();
+        fake.print_pods();
+        failing_pod(&fake, "ns-00");
+        let before = fake.clients(Budgets::default());
+        let after = before.reaching("https://other.example:6443");
+        let counts = Counts::default();
+        let counted = Some(Trouble::Counted {
+            failing: 1,
+            refused: Vec::new(),
+        });
+        let held = |clients| counts.held(&named(1), clients, true, || None);
+        let (trouble, due) = counts
+            .count(&named(1), &before, true, || None, unheld)
+            .await;
+        assert_eq!(trouble, counted);
+        assert_eq!((held(&before), held(&after)), (counted.clone(), None));
+
+        let (trouble, _) = counts.count(&named(1), &after, true, || None, unheld).await;
+        assert!(Instant::now() < due, "in the minute of the count before");
+        assert_eq!(trouble, counted);
+        assert_eq!((held(&before), held(&after)), (None, counted));
+        assert_eq!(reads(&fake).len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_cut_short_is_made_again_at_once() {
+        let fake = Fake::default();
+        fake.print_pods();
+        failing_pod(&fake, "ns-00");
+        fake.state().body_takes = Duration::from_secs(2);
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let (one, second) = (named(1), Duration::from_secs(1));
+        let cut = counts.count(&one, &clients, true, || None, unheld);
+        assert!(tokio::time::timeout(second, cut).await.is_err());
+
+        let (trouble, _) = counts.count(&one, &clients, true, || None, unheld).await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 1,
+                refused: Vec::new()
+            })
+        );
     }
 
     #[tokio::test(start_paused = true)]

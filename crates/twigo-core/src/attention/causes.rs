@@ -126,7 +126,7 @@ struct Group<'a> {
 pub(super) fn fold(
     owners: &Owners,
     reading_pods: bool,
-    short: &HashMap<Box<str>, Short>,
+    short: &HashMap<Arc<str>, Short>,
     running: &mut RunningPods,
     pods: impl FnOnce() -> Vec<Arc<Row>>,
 ) -> Folded {
@@ -203,9 +203,9 @@ pub(super) fn fold(
 pub(super) struct RunningPods {
     /// Where the pods' Table keeps their Ready.
     ready_at: Option<usize>,
-    watched: HashSet<Box<str>>,
+    watched: HashSet<Arc<str>>,
     /// The ReplicaSet of each pod that runs, by the pod's uid.
-    pods: HashMap<Box<str>, Box<str>>,
+    pods: HashMap<Arc<str>, Box<str>>,
     /// How many pods run, by the uid of their ReplicaSet.
     counts: HashMap<Box<str>, u32>,
 }
@@ -251,7 +251,7 @@ impl RunningPods {
     /// `pods` lists where they are not those it watched.
     fn watch(
         &mut self,
-        watched: HashSet<Box<str>>,
+        watched: HashSet<Arc<str>>,
         owners: &Owners,
         pods: impl FnOnce() -> Vec<Arc<Row>>,
     ) {
@@ -299,8 +299,8 @@ impl RunningPods {
         })
     }
 
-    fn add(&mut self, uid: &str, replica_set: &str) {
-        self.pods.insert(uid.into(), replica_set.into());
+    fn add(&mut self, uid: &Arc<str>, replica_set: &str) {
+        self.pods.insert(Arc::clone(uid), replica_set.into());
         *self.counts.entry(replica_set.into()).or_default() += 1;
     }
 

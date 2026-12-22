@@ -77,6 +77,8 @@ pub struct State {
     silent: Vec<mpsc::UnboundedSender<Result<Frame<Bytes>, Infallible>>>,
     /// Requests get `503` while this many remain.
     pub unavailable: usize,
+    /// Paths whose lists do not say how many objects remain.
+    pub remaining_unsaid: HashSet<String>,
     /// Requests for a list's next page, which carry `continue`, get `503`.
     pub continue_unavailable: bool,
     /// A watch from a version answers one `ERROR` event of 500, then ends.
@@ -501,6 +503,29 @@ impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         *self.fake.state().waiting(self.wait).0 -= 1;
     }
+}
+
+/// A hub whose context has `first` until the switch, which abandons them, and
+/// `second` from then on.
+pub fn switching(first: &Arc<Clients>, second: Arc<Clients>) -> (Hub, impl Fn()) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let first = Arc::clone(first);
+    let switched = Arc::new(AtomicBool::new(false));
+    let connect: Connect = {
+        let (first, switched) = (Arc::clone(&first), Arc::clone(&switched));
+        Arc::new(move |_context| {
+            let clients = Arc::clone(if switched.load(Relaxed) {
+                &second
+            } else {
+                &first
+            });
+            Box::pin(async move { Ok(clients) })
+        })
+    };
+    (Hub::new(connect), move || {
+        switched.store(true, Relaxed);
+        first.connections().abandon();
+    })
 }
 
 impl Fake {
@@ -1100,6 +1125,12 @@ impl Fake {
             let mut metadata = json!({ "resourceVersion": version });
             if end < items.len() {
                 metadata["continue"] = json!(format!("{version}:{end}"));
+                // As apiserver v1.37.1 (`storage/continue.go`,
+                // `PrepareContinueToken`): only where every object matches.
+                let unselected = target.labels.is_none() && target.fields.is_empty();
+                if unselected && !state.remaining_unsaid.contains(&path) {
+                    metadata["remainingItemCount"] = json!(items.len() - end);
+                }
             }
             let page = match &printer {
                 Some(printer) => printer.table(&items[start..end], metadata),

@@ -41,7 +41,7 @@ export function registerContextModes(workbench: Workbench): void {
   const { commands, menus, spaces, catalog, quickAccess, backend, operations } =
     workbench;
 
-  /** The context of the space the rail's menu names, or of the active one. */
+  /** The context of the space a row's menu names, or of the active one. */
   const contextOf = (args: unknown): string | undefined => {
     const space: Space | undefined =
       typeof args === "string"
@@ -54,7 +54,7 @@ export function registerContextModes(workbench: Workbench): void {
   commands.register({
     id: SET_CONTEXT_MODE,
     title: "Set Context Mode…",
-    category: "Space",
+    category: "Cluster",
     icon: Shield,
     enablement: "context.mode",
     run: async (args) => {
@@ -101,7 +101,7 @@ export function registerContextModes(workbench: Workbench): void {
   commands.register({
     id: SET_CONTEXT_ENVIRONMENT,
     title: "Set Environment Type…",
-    category: "Space",
+    category: "Cluster",
     icon: Tag,
     enablement: "context.mode",
     run: async (args) => {
@@ -154,7 +154,7 @@ export function registerContextModes(workbench: Workbench): void {
   commands.register({
     id: UNLOCK_CONTEXT,
     title: "Unlock Context for 15 Minutes",
-    category: "Space",
+    category: "Cluster",
     icon: LockOpen,
     enablement: "context.readOnly",
     run: async (args) => {
@@ -166,7 +166,7 @@ export function registerContextModes(workbench: Workbench): void {
   commands.register({
     id: RELOCK_CONTEXT,
     title: "Lock Context Now",
-    category: "Space",
+    category: "Cluster",
     icon: Lock,
     enablement: "context.unlocked",
     run: async (args) => {
@@ -179,7 +179,7 @@ export function registerContextModes(workbench: Workbench): void {
     id: START_OVER_PROTECTION,
     internal: true,
     title: "Start Over…",
-    category: "Space",
+    category: "Cluster",
     icon: RotateCcw,
     run: async () => {
       await operations.run({ action: "startOver" }, { icon: RotateCcw });

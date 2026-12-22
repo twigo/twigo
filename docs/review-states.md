@@ -12,6 +12,7 @@ An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the 
 Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
 The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
 Later that day the hovers of [A setting whose value does not fit](#a-setting-whose-value-does-not-fit), and the steps of [The two settings editors](#the-two-settings-editors) for `Preferences: Reveal File` and for a save on its way, were run once more on a new kind 1.37.0, with the page in the same Chromium.
+The recipes of [The side bar](#the-side-bar) were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -49,10 +50,10 @@ The commands that follow run in another shell, which starts with `. $TWIGO_BENCH
 `review-rbac` is where the recipes make the service accounts they need.
 
 - **The host watches its kubeconfig.**
-  A context added to or removed from the copy appears in the page's "Open a space" list at once, with no restart.
+  A context added to or removed from the copy appears in the page's "Open a cluster" list at once, with no restart.
 - **A run keeps the page's state.**
-  The open spaces, tabs and answers stay until the command stops, so a recipe that must start from the first start stops it and runs it again.
-  A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a space".
+  The open clusters, tabs and answers stay until the command stops, so a recipe that must start from the first start stops it and runs it again.
+  A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a cluster".
 - **Every run is a first start for the credential plugins.**
   The trust file lives in the run's directory, which the host removes at its end.
 - **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
@@ -69,7 +70,7 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 
 ### 5,000 pods
 
-Open a space on `$base`, then quick access (`⌘P`) with `:pods`.
+Open the cluster `$base`, then quick access (`⌘P`) with `:pods`.
 The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
 `:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
 
@@ -106,7 +107,7 @@ w config set-cluster slow --server=https://127.0.0.1:17001 --certificate-authori
 w config set-context kind-slow --cluster=slow --user=$base
 ```
 
-Open a space on `kind-slow` and `:pods`, as a new run: a space whose list was loaded before does not load again.
+Open the cluster `kind-slow` and `:pods`, as a new run: a cluster whose list was loaded before does not load again.
 The status bar says `Connecting…`, then `Loading · 2,625` at 1 s and `Loading · 3,709` at 5 s, with skeleton rows in the list, and the rows and `5,033 pods` at 9 s (polled every second from the list's opening, 2026-12-04; a second run showed `Loading · 2,620` at 1 s).
 Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
 
@@ -123,16 +124,86 @@ The status bar says `Connecting…`, then `Connecting · unreachable` and `Conne
 The list shows the same line over no rows.
 Undo: `docker unpause twigo-$name-control-plane`.
 
+## The side bar
+
+The base's one cluster shows most of it: every caption, `N empty`, and kwok's twelve custom kinds behind their API group.
+
+### More clusters than it shows
+
+```sh
+for n in 1 2 3 4 5 6 7; do w config set-context kind-more-$n --cluster=$base --user=$base; done
+```
+
+Open them one after another with the `+` of `Clusters`.
+Seven clusters all have a row; with the eighth, the active one, the first six and it do, and `1 more` opens the rest and turns into `Show fewer`.
+The caption `Clusters` folds the group to the active one, and unfolds it.
+Undo: `for n in 1 2 3 4 5 6 7; do w config unset contexts.kind-more-$n; done`, and their rows go at once.
+
+### What fails
+
+```sh
+k -n twigo-smoke create deployment broken --image=registry.example.com/none:1
+```
+
+`Pods` and `Deployments` say `1` in red before their number, the cluster's card says `1` with a red part in its bar, and the caption `Workloads`, once folded, says `1`: the pod, and not its Deployment again.
+Undo: `k -n twigo-smoke delete deployment broken`.
+
+### A kind that becomes empty
+
+```sh
+k -n twigo-smoke create cronjob yearly --image=registry.k8s.io/pause:3.10 --schedule='0 0 1 1 *'
+```
+
+Within a minute `Cron Jobs 1` comes from behind `3 empty`, which says `2 empty` then.
+`k -n twigo-smoke delete cronjob yearly`, and within a minute the row says `Cron Jobs 0` and stays, until the scope changes, another cluster and then this one are shown, or a click on `2 empty` shows the empty ones and one more hides them.
+
+### Custom kinds by API group
+
+```sh
+for group in alpha beta gamma; do for n in 1 2 3 4; do cat <<EOF
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: thing${n}s.$group.review.example.com }
+spec:
+  group: $group.review.example.com
+  scope: Namespaced
+  names: { plural: thing${n}s, singular: thing$n, kind: Thing$n }
+  versions: [{ name: v1, served: true, storage: true, schema: { openAPIV3Schema: { type: object } } }]
+---
+EOF
+done; done | k apply -f -
+```
+
+Under `Custom Resources` three more API groups join kwok's, each folded, with the first letter of its name for an icon; one that is opened lists its four kinds with `0`.
+Undo: `k get crd -o name | grep review.example.com | xargs kubectl --kubeconfig $kubeconfig delete`.
+Up to ten custom kinds show as one list, which this base never does, since kwok has twelve of its own.
+
+### A scope with no numbers
+
+```sh
+for n in 01 02 03 04 05 06 07 08 09 10 11; do k create namespace review-scope-$n; done
+```
+
+In the picker of the namespaces' crumb type `review-scope`, tick ten of them with Space and take them with Enter: `Config Maps 10`, and `Workloads` with `7 empty`.
+Tick the eleventh too: every namespaced kind shows, with no number, and only what is not namespaced keeps its own, as `Nodes 11`.
+Undo: `All namespaces` in the picker, and `k get namespace -o name | grep review-scope | xargs kubectl --kubeconfig $kubeconfig delete`.
+
+### Numbers of the scope before
+
+In the picker of the namespaces' crumb type `kube-system`, and once it is listed, `docker pause twigo-$name-control-plane` and take it with Enter.
+`Pods`, `Deployments` and the other kinds the side bar watches say the numbers of `kube-system` at once, from the rows the core holds; the other namespaced kinds keep those of every namespace and dim after half a second.
+Undo: `docker unpause twigo-$name-control-plane`, and their own numbers come undimmed; then `All namespaces` in the picker.
+
 ## Refused and unreachable
 
-Each recipe adds a context to the copy and opens its space.
-The home shows the failure on each count and the explorer once.
+Each recipe adds a context to the copy and opens its cluster.
+The home shows the failure on each count and the side bar once.
 On all but `forbidden`, quick access shows the failure instead of the kinds, since discovery fails, so the home is where to look.
 
 | State                                              | Home and list say                                                                                                                                       |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `forbidden`                                        | `You may not watch pods.` with `server.forbidden`; a pod list: `Access denied · You may not list pods in every namespace at once.`, `Choose namespaces` |
-| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the explorer and each count                                                                               |
+| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the side bar and each count                                                                               |
 | a wrong CA                                         | `The cluster's certificate cannot be verified: UnknownIssuer` with `connect.certificate`                                                                |
 | an unreachable server                              | `The cluster refused the connection: Connection refused (os error 61)` with `connect.refused`                                                           |
 | a kubeconfig that cannot be read or parsed (below) | `The kubeconfig file could not be read`, the file and why, `kubeconfig.unreadable` or `kubeconfig.unparsable`                                           |
@@ -249,7 +320,7 @@ Stop the run and start it again, so that it is a first start.
 - **Asked for review.**
   The page opens on `Trust the credential programs in your kubeconfig?`: each program with the contexts that use it, and `Ask me later` and `Trust all`.
 - **Untrusted.**
-  `Ask me later`, then open the space of `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
+  `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
 - **Device code.**
   `Trust all`, then open `kind-plugin-devicecode`.
   The sign-in panel opens above the status bar: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`; the status bar says `Signing in…`.
@@ -257,7 +328,7 @@ Stop the run and start it again, so that it is a first start.
   `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same status.
   A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the explorer and each count.
+  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the side bar and each count.
   The panel does not open by itself: click `Sign-in failed` in the status bar.
   It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
 
@@ -284,7 +355,7 @@ mark prod '{"environment":"Production"}'
 mark ro '{"readOnly":true}'
 ```
 
-Open each space and the chip beside the context's name.
+Open each cluster and the chip on its card.
 The write below is a Scale of the Deployment `ticker`: `:deploy twigo-smoke`, its row, "Open in an editor", Scale, and `2`.
 
 | Context           | Chip                     | A write                                                                                                                                                                                                                     |
@@ -303,7 +374,7 @@ Undo, once [the approval recipe](#an-approval-from-a-terminal) is done with `kin
 ## An approval from a terminal
 
 A terminal of a context that is not read-write gets a kubeconfig that goes through the policy proxy, so a write of its `kubectl` asks the window.
-Open the space of `kind-staging` (from [Modes](#modes)), press ``⌃` `` for a terminal and type:
+Open the cluster `kind-staging` (from [Modes](#modes)), press ``⌃` `` for a terminal and type:
 
 ```sh
 kubectl create namespace review-approval
@@ -406,7 +477,7 @@ Open the Deployment (`:deploy twigo-smoke`, its row, "Open in an editor") and it
   Where the admin's policy file locks the context ([the admin's policy file](#the-admins-policy-file)), the banner says that `Roll Back` is not offered, and the button is not there.
   Nothing is written, so the rows are as they were; the contexts go as [Modes](#modes) says.
 - **A paused Deployment.**
-  From the same rows, in the space of `$base`.
+  From the same rows, in the cluster `$base`.
   `k -n twigo-smoke rollout pause deployment/ticker`, then open the tab of the row `5 was 3`: the page says `Cannot roll back` with the server's reason and `action.paused`, `Preview Again` and no `Roll Back`.
   `k -n twigo-smoke rollout resume deployment/ticker` before the next recipe, then `Preview Again`: the diff and `Roll Back` show.
 - **A pruned history.**
@@ -498,7 +569,7 @@ A case that needs a draft the steps before have used up runs the shim's command 
   The menu lists `Claude Code: update deployments ticker` and `Claude Code: create configmaps proposed`, each with its context, its namespace and the time, and `Open` and `Dismiss`.
   The entry is quiet: nothing else on the page moves.
 - **The editor.**
-  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and in front of it the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
+  `Open` on the Deployment opens a tab `ticker` in the context's cluster, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and in front of it the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
   Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes`, dimmed beside `Apply…` until then, turns on with nothing in the bar moving; it takes the agent's text back and closes the `Apply` tab.
   `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit, closes the tab and ends the draft.
   On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
@@ -677,7 +748,7 @@ for c in ro guarded proxied direct; do w config set-context kind-policy-$c --clu
 ```
 
 Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy pnpm --filter @twigo/desktop browser`.
-Open each space.
+Open each cluster.
 The chip says `Read-only`, `Guarded`, `Read-write` and `Read-write`, and `$base` stays `Not marked`.
 The chip's popover shows the mode as a word, with no choice, and says `kind-policy-ro in <the run's directory>/policy.json sets this. Twigo cannot change or unlock it.`; a person's choice cannot set a context aside from it.
 
@@ -708,7 +779,7 @@ echo '{"contexts": {"kind-*": "readonly"}}' > $seed/policy.json
 ```
 
 The same seed with `printf '{"contexts": {\n' > $seed/policy.json` is a file that ends too early, and with `rm $seed/policy.json; mkdir $seed/policy.json` a directory in its place.
-Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy-unreadable pnpm --filter @twigo/desktop browser` and open any space.
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy-unreadable pnpm --filter @twigo/desktop browser` and open any cluster.
 The chip says `Read-only` on every context, `$base` included, and its popover has no choice and no unlock, only `<the run's directory>/policy.json cannot be read (<why>), so every context is read-only until an admin fixes it and Twigo restarts.`
 The why is `it says something the policy file does not at line 1, column 34` for the first file, `it ends too early at line 2, column 0` for the second and `is a directory` for the third; it names no word of the file.
 A forward on `web` says `web:web is not forwarded: <the context> is read-only because <the run's directory>/policy.json cannot be read, so Twigo did not send get pods/web/portforward in twigo-smoke` with `policy.blocked`, and a terminal's `$KUBECONFIG` is the proxy's.
@@ -743,7 +814,7 @@ echo '{{{' > $seed/data/state.json
 ```
 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/state-unreadable pnpm --filter @twigo/desktop browser`.
-The page opens with a notification: `Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
+The page opens with a notification: `Twigo could not read its saved state, so it started without it: the clusters you opened and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
 The run's `data` holds `state.json.unreadable` beside a new `state.json`.
 Undo: `rm -r $seed`.
 
@@ -771,7 +842,7 @@ printf '{\n  "list.flash": false\n  "terminal.usePolicyProxy": false\n}\n' > $se
 The comma after `false` is missing.
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-unreadable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Open Settings (JSON)`, `Reveal Log File` and `Report…`; it quotes no word of the file.
-Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read terminal.usePolicyProxy in your settings for kind-twigo-review (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
+Open the cluster `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read terminal.usePolicyProxy in your settings for kind-twigo-review (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
 Press `Open Settings (JSON)` in the notification: a `settings.json` tab opens with one red squiggle under `"terminal.usePolicyProxy"` on line 3, and hovering it says `Expected comma` with its source `json(514)`, the key's words below, and `View Problem (⌥F8)` and `No quick fixes available` at its foot.
 Put the comma in `<the run's directory>/data/settings.json`: the notification goes, the squiggle goes, the open tab shows the file's new text, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
 Undo: `rm -r $seed`.
@@ -787,7 +858,7 @@ printf '{\n  "forwards.onStart": "paused",\n  "terminal.usePolicyProxy": true\n}
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-invalid pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Open Settings (JSON)`, `Reveal Log File` and `Report…`.
 `forwards.onStart` stays at its default, `restore`, and `terminal.usePolicyProxy` is read: set the type of `$base` to Development and open a terminal, whose chip says `Proxy · read-write` and whose tooltip says `terminal.usePolicyProxy in your settings sends kind-twigo-review through the proxy.`
-Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the key's words below, `What the saved forwards of a space do when Twigo starts.`, which hovering `"forwards.onStart"` says alone.
+Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the key's words below, `What the saved forwards of a cluster do when Twigo starts.`, which hovering `"forwards.onStart"` says alone.
 Type `"stopped"` over `"paused"`: the squiggle goes, and hovering the value or the key says the key's words and below them `stopped: They come back stopped.`
 Undo: `rm -r $seed`.
 
@@ -837,17 +908,17 @@ Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: 
 Write the file from outside (`printf … > <the run's directory>/data/keybindings.json`) while the tab has unsaved text: the tab shows `Changed on disk` with `Reload`, which takes the file's text, and `Keep mine`, which keeps the typed text so that `⌘S` is accepted and the file holds it; with no unsaved text the tab takes the file's text at once.
 A save on its way is reached by holding the host's frames for the page (Playwright's `page.routeWebSocket` between the page and the host's socket, forwarding everything else): hold the answer to `user_file_save` and the messages of `settings.json`'s `user_file_watch`, press `⌘S` and type a character, then let the watch's messages through: the text stays unsaved, as typed, with no `Changed on disk`, since the version the watch brought is the save's own write.
 Write the file from outside while the answer is still held: `Changed on disk` shows with `Reload` and `Keep mine` disabled, and `Discard Changes` too, so pressing them changes nothing; once the answer comes all three are enabled, the text typed during the save is still there, and `Keep mine` then `⌘S` writes it over the outside text.
-Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the Explorer's tab, and saves the file once it is in the editor.
+Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the side bar, and saves the file once it is in the editor.
 Undo: `rm -r $seed`.
 
 ## States no recipe reaches
 
-| State                              | Why, and what it would take                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the panic's dialog                 | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                                                                                                                                                                                |
-| a rollback's `unchanged`           | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.                                                                                                                                                                |
-| `relisting`                        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list.                                                                                                                                                          |
-| `Waiting for a stream slot`        | A context holds 1,000 watches on connections of their own ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), so the 26 lists that reached it with 24 take 26 of them, by count, not run again; a person allowed about 350 namespaces with the home open would reach it, three kinds of 350 parts each, a setup not built yet. |
-| a settings file with no space open | `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` warn that the file needs a space, since it opens as a tab, and offer to reveal it; the palette has no `Close Space` (2026-12-08) and no other way to leave every space was tried, so only the unit tests reach it.                                                                 |
+| State                                | Why, and what it would take                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the panic's dialog                   | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                                                                                                                                                                                |
+| a rollback's `unchanged`             | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.                                                                                                                                                                |
+| `relisting`                          | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list.                                                                                                                                                          |
+| `Waiting for a stream slot`          | A context holds 1,000 watches on connections of their own ([ARCHITECTURE 3.2](ARCHITECTURE.md#32-upstreams-what-is-watched)), so the 26 lists that reached it with 24 take 26 of them, by count, not run again; a person allowed about 350 namespaces with the home open would reach it, three kinds of 350 parts each, a setup not built yet. |
+| a settings file with no cluster open | `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` warn that the file needs a cluster, since it opens as a tab, and offer to reveal it; `Close Cluster` is off for the last cluster (ARCHITECTURE 4.2) and no other way to leave every cluster was tried, so only the unit tests reach it.                                            |
 
 Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.

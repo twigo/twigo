@@ -368,7 +368,7 @@ function Recent({
       <ul className="grid">
         {entries.map((entry) => {
           const row = recentRow(entry, known);
-          const Icon = row.icon;
+          const Icon = editors.resolve(entry.uri)?.icon;
           const detail = [row.kind, row.description]
             .filter(Boolean)
             .join(" · ");
@@ -383,7 +383,7 @@ function Recent({
               >
                 {Icon && (
                   <Icon
-                    aria-hidden
+                    uri={entry.uri}
                     className="size-3.5 shrink-0 text-support"
                   />
                 )}

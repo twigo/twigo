@@ -19,16 +19,18 @@ export function useChordEntries(): readonly StatusEntry[] {
 
 /**
  * The active space at the bar's left end as a mark with no name, which the
- * title bar and the rail say: its context's colour as the rail's tile has it
- * and a lock while its mode holds writes back, where there is either; a click
- * switches spaces.
+ * title bar says: its context's colour as the side bar's swatch has it and a
+ * lock while its mode holds writes back, where there is either; a click
+ * switches spaces. It shows only while the side bar, which says all of it,
+ * is hidden.
  */
 export function useSpaceEntries(): readonly StatusEntry[] {
-  const { spaces, colors, quickAccess, catalog } = useWorkbench();
+  const { spaces, colors, quickAccess, catalog, sideBar } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(colors.changes);
+  useChanges(sideBar.changes);
   const space = spaces.active;
-  if (!space) return [];
+  if (!space || sideBar.shown) return [];
   const accent = colors.ofSpace(space);
   const access = accessOfSpace(catalog, space);
   const icon = access?.unlockedUntil
@@ -43,7 +45,7 @@ export function useSpaceEntries(): readonly StatusEntry[] {
       text: "",
       ...(accent && { accent }),
       ...(icon && { icon }),
-      tooltip: "Switch space",
+      tooltip: "Switch cluster",
       run: () => {
         quickAccess.show("ctx ");
       },

@@ -16,6 +16,43 @@ pub struct Gvr {
     pub resource: String,
 }
 
+/// Asks how many objects of each kind a scope holds, which the side bar shows
+/// beside the kind (ARCHITECTURE 4.1); a [`KindCount`] for each of `kinds`
+/// answers, in their order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CountKinds {
+    pub space: String,
+    /// The namespaces of the scope; every namespace where none.
+    pub namespaces: Vec<String>,
+    pub kinds: Vec<CountedKind>,
+}
+
+/// A kind to count, by its resource as discovery names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CountedKind {
+    pub gvr: Gvr,
+    pub namespaced: bool,
+}
+
+/// How many objects of a kind a scope holds, as far as a list of one object
+/// tells, whose answer says how many remain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum KindCount {
+    /// Those of the namespaces that answered. `whole` where the server passed
+    /// over the limit and sent every object, as an aggregated API may, so
+    /// that each count costs the whole list.
+    Counted { count: u32, whole: bool },
+    /// The person may list the kind in no namespace of the scope.
+    Refused,
+    /// The server did not answer, or did not say how many remain.
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {

@@ -16,6 +16,20 @@
   isolation: isolate;
 }
 
+/* The side bar's top takes the active cluster's colour, and its card with it. */
+.twigo-side[data-color] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--twigo-context) 11%, transparent),
+    transparent 120px
+  );
+}
+.twigo-side-active::before {
+  background: var(--row-active);
+}
+.twigo-side[data-color] .twigo-side-active::before {
+  background: color-mix(in oklab, var(--twigo-context) 13%, transparent);
+}
 /* A coloured context tints the title bar's left end, behind the breadcrumb. */
 .twigo-titlebar[data-color] {
   /* --twigo-context is the context's colour token, set inline. */

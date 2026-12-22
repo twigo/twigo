@@ -17,6 +17,7 @@ import type {
   Plan,
   PlanRequest,
   ServerStatus,
+  Space,
 } from "../generated";
 import { Channel, type Kept, type Opened } from "./channel";
 import {
@@ -24,6 +25,7 @@ import {
   ID_OPENS,
   PLUMBING,
   startup,
+  type Listed,
   type Replies,
 } from "./defaults";
 
@@ -87,15 +89,16 @@ function last<T>(items: readonly T[]): T | undefined {
 /**
  * A backend for component tests that answers what a test scripts and
  * nothing else: a command the test did not script, and that has no default,
- * fails the test, naming it. It has no timers and no behaviour of the core:
- * its answers come through microtasks, so the test's fake timers and frames
- * drive everything, and what a stream says is what the test pushes.
+ * fails the test, naming it. It has no timers, and of the core's behaviour
+ * only that a space opened or closed joins or leaves its list: its answers
+ * come through microtasks, so the test's fake timers and frames drive
+ * everything, and what a stream says is what the test pushes.
  */
 export class FakeBackend implements Backend {
   readonly calls: Call[] = [];
   readonly #replies = new Map<CommandName, unknown>();
   readonly #defaults: Replies;
-  readonly #contexts: Context[] = [DEFAULT_CONTEXT];
+  readonly #listed: Listed = { contexts: [DEFAULT_CONTEXT] };
   readonly #streams: Kept[] = [];
   readonly #unscripted = new Set<CommandName>();
   readonly #mistakes = new Set<string>();
@@ -106,7 +109,7 @@ export class FakeBackend implements Backend {
   #disposed = false;
 
   constructor() {
-    this.#defaults = startup(() => this.#contexts);
+    this.#defaults = startup(this.#listed);
   }
 
   reply<C extends CommandName>(command: C, reply: Reply<C>): void {
@@ -170,17 +173,23 @@ export class FakeBackend implements Backend {
    * watch of the catalog that is open is told, and it answers the catalog.
    */
   contexts(...added: readonly Context[]): readonly Context[] {
+    const { contexts } = this.#listed;
     for (const next of added) {
-      const at = this.#contexts.findIndex(({ name }) => name === next.name);
-      if (at < 0) this.#contexts.push(next);
-      else this.#contexts[at] = next;
+      const at = contexts.findIndex(({ name }) => name === next.name);
+      if (at < 0) contexts.push(next);
+      else contexts[at] = next;
     }
     if (added.length > 0) {
       for (const watch of this.streams("contexts_watch")) {
-        watch.push({ contexts: [...this.#contexts], failures: [] });
+        watch.push({ contexts: [...contexts], failures: [] });
       }
     }
-    return this.#contexts;
+    return contexts;
+  }
+
+  /** The spaces that are open, in place of one for each context. */
+  spaces(...open: readonly Space[]): void {
+    this.#listed.spaces = open;
   }
 
   /**

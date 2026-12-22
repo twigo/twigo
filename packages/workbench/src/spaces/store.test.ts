@@ -11,10 +11,11 @@ import {
 } from "@twigo/protocol/testing";
 import { stored } from "../fake";
 import { WORKBENCH_KEYS } from "../contextkey/keys";
+import { spaceKey } from "../state/keys";
 import { StateStore } from "../state/store";
 import { strictKeys } from "../testing";
 import { Catalog } from "./catalog";
-import { DEFAULT_STATE, Spaces, viewKey } from "./store";
+import { DEFAULT_STATE, Spaces } from "./store";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -24,7 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const TREE = viewKey("tree", {
+const TREE = spaceKey("tree", {
   version: 1,
   schema: v.object({ open: v.array(v.string()) }),
   fallback: { open: [] },
@@ -50,9 +51,9 @@ const WITH_LOCAL = [...THREE, named("kind-local", null)];
 
 function listing(contexts: readonly Context[] = THREE): FakeBackend {
   const fake = createFake();
+  fake.contexts(...contexts);
+  fake.spaces(space("prod-eu"), space("staging"), space("dev"));
   fake.reply("contexts_watch", catalogOf(...contexts));
-  fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
-  fake.reply("space_open", (name) => space(name));
   return fake;
 }
 
@@ -70,6 +71,8 @@ async function window(fake: FakeBackend = listing()) {
   return { spaces, state, keys, fake, onError };
 }
 
+const ids = ({ list }: Spaces) => list.map(({ id }) => id);
+
 function next(first: FakeBackend, contexts?: readonly Context[]): FakeBackend {
   const fake = listing(contexts);
   fake.reply("state_load", stored(first));
@@ -85,34 +88,32 @@ test("loading selects the first space and sets its context keys", async () => {
   expect(lookup("space.multiContext")).toBe(false);
 });
 
-test("the next window comes back to the space, its parts, namespaces and views", async () => {
+test("the next window comes back to the space, its panel, its namespaces and what a feature keeps in it", async () => {
   const first = await window();
   first.spaces.select("staging");
-  first.spaces.setPart("staging", "sidebar", { visible: false });
-  first.spaces.setPart("staging", "panel", { visible: true, maximized: true });
+  first.spaces.setPanel("staging", { visible: true, maximized: true });
   first.spaces.update("staging", (state) => ({
     ...state,
     namespaces: ["payments"],
   }));
-  first.spaces.setView("staging", TREE, { open: ["Config"] });
+  first.spaces.keep("staging", TREE, { open: ["Config"] });
   await settled(first.state.settled());
 
   const { spaces } = await window(next(first.fake));
   expect(spaces.active?.id).toBe("staging");
-  expect(spaces.state("staging").parts.sidebar.visible).toBe(false);
-  expect(spaces.state("staging").parts.panel).toEqual({
+  expect(spaces.state("staging").panel).toEqual({
     visible: true,
     maximized: true,
   });
   expect(spaces.state("staging").namespaces).toEqual(["payments"]);
-  expect(spaces.view("staging", TREE)).toEqual({ open: ["Config"] });
-  expect(spaces.view("prod-eu", TREE)).toEqual({ open: [] });
+  expect(spaces.kept("staging", TREE)).toEqual({ open: ["Config"] });
+  expect(spaces.kept("prod-eu", TREE)).toEqual({ open: [] });
 });
 
 test("a change goes to the backend at once, one key per part of the state", async () => {
   const { spaces, fake } = await window();
   const before = fake.calls.length;
-  spaces.setPart("prod-eu", "panel", { visible: true });
+  spaces.setPanel("prod-eu", { visible: true });
   spaces.update("prod-eu", (state) => ({ ...state, namespaces: ["a"] }));
   await Promise.resolve();
   expect(fake.calls.slice(before)).toEqual([
@@ -121,11 +122,8 @@ test("a change goes to the backend at once, one key per part of the state", asyn
       request: [
         {
           space: "prod-eu",
-          key: "parts",
-          value: at({
-            ...DEFAULT_STATE.parts,
-            panel: { visible: true, maximized: false },
-          }),
+          key: "panel",
+          value: at({ visible: true, maximized: false }),
         },
         { space: "prod-eu", key: "namespaces", value: at(["a"]) },
       ],
@@ -138,7 +136,7 @@ test("an update that changes nothing neither notifies nor saves", async () => {
   const before = fake.calls.length;
   const listener = vi.fn();
   spaces.changes.subscribe(listener);
-  spaces.setPart("prod-eu", "sidebar", { visible: true });
+  spaces.setPanel("prod-eu", { visible: false });
   await vi.runAllTimersAsync();
   expect(listener).not.toHaveBeenCalled();
   expect(fake.calls.slice(before)).toEqual([]);
@@ -151,12 +149,8 @@ test("what a key holds reads back as far as it fits", async () => {
     app: {},
     spaces: {
       "prod-eu": {
-        parts: at({
-          panel: { visible: "yes", maximized: true },
-          secondary: 3,
-        }),
+        panel: at({ visible: "yes", maximized: true }),
         namespaces: at(["a", 1]),
-        placement: at({ view: "there" }),
         editors: at([]),
       },
     },
@@ -164,11 +158,7 @@ test("what a key holds reads back as far as it fits", async () => {
   const { spaces } = await window(fake);
   expect(spaces.state("prod-eu")).toEqual({
     ...DEFAULT_STATE,
-    parts: {
-      ...DEFAULT_STATE.parts,
-      panel: { visible: false, maximized: true },
-    },
-    placement: { view: "there" },
+    panel: { visible: false, maximized: true },
   });
 });
 
@@ -193,12 +183,12 @@ test("opening the same context twice at once adds its space once", async () => {
 test("a failed save reaches onError", async () => {
   const { spaces, fake, onError } = await window();
   fake.reject("state_set", new Error("disk full"));
-  spaces.setPart("prod-eu", "panel", { visible: true });
+  spaces.setPanel("prod-eu", { visible: true });
   await vi.runAllTimersAsync();
   expect(onError).toHaveBeenCalledWith(new Error("disk full"));
 });
 
-test("the rail hides a space whose context no source lists, and shows it again when it comes back", async () => {
+test("the side bar hides a space whose context no source lists, and shows it again when it comes back", async () => {
   const all = THREE;
   const { spaces, keys, fake } = await window(listing(all));
   expect(spaces.active?.id).toBe("prod-eu");
@@ -268,6 +258,100 @@ test("a space no one scoped follows its context's namespace as the catalog comes
   spaces.update("prod-eu", (state) => ({ ...state, namespaces: ["auth"] }));
   change(fake, [named("prod-eu", "checkout")]);
   expect(spaces.state("prod-eu").namespaces).toEqual(["auth"]);
+});
+
+test("closing a space takes it off the list, tells who listens, and an active one gives its place to the one beside it", async () => {
+  const { spaces, keys, fake } = await window();
+  const closed = vi.fn();
+  spaces.onClose(closed);
+
+  spaces.select("dev");
+  await settled(spaces.close("prod-eu"));
+  expect(ids(spaces)).toEqual(["staging", "dev"]);
+  expect(spaces.active?.id).toBe("dev");
+  expect(keys.lookup(null)("space.count")).toBe(2);
+  expect(closed).toHaveBeenLastCalledWith("prod-eu");
+
+  await settled(spaces.open("prod-eu"));
+  spaces.select("dev");
+  await settled(spaces.close("dev"));
+  expect(spaces.active?.id).toBe("prod-eu");
+  expect(keys.lookup(null)("context.name")).toBe("prod-eu");
+
+  await settled(spaces.open("dev"));
+  await settled(spaces.close("dev"));
+  expect(spaces.active?.id).toBe("prod-eu");
+  expect(fake.requests("space_close")).toEqual(["prod-eu", "dev", "dev"]);
+});
+
+test("a close the core refuses leaves the list as the core has it, and tells nobody", async () => {
+  const fake = listing();
+  fake.refuse("space_close", "space.not-found");
+  const { spaces, keys } = await window(fake);
+  const closed = vi.fn();
+  spaces.onClose(closed);
+  await settled(
+    expect(spaces.close("staging")).rejects.toMatchObject({
+      code: "space.not-found",
+    }),
+  );
+  expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
+  expect(keys.lookup(null)("space.count")).toBe(3);
+  expect(closed).not.toHaveBeenCalled();
+});
+
+test.each<[string, (spaces: Spaces) => void]>([
+  [
+    "an agent opens it",
+    (spaces) => {
+      spaces.add(space("dev"));
+    },
+  ],
+  [
+    "the person goes to what an agent opened in it",
+    (spaces) => {
+      spaces.show(space("dev"));
+    },
+  ],
+])(
+  "a space that comes back as it closes, since %s, goes once the core has closed it, and one beside it is active",
+  async (_why, back) => {
+    const { spaces } = await window();
+    spaces.select("staging");
+    const closing = spaces.close("dev");
+    back(spaces);
+    expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
+    await settled(closing);
+    expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
+    expect(spaces.active?.id).toBe("staging");
+  },
+);
+
+test("a space that the core opens for an agent once it has closed it stays", async () => {
+  const { spaces, fake } = await window();
+  const answer = fake.hold("space_close");
+  const closing = spaces.close("dev");
+  spaces.add(space("dev"));
+  answer.release(null);
+  await settled(closing);
+  expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
+});
+
+test("a space whose close the core has not answered stays off the list as another close is refused", async () => {
+  const { spaces, fake } = await window();
+  const answer = fake.hold("space_close");
+  const first = spaces.close("dev");
+  fake.refuse("space_close", "space.not-found");
+  await settled(
+    expect(spaces.close("staging")).rejects.toMatchObject({
+      code: "space.not-found",
+    }),
+  );
+  expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
+  fake.spaces(space("prod-eu"), space("staging"));
+  answer.release(null);
+  await settled(first);
+  expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
 });
 
 test("with no space for any listed context, the first context's space opens", async () => {

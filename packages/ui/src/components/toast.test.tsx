@@ -353,6 +353,35 @@ async function withUtilities() {
   document.head.append(style);
 }
 
+test("a word with no break in it stays within a toast, counting down or not", async () => {
+  const address = `registry.example.com/${"a".repeat(200)}`;
+  render(
+    <>
+      <Toast id="t1" tone="error" message={address} action={undefined} />
+      <CountdownToast
+        icon={CircleCheck}
+        message={address}
+        detail={() => "dev"}
+        until={Date.now() + 30_000}
+        seconds={30}
+        action={{ label: "Undo", run: () => undefined }}
+      />
+    </>,
+  );
+  await withUtilities();
+  const texts = screen.getAllByText(address);
+  expect(
+    texts.map(
+      (text) =>
+        getComputedStyle(text.parentElement ?? text).gridTemplateColumns,
+    ),
+  ).toEqual(["minmax(0px, 1fr)", "minmax(0px, 1fr)"]);
+  expect(texts.map((text) => getComputedStyle(text).overflowWrap)).toEqual([
+    "anywhere",
+    "break-word",
+  ]);
+});
+
 async function stackOfTwo() {
   vi.useFakeTimers();
   render(<Toaster />);

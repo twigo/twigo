@@ -102,6 +102,21 @@ test("the cluster's version comes once its credential does", async () => {
 
 const entry = (text: string) => screen.getByText(text).closest("[title]");
 
+test("once its context reaches another cluster it reads the version of that one", async () => {
+  const fake = listing();
+  await openList(fake);
+  expect(screen.queryByText(CONNECTED)).not.toBeNull();
+  fake.reply("cluster_version", { gitVersion: "v1.38.0" });
+  act(() => {
+    const cluster = "https://other.example:6443";
+    const watch = fake.stream("resources_watch");
+    watch.push({ state: "pending", cluster });
+    watch.push({ state: "ready", cluster, resources: [...RESOURCES] });
+  });
+  await settle(1);
+  expect(screen.queryByText("Connected · v1.38.0")).not.toBeNull();
+});
+
 test("while connected it reads Connected and the version", async () => {
   await openList(listing());
   expect(entry(CONNECTED)?.getAttribute("title")).toBe(

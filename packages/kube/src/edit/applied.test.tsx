@@ -6,7 +6,10 @@ import {
   objectBatch,
   OBJECTS,
   plan,
+  type FakeBackend,
+  type Pushed,
 } from "@twigo/protocol/testing";
+import { stored } from "@twigo/workbench/fake";
 import { ready } from "../../test/edits";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
@@ -48,12 +51,19 @@ afterEach(() => {
 
 const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
-test("an applied edit never shows the object as it was, though the object comes after the plan is done", async () => {
-  const fake = createFake();
+/** The manifest with another `mode` and the next version. */
+const changed = (manifest: string, mode: string) =>
+  manifest
+    .replace('"mode":"fast"', `"mode":"${mode}"`)
+    .replace(
+      /"resourceVersion":"(\d+)"/,
+      (_, version: string) =>
+        `"resourceVersion":"${String(Number(version) + 1)}"`,
+    );
+
+/** The ConfigMap's editor on its YAML tab once `batch` came of the object. */
+async function opened(fake: FakeBackend, batch: Pushed<"object_open">) {
   fake.contexts(context("dev"));
-  fake.reply("apply_preview", ready());
-  fake.reply("schema_get", "{}");
-  fake.action(plan({ friction: { kind: "atOnce" } }));
   const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("dev");
@@ -64,9 +74,8 @@ test("an applied edit never shows the object as it was, though the object comes 
   });
   await settle();
   const object = fake.stream("object_open");
-  const { overview, manifest } = OBJECTS.configmap;
   act(() => {
-    object.push(objectBatch({ overview, manifest }));
+    object.push(batch);
   });
   await settle();
   act(() => {
@@ -75,13 +84,76 @@ test("an applied edit never shows the object as it was, though the object comes 
       .click();
   });
   await settle();
+  return { workbench, object };
+}
+
+const { overview, manifest } = OBJECTS.configmap;
+const HERE = objectBatch({ overview, manifest });
+const YET_TO_COME = objectBatch({
+  status: { state: "connecting" },
+  exists: false,
+});
+
+/** The ConfigMap's editor with `mode: fast` typed over as `mode: slow`. */
+async function typed() {
+  const fake = createFake();
+  fake.reply("schema_get", "{}");
+  const { workbench, object } = await opened(fake, HERE);
   const old = screen.getByTestId("yaml").textContent;
   expect(old).toContain("mode: fast");
   if (!yaml.change) throw new Error("the editor was not shown");
 
+  const edited = old.replace("mode: fast", "mode: slow");
   act(() => {
-    yaml.change?.(old.replace("mode: fast", "mode: slow"));
+    yaml.change?.(edited);
   });
+  return { fake, workbench, object, edited };
+}
+
+test("an edit stays on screen while the object has yet to come from the cluster its context names now", async () => {
+  const { object, edited } = await typed();
+  act(() => {
+    object.push(YET_TO_COME);
+  });
+  await settle();
+  expect(screen.getByTestId("yaml").textContent).toBe(edited);
+  expect(screen.queryByText("Changed on server")).toBeNull();
+
+  act(() => {
+    object.push(
+      objectBatch({
+        manifest: changed(manifest, "other"),
+      }),
+    );
+  });
+  await settle();
+  expect(screen.getByTestId("yaml").textContent).toBe(edited);
+  expect(screen.getByText("Changed on server")).toBeTruthy();
+});
+
+test("an edit brought back by a restart asks for its schema once the object comes, not of a cluster that does not answer", async () => {
+  const { fake: before, edited } = await typed();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  cleanup();
+
+  const fake = createFake();
+  fake.reply("state_load", stored(before));
+  const { object } = await opened(fake, YET_TO_COME);
+  expect(screen.getByTestId("yaml").textContent).toBe(edited);
+  expect(fake.requests("schema_get")).toEqual([]);
+
+  fake.reply("schema_get", "{}");
+  act(() => {
+    object.push(HERE);
+  });
+  await settle();
+  expect(fake.requests("schema_get")).toHaveLength(1);
+});
+
+test("an applied edit never shows the object as it was, though the object comes after the plan is done", async () => {
+  const { fake, workbench, object, edited } = await typed();
+  fake.reply("apply_preview", ready());
+  fake.action(plan({ friction: { kind: "atOnce" } }));
   const run = async (id: string) => {
     act(() => {
       void workbench.commands.execute(id, workbench.keys.lookup(null), {
@@ -101,20 +173,14 @@ test("an applied edit never shows the object as it was, though the object comes 
   act(() => {
     object.push(
       objectBatch({
-        manifest: manifest
-          .replace('"mode":"fast"', '"mode":"slow"')
-          .replace(
-            /"resourceVersion":"(\d+)"/,
-            (_, version: string) =>
-              `"resourceVersion":"${String(Number(version) + 1)}"`,
-          ),
+        manifest: changed(manifest, "slow"),
       }),
     );
   });
   await settle();
   const now = screen.getByTestId("yaml").textContent;
   expect(now).toContain("mode: slow");
-  expect(now).not.toBe(old.replace("mode: fast", "mode: slow"));
+  expect(now).not.toBe(edited);
   expect(yaml.texts.length).toBeGreaterThan(0);
   expect(yaml.texts.filter((text) => text.includes("mode: fast"))).toEqual([]);
 });

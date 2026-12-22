@@ -1,8 +1,15 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Pin, Search } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  PanelLeft,
+  Pin,
+  Search,
+} from "lucide-react";
 import {
   cn,
   CutInTheMiddle,
+  IconButton,
   Kbd,
   Tooltip,
   TooltipContent,
@@ -14,13 +21,20 @@ import type { EditorScope } from "../editors/registry";
 import { useChanges, useWorkbench } from "../react";
 import { scopeWords } from "../spaces/scope";
 import { ModeChip, ModeChipCopy } from "./ModeChip";
+import { TOGGLE_SIDE_BAR } from "./sideBar";
 import {
   NAME_FLOOR,
   NAME_SEPARATOR,
   TITLE_FLOOR,
   TITLE_SEPARATOR,
 } from "./strip";
-import { BAR_GAP, titleBarStage, TRAFFIC_LIGHTS } from "./titleBarStage";
+import {
+  BAR_GAP,
+  SHOW_BUTTON,
+  titleBarStage,
+  TRAFFIC_LIGHTS,
+} from "./titleBarStage";
+import { useHandOnFocus } from "./useHandOnFocus";
 
 const SCOPE_FLOOR = 16;
 
@@ -33,32 +47,38 @@ const GO_TO_BUTTON =
 
 /**
  * Where you are (ARCHITECTURE 4.2): the space, its namespace scope and the
- * active editor as a breadcrumb, whose first two crumbs open their pickers
- * and whose last is a fact, and at the right end Go to, which opens quick
- * access. A space with one coloured context tints the bar's left end, as
- * JetBrains tints it with a project's colour, and its mode's chip follows its
- * name (6.4). Where the bar is too narrow Go to folds to its icon and its
- * key, and then the chip folds to its icon. What each takes is measured on
+ * active editor as a breadcrumb, whose crumbs before the last open their
+ * pickers and whose last is a fact, and at the right end Go to, which opens
+ * quick access. The side bar says the space, its colour and its mode (6.4),
+ * so the bar says them only while that is hidden, and then holds the button
+ * that shows it, after room for the window's buttons on macOS; a space with
+ * one coloured context tints the bar's left end, as JetBrains tints it with a
+ * project's colour. Where the bar is too narrow Go to folds to its icon and
+ * its key, and then the chip folds to its icon. What each takes is measured on
  * hidden copies at their natural size, so that a fold never changes what
  * decides it; the copies stay mounted without a space, and the breadcrumb
  * then takes nothing, whatever its copy last measured.
  */
 export function TitleBar() {
-  const { spaces, colors } = useWorkbench();
+  const { spaces, colors, sideBar, platform } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(colors.changes);
+  useChanges(sideBar.changes);
   const editor = useActiveEditor();
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [words, setWords] = useState<HTMLElement | null>(null);
   const [whole, setWhole] = useState<HTMLElement | null>(null);
   const [icon, setIcon] = useState<HTMLElement | null>(null);
   const space = spaces.active;
-  const color = space && colors.ofSpace(space);
+  const bare = sideBar.shown;
+  const color = !bare && space ? colors.ofSpace(space) : undefined;
+  const room = !bare && platform === "mac" ? TRAFFIC_LIGHTS : 0;
   const name = space?.contexts.join(" + ") ?? "";
   const namespaces = space ? spaces.state(space.id).namespaces : [];
   const width = useWidth(bar);
   const crumbs = useWidth(words);
   const { goToFolded, chipFolded } = titleBarStage(width, {
+    lead: bare ? 0 : room + SHOW_BUTTON,
     crumbs: space ? crumbs : 0,
     goTo: useWidth(whole),
     folded: useWidth(icon),
@@ -79,14 +99,16 @@ export function TitleBar() {
       className="twigo-titlebar relative grid h-9 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center border-b border-border bg-shell px-2"
     >
       <div
-        style={{ paddingLeft: TRAFFIC_LIGHTS }}
+        style={{ paddingLeft: room }}
         className={cn(BREADCRUMB, "min-w-0 overflow-hidden")}
       >
+        {!bare && <ShowSideBar />}
         {space && (
           <Breadcrumb
             name={name}
             namespaces={namespaces}
             editor={editor}
+            bare={bare}
             chipFolded={chipFolded}
           />
         )}
@@ -106,6 +128,7 @@ export function TitleBar() {
               name={name}
               namespaces={namespaces}
               editor={editor}
+              bare={bare}
               copy
             />
           )}
@@ -145,16 +168,35 @@ function useActiveEditor():
   };
 }
 
+function ShowSideBar() {
+  const { commands, keys } = useWorkbench();
+  const ref = useHandOnFocus<HTMLButtonElement>();
+  return (
+    <IconButton
+      ref={ref}
+      icon={PanelLeft}
+      label="Show the side bar"
+      className="mr-1"
+      onClick={() => {
+        void commands.execute(TOGGLE_SIDE_BAR, keys.lookup(null));
+      }}
+    />
+  );
+}
+
 function Breadcrumb({
   name,
   namespaces,
   editor,
+  bare,
   chipFolded = false,
   copy = false,
 }: {
   name: string;
   namespaces: readonly string[];
   editor: ReturnType<typeof useActiveEditor>;
+  /** Without the space and its mode, which the side bar says. */
+  bare: boolean;
   chipFolded?: boolean;
   copy?: boolean;
 }) {
@@ -168,19 +210,23 @@ function Breadcrumb({
         };
   return (
     <>
-      <Crumb
-        label={`Switch space, ${name}`}
-        onClick={opening("ctx ")}
-        className="font-medium"
-      >
-        <CutInTheMiddle
-          text={name}
-          floor={NAME_FLOOR}
-          separator={NAME_SEPARATOR}
-        />
-      </Crumb>
-      {copy ? <ModeChipCopy /> : <ModeChip folded={chipFolded} />}
-      <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />
+      {!bare && (
+        <>
+          <Crumb
+            label={`Switch cluster, ${name}`}
+            onClick={opening("ctx ")}
+            className="font-medium"
+          >
+            <CutInTheMiddle
+              text={name}
+              floor={NAME_FLOOR}
+              separator={NAME_SEPARATOR}
+            />
+          </Crumb>
+          {copy ? <ModeChipCopy /> : <ModeChip folded={chipFolded} />}
+          <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />
+        </>
+      )}
       {editor?.scope ? (
         <ScopeFact scope={editor.scope} copy={copy} />
       ) : (

@@ -59,7 +59,7 @@ export class PanelBoundary extends Component<Props, State> {
   }
 }
 
-/** A crashed bar or rail: its frame stays, with the message in one line or, `iconOnly`, in a tooltip. */
+/** A crashed bar: its frame stays, with the message in one line or, `iconOnly`, in a tooltip. */
 export function PartCrash({
   crash,
   className,

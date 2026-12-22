@@ -644,7 +644,7 @@ test("the name takes the free width until an edge's drag sizes it, and the kind 
   expect(template().startsWith("28px 48px ")).toBe(true);
 });
 
-const GRID_WIDTH_AT_1280_WITH_EXPLORER = 972;
+const GRID_WIDTH_AT_1280_WITH_SIDE_BAR = 972;
 
 test.each([
   ["the pods of every namespace", "prod-eu", "twigo://prod-eu/list/v1/pods"],
@@ -655,7 +655,7 @@ test.each([
   ],
   ["the nodes", "staging", "twigo://staging/list/v1/nodes"],
 ])(
-  "%s need no horizontal scroll at 1280 px with the explorer open, Age whole",
+  "%s need no horizontal scroll at 1280 px with the side bar open, Age whole",
   async (_, space, uri) => {
     const fake = viewing(createFake());
     fake.contexts(context("staging"));
@@ -673,7 +673,7 @@ test.each([
     }
     expect(
       Number.parseInt(screen.getAllByRole("row")[0]?.style.minWidth ?? "", 10),
-    ).toBeLessThanOrEqual(GRID_WIDTH_AT_1280_WITH_EXPLORER);
+    ).toBeLessThanOrEqual(GRID_WIDTH_AT_1280_WITH_SIDE_BAR);
   },
 );
 
@@ -1219,7 +1219,7 @@ const groupOf = (row: HTMLElement) =>
   );
 const statusCount = (health: string) =>
   Number(
-    screen
+    within(screen.getByRole("contentinfo"))
       .getByRole("button", { name: new RegExp(` ${health}$`) })
       .textContent.split(" ")[0]
       ?.replace(/,/g, ""),

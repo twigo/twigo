@@ -11,7 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use twigo_env::ShellEnv;
-use twigo_ipc::{ErrorCode, ErrorKind, Gvr, Mode};
+use twigo_ipc::{ErrorCode, ErrorKind, Gvr, ListFilters, Mode, Opening};
 
 use super::*;
 use crate::state::State;
@@ -847,6 +847,207 @@ async fn a_stop_keeps_a_forward_a_remove_forgets_it_and_a_quit_changes_what_ran_
     drop(core);
     let (reopened, _) = running(dir.path());
     assert_eq!(forward_state(&reopened, 2).await, ForwardState::Restored);
+}
+
+fn states(core: &Core) -> Vec<ForwardState> {
+    listed(core)
+        .into_iter()
+        .map(|forward| forward.state)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_closed_space_takes_its_forwards_off_and_has_them_back_stopped_once_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ran, stopped) = (free(), free());
+    let was = Saved {
+        forwards: vec![
+            forward_of(1, 8080, ran, true),
+            forward_of(2, 9090, stopped, false),
+        ],
+        ports: vec![Remembered {
+            target: target("kind-plain", "api"),
+            port: 8080,
+            local: ran,
+        }],
+    };
+    keep(dir.path(), &was);
+    let (core, windows) = running(dir.path());
+    core.forwards.after_restore().await;
+    assert_eq!(
+        states(&core),
+        [ForwardState::Restored, ForwardState::Stopped]
+    );
+    let window = windows.open("main");
+    let (events, seen) = mpsc::channel();
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
+
+    core.space_close("kind-plain").await.unwrap();
+    assert!(core.spaces_list().is_empty());
+    assert!(listed(&core).is_empty());
+    until("the port is released", || {
+        std::net::TcpListener::bind(("127.0.0.1", ran)).ok()
+    })
+    .await;
+    let removed: Vec<_> = seen
+        .try_iter()
+        .filter_map(|event| match event {
+            ForwardEvent::Removed { id } => Some(id.0),
+            ForwardEvent::Changed { .. } => None,
+        })
+        .collect();
+    assert_eq!(removed, [1, 2]);
+    let kept = Saved {
+        forwards: vec![
+            forward_of(1, 8080, ran, false),
+            forward_of(2, 9090, stopped, false),
+        ],
+        ports: was.ports,
+    };
+    assert_eq!(core.state.section::<SavedForwards>("kind-plain"), kept);
+    let twice = core.space_close("kind-plain").await.unwrap_err();
+    assert_eq!(twice.code, ErrorCode::SpaceNotFound);
+
+    core.space_open("kind-plain").await.unwrap();
+    assert_eq!(
+        states(&core),
+        [ForwardState::Stopped, ForwardState::Stopped]
+    );
+    assert_eq!(states_of(&seen), states(&core), "the pages learn of them");
+
+    core.space_close("kind-plain").await.unwrap();
+    core.state.flush().unwrap();
+    drop(core);
+    let (core, _) = running(dir.path());
+    core.forwards.after_restore().await;
+    assert!(listed(&core).is_empty(), "a start restores none of them");
+    core.space_open("kind-plain").await.unwrap();
+    assert_eq!(
+        states(&core),
+        [ForwardState::Stopped, ForwardState::Stopped]
+    );
+    assert_eq!(core.state.section::<SavedForwards>("kind-plain"), kept);
+}
+
+#[tokio::test]
+async fn an_agent_that_opens_something_in_a_closed_space_brings_its_forwards_back() {
+    let dir = tempfile::tempdir().unwrap();
+    keep(
+        dir.path(),
+        &Saved {
+            forwards: vec![forward_of(1, 8080, free(), true)],
+            ports: Vec::new(),
+        },
+    );
+    let (core, windows) = running(dir.path());
+    core.space_close("kind-plain").await.unwrap();
+    core.follow_agents(&windows.open("main"), |_| true);
+    let pods = Opening::List {
+        gvr: target("kind-plain", "api").gvr,
+        filters: ListFilters::default(),
+    };
+    assert!(core.show("kind-plain", &pods, "helper").await.unwrap());
+    assert_eq!(states(&core), [ForwardState::Stopped]);
+}
+
+#[tokio::test]
+async fn the_forwards_of_a_closed_space_keep_their_ids_from_the_next_ones() {
+    let api = Api::start(false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let two = format!("{KUBECONFIG}- name: kind-other\n  context: {{ cluster: c, user: u }}\n");
+    let (core, _) = TestCore::new(dir.path())
+        .kubeconfig(&two.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)))
+        .start();
+    let start = async |space: &str| {
+        core.space_open(space).await.unwrap();
+        let request = StartForward {
+            target: target(space, "api"),
+            port: 8080,
+            local: Some(free()),
+        };
+        started(Ok(core.forward_start(request).await)).id
+    };
+    let first = start("kind-plain").await;
+    core.space_close("kind-plain").await.unwrap();
+    let second = start("kind-other").await;
+    core.space_open("kind-plain").await.unwrap();
+    let ids: Vec<_> = listed(&core).iter().map(|forward| forward.id).collect();
+    assert_eq!(ids, [first, second]);
+}
+
+#[tokio::test]
+async fn a_start_that_reads_its_target_as_its_space_closes_makes_no_forward() {
+    let api = Api::start(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    keep(dir.path(), &Saved::default());
+    let (core, _) = running_over(dir.path(), &api);
+    let starting = start_of(&core, Some(free()));
+    api.reached().await;
+    core.space_close("kind-plain").await.unwrap();
+    api.release.notify_one();
+    let refused = starting.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::SpaceNotFound);
+    assert!(listed(&core).is_empty());
+}
+
+#[tokio::test]
+async fn a_close_waits_for_the_command_that_changes_a_forward_and_an_open_for_the_close() {
+    let dir = tempfile::tempdir().unwrap();
+    keep(
+        dir.path(),
+        &Saved {
+            forwards: vec![forward_of(1, 8080, free(), true)],
+            ports: Vec::new(),
+        },
+    );
+    let (core, _) = running(dir.path());
+    core.forwards.after_restore().await;
+    let key = Key::of(&target("kind-plain", "api"), 8080);
+    let claim = core.forwards.claim(&key).await;
+
+    let closing = tokio::spawn({
+        let core = Arc::clone(&core);
+        async move { core.space_close("kind-plain").await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let opening = tokio::spawn({
+        let core = Arc::clone(&core);
+        async move { core.space_open("kind-plain").await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!closing.is_finished(), "the close waits for the claim");
+    assert!(!opening.is_finished(), "the open waits for the close");
+    drop(claim);
+    closing.await.unwrap().unwrap();
+    opening.await.unwrap().unwrap();
+    assert_eq!(core.spaces_list().len(), 1);
+    assert_eq!(states(&core), [ForwardState::Stopped]);
+}
+
+#[tokio::test]
+async fn a_close_waits_for_the_restore_and_keeps_what_the_space_has() {
+    let api = Api::start(false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = free();
+    keep(
+        dir.path(),
+        &Saved {
+            forwards: vec![forward_of(1, 8080, local, true)],
+            ports: Vec::new(),
+        },
+    );
+    let core = unattended(dir.path(), &api).await;
+    let closing = tokio::spawn({
+        let core = Arc::clone(&core);
+        async move { core.space_close("kind-plain").await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!closing.is_finished(), "the close waits for the restore");
+    core.restore_forwards().await;
+    closing.await.unwrap().unwrap();
+    assert!(listed(&core).is_empty());
+    let kept = core.state.section::<SavedForwards>("kind-plain");
+    assert_eq!(kept.forwards, [forward_of(1, 8080, local, false)]);
 }
 
 #[tokio::test]

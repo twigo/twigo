@@ -1,4 +1,5 @@
-import { TriangleAlert, type LucideIcon } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
+import { createElement } from "react";
 import {
   isHelmList,
   lowerAscii,
@@ -288,7 +289,7 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
   };
   return {
     prefix: "ns ",
-    placeholder: "Scope the space to namespaces",
+    placeholder: "Scope the cluster to namespaces",
     help: "Set the namespace scope",
     acceptLabel: "Select",
     acceptAloneLabel: "Only this",
@@ -587,7 +588,9 @@ export function resourceProvider(
       if (!space) return [];
       const recentFor = (resources: readonly Resource[]) =>
         filtered(
-          recent.list(space.id).map((entry) => recentItem(entry, resources)),
+          recent
+            .list(space.id)
+            .map((entry) => recentItem(entry, resources, editors)),
           filter,
         );
       if (filter.trim() === "") {
@@ -695,7 +698,6 @@ export function resourceProvider(
 /** A recent editor as quick access and the home show it. */
 interface RecentRow {
   readonly label: string;
-  readonly icon?: LucideIcon;
   /** An object's namespace, or a list's scope and filter. */
   readonly description?: string;
   readonly kind?: string;
@@ -708,7 +710,6 @@ export function recentRow(
 ): RecentRow {
   const object = parseObjectUri(uri);
   const list = object ? undefined : parseListUri(uri);
-  const gvr = object?.gvr ?? list?.gvr;
   const kind =
     object && resources.find((resource) => sameGvr(resource.gvr, object.gvr));
   const scope = list && [
@@ -717,7 +718,6 @@ export function recentRow(
   ];
   return {
     label: title,
-    ...(gvr && { icon: kindIcon(gvr) }),
     ...(object?.namespace && { description: object.namespace }),
     ...(scope && scope.length > 0 && { description: scope.join(" ") }),
     ...(kind ? { kind: kind.kind } : list && { kind: "List" }),
@@ -727,10 +727,16 @@ export function recentRow(
 function recentItem(
   entry: RecentEditor,
   resources: readonly Resource[],
+  editors: Workbench["editors"],
 ): QuickPickItem {
+  const { uri } = entry;
+  const Icon = editors.resolve(uri)?.icon;
   return {
-    id: `${RECENT}${entry.uri}`,
+    id: `${RECENT}${uri}`,
     ...recentRow(entry, resources),
+    ...(Icon && {
+      icon: ({ className }) => createElement(Icon, { uri, className }),
+    }),
     group: "Recent",
   };
 }

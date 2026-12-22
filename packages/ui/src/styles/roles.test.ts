@@ -688,3 +688,104 @@ test.each(THEMES)(
     expect(unmet(found)).toEqual([]);
   },
 );
+
+const SIDE_BAR = "../../../workbench/src/styles.css";
+const inSideBar = (pattern: RegExp) => Number(classOf(SIDE_BAR, pattern));
+const WASH = inSideBar(
+  /\.twigo-side\[data-color\] \{[^}]*?var\(--twigo-context\) (\d+)%/,
+);
+const WASH_END = inSideBar(
+  /\.twigo-side\[data-color\] \{[^}]*?transparent (\d+)px/,
+);
+const CARD = inSideBar(
+  /\.twigo-side\[data-color\] \.twigo-side-active::before \{[^}]*?var\(--twigo-context\) (\d+)%/,
+);
+const CAPTION_TOP = 42;
+const ROW_TOP = 68;
+const CHIP_TOP = 90;
+const CONTEXT_COLOURS = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "blue",
+  "purple",
+] as const;
+
+test.each(THEMES)(
+  "%s: in the side bar of each cluster colour, the roles read at 4.5:1 and its quiet icons at 3:1 on the wash where the caption and a row stand, and what stands on the active cluster's card reads at 4.5:1 on the wash and past it, its mode hovered too",
+  (theme) => {
+    const hovered = (under: Color) =>
+      over(colour("var(--row-hover)", theme), under);
+    const bare = surface("sidebar", theme);
+    const texts = (what: string, fill: Color, names: readonly string[]) =>
+      names.map((name) =>
+        reading(`${name} on ${what}`, textOn(name, theme, fill), 4.5),
+      );
+    const card = (
+      what: string,
+      line: Color,
+      chip: Color,
+      inks: readonly string[],
+    ) => [
+      ...texts(`the first line of ${what}`, line, ["strong", "error"]),
+      ...texts(`the chip of ${what}`, chip, ["support", ...inks]),
+      ...texts(`the hovered chip of ${what}`, hovered(chip), [
+        "support",
+        ...inks,
+      ]),
+    ];
+    const found = CONTEXT_COLOURS.flatMap((context) => {
+      const mixed = (percent: number, under: Color) =>
+        over(
+          colour(
+            `color-mix(in oklab, var(--context-${context}) ${String(percent)}%, transparent)`,
+            theme,
+          ),
+          under,
+        );
+      const washAt = (top: number) =>
+        mixed(Math.round((WASH * (WASH_END - top)) / WASH_END), bare);
+      const rows = (
+        [
+          [`the ${context} wash at the caption`, washAt(CAPTION_TOP)],
+          [`the ${context} wash at a row`, washAt(ROW_TOP)],
+        ] as const
+      ).flatMap(([what, wash]) =>
+        (
+          [
+            [what, wash],
+            [`hovered ${what}`, hovered(wash)],
+          ] as const
+        ).flatMap(([on, fill]) => [
+          ...texts(on, fill, ["content", "support", "error"]),
+          reading(`quiet on ${on}`, textOn("quiet", theme, fill), NON_TEXT),
+        ]),
+      );
+      const inks = [`context-${context}-ink`];
+      return [
+        ...rows,
+        ...card(
+          `the ${context} card on the wash`,
+          mixed(CARD, washAt(ROW_TOP)),
+          mixed(CARD, washAt(CHIP_TOP)),
+          inks,
+        ),
+        ...card(
+          `the ${context} card`,
+          mixed(CARD, bare),
+          mixed(CARD, bare),
+          inks,
+        ),
+      ];
+    });
+    const plain = over(colour("var(--row-active)", theme), bare);
+    const uncoloured = card(
+      "the card of a cluster with no colour",
+      plain,
+      plain,
+      [],
+    );
+    expect(unmet([...found, ...uncoloured])).toEqual([]);
+  },
+);

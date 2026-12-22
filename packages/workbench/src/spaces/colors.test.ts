@@ -122,7 +122,7 @@ test("a colour from a name is the same in every window, and a chosen one is kept
   expect(again.of("kind-local")).toBe("purple");
 });
 
-test("the colour command picks for the space the rail's menu names and leaves a kubeconfig's colour", async () => {
+test("the colour command picks for the space whose row's menu ran it and leaves a kubeconfig's colour", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const { commands, quickAccess, keys, colors } = workbench;
   const run = (space: string) =>
@@ -154,7 +154,7 @@ test("the colour command picks for the space the rail's menu names and leaves a 
   expect(colors.of("qa")).toBe("yellow");
 });
 
-test("the colour command does nothing for a space the rail no longer shows", async () => {
+test("the colour command does nothing for a space the side bar no longer shows", async () => {
   const fake = threeSpaces();
   const workbench = await testWorkbench(fake);
   act(() => {

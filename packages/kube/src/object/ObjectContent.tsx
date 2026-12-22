@@ -67,10 +67,11 @@ export function ObjectContent({
   /** The YAML tab of an editor that edits; without it the tab is read-only, as the details show it. */
   yaml?: (json: string) => ReactNode;
   /**
-   * The YAML tab of an object that has an edit, for when the object is gone
-   * or cannot be read: the edit stays reachable, with why in its bar.
+   * The YAML tab of an object that has an edit, for when the object is gone,
+   * cannot be read or has yet to come: the edit stays reachable, with the
+   * problem, where there is one, in its bar.
    */
-  kept?: (problem: ObjectProblem) => ReactNode;
+  kept?: (problem: ObjectProblem | undefined) => ReactNode;
   /** The History view of a workload, which draws its revisions. */
   history?: (history: History) => ReactNode;
   onOpen: (target: ObjectRef) => void;
@@ -188,13 +189,13 @@ function Shown({
 }: {
   snapshot: ObjectSnapshot;
   has: boolean;
-  kept?: (problem: ObjectProblem) => ReactNode;
+  kept?: (problem: ObjectProblem | undefined) => ReactNode;
   onReopen: (() => void) | undefined;
   children: ReactNode;
 }) {
   const { status } = snapshot;
   const found = objectProblem(snapshot);
-  if (found && kept) return kept(found);
+  if (kept && (found || !has)) return kept(found);
   if (isRefused(status))
     return (
       <ViewStatus

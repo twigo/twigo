@@ -122,6 +122,9 @@ pub(crate) struct ListMeta {
     pub resource_version: Option<Box<str>>,
     #[serde(rename = "continue")]
     pub continue_token: Option<Box<str>>,
+    /// How many objects are left for the next pages, which a server need not
+    /// say, and leaves out where a selector picks them.
+    pub remaining_item_count: Option<i64>,
 }
 
 impl ListMeta {

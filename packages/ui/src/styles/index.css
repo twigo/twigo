@@ -82,6 +82,12 @@
     cursor: pointer;
   }
 
+  /* Radix lays a tooltip in a box of its own, which stays while it fades and
+     would take the clicks of what lies under a tooltip that takes none. */
+  [data-radix-popper-content-wrapper]:has(> .pointer-events-none) {
+    pointer-events: none;
+  }
+
   /* Respect reduced-motion. Animations collapse but still end, for animationend;
      transitions go, since one of any length makes a size read back in the task
      that set it the old one, which put Monaco's hovers off the page. */

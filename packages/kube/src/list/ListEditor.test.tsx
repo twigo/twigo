@@ -16,7 +16,7 @@ import {
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import type { QuickAccessContext } from "@twigo/workbench";
+import type { QuickAccessContext, Workbench } from "@twigo/workbench";
 import {
   listed,
   pods,
@@ -26,6 +26,7 @@ import {
   viewing,
 } from "../../test/cluster";
 import { mountKube, openList as openOn } from "../../test/fake";
+import { renderPlaces } from "../../test/places";
 import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { click } from "@twigo/workbench/testing";
@@ -588,11 +589,10 @@ test("opening the object from the details keeps the list in a tab of its own", a
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();
-  const sidebar = screen.getByRole("region", { name: "Primary Side Bar" });
   const views = screen.getByRole("tablist", { name: "Views of the object" });
   const tabs = screen
     .getAllByRole("tab")
-    .filter((tab) => !sidebar.contains(tab) && !views.contains(tab))
+    .filter((tab) => !views.contains(tab))
     .map((tab) => tab.textContent.trim());
   expect(tabs[1]).toBe("Pods");
   expect(tabs).toHaveLength(3);
@@ -919,7 +919,12 @@ test("Escape closes the details first, then clears the marks", async () => {
 
 const pinButton = (label: string) =>
   screen.getByRole("button", { name: label });
-const explorer = () => screen.getByRole("tree", { name: "Resources" });
+const pins = (workbench: Workbench) => {
+  const { result, unmount } = renderPlaces(workbench, "kube.pinned");
+  const places = result.current.groups.flatMap((group) => group.places);
+  unmount();
+  return places;
+};
 
 test("a cluster-scoped list keeps its marks as the namespace scope changes", async () => {
   const workbench = await openList(undefined, "twigo://prod-eu/list/v1/nodes");
@@ -955,15 +960,16 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
   fireEvent.click(health("Failing"));
   fireEvent.change(filterField(), { target: { value: "api" } });
   await settle();
-  expect(within(explorer()).queryByText("Pinned")).toBeNull();
-  fireEvent.click(pinButton("Pin to the explorer"));
+  expect(pins(workbench)).toEqual([]);
+  fireEvent.click(pinButton("Pin to the side bar"));
   await settle(1);
 
-  expect(within(explorer()).getByText("Pinned")).toBeTruthy();
-  const pinned = within(explorer()).getByRole("treeitem", {
-    name: /^PodsFailing · auth, payments · “api”/,
+  const [pinned] = pins(workbench);
+  expect(pinned?.label).toBe("Pods");
+  expect(pinned?.detail).toMatch(/^Failing · auth, payments · “api”/);
+  act(() => {
+    workbench.editors.open(pinned?.uri ?? "");
   });
-  fireEvent.click(pinned);
   await settle();
   const uri = workbench.editors.active ?? "";
   expect(parseListUri(uri)).toEqual({
@@ -984,16 +990,16 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
     values: FAILING,
   });
 
-  fireEvent.click(pinButton("Unpin from the explorer"));
+  fireEvent.click(pinButton("Unpin from the side bar"));
   await settle(1);
-  expect(within(explorer()).queryByText("Pinned")).toBeNull();
-  expect(pinButton("Pin to the explorer")).toBeTruthy();
+  expect(pins(workbench)).toEqual([]);
+  expect(pinButton("Pin to the side bar")).toBeTruthy();
 });
 
 test("a list opens with the text and health of its URI, and keeps what is picked in it while it stays open", async () => {
   const uri = "twigo://prod-eu/list/v1/pods?q=api&h=error";
   const workbench = await openList(undefined, uri);
-  fireEvent.click(pinButton("Pin to the explorer"));
+  fireEvent.click(pinButton("Pin to the side bar"));
   await settle(1);
   fireEvent.click(health("All"));
   fireEvent.change(filterField(), { target: { value: "web" } });
@@ -1013,14 +1019,15 @@ test("a list opens with the text and health of its URI, and keeps what is picked
     workbench.editors.close(uri);
   });
   await settle();
-  fireEvent.click(
-    within(explorer()).getByRole("treeitem", { name: /^PodsFailing · “api”/ }),
-  );
+  const [again] = pins(workbench);
+  act(() => {
+    workbench.editors.open(again?.uri ?? "");
+  });
   await settle();
   expect(workbench.editors.active).toBe(uri);
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(filterField()).toHaveProperty("value", "api");
-  expect(pinButton("Unpin from the explorer")).toBeTruthy();
+  expect(pinButton("Unpin from the side bar")).toBeTruthy();
 });
 
 test("under StrictMode a list keeps what is picked in it as its space comes back, and takes its URI's once closed", async () => {
@@ -1088,20 +1095,13 @@ async function podsList() {
   return { workbench, send };
 }
 
-test("the explorer's and the status bar's counts follow the active list while a maximized panel covers it", async () => {
+test("the status bar's counts follow the active list while a maximized panel covers it", async () => {
   const { workbench, send } = await podsList();
-  const pods = () =>
-    within(screen.getByRole("tree", { name: "Resources" })).getByRole(
-      "treeitem",
-      { name: /^Pods/ },
-    );
-  expect(pods().textContent).toBe("Pods3");
-  expect(pods().querySelector(".bg-error")).toBeNull();
   expect(screen.getByText("3 pods")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /failing$/ })).toBeNull();
 
   act(() => {
-    workbench.spaces.setPart(workbench.spaces.active?.id ?? "", "panel", {
+    workbench.spaces.setPanel(workbench.spaces.active?.id ?? "", {
       visible: true,
       maximized: true,
     });
@@ -1110,8 +1110,6 @@ test("the explorer's and the status bar's counts follow the active list while a 
   await send(0);
   await send(4);
   expect(workbench.editors.active).toBe(PODS_URI);
-  expect(pods().textContent).toBe("Pods7");
-  expect(pods().querySelector(".bg-error")).not.toBeNull();
   expect(screen.getByText("7 pods")).toBeTruthy();
   expect(screen.getByRole("button", { name: "4 failing" })).toBeTruthy();
 });

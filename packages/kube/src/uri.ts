@@ -464,6 +464,28 @@ export function parseHomeUri(uri: string): HomeInput | undefined {
   return readIn(HOME, uri);
 }
 
+export const FORWARDS_KIND = "forwards";
+
+/** The Port forwards page of a space (ARCHITECTURE 4.3): `twigo://<space>/forwards`, with no rest. Forwards are this machine's, so no link carries it. */
+interface ForwardsInput {
+  readonly space: string;
+}
+
+const FORWARDS: Kind<object> = {
+  name: FORWARDS_KIND,
+  shareable: false,
+  format: () => path(),
+  parse: ({ path: parts }) => (parts.length === 0 ? {} : undefined),
+};
+
+export function forwardsUri({ space }: ForwardsInput): string {
+  return formatIn(FORWARDS, space, {});
+}
+
+export function parseForwardsUri(uri: string): ForwardsInput | undefined {
+  return readIn(FORWARDS, uri);
+}
+
 export const DIFF_KIND = "diff";
 
 const PARTS: readonly ComparedPart[] = ["values", "defaults", "manifest"];
@@ -680,6 +702,7 @@ export const KINDS: readonly {
   EXEC,
   TERMINAL,
   FORWARD,
+  FORWARDS,
   MANIFEST,
   HOME,
   DIFF,

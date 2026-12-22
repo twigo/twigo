@@ -340,7 +340,7 @@ test("restored, stopped and failed forwards of an earlier run say so, each in it
   await tab(1);
   screen.getByText("Restored.");
   screen.getByText(
-    /asks its cluster at the first connection, or when its space connects\./,
+    /asks its cluster at the first connection, or when its cluster connects\./,
   );
   expect(screen.getAllByText("Restored").length).toBeGreaterThan(0);
   expect(pod()).toBe("Not chosen yet");

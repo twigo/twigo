@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use jiff::Timestamp;
 use serde_json::Value;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
@@ -18,7 +19,7 @@ use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::hub::Hub;
 use twigo_ipc::{
     BusyWhy, ErrorCode, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts,
-    ForwardStarted, ForwardState, ForwardTarget, ForwardsOnStart, IpcError, ResumeForward,
+    ForwardStarted, ForwardState, ForwardTarget, ForwardsOnStart, IpcError, ResumeForward, Space,
     StartForward,
 };
 use twigo_kinds::Resource;
@@ -90,8 +91,11 @@ impl Entry {
         self.run.is_some() || self.unbound.is_some()
     }
 
-    /// Closes its port and connections, and keeps the bytes they carried.
+    /// Closes its port and connections, and keeps the bytes they carried, and
+    /// nothing of why it could not run.
     fn stop(&mut self) {
+        self.unbound = None;
+        self.refused = None;
         if let Some(run) = self.run.take() {
             let (sent, received) = run.data.bytes();
             self.base.sent += sent;
@@ -206,6 +210,15 @@ impl Table {
         }
     }
 
+    /// The forwards of `space`.
+    fn in_space(&self, space: &str) -> Vec<ForwardId> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.base.target.space == space)
+            .map(|(id, _)| ForwardId(*id))
+            .collect()
+    }
+
     fn saved(&self, space: &str) -> Saved {
         Saved {
             forwards: self
@@ -283,19 +296,22 @@ pub(crate) struct Forwards {
     table: Arc<Mutex<Table>>,
     checks: Checks,
     hub: Hub,
-    /// True once the saved forwards are in the table, which every command
-    /// that reads or changes it waits for: a start before that would not
-    /// see the ports and forwards not restored yet, and its save would
+    /// True once the saved forwards are in the table, which every command of
+    /// a forward and a close of a space wait for: a start before that would
+    /// not see the ports and forwards not restored yet, and its save would
     /// replace what the space kept.
     restored: watch::Sender<bool>,
+    /// Held while a space opens or closes, so that each waits until the
+    /// other has moved the space's forwards.
+    spaces: tokio::sync::Mutex<()>,
     /// Told whenever a claim on a port of a target ends.
     released: watch::Sender<()>,
 }
 
-/// A port of a target that a start, a resume, a stop or a remove changes,
-/// held around its bind and its insert and never across a call to the
-/// cluster: another command of that port waits until it has ended, and then
-/// finds the forward as it left it.
+/// A port of a target that a start, a resume, a stop, a remove or a close of
+/// its space changes, held around its bind and its insert and never across a
+/// call to the cluster: another command of that port waits until it has ended,
+/// and then finds the forward as it left it.
 struct Claim<'a> {
     forwards: &'a Forwards,
     key: Key,
@@ -322,6 +338,7 @@ impl Forwards {
             checks: Checks { policy, catalog },
             hub,
             restored: watch::Sender::new(false),
+            spaces: tokio::sync::Mutex::default(),
             released: watch::Sender::new(()),
         }
     }
@@ -731,6 +748,8 @@ impl Core {
         };
         let (id, handled) = {
             let mut table = self.forwards.table();
+            // A space that closed meanwhile has put its forwards away.
+            self.context(&target.space)?;
             self.forwards.admit(&table, &context, &target)?;
             let taken = table.entries.keys().copied().max().unwrap_or(0);
             let id = next_id(&self.state, taken);
@@ -897,8 +916,6 @@ impl Core {
             }
             let entry = table.entries.get_mut(&id.0).ok_or_else(|| missing(id))?;
             entry.stop();
-            entry.unbound = None;
-            entry.refused = None;
             let space = entry.base.target.space.clone();
             table.changed(id);
             space
@@ -923,6 +940,53 @@ impl Core {
         };
         self.save_forwards(&space);
         Ok(())
+    }
+
+    /// Takes a space off the list, and keeps all it remembers. Its forwards
+    /// stop, their ports and connections closed, and leave the table, and the
+    /// space keeps them as stopped ones, which it has back once it opens
+    /// again.
+    pub async fn space_close(&self, space: &str) -> Result<(), IpcError> {
+        self.forwards.after_restore().await;
+        let _held = self.forwards.spaces.lock().await;
+        // Before its forwards are looked for: a start puts none in after.
+        self.state
+            .close_space(space, Timestamp::now())
+            .map_err(|error| IpcError::from(&error))?;
+        let ids = self.forwards.table().in_space(space);
+        let mut claims = Vec::new();
+        for &id in &ids {
+            // No claim of one that was removed while this waited.
+            claims.extend(self.forwards.claim_of(id).await);
+        }
+        for id in &ids {
+            if let Some(entry) = self.forwards.table().entries.get_mut(&id.0) {
+                entry.stop();
+            }
+        }
+        self.save_forwards(space);
+        let mut table = self.forwards.table();
+        for id in ids {
+            if table.entries.remove(&id.0).is_some() {
+                table.emit(&ForwardEvent::Removed { id });
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs `open`, which may open a space, and gives a space it opened the
+    /// forwards the space kept, stopped.
+    pub(crate) async fn opening_spaces<R>(&self, open: impl FnOnce() -> R) -> R {
+        let _held = self.forwards.spaces.lock().await;
+        let before = self.state.spaces();
+        let result = open();
+        for space in self.state.spaces() {
+            if !before.contains(&space) {
+                self.restore_space(&space, |_| ForwardsOnStart::Stopped)
+                    .await;
+            }
+        }
+        result
     }
 
     pub fn follow_forwards(
@@ -966,42 +1030,50 @@ impl Core {
     /// meanwhile are told so at its end.
     pub(crate) async fn restore_forwards(&self) {
         for space in self.state.spaces() {
-            let saved = self.state.section::<SavedForwards>(&space.id);
-            let Some(context) = space.contexts.first() else {
-                continue;
-            };
-            {
-                let mut table = self.forwards.table();
-                for remembered in saved.ports {
-                    let key = Key::of(&remembered.target, remembered.port);
-                    table.remembered.insert(key, remembered);
-                }
-            }
-            let on_start = self
-                .user_files
-                .for_context(context)
-                .settings
-                .forwards_on_start;
-            let changes = match on_start {
-                ForwardsOnStart::Restore => false,
-                ForwardsOnStart::Stopped => saved.forwards.iter().any(|saved| saved.runs),
-                ForwardsOnStart::None => !saved.forwards.is_empty(),
-            };
-            if on_start != ForwardsOnStart::None {
-                for mut saved in saved.forwards {
-                    saved.runs &= on_start == ForwardsOnStart::Restore;
-                    self.restore_forward(context, saved).await;
-                }
-            }
-            if changes {
-                self.save_forwards(&space.id);
-            }
+            self.restore_space(&space, |context| {
+                self.user_files
+                    .for_context(context)
+                    .settings
+                    .forwards_on_start
+            })
+            .await;
         }
         let mut table = self.forwards.table();
         for context in table.early.take().unwrap_or_default() {
             self.forwards.tell_connected(&mut table, &context);
         }
         self.forwards.restored.send_replace(true);
+    }
+
+    /// Puts back what `space` kept of its forwards, as `on_start` says for
+    /// its first context.
+    async fn restore_space(&self, space: &Space, on_start: impl FnOnce(&str) -> ForwardsOnStart) {
+        let saved = self.state.section::<SavedForwards>(&space.id);
+        let Some(context) = space.contexts.first() else {
+            return;
+        };
+        {
+            let mut table = self.forwards.table();
+            for remembered in saved.ports {
+                let key = Key::of(&remembered.target, remembered.port);
+                table.remembered.insert(key, remembered);
+            }
+        }
+        let on_start = on_start(context);
+        let changes = match on_start {
+            ForwardsOnStart::Restore => false,
+            ForwardsOnStart::Stopped => saved.forwards.iter().any(|saved| saved.runs),
+            ForwardsOnStart::None => !saved.forwards.is_empty(),
+        };
+        if on_start != ForwardsOnStart::None {
+            for mut saved in saved.forwards {
+                saved.runs &= on_start == ForwardsOnStart::Restore;
+                self.restore_forward(context, saved).await;
+            }
+        }
+        if changes {
+            self.save_forwards(&space.id);
+        }
     }
 
     async fn restore_forward(&self, context: &str, saved: SavedForward) {

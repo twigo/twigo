@@ -231,7 +231,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
     let dir = tempfile::tempdir().unwrap();
     let (core, windows, window, space) = core(dir.path(), &path, &context);
     let (sent, mut resources) = mpsc::unbounded_channel();
-    core.follow_resources(&windows.open("explorer"), &space, move |resources| {
+    core.follow_resources(&windows.open("other"), &space, move |resources| {
         sent.send(resources).is_ok()
     })
     .await;
@@ -244,7 +244,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
 
     for round in 0..3 {
         if round == 2 {
-            windows.end("explorer");
+            windows.end("other");
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         let batches = opened_by_the_webview(&core, &window, &space, None).await;
