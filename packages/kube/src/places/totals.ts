@@ -1,16 +1,16 @@
 import type { CountedKind, Gvr, KindCount } from "@twigo/protocol";
-import { Changes, type Workbench } from "@twigo/workbench";
+import type { PlaceNumbers } from "@twigo/workbench";
 import { kindKey } from "../kinds";
-import type { Asked } from "./wanted";
+import { Asked, mapOf } from "./wanted";
 
 /** How often a cluster is asked how many of each kind it holds, at most. */
 export const TURN_MS = 60_000;
 /** What each request of a turn adds to its length, past {@link TURN_MS}: a namespaced kind is one a namespace. */
 export const REQUEST_MS = 250;
 
-interface Ask {
+/** When a kind was last answered about, and in which scope. */
+interface Answered {
   readonly scope: string;
-  /** When its answer came. */
   readonly at: number;
   /** Not asked again of this scope: refused until the credentials change, or every object came, so it is counted once. */
   readonly settled?: "refused" | "whole";
@@ -22,72 +22,30 @@ interface Count {
   readonly count: number | undefined;
 }
 
-type Host = Pick<Workbench, "backend" | "spaces" | "sideBar" | "credentials">;
-
 /**
  * How many objects of each kind the active space holds (`kinds_count`), for
- * the kinds the side bar shows: asked while it shows and the window is
- * visible, one turn of a cluster at a time, and the next a minute after its
- * answer, or longer for the requests a turn costs. A new scope is asked as
- * soon as the turn under way ends. A kind's last number stands until the next
- * one comes, and a turn that says nothing of it keeps the number of its
- * scope, so that a row does not come back and leave again.
+ * the kinds the side bar shows: asked only while the window is visible, one
+ * turn of a cluster at a time, and the next a minute after its answer, or
+ * longer for the requests a turn costs. A new scope is asked as soon as the
+ * turn under way ends. A kind's last number stands until the next one comes,
+ * and a turn that says nothing of it keeps the number of its scope, so that a
+ * row does not come back and leave again.
  */
-export class KindTotals implements Asked<CountedKind> {
-  readonly changes = new Changes();
-  readonly #wanted = new Map<
-    string,
-    { readonly space: string; readonly kinds: readonly CountedKind[] }
-  >();
-  /** What was last asked of each space's kinds. */
-  readonly #asked = new Map<string, Map<string, Ask>>();
+export class KindTotals extends Asked<CountedKind> {
+  readonly #answered = new Map<string, Map<string, Answered>>();
   /** The turn under way for each space, whose answer is dropped once another is here, or none. */
   readonly #turns = new Map<string, object>();
   /** Each space's answers, by kind. */
   readonly #counts = new Map<string, Map<string, Count>>();
+  /** The groups of each space whose rows have shown, which wait for no number again: kept here, since the rows are mounted anew each time their cluster shows. */
+  readonly shown = new Map<string, ReadonlySet<string>>();
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #ready: number;
 
-  constructor(private readonly workbench: Host) {
-    this.#ready = workbench.credentials.ready;
-    const sync = () => {
-      this.#sync();
-    };
-    // A space or a scope that changed comes with the next ask of a source.
-    workbench.sideBar.changes.subscribe(sync);
-    document.addEventListener("visibilitychange", sync);
-    workbench.spaces.onClose((space) => {
-      this.forget(space);
-      this.#sync();
-    });
-    workbench.credentials.changes.subscribe(() => {
-      const { ready } = workbench.credentials;
-      if (ready === this.#ready) return;
-      this.#ready = ready;
-      // A turn under way may be refused by the credential before.
-      this.#turns.clear();
-      for (const asked of this.#asked.values())
-        for (const [key, { settled }] of asked)
-          if (settled === "refused") asked.delete(key);
-      this.#sync();
-    });
-  }
-
-  want(owner: string, space: string, kinds: readonly CountedKind[]): void {
-    this.#wanted.set(owner, { space, kinds });
-    this.#sync();
-  }
-
-  release(owner: string): void {
-    this.#wanted.delete(owner);
-    this.#sync();
-  }
-
-  /** Drops what a space's cluster said, as it is closed or its context reaches another cluster. */
-  forget(space: string): void {
-    this.#asked.delete(space);
+  override forget(space: string): void {
+    this.#answered.delete(space);
     this.#turns.delete(space);
     this.#counts.delete(space);
+    this.shown.delete(space);
   }
 
   /**
@@ -98,21 +56,17 @@ export class KindTotals implements Asked<CountedKind> {
   learn(space: string, kind: CountedKind, count: number): void {
     const key = kindKey(kind.gvr);
     const scope = this.#scopeOf(space, kind);
-    of(this.#asked, space).set(key, { scope, at: Date.now() });
-    of(this.#counts, space).set(key, { scope, count });
+    mapOf(this.#answered, space).set(key, { scope, at: Date.now() });
+    mapOf(this.#counts, space).set(key, { scope, count });
   }
 
   /** A kind's last number, stale where it counted another scope than the space's. */
-  get(
-    space: string,
-    kind: CountedKind,
-  ): { readonly count: number; readonly stale: boolean } | undefined {
-    const answer = this.#counts.get(space)?.get(kindKey(kind.gvr));
-    if (answer?.count === undefined) return undefined;
-    return {
-      count: answer.count,
-      stale: answer.scope !== this.#scopeOf(space, kind),
-    };
+  get(space: string, kind: CountedKind): PlaceNumbers | undefined {
+    const { scope, count } =
+      this.#counts.get(space)?.get(kindKey(kind.gvr)) ?? {};
+    if (count === undefined) return undefined;
+    const stale = scope !== this.#scopeOf(space, kind);
+    return { total: count, ...(stale && { stale }) };
   }
 
   /** Whether the cluster has answered about a kind, with a number or without. */
@@ -126,26 +80,28 @@ export class KindTotals implements Asked<CountedKind> {
     return JSON.stringify(this.workbench.spaces.state(space).namespaces);
   }
 
+  protected override renew(): void {
+    // A turn under way may be refused by the credential before.
+    this.#turns.clear();
+    for (const answered of this.#answered.values())
+      for (const [key, { settled }] of answered)
+        if (settled === "refused") answered.delete(key);
+  }
+
   /** Asks what is due, or sets the timer for what is due next. */
-  #sync(): void {
+  protected override sync(): void {
     clearTimeout(this.#timer);
-    const space =
-      this.workbench.sideBar.shown && !document.hidden
-        ? this.workbench.spaces.active?.id
-        : undefined;
+    const asked = document.hidden ? undefined : this.asked;
     // The turn under way asks for what is due once it ends.
-    if (space === undefined || this.#turns.has(space)) return;
-    const kinds = new Map<string, CountedKind>();
-    for (const wanted of this.#wanted.values()) {
-      if (wanted.space !== space) continue;
-      for (const kind of wanted.kinds) kinds.set(kindKey(kind.gvr), kind);
-    }
-    const asked = this.#asked.get(space);
-    /** When each kind was last answered about in its scope. */
+    if (!asked || this.#turns.has(asked.space)) return;
+    const { space, items } = asked;
+    const kinds = new Map(items.map((kind) => [kindKey(kind.gvr), kind]));
+    const answered = this.#answered.get(space);
+    /** What is asked of the space now and again, with when it was last answered in its scope. */
     const turn = [...kinds].flatMap(([key, kind]) => {
-      const ask = asked?.get(key);
-      if (ask?.scope !== this.#scopeOf(space, kind)) return [{ kind, at: 0 }];
-      return ask.settled ? [] : [{ kind, at: ask.at }];
+      const last = answered?.get(key);
+      if (last?.scope !== this.#scopeOf(space, kind)) return [{ kind, at: 0 }];
+      return last.settled ? [] : [{ kind, at: last.at }];
     });
     if (turn.length === 0) return;
     const { namespaces } = this.workbench.spaces.state(space);
@@ -166,7 +122,7 @@ export class KindTotals implements Asked<CountedKind> {
     }
     this.#timer = setTimeout(
       () => {
-        this.#sync();
+        this.sync();
       },
       Math.min(...turn.map(({ at }) => at)) + every - now,
     );
@@ -182,8 +138,8 @@ export class KindTotals implements Asked<CountedKind> {
     const take = (answers: readonly KindCount[]) => {
       if (this.#turns.get(space) !== turn) return;
       this.#turns.delete(space);
-      const asked = of(this.#asked, space);
-      const counts = of(this.#counts, space);
+      const answered = mapOf(this.#answered, space);
+      const counts = mapOf(this.#counts, space);
       const at = Date.now();
       let changed = false;
       for (const [index, { kind, scope }] of asks.entries()) {
@@ -197,7 +153,7 @@ export class KindTotals implements Asked<CountedKind> {
             : answer.state === "counted" && answer.whole
               ? "whole"
               : undefined;
-        asked.set(key, { scope, at, ...(settled && { settled }) });
+        answered.set(key, { scope, at, ...(settled && { settled }) });
         if (answer.state === "unknown" && counts.get(key)?.scope === scope)
           continue;
         counts.set(key, {
@@ -207,7 +163,7 @@ export class KindTotals implements Asked<CountedKind> {
         changed = true;
       }
       if (changed) this.changes.emit();
-      this.#sync();
+      this.sync();
     };
     this.workbench.backend
       .invoke("kinds_count", {
@@ -220,11 +176,4 @@ export class KindTotals implements Asked<CountedKind> {
         take([]);
       });
   }
-}
-
-/** The map a space has in `maps`, made where it has none. */
-function of<T>(maps: Map<string, Map<string, T>>, space: string) {
-  let map = maps.get(space);
-  if (!map) maps.set(space, (map = new Map<string, T>()));
-  return map;
 }

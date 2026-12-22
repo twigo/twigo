@@ -6,9 +6,8 @@ import {
   type ListQuery,
   type ValueCount,
 } from "@twigo/protocol";
-import { Changes, type Workbench } from "@twigo/workbench";
 import { kindKey } from "../kinds";
-import type { Asked } from "./wanted";
+import { Asked, mapOf } from "./wanted";
 
 /** The kinds whose trouble the side bar says, by `group/resource`: these always, */
 export const ALWAYS_LIVE: readonly string[] = ["/pods", "/nodes"];
@@ -45,85 +44,33 @@ interface Answer {
   readonly tally: Tally | null;
 }
 
-type Host = Pick<
-  Workbench,
-  "backend" | "frames" | "spaces" | "sideBar" | "credentials"
->;
+interface Open {
+  readonly space: string;
+  readonly query: string;
+  readonly view: ListView;
+}
 
 /**
  * The lists the side bar counts so that it can say what fails: views with no
- * window (ARCHITECTURE 3.4), open only while the side bar shows, only for the
- * active space and only for what a source asks. A list of every namespace is
- * opened only where the person may list its kind in them all, since the core
- * would else read it one namespace at a time.
+ * window (ARCHITECTURE 3.4), open while they are asked for. A list of every
+ * namespace is opened only where the person may list its kind in them all,
+ * since the core would else read it one namespace at a time.
  */
-export class LiveCounts implements Asked<Counted> {
-  readonly changes = new Changes();
-  readonly #wanted = new Map<
-    string,
-    { readonly space: string; readonly lists: readonly Counted[] }
-  >();
+export class LiveCounts extends Asked<Counted> {
   /** The open views, all of the active space, by id. */
-  readonly #open = new Map<
-    string,
-    { readonly space: string; readonly query: string; readonly view: ListView }
-  >();
+  readonly #open = new Map<string, Open>();
   /** Each space's last answers, by id, each with the query it answered; a null tally is a list that cannot be read, which is no zero. */
   readonly #tallies = new Map<string, Map<string, Answer>>();
   /** Whether the person may list a kind in every namespace of a space. */
   readonly #allowed = new Map<string, Map<string, boolean>>();
   /** The access review on its way for each space. */
   readonly #reviews = new Map<string, object>();
-  #ready: number;
 
-  constructor(private readonly workbench: Host) {
-    this.#ready = workbench.credentials.ready;
-    const sync = () => {
-      this.#sync();
-    };
-    // A space or a scope that changed comes with the next ask of a source.
-    workbench.sideBar.changes.subscribe(sync);
-    document.addEventListener("visibilitychange", sync);
-    workbench.spaces.onClose((space) => {
-      this.forget(space);
-      this.#sync();
-    });
-    workbench.credentials.changes.subscribe(() => {
-      const { ready } = workbench.credentials;
-      if (ready === this.#ready) return;
-      this.#ready = ready;
-      // A credential that came may read what was refused.
-      this.#allowed.clear();
-      this.#reviews.clear();
-      for (const [id, { space, view }] of this.#open) {
-        if (this.#tallies.get(space)?.get(id)?.tally !== null) continue;
-        view.close();
-        this.#open.delete(id);
-      }
-      this.#sync();
-    });
-  }
-
-  want(owner: string, space: string, lists: readonly Counted[]): void {
-    this.#wanted.set(owner, { space, lists });
-    this.#sync();
-  }
-
-  release(owner: string): void {
-    this.#wanted.delete(owner);
-    this.#sync();
-  }
-
-  /** Drops what a space's cluster said, as it is closed or its context reaches another cluster: a list still asked for opens anew with the next ask. */
-  forget(space: string): void {
+  /** Its lists close with the next ask, which names none while the space's resources are not known. */
+  override forget(space: string): void {
     this.#tallies.delete(space);
     this.#allowed.delete(space);
     this.#reviews.delete(space);
-    for (const [id, open] of this.#open) {
-      if (open.space !== space) continue;
-      open.view.close();
-      this.#open.delete(id);
-    }
   }
 
   get(space: string, { id, query }: Counted): Read | undefined {
@@ -142,22 +89,21 @@ export class LiveCounts implements Asked<Counted> {
     return this.#tallies.get(space)?.has(id) ?? false;
   }
 
-  #sync(): void {
-    const space = this.workbench.sideBar.shown
-      ? this.workbench.spaces.active?.id
-      : undefined;
-    const wanted = new Map<string, ListQuery>();
-    for (const asked of this.#wanted.values()) {
-      if (asked.space !== space) continue;
-      for (const { id, query } of asked.lists) wanted.set(id, query);
-    }
-    for (const [id, open] of this.#open) {
-      const query = wanted.get(id);
-      if (open.space === space && JSON.stringify(query) === open.query)
-        continue;
-      open.view.close();
-      this.#open.delete(id);
-    }
+  protected override renew(): void {
+    this.#allowed.clear();
+    this.#reviews.clear();
+    this.#close(
+      ({ space }, id) => this.#tallies.get(space)?.get(id)?.tally === null,
+    );
+  }
+
+  protected override sync(): void {
+    const { space, items = [] } = this.asked ?? {};
+    const wanted = new Map(items.map(({ id, query }) => [id, query]));
+    this.#close(
+      (open, id) =>
+        open.space !== space || open.query !== JSON.stringify(wanted.get(id)),
+    );
     if (space === undefined) return;
     const unreviewed: Gvr[] = [];
     for (const [id, query] of wanted) {
@@ -174,7 +120,15 @@ export class LiveCounts implements Asked<Counted> {
       this.#review(space, unreviewed);
   }
 
-  #view(space: string, id: string, query: ListQuery) {
+  #close(which: (open: Open, id: string) => boolean): void {
+    for (const [id, open] of this.#open) {
+      if (!which(open, id)) continue;
+      open.view.close();
+      this.#open.delete(id);
+    }
+  }
+
+  #view(space: string, id: string, query: ListQuery): Open {
     const { backend, frames } = this.workbench;
     const view = new ListView(backend, frames, query);
     const asked = JSON.stringify(query);
@@ -188,9 +142,7 @@ export class LiveCounts implements Asked<Counted> {
   }
 
   #set(space: string, id: string, query: string, tally: Tally | null): void {
-    let answers = this.#tallies.get(space);
-    if (!answers)
-      this.#tallies.set(space, (answers = new Map<string, Answer>()));
+    const answers = mapOf(this.#tallies, space);
     const before = answers.get(id);
     const same =
       before?.query === query &&
@@ -237,13 +189,13 @@ export class LiveCounts implements Asked<Counted> {
           for (const [index, [key]] of asked.entries())
             known.set(key, answers[index] === true);
           this.#allowed.set(space, known);
-          this.#sync();
+          this.sync();
         },
         () => {
           setTimeout(() => {
             if (this.#reviews.get(space) !== review) return;
             this.#reviews.delete(space);
-            this.#sync();
+            this.sync();
           }, REVIEW_RETRY_MS);
         },
       );

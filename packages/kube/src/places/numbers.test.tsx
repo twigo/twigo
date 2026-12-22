@@ -78,6 +78,23 @@ const ALL_COUNTED = answering({
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
+const credentialComes = (fake: FakeBackend) =>
+  act(async () => {
+    fake.stream("context_auth_watch").push({
+      state: "plugin",
+      plugin: {
+        command: "aws",
+        program: "/usr/bin/aws",
+        args: [],
+        env: [],
+        digest: "d",
+        signsIn: false,
+      },
+      status: { state: "ready", expires: null },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
 const scope = (workbench: Workbench) =>
   async function narrow(namespaces: readonly string[]) {
     act(() => {
@@ -346,27 +363,30 @@ test("a refused kind is asked again only once the scope or the credentials chang
   await wait(60_000);
   expect(asked().slice(1)).toEqual([["cronjobs", "widgets"]]);
 
-  await act(async () => {
-    fake.stream("context_auth_watch").push({
-      state: "plugin",
-      plugin: {
-        command: "aws",
-        program: "/usr/bin/aws",
-        args: [],
-        env: [],
-        digest: "d",
-        signsIn: false,
-      },
-      status: { state: "ready", expires: null },
-    });
-    await vi.advanceTimersByTimeAsync(0);
-  });
+  await credentialComes(fake);
   expect(asked().slice(2)).toEqual([["configmaps"]]);
 
   await narrow(["payments"]);
   expect(asked().slice(3)).toEqual([
     ["configmaps", "cronjobs", "replicasets", "widgets"],
   ]);
+});
+
+test("a credential that comes during a turn starts another, and what the first one was refused is not taken", async () => {
+  const fake = discovering(CLUSTER);
+  fake.reply("context_auth_watch", { state: "none" });
+  const first = fake.hold("kinds_count");
+  const { workbench, numbers, asked } = await mounted({ fake });
+  await act(() => workbench.credentials.start());
+  await wait(1000);
+  fake.reply("kinds_count", ALL_COUNTED);
+  await credentialComes(fake);
+  expect(asked()).toHaveLength(2);
+  await act(async () => {
+    first.release(Array.from({ length: 4 }, () => ({ state: "refused" })));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(numbers("Config Maps")).toEqual({ total: 12 });
 });
 
 test("a turn that says nothing keeps the number of its scope, without a word, and takes that of another", async () => {
@@ -447,6 +467,17 @@ test("while the side bar is hidden nothing is read, and hiding it closes its lis
   expect(asked()).toHaveLength(2);
 });
 
+test("what a source no longer asks for is neither read nor counted, as once it goes", async () => {
+  const { source, lists, asked } = await mounted();
+  source.rerender({ space: "prod-eu", folds: toggled("workloads") });
+  await settle(1);
+  expect(lists()).toEqual(["nodes", "pods"]);
+  source.unmount();
+  expect(lists()).toEqual([]);
+  await wait(200_000);
+  expect(asked()).toHaveLength(1);
+});
+
 test("an answer for a scope the space has left is dropped, and the numbers before stand until their own come", async () => {
   const fake = discovering(CLUSTER);
   const totals = fake.hold("kinds_count");
@@ -498,9 +529,11 @@ test("an answer that comes once another cluster is active stands as its own show
   const { workbench, source, numbers, asked } = await mounted({ fake });
   await wait(1000);
   const show = async (space: string) => {
+    const before = asked().length;
     act(() => {
       workbench.spaces.select(space);
     });
+    expect(asked()).toHaveLength(before);
     source.rerender({ space, folds: AS_SHIPPED });
     await settle(1);
   };
@@ -918,7 +951,9 @@ test("a closed cluster's lists are closed, and its numbers and its count of fail
   expect(fake.requests("list_unsubscribe")).toEqual(
     expect.arrayContaining(read),
   );
+  source.rerender({ space: "qa", folds: AS_SHIPPED });
   source.rerender({ space: "prod-eu", folds: AS_SHIPPED });
+  expect(source.result.current.loading).toBe(true);
   await wait(1000);
   expect(numbers("Pods")).toBeUndefined();
   expect(numbers("Config Maps")).toBeUndefined();
@@ -1023,6 +1058,34 @@ test("the number an open list says stays in its row once the list closes, and th
   expect(numbers("Config Maps")).toEqual({ total: 14 });
 });
 
+test("the number an open list says of the scope before is not taken for the new one", async () => {
+  const fake = discovering(CLUSTER);
+  fake.reply("kinds_count", ALL_COUNTED);
+  const { workbench, numbers, narrow } = await mounted({
+    fake,
+    start: mountKube,
+  });
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  const uri = "twigo://prod-eu/list/v1/configmaps";
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await wait(1000);
+  act(() => {
+    fake
+      .stream("list_subscribe", ({ gvr }) => gvr.resource === "configmaps")
+      .push(listBatch({ total: 14 }));
+  });
+  await narrow(["payments"]);
+  act(() => {
+    workbench.editors.close(uri);
+  });
+  await settle(1);
+  expect(numbers("Config Maps")).toEqual({ total: 12 });
+});
+
 test("ten namespaces are read", async () => {
   const { lists, asked } = await mounted({ namespaces: names(10) });
   expect(lists()).toEqual(LIVE);
@@ -1100,21 +1163,7 @@ test("a list that failed is read again once a credential comes", async () => {
     },
   });
   const before = views().find(({ request }) => request.gvr.resource === "pods");
-  await act(async () => {
-    fake.stream("context_auth_watch").push({
-      state: "plugin",
-      plugin: {
-        command: "aws",
-        program: "/usr/bin/aws",
-        args: [],
-        env: [],
-        digest: "d",
-        signsIn: false,
-      },
-      status: { state: "ready", expires: null },
-    });
-    await vi.advanceTimersByTimeAsync(0);
-  });
+  await credentialComes(fake);
   await settle(1);
   expect(
     views().find(({ request }) => request.gvr.resource === "pods"),

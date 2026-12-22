@@ -1,4 +1,4 @@
-import { showsRows, type Gvr } from "@twigo/protocol";
+import { isHelmList, showsRows, type Gvr } from "@twigo/protocol";
 import type { PlaceNumbers, Workbench } from "@twigo/workbench";
 import { byHealth, HEALTH, statusColumn, type Health } from "../columns";
 import { kindKey, PODS } from "../kinds";
@@ -13,6 +13,10 @@ const MAX_NAMESPACES = 10;
 /** Whether a kind is counted in a scope: one of the cluster itself costs a request whatever the scope is. */
 export const isCounted = (namespaced: boolean, namespaces: readonly string[]) =>
   !namespaced || namespaces.length <= MAX_NAMESPACES;
+
+/** Kinds never counted while their list is closed: a list of Secrets a minute is noise in a cluster's audit log, and releases are Secrets. */
+export const countable = (gvr: Gvr) =>
+  kindKey(gvr) !== "/secrets" && !isHelmList(gvr);
 
 /**
  * What the open list of `uri` says, while its rows are all of its kind in

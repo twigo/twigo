@@ -134,7 +134,7 @@ export interface PlaceSource {
   readonly id: string;
   /** From the top down, ascending. */
   readonly order: number;
-  /** A hook: its places in the space, read while the side bar shows. */
+  /** A hook: its places in the space, read while the side bar shows, and mounted anew for another space. */
   readonly usePlaces: (space: string, folds: Folds) => Places;
 }
 
