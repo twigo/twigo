@@ -14,17 +14,21 @@ The tiles told clusters apart by two letters and a colour, and a kind said how m
 - **A place is a row that opens an editor.**
   A feature with more to go to adds a row and a page, never a second view of the side bar: port-forwards became a page, and an extension's views will be pages with rows of their own.
 - **Places are data** (`PlaceSource`, `packages/workbench/src/views/registry.ts`): a hook that answers with groups of places for a space.
-  The workbench joins the sources into one tree, keeps the folds, draws the rows and knows no kind; a source draws nothing.
+  The workbench joins the sources into one tree, keeps the folds, draws the rows and knows no kind; a source draws no row.
 - **A row says how many and how many fail.**
-  - What may fail is watched: pods and nodes while the side bar shows, Deployments, StatefulSets, DaemonSets and Jobs while Workloads is open, each as a list view with no window (ARCHITECTURE 3.4), by the rule that their lists count by.
+  - What may fail is watched: pods and nodes while the side bar shows, Deployments, StatefulSets, DaemonSets and Jobs while Workloads is open, and a list of any kind that the person pinned, each as a list view with no window (ARCHITECTURE 3.4), by the rule that their lists count by.
     A caption that is folded says each trouble once, Workloads by its pods and Cluster by its nodes, since a Deployment that is short and its pods that fail are one trouble.
-  - Every other kind is counted by `kinds_count`, a list of one object whose answer says how many remain, for the groups that are open, once a minute at most.
+  - Every other kind is counted by `kinds_count`, a list of one object whose answer says how many remain, for the groups that are open.
+    A cluster is asked one turn at a time, and the next comes a minute after the last one's answer, or at once for a new scope.
+    A list has five seconds to answer, so that one the server holds costs its own number and no other's.
   - Secrets and Helm releases, which are Secrets, are never counted in the background: a list of Secrets a minute from every open Twigo is noise in a cluster's audit log, where a read of Secrets is what people look for.
     They say their number while their list is open.
   - Numbers stop where they would cost a request per namespace of a large set: they are for up to 10 named namespaces, or for all of them where the person may list the kind across the cluster.
     A kind that is not namespaced, as nodes, costs one request in any scope and keeps its number.
-- **A row never leaves by itself while the side bar shows.**
+  - A number is of one scope and one cluster: it dims once the scope has changed and the new one is late, and goes once the context reaches another cluster.
+- **A row never leaves under the pointer.**
   Kinds with no object wait behind `N empty`, but a kind that falls to zero keeps its row until the scope changes, the space is shown again or the person hides the empty ones.
+  A kind that showed before its first number came, and has none, goes behind `N empty` with it, or once the pointer leaves the list.
 - **Whether the side bar shows is the app's**, and hidden it is not mounted, so nothing counts for it.
   The cluster, its mode and its colour are then in the title bar, and in one place at a time: while the side bar shows, the title bar and the status bar say none of them, but for the status bar's tint in a production context, which is a cue of its own (ARCHITECTURE 6.4).
 - **A person reads "cluster"** where the code, the kept state and the context keys say space.
@@ -34,9 +38,9 @@ The tiles told clusters apart by two letters and a colour, and a kind said how m
 A list grows by a row, which needs no new place, no icon that must explain itself and no choice of what to hide; and a page has the width a table needs, with the tabs, splits and history every other page has.
 
 The numbers are cheap for what they save.
-On a kind cluster of 37,252 objects in 78 kinds, 5,031 of them pods, all 78 kinds were counted by `limit=1` in 24 ms with 113 KiB read, which cost the API server 52 ms of CPU, where the pods alone as Table cells took 28 ms and 761 KiB (Kubernetes 1.37, medians of 5 runs of a script that is not in the repository, on an Apple M4 Max at a load average of about 9, 2026-12-21).
-What the watched kinds hold of the core's memory there is 6.3 MiB for the pods, 1.2 MiB for 1,000 Jobs, 0.7 MiB for 504 Deployments, 0.2 MiB each for 100 StatefulSets and for 11 nodes and 0.1 MiB for 32 DaemonSets (live heap by dhat over the hub, the same cluster and day).
-The list view of the Deployments reads the ReplicaSets too, 6.2 MiB for 5,005 of them there, to tell a pod that a newer one replaced (ARCHITECTURE 3.4).
+On a kind cluster of 20,352 objects in 78 kinds, 5,031 of them pods, one object of each kind took 31 to 34 ms, 138 KiB and 48 to 148 ms of the API server's CPU, where the pods alone as Table cells took 92 to 134 ms, 766 KiB and 208 to 326 ms (Kubernetes 1.37, the median time and the mean CPU of 5 runs, three times over, by a script that is not in the repository and sends the 78 requests at once, on an Apple M4 Max at a load average of about 9, 2026-12-22).
+What the watched kinds hold of the core's memory there is 6.2 MiB for the pods, 1.2 MiB for 1,000 Jobs, 0.6 MiB for 504 Deployments, 0.2 MiB each for 100 StatefulSets and for 11 nodes and 0.1 MiB for 32 DaemonSets (live heap by dhat over the hub, the same cluster and day).
+The list view of the Deployments reads the ReplicaSets too, 6.1 MiB for 5,005 of them there, to tell a pod that a newer one replaced (ARCHITECTURE 3.4).
 They have a total and no red number of their own, since a ReplicaSet that is short is its Deployment's trouble.
 
 The API server says how many objects a list leaves out in `metadata.remainingItemCount`, which is meant for estimating a collection's size and is unset where the list has a selector ([`types.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.3/staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go#L84-L94)), so one object is enough to count a kind.
@@ -44,5 +48,5 @@ An aggregated API may pass over the limit and send every object, which `kinds_co
 
 ## Enforcement
 
-- The contract's types: a source can say places and numbers, and has no way to draw.
+- The contract's types: a source says places, their numbers and at most one notice under the rows, and has no way to draw a row.
 - The rule file `.claude/rules/side-bar.md`.

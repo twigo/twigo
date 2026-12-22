@@ -134,7 +134,7 @@ for n in 1 2 3 4 5 6 7; do w config set-context kind-more-$n --cluster=$base --u
 ```
 
 Open them one after another with the `+` of `Clusters`.
-Seven clusters all have a row; with the eighth six do, and `2 more` opens the rest and turns into `Show fewer`.
+Seven clusters all have a row; with the eighth, the active one, the first six and it do, and `1 more` opens the rest and turns into `Show fewer`.
 The caption `Clusters` folds the group to the active one, and unfolds it.
 Undo: `for n in 1 2 3 4 5 6 7; do w config unset contexts.kind-more-$n; done`, and their rows go at once.
 
