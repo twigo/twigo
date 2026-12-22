@@ -47,11 +47,11 @@ The core as a whole takes what it took before the side bar, by its physical foot
 
 | Pods   | What is open                                                          | Before  | With it |
 | ------ | --------------------------------------------------------------------- | ------- | ------- |
-| 5,000  | The pod list, opened as the core starts                               | 54–55   | 52–54   |
-| 20,000 | The same                                                              | 118–124 | 119–122 |
-| 20,000 | The home, 11 s after the start                                        | 148–149 | 110–111 |
-| 20,000 | The pod list opened over that home, while the home's upstreams linger | 111–112 | 118–119 |
-| 20,000 | The same list a minute later                                          | 125     | 119–120 |
+| 5,000  | The pod list, opened as the core starts                               | 57–58   | 55–57   |
+| 20,000 | The same                                                              | 124–130 | 125–128 |
+| 20,000 | The home, 11 s after the start                                        | 155–156 | 115–116 |
+| 20,000 | The pod list opened over that home, while the home's upstreams linger | 116–117 | 124–125 |
+| 20,000 | The same list a minute later                                          | 131     | 125–126 |
 
 In MB, with 100 pods changing a second, three runs of each build in turn for the first two rows and two for the others.
 On the home it takes less, since a view that only counts now keeps no order of its rows (ARCHITECTURE 3.4).

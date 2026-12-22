@@ -260,7 +260,7 @@ A build from before the count has no such reads, so a comparison with it holds t
   The home is open under the palette, so its upstreams are held: an open that reads what the home holds already asks the API server for nothing, and the case does not show what an open costs on a space whose home has lingered out, which a person sees who comes back to a space from an object page.
   What a cold open would read is the events' upstream for the totals, and while the side bar is hidden the nodes' too, with the Deployments', the ReplicaSets' and the pods' for the causes, each lingering 60 s.
   The fixture makes no Event itself, but a resize from 5,000 to 20,000 pods left 26,505, one from the scheduler for each new pod and the others from the controllers of its ReplicaSets and Deployments, which the API server keeps an hour (`--event-ttl`).
-  With them the core's footprint on the home was 118 to 121 MB in three runs, and 83 in one without them (the development host at opt-level 3 with a counting allocator, kind 1.37, 2026-12-22), so two runs compare only with as many events behind them.
+  With them the core's footprint on the home was 124 to 127 MB in three runs, and 87 in one without them (the development host at opt-level 3 with a counting allocator, kind 1.37, 2026-12-22), so two runs compare only with as many events behind them.
 
 ### How a case runs
 
@@ -822,7 +822,7 @@ No row differs between the sides at either size: every pair of ranges overlaps.
   It read 148 to 150 MB in the first four runs after the resize, two of `before` and one each of `after` and `share` (2026-12-11, 19:11 to 20:04 UTC), and 118 to 126 MB in the eleven after them.
   Those four missed the target of < 140 MB.
   What the core held more in the first hour after the resize was not looked into.
-  The events that a resize leaves, which the API server keeps an hour, are one candidate: they cost the home 35 to 38 MB on the development host ([the cases](#the-cases)).
+  The events that a resize leaves, which the API server keeps an hour, are one candidate: they cost the home 37 to 40 MB on the development host ([the cases](#the-cases)).
   Yet [the runs of 2026-12-09](#results-on-the-fixture) began right after their resize too and read 117 to 119 MB.
 - **Sort read slower than on 2026-12-09, on every side.**
   At 20,000 pods it read 64 to 71 ms, against 55 to 61 ms in [the runs above](#results-on-the-fixture), and missed the target of < 70 ms in five of the fifteen runs, two of `before`, one of `after` and two of `share`; at 5,000 it read 36 to 43 ms against 23 to 29 ms, under its target of < 50 ms.
