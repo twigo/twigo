@@ -258,7 +258,9 @@ A build from before the count has no such reads, so a comparison with it holds t
   It times that press to the first frame in which the widget's list holds a row, closes the widget with Escape in its field, and 5 s after those rows does it all again.
   The API server's reads are the window from `steady.json` to `visible.json`, which the second open ends well before.
   The home is open under the palette, so its upstreams are held: an open that reads what the home holds already asks the API server for nothing, and the case does not show what an open costs on a space whose home has lingered out, which a person sees who comes back to a space from an object page.
-  What a cold open would read is the events' upstream for the totals, and while the side bar is hidden the nodes' too, with the Deployments', the ReplicaSets' and the pods' for the causes, each lingering 60 s; the events' size at scale is not measured, since the fixture makes no Event.
+  What a cold open would read is the events' upstream for the totals, and while the side bar is hidden the nodes' too, with the Deployments', the ReplicaSets' and the pods' for the causes, each lingering 60 s.
+  The fixture makes no Event itself, but a resize from 5,000 to 20,000 pods left 26,505, one from the scheduler for each new pod and the others from the controllers of its ReplicaSets and Deployments, which the API server keeps an hour (`--event-ttl`).
+  With them the core's footprint on the home was 118 to 121 MB in three runs, and 83 in one without them (the development host at opt-level 3 with a counting allocator, kind 1.37, 2026-12-22), so two runs compare only with as many events behind them.
 
 ### How a case runs
 
