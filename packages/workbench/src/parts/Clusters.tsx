@@ -21,6 +21,7 @@ import { appKey } from "../state/keys";
 import { ModeChip } from "./ModeChip";
 import { ownName } from "./spaceBadge";
 import { NAME_FLOOR, NAME_SEPARATOR } from "./strip";
+import { useHandOnFocus } from "./useHandOnFocus";
 
 /** Past this many clusters the rest wait behind `N more`, so that the places stay in sight. */
 const SHOWN = 6;
@@ -47,11 +48,16 @@ const FOLD = appKey("parts/clusters", {
 const NOTE_ROW =
   "relative isolate flex h-[26px] w-full items-center pr-3.5 pl-9 text-left text-xs text-support outline-none before:absolute before:inset-x-1.5 before:inset-y-0 before:-z-10 before:rounded-md hover:before:bg-row-hover focus-visible:shadow-[inset_var(--focus-ring)]";
 
-/** What a row says fails: nothing where the cluster is not reached, since that count is an old one. */
-const countedOf = (state: SpaceConnection | undefined) =>
-  state?.failing && state.tone !== "error" && "count" in state.failing
-    ? state.failing
-    : undefined;
+/** What is known of a cluster's pods now: nothing where it is not reached, since what was counted is old. */
+const podsOf = (
+  state: SpaceConnection | undefined,
+): Pick<SpaceConnection, "failing" | "health"> =>
+  state && state.tone !== "error" ? state : {};
+
+const countedOf = (state: SpaceConnection | undefined) => {
+  const { failing } = podsOf(state);
+  return failing && "count" in failing ? failing : undefined;
+};
 
 /**
  * The open clusters by name (ARCHITECTURE 4.2), the active one as a card with
@@ -196,6 +202,8 @@ function ClusterRow({
   const lock = lockOf(access);
   const state = spaceStatus.get(space.id);
   const counted = countedOf(state);
+  const { failing, health } = podsOf(state);
+  const ref = useHandOnFocus<HTMLDivElement>();
   const binding = keybindings.primary(
     `workbench.action.selectSpace${String(index + 1)}`,
   );
@@ -210,6 +218,7 @@ function ClusterRow({
       actions={workbench.actions("space/context", keys.lookup(null), space.id)}
     >
       <div
+        ref={ref}
         className={cn(
           "relative isolate before:absolute before:inset-x-1.5 before:inset-y-0 before:-z-10 before:rounded-md",
           active ? "twigo-side-active" : "hover:before:bg-row-hover",
@@ -290,8 +299,8 @@ function ClusterRow({
               {state && <span className="text-support">{state.label}</span>}
               {counted && <span className="text-support">{counted.words}</span>}
             </div>
-            {state?.failing?.uncounted && (
-              <p className="max-w-sm text-support">{state.failing.uncounted}</p>
+            {failing?.uncounted && (
+              <p className="max-w-sm text-support">{failing.uncounted}</p>
             )}
           </TooltipContent>
         </Tooltip>
@@ -299,8 +308,8 @@ function ClusterRow({
           <div className="pr-3.5 pb-2 pl-9">
             <ModeChip folded={false} plain />
             <ShareBar
-              label={state?.health?.words ?? "Pods not counted"}
-              runs={state?.health ? healthRuns(state.health) : []}
+              label={health?.words ?? "Pods not counted"}
+              runs={health ? healthRuns(health) : []}
               className="mt-1.5"
             />
           </div>

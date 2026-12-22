@@ -904,6 +904,18 @@ test("a run that ends says so led by the tile of the space it was asked for, wha
   expect(told("Stopped waiting")).toMatch(/^DEStopped waiting for pod web-1/);
 });
 
+test("a run says how it ended led by its space's tile though the space was closed meanwhile", async () => {
+  const run = await started(plan({ kind: "atOnce" }), [], true);
+  run.fake.reply("space_close", null);
+  await act(() => run.workbench.spaces.close("dev"));
+  run.fake
+    .stream("command_execute")
+    .push({ state: "done", text: "Deleted pod web-1", undoUntil: null });
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  await expect(run.outcome).resolves.toEqual({ state: "done" });
+  expect(told("Deleted pod web-1")).toMatch(/^DEDeleted pod web-1/);
+});
+
 test("a run that Rust refuses to start fails, led by the tile of the space it was asked for", async () => {
   const fake = bus(plan({ kind: "atOnce" }), []);
   fake.refuse("command_execute", "bus.not-waiting", "no plan 7 waits to run");

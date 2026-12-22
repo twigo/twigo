@@ -290,6 +290,34 @@ test("Show the side bar leaves with the focus going to the editor area's active 
   );
 });
 
+test.each(["staging", "prod-eu"])(
+  "the focus on the row of %s goes to the editor area's active editor as the cluster is closed",
+  async (closing) => {
+    const fake = threeSpaces();
+    fake.reply("space_close", null);
+    const { workbench, editors } = await mounted(fake);
+    withFields(workbench);
+    act(() => {
+      workbench.spaces.select("staging");
+    });
+    act(() => {
+      editors.open("twigo://staging/field/b");
+      workbench.spaces.select("prod-eu");
+    });
+    act(() => {
+      editors.open("twigo://prod-eu/field/a");
+    });
+    act(() => {
+      screen.getByRole("button", { name: closing }).focus();
+    });
+    await act(() => workbench.spaces.close(closing));
+    expect(screen.queryByRole("button", { name: closing })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByLabelText(editors.active ?? ""),
+    );
+  },
+);
+
 test("the focus leaves a part before the part goes inert", async () => {
   const { workbench, editors, space } = await mounted();
   withFields(workbench);

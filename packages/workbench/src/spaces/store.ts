@@ -184,14 +184,22 @@ export class Spaces {
   /**
    * Takes a space off the list, which keeps what it remembers for when its
    * context is opened again. One beside it takes the place of an active one.
+   * It goes at once, so that a second close counts without it; where the core
+   * refuses, the list is the core's again.
    */
   async close(id: string): Promise<void> {
-    await this.backend.invoke("space_close", id);
     const at = this.list.findIndex((space) => space.id === id);
     this.#all = (this.#all ?? []).filter((space) => space.id !== id);
     const next = this.list[at] ?? this.list[at - 1];
     if (id === this.#active && next) this.select(next.id);
     this.#refresh();
+    try {
+      await this.backend.invoke("space_close", id);
+    } catch (error) {
+      this.#all = await this.backend.invoke("spaces_list", null);
+      this.#refresh();
+      throw error;
+    }
     for (const closed of this.#closed) closed(id);
   }
 

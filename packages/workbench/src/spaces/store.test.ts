@@ -284,6 +284,26 @@ test("closing a space takes it off the list, tells who listens, and an active on
   expect(fake.requests("space_close")).toEqual(["prod-eu", "dev", "dev"]);
 });
 
+test("a close the core refuses leaves the list as the core has it, and tells nobody", async () => {
+  const fake = listing();
+  fake.refuse("space_close", "space.not-found");
+  const { spaces, keys } = await window(fake);
+  const closed = vi.fn();
+  spaces.onClose(closed);
+  await settled(
+    expect(spaces.close("staging")).rejects.toMatchObject({
+      code: "space.not-found",
+    }),
+  );
+  expect(spaces.list.map(({ id }) => id)).toEqual([
+    "prod-eu",
+    "staging",
+    "dev",
+  ]);
+  expect(keys.lookup(null)("space.count")).toBe(3);
+  expect(closed).not.toHaveBeenCalled();
+});
+
 test("with no space for any listed context, the first context's space opens", async () => {
   const { spaces } = await window(listing([named("kind-local", null)]));
   await vi.runAllTimersAsync();

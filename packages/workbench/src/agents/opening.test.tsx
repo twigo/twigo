@@ -100,7 +100,7 @@ async function mounted() {
         }),
     );
   };
-  return { workbench, open, focused, raise, withdraw };
+  return { workbench, fake, open, focused, raise, withdraw };
 }
 
 type Mounted = Awaited<ReturnType<typeof mounted>>;
@@ -466,6 +466,16 @@ test("the entry goes once the person moves to its tab, and an open of what the p
   });
   expect(entry()).toBeNull();
   open("prod-eu", "twigo://prod-eu/note/web");
+  expect(entry()).toBeNull();
+});
+
+test("the entry goes with its cluster, once the person closes it", async () => {
+  const { workbench, open, fake } = await mounted();
+  fake.reply("space_close", null);
+  open("dev", "twigo://dev/note/web");
+  await act(() => workbench.spaces.close("staging"));
+  expect(entry()).not.toBeNull();
+  await act(() => workbench.spaces.close("dev"));
   expect(entry()).toBeNull();
 });
 

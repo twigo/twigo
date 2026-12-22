@@ -62,6 +62,15 @@ test("Close Cluster closes the active one where no menu names one, and is off wh
   expect(enabled()).toBe(false);
 });
 
+test("a second Close Cluster before the first is answered leaves the last cluster open", async () => {
+  const fake = closing();
+  fake.reply("spaces_list", [space("prod-eu"), space("staging")]);
+  const workbench = await testWorkbench(fake);
+  await Promise.all([close(workbench), close(workbench)]);
+  expect(fake.requests("space_close")).toEqual(["prod-eu"]);
+  expect(ids(workbench)).toEqual(["staging"]);
+});
+
 test("a cluster of several contexts is closed with nothing to offer it back", async () => {
   const fake = closing();
   fake.reply("spaces_list", [
