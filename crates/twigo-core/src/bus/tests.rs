@@ -1406,7 +1406,6 @@ async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_nam
         line.contains("watch=true") && !line.contains("sendInitialEvents=true")
     }
     let pod = |name: &str| drained_pod(name, "ReplicaSet", "Running");
-    // The context moves while the run waits, or while its writes are under way.
     for (drains, writing, said) in [
         (true, false, DRAINED),
         (true, true, DRAINED),
@@ -1425,7 +1424,7 @@ async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_nam
                 let moved = Arc::clone(&moved);
                 move |line, _| match line {
                     NODE_READ | CORDON => (200, NODE.to_owned()),
-                    _ if watches(line) => status(405),
+                    _ if watches(line) => (200, String::new()),
                     _ if line.contains("sendInitialEvents=true") => status(400),
                     _ if line.contains("/pods?") => {
                         let pods = if moved.load(Ordering::SeqCst) {
