@@ -12,7 +12,7 @@ An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the 
 Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
 The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
 Later that day the hovers of [A setting whose value does not fit](#a-setting-whose-value-does-not-fit), and the steps of [The two settings editors](#the-two-settings-editors) for `Preferences: Reveal File` and for a save on its way, were run once more on a new kind 1.37.0, with the page in the same Chromium.
-The recipes of [The side bar](#the-side-bar) were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
+The recipes of [The side bar](#the-side-bar), [A server that does not answer yet](#a-server-that-does-not-answer-yet) and a forward to a Service with no ready pod were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -247,6 +247,18 @@ w config set-context kind-unreachable --cluster=unreachable --user=$base
 ```
 
 Undo: `w config delete-context kind-unreachable; w config delete-cluster unreachable`.
+
+### A server that does not answer yet
+
+Pause the control plane before the cluster is opened for the first time.
+
+```sh
+w config set-context kind-silent --cluster=$base --user=$base
+docker pause twigo-$name-control-plane
+```
+
+Open `kind-silent`: its card says `Not marked`, then `Not marked · connecting`, first seen 2.2 s after the pick and still there at 45 s, over the home's skeletons (polled every 0.1 s, run once, 2026-12-22).
+Undo: `docker unpause twigo-$name-control-plane`, and the word was gone 0.1 s later; `w config delete-context kind-silent`.
 
 ### A kubeconfig that cannot be read
 
@@ -643,6 +655,17 @@ curl -s -m 5 http://127.0.0.1:8080/health
 A forward only learns that its pod is gone when a connection comes: the `curl` is that connection.
 The forward's tab then says `Failed`, `Pod web is gone`, `target.gone` and `It still listens on localhost:8080. Start tries it again.`; before the `curl` it stays `Ready` for at least 15 s.
 Undo: `k apply -f apps/desktop/smoke/fixtures.yaml` makes the pod again, and stopping the run closes the forward.
+
+- **A Service with no ready pod.**
+
+```sh
+k -n twigo-smoke patch service web -p '{"spec":{"selector":{"app":"nobody"}}}'
+```
+
+Open `:services twigo-smoke`, then `Forward` in the menu of `web` and the option `http 80`.
+The forward's tab says `Starting` and, 20 s later, `Failed`, `no pod behind Service web is ready` and `forward.no-ready-pod`, and the side bar's Port forwards row a red `1`.
+With the side bar hidden (`⌘B`) the title bar says `Port forward to web:http failed` at its right end, with why in the tooltip, and a click on it opens the Port forwards page.
+Undo: `k apply -f apps/desktop/smoke/fixtures.yaml`, and stopping the run closes the forward.
 
 ## Metrics
 
