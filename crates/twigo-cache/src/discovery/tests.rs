@@ -273,6 +273,20 @@ async fn discovery_the_cluster_refuses_once_it_takes_the_credential_says_the_ref
 }
 
 #[tokio::test(start_paused = true)]
+async fn other_clients_say_nothing_of_the_credential_of_those_before() {
+    let fake = fake();
+    fake.state().unauthorized.insert("/apis".to_owned());
+    let current = Arc::new(Mutex::new(Ok(fake.clients(Budgets::default()))));
+    let cache = tempfile::tempdir().unwrap();
+    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
+
+    fake.state().refused = true;
+    rebuild(&current, Ok(fake.clients(Budgets::default())));
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unavailable);
+}
+
+#[tokio::test(start_paused = true)]
 async fn replaced_clients_ask_again_at_once() {
     let fake = fake();
     let current = Arc::new(Mutex::new(Ok(fake.clients(Budgets::default()))));

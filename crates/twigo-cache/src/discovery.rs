@@ -274,7 +274,6 @@ impl Follower {
                 self.abandoned = None;
                 self.known = None;
                 self.named = None;
-                self.rejected = None;
                 return Some(self.failure(error.into_error(), Failed::Retry));
             }
         };
