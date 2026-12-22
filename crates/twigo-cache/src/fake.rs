@@ -505,6 +505,29 @@ impl Drop for Waiting<'_> {
     }
 }
 
+/// A hub whose context has `first` until the switch, which abandons them, and
+/// `second` from then on.
+pub fn switching(first: &Arc<Clients>, second: Arc<Clients>) -> (Hub, impl Fn()) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let first = Arc::clone(first);
+    let switched = Arc::new(AtomicBool::new(false));
+    let connect: Connect = {
+        let (first, switched) = (Arc::clone(&first), Arc::clone(&switched));
+        Arc::new(move |_context| {
+            let clients = Arc::clone(if switched.load(Relaxed) {
+                &second
+            } else {
+                &first
+            });
+            Box::pin(async move { Ok(clients) })
+        })
+    };
+    (Hub::new(connect), move || {
+        switched.store(true, Relaxed);
+        first.connections().abandon();
+    })
+}
+
 impl Fake {
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap()

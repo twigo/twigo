@@ -236,7 +236,8 @@ impl<T: Item> Upstream<T> {
         if before.is_none_or(|before| before == *cluster) {
             return;
         }
-        // First, so a reader of an empty store never finds it listed.
+        // First, so who reads the emptied store and then asks whether it has
+        // listed hears no.
         self.update(|status| {
             status.listed = false;
             status.phase = Phase::Connecting;
@@ -509,7 +510,7 @@ where
                         // A server or proxy that ends watches at once must
                         // not have them reopened at once.
                         self.interrupted(None);
-                        self.pause().await;
+                        self.pause(&clients).await;
                     }
                     next
                 }
@@ -526,15 +527,11 @@ where
                 Outcome::Gone => Next::List,
                 Outcome::NoColumns(next) => {
                     self.interrupted(None);
-                    self.pause().await;
+                    self.pause(&clients).await;
                     next
                 }
                 Outcome::Polled => {
-                    let mut abandoned = clients.connections().abandoned();
-                    tokio::select! {
-                        () = tokio::time::sleep(POLL) => {}
-                        _ = abandoned.wait_for(|abandoned| *abandoned) => {}
-                    }
+                    rest(&clients, POLL).await;
                     Next::List
                 }
                 Outcome::Failed {
@@ -547,7 +544,7 @@ where
                 }
                 Outcome::Undecodable(error) => {
                     let error = undecodable(&error);
-                    self.refused(ViewState::Error { error }).await;
+                    self.refused(&clients, ViewState::Error { error }).await;
                     Next::List
                 }
                 Outcome::Failed { error, verb, next } => {
@@ -555,11 +552,11 @@ where
                         Failure::Gone => Next::List,
                         Failure::Transient(cause) => {
                             self.interrupted(Some(cause));
-                            self.pause().await;
+                            self.pause(&clients).await;
                             next
                         }
                         Failure::Refused(view) => {
-                            self.refused(view).await;
+                            self.refused(&clients, view).await;
                             next
                         }
                         Failure::Unauthorized => return Err(ViewState::Unauthorized),
@@ -877,7 +874,7 @@ where
     /// no, waits for the no to pass, or for a new subscription, which ends the
     /// wait once it has run [`RETRY_WITHIN`], so a filter typed over many
     /// refused parts asks each at most that often.
-    async fn refused(&mut self, view: ViewState) {
+    async fn refused(&mut self, clients: &Clients, view: ViewState) {
         self.report(&view);
         if matches!(view, ViewState::Forbidden { .. }) && !self.upstream.status().listed {
             // Before the state shows, so a subscription that sees it wakes the wait.
@@ -885,12 +882,12 @@ where
             let refused = Instant::now();
             self.set_phase(Phase::Refused(view));
             tokio::select! {
-                () = tokio::time::sleep(refusal_pause()) => {}
-                () = retry => tokio::time::sleep_until(refused + RETRY_WITHIN).await,
+                () = rest(clients, refusal_pause()) => {}
+                () = retry => rest(clients, RETRY_WITHIN.saturating_sub(refused.elapsed())).await,
             }
         } else {
             self.set_phase(Phase::Refused(view));
-            self.pause().await;
+            self.pause(clients).await;
         }
     }
 
@@ -905,7 +902,7 @@ where
         let retry = upstream.retry.notified();
         self.set_phase(Phase::Unconnected(view));
         tokio::select! {
-            () = self.pause() => {}
+            () = tokio::time::sleep(self.delay()) => {}
             () = retry => {}
         }
     }
@@ -918,12 +915,14 @@ where
         }
     }
 
-    async fn pause(&mut self) {
-        let delay = self
-            .backoff
+    async fn pause(&mut self, clients: &Clients) {
+        rest(clients, self.delay()).await;
+    }
+
+    fn delay(&mut self) -> Duration {
+        self.backoff
             .next()
-            .expect("the backoff has no maximum of attempts");
-        tokio::time::sleep(delay).await;
+            .expect("the backoff has no maximum of attempts")
     }
 
     fn collection(&self) -> Collection<'_> {
@@ -932,6 +931,16 @@ where
             format: self.spec.format,
             selectors: &self.spec.selectors,
         }
+    }
+}
+
+/// Waits `delay` out, or until the context has other clients than `clients`,
+/// of which what these met says nothing: they may reach another cluster.
+async fn rest(clients: &Clients, delay: Duration) {
+    let mut abandoned = clients.connections().abandoned();
+    tokio::select! {
+        () = tokio::time::sleep(delay) => {}
+        _ = abandoned.wait_for(|abandoned| *abandoned) => {}
     }
 }
 

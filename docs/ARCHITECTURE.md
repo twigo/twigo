@@ -708,6 +708,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   UI-friendly: 0.5–5 s with jitter, reset by an event that is not an error, so a server that answers every watch with an `ERROR` event is not asked again every second.
   kube-runtime's default of 0.8–30 s leaves lists stale for a long time after an API-server restart.
   A watch the server ends without sending anything reopens after the backoff too.
+  Each wait of an upstream that had its context's clients, a refusal's included, ends as the context gets others, as an edit of the kubeconfig makes them, since what the ones before met says nothing of these.
 - **Refusals retry too.**
   A `forbidden` or another error shows in the view while the upstream keeps trying with the backoff: a kind 1.33 API server answered a watch it had allowed with 403 for a while after a restart (`restart_live`, 2026-11-02).
   A part that has never listed, whose first list got a 403, waits 30 s and the backoff's jitter (30–60 s) between tries instead, the time the hub keeps a review's no: a person who may not read a namespace stays refused, and the 37 parts refused of a selection of 40 sent 9.75 requests a second at the backoff, 197 of 200 sent 52.75 (kind 1.37.0, 2026-11-21, a service account bound in 3 namespaces, over a selection of every namespace).
