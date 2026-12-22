@@ -472,7 +472,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     That is one pass over the upstream's rows for each part counted from it, and a cluster-wide upstream is passed again for each named namespace of a scope counted from it.
     So a space whose views hold the pods of its whole scope, as its home does, in any window, costs the API server no list for its count, and a space in the background is read once they have lingered out.
     The gate takes such a list for a plain read, as any list of pods.
-    The counts are the core's, whatever pages follow them: one at a time, and a space no sooner than a minute after the start of its last count that ended, from the hub or by a read, so a count that a page's new watch cut short is made again at once.
+    The counts are the core's, whatever pages follow them: one at a time, the space counted longest ago first, and none sooner than a minute after the start of its last count that ended, from the hub or by a read.
+    So a count that a page's new watch cut short waits for no minute, only for the spaces counted before it, and a cluster slow to answer holds up no other's count each time a page watches anew.
     A count is of the cluster the space's context reached: once that is another one, the space is counted at once, and no page is told the count before.
     The reads go through the context's clients as they take only the credential kept (6.2), so no client is built and no plugin runs for them.
     A namespace whose pods the cluster refuses with a `403` is left out of the count and named with it, and asked again at the next minute; any other failure ends the read, as it would meet the next namespace too.

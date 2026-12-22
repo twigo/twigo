@@ -39,6 +39,8 @@ pub(crate) struct Counts {
 struct Counted {
     /// The cluster its context reached: a count of another says nothing of the one it reaches now.
     cluster: Cluster,
+    /// When its last count began, one that was cut short too; none before the first.
+    began: Option<Instant>,
     /// When the space may be counted again.
     next: Instant,
     /// What its last count ended with; none while the first runs.
@@ -51,6 +53,7 @@ impl Counted {
     fn never(cluster: &Cluster, next: Instant) -> Self {
         Self {
             cluster: cluster.clone(),
+            began: None,
             next,
             trouble: None,
             stop: None,
@@ -115,6 +118,15 @@ fn covered<'a>(scope: &'a SpaceScope, kept: &'a Option<Vec<String>>) -> &'a [Str
 }
 
 impl Counts {
+    /// `spaces` with their places, those never counted first, then the one counted longest ago, so
+    /// that a cluster slow to answer, whose count each new follower cuts short, holds up no other.
+    fn in_turn<'a>(&self, spaces: &'a [SpaceScope]) -> Vec<(usize, &'a SpaceScope)> {
+        let counted = self.spaces.lock().expect("counts lock");
+        let mut turns: Vec<_> = spaces.iter().enumerate().collect();
+        turns.sort_by_key(|(_, scope)| counted.get(&scope.space).and_then(|counted| counted.began));
+        turns
+    }
+
     /// What the last count of the space left, worded as its next count would word it, which
     /// counts nothing; none for a space not counted yet, or not in the cluster `clients` reach.
     fn held(
@@ -191,12 +203,15 @@ impl Counts {
         let whole = looked
             .as_ref()
             .is_ok_and(|parts| parts.iter().all(|(_, held)| held.is_some()));
-        if stopped && !whole {
-            let spaces = self.spaces.lock().expect("counts lock");
+        {
+            let mut spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces
-                .get(&scope.space)
+                .get_mut(&scope.space)
                 .expect("a space being counted stays counted");
-            return (counted.trouble.clone(), now + EVERY);
+            if stopped && !whole {
+                return (counted.trouble.clone(), now + EVERY);
+            }
+            counted.began = Some(now);
         }
         let read = match looked {
             Ok(parts) => read(&clients.kept(), &parts).await,
@@ -354,7 +369,7 @@ impl Core {
     ) -> (Vec<SpaceTrouble>, Instant) {
         let mut next = Instant::now() + EVERY;
         let mut troubles = Vec::new();
-        for scope in &query.spaces {
+        for (place, scope) in self.trouble.in_turn(&query.spaces) {
             let Some((context, clients)) = self.built(&scope.space).await else {
                 continue;
             };
@@ -372,12 +387,12 @@ impl Core {
                 self.trouble.held(scope, &clients, active, kept)
             };
             if let Some(trouble) = trouble {
-                troubles.push(SpaceTrouble {
-                    space: scope.space.clone(),
-                    trouble,
-                });
+                let space = scope.space.clone();
+                troubles.push((place, SpaceTrouble { space, trouble }));
             }
         }
+        troubles.sort_by_key(|(place, _)| *place);
+        let troubles = troubles.into_iter().map(|(_, trouble)| trouble).collect();
         (troubles, next)
     }
 
