@@ -56,7 +56,8 @@ export function YamlTab({
         });
       }}
       statusLocked={statusLocked}
-      schemaKind={kind}
+      // A kind's schema is asked for once, so not of a cluster that has yet to answer.
+      schemaKind={away && !problem ? undefined : kind}
       {...(problem && { gone: problem })}
       onReopen={onReopen}
       note={
