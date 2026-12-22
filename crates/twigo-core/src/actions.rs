@@ -327,8 +327,8 @@ pub(crate) fn kind_words(kind: &str) -> String {
 }
 
 /// How many of the objects `uids` names a list that has held them still
-/// holds, or `None` once it started over: its context reaches another
-/// cluster, whose objects say nothing of these.
+/// holds, or `None` once it no longer reads all of where they are, as when
+/// its context reaches another cluster.
 pub(crate) fn left(followed: &Subscription<Row>, uids: &HashSet<String>) -> Option<usize> {
     // Before `listed`, which a list that starts over loses before its rows.
     let rows = followed.items();
