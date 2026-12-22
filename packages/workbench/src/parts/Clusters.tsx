@@ -288,12 +288,19 @@ function ClusterRow({
               </span>
               {words && <span className="text-support">{words}</span>}
               {shortcut && <span className="text-support">{shortcut}</span>}
-              {state && <span className="text-support">{state.label}</span>}
+              {state && state.trouble === undefined && (
+                <span className="text-support">{state.label}</span>
+              )}
               {state?.version && (
                 <span className="text-support">Kubernetes {state.version}</span>
               )}
               {counted && <span className="text-support">{counted.words}</span>}
             </div>
+            {state?.trouble !== undefined && (
+              <p className="max-w-sm wrap-anywhere text-support">
+                {state.label}
+              </p>
+            )}
             {state?.failing?.uncounted && (
               <p className="max-w-sm text-support">{state.failing.uncounted}</p>
             )}

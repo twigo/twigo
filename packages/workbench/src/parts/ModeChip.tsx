@@ -199,7 +199,7 @@ function Chip({
           </PopoverTrigger>
         </TooltipTrigger>
         {(folded || trouble) && (
-          <TooltipContent>
+          <TooltipContent className="wrap-anywhere">
             {folded && <p>{said}</p>}
             {trouble && <p>{trouble.why}</p>}
           </TooltipContent>
