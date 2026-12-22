@@ -513,12 +513,38 @@ test("a place that had something stays at nothing until the scope changes or its
   expect(screen.queryByRole("treeitem", { name: "jobs 0" })).toBeNull();
 });
 
-test("a place that showed before its number came stays at nothing while the pointer is over the list", async () => {
+test("a place that had something does not stay at nothing once its source has loaded anew", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const kinds = (total: number): Places => ({
+    groups: [
+      {
+        id: "Workloads",
+        caption: "Workloads",
+        foldsEmpty: true,
+        places: [place("pods", total)],
+      },
+    ],
+  });
+  let now = kinds(3);
+  const changed = source(workbench, "kinds", 500, () => now);
+  const say = (next: Places) => {
+    now = next;
+    changed();
+  };
+  bar(workbench);
+  expect(screen.getByRole("treeitem", { name: "pods 3" })).not.toBeNull();
+  say({ groups: [], loading: true });
+  say(kinds(0));
+  expect(screen.queryByRole("treeitem", { name: "pods 0" })).toBeNull();
+  expect(screen.getByRole("button", { name: "1 empty" })).not.toBeNull();
+});
+
+test("a place that showed before its number came stays at nothing while the pointer is over the list, though the list came under it", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const set = counted(workbench, { pods: 3, jobs: undefined });
   bar(workbench);
   const pods = screen.getByRole("treeitem", { name: "pods 3" });
-  fireEvent.pointerEnter(pods);
+  fireEvent.pointerOver(pods, { relatedTarget: cluster("staging") });
   set("jobs", 0);
   expect(screen.getByRole("treeitem", { name: "jobs 0" })).not.toBeNull();
   fireEvent.pointerLeave(pods);

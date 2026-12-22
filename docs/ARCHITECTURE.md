@@ -1254,7 +1254,7 @@ The workbench joins the sources in their order into one tree, which is one tab s
 Every kind has an icon, a custom one the first letter of its name; up to 10 custom kinds show as one list, and more come by API group, folded.
 Storage and Access Control start folded, and a caption that is folded says how many fail under it, Workloads by its pods and Cluster by its nodes.
 A row says how many objects its kind has in the space's scope and, before that, how many of them fail, or wait where none fails (3.2); a kind that has none waits behind `N empty` at its caption, but the one whose list is active.
-Such a row never leaves under the pointer, since a click then opens the wrong one: a kind that falls to zero keeps its row, with a quiet 0, until the scope changes, the space is shown again or the person hides the empty ones, and one that showed before its first number came keeps it until the pointer leaves the list.
+Such a row never leaves under the pointer, since a click then opens the wrong one: a kind that falls to zero keeps its row, with a quiet 0, until the scope changes, its source loads anew, as for another cluster, the space is shown again or the person hides the empty ones, and one that showed before its first number came keeps it until the pointer leaves the list.
 Under the pointer a row says what types it in quick access, `:deploy`.
 Hidden, the side bar is not mounted, so nothing counts for it, and whether it shows is the app's, as its width is, since the clusters in it are not one space's.
 An agent panel (D5) decides its own place when it comes.

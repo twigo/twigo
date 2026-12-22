@@ -102,12 +102,13 @@ function PlaceTree({
   const register = useListRegistration();
   const groups = found.flatMap(({ places }) => places.groups);
   const active = editors.active;
+  const loading = found.some(({ places }) => places.loading);
   // A row never leaves under the pointer, since a click would then land on
   // another. A place that had something, or was open, stays at nothing until
-  // the scope changes, the space is shown again, or the person hides the
-  // empty ones; one that showed before its number came, until the pointer
-  // leaves the list.
-  const scope = spaces.state(space).namespaces.join();
+  // the scope changes, its source loads anew, the space is shown again, or
+  // the person hides the empty ones; one that showed before its number came,
+  // until the pointer leaves the list.
+  const scope = loading ? undefined : spaces.state(space).namespaces.join();
   const [pointed, setPointed] = useState(false);
   const [stays, setStays] = useState({ scope, staying: NONE_STAYING });
   const before = stays.scope === scope ? stays.staying : NONE_STAYING;
@@ -131,7 +132,9 @@ function PlaceTree({
   return (
     <div
       className="h-full"
-      onPointerEnter={() => {
+      // React tells an enter by what the pointer leaves, and Chromium has it
+      // leave nothing where another space's list was under it.
+      onPointerOver={() => {
         setPointed(true);
       }}
       onPointerLeave={() => {
@@ -168,7 +171,7 @@ function PlaceTree({
         }}
         register={register}
       >
-        {found.some(({ places }) => places.loading) && (
+        {loading && (
           <div aria-busy className="grid gap-3.5 px-3.5 pt-5">
             {Array.from({ length: 6 }, (_, index) => (
               <Skeleton key={index} className="h-3 w-3/5" />
