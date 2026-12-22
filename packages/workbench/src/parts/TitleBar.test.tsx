@@ -656,7 +656,14 @@ test("what waits keeps its words longer than the sessions do, and folds before t
   workbench.waits.register({
     order: 1,
     changes: [waits],
-    waits: () => [{ id: "a", icon: Bot, text: "An agent asks" }],
+    waits: () => [
+      {
+        id: "a",
+        icon: Bot,
+        text: "An agent asks",
+        action: { label: "Show", run: () => undefined },
+      },
+    ],
   });
   vi.spyOn(workbench.spaces, "state").mockReturnValue({
     ...workbench.spaces.state("prod-eu"),
@@ -674,7 +681,7 @@ test("what waits keeps its words longer than the sessions do, and folds before t
       within(screen.getByRole("button", { name: "2 sessions" })).getByText(
         "sessions",
       ),
-      screen.getByRole("status"),
+      screen.getByRole("button", { name: "An agent asks" }),
       screen.getByRole("button", { name: /^Mode of prod-eu/ }),
     ].map((part) =>
       part.classList.contains("sr-only") ? "" : part.textContent,

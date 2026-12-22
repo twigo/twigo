@@ -87,7 +87,10 @@ function Sessions({ folded, copy }: { folded: boolean; copy: boolean }) {
           type="button"
           aria-keyshortcuts={shortcut?.shortcut}
           onClick={() => {
-            void commands.execute(TOGGLE_PANEL, keys.lookup(null));
+            // The button goes as the panel shows, and the session takes the focus it held.
+            void commands.execute(TOGGLE_PANEL, keys.lookup(null)).then(() => {
+              editors.keepFocus("panel");
+            });
           }}
           className={cn(className, BAR_BUTTON_LIVE, "hover:text-content")}
         >

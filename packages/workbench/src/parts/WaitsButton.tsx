@@ -12,6 +12,7 @@ import {
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
 import { opensMenu, type Wait } from "../waits/service";
 import { BAR_BUTTON, BAR_BUTTON_LIVE } from "./barButton";
+import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import { useHandOnFocus } from "./useHandOnFocus";
 
 /**
@@ -48,52 +49,49 @@ export function WaitsButton({
   );
   if (copy) return <span className={BAR_BUTTON}>{face}</span>;
   const lines = tooltipOf(list, folded);
+  const menu = opensMenu(list);
+  const { action } = first;
+  if (!menu && !action) {
+    return (
+      <Told lines={lines}>
+        <span className={cn(BAR_BUTTON, "text-content")}>{face}</span>
+      </Told>
+    );
+  }
+  // One button whether it opens the menu or does the one act, so that it keeps
+  // the focus as more comes to wait and as it goes.
   return (
     <Held>
-      {opensMenu(list) ? (
-        <Popover
-          open={waits.open}
-          onOpenChange={(open) => {
-            waits.show(open);
-          }}
+      <Popover
+        open={waits.open}
+        onOpenChange={(open) => {
+          if (menu) waits.show(open);
+          else action?.run();
+        }}
+      >
+        <Told lines={lines}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              {...(!menu && {
+                "aria-haspopup": undefined,
+                "aria-expanded": action?.expanded,
+              })}
+              className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
+            >
+              {face}
+            </button>
+          </PopoverTrigger>
+        </Told>
+        <PopoverContent
+          aria-label="Waiting"
+          align="end"
+          className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-1.5 text-xs"
+          onCloseAutoFocus={returnFocus}
         >
-          <Told lines={lines}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
-              >
-                {face}
-              </button>
-            </PopoverTrigger>
-          </Told>
-          <PopoverContent
-            aria-label="Waiting"
-            align="end"
-            className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-1.5 text-xs"
-            onCloseAutoFocus={returnFocus}
-          >
-            <WaitRows list={list} />
-          </PopoverContent>
-        </Popover>
-      ) : first.action ? (
-        <Told lines={lines}>
-          <button
-            type="button"
-            aria-expanded={first.action.expanded}
-            onClick={first.action.run}
-            className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
-          >
-            {face}
-          </button>
-        </Told>
-      ) : (
-        <Told lines={lines}>
-          <span role="status" className={cn(BAR_BUTTON, "text-content")}>
-            {face}
-          </span>
-        </Told>
-      )}
+          <WaitRows list={list} />
+        </PopoverContent>
+      </Popover>
     </Held>
   );
 }
@@ -107,7 +105,7 @@ function tooltipOf(list: readonly Wait[], folded: boolean): readonly string[] {
   return folded && first ? [first.text] : [];
 }
 
-/** The button's place while anything waits: the focus it holds as the last thing goes moves to the editor. */
+/** The button's place while there is anything to do about what waits: the focus it holds as that goes moves to the editor. */
 function Held({ children }: { children: ReactNode }) {
   const ref = useHandOnFocus<HTMLSpanElement>();
   return <span ref={ref}>{children}</span>;
@@ -180,7 +178,14 @@ function WaitRow({ wait }: { wait: Wait }) {
     <li className="flex gap-2 border-border-subtle px-2 py-2 not-last:border-b">
       <WaitIcon wait={wait} className="mt-px" />
       <div className="min-w-0 flex-1">
-        {content ?? (
+        {content ? (
+          <PanelBoundary
+            label={text}
+            fallback={(crash) => <PartCrash crash={crash} />}
+          >
+            {content}
+          </PanelBoundary>
+        ) : (
           <div className="flex items-start justify-between gap-3">
             <p className="min-w-0 wrap-anywhere text-pretty text-content">
               {text}

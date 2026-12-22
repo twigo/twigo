@@ -39,6 +39,12 @@ export interface WaitSource {
   readonly waits: () => readonly Wait[];
 }
 
+/** What a source said last. */
+interface Said {
+  readonly order: number;
+  waits: readonly Wait[];
+}
+
 /** Whether a click opens the menu: there is more to read or to choose from than the title bar's words and one action. */
 export function opensMenu([first, second]: readonly Wait[]): boolean {
   return (
@@ -51,18 +57,32 @@ export function opensMenu([first, second]: readonly Wait[]): boolean {
 /**
  * What waits, of every source, and whether its menu is open. The menu closes
  * once there is nothing to open it for, so that what comes next does not come
- * with a menu nobody asked for.
+ * with a menu nobody asked for. A source that throws says nothing until it
+ * changes, and takes no other with it.
  */
 export class Waits {
   readonly changes = new Changes();
-  readonly #sources: WaitSource[] = [];
+  readonly #said: Said[] = [];
   #open = false;
 
-  register(source: WaitSource): void {
-    this.#sources.push(source);
-    this.#sources.sort((a, b) => a.order - b.order);
-    for (const changes of source.changes) {
-      changes.subscribe(() => {
+  constructor(private readonly onError: (error: unknown) => void) {}
+
+  register({ order, changes, waits }: WaitSource): void {
+    const said: Said = { order, waits: [] };
+    const read = () => {
+      try {
+        said.waits = waits();
+      } catch (error) {
+        said.waits = [];
+        this.onError(error);
+      }
+    };
+    read();
+    this.#said.push(said);
+    this.#said.sort((a, b) => a.order - b.order);
+    for (const each of changes) {
+      each.subscribe(() => {
+        read();
         if (this.#open && !opensMenu(this.list)) this.#open = false;
         this.changes.emit();
       });
@@ -70,7 +90,7 @@ export class Waits {
   }
 
   get list(): readonly Wait[] {
-    return this.#sources.flatMap((source) => source.waits());
+    return this.#said.flatMap(({ waits }) => waits);
   }
 
   get open(): boolean {

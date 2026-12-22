@@ -1,6 +1,8 @@
+import type { ComponentProps } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "@twigo/ui";
 import { useWorkbench } from "../../react";
+import { useHandOnFocus } from "../useHandOnFocus";
 import { SignInBody } from "./SignIn";
 import { useSignIn } from "./useSignIn";
 
@@ -17,8 +19,15 @@ export function SignInPanel() {
   const { credentials } = useWorkbench();
   const run = useSignIn();
   if (!run || !credentials.panelOpen) return null;
+  return <OpenPanel {...run} />;
+}
+
+function OpenPanel(run: ComponentProps<typeof SignInBody>) {
+  const { credentials } = useWorkbench();
+  const ref = useHandOnFocus<HTMLElement>();
   return (
     <section
+      ref={ref}
       aria-label="Sign in"
       className="absolute top-full right-2 z-50 mt-1 w-96 max-w-[calc(100%-1rem)] rounded-lg border border-border bg-popover/90 p-3 text-popover-foreground shadow-lg backdrop-blur-xl"
     >

@@ -70,12 +70,16 @@ test("one thing with one act is a button of its own words that does it", async (
   expect(menu()).toBeNull();
 });
 
-test("one thing with nothing to do about it is a status, not a button", async () => {
-  await waiting({ ...SIGN_IN, tooltip: "It waits for this window" });
-  const status = screen.getByRole("status");
-  expect(status.textContent).toBe("Sign-in failed");
+test("one thing with nothing to do about it is words, not a button", async () => {
+  const { container } = await waiting({
+    ...SIGN_IN,
+    tooltip: "It waits for this window",
+  });
+  expect(container.textContent).toBe("Sign-in failed");
   expect(screen.queryByRole("button")).toBeNull();
-  expect(told(status)).toEqual(["It waits for this window"]);
+  expect(told(within(container).getByText("Sign-in failed"))).toEqual([
+    "It waits for this window",
+  ]);
 });
 
 test("a click on one thing whose act ends it opens the menu, and only its button there ends it", async () => {
@@ -112,14 +116,12 @@ test("of several things the first is said and the rest counted, with all in the 
 });
 
 test("folded, its icon is an image of its words, which the tooltip says, and how many more stays", async () => {
-  const { rerender, now } = await waiting(ASK);
+  const { container, rerender, now } = await waiting(ASK);
   rerender(<WaitsButton folded />);
-  const status = screen.getByRole("status");
-  expect(status.textContent).toBe("");
-  expect(
-    within(status).getByRole("img", { name: "An agent asks" }),
-  ).toBeTruthy();
-  expect(told(status)).toEqual(["An agent asks"]);
+  expect(container.textContent).toBe("");
+  expect(told(screen.getByRole("img", { name: "An agent asks" }))).toEqual([
+    "An agent asks",
+  ]);
   now(ASK, SIGN_IN);
   expect(
     screen.getByRole("button", { name: "An agent asks +1" }).textContent,
@@ -158,16 +160,35 @@ test("the menu keeps the focus as a row goes with the button that ended it, and 
   });
 });
 
-test("the focus it holds goes to the editor as the last thing goes", async () => {
-  const { workbench, now } = await waiting({
+test("it keeps the focus as more comes to wait and goes, and gives it to the editor once there is nothing to do", async () => {
+  const act: Wait = {
     ...ASK,
     action: { label: "Show", run: () => undefined },
-  });
+  };
+  const { workbench, now } = await waiting(act);
   const release = vi.spyOn(workbench.editors, "releaseFocus");
   const button = screen.getByRole("button", { name: "An agent asks" });
+  expect(button.getAttribute("aria-haspopup")).toBeNull();
   button.focus();
-  now(SIGN_IN);
+  now(act, SIGN_IN);
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+  now(act);
+  expect(document.activeElement).toBe(button);
   expect(release).not.toHaveBeenCalled();
-  now();
+  now(SIGN_IN);
   expect(release).toHaveBeenCalledTimes(1);
+});
+
+test("a row whose content breaks says so in its place, and the others stay", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const Broken = () => {
+    throw new Error("ask broke");
+  };
+  await waiting({ ...ASK, content: <Broken /> }, SIGN_IN);
+  fireEvent.click(screen.getByRole("button", { name: "An agent asks +1" }));
+  const rows = within(screen.getByRole("dialog", { name: "Waiting" }))
+    .getAllByRole("listitem")
+    .map((row) => row.textContent);
+  expect(rows).toEqual(["An agent asks crashed", "Sign-in failed"]);
 });

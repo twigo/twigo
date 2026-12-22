@@ -65,9 +65,7 @@ test("a timed-out environment explains itself, shows the shell's output and retr
   expect(screen.getByText("Loading nvm…")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect((await screen.findByRole("status")).textContent).toBe(
-    "Loading shell environment…",
-  );
+  expect(await screen.findByText("Loading shell environment…")).toBeTruthy();
   expect(fake.requests("shell_environment_retry")).toEqual([null]);
   act(() => {
     fake.stream("shell_environment_watch").push(TIMED_OUT);

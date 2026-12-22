@@ -9,7 +9,7 @@ import { afterEach, expect, test } from "vitest";
 import { Changes } from "../changes";
 import type { SessionState } from "../editors/registry";
 import { testWorkbench, threeSpaces } from "../fake";
-import { inWorkbench, nameOf } from "../testing";
+import { click, inWorkbench, nameOf } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { TitleBarEnd } from "./TitleBarEnd";
 
@@ -70,6 +70,21 @@ test("a hidden panel's sessions that connect or run are counted, and a click sho
   fireEvent.click(screen.getByRole("button", { name: "1 session" }));
   expect(workbench.spaces.state("prod-eu").panel.visible).toBe(true);
   expect(counted()).toBeUndefined();
+});
+
+test("the session that the click shows takes the focus", async () => {
+  const { open, panel } = await withSessions();
+  open("prod-eu", "api", "running");
+  panel(false);
+  await act(async () => {
+    click(screen.getByRole("button", { name: "1 session" }));
+    await Promise.resolve();
+  });
+  expect(
+    screen
+      .getByRole("region", { name: "Panel" })
+      .contains(document.activeElement),
+  ).toBe(true);
 });
 
 test("the count is the active cluster's, and comes back with it", async () => {

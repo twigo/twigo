@@ -24,14 +24,43 @@ function source(waits: Waits, order: number, ...first: Wait[]) {
 
 const ids = (waits: Waits) => waits.list.map(({ id }) => id);
 
+const unexpected = (error: unknown) => {
+  throw error;
+};
+
 test("what waits comes by the order of its sources, whichever registered first", () => {
-  const waits = new Waits();
+  const waits = new Waits(unexpected);
   source(waits, 600, wait("deletion"));
   const asks = source(waits, 300);
   source(waits, 100, wait("sign-in"));
   expect(ids(waits)).toEqual(["sign-in", "deletion"]);
   asks(wait("ask"), wait("another"));
   expect(ids(waits)).toEqual(["sign-in", "ask", "another", "deletion"]);
+});
+
+test("a source that throws is reported and says nothing until it changes, and the others go on", () => {
+  const errors: unknown[] = [];
+  const waits = new Waits((error) => errors.push(error));
+  source(waits, 100, wait("sign-in"));
+  const changes = new Changes();
+  const broken = new Error("asks broke");
+  let throws = false;
+  waits.register({
+    order: 300,
+    changes: [changes],
+    waits: () => {
+      if (throws) throw broken;
+      return [wait("ask")];
+    },
+  });
+  expect(ids(waits)).toEqual(["sign-in", "ask"]);
+  throws = true;
+  changes.emit();
+  expect(ids(waits)).toEqual(["sign-in"]);
+  expect(errors).toEqual([broken]);
+  throws = false;
+  changes.emit();
+  expect(ids(waits)).toEqual(["sign-in", "ask"]);
 });
 
 test.each<[string, Wait[], boolean]>([
@@ -48,7 +77,7 @@ test.each<[string, Wait[], boolean]>([
 ])(
   "once %s the open menu stays open only where there is something to open it for",
   (_, left, open) => {
-    const waits = new Waits();
+    const waits = new Waits(unexpected);
     const now = source(waits, 1, wait("x"), wait("y"));
     waits.show(true);
     const seen: boolean[] = [];

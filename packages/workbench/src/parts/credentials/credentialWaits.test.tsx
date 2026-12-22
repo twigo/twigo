@@ -235,6 +235,16 @@ test("Escape and clicks go to the app and leave the panel, and the focus, where 
   field.remove();
 });
 
+test("the focus the panel holds goes to the editor as it closes", async () => {
+  const workbench = await show(scripted(DEVICE).fake);
+  const hide = await screen.findByRole("button", { name: "Hide" });
+  const panel = screen.getByRole("region", { name: "Sign in" });
+  const release = vi.spyOn(workbench.editors, "releaseFocus");
+  hide.focus();
+  fireEvent.click(hide);
+  expect(release).toHaveBeenCalledExactlyOnceWith(panel);
+});
+
 test("the elapsed time counts from the run's start", async () => {
   const workbench = await show(scripted(DEVICE).fake);
   await screen.findByText("F3JQ7K9PL");

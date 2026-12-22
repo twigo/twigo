@@ -55,7 +55,9 @@ export class Workbench {
   });
   readonly menus = new Menus();
   readonly views = new Views();
-  readonly waits = new Waits();
+  readonly waits = new Waits((error) => {
+    this.report(error);
+  });
   readonly editors: Editors;
   readonly buffers = new EditorBuffers();
   readonly quickAccess: QuickAccess;
