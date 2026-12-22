@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, MetricsState};
-use twigo_kube::errors::Class;
 use twigo_log::Repeats;
 
 use super::fetch::{Failure, fetch};
@@ -14,6 +13,7 @@ use super::refusals::Refusals;
 use super::sample::{Sample, Samples};
 use super::{Api, Context, INTERVAL, Kind, worse};
 use crate::hub::Hub;
+use crate::upstream::unasked;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -169,21 +169,12 @@ impl Pending {
 
 struct Request {
     answer: Option<Answer>,
-    /// A reader asked for the scope, which restarts the task a credential failure ended.
+    /// A reader asked for the scope, which ends the wait after a credential failure.
     again: watch::Sender<()>,
     _task: AbortOnDropHandle<()>,
 }
 
 impl State {
-    /// Restarts the tasks that a credential failure ended, for the requests that answer `wants`.
-    fn ask_again<'a>(&self, wants: impl IntoIterator<Item = &'a Scope>) {
-        for want in wants {
-            if let Some(request) = self.serving(want) {
-                request.again.send_replace(());
-            }
-        }
-    }
-
     /// The request that answers a want: the cluster's while it answers, else the want's own or,
     /// for a pod, its namespace's.
     fn serving(&self, want: &Scope) -> Option<&Request> {
@@ -268,7 +259,9 @@ impl Board {
         let added: Vec<Scope> = scopes.difference(&member.wants.scopes).cloned().collect();
         member.wants = Wants::new(scopes);
         self.replan(state);
-        state.ask_again(&added);
+        for request in added.iter().filter_map(|want| state.serving(want)) {
+            request.again.send_replace(());
+        }
         let member = &state.members[&id];
         for want in &added {
             for (scope, request) in &state.requests {
@@ -282,13 +275,6 @@ impl Board {
                     });
                 }
             }
-        }
-    }
-
-    fn ask_again(&self, id: u64) {
-        let state = self.state();
-        if let Some(member) = state.members.get(&id) {
-            state.ask_again(&member.wants.scopes);
         }
     }
 
@@ -493,11 +479,13 @@ impl Board {
 
 /// A scope is asked again one interval after its last answer, whatever it was: a server that
 /// refuses is not worth more requests than one that answers. Clients abandoned meanwhile are
-/// followed as the hub's upstreams follow them, and a credential failure ends the run until the
-/// clients are rebuilt or a reader asks for the scope anew, as a new subscription restarts one.
+/// followed as the hub's upstreams follow them. After a credential failure it tries only the
+/// credential the context keeps, as the hub's upstreams do, until the server answers, the clients
+/// are rebuilt or a reader asks for the scope anew.
 async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
     let mut api = board.api.clone();
     let mut undecodable = Repeats::default();
+    let mut kept = false;
     loop {
         again.borrow_and_update();
         let version = loop {
@@ -510,19 +498,17 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
         };
         let clients = match board.hub.clients(&board.context).await {
             Ok(clients) => clients,
-            Err(error) => {
+            Err(_) => {
                 board.land(&scope, MetricsState::Unavailable, Samples::default(), None);
-                if matches!(error.class(), Class::Credential { .. }) {
-                    if again.changed().await.is_err() {
-                        return;
-                    }
-                    continue;
+                tokio::select! {
+                    () = tokio::time::sleep(INTERVAL) => {}
+                    asked = again.changed() => if asked.is_err() { return },
                 }
-                tokio::time::sleep(INTERVAL).await;
                 continue;
             }
         };
         let mut abandoned = clients.connections().abandoned();
+        let mut plugin = clients.plugin_status();
         let fetched = {
             let previous = board.answered(&scope);
             let _turn = board
@@ -530,8 +516,11 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 .acquire()
                 .await
                 .expect("the semaphore stays open");
-            fetch(&clients, board.kind, version, &scope, previous.as_deref()).await
+            let clients = if kept { &clients.kept() } else { &*clients };
+            fetch(clients, board.kind, version, &scope, previous.as_deref()).await
         };
+        // A connection that fails says nothing of the credential.
+        kept &= matches!(fetched, Err(Failure::Unavailable));
         match fetched {
             Ok(samples) => {
                 if let Some(followed) = undecodable.ended() {
@@ -557,10 +546,11 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                     Samples::default(),
                     Some(&abandoned),
                 );
-                tokio::select! {
-                    asked = again.changed() => if asked.is_err() { return },
-                    _ = abandoned.wait_for(|abandoned| *abandoned) => {}
-                }
+                kept = tokio::select! {
+                    () = unasked(&mut plugin) => true,
+                    asked = again.changed() => if asked.is_err() { return } else { false },
+                    _ = abandoned.wait_for(|abandoned| *abandoned) => false,
+                };
                 continue;
             }
             Err(failure) => {
@@ -616,12 +606,6 @@ impl Reader {
 
     pub fn wants(&self) -> &HashSet<Scope> {
         &self.wants
-    }
-
-    /// Asks the scopes it wants anew, as a reader does that comes wanting them, which restarts
-    /// those a `401` ended.
-    pub fn ask_again(&self) {
-        self.context.board(self.kind).ask_again(self.id);
     }
 
     /// Whether every scope it wants has answered or failed once, and what the poller holds for

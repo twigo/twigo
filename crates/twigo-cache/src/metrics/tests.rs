@@ -672,7 +672,7 @@ async fn an_open_pod_beside_a_list_that_fell_back_to_its_namespaces_has_its_name
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_open_pod_restarts_the_namespace_request_a_401_stopped_when_the_cluster_does_not_answer()
+async fn an_open_pod_asks_at_once_for_the_namespace_a_401_refused_when_the_cluster_does_not_answer()
 {
     let rig = rig().await;
     rig.fake.state().forbidden.insert(CLUSTER_PODS.to_owned());
@@ -683,15 +683,13 @@ async fn an_open_pod_restarts_the_namespace_request_a_401_stopped_when_the_clust
         Scope::Namespace("a".into()),
     ]));
     until(|| list.drain().state == Some(MetricsState::Unavailable)).await;
-    let stopped = rig.fake.count("namespaces/a/pods");
-    sleep(Duration::from_secs(600)).await;
-    assert_eq!(rig.fake.count("namespaces/a/pods"), stopped);
+    let refused = rig.fake.count("namespaces/a/pods");
 
     rig.fake.state().unauthorized.clear();
     let mut alone = rig.context.reader(Kind::Pods);
     alone.want(HashSet::from([named("a", "p1")]));
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(rig.fake.count("namespaces/a/pods"), stopped + 1);
+    assert_eq!(rig.fake.count("namespaces/a/pods"), refused + 1);
     assert_eq!(alone.drain().state, Some(MetricsState::Ready));
 }
 
@@ -832,19 +830,13 @@ async fn a_poll_follows_clients_abandoned_meanwhile() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_scope_a_failed_credential_stopped_starts_again_when_a_reader_asks_for_it_anew() {
+async fn a_scope_whose_credentials_were_rejected_is_asked_at_once_by_a_reader_that_comes_for_it() {
     let rig = rig().await;
     rig.fake.state().unauthorized.insert(PODS.to_owned());
     let mut first = rig.context.reader(Kind::Pods);
     first.want(namespace("a"));
     until(|| first.drain().state == Some(MetricsState::Unavailable)).await;
-    let stopped = rig.fake.count("namespaces/a/pods");
-    sleep(Duration::from_secs(600)).await;
-    assert_eq!(
-        rig.fake.count("namespaces/a/pods"),
-        stopped,
-        "nothing asks again by itself, which would run the credential plugin again"
-    );
+    let refused = rig.fake.count("namespaces/a/pods");
 
     rig.fake.state().unauthorized.clear();
     let mut elsewhere = rig.context.reader(Kind::Pods);
@@ -852,8 +844,8 @@ async fn a_scope_a_failed_credential_stopped_starts_again_when_a_reader_asks_for
     sleep(Duration::from_secs(1)).await;
     assert_eq!(
         rig.fake.count("namespaces/a/pods"),
-        stopped,
-        "a reader of another scope does not"
+        refused,
+        "a reader of another scope does not ask for it"
     );
 
     let mut second = rig.context.reader(Kind::Pods);
@@ -861,8 +853,8 @@ async fn a_scope_a_failed_credential_stopped_starts_again_when_a_reader_asks_for
     sleep(Duration::from_secs(1)).await;
     assert_eq!(
         rig.fake.count("namespaces/a/pods"),
-        stopped + 1,
-        "a reader that comes later does, at once"
+        refused + 1,
+        "a reader of it does"
     );
     assert_eq!(second.drain().state, Some(MetricsState::Ready));
     let mut heard = Update::default();
@@ -888,7 +880,24 @@ async fn a_scope_a_failed_credential_stopped_starts_again_when_a_reader_asks_for
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_scope_a_401_stopped_starts_again_once_the_clients_are_rebuilt() {
+async fn a_scope_whose_credentials_were_rejected_goes_on_by_itself_once_the_cluster_takes_them() {
+    let rig = rig().await;
+    rig.fake.state().unauthorized.insert(PODS.to_owned());
+    let mut reader = rig.context.reader(Kind::Pods);
+    reader.want(namespace("a"));
+    until(|| reader.drain().state == Some(MetricsState::Unavailable)).await;
+    let refused = rig.fake.count("namespaces/a/pods");
+    sleep(Duration::from_secs(600)).await;
+    let asked = rig.fake.count("namespaces/a/pods") - refused;
+    assert!((10..=20).contains(&asked), "once in 30 to 60 s: {asked}");
+
+    rig.fake.state().unauthorized.clear();
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(reader.drain().state, Some(MetricsState::Ready));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scope_whose_credentials_were_rejected_is_asked_at_once_over_rebuilt_clients() {
     let fake = Fake::default();
     fake.serve_metrics("v1beta1");
     fake.pod_usage("a", "p1", &[("main", "1m", "1Mi")]);
@@ -915,24 +924,18 @@ async fn a_scope_a_401_stopped_starts_again_once_the_clients_are_rebuilt() {
     let mut reader = context.reader(Kind::Pods);
     reader.want(namespace("a"));
     until(|| reader.drain().state == Some(MetricsState::Unavailable)).await;
-    let stopped = fake.count("namespaces/a/pods");
-    sleep(Duration::from_secs(600)).await;
-    assert_eq!(fake.count("namespaces/a/pods"), stopped);
+    let refused = fake.count("namespaces/a/pods");
 
     fake.state().unauthorized.clear();
     switched.store(true, std::sync::atomic::Ordering::Relaxed);
     first.connections().abandon();
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(
-        fake.count("namespaces/a/pods"),
-        stopped + 1,
-        "it asked over the rebuilt clients, with no reader asking again"
-    );
+    assert_eq!(fake.count("namespaces/a/pods"), refused + 1);
     assert_eq!(reader.drain().state, Some(MetricsState::Ready));
 }
 
 #[tokio::test(start_paused = true)]
-async fn clients_that_a_failed_credential_could_not_build_come_with_the_next_reader() {
+async fn clients_that_could_not_be_had_are_asked_for_every_interval_and_at_once_for_a_reader() {
     let fake = Fake::default();
     fake.serve_metrics("v1beta1");
     fake.pod_usage("a", "p1", &[("main", "1m", "1Mi")]);
@@ -967,16 +970,17 @@ async fn clients_that_a_failed_credential_could_not_build_come_with_the_next_rea
     until(|| reader.drain().state == Some(MetricsState::Unavailable)).await;
 
     refusing.store(false, std::sync::atomic::Ordering::Relaxed);
-    sleep(Duration::from_secs(600)).await;
-    assert_eq!(
-        fake.count("namespaces/a/pods"),
-        0,
-        "it does not try again by itself"
-    );
+    sleep(INTERVAL).await;
+    assert_eq!(fake.count("namespaces/a/pods"), 1);
+    assert_eq!(reader.drain().state, Some(MetricsState::Ready));
+
+    refusing.store(true, std::sync::atomic::Ordering::Relaxed);
+    until(|| reader.drain().state == Some(MetricsState::Unavailable)).await;
+    refusing.store(false, std::sync::atomic::Ordering::Relaxed);
     let mut next = context.reader(Kind::Pods);
     next.want(namespace("a"));
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(fake.count("namespaces/a/pods"), 1);
+    assert_eq!(fake.count("namespaces/a/pods"), 2);
     assert_eq!(next.drain().state, Some(MetricsState::Ready));
 }
 

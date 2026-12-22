@@ -21,7 +21,7 @@ pub(super) enum Failure {
     /// broken. Unlike the others it is no state of the cluster, and says so in the log.
     Undecodable,
     Forbidden,
-    /// A retry would only run the credential plugin again.
+    /// A `401`, or a credential plugin that failed.
     Unauthorized,
 }
 

@@ -24,6 +24,7 @@ The variants were no bar, a footer at the bottom of the side bar, and a capsule 
 - **Silence means that all is well.**
   Nothing says `Connected` but a tooltip, so every view that reads a cluster has to say that its connection is lost, and says it to one place (`Connections`, `packages/kube/src/connection.ts`), which the card reads.
   A stream that broke off counts before any try has failed: after a sleep or a change of network a try fails only as it times out, and until then the card would be silent over old rows.
+  And what is said must end by itself: a list that a refused credential stopped goes on once the cluster takes one, whoever asked for it (ARCHITECTURE 3.2), or the card would say `not signed in` after the person has signed in.
 - **A production context lights the window's top**, over the side bar and the title bar alike, in place of the tinted bar: the second cue of its mode (ARCHITECTURE 6.4) stays on a large surface that is always in sight.
 
 ## Why

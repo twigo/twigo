@@ -57,10 +57,9 @@ export class Discovery {
     workbench.spaces.changes.subscribe(() => {
       this.#follow(workbench.spaces.active?.id);
     });
-    // Rust stops following what the credential refused, as the hub stops
-    // its upstreams, until the context's kubeconfig entry changes; so the
-    // space is followed again once a credential comes, whatever the last
-    // answer was.
+    // Rust stops following the discovery whose credential failed until the
+    // context's kubeconfig entry changes; so the space is followed again
+    // once a credential comes, whatever the last answer was.
     workbench.credentials.changes.subscribe(() => {
       const { ready } = workbench.credentials;
       if (ready === this.#ready) return;

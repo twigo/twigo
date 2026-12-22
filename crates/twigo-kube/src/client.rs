@@ -56,7 +56,7 @@ use retry::RetryLayer;
 use user_agent::UserAgentLayer;
 use watches::Routed;
 
-use crate::credentials::{Getting, Provider, token_or_basic};
+use crate::credentials::{Getting, Provider, Status, token_or_basic};
 
 /// client-go's: its dialer's keepalive (`transport/cache.go`) and its
 /// HTTP/2 health check (`ReadIdleTimeout` and `PingTimeout` in
@@ -101,6 +101,7 @@ pub struct Clients {
     counter: Counter,
     connections: Connections,
     gate: Gate,
+    provider: Option<Provider>,
     /// The UI's `api` client of [`Clients::reader`], once built.
     reader: OnceLock<Client>,
     stack: Stack,
@@ -396,7 +397,7 @@ impl Clients {
             auth: config.auth_layer()?,
             headers: config.extra_headers_layer()?,
             config: config.clone(),
-            provider: options.provider,
+            provider: options.provider.clone(),
             identity,
             api,
             sessions,
@@ -413,6 +414,7 @@ impl Clients {
             counter,
             connections,
             gate,
+            provider: options.provider,
             reader: OnceLock::new(),
             stack: Arc::new(move |gate, getting| shared.clients(gate, getting)),
         })
@@ -471,6 +473,13 @@ impl Clients {
         self.stacked(self.gate.clone(), Getting::Kept)
     }
 
+    /// How the context's credential plugin stands, as it changes: what
+    /// [`Clients::kept`] takes changes only with it. None where its
+    /// credentials come from no plugin.
+    pub fn plugin_status(&self) -> Option<watch::Receiver<Status>> {
+        self.provider.as_ref()?.plugin_status()
+    }
+
     fn gated(&self, gate: Gate) -> Self {
         let getting = getting(gate.actor());
         self.stacked(gate, getting)
@@ -486,6 +495,7 @@ impl Clients {
             counter: self.counter.clone(),
             connections: self.connections.clone(),
             gate,
+            provider: self.provider.clone(),
             reader: OnceLock::new(),
             stack: Arc::clone(&self.stack),
         }

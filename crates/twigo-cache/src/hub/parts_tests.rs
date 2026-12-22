@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use twigo_ipc::{ErrorCode, Part, PartState, Parts, ViewState};
 use twigo_kube::client::Budgets;
 use twigo_kube::errors::Class;
@@ -1082,20 +1082,6 @@ fn connecting(
     (Hub::new(connect), down, tries, clients)
 }
 
-fn counting(fake: &Fake) -> (Hub, Arc<AtomicUsize>, Arc<Clients>) {
-    let clients = fake.clients(Budgets::default());
-    let tries = Arc::new(AtomicUsize::new(0));
-    let connect: Connect = {
-        let (tries, clients) = (Arc::clone(&tries), Arc::clone(&clients));
-        Arc::new(move |_context| {
-            tries.fetch_add(1, Ordering::Relaxed);
-            let clients = Arc::clone(&clients);
-            Box::pin(async move { Ok(clients) })
-        })
-    };
-    (Hub::new(connect), tries, clients)
-}
-
 #[tokio::test(start_paused = true)]
 async fn all_namespaces_wait_for_what_does_not_answer_and_never_take_it_for_a_refusal() {
     let error = IpcError::new(
@@ -1168,7 +1154,7 @@ async fn all_namespaces_wait_for_what_does_not_answer_and_never_take_it_for_a_re
 }
 
 #[tokio::test(start_paused = true)]
-async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_new_subscription() {
+async fn all_namespaces_of_rejected_credentials_say_unauthorized_until_the_cluster_takes_them() {
     for rejected in [
         "the plugin",
         "the cluster-wide review",
@@ -1178,9 +1164,10 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
         let fake = Fake::default();
         allowed_in_three(&fake);
         fake.state().reviews_take = Duration::from_secs(1);
-        let (hub, tries, clients) = counting(&fake);
+        let (hub, clients) = fake.hub(Budgets::default());
         {
             let mut state = fake.state();
+            state.unauthorized.insert("/api/v1/pods".to_owned());
             match rejected {
                 "the plugin" => state.plugin_timed_out = true,
                 "the cluster-wide review" => {
@@ -1189,29 +1176,26 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
                 "the namespaces" => {
                     state.unauthorized.insert("/api/v1/namespaces".to_owned());
                 }
-                "a namespace's review" => {
+                _ => {
                     let namespace = Some("ns-18".to_owned());
                     state
                         .reviews_fail
                         .insert(namespace, StatusCode::UNAUTHORIZED);
                 }
-                _ => {}
             }
         }
-        let list = hub.rows(query(&[])).await.unwrap();
-
-        let sent = || {
-            (
-                fake.state().requests.len(),
-                clients.connections().dialled(),
-                tries.load(Ordering::Relaxed),
-            )
+        let mut list = hub.rows(query(&[])).await.unwrap();
+        until(&mut list, |state| *state == ViewState::Unauthorized).await;
+        let (all, tries) = (fake.count("/"), fake.count("/api/v1/pods?limit=1"));
+        let changed = tokio::time::timeout(Duration::from_secs(600), list.changed()).await;
+        assert!(changed.is_err(), "{rejected}: its tries say nothing else");
+        let tries = fake.count("/api/v1/pods?limit=1") - tries;
+        let once_in_30_to_60_s = match rejected {
+            "the plugin" => 0..=0,
+            _ => 10..=20,
         };
-        sleep(Duration::from_secs(60)).await;
-        let before = sent();
-        sleep(Duration::from_secs(60)).await;
-        assert_eq!(list.state(), ViewState::Unauthorized, "{rejected}");
-        assert_eq!(sent(), before, "{rejected}: a retry would run the plugin");
+        assert!(once_in_30_to_60_s.contains(&tries), "{rejected}: {tries}");
+        assert_eq!(fake.count("/") - all, tries, "{rejected}: nothing else");
         assert_eq!(
             hub.scopes(),
             [],
@@ -1227,11 +1211,46 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
             state.reviews_fail.clear();
             state.unauthorized.clear();
         }
-        let mut again = hub.rows(query(&[])).await.unwrap();
         let mut mirror = Mirror::default();
-        until_shown(&mut again, &mut mirror, |m| m.names().len() == 3).await;
+        until_shown(&mut list, &mut mirror, |m| m.names().len() == 3).await;
         assert_eq!(mirror.parts, Some(three_of_forty()), "{rejected}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_namespaces_of_rejected_credentials_are_asked_again_at_once_for_a_new_subscription() {
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    fake.state()
+        .reviews_fail
+        .insert(None, StatusCode::UNAUTHORIZED);
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    until(&mut list, |state| *state == ViewState::Unauthorized).await;
+
+    fake.state().reviews_fail.clear();
+    let start = Instant::now();
+    let mut again = hub.rows(query(&[])).await.unwrap();
+    ready(&mut again).await;
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_is_gone_asks_nothing_more_with_the_credentials_the_cluster_rejected() {
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    fake.state().unauthorized.insert("/api/v1/pods".to_owned());
+    fake.state()
+        .reviews_fail
+        .insert(None, StatusCode::UNAUTHORIZED);
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    until(&mut list, |state| *state == ViewState::Unauthorized).await;
+    drop(list);
+    settle().await;
+    let sent = fake.count("/");
+    sleep(Duration::from_secs(300)).await;
+    assert_eq!(fake.count("/"), sent);
 }
 
 fn not_trusted() -> IpcError {

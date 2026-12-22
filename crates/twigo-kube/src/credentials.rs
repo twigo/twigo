@@ -59,6 +59,13 @@ impl Provider {
         })
     }
 
+    pub(crate) fn plugin_status(&self) -> Option<tokio::sync::watch::Receiver<Status>> {
+        match self {
+            Provider::Exec(source) => Some(source.status()),
+            Provider::Oidc(_) => None,
+        }
+    }
+
     /// Tells the provider the server rejected `used`.
     pub(crate) fn reject(&self, used: &std::sync::Arc<Credential>) {
         match self {

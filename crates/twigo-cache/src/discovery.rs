@@ -79,7 +79,7 @@ enum Failed {
     /// The context's credential failed: retrying would run its plugin by
     /// itself, so it asks again once the person changes the context's
     /// entry, or whoever follows the context again asks it to
-    /// (ARCHITECTURE 3.2).
+    /// (ARCHITECTURE 3.6).
     Stop,
 }
 
@@ -235,10 +235,9 @@ impl Follower {
             .collect();
     }
 
-    /// Holds the indexes anew, which restarts those a failed credential
-    /// ended, as the hub restarts an ended upstream for a new subscription,
-    /// and forgets the failure. The fetches due after a change stay, since
-    /// the server's discovery may still lag it, and a change the old
+    /// Holds the indexes anew, which ends the wait of those whose credential
+    /// failed, and forgets the failure. The fetches due after a change stay,
+    /// since the server's discovery may still lag it, and a change the old
     /// subscriptions had not told yet is one too.
     async fn restart(&mut self) {
         let indexes = indexes(&self.hub, &self.context).await;

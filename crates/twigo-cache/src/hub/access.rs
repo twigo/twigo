@@ -94,18 +94,18 @@ impl Hub {
     /// fail with anything but a refusal, the state the subscription waits on
     /// comes instead, and a review the server refuses leaves the cluster part
     /// to say what it answers.
-    pub(super) async fn resolve(&self, query: &Query) -> Result<Resolved, ViewState> {
+    pub(super) async fn resolve(
+        &self,
+        query: &Query,
+        clients: &Arc<Clients>,
+    ) -> Result<Resolved, ViewState> {
         let access = list_access(&query.resource);
-        let context = ContextName::new(&query.context);
-        let clients = (self.inner.connect)(context.clone())
-            .await
-            .map_err(unconnected)?;
-        let cluster = self.inner.cluster(&context);
-        let Some(kept) = cluster.resolved(&clients, &access) else {
-            return self.renew(query, &clients, &cluster).await;
+        let cluster = self.inner.cluster(&ContextName::new(&query.context));
+        let Some(kept) = cluster.resolved(clients, &access) else {
+            return self.renew(query, clients, &cluster).await;
         };
         if kept.renew {
-            let (hub, query) = (self.clone(), query.clone());
+            let (hub, query, clients) = (self.clone(), query.clone(), Arc::clone(clients));
             #[expect(
                 clippy::disallowed_methods,
                 reason = "an item: the renewal of the kept namespaces runs under contain; a panic leaves the set unsettled, so the next resolve renews again"

@@ -373,18 +373,19 @@ impl Hub {
     async fn resolved_past(&self, query: &Query, share: usize) -> bool {
         let mut backoff = backoff();
         loop {
-            match self.resolve(query).await {
-                Ok(resolved) => return resolved.allowed.len() > share,
-                Err(ViewState::Unauthorized) => return false,
-                Err(_) => {
-                    tokio::time::sleep(
-                        backoff
-                            .next()
-                            .expect("the backoff has no maximum of attempts"),
-                    )
-                    .await;
+            if let Ok(clients) = self.clients(&query.context).await {
+                match self.resolve(query, &clients).await {
+                    Ok(resolved) => return resolved.allowed.len() > share,
+                    Err(ViewState::Unauthorized) => return false,
+                    Err(_) => {}
                 }
             }
+            tokio::time::sleep(
+                backoff
+                    .next()
+                    .expect("the backoff has no maximum of attempts"),
+            )
+            .await;
         }
     }
 }
