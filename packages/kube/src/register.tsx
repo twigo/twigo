@@ -326,7 +326,7 @@ export function registerKube(workbench: Workbench): void {
  * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active one only, so a cluster
  * left behind shows idle until it is active again, or the failure it had
- * until Rust has counted its pods since. A one-context cluster's Kubernetes
+ * while Rust has no count of its pods. A one-context cluster's Kubernetes
  * version comes once it first connects, and its count of failing pods once
  * Rust has read it. The active one, while the side bar shows, stands as its
  * row of Pods counts them, and one that is not reached has no count, since

@@ -822,6 +822,8 @@ No row differs between the sides at either size: every pair of ranges overlaps.
   It read 148 to 150 MB in the first four runs after the resize, two of `before` and one each of `after` and `share` (2026-12-11, 19:11 to 20:04 UTC), and 118 to 126 MB in the eleven after them.
   Those four missed the target of < 140 MB.
   What the core held more in the first hour after the resize was not looked into.
+  The events that a resize leaves, which the API server keeps an hour, are one candidate: they cost the home 35 to 38 MB on the development host ([the cases](#the-cases)).
+  Yet [the runs of 2026-12-09](#results-on-the-fixture) began right after their resize too and read 117 to 119 MB.
 - **Sort read slower than on 2026-12-09, on every side.**
   At 20,000 pods it read 64 to 71 ms, against 55 to 61 ms in [the runs above](#results-on-the-fixture), and missed the target of < 70 ms in five of the fifteen runs, two of `before`, one of `after` and two of `share`; at 5,000 it read 36 to 43 ms against 23 to 29 ms, under its target of < 50 ms.
   Whether the machine, the cluster or the commits between 7ddee85c and 08a4b376 moved the row was not measured.

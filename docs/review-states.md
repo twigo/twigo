@@ -191,7 +191,7 @@ Undo: `All namespaces` in the picker, and `k get namespace -o name | grep review
 ### Numbers of the scope before
 
 In the picker of the namespaces' crumb type `kube-system`, and once it is listed, `docker pause twigo-$name-control-plane` and take it with Enter.
-`Pods`, `Deployments` and the other kinds the side bar watches say the numbers of `kube-system` at once, from the rows the core holds; the others keep those of every namespace and dim after half a second.
+`Pods`, `Deployments` and the other kinds the side bar watches say the numbers of `kube-system` at once, from the rows the core holds; the other namespaced kinds keep those of every namespace and dim after half a second.
 Undo: `docker unpause twigo-$name-control-plane`, and their own numbers come undimmed; then `All namespaces` in the picker.
 
 ## Refused and unreachable
