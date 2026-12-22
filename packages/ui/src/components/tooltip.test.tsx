@@ -29,6 +29,26 @@ describe("Tooltip", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
+  it("lets the pointer through the box Radix lays it in, where its content takes none", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../styles/index.css"),
+      "utf8",
+    );
+    const [, passing = "none"] =
+      /(\S+:has\([^{]+) \{\s+pointer-events: none;/.exec(css) ?? [];
+    for (const className of ["pointer-events-none", ""]) {
+      render(
+        <Tooltip open>
+          <TooltipTrigger>hover me</TooltipTrigger>
+          <TooltipContent className={className}>helpful tip</TooltipContent>
+        </Tooltip>,
+      );
+      const content = document.querySelector('[data-slot="tooltip-content"]');
+      expect(content?.parentElement?.matches(passing)).toBe(className !== "");
+      cleanup();
+    }
+  });
+
   it("draws above the toaster, so a toast cannot hide it", () => {
     const sonner = readFileSync(
       join(import.meta.dirname, "../../node_modules/sonner/dist/styles.css"),
