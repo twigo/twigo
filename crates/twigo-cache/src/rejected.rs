@@ -32,7 +32,7 @@ impl Rejected {
         self.clients == clients.build()
     }
 
-    /// Whether the plugin has run since, or lost the credential it gave.
+    /// Whether the plugin has run since, runs or waits to, or lost the credential it gave.
     pub fn ran(&self) -> bool {
         self.plugin
             .as_ref()

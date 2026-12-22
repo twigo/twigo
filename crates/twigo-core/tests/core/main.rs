@@ -24,6 +24,7 @@ impl Plugin {
         let script = format!(
             r#"#!/bin/sh
 echo run >> '{at}/runs'
+while test -e '{at}/holds'; do /bin/sleep 0.02; done
 test ! -e '{at}/fails' || exit 1
 printf '%s' '{{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{status}}}'
 "#
@@ -46,11 +47,20 @@ printf '%s' '{{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCreden
 
     /// Has each run fail from now on, or none.
     fn fail(&self, fails: bool) {
-        let fails_file = self.0.path().join("fails");
-        if fails {
-            std::fs::write(fails_file, "").unwrap();
+        self.mark("fails", fails);
+    }
+
+    /// Has each run wait from now on, or go on.
+    fn hold(&self, holds: bool) {
+        self.mark("holds", holds);
+    }
+
+    fn mark(&self, name: &str, stands: bool) {
+        let file = self.0.path().join(name);
+        if stands {
+            std::fs::write(file, "").unwrap();
         } else {
-            std::fs::remove_file(fails_file).unwrap();
+            std::fs::remove_file(file).unwrap();
         }
     }
 }

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::{Semaphore, watch};
+use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, MetricsState};
 use twigo_kube::client::Clients;
@@ -106,10 +107,13 @@ struct State {
     next: u64,
     members: HashMap<u64, Member>,
     requests: HashMap<Scope, Request>,
-    /// The scopes the cluster took no credential for, while it has answered no try since.
+    /// Those no reader wants any more whose try has the plugin run, until it ends.
+    finishing: HashMap<Scope, Request>,
+    /// The scopes the cluster took no credential for, while it has answered no try and no reader
+    /// has asked since.
     rejected: HashMap<Scope, Rejected>,
-    /// A reader has asked since the last try began, so the next may run the plugin.
-    asked: bool,
+    /// How many readers have asked.
+    asks: u64,
 }
 
 struct Member {
@@ -180,9 +184,28 @@ struct Request {
     answer: Option<Answer>,
     /// A reader asked for the scope, which ends the wait after a credential failure.
     again: watch::Sender<()>,
-    /// The try under way.
-    trying: Option<Rejected>,
+    /// The try under way, or the last.
+    tried: Option<Try>,
     _task: AbortOnDropHandle<()>,
+}
+
+#[derive(Clone)]
+struct Try {
+    rejected: Rejected,
+    /// It takes only the credential the context keeps.
+    kept: bool,
+    /// The readers that had asked as it began.
+    asks: u64,
+    /// Cancelled as it ends, or its task does.
+    over: CancellationToken,
+}
+
+impl Try {
+    /// Whether it is under way and the plugin has run since it began, runs or waits to: its end
+    /// tells what the cluster makes of the next credential.
+    fn renews(&self) -> bool {
+        !self.kept && !self.over.is_cancelled() && self.rejected.ran()
+    }
 }
 
 impl State {
@@ -199,6 +222,30 @@ impl State {
                 }
                 _ => None,
             })
+    }
+
+    /// The try over `clients` that has the plugin run, if one does.
+    fn renewal(&self, clients: &Clients) -> Option<&Try> {
+        self.requests
+            .values()
+            .chain(self.finishing.values())
+            .filter_map(|request| request.tried.as_ref())
+            .find(|tried| tried.renews() && tried.rejected.of(clients))
+    }
+
+    fn begin(&mut self, scope: &Scope, clients: &Clients) -> (Try, DropGuard) {
+        self.rejected.retain(|_, rejected| rejected.of(clients));
+        let tried = Try {
+            rejected: Rejected::new(clients),
+            kept: !self.rejected.is_empty(),
+            asks: self.asks,
+            over: CancellationToken::new(),
+        };
+        if let Some(request) = self.requests.get_mut(scope) {
+            request.tried = Some(tried.clone());
+        }
+        let under_way = tried.over.clone().drop_guard();
+        (tried, under_way)
     }
 }
 
@@ -274,7 +321,8 @@ impl Board {
         member.wants = Wants::new(scopes);
         self.replan(state);
         if asks {
-            state.asked = true;
+            state.asks += 1;
+            state.rejected.clear();
             for request in added.iter().filter_map(|want| state.serving(want)) {
                 request.again.send_replace(());
             }
@@ -301,40 +349,42 @@ impl Board {
         Some(Arc::clone(&answer.samples))
     }
 
-    /// Begins a try for `scope`, and says whether it takes only the credential the context keeps:
-    /// while one stands refused for any scope, since each would else run the plugin in its turn,
-    /// unless a reader has asked.
-    fn begin(&self, scope: &Scope, clients: &Clients, tried: Rejected) -> bool {
-        let mut state = self.state();
-        state.rejected.retain(|_, rejected| rejected.of(clients));
-        let Some(request) = state.requests.get_mut(scope) else {
-            // It was dropped meanwhile, and answers no reader that has asked.
-            return true;
-        };
-        request.trying = Some(tried);
-        let asked = std::mem::take(&mut state.asked);
-        !(asked || state.rejected.is_empty())
+    /// Begins a try for `scope`, under way until its end or until the guard goes. It takes only
+    /// the credential the context keeps while one stands refused for any scope, since each would
+    /// else run the plugin in its turn, and waits for one that has it run, to go by what it met.
+    async fn begin(&self, scope: &Scope, clients: &Clients) -> (Try, DropGuard) {
+        loop {
+            let renewal = {
+                let mut state = self.state();
+                match state.renewal(clients) {
+                    None => return state.begin(scope, clients),
+                    Some(renewal) => renewal.over.clone(),
+                }
+            };
+            renewal.cancelled().await;
+        }
     }
 
-    /// Notes what the try for `scope` that is under way met.
-    fn end(&self, scope: &Scope, met: Result<(), Failure>) {
+    /// Ends the try for `scope` that is `under_way` by how it failed, if it did.
+    fn end(&self, scope: &Scope, tried: &Try, under_way: DropGuard, failed: Option<Failure>) {
         let mut guard = self.state();
         let state = &mut *guard;
-        let tried = state
-            .requests
-            .get_mut(scope)
-            .and_then(|request| request.trying.take());
-        match (met, tried) {
-            (Err(Failure::Unauthorized), Some(tried)) => {
-                state.rejected.insert(scope.clone(), tried);
+        match failed {
+            // It ran no plugin for the reader that has asked meanwhile.
+            Some(Failure::Unauthorized) if tried.kept && tried.asks != state.asks => {}
+            Some(Failure::Unauthorized) => {
+                let rejected = tried.rejected.clone();
+                state.rejected.insert(scope.clone(), rejected);
             }
             // A connection that fails says nothing of the credential.
-            (Err(Failure::Unauthorized | Failure::Unavailable), _) => {}
+            Some(Failure::Unavailable) => {}
             // The cluster takes it again, so what nobody wants now is refused no longer either.
-            _ => state
-                .rejected
-                .retain(|refused, _| refused != scope && state.requests.contains_key(refused)),
+            _ => state.rejected.retain(|refused, _| {
+                !scope.covers(refused) && state.requests.contains_key(refused)
+            }),
         }
+        drop(under_way);
+        state.finishing.remove(scope);
     }
 
     fn settled(&self, id: u64) -> bool {
@@ -401,13 +451,16 @@ impl Board {
                     .map(|scope| (*scope).clone()),
             );
         }
-        // A try that is dropped once it has had the plugin run counts as refused, or each scope
+        // A try that has the plugin run goes on while a reader that asked is there, or each scope
         // that is scrolled past before its answer would run it anew.
         let dropped = state
             .requests
             .extract_if(|scope, _| !needed.contains(scope))
-            .filter_map(|(scope, request)| Some((scope, request.trying.filter(Rejected::ran)?)));
-        state.rejected.extend(dropped);
+            .filter(|(_, request)| request.tried.as_ref().is_some_and(Try::renews));
+        state.finishing.extend(dropped);
+        if !state.members.values().any(|member| member.asked) {
+            state.finishing.clear();
+        }
         for scope in needed {
             #[expect(
                 clippy::disallowed_methods,
@@ -418,7 +471,7 @@ impl Board {
                 Request {
                     answer: None,
                     again,
-                    trying: None,
+                    tried: None,
                     _task: AbortOnDropHandle::new(tokio::spawn(poll(
                         Arc::clone(self),
                         scope,
@@ -566,19 +619,25 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
             }
         };
         let abandoned = clients.connections().abandoned();
-        let turn = board
-            .turns
-            .acquire()
-            .await
-            .expect("the semaphore stays open");
-        let tried = Rejected::new(&clients);
-        let kept = board.begin(&scope, &clients, tried.clone());
-        let fetched = {
+        let (tried, fetched) = {
+            let _turn = board
+                .turns
+                .acquire()
+                .await
+                .expect("the semaphore stays open");
+            let (tried, under_way) = board.begin(&scope, &clients).await;
             let previous = board.answered(&scope);
-            let clients = if kept { &clients.kept() } else { &*clients };
-            fetch(clients, board.kind, version, &scope, previous.as_deref()).await
+            let clients = if tried.kept {
+                &clients.kept()
+            } else {
+                &*clients
+            };
+            let fetched = fetch(clients, board.kind, version, &scope, previous.as_deref()).await;
+            // Before `land`, which has the namespaces asked for as the cluster's scope is refused.
+            board.end(&scope, &tried, under_way, fetched.as_ref().err().copied());
+            (tried, fetched)
         };
-        let met = fetched.as_ref().map(|_| ()).map_err(|failure| *failure);
+        let refused = matches!(fetched, Err(Failure::Unauthorized));
         match fetched {
             Ok(samples) => {
                 if let Some(followed) = undecodable.ended() {
@@ -597,14 +656,9 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 board.land(&scope, health, Samples::default(), Some(&abandoned));
             }
         }
-        // After `land`, which drops the tries of the namespaces as the cluster's scope answers.
-        board.end(&scope, met);
-        // Only now, since the next scope's try goes by what this one met.
-        drop(turn);
-        let refused = met == Err(Failure::Unauthorized);
         let pause = async {
             if refused {
-                tried.wait(&clients).await;
+                tried.rejected.wait(&clients).await;
             } else {
                 rest(&clients, INTERVAL).await;
             }
