@@ -12,6 +12,7 @@ import { canForward } from "./kinds";
 import { forwardPlaces } from "./places";
 import type { Forwards } from "./service";
 import { startForward } from "./start";
+import { registerForwardWaits } from "./waits";
 import { forwardTitle, sessionOf } from "./words";
 
 /** A `k8s.forward.open` request: a target. */
@@ -96,6 +97,7 @@ export function registerForwards(
     order: 200,
     usePlaces: forwardPlaces(forwards),
   });
+  registerForwardWaits(workbench, forwards);
   keybindings.register("core", [
     { key: "enter", command: "k8s.forward.openTab", when: "forwardsFocus" },
     { key: "mod+c", command: "k8s.forward.copyAddress", when: "forwardsFocus" },
