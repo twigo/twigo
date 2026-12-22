@@ -1014,9 +1014,6 @@ impl Fake {
         let takes = {
             let mut state = self.state();
             state.requests.push((Instant::now(), uri));
-            if let Some(&code) = state.reviews_fail.get(&asks.namespace) {
-                return status(code, code.canonical_reason().unwrap_or("Failure"));
-            }
             state.reviews_take
         };
         if !takes.is_zero() {
@@ -1025,6 +1022,9 @@ impl Fake {
         }
         let allowed = {
             let state = self.state();
+            if let Some(&code) = state.reviews_fail.get(&asks.namespace) {
+                return status(code, code.canonical_reason().unwrap_or("Failure"));
+            }
             let any_name = Rule {
                 name: None,
                 ..asks.clone()

@@ -2739,6 +2739,9 @@ async fn a_list_says_why_its_context_had_no_clients_no_longer_than_it_has_none()
             state.unauthorized.insert(PODS_A.to_owned());
             state.unauthorized_takes = Duration::from_secs(60);
             state.reviews_take = Duration::from_secs(60);
+            state
+                .reviews_fail
+                .insert(None, StatusCode::SERVICE_UNAVAILABLE);
         }
         let trusted = Arc::new(AtomicBool::new(false));
         let connect: Connect = {
@@ -2757,12 +2760,15 @@ async fn a_list_says_why_its_context_had_no_clients_no_longer_than_it_has_none()
         };
         let hub = Hub::new(connect);
         let mut pods = hub.rows(query(namespaces)).await.unwrap();
-        until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
+        for _ in 0..2 {
+            trusted.store(false, Ordering::Relaxed);
+            until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
 
-        trusted.store(true, Ordering::Relaxed);
-        sleep(RETRY_WITHIN).await;
-        let asks = ViewState::Connecting { cause: None };
-        assert_eq!(pods.state(), asks, "{namespaces:?}");
+            trusted.store(true, Ordering::Relaxed);
+            sleep(RETRY_WITHIN).await;
+            let asks = ViewState::Connecting { cause: None };
+            assert_eq!(pods.state(), asks, "{namespaces:?}");
+        }
     }
 }
 
