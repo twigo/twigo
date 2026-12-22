@@ -186,6 +186,12 @@ impl<T: Item> Upstream<T> {
         self.status().listed
     }
 
+    /// [`Upstream::listed`], and the cluster it reaches is `cluster`.
+    pub fn listed_in(&self, cluster: &twigo_kube::client::Cluster) -> bool {
+        let status = self.status();
+        status.listed && status.reached.as_ref() == Some(cluster)
+    }
+
     /// Rejected credentials ended its run.
     pub fn ended(&self) -> bool {
         matches!(self.status().phase, Phase::Failed(_))

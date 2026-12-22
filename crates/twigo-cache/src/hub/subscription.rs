@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{self as ipc, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::Scope;
+use twigo_kube::client::Cluster;
 
 use super::registry::{Guard, Spawn};
 use super::{Hub, Key, Query, STALE_FOR, failed};
@@ -181,6 +182,13 @@ impl<T: Item> Subscription<T> {
     pub fn listed(&self) -> bool {
         let parts = self.inner.parts();
         !parts.is_empty() && parts.iter().all(|part| part.upstream.listed())
+    }
+
+    /// [`Subscription::listed`], and the cluster it reaches is `cluster`: a
+    /// context may come to reach another while something waits on its rows.
+    pub fn listed_in(&self, cluster: &Cluster) -> bool {
+        let parts = self.inner.parts();
+        !parts.is_empty() && parts.iter().all(|part| part.upstream.listed_in(cluster))
     }
 
     /// Its rows once every part has listed them, if maybe stale since, or

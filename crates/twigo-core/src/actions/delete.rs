@@ -467,7 +467,7 @@ impl Run {
         }
         let mut told = None;
         loop {
-            let Some(left) = left(&followed, &waiting) else {
+            let Some(left) = left(&followed, clients.cluster(), &waiting) else {
                 return unseen();
             };
             if left == 0 {

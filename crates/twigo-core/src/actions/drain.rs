@@ -509,7 +509,7 @@ impl Run {
         }
         let mut told = None;
         loop {
-            let Some(left) = left(&followed, &uids) else {
+            let Some(left) = left(&followed, clients.cluster(), &uids) else {
                 return unseen();
             };
             if left == 0 {

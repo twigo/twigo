@@ -1397,49 +1397,57 @@ async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_
 async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_names_another_cluster()
 {
     const PODS: [&str; 2] = ["web-1", "web-2"];
+    const DRAINED: &str = "Evicted 2 pods from node n; Twigo cannot watch them go";
+    const DELETED: &str = "Deleted 2 pods; Twigo cannot watch them go";
+    fn writes(line: &str) -> bool {
+        line.ends_with("/eviction") || line.starts_with("DELETE ")
+    }
+    fn watches(line: &str) -> bool {
+        line.contains("watch=true") && !line.contains("sendInitialEvents=true")
+    }
     let pod = |name: &str| drained_pod(name, "ReplicaSet", "Running");
-    for (drains, waiting, said) in [
-        (
-            true,
-            "Waiting for 2 of 2 pods to leave node n",
-            "Evicted 2 pods from node n; Twigo cannot watch them go",
-        ),
-        (
-            false,
-            "Waiting for 2 of 2 pods to go",
-            "Deleted 2 pods; Twigo cannot watch them go",
-        ),
+    // The context moves while the run waits, or while its writes are under way.
+    for (drains, writing, said) in [
+        (true, false, DRAINED),
+        (true, true, DRAINED),
+        (false, false, DELETED),
+        (false, true, DELETED),
     ] {
         let moved = Arc::new(AtomicBool::new(false));
+        let status = |code: u16| {
+            (
+                code,
+                format!(r#"{{"kind":"Status","apiVersion":"v1","code":{code}}}"#),
+            )
+        };
         let server = Script::holding(
-            move |line, _| match line {
-                NODE_READ | CORDON => (200, NODE.to_owned()),
-                _ if line.contains("sendInitialEvents=true") => (
-                    400,
-                    r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
-                ),
-                _ if line.contains("/pods?") => (
-                    200,
-                    format!(
-                        r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{}]}}"#,
-                        PODS.map(pod).join(",")
-                    ),
-                ),
-                _ if line.ends_with("/eviction") => {
-                    (201, r#"{"kind":"Status","apiVersion":"v1"}"#.to_owned())
-                }
-                _ => PODS
-                    .into_iter()
-                    .find(|name| line.ends_with(&format!("/pods/{name}")))
-                    .map_or((404, NOT_FOUND.to_owned()), |name| (200, pod(name))),
-            },
             {
                 let moved = Arc::clone(&moved);
-                move |line| {
-                    moved.load(Ordering::SeqCst)
-                        || line.contains("watch=true") && !line.contains("sendInitialEvents=true")
+                move |line, _| match line {
+                    NODE_READ | CORDON => (200, NODE.to_owned()),
+                    _ if watches(line) => status(405),
+                    _ if line.contains("sendInitialEvents=true") => status(400),
+                    _ if line.contains("/pods?") => {
+                        let pods = if moved.load(Ordering::SeqCst) {
+                            String::new()
+                        } else {
+                            PODS.map(pod).join(",")
+                        };
+                        (
+                            200,
+                            format!(
+                                r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{pods}]}}"#
+                            ),
+                        )
+                    }
+                    _ if line.ends_with("/eviction") => status(201),
+                    _ => PODS
+                        .into_iter()
+                        .find(|name| line.ends_with(&format!("/pods/{name}")))
+                        .map_or((404, NOT_FOUND.to_owned()), |name| (200, pod(name))),
                 }
             },
+            move |line| writing && writes(line),
         );
         let dir = tempfile::tempdir().unwrap();
         let (core, window, space) = scripted_core(&server, dir.path()).await;
@@ -1465,25 +1473,33 @@ async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_nam
         };
         let (told, send) = events();
         core.command_execute(&window, execute, send).await.unwrap();
-        until(waiting, || {
-            told.lock()
-                .unwrap()
-                .iter()
-                .any(|event| matches!(event, OperationEvent::Running { text } if text == waiting))
+        until("the run has come so far", || {
+            if writing {
+                let lines = server.lines();
+                lines.iter().filter(|line| writes(line)).count() == PODS.len()
+                    && (!drains || lines.iter().any(|line| watches(line)))
+            } else {
+                told.lock().unwrap().iter().any(|event| {
+                    matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 2 of 2 pods"))
+                })
+            }
         })
         .await;
 
+        let mut fingerprint = core.catalog().fingerprint("kind-a").await;
         moved.store(true, Ordering::SeqCst);
         std::fs::write(
             dir.path().join("config"),
             KUBECONFIG.replace("127.0.0.1:1", "127.0.0.1:2"),
         )
         .unwrap();
+        fingerprint.changed().await.unwrap();
+        PODS.iter().for_each(|_| server.release());
         until("the run ends", || run_end(&told).is_some()).await;
         let Some(OperationEvent::Done { text, .. }) = run_end(&told) else {
             panic!("the run ended otherwise: {told:?}");
         };
-        assert_eq!(text, said);
+        assert_eq!(text, said, "writing: {writing}");
     }
 }
 

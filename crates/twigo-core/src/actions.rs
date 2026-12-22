@@ -45,7 +45,7 @@ use twigo_cache::hub::Subscription;
 use twigo_cache::table::Row;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
-use twigo_kube::client::Clients;
+use twigo_kube::client::{Clients, Cluster};
 use twigo_kube::errors::Class;
 use twigo_policy::Attributes;
 pub(crate) use undo::undo;
@@ -326,13 +326,17 @@ pub(crate) fn kind_words(kind: &str) -> String {
         .join(" ")
 }
 
-/// How many of the objects `uids` names a list that has held them still
-/// holds, or `None` once it no longer reads all of where they are, as when
-/// its context reaches another cluster.
-pub(crate) fn left(followed: &Subscription<Row>, uids: &HashSet<String>) -> Option<usize> {
-    // Before `listed`, which a list that starts over loses before its rows.
+/// How many of the objects `uids` names a whole list still holds, or `None`
+/// once it no longer reads all of where they are: `cluster`, which its
+/// context may name no more.
+pub(crate) fn left(
+    followed: &Subscription<Row>,
+    cluster: &Cluster,
+    uids: &HashSet<String>,
+) -> Option<usize> {
+    // First, since a list that starts over stops being whole before its rows go.
     let rows = followed.items();
-    followed.listed().then(|| {
+    followed.listed_in(cluster).then(|| {
         rows.iter()
             .filter(|row| {
                 row.meta
