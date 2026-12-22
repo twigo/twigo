@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
-import { StatusBar } from "../parts/StatusBar";
+import { TitleBarEnd } from "../parts/TitleBarEnd";
 import { inWorkbench } from "../testing";
 import { client, withAgents } from "./fake";
 import { ASK_LASTS_MS } from "./service";
@@ -24,7 +24,9 @@ const CURSOR = client("b2", "Cursor");
 
 async function shown() {
   const mounted = await withAgents([CLAUDE, CURSOR]);
-  render(<StatusBar />, { wrapper: inWorkbench(mounted.workbench) });
+  render(<TitleBarEnd folds={0} />, {
+    wrapper: inWorkbench(mounted.workbench),
+  });
   return mounted;
 }
 
@@ -46,25 +48,30 @@ function ask(
 
 const CURSOR_ASK = { client: "b2", label: "Cursor", context: "dev" };
 
-const entry = (name: RegExp) => screen.queryByRole("button", { name });
+const entry = (name: string | RegExp) => screen.queryByRole("button", { name });
 
-const PROD_EU = /^Claude Code asks for prod-eu/;
+const PROD_EU = "Claude Code asks for prod-eu";
 
-test("an ask is an entry at the status bar's right in the quiet role, its tooltip says when, and no ask is none", async () => {
+const told = (button: HTMLElement) => {
+  fireEvent.focus(button);
+  const said = screen.getByRole("tooltip").textContent;
+  fireEvent.blur(button);
+  return said;
+};
+
+test("the title bar says an ask in its own words, its tooltip when, and says nothing while nobody asks", async () => {
   const { fake } = await shown();
   expect(entry(/asks/)).toBeNull();
   const at = Date.now() - 60_000;
   ask(fake, { at });
   const button = screen.getByRole("button", { name: PROD_EU });
-  expect(button.title).toBe(
+  expect(button.textContent).toBe("Claude Code asks for prod-eu");
+  expect(told(button)).toBe(
     `Claude Code asks for prod-eu: asked at ${when(at)}`,
   );
-  expect(button.className).toContain("text-quiet");
-  const bar = screen.getByRole("contentinfo");
-  expect(bar.lastElementChild?.contains(button)).toBe(true);
 });
 
-test("a click on the entry of one ask opens the menu of it, and Grant… there opens the sheet", async () => {
+test("a click on one ask opens the menu of it, and Grant… there opens the sheet", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
   fireEvent.click(screen.getByRole("button", { name: PROD_EU }));
@@ -85,7 +92,7 @@ test("a click on the entry of one ask opens the menu of it, and Grant… there o
   screen.getByRole("dialog", { name: "Let Claude Code read prod-eu?" });
 });
 
-test("Not now in the menu of one ask takes the ask and the entry away", async () => {
+test("Not now in the menu of one ask takes the ask, its words and the menu away", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
   fireEvent.click(screen.getByRole("button", { name: PROD_EU }));
@@ -99,7 +106,7 @@ test("Not now in the menu of one ask takes the ask and the entry away", async ()
     await Promise.resolve();
   });
   expect(workbench.agents.asks).toEqual([]);
-  expect(workbench.agents.menuOpen).toBe(false);
+  expect(workbench.waits.open).toBe(false);
   expect(entry(/asks/)).toBeNull();
   expect(fake.requests("mcp_ask_dismiss")).toEqual([
     { client: "a1", context: "prod-eu" },
@@ -111,23 +118,18 @@ test("one client asking for two contexts says so, and two agents say how many as
   ask(fake, {});
   ask(fake, { context: "staging" });
   const several = screen.getByRole("button", {
-    name: /^Claude Code asks for 2 contexts:/,
+    name: "Claude Code asks for 2 contexts",
   });
-  expect(several.textContent).toBe("Claude Code asks for 2 contexts");
+  expect(told(several)).toContain("Claude Code asked for staging at");
   ask(fake, CURSOR_ASK);
-  expect(
-    screen.getByRole("button", { name: /^2 agents ask:/ }).textContent,
-  ).toBe("2 agents ask");
+  screen.getByRole("button", { name: "2 agents ask" });
 });
 
 test("with several asks the click opens a menu of them, each to grant or not now", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
   ask(fake, { ...CURSOR_ASK, at: Date.now() - 60_000 });
-  const trigger = screen.getByRole("button", { name: /^2 agents ask:/ });
-  expect(trigger.title).toContain("Claude Code asked for prod-eu at");
-  expect(trigger.title).toContain("Cursor asked for dev at");
-  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "2 agents ask" }));
   const menu = await screen.findByRole("list", { name: "Asks" });
   const rows = within(menu).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([
@@ -152,7 +154,7 @@ test("Not now in the menu takes that ask away and leaves the other in the open m
   const { fake, workbench } = await shown();
   ask(fake, {});
   ask(fake, CURSOR_ASK);
-  fireEvent.click(screen.getByRole("button", { name: /^2 agents ask:/ }));
+  fireEvent.click(screen.getByRole("button", { name: "2 agents ask" }));
   const menu = await screen.findByRole("list", { name: "Asks" });
   await act(async () => {
     fireEvent.click(
@@ -165,7 +167,7 @@ test("Not now in the menu takes that ask away and leaves the other in the open m
   expect(workbench.agents.asks.map(({ label }) => label)).toEqual([
     "Claude Code",
   ]);
-  expect(workbench.agents.menuOpen).toBe(true);
+  expect(workbench.waits.open).toBe(true);
   expect(
     within(screen.getByRole("list", { name: "Asks" }))
       .getAllByRole("listitem")
@@ -174,7 +176,7 @@ test("Not now in the menu takes that ask away and leaves the other in the open m
   screen.getByRole("button", { name: PROD_EU });
 });
 
-test("the entry stays until the core ends the ask, as a grant does, and goes then", async () => {
+test("an ask is said until the core ends it, as a grant does", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
   expect(entry(PROD_EU)).not.toBeNull();
@@ -189,7 +191,7 @@ test("the entry stays until the core ends the ask, as a grant does, and goes the
   expect(entry(/asks/)).toBeNull();
 });
 
-test("the entry goes ten minutes after the last ask, and a repeat starts the ten minutes again", async () => {
+test("an ask is said for ten minutes, and a repeat starts them again", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { fake } = await shown();
   ask(fake, {});

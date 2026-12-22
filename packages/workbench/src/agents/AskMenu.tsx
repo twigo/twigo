@@ -14,13 +14,15 @@ export function AskMenu({ asks }: { asks: readonly Ask[] }) {
             {ask.label} asks for {ask.context}
             <span className="text-quiet"> · {when(ask.at)}</span>
           </p>
-          <FullActionRow
-            label={`${ask.label} for ${ask.context}`}
-            actions={workbench.actions("agents/ask", lookup, {
-              client: ask.client,
-              context: ask.context,
-            })}
-          />
+          <div className="-ml-2">
+            <FullActionRow
+              label={`${ask.label} for ${ask.context}`}
+              actions={workbench.actions("agents/ask", lookup, {
+                client: ask.client,
+                context: ask.context,
+              })}
+            />
+          </div>
         </li>
       ))}
     </ul>

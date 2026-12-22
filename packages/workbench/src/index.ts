@@ -98,8 +98,6 @@ export type {
   PlaceNumbers,
   Places,
   PlaceSource,
-  StatusBarItem,
-  StatusEntry,
   Watermark,
 } from "./views/registry";
 export { SpaceTile } from "./parts/SpaceTile";

@@ -37,6 +37,7 @@ import { SpaceStatus } from "./spaces/status";
 import { Spaces } from "./spaces/store";
 import { StateStore } from "./state/store";
 import { Views } from "./views/registry";
+import { Waits } from "./waits/service";
 import { newest, Watch } from "./watch";
 import { registerCore } from "./core";
 import { Zoom } from "./zoom";
@@ -54,6 +55,7 @@ export class Workbench {
   });
   readonly menus = new Menus();
   readonly views = new Views();
+  readonly waits = new Waits();
   readonly editors: Editors;
   readonly buffers = new EditorBuffers();
   readonly quickAccess: QuickAccess;
@@ -262,7 +264,7 @@ export async function createWorkbench(
   );
   target.workbench = workbench;
   registerCore(workbench);
-  // Nothing waits for it: the status bar shows the environment when it comes.
+  // Nothing waits for it: the title bar says so if it did not load.
   workbench.shellEnvironment.watch().catch((error: unknown) => {
     workbench.report(error);
   });

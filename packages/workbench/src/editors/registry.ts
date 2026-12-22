@@ -137,6 +137,8 @@ interface Closed {
  */
 export class Editors {
   readonly changes = new Changes();
+  /** Moves when a session of any provider does. */
+  readonly sessionChanges = new Changes();
   /** What takes each drawn editor's keyboard focus. */
   readonly focus = new EditorFocus();
   readonly #providers = new Set<EditorProvider>();
@@ -209,9 +211,13 @@ export class Editors {
       }
       if (moved) this.changes.emit();
     });
+    const sessions = provider.session?.changes.subscribe(() => {
+      this.sessionChanges.emit();
+    });
     this.changes.emit();
     return () => {
       rescoped?.();
+      sessions?.();
       this.#providers.delete(provider);
       this.changes.emit();
     };
@@ -236,6 +242,16 @@ export class Editors {
 
   holds(area: Area): boolean {
     return (this.#apis.get(area)?.panels.length ?? 0) > 0;
+  }
+
+  /** How many of the panel's editors hold a session that connects or runs, while the panel is that of `space`. */
+  sessionsIn(space: string): number {
+    if (this.#spaces.get("panel") !== space) return 0;
+    const panels = this.#apis.get("panel")?.panels ?? [];
+    return panels.filter(({ id }) => {
+      const state = this.resolve(id)?.session?.state(id);
+      return state === "connecting" || state === "running";
+    }).length;
   }
 
   /** The active editor of an area. */
@@ -266,7 +282,7 @@ export class Editors {
 
   /**
    * Tells `listener` the URI of each {@link open} that reaches an editor
-   * already open, which it only brings to the front, as the status bar's Open
+   * already open, which it only brings to the front, as the title bar's Open
    * of an agent's draft does when the draft's tab is in front.
    */
   onOpenedAgain(listener: (uri: string) => void): () => void {

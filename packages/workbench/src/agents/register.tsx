@@ -15,7 +15,7 @@ import {
   type AgentTarget,
 } from "./ids";
 import { AgentsPage } from "./AgentsPage";
-import { useAskEntries, useDraftEntries, useOpenedEntries } from "./entries";
+import { registerAgentWaits } from "./waits";
 
 function target(args: unknown): AgentTarget {
   if (typeof args === "object" && args !== null && "client" in args) {
@@ -45,7 +45,7 @@ function contexts(workbench: Workbench): readonly QuickPickItem[] {
 }
 
 export function registerAgents(workbench: Workbench): void {
-  const { commands, menus, editors, agents, agentOpens, quickAccess, views } =
+  const { commands, menus, editors, agents, agentOpens, quickAccess, waits } =
     workbench;
   editors.register({
     kind: "agents",
@@ -130,7 +130,7 @@ export function registerAgents(workbench: Workbench): void {
       const id = draftOf(args);
       const draft = agents.draft(id);
       if (draft === undefined) return;
-      agents.setDraftMenuOpen(false);
+      waits.show(false);
       const { space } = await agents.openDraft(id);
       await agentOpens.go(space, draft.context, { kind: "draft", id });
     },
@@ -159,28 +159,11 @@ export function registerAgents(workbench: Workbench): void {
     group: "1_ask",
     order: 1,
   });
-  views.registerStatusBarItem({
-    id: "agents.asks",
-    alignment: "right",
-    priority: 200,
-    useEntries: useAskEntries,
-  });
   menus.append("agents/draft", { command: OPEN_AGENT_DRAFT, group: "1_draft" });
   menus.append("agents/draft", {
     command: DISMISS_AGENT_DRAFT,
     group: "1_draft",
     order: 1,
   });
-  views.registerStatusBarItem({
-    id: "agents.drafts",
-    alignment: "right",
-    priority: 195,
-    useEntries: useDraftEntries,
-  });
-  views.registerStatusBarItem({
-    id: "agents.opened",
-    alignment: "right",
-    priority: 190,
-    useEntries: useOpenedEntries,
-  });
+  registerAgentWaits(workbench);
 }

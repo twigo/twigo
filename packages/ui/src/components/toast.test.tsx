@@ -283,7 +283,7 @@ test("the toaster keeps the stack that a hover spreads whole: above the clearanc
     );
   });
   await settled();
-  expect(bottomEdge()).toBe(32);
+  expect(bottomEdge()).toBe(12);
   act(() => {
     notify.error("Held");
   });
@@ -291,21 +291,21 @@ test("the toaster keeps the stack that a hover spreads whole: above the clearanc
   const stack = 98 + 6 + 250;
 
   rerender(<Toaster clearance={284} ceiling={36} />);
-  expect(bottomEdge()).toBe(316);
-  expect(spreadTop(stack)).toBe(90);
+  expect(bottomEdge()).toBe(296);
+  expect(spreadTop(stack)).toBe(110);
   rerender(<Toaster clearance={580} ceiling={36} />);
   expect(spreadTop(stack)).toBe(44);
   expect(bottomEdge()).toBe(362);
   rerender(<Toaster clearance={0} ceiling={36} />);
-  expect(bottomEdge()).toBe(32);
+  expect(bottomEdge()).toBe(12);
 
   rerender(<Toaster clearance={580} ceiling={36} />);
   act(() => {
     toast.dismiss("offer-1");
   });
   await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(spreadTop(98)).toBe(50);
-  expect(bottomEdge()).toBe(612);
+  expect(spreadTop(98)).toBe(70);
+  expect(bottomEdge()).toBe(592);
   vi.useRealTimers();
 });
 
@@ -323,7 +323,7 @@ test("only the toasts that show are spread, three of them", async () => {
   vi.useRealTimers();
 });
 
-test("a stack taller than the window under the title bar keeps the front toast above the status bar and lets its top go past the title bar", async () => {
+test("a stack taller than the window under the title bar keeps the front toast at the window's edge and lets its top go past the title bar", async () => {
   vi.useFakeTimers();
   measureToasts({ Held: 250 });
   render(<Toaster clearance={580} ceiling={36} />);
@@ -334,7 +334,7 @@ test("a stack taller than the window under the title bar keeps the front toast a
     await settled();
   }
   const stack = 3 * 250 + 2 * 6;
-  expect(bottomEdge()).toBe(32);
+  expect(bottomEdge()).toBe(12);
   expect(spreadTop(stack)).toBeLessThan(0);
   vi.useRealTimers();
 });

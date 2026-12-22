@@ -1,16 +1,9 @@
 import { useState, type ReactNode } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  PanelLeft,
-  Pin,
-  Search,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, PanelLeft, Pin } from "lucide-react";
 import {
   cn,
   CutInTheMiddle,
   IconButton,
-  Kbd,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -21,6 +14,7 @@ import type { EditorScope } from "../editors/registry";
 import { useChanges, useWorkbench } from "../react";
 import { scopeWords } from "../spaces/scope";
 import { ModeChip, ModeChipCopy } from "./ModeChip";
+import { useModeCues } from "./modeCues";
 import { TOGGLE_SIDE_BAR } from "./sideBar";
 import {
   NAME_FLOOR,
@@ -28,8 +22,10 @@ import {
   TITLE_FLOOR,
   TITLE_SEPARATOR,
 } from "./strip";
+import { TitleBarEnd } from "./TitleBarEnd";
 import {
   BAR_GAP,
+  EVERY_FOLDS,
   SHOW_BUTTON,
   titleBarStage,
   TRAFFIC_LIGHTS,
@@ -41,23 +37,27 @@ const SCOPE_FLOOR = 16;
 const BREADCRUMB = "flex items-center gap-0.5";
 /** The scope and the editor's title share what the name leaves them, and are cut before it. */
 const SHARES = "max-w-max flex-1 basis-0";
-const GO_TO = "Go to";
-const GO_TO_BUTTON =
-  "flex h-6 items-center gap-2 rounded-md pr-1 pl-2 text-xs text-support";
+
+/** A hidden copy's natural width, and what takes the copy as it mounts. */
+function useCopyWidth() {
+  const [copy, setCopy] = useState<HTMLElement | null>(null);
+  return [useWidth(copy), setCopy] as const;
+}
 
 /**
  * Where you are (ARCHITECTURE 4.2): the space, its namespace scope and the
  * active editor as a breadcrumb, whose crumbs before the last open their
- * pickers and whose last is a fact, and at the right end Go to, which opens
- * quick access. The side bar says the space, its colour and its mode (6.4),
- * so the bar says them only while that is hidden, and then holds the button
- * that shows it, after room for the window's buttons on macOS; a space with
- * one coloured context tints the bar's left end, as JetBrains tints it with a
- * project's colour. Where the bar is too narrow Go to folds to its icon and
- * its key, and then the chip folds to its icon. What each takes is measured on
- * hidden copies at their natural size, so that a fold never changes what
- * decides it; the copies stay mounted without a space, and the breadcrumb
- * then takes nothing, whatever its copy last measured.
+ * pickers and whose last is a fact, and at the right end what waits for the
+ * person and Go to ({@link TitleBarEnd}). The side bar says the space, its
+ * colour and its mode (6.4), so the bar says them only while that is hidden,
+ * and then holds the button that shows it, after room for the window's buttons
+ * on macOS; a space with one coloured context tints the bar's left end, as
+ * JetBrains tints it with a project's colour, and a production one lights its
+ * whole length, whether the side bar shows or not. Where the bar is too narrow
+ * its parts fold to their icons one by one ({@link titleBarStage}). What each
+ * takes is measured on hidden copies at their natural size, so that a fold
+ * never changes what decides it; the copies stay mounted without a space, and
+ * the breadcrumb then takes nothing, whatever its copy last measured.
  */
 export function TitleBar() {
   const { spaces, colors, sideBar, platform } = useWorkbench();
@@ -65,23 +65,25 @@ export function TitleBar() {
   useChanges(colors.changes);
   useChanges(sideBar.changes);
   const editor = useActiveEditor();
+  const { strong } = useModeCues();
   const [bar, setBar] = useState<HTMLElement | null>(null);
-  const [words, setWords] = useState<HTMLElement | null>(null);
-  const [whole, setWhole] = useState<HTMLElement | null>(null);
-  const [icon, setIcon] = useState<HTMLElement | null>(null);
+  const [crumbs, setCrumbs] = useCopyWidth();
+  const ends = [
+    useCopyWidth(),
+    useCopyWidth(),
+    useCopyWidth(),
+    useCopyWidth(),
+  ] as const;
   const space = spaces.active;
   const bare = sideBar.shown;
-  const color = !bare && space ? colors.ofSpace(space) : undefined;
+  const color = space && (strong || !bare) ? colors.ofSpace(space) : undefined;
   const room = !bare && platform === "mac" ? TRAFFIC_LIGHTS : 0;
   const name = space?.contexts.join(" + ") ?? "";
   const namespaces = space ? spaces.state(space.id).namespaces : [];
-  const width = useWidth(bar);
-  const crumbs = useWidth(words);
-  const { goToFolded, chipFolded } = titleBarStage(width, {
+  const { folds, chipFolded } = titleBarStage(useWidth(bar), {
     lead: bare ? 0 : room + SHOW_BUTTON,
     crumbs: space ? crumbs : 0,
-    goTo: useWidth(whole),
-    folded: useWidth(icon),
+    ends: [ends[0][0], ends[1][0], ends[2][0], ends[3][0]],
   });
   return (
     // 36 px pairs with trafficLightPosition in tauri.conf.json: change both or neither.
@@ -89,6 +91,7 @@ export function TitleBar() {
       ref={setBar}
       data-tauri-drag-region="deep"
       data-color={color}
+      data-strong={strong ? "" : undefined}
       style={{
         columnGap: BAR_GAP,
         ...(color && {
@@ -113,14 +116,14 @@ export function TitleBar() {
           />
         )}
       </div>
-      <GoTo folded={goToFolded} />
+      <TitleBarEnd folds={folds} />
       <div
         aria-hidden
         className="invisible absolute top-0 left-0 h-0 overflow-hidden"
       >
         <div
-          ref={setWords}
-          data-copy="words"
+          ref={setCrumbs}
+          data-copy="crumbs"
           className={cn(BREADCRUMB, "w-max")}
         >
           {space && (
@@ -133,16 +136,16 @@ export function TitleBar() {
             />
           )}
         </div>
-        <div ref={setWhole} data-copy="goTo" className="w-max">
-          <div className={GO_TO_BUTTON}>
-            <GoToFace folded={false} />
+        {EVERY_FOLDS.map((each) => (
+          <div
+            key={each}
+            ref={ends[each][1]}
+            data-copy={`end ${String(each)}`}
+            className="w-max"
+          >
+            <TitleBarEnd folds={each} copy />
           </div>
-        </div>
-        <div ref={setIcon} data-copy="goToFolded" className="w-max">
-          <div className={GO_TO_BUTTON}>
-            <GoToFace folded />
-          </div>
-        </div>
+        ))}
       </div>
     </header>
   );
@@ -359,61 +362,5 @@ function Crumb({
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent className="wrap-anywhere">{tooltip}</TooltipContent>
     </Tooltip>
-  );
-}
-
-/**
- * The button at the bar's right end that opens quick access with an empty
- * field. A toolbar control with one edge, a fill, as a field and a picker
- * have (`shapes-and-fills.md`).
- */
-function GoTo({ folded }: { folded: boolean }) {
-  const { quickAccess } = useWorkbench();
-  const keys = useGoToKeys();
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-keyshortcuts={keys?.shortcut}
-          onClick={() => {
-            quickAccess.show("");
-          }}
-          className={cn(
-            GO_TO_BUTTON,
-            "bg-well outline-none hover:bg-well-hover hover:text-content focus-visible:shadow-[var(--focus-ring)]",
-          )}
-        >
-          <GoToFace folded={folded} />
-        </button>
-      </TooltipTrigger>
-      {folded && <TooltipContent>{GO_TO}</TooltipContent>}
-    </Tooltip>
-  );
-}
-
-/** The keys of quick access, as the keycap prints them and as `aria-keyshortcuts` says them. */
-function useGoToKeys() {
-  const { keybindings } = useWorkbench();
-  useChanges(keybindings.changes);
-  return keybindings.keysOf("workbench.action.quickOpen");
-}
-
-function GoToFace({ folded }: { folded: boolean }) {
-  const keys = useGoToKeys();
-  return (
-    <>
-      {folded ? (
-        <Search role="img" aria-label={GO_TO} className="size-3.5 shrink-0" />
-      ) : (
-        <Search aria-hidden className="size-3.5 shrink-0" />
-      )}
-      {!folded && <span>{GO_TO}</span>}
-      {keys && (
-        <Kbd aria-hidden className="rounded-[3px]">
-          {keys.label}
-        </Kbd>
-      )}
-    </>
   );
 }

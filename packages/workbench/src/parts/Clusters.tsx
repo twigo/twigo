@@ -289,6 +289,9 @@ function ClusterRow({
               {words && <span className="text-support">{words}</span>}
               {shortcut && <span className="text-support">{shortcut}</span>}
               {state && <span className="text-support">{state.label}</span>}
+              {state?.version && (
+                <span className="text-support">Kubernetes {state.version}</span>
+              )}
               {counted && <span className="text-support">{counted.words}</span>}
             </div>
             {state?.failing?.uncounted && (
@@ -302,7 +305,10 @@ function ClusterRow({
             <ShareBar
               label={health?.words ?? "Pods not counted"}
               runs={health ? healthRuns(health) : []}
-              className="mt-1.5"
+              className={cn(
+                "mt-1.5",
+                state?.trouble !== undefined && "opacity-40",
+              )}
             />
           </div>
         )}

@@ -1,0 +1,188 @@
+import type { ReactNode } from "react";
+import {
+  Button,
+  cn,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@twigo/ui";
+import { useChanges, useWorkbench } from "../react";
+import { opensMenu, type Wait } from "../waits/service";
+import { BAR_BUTTON, BAR_BUTTON_LIVE } from "./barButton";
+import { useHandOnFocus } from "./useHandOnFocus";
+
+/**
+ * What waits for the person, at the title bar's right end while anything does
+ * (ARCHITECTURE 4.1): the first thing in its own words, or folded to its icon,
+ * and how many more. Alone it does what there is to do about it; else, and
+ * where that ends something or takes more words, it opens the menu of all of
+ * them. As a `copy` it is what the bar measures.
+ */
+export function WaitsButton({
+  folded,
+  copy = false,
+}: {
+  folded: boolean;
+  copy?: boolean;
+}) {
+  const { waits } = useWorkbench();
+  useChanges(waits.changes);
+  const { list } = waits;
+  const [first, ...more] = list;
+  if (!first) return null;
+  const face = (
+    <>
+      <WaitIcon wait={first} named={folded} />
+      {!folded && <span className="max-w-72 truncate">{first.text}</span>}
+      {more.length > 0 && (
+        <>
+          {" "}
+          <span className="text-support tabular-nums">+{more.length}</span>
+        </>
+      )}
+    </>
+  );
+  if (copy) return <span className={BAR_BUTTON}>{face}</span>;
+  const said =
+    more.length > 0
+      ? list.map(({ text }) => text)
+      : first.tooltip !== undefined
+        ? [first.tooltip]
+        : folded
+          ? [first.text]
+          : [];
+  return (
+    <Held>
+      {opensMenu(list) ? (
+        <Popover
+          open={waits.open}
+          onOpenChange={(open) => {
+            waits.show(open);
+          }}
+        >
+          <Told lines={said}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
+              >
+                {face}
+              </button>
+            </PopoverTrigger>
+          </Told>
+          <PopoverContent
+            aria-label="Waiting"
+            align="end"
+            className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-1.5 text-xs"
+          >
+            <ul>
+              {list.map((wait) => (
+                <WaitRow key={wait.id} wait={wait} />
+              ))}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      ) : first.action ? (
+        <Told lines={said}>
+          <button
+            type="button"
+            aria-expanded={first.action.expanded}
+            onClick={first.action.run}
+            className={cn(BAR_BUTTON, BAR_BUTTON_LIVE, "text-content")}
+          >
+            {face}
+          </button>
+        </Told>
+      ) : (
+        <Told lines={said}>
+          <span role="status" className={cn(BAR_BUTTON, "text-content")}>
+            {face}
+          </span>
+        </Told>
+      )}
+    </Held>
+  );
+}
+
+/** The button's place while anything waits: the focus it holds as the last thing goes moves to the editor. */
+function Held({ children }: { children: ReactNode }) {
+  const ref = useHandOnFocus<HTMLSpanElement>();
+  return <span ref={ref}>{children}</span>;
+}
+
+function Told({
+  lines,
+  children,
+}: {
+  lines: readonly string[];
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      {lines.length > 0 && (
+        <TooltipContent className="wrap-anywhere">
+          {lines.map((line, index) => (
+            <p key={index}>{line}</p>
+          ))}
+        </TooltipContent>
+      )}
+    </Tooltip>
+  );
+}
+
+function WaitIcon({
+  wait: { icon: Icon, spin, text },
+  named = false,
+  className,
+}: {
+  wait: Wait;
+  named?: boolean;
+  className?: string;
+}) {
+  return (
+    <Icon
+      {...(named
+        ? { role: "img", "aria-label": text }
+        : { "aria-hidden": true })}
+      className={cn(
+        "size-3.5 shrink-0 text-support",
+        spin && "animate-spin",
+        className,
+      )}
+    />
+  );
+}
+
+function WaitRow({ wait }: { wait: Wait }) {
+  const { waits } = useWorkbench();
+  const { action, content, text } = wait;
+  return (
+    <li className="flex gap-2 border-border-subtle px-2 py-2 not-last:border-b">
+      <WaitIcon wait={wait} className="mt-px" />
+      <div className="min-w-0 flex-1">
+        {content ?? (
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 wrap-anywhere text-content">{text}</p>
+            {action && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-my-1 -mr-1 shrink-0"
+                onClick={() => {
+                  waits.show(false);
+                  action.run();
+                }}
+              >
+                {action.label}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}

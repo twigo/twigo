@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { Draft, DraftId } from "@twigo/protocol";
 import { space, type FakeBackend } from "@twigo/protocol/testing";
-import { StatusBar } from "../parts/StatusBar";
+import { TitleBarEnd } from "../parts/TitleBarEnd";
 import { inWorkbench } from "../testing";
 import { draft, draftId, withAgents } from "./fake";
 import { when } from "./words";
@@ -25,7 +25,9 @@ async function shown() {
     if (opening.kind !== "draft") throw new Error("the test opens drafts");
     return `twigo://${id}/draft/${opening.id}`;
   });
-  render(<StatusBar />, { wrapper: inWorkbench(mounted.workbench) });
+  render(<TitleBarEnd folds={0} />, {
+    wrapper: inWorkbench(mounted.workbench),
+  });
   return mounted;
 }
 
@@ -43,7 +45,7 @@ function ended(fake: FakeBackend, id: DraftId) {
 
 const entry = (name: RegExp) => screen.queryByRole("button", { name });
 
-const CLAUDE = /^Claude Code proposes a change/;
+const CLAUDE = "Claude Code proposes a change";
 
 const ROW = "Claude Code: update deployments api";
 
@@ -85,26 +87,27 @@ test("a draftEnded event takes the draft away and tells the listeners, listed or
   expect(workbench.agents.drafts).toHaveLength(1);
 });
 
-test("a draft is an entry at the status bar's right in the quiet role, several say how many, and none is no entry", async () => {
+const told = (button: HTMLElement) => {
+  fireEvent.focus(button);
+  const said = screen.getByRole("tooltip").textContent;
+  fireEvent.blur(button);
+  return said;
+};
+
+test("the title bar says who proposes a change, or how many are proposed, with each in the tooltip, and says nothing without one", async () => {
   const { fake } = await shown();
   expect(entry(/propose/)).toBeNull();
   const at = Date.now() - 60_000;
   drafted(fake, draft(1, { at }));
-  const button = screen.getByRole("button", { name: CLAUDE });
-  expect(button.textContent).toBe("Claude Code proposes a change");
-  expect(button.title).toBe(
+  expect(told(screen.getByRole("button", { name: CLAUDE }))).toBe(
     `Claude Code proposes a change: update deployments api in prod-eu at ${when(at)}`,
   );
-  expect(button.className).toContain("text-quiet");
-  const bar = screen.getByRole("contentinfo");
-  expect(bar.lastElementChild?.contains(button)).toBe(true);
   drafted(fake, draft(2, { label: "Cursor", action: "create", name: "web" }));
-  const several = screen.getByRole("button", { name: /^2 proposed changes:/ });
-  expect(several.textContent).toBe("2 proposed changes");
-  expect(several.title).toContain(
-    "Claude Code: update deployments api in prod-eu",
+  const several = told(
+    screen.getByRole("button", { name: "2 proposed changes" }),
   );
-  expect(several.title).toContain("Cursor: create deployments web in prod-eu");
+  expect(several).toContain("Claude Code: update deployments api in prod-eu");
+  expect(several).toContain("Cursor: create deployments web in prod-eu");
   ended(fake, draftId(1));
   ended(fake, draftId(2));
   expect(entry(/propose/)).toBeNull();
@@ -125,7 +128,7 @@ test("the menu lists each draft as its agent, what it does and where, with Open 
       at: 2_000,
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: /^2 proposed changes:/ }));
+  fireEvent.click(screen.getByRole("button", { name: "2 proposed changes" }));
   const menu = await screen.findByRole("list", { name: "Proposed changes" });
   expect(
     within(menu)
@@ -160,7 +163,7 @@ test("Open asks the core for the draft and opens its editor in the space it answ
   expect(fake.requests("draft_open")).toEqual([draftId(1)]);
   expect(workbench.spaces.active?.id).toBe("dev");
   expect(open).toHaveBeenCalledWith(`twigo://dev/draft/${draftId(1)}`);
-  expect(workbench.agents.draftMenuOpen).toBe(false);
+  expect(workbench.waits.open).toBe(false);
   expect(screen.queryByRole("list", { name: "Proposed changes" })).toBeNull();
 });
 
@@ -185,7 +188,7 @@ test("Open of a draft whose space the window does not list yet asks for the cont
   expect(open).toHaveBeenCalledWith(`twigo://qa/draft/${draftId(1)}`);
 });
 
-test("Dismiss asks the core to end the draft, and the entry goes when the core says it ended", async () => {
+test("Dismiss asks the core to end the draft, whose words and menu go when the core says it ended", async () => {
   const { fake, workbench } = await shown();
   fake.reply("draft_dismiss", null);
   drafted(fake, draft(1));
@@ -196,6 +199,6 @@ test("Dismiss asks the core to end the draft, and the entry goes when the core s
   expect(workbench.agents.drafts).toHaveLength(1);
   ended(fake, draftId(1));
   expect(workbench.agents.drafts).toEqual([]);
-  expect(workbench.agents.draftMenuOpen).toBe(false);
+  expect(workbench.waits.open).toBe(false);
   expect(entry(/propose/)).toBeNull();
 });

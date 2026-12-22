@@ -17,12 +17,14 @@ export function DraftMenu({ drafts }: { drafts: readonly Draft[] }) {
               · {draftWhere(draft)} · {when(draft.at)}
             </span>
           </p>
-          <FullActionRow
-            label={draftLine(draft)}
-            actions={workbench.actions("agents/draft", lookup, {
-              id: draft.id,
-            })}
-          />
+          <div className="-ml-2">
+            <FullActionRow
+              label={draftLine(draft)}
+              actions={workbench.actions("agents/draft", lookup, {
+                id: draft.id,
+              })}
+            />
+          </div>
         </li>
       ))}
     </ul>

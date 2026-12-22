@@ -41,31 +41,15 @@ afterEach(() => {
 const alerts = () =>
   screen.getAllByRole("alert").map((a) => a.getAttribute("title"));
 
-test("a crashed title bar, cluster list or status item leaves the rest of the window working", async () => {
+test("a crashed title bar or cluster list leaves the rest of the window working", async () => {
   const workbench = await testWorkbench();
-  workbench.views.registerStatusBarItem({
-    id: "broken",
-    alignment: "left",
-    priority: 0,
-    useEntries: () => {
-      throw new Error("status item broke");
-    },
-  });
-  workbench.views.registerStatusBarItem({
-    id: "working",
-    alignment: "right",
-    priority: 0,
-    useEntries: () => [{ id: "working", text: "still here" }],
-  });
   render(<WorkbenchView workbench={workbench} />);
   expect(alerts()).toEqual(
     expect.arrayContaining([
       expect.stringContaining("Title bar crashed: title bar broke"),
       expect.stringContaining("Clusters crashed: cluster list broke"),
-      expect.stringContaining("broken crashed: status item broke"),
     ]),
   );
-  expect(screen.getByText("still here")).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Try again: Title bar crashed" }),
   ).toBeTruthy();

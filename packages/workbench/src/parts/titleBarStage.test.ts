@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import {
   BAR_GAP,
   breadcrumbRoom,
+  EVERY_FOLDS,
+  isFolded,
   titleBarStage,
   TRAFFIC_LIGHTS,
   type TitleBarWidths,
@@ -10,87 +12,84 @@ import {
 const WIDTHS: TitleBarWidths = {
   lead: TRAFFIC_LIGHTS,
   crumbs: 400,
-  goTo: 100,
-  folded: 60,
+  ends: [300, 260, 200, 90],
 };
 
-const STAGES: Record<string, string> = {
-  "false false": "unfolded",
-  "true false": "go to",
-  "true true": "go to, chip",
+const foldedAt = (width: number, widths: TitleBarWidths = WIDTHS) => {
+  const { folds, chipFolded } = titleBarStage(width, widths);
+  return [
+    ...(["goTo", "sessions", "waits"] as const).filter((part) =>
+      isFolded(part, folds),
+    ),
+    ...(chipFolded ? ["chip"] : []),
+  ].join(", ");
 };
 
-const stageName = (width: number, widths: TitleBarWidths = WIDTHS) => {
-  const { goToFolded, chipFolded } = titleBarStage(width, widths);
-  return (
-    STAGES[`${String(goToFolded)} ${String(chipFolded)}`] ??
-    "a state that should not occur"
-  );
-};
-
-const stagesAsItNarrows = (widths: TitleBarWidths = WIDTHS) => {
-  const seen: string[] = [];
-  for (let width = 1800; width > 300; width--) {
-    const stage = stageName(width, widths);
-    if (stage !== seen[seen.length - 1]) seen.push(stage);
-  }
-  return seen;
-};
+const STAGES = [
+  "",
+  "goTo",
+  "goTo, sessions",
+  "goTo, sessions, waits",
+  "goTo, sessions, waits, chip",
+];
 
 const firstFoldAt = (widths: TitleBarWidths) => {
   for (let width = 1800; width > 0; width--) {
-    if (titleBarStage(width, widths).goToFolded) return width;
+    if (foldedAt(width, widths) !== "") return width;
   }
   return 0;
 };
 
-test("as the bar narrows Go to folds, then the chip folds, and none comes back", () => {
-  expect(stagesAsItNarrows()).toEqual(["unfolded", "go to", "go to, chip"]);
+test("as the bar narrows Go to folds, then the sessions, then what waits, then the chip, and none comes back", () => {
+  const seen: string[] = [];
+  for (let width = 1800; width > 300; width--) {
+    const stage = foldedAt(width);
+    if (stage !== seen[seen.length - 1]) seen.push(stage);
+  }
+  expect(seen).toEqual(STAGES);
 });
 
-test("Go to folds where the breadcrumb no longer fits beside it, with the half pixel of each of the three rounded widths, and the chip where it does not fit beside the folded Go to", () => {
-  const whole = TRAFFIC_LIGHTS + WIDTHS.crumbs + BAR_GAP + WIDTHS.goTo;
-  expect(stageName(whole + 2)).toBe("unfolded");
-  expect(stageName(whole + 1)).toBe("go to");
-  const folded = TRAFFIC_LIGHTS + WIDTHS.crumbs + BAR_GAP + WIDTHS.folded;
-  expect(stageName(folded + 2)).toBe("go to");
-  expect(stageName(folded + 1)).toBe("go to, chip");
+test("the next part folds where the breadcrumb no longer fits beside the right end as it stands, with the half pixel of each of the three rounded widths", () => {
+  for (const folds of EVERY_FOLDS) {
+    const whole = TRAFFIC_LIGHTS + WIDTHS.crumbs + BAR_GAP + WIDTHS.ends[folds];
+    expect(foldedAt(whole + 2)).toBe(STAGES[folds]);
+    expect(foldedAt(whole + 1)).toBe(STAGES[folds + 1]);
+  }
 });
 
 test("a longer breadcrumb folds at a wider bar, and so does more standing before it", () => {
   const wide = firstFoldAt(WIDTHS);
   expect(wide).toBeGreaterThan(0);
   expect(firstFoldAt({ ...WIDTHS, crumbs: 500 })).toBeGreaterThan(wide);
-  expect(firstFoldAt({ ...WIDTHS, lead: 114 })).toBe(wide + 30);
+  expect(firstFoldAt({ ...WIDTHS, lead: TRAFFIC_LIGHTS + 30 })).toBe(wide + 30);
 });
 
 test("a bar or a part not yet measured shows everything", () => {
-  expect(stageName(0)).toBe("unfolded");
-  expect(stageName(500, { ...WIDTHS, crumbs: 0 })).toBe("unfolded");
-  expect(stageName(500, { ...WIDTHS, goTo: 0 })).toBe("unfolded");
-  expect(stageName(500, { ...WIDTHS, folded: 0 })).toBe("unfolded");
+  expect(foldedAt(0)).toBe("");
+  expect(foldedAt(500, { ...WIDTHS, crumbs: 0 })).toBe("");
+  expect(foldedAt(500, { ...WIDTHS, ends: [0, 260, 200, 90] })).toBe("");
+  expect(foldedAt(500, { ...WIDTHS, ends: [300, 260, 200, 0] })).toBe("");
 });
 
 test("a part stays as it is only where the layout fits, whichever way the widths were rounded", () => {
-  const goTos = [99.5, 100.02, 100.49];
-  const folds = [59.5, 60.02, 60.49];
   const wrong: string[] = [];
   for (const crumbs of [400.13, 400.5, 400.87]) {
-    for (const goTo of goTos) {
-      for (const folded of folds) {
-        for (let width = 600; width < 1100; width += 0.0625) {
-          const stage = titleBarStage(Math.round(width), {
-            lead: TRAFFIC_LIGHTS,
-            crumbs: Math.round(crumbs),
-            goTo: Math.round(goTo),
-            folded: Math.round(folded),
-          });
-          const room = breadcrumbRoom(width, stage.goToFolded ? folded : goTo);
-          if (!stage.chipFolded && TRAFFIC_LIGHTS + crumbs > room) {
-            wrong.push(
-              `${String(width)} ${String(crumbs)} ${String(goTo)} ${String(folded)}`,
-            );
-          }
+    for (const over of [-0.5, 0.02, 0.49]) {
+      const ends = [300 + over, 260 + over, 200 + over, 90 + over] as const;
+      for (let width = 550; width < 900; width += 0.0625) {
+        const { folds, chipFolded } = titleBarStage(Math.round(width), {
+          lead: TRAFFIC_LIGHTS,
+          crumbs: Math.round(crumbs),
+          ends: [
+            Math.round(ends[0]),
+            Math.round(ends[1]),
+            Math.round(ends[2]),
+            Math.round(ends[3]),
+          ],
+        });
+        const room = breadcrumbRoom(width, ends[folds]);
+        if (!chipFolded && TRAFFIC_LIGHTS + crumbs > room) {
+          wrong.push(`${String(width)} ${String(crumbs)} ${String(over)}`);
         }
       }
     }

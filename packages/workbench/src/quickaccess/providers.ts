@@ -156,7 +156,6 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
           ...(connection && {
             state: {
               tone: connection.tone,
-              // As the status bar says it: the version alone while connected.
               label:
                 connection.tone === "ok" && connection.version
                   ? connection.version

@@ -22,7 +22,13 @@ import {
   SET_CONTEXT_MODE,
   UNLOCK_CONTEXT,
 } from "./modeCommands";
-import { chipLabel, countdown, describeAccess, describeSource } from "./modes";
+import {
+  chipLabel,
+  chipLead,
+  countdown,
+  describeAccess,
+  describeSource,
+} from "./modes";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -80,6 +86,16 @@ test("an unlocked context says so", () => {
     "Production · unlocked",
   );
   expect(chipLabel(access(unlocked))).toBe("Unlocked");
+});
+
+test("the first of the chip's words is the type, and the mode only of a context with no type", () => {
+  expect(
+    chipLead(access({ environment: "production", mode: "read-only" })),
+  ).toBe("Production");
+  expect(
+    chipLead(access({ mode: "guarded", source: { kind: "kubeconfig" } })),
+  ).toBe("Guarded");
+  expect(chipLead(ACCESS.unmarked)).toBe("Not marked");
 });
 
 test("each source is named in words", () => {

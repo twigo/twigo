@@ -281,7 +281,7 @@ export class Credentials {
       clearTimeout(this.#arming);
     }
     // A sign-in seen to fail in this activation shows why, however fast it
-    // failed; one that failed before shows in the status bar.
+    // failed; one that failed before shows in the title bar.
     if (
       status?.state === "failed" &&
       signsIn &&
