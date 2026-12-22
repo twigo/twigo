@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { Bot } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -670,13 +671,13 @@ test("what waits keeps its words longer than the sessions do, and folds before t
     measure(width, { "end 0": 300, "end 1": 250, "end 2": 200, "end 3": 90 });
     return [
       screen.getByRole("button", { name: "Go to" }),
-      screen
-        .getByRole("button", { name: "2 sessions" })
-        .querySelector("span:last-child"),
+      within(screen.getByRole("button", { name: "2 sessions" })).getByText(
+        "sessions",
+      ),
       screen.getByRole("status"),
       screen.getByRole("button", { name: /^Mode of prod-eu/ }),
     ].map((part) =>
-      part?.classList.contains("sr-only") ? "" : part?.textContent,
+      part.classList.contains("sr-only") ? "" : part.textContent,
     );
   };
   const MODE = "Production · read-only";

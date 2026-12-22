@@ -182,7 +182,9 @@ function WaitRow({ wait }: { wait: Wait }) {
       <div className="min-w-0 flex-1">
         {content ?? (
           <div className="flex items-start justify-between gap-3">
-            <p className="min-w-0 wrap-anywhere text-content">{text}</p>
+            <p className="min-w-0 wrap-anywhere text-pretty text-content">
+              {text}
+            </p>
             {action && (
               <Button
                 size="sm"

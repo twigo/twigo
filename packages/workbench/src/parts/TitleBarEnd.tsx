@@ -71,8 +71,10 @@ function Sessions({ folded, copy }: { folded: boolean; copy: boolean }) {
   const face = (
     <>
       <PanelBottom aria-hidden className="size-3.5 shrink-0" />
-      <span className="tabular-nums">{count}</span>{" "}
-      <span className={cn(folded && "sr-only")}>{words}</span>
+      <span>
+        <span className="tabular-nums">{count}</span>{" "}
+        <span className={cn(folded && "sr-only")}>{words}</span>
+      </span>
     </>
   );
   const className = cn(BAR_BUTTON, "text-support");
