@@ -1214,20 +1214,20 @@ async fn the_focus_stays_while_any_window_has_it_through_a_reload_until_its_wind
     let (core, windows) = TestCore::new(dir.path()).core();
     let focused = || *core.focused.borrow();
     windows.open("main");
-    windows.open("explorer");
+    windows.open("other");
 
     windows.focus("main", true);
-    windows.focus("explorer", true);
+    windows.focus("other", true);
     windows.focus("main", false);
     assert!(
         focused(),
-        "the focus moved to the explorer before the main lost it"
+        "the focus moved to the other before the main lost it"
     );
-    windows.focus("explorer", false);
+    windows.focus("other", false);
     windows.focus("main", true);
     assert!(
         focused(),
-        "the main gained the focus after the explorer lost it"
+        "the main gained the focus after the other lost it"
     );
 
     windows.open("main");

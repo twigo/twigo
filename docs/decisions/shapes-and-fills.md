@@ -54,6 +54,6 @@ The owner chose the full hairline for the sashes over the subtle one, and the fu
 
 - The tokens: `--well`, `--well-hover`, `--plate`, `--keycap` and the radii in [`packages/ui/src/styles/theme.css`](../../packages/ui/src/styles/theme.css).
 - The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx) and [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) in `packages/ui/src/components`, and the title bar's Go to in [`packages/workbench/src/parts/TitleBar.tsx`](../../packages/workbench/src/parts/TitleBar.tsx).
-- The plates in full-size hit boxes: [`packages/ui/src/tree/Tree.tsx`](../../packages/ui/src/tree/Tree.tsx) and [`packages/workbench/src/parts/StatusBar.tsx`](../../packages/workbench/src/parts/StatusBar.tsx).
+- The plates in full-size hit boxes: [`packages/ui/src/tree/PlaceList.tsx`](../../packages/ui/src/tree/PlaceList.tsx) and [`packages/workbench/src/parts/StatusBar.tsx`](../../packages/workbench/src/parts/StatusBar.tsx).
 - The tabs and the sashes: [`packages/workbench/src/styles.css`](../../packages/workbench/src/styles.css).
 - The rule [`.claude/rules/shapes.md`](../../.claude/rules/shapes.md) holds it for work in the frontend packages.
