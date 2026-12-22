@@ -546,7 +546,7 @@ where
                 next = Next::List;
                 self.upstream.update(Status::again);
             }
-            let plugin = clients.plugin_status();
+            let tried = Rejected::new(&clients);
             // Before the mark is read, so none who asks falls between.
             let asked = upstream.retry.notified();
             let kept = upstream.status().rejected.is_some();
@@ -624,8 +624,7 @@ where
                             } else {
                                 upstream.retry.notified()
                             };
-                            let rejected = Rejected::new(&clients, plugin);
-                            self.unauthorized(&clients, rejected, asked).await;
+                            self.unauthorized(&clients, tried, asked).await;
                             next
                         }
                     }

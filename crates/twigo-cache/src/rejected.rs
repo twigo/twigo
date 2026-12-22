@@ -19,12 +19,12 @@ pub(crate) struct Rejected {
 }
 
 impl Rejected {
-    /// `before` is the clients' plugin ([`Clients::plugin_status`]) from before the try, so that
-    /// a credential that comes while it is under way is not missed.
-    pub fn new(clients: &Clients, before: Option<watch::Receiver<Status>>) -> Self {
+    /// Made before the try that is then refused, so that a credential that comes while it is
+    /// under way is not missed.
+    pub fn new(clients: &Clients) -> Self {
         Self {
             clients: clients.build(),
-            plugin: before,
+            plugin: clients.plugin_status(),
         }
     }
 
@@ -32,13 +32,19 @@ impl Rejected {
         self.clients == clients.build()
     }
 
+    /// Whether the plugin has run since, or lost the credential it gave.
+    pub fn ran(&self) -> bool {
+        self.plugin
+            .as_ref()
+            .is_some_and(|plugin| plugin.has_changed().unwrap_or(false))
+    }
+
     /// Whether the plugin has given another since. Until it does, a try the cluster does not
     /// answer leaves standing that it refused this one.
     pub fn replaced(&self) -> bool {
-        self.plugin.as_ref().is_some_and(|plugin| {
-            plugin.has_changed().unwrap_or(false)
-                && matches!(*plugin.borrow(), Status::Ready { .. })
-        })
+        let gives =
+            |plugin: &watch::Receiver<Status>| matches!(*plugin.borrow(), Status::Ready { .. });
+        self.ran() && self.plugin.as_ref().is_some_and(gives)
     }
 
     /// The wait before the next try: until the plugin gives another, `clients` are abandoned, or

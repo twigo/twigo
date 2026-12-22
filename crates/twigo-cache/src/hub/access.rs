@@ -92,17 +92,17 @@ impl Hub {
         mut waits: impl FnMut(ViewState),
     ) -> Resolved {
         let mut backoff = backoff();
-        let mut tried = None;
+        let mut had = None;
         let mut rejected: Option<Rejected> = None;
         loop {
             match self.clients(&query.context).await {
                 Ok(clients) => {
                     let build = Some(clients.build());
-                    if std::mem::replace(&mut tried, build) != build {
+                    if std::mem::replace(&mut had, build) != build {
                         rejected = None;
                         waits(ViewState::Connecting { cause: None });
                     }
-                    let plugin = clients.plugin_status();
+                    let tried = Rejected::new(&clients);
                     let asks = match rejected {
                         Some(_) => &Arc::new(clients.kept()),
                         None => &clients,
@@ -111,8 +111,7 @@ impl Hub {
                         Ok(resolved) => return resolved,
                         Err(ViewState::Unauthorized) => {
                             waits(ViewState::Unauthorized);
-                            let rejected = rejected.insert(Rejected::new(&clients, plugin));
-                            rejected.wait(&clients).await;
+                            rejected.insert(tried).wait(&clients).await;
                             continue;
                         }
                         Err(waiting) => {
@@ -123,7 +122,7 @@ impl Hub {
                     }
                 }
                 Err(cause) => {
-                    tried = None;
+                    had = None;
                     waits(ViewState::Error {
                         error: cause.into_error(),
                     });

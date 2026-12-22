@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{Discovered, IpcError, ViewState};
+use twigo_ipc::{Discovered, ErrorCode, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
 use twigo_kube::client::{Clients, Cluster};
 use twigo_kube::discovery::{Cache, Discovery, Error};
@@ -296,7 +296,7 @@ impl Follower {
             self.confirmed = false;
         }
         let cached = self.known.as_ref().map(|(_, discovery)| discovery);
-        let plugin = clients.plugin_status();
+        let tried = Rejected::new(&clients);
         self.rejected
             .take_if(|(rejected, _)| !rejected.of(&clients));
         let api = match self.rejected {
@@ -329,13 +329,16 @@ impl Follower {
                 // Who does not answer says nothing of the credential.
                 let answered = !matches!(class, Some(Class::Credential { .. } | Class::Transient));
                 self.rejected.take_if(|_| answered);
+                let error = IpcError::from(&error);
+                // One that found no credential kept does not say why.
+                let unsaid = error.code == ErrorCode::CredentialsNotKept;
                 let why = match &self.rejected {
-                    Some((rejected, why)) if !rejected.replaced() => why.clone(),
-                    _ => IpcError::from(&error),
+                    Some((rejected, why)) if unsaid || !rejected.replaced() => why.clone(),
+                    _ => error,
                 };
                 let failed = match class {
                     Some(Class::Credential { .. }) => {
-                        self.rejected = Some((Rejected::new(&clients, plugin), why.clone()));
+                        self.rejected = Some((tried, why.clone()));
                         Failed::Credential(clients)
                     }
                     _ => Failed::Retry,

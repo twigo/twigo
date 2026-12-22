@@ -8,8 +8,9 @@
 //! backoff has passed, or, after a refusal or a failed credential, once RBAC's
 //! no has had the time the hub gives it to pass, or at once after a relist;
 //! its pause grows while that Secret's requests fail. After a failed
-//! credential it carries only the one the context keeps, as an upstream's
-//! tries with nobody asking do (ARCHITECTURE 3.2).
+//! credential the requests for its key, of any Secret, carry only the one
+//! the context keeps, as an upstream's tries with nobody asking do
+//! (ARCHITECTURE 3.2).
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -118,9 +119,9 @@ impl<K: Eq + Hash, T> Reads<K, T> {
     }
 
     /// Takes what the request for `stamp` of `key` answered, unless it is no
-    /// longer the one asked, and says whether it did: a failed request grows
-    /// the pause of the last one for that Secret, anything else is kept as
-    /// `keep` makes it.
+    /// longer the one asked, and says whether it did: a failed request comes
+    /// after the last one that failed, anything else is kept as `keep` makes
+    /// it.
     pub(super) fn answered<U>(
         &mut self,
         key: K,
@@ -135,7 +136,6 @@ impl<K: Eq + Hash, T> Reads<K, T> {
         let last = self.failed.remove(&key);
         match read {
             Err(Failed::Request(error, class)) => {
-                let last = last.filter(|last| last.stamp.same_secret(&stamp));
                 self.failed
                     .insert(key, Failing::after(last, stamp, error, class));
             }
@@ -197,13 +197,14 @@ struct Failing {
 }
 
 impl Failing {
-    /// `error` of the request for `stamp`, of `class`; after `last`, the
-    /// pause grows. A refusal or a failed credential waits as the hub waits
-    /// out RBAC's no.
+    /// `error` of the request for `stamp`, of `class`: after `last`, the
+    /// pause grows if that was for the same Secret, and a refused credential
+    /// stays so for any. A refusal or a failed credential waits as the hub
+    /// waits out RBAC's no.
     fn after(last: Option<Failing>, stamp: Stamp, error: IpcError, class: Class) -> Self {
         let (mut backoff, rejected) = match last {
-            Some(last) => (last.backoff, last.rejected),
-            None => (backoff(), None),
+            Some(last) if last.stamp.same_secret(&stamp) => (last.backoff, last.rejected),
+            last => (backoff(), last.and_then(|last| last.rejected)),
         };
         let (error, rejected) = match class {
             Class::Credential { .. } => {

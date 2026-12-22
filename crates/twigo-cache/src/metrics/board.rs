@@ -106,12 +106,17 @@ struct State {
     next: u64,
     members: HashMap<u64, Member>,
     requests: HashMap<Scope, Request>,
-    /// The scopes the cluster took no credential for, until it answers them or a reader asks.
+    /// The scopes the cluster took no credential for, while it has answered no try since.
     rejected: HashMap<Scope, Rejected>,
+    /// A reader has asked since the last try began, so the next may run the plugin.
+    asked: bool,
 }
 
 struct Member {
     wants: Wants,
+    /// It has wanted something, which is when it asks: one that scrolls on, or whose rows go
+    /// and come back, has asked before.
+    asked: bool,
     feed: Arc<Mutex<Pending>>,
 }
 
@@ -175,6 +180,8 @@ struct Request {
     answer: Option<Answer>,
     /// A reader asked for the scope, which ends the wait after a credential failure.
     again: watch::Sender<()>,
+    /// The try under way.
+    trying: Option<Rejected>,
     _task: AbortOnDropHandle<()>,
 }
 
@@ -192,17 +199,6 @@ impl State {
                 }
                 _ => None,
             })
-    }
-
-    /// Whether the credential the context keeps with `clients` stands refused for any scope, since
-    /// one after another would else run the plugin for it. For a scope that nobody wants now, and
-    /// so none asks again, it stands until the plugin gives another.
-    fn rejects(&mut self, clients: &Clients) -> bool {
-        let requests = &self.requests;
-        self.rejected.retain(|scope, rejected| {
-            rejected.of(clients) && (requests.contains_key(scope) || !rejected.replaced())
-        });
-        !self.rejected.is_empty()
     }
 }
 
@@ -253,6 +249,7 @@ impl Board {
             id,
             Member {
                 wants: Wants::default(),
+                asked: false,
                 feed: Arc::clone(&feed),
             },
         );
@@ -272,12 +269,12 @@ impl Board {
             return;
         };
         let added: Vec<Scope> = scopes.difference(&member.wants.scopes).cloned().collect();
-        // One that scrolls on to other scopes has asked before.
-        let asks = member.wants.scopes.is_empty();
+        let asks = !member.asked && !scopes.is_empty();
+        member.asked |= asks;
         member.wants = Wants::new(scopes);
         self.replan(state);
         if asks {
-            state.rejected.clear();
+            state.asked = true;
             for request in added.iter().filter_map(|want| state.serving(want)) {
                 request.again.send_replace(());
             }
@@ -304,21 +301,39 @@ impl Board {
         Some(Arc::clone(&answer.samples))
     }
 
-    fn rejects(&self, clients: &Clients) -> bool {
-        self.state().rejects(clients)
-    }
-
-    /// The cluster answered a try for `scope`, so it takes its credential.
-    fn accept(&self, scope: &Scope) {
-        self.state().rejected.remove(scope);
-    }
-
-    /// The cluster took no credential of `clients` for `scope`. A try that was `kept` says so to
-    /// no reader that has asked since it began: only an ordinary one answers it.
-    fn reject(&self, scope: &Scope, clients: &Clients, kept: bool, rejected: Rejected) {
+    /// Begins a try for `scope`, and says whether it takes only the credential the context keeps:
+    /// while one stands refused for any scope, since each would else run the plugin in its turn,
+    /// unless a reader has asked.
+    fn begin(&self, scope: &Scope, clients: &Clients, tried: Rejected) -> bool {
         let mut state = self.state();
-        if !kept || state.rejects(clients) {
-            state.rejected.insert(scope.clone(), rejected);
+        state.rejected.retain(|_, rejected| rejected.of(clients));
+        let Some(request) = state.requests.get_mut(scope) else {
+            // It was dropped meanwhile, and answers no reader that has asked.
+            return true;
+        };
+        request.trying = Some(tried);
+        let asked = std::mem::take(&mut state.asked);
+        !(asked || state.rejected.is_empty())
+    }
+
+    /// Notes what the try for `scope` that is under way met.
+    fn end(&self, scope: &Scope, met: Result<(), Failure>) {
+        let mut guard = self.state();
+        let state = &mut *guard;
+        let tried = state
+            .requests
+            .get_mut(scope)
+            .and_then(|request| request.trying.take());
+        match (met, tried) {
+            (Err(Failure::Unauthorized), Some(tried)) => {
+                state.rejected.insert(scope.clone(), tried);
+            }
+            // A connection that fails says nothing of the credential.
+            (Err(Failure::Unauthorized | Failure::Unavailable), _) => {}
+            // The cluster takes it again, so what nobody wants now is refused no longer either.
+            _ => state
+                .rejected
+                .retain(|refused, _| refused != scope && state.requests.contains_key(refused)),
         }
     }
 
@@ -386,7 +401,13 @@ impl Board {
                     .map(|scope| (*scope).clone()),
             );
         }
-        state.requests.retain(|scope, _| needed.contains(scope));
+        // A try that is dropped once it has had the plugin run counts as refused, or each scope
+        // that is scrolled past before its answer would run it anew.
+        let dropped = state
+            .requests
+            .extract_if(|scope, _| !needed.contains(scope))
+            .filter_map(|(scope, request)| Some((scope, request.trying.filter(Rejected::ran)?)));
+        state.rejected.extend(dropped);
         for scope in needed {
             #[expect(
                 clippy::disallowed_methods,
@@ -397,6 +418,7 @@ impl Board {
                 Request {
                     answer: None,
                     again,
+                    trying: None,
                     _task: AbortOnDropHandle::new(tokio::spawn(poll(
                         Arc::clone(self),
                         scope,
@@ -549,22 +571,14 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
             .acquire()
             .await
             .expect("the semaphore stays open");
-        let kept = board.rejects(&clients);
-        let rejected = Rejected::new(&clients, clients.plugin_status());
+        let tried = Rejected::new(&clients);
+        let kept = board.begin(&scope, &clients, tried.clone());
         let fetched = {
             let previous = board.answered(&scope);
             let clients = if kept { &clients.kept() } else { &*clients };
             fetch(clients, board.kind, version, &scope, previous.as_deref()).await
         };
-        let refused = matches!(fetched, Err(Failure::Unauthorized));
-        match fetched {
-            Err(Failure::Unauthorized) => board.reject(&scope, &clients, kept, rejected.clone()),
-            // A connection that fails says nothing of the credential.
-            Err(Failure::Unavailable) => {}
-            _ => board.accept(&scope),
-        }
-        // Only now, since the next scope's try goes by what this one met.
-        drop(turn);
+        let met = fetched.as_ref().map(|_| ()).map_err(|failure| *failure);
         match fetched {
             Ok(samples) => {
                 if let Some(followed) = undecodable.ended() {
@@ -583,9 +597,14 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 board.land(&scope, health, Samples::default(), Some(&abandoned));
             }
         }
+        // After `land`, which drops the tries of the namespaces as the cluster's scope answers.
+        board.end(&scope, met);
+        // Only now, since the next scope's try goes by what this one met.
+        drop(turn);
+        let refused = met == Err(Failure::Unauthorized);
         let pause = async {
             if refused {
-                rejected.wait(&clients).await;
+                tried.wait(&clients).await;
             } else {
                 rest(&clients, INTERVAL).await;
             }
