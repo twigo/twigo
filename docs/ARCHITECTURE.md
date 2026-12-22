@@ -2597,7 +2597,7 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
   - port-forwards are a page of the editor area;
   - with the side bar shown, the title bar and the status bar say neither the cluster nor its mode or colour, since the side bar does, but for the status bar's tint in a production context, a cue of its own (6.4);
   - in a word a person reads, a space is a cluster.
-- **Settled with the owner** on 2026-12-22, from three variants on a live cluster (4.1, 4.2, 4.4, 6.4, [decision](decisions/no-status-bar.md)): the window has no status bar, which revises the bar of 2026-10-31, its space entry of 2026-11-17 and its tint of 2026-11-03:
+- **Settled with the owner** on 2026-12-22, from three variants on a live cluster (4.1, 4.2, 4.4, 6.4, [decision](decisions/no-status-bar.md)): the window has no status bar, which revises the bar and its production tint of 2026-11-03 and its space entry of 2026-11-17:
   - a lost connection is on the cluster's card in the mode's place, and nothing says `Connected`;
   - a list says its rows, its namespaces and its loading before its filter;
   - what waits for the person and a hidden panel's sessions are at the title bar's right end while there are any;
