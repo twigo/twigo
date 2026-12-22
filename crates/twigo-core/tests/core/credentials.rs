@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use futures::future::join_all;
 use http::StatusCode;
+use serde_json::json;
 use tokio::sync::mpsc;
 use twigo_cache::fake::Fake;
 use twigo_core::testing::{self, Cluster};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    Ack, ContextAuth, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState, PluginStatus,
-    SetWindow, Sort, SubscriptionId, ViewState,
+    Ack, Cell, ContextAuth, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState,
+    PluginStatus, ReleaseListQuery, SetWindow, Sort, SubscriptionId, ViewState,
 };
 
 use crate::Plugin;
@@ -33,6 +34,8 @@ struct List {
     batches: mpsc::UnboundedReceiver<ListBatch>,
     status: Option<ViewState>,
     metrics: Option<MetricsState>,
+    /// Of the last row to change.
+    last_cell: Option<Cell>,
 }
 
 impl List {
@@ -75,6 +78,25 @@ impl List {
         Self::of(window, id, batches)
     }
 
+    async fn releases(core: &Core, window: &Arc<Window>, namespace: &str) -> Self {
+        let query = ReleaseListQuery {
+            space: "kind-p".to_owned(),
+            namespaces: vec![namespace.to_owned()],
+            text: None,
+            columns: None,
+            sort: None,
+            count_by: None,
+            group_by: None,
+            values: None,
+        };
+        let (sender, batches) = mpsc::unbounded_channel();
+        let id = core
+            .helm_list_subscribe(window, query, move |batch| sender.send(batch).is_ok())
+            .await
+            .unwrap();
+        Self::of(window, id, batches)
+    }
+
     fn of(
         window: &Arc<Window>,
         id: SubscriptionId,
@@ -97,6 +119,7 @@ impl List {
             batches,
             status: None,
             metrics: None,
+            last_cell: None,
         };
         list.shows(0..40, false);
         list
@@ -124,14 +147,18 @@ impl List {
                 let batch = self.batches.recv().await.expect("the list is open");
                 self.status = Some(batch.status);
                 self.metrics = batch.metrics.or(self.metrics);
+                if let Some(row) = batch.upserts.last() {
+                    self.last_cell = row.cells.last().cloned();
+                }
             }
         };
         let within = tokio::time::timeout(Duration::from_secs(10), reached).await;
         assert!(
             within.is_ok(),
-            "after 10 s it says {:?} with {:?}",
+            "after 10 s it says {:?} with {:?} and {:?}",
             self.status,
-            self.metrics
+            self.metrics,
+            self.last_cell
         );
     }
 
@@ -501,6 +528,49 @@ async fn usage_refused_for_the_credential_runs_the_plugin_once_for_each_who_asks
     .await;
     tried_unasked(fake, &shown).await;
     assert_eq!(plugin.runs(), 3, "and one for who opened a list of it");
+}
+
+#[tokio::test]
+async fn a_release_refused_for_the_credential_runs_no_plugin_by_itself_and_says_why_it_was_last() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let name = "sh.helm.release.v1.web.v1";
+    let labels = json!({ "owner": "helm", "name": "web", "version": "1", "status": "deployed" });
+    let release = json!({
+        "kind": "Secret",
+        "apiVersion": "v1",
+        "type": "helm.sh/release.v1",
+        "metadata": { "name": name, "namespace": "a", "uid": name, "labels": labels },
+    });
+    fake.put("", "secrets", Some("a"), release);
+    let path = format!("{SECRETS}/{name}");
+    fake.state().unauthorized.insert(path.clone());
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &["a"]).await;
+    pods.until(ViewState::Ready, None).await;
+    let has_problem = |code: ErrorCode| {
+        let code = Cell::Text(code.wire().to_owned());
+        move |list: &List| list.last_cell.as_ref() == Some(&code)
+    };
+
+    plugin.fail(true);
+    let mut releases = List::releases(&core, &main, "a").await;
+    releases
+        .says(has_problem(ErrorCode::CredentialsPluginFailed))
+        .await;
+    a_minute_passes().await;
+    releases.says_nothing_more().await;
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
+
+    plugin.fail(false);
+    signs_in(&core, &main).await;
+    tried_unasked(fake, &[&path]).await;
+    releases
+        .says(has_problem(ErrorCode::ServerUnauthorized))
+        .await;
+    assert_eq!(plugin.runs(), 3, "the person's");
 }
 
 #[tokio::test]

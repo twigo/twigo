@@ -7,7 +7,9 @@
 //! version of the Secret it was for. It is asked again once the hub's
 //! backoff has passed, or, after a refusal or a failed credential, once RBAC's
 //! no has had the time the hub gives it to pass, or at once after a relist;
-//! its pause grows while that Secret's requests fail.
+//! its pause grows while that Secret's requests fail. After a failed
+//! credential it carries only the one the context keeps, as an upstream's
+//! tries with nobody asking do (ARCHITECTURE 3.2).
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -17,7 +19,7 @@ use backon::ExponentialBackoff;
 use tokio::time::Instant;
 use twigo_cache::hub::{backoff, refusal_pause};
 use twigo_cache::meta::Meta;
-use twigo_ipc::IpcError;
+use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::errors::Class;
 
 use super::fetch::Failed;
@@ -77,6 +79,14 @@ impl<K: Eq + Hash, T> Reads<K, T> {
             .get(key)
             .filter(|failing| failing.stamp == *stamp)
             .map(|failing| &failing.error)
+    }
+
+    /// Whether the cluster took no credential for `key`, and has answered no
+    /// request for it since.
+    pub(super) fn rejected(&self, key: &K) -> bool {
+        self.failed
+            .get(key)
+            .is_some_and(|failing| failing.rejected.is_some())
     }
 
     pub(super) fn asking(&self, key: &K, stamp: &Stamp) -> bool {
@@ -179,6 +189,9 @@ impl<K: Eq + Hash, T> Reads<K, T> {
 struct Failing {
     stamp: Stamp,
     error: IpcError,
+    /// Why the cluster took no credential, while it has answered no request
+    /// since.
+    rejected: Option<IpcError>,
     backoff: ExponentialBackoff,
     due: Instant,
 }
@@ -186,9 +199,23 @@ struct Failing {
 impl Failing {
     /// `error` of the request for `stamp`, of `class`; after `last`, the
     /// pause grows. A refusal or a failed credential waits as the hub waits
-    /// out RBAC's no, since asking again would run the plugin again.
+    /// out RBAC's no.
     fn after(last: Option<Failing>, stamp: Stamp, error: IpcError, class: Class) -> Self {
-        let mut backoff = last.map_or_else(backoff, |last| last.backoff);
+        let (mut backoff, rejected) = match last {
+            Some(last) => (last.backoff, last.rejected),
+            None => (backoff(), None),
+        };
+        let (error, rejected) = match class {
+            Class::Credential { .. } => {
+                // One that found no credential kept does not say why.
+                let why = rejected
+                    .filter(|_| error.code == ErrorCode::CredentialsNotKept)
+                    .unwrap_or(error);
+                (why.clone(), Some(why))
+            }
+            Class::Transient => (error, rejected),
+            _ => (error, None),
+        };
         let pause = match class {
             Class::Forbidden | Class::Credential { .. } => refusal_pause(),
             _ => backoff
@@ -198,6 +225,7 @@ impl Failing {
         Self {
             stamp,
             error,
+            rejected,
             backoff,
             due: Instant::now() + pause,
         }
