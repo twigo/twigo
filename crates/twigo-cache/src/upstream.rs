@@ -27,13 +27,13 @@ use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
 use twigo_kube::client::{Build, Clients, InitialEvents, InitialSlot, Waiting, WatchConnection};
-use twigo_kube::credentials;
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
 use crate::decode::{Decode, DecodeError, Event, Page};
 use crate::encoding;
 use crate::hub::ContextName;
+use crate::rejected::Rejected;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
 use crate::store::{Item, Items, Store};
 
@@ -158,10 +158,9 @@ struct Status {
     /// out; it goes with any other phase, as a part that lists again has
     /// none.
     cause: Option<IpcError>,
-    /// The cluster took none of the context's credentials: until it answers,
-    /// or a subscription asks, the tries carry only the one the context
-    /// keeps. A failure that may pass says nothing of a credential.
-    kept: bool,
+    /// The cluster took none of the context's credentials, and has answered
+    /// no try since. A failure that may pass says nothing of a credential.
+    rejected: Option<Rejected>,
 }
 
 impl Status {
@@ -170,7 +169,7 @@ impl Status {
     /// is stale until the cluster answers it.
     fn again(&mut self) {
         self.cause = None;
-        self.kept = false;
+        self.rejected = None;
         self.phase = if self.listed {
             Phase::Stale
         } else {
@@ -196,7 +195,7 @@ impl<T: Item> Upstream<T> {
                 listed: false,
                 reached: None,
                 cause: None,
-                kept: false,
+                rejected: None,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
@@ -256,7 +255,7 @@ impl<T: Item> Upstream<T> {
             if matches!(status.phase, Phase::Unconnected(_)) {
                 status.again();
             }
-            status.kept = false;
+            status.rejected = None;
         });
         self.retry.notify_waiters();
     }
@@ -271,21 +270,24 @@ impl<T: Item> Upstream<T> {
         });
     }
 
-    /// Its requests go to `cluster` from now on. The items of another one go,
-    /// and the next list is a first one, since they would show as this
-    /// cluster's until a relist ended.
+    /// It has clients, so it says no more why there were none, and its
+    /// requests go to `cluster` from now on. The items of another one go, and
+    /// the next list is a first one, since they would show as this cluster's
+    /// until a relist ended.
     fn reach(&self, cluster: &twigo_kube::client::Cluster) {
         let before = self.status().reached.replace(cluster.clone());
-        if before.is_none_or(|before| before == *cluster) {
-            return;
-        }
+        let moved = before.is_some_and(|before| before != *cluster);
         // First, so who reads the emptied store and then asks whether it has
         // listed hears no.
         self.update(|status| {
-            status.listed = false;
-            status.again();
+            status.listed &= !moved;
+            if moved || matches!(status.phase, Phase::Unconnected(ViewState::Error { .. })) {
+                status.again();
+            }
         });
-        self.store.replace(Items::new());
+        if moved {
+            self.store.replace(Items::new());
+        }
     }
 
     /// While its watch waits for the budget, the upstream is `queued`; a
@@ -306,7 +308,7 @@ impl<T: Item> Upstream<T> {
             status.phase,
             Phase::Syncing(_) | Phase::Ready | Phase::Relisting | Phase::Refused(_)
         ) {
-            status.kept = false;
+            status.rejected = None;
         }
         let view = match (&status.phase, status.waits) {
             (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
@@ -406,7 +408,6 @@ async fn start<D: Decode>(
         build: None,
         backoff: backoff(),
         unwatchable: false,
-        given: false,
     };
     let ended = twigo_panic::contain("hub upstream", run.run(next)).await;
     // A panic ends the upstream as a failure: the lists on it say so, and the
@@ -513,9 +514,6 @@ struct Run<D: Decode> {
     /// The server answered a watch with 405, as for ComponentStatus: the
     /// upstream lists again every [`POLL`].
     unwatchable: bool,
-    /// The context's plugin gave a credential after the cluster last refused
-    /// one.
-    given: bool,
 }
 
 type Lines = Pin<Box<dyn AsyncBufRead + Send>>;
@@ -551,7 +549,7 @@ where
             let plugin = clients.plugin_status();
             // Before the mark is read, so none who asks falls between.
             let asked = upstream.retry.notified();
-            let kept = upstream.status().kept;
+            let kept = upstream.status().rejected.is_some();
             let clients = if kept {
                 Arc::new(clients.kept())
             } else {
@@ -626,7 +624,8 @@ where
                             } else {
                                 upstream.retry.notified()
                             };
-                            self.unauthorized(&clients, plugin, asked).await;
+                            let rejected = Rejected::new(&clients, plugin);
+                            self.unauthorized(&clients, rejected, asked).await;
                             next
                         }
                     }
@@ -658,7 +657,7 @@ where
                         .page(clients, &self.spec.group, &self.spec.version);
                     if !listed {
                         self.forget_partial();
-                        self.set_phase(Phase::Connecting);
+                        self.upstream.update(Status::again);
                     }
                 }
                 outcome => return outcome,
@@ -927,7 +926,7 @@ where
     /// last one, which stays till then.
     fn interrupted(&self, cause: Option<IpcError>) {
         self.upstream.update(|status| {
-            if status.phase == Phase::Unconnected(ViewState::Unauthorized) && !self.given {
+            if status.rejected.as_ref().is_some_and(|it| !it.replaced()) {
                 return;
             }
             status.phase = Phase::Stale;
@@ -981,20 +980,15 @@ where
     /// Shows that the cluster took none of the context's credentials, then
     /// waits to try the one the context keeps, or whichever it gets once a
     /// subscription that holds the upstream anew `asked`.
-    async fn unauthorized(
-        &mut self,
-        clients: &Clients,
-        mut plugin: Option<watch::Receiver<credentials::Status>>,
-        asked: Notified<'_>,
-    ) {
+    async fn unauthorized(&mut self, clients: &Clients, rejected: Rejected, asked: Notified<'_>) {
         self.upstream.update(|status| {
             status.phase = Phase::Unconnected(ViewState::Unauthorized);
-            status.kept = true;
+            status.rejected = Some(rejected.clone());
         });
         tokio::select! {
             biased;
             () = asked => self.upstream.update(Status::again),
-            given = unasked(clients, &mut plugin) => self.given = given,
+            () = rejected.wait(clients) => {}
         }
     }
 
@@ -1019,42 +1013,11 @@ where
 
 /// Waits `delay` out, or until the context has other clients than `clients`,
 /// of which what these met says nothing: they may reach another cluster.
-async fn rest(clients: &Clients, delay: Duration) {
+pub(crate) async fn rest(clients: &Clients, delay: Duration) {
     let mut abandoned = clients.connections().abandoned();
     tokio::select! {
         () = tokio::time::sleep(delay) => {}
         _ = abandoned.wait_for(|abandoned| *abandoned) => {}
-    }
-}
-
-/// The wait before what the cluster took no credential for is tried again with
-/// nobody asking: until the context's `plugin` gives another or the context has
-/// other clients than `clients`, or a [`refusal_pause`]. Such a try carries
-/// only the credential the context keeps ([`Clients::kept`]), so it runs no
-/// plugin, whose credential would wake every other that waits, and opens no
-/// sign-in. Answers whether the plugin gave another: with the same one, a try
-/// that the cluster does not answer leaves standing that it refused it.
-pub(crate) async fn unasked(
-    clients: &Clients,
-    plugin: &mut Option<watch::Receiver<credentials::Status>>,
-) -> bool {
-    let given = async {
-        let Some(plugin) = plugin else {
-            return std::future::pending().await;
-        };
-        loop {
-            plugin.changed().await.expect("the clients hold the plugin");
-            if matches!(
-                *plugin.borrow_and_update(),
-                credentials::Status::Ready { .. }
-            ) {
-                return;
-            }
-        }
-    };
-    tokio::select! {
-        () = rest(clients, refusal_pause()) => false,
-        () = given => true,
     }
 }
 

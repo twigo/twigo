@@ -3,6 +3,7 @@
 //!
 //! cargo test -p twigo-core --test core credentials::
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,13 +15,18 @@ use twigo_cache::fake::Fake;
 use twigo_core::testing::{self, Cluster};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    Ack, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState, SetWindow, SubscriptionId,
-    ViewState,
+    Ack, ContextAuth, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState, PluginStatus,
+    SetWindow, Sort, SubscriptionId, ViewState,
 };
 
 use crate::Plugin;
 
-/// A list of a page, with what its batches said last.
+const RESOURCES: &str = "/apis";
+const REVIEWS: &str = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
+const SECRETS: &str = "/api/v1/namespaces/a/secrets";
+const USAGE: &str = "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods";
+
+/// A list of a page, which acknowledges each batch as it comes, with what those read said last.
 struct List {
     window: Arc<Window>,
     id: SubscriptionId,
@@ -31,6 +37,16 @@ struct List {
 
 impl List {
     async fn open(core: &Core, window: &Arc<Window>, resource: &str, namespaces: &[&str]) -> Self {
+        Self::sorted(core, window, resource, namespaces, None).await
+    }
+
+    async fn sorted(
+        core: &Core,
+        window: &Arc<Window>,
+        resource: &str,
+        namespaces: &[&str],
+        sort: Option<Sort>,
+    ) -> Self {
         let query = ListQuery {
             space: "kind-p".to_owned(),
             gvr: Gvr {
@@ -46,7 +62,7 @@ impl List {
             text: None,
             name_only: false,
             columns: None,
-            sort: None,
+            sort,
             count_by: None,
             group_by: None,
             values: None,
@@ -56,6 +72,25 @@ impl List {
             .list_subscribe(window, query, move |batch| sender.send(batch).is_ok())
             .await
             .unwrap();
+        Self::of(window, id, batches)
+    }
+
+    fn of(
+        window: &Arc<Window>,
+        id: SubscriptionId,
+        mut sent: mpsc::UnboundedReceiver<ListBatch>,
+    ) -> Self {
+        let (read, batches) = mpsc::unbounded_channel();
+        let page = Arc::clone(window);
+        tokio::spawn(async move {
+            while let Some(batch) = sent.recv().await {
+                let ack = Ack { id, seq: batch.seq };
+                page.list_ack(ack).unwrap();
+                if read.send(batch).is_err() {
+                    return;
+                }
+            }
+        });
         let list = Self {
             window: Arc::clone(window),
             id,
@@ -63,16 +98,16 @@ impl List {
             status: None,
             metrics: None,
         };
-        list.shows(false);
+        list.shows(0..40, false);
         list
     }
 
-    /// Shows its first rows, and reads their usage if `metrics`.
-    fn shows(&self, metrics: bool) {
+    /// Shows `rows`, and reads their usage if `metrics`.
+    fn shows(&self, rows: Range<u32>, metrics: bool) {
         let window = SetWindow {
             id: self.id,
-            start: 0,
-            end: 40,
+            start: rows.start,
+            end: rows.end,
             metrics,
         };
         self.window.list_set_window(window).unwrap();
@@ -87,11 +122,6 @@ impl List {
         let reached = async {
             while !wanted(self) {
                 let batch = self.batches.recv().await.expect("the list is open");
-                let ack = Ack {
-                    id: self.id,
-                    seq: batch.seq,
-                };
-                self.window.list_ack(ack).unwrap();
                 self.status = Some(batch.status);
                 self.metrics = batch.metrics.or(self.metrics);
             }
@@ -103,6 +133,11 @@ impl List {
             self.status,
             self.metrics
         );
+    }
+
+    async fn says_nothing_more(&mut self) {
+        let more = tokio::time::timeout(Duration::from_millis(500), self.batches.recv()).await;
+        assert!(more.is_err(), "{more:?}");
     }
 }
 
@@ -144,6 +179,95 @@ async fn failed(sent: &mut mpsc::UnboundedReceiver<Discovered>) -> ErrorCode {
     }
 }
 
+async fn follow(core: &Started, window: &Window) -> mpsc::UnboundedReceiver<Discovered> {
+    let (sender, sent) = mpsc::unbounded_channel();
+    core.follow_resources(window, "kind-p", move |next| sender.send(next).is_ok())
+        .await;
+    sent
+}
+
+/// Answers each request for `paths`, the reviews of all namespaces among them, with `status`, or
+/// as ever.
+fn answer(fake: &Fake, paths: &[&str], status: Option<StatusCode>) {
+    let mut state = fake.state();
+    state.unauthorized.clear();
+    state.forbidden.clear();
+    state.no_endpoints.clear();
+    state.reviews_fail.clear();
+    let Some(status) = status else { return };
+    let paths = paths.iter().map(|path| (*path).to_owned());
+    match status {
+        StatusCode::UNAUTHORIZED => state.unauthorized.extend(paths),
+        StatusCode::FORBIDDEN => state.forbidden.extend(paths),
+        _ => state.no_endpoints.extend(paths),
+    }
+    state.reviews_fail.insert(None, status);
+}
+
+/// Whether each of `paths` was asked for once more since this call.
+fn asked_again<'a>(fake: &'a Fake, paths: &'a [&str]) -> impl Fn() -> bool + 'a {
+    let asked = move || -> Vec<usize> {
+        let requests = &fake.state().requests;
+        let to = |path: &&str| {
+            let asks = requests
+                .iter()
+                .filter(|(_, uri)| uri.split('?').next() == Some(*path));
+            asks.count()
+        };
+        paths.iter().map(to).collect()
+    };
+    let before = asked();
+    move || std::iter::zip(asked(), &before).all(|(now, before)| now > *before)
+}
+
+/// Has `by` done, and waits until each of `paths` was asked for once more since.
+async fn tried(fake: &Fake, paths: &[&str], by: impl Future<Output = ()>) {
+    let again = asked_again(fake, paths);
+    by.await;
+    testing::until(&format!("{paths:?} are asked for again"), again).await;
+}
+
+/// Lets minutes pass until each of `paths` was asked for once more with nobody asking: a try that
+/// is under way as one passes is followed by the next only in another.
+async fn tried_unasked(fake: &Fake, paths: &[&str]) {
+    let again = asked_again(fake, paths);
+    for _ in 0..100 {
+        a_minute_passes().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if again() {
+            return;
+        }
+    }
+    panic!("{paths:?} are not asked for again");
+}
+
+/// Ends each pause before a try that nobody asks for, and every timeout of whatever else runs in
+/// the test.
+async fn a_minute_passes() {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_mins(1)).await;
+    tokio::time::resume();
+}
+
+/// Signs in, and waits until the plugin has given its credential.
+async fn signs_in(core: &Started, window: &Window) {
+    core.sign_in("kind-p").await.unwrap();
+    let (sender, mut sent) = mpsc::unbounded_channel();
+    let context = "kind-p".to_owned();
+    let mut auth = core
+        .follow_auth(window, context, move |next| sender.send(next).is_ok())
+        .await;
+    let ready = |auth: &ContextAuth| {
+        let ContextAuth::Plugin { status, .. } = auth else {
+            return false;
+        };
+        matches!(status, PluginStatus::Ready { .. })
+    };
+    while !ready(&auth) {
+        auth = testing::next(&mut sent).await;
+    }
+}
+
 #[tokio::test]
 async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     let plugin = Plugin::new(r#"{"token":"t"}"#);
@@ -160,52 +284,24 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
     let mut pods = List::open(&core, &main, "pods", &["a"]).await;
     pods.until(ViewState::Ready, None).await;
-    let (sender, mut resources) = mpsc::unbounded_channel();
-    core.follow_resources(&main, "kind-p", move |next| sender.send(next).is_ok())
-        .await;
+    let mut resources = follow(&core, &main).await;
     serves(&mut resources, "pods").await;
 
-    let refuse = |refuses: bool| {
-        let mut state = fake.state();
-        state.unauthorized.clear();
-        state.reviews_fail.clear();
-        if refuses {
-            state.unauthorized.extend(
-                [
-                    "/apis",
-                    "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods",
-                    "/api/v1/namespaces/a/secrets",
-                ]
-                .map(str::to_owned),
-            );
-            state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
-        }
-    };
-    let tries = || {
-        let asked = &fake.state().requests;
-        [
-            "/apis",
-            "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods",
-            "/api/v1/namespaces/a/secrets",
-            "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
-        ]
-        .map(|path| {
-            let to = |(_, uri): &&(_, String)| uri.split('?').next() == Some(path);
-            asked.iter().filter(to).count()
-        })
-    };
-    let [discoveries, ..] = tries();
+    let refused = [RESOURCES, USAGE, SECRETS];
+    let waiting = [RESOURCES, USAGE, SECRETS, REVIEWS];
     plugin.fail(true);
-    refuse(true);
+    answer(fake, &refused, Some(StatusCode::UNAUTHORIZED));
     fake.state().serve("example.com", "gadgets", "Gadget");
-    fake.add_to(
-        "apiextensions.k8s.io",
-        "customresourcedefinitions",
-        None,
-        "gadgets.example.com",
-    );
-    testing::until("discovery is refused", || tries()[0] > discoveries).await;
-    pods.shows(true);
+    tried(fake, &[RESOURCES], async {
+        fake.add_to(
+            "apiextensions.k8s.io",
+            "customresourcedefinitions",
+            None,
+            "gadgets.example.com",
+        );
+    })
+    .await;
+    pods.shows(0..40, true);
     pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
         .await;
     let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
@@ -215,15 +311,17 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
 
     plugin.fail(false);
-    let before = tries();
-    core.sign_in("kind-p").await.unwrap();
-    testing::until("each tries the credential the sign-in got", || {
-        std::iter::zip(tries(), before).all(|(tries, before)| tries > before)
-    })
-    .await;
+    tried(fake, &waiting, signs_in(&core, &main)).await;
 
-    refuse(false);
-    core.sign_in("kind-p").await.unwrap();
+    {
+        let mut state = fake.state();
+        state.unauthorized_takes = Duration::from_secs(1);
+        state.reviews_take = Duration::from_secs(1);
+    }
+    tried_unasked(fake, &waiting).await;
+    fake.state().unauthorized_takes = Duration::ZERO;
+    answer(fake, &refused, None);
+    signs_in(&core, &main).await;
     pods.until(ViewState::Ready, Some(MetricsState::Ready))
         .await;
     secrets.until(ViewState::Ready, None).await;
@@ -235,31 +333,18 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
 #[tokio::test]
 async fn a_server_that_refuses_again_once_it_answers_runs_the_plugin_only_for_who_asked_meanwhile()
 {
-    let paths = ["/apis", "/api/v1/namespaces/a/secrets"].map(str::to_owned);
+    let paths = [RESOURCES, SECRETS];
     let plugin = Plugin::new(r#"{"token":"t"}"#);
     let cluster = Cluster::default();
     let fake = &cluster.fake;
-    let refuses = || {
-        let mut state = fake.state();
-        state.no_endpoints.clear();
-        state.unauthorized.extend(paths.clone());
-        state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
-    };
-    let is_down = || {
-        let mut state = fake.state();
-        state.unauthorized.clear();
-        state.no_endpoints.extend(paths.clone());
-        let down = StatusCode::SERVICE_UNAVAILABLE;
-        state.reviews_fail.insert(None, down);
-    };
+    let refuses = || answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+    let is_down = || answer(fake, &paths, Some(StatusCode::SERVICE_UNAVAILABLE));
     let waits = |list: &List| matches!(list.status, Some(ViewState::Connecting { cause: Some(_) }));
 
     refuses();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
-    let (sender, mut resources) = mpsc::unbounded_channel();
-    core.follow_resources(&main, "kind-p", move |next| sender.send(next).is_ok())
-        .await;
+    let mut resources = follow(&core, &main).await;
     assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
     let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
     secrets.until(ViewState::Unauthorized, None).await;
@@ -267,24 +352,155 @@ async fn a_server_that_refuses_again_once_it_answers_runs_the_plugin_only_for_wh
     everywhere.until(ViewState::Unauthorized, None).await;
     let runs = plugin.runs();
 
-    is_down();
-    core.sign_in("kind-p").await.unwrap();
-    assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnavailable);
-    secrets.says(waits).await;
-    everywhere.says(waits).await;
-    refuses();
-    assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
-    secrets.until(ViewState::Unauthorized, None).await;
-    everywhere.until(ViewState::Unauthorized, None).await;
-    assert_eq!(plugin.runs(), runs + 1, "the person's");
+    for the_outage_came_first in [false, true] {
+        is_down();
+        if the_outage_came_first {
+            tried_unasked(fake, &[RESOURCES, SECRETS, REVIEWS]).await;
+            secrets.says_nothing_more().await;
+            everywhere.says_nothing_more().await;
+            assert!(resources.is_empty(), "each says that it was refused");
+        }
+        signs_in(&core, &main).await;
+        assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnavailable);
+        secrets.says(waits).await;
+        everywhere.says(waits).await;
+        refuses();
+        a_minute_passes().await;
+        assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
+        secrets.until(ViewState::Unauthorized, None).await;
+        everywhere.until(ViewState::Unauthorized, None).await;
+    }
+    assert_eq!(plugin.runs(), runs + 2, "the person's two");
 
     is_down();
-    core.sign_in("kind-p").await.unwrap();
+    signs_in(&core, &main).await;
     secrets.says(waits).await;
     let mut asked = List::open(&core, &main, "secrets", &["a"]).await;
     refuses();
     asked.until(ViewState::Unauthorized, None).await;
-    assert_eq!(plugin.runs(), runs + 3, "the person's two, and one more");
+    assert_eq!(plugin.runs(), runs + 4, "the person's three, and one more");
+}
+
+#[tokio::test]
+async fn another_plugin_in_the_kubeconfig_is_run_for_what_the_cluster_refused() {
+    let waits_for = [None, Some(&["a"][..]), Some(&[])];
+    join_all(waits_for.map(|listed| async move {
+        let [plugin, other] = [r#"{"token":"t"}"#, r#"{"token":"u"}"#].map(Plugin::new);
+        let cluster = Cluster::default();
+        let refused = Some(StatusCode::UNAUTHORIZED);
+        answer(&cluster.fake, &[RESOURCES, SECRETS], refused);
+        let data = tempfile::tempdir().unwrap();
+        let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+        let (_secrets, _resources);
+        if let Some(namespaces) = listed {
+            let mut secrets = List::open(&core, &main, "secrets", namespaces).await;
+            secrets.until(ViewState::Unauthorized, None).await;
+            _secrets = secrets;
+        } else {
+            let mut resources = follow(&core, &main).await;
+            assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
+            _resources = resources;
+        }
+
+        let kubeconfig = testing::kubeconfig(&[], Some(&other.path()));
+        std::fs::write(data.path().join("config"), kubeconfig).unwrap();
+        let digest = loop {
+            if let [found] = &core.review().await.plugins[..] {
+                break found.plugin.digest.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        core.trust_plugins(vec![digest]).unwrap();
+        testing::until(&format!("it runs for {listed:?}"), || other.runs() > 0).await;
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_list_rbac_refused_since_has_the_plugin_run_for_the_next_refusal_of_its_credential() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    answer(fake, &[SECRETS], Some(StatusCode::UNAUTHORIZED));
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
+    secrets.until(ViewState::Unauthorized, None).await;
+    answer(fake, &[SECRETS], Some(StatusCode::FORBIDDEN));
+    signs_in(&core, &main).await;
+    let refused = |list: &List| matches!(list.status, Some(ViewState::Forbidden { .. }));
+    secrets.says(refused).await;
+    let runs = plugin.runs();
+
+    answer(fake, &[SECRETS], Some(StatusCode::UNAUTHORIZED));
+    a_minute_passes().await;
+    secrets.until(ViewState::Unauthorized, None).await;
+    assert_eq!(plugin.runs(), runs + 1);
+}
+
+#[tokio::test]
+async fn a_new_watch_of_the_resources_has_the_plugin_run_again() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    answer(&cluster.fake, &[RESOURCES], Some(StatusCode::UNAUTHORIZED));
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    for runs in [2, 3] {
+        let mut resources = follow(&core, &main).await;
+        assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
+        testing::until("the plugin runs", || plugin.runs() == runs).await;
+    }
+}
+
+#[tokio::test]
+async fn usage_refused_for_the_credential_runs_the_plugin_once_for_each_who_asks() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.serve_metrics("v1beta1");
+    fake.state().serve("", "pods", "Pod");
+    fake.allow(None, "list", "pods");
+    let more_than_asked_at_once = 8;
+    let namespaces: Vec<String> = (0..2 * more_than_asked_at_once)
+        .map(|at| format!("n{at:02}"))
+        .collect();
+    let usage = |namespace: &String| USAGE.replace("/a/", &format!("/{namespace}/"));
+    let paths: Vec<String> = namespaces.iter().map(usage).collect();
+    let (shown, scrolled) = paths.split_at(more_than_asked_at_once);
+    let [shown, scrolled] =
+        [shown, scrolled].map(|paths| paths.iter().map(String::as_str).collect::<Vec<_>>());
+    for namespace in &namespaces {
+        fake.add("pods", Some(namespace), "p");
+    }
+    let everywhere = "/apis/metrics.k8s.io/v1beta1/pods";
+    {
+        let mut state = fake.state();
+        state.unauthorized.extend(paths.iter().cloned());
+        state.unauthorized.insert(everywhere.to_owned());
+    }
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &[]).await;
+    pods.until(ViewState::Ready, None).await;
+    tried(fake, &shown, async { pods.shows(0..8, true) }).await;
+    pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
+        .await;
+    tried_unasked(fake, &shown).await;
+    tried(fake, &scrolled, async { pods.shows(8..16, true) }).await;
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
+
+    let by_cpu = Sort {
+        column: "CPU".to_owned(),
+        descending: true,
+    };
+    let sorted = List::sorted(&core, &main, "pods", &[], Some(by_cpu)).await;
+    sorted.shows(0..8, true);
+    testing::until("it is asked for and, as the plugin has run, again", || {
+        fake.count(everywhere) > 1
+    })
+    .await;
+    tried_unasked(fake, &shown).await;
+    assert_eq!(plugin.runs(), 3, "and one for who opened a list of it");
 }
 
 #[tokio::test]
@@ -292,7 +508,7 @@ async fn who_asks_while_the_kept_credential_is_tried_has_the_plugin_run() {
     let plugin = Plugin::new(r#"{"token":"t"}"#);
     let cluster = Cluster::default();
     let fake = &cluster.fake;
-    let path = "/api/v1/namespaces/a/secrets".to_owned();
+    let path = SECRETS.to_owned();
     fake.state().unauthorized.insert(path.clone());
     let data = tempfile::tempdir().unwrap();
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
@@ -302,7 +518,7 @@ async fn who_asks_while_the_kept_credential_is_tried_has_the_plugin_run() {
 
     let asked = fake.count(&path);
     fake.state().unauthorized_takes = Duration::from_millis(500);
-    core.sign_in("kind-p").await.unwrap();
+    signs_in(&core, &main).await;
     testing::until("a try is under way", || fake.count(&path) > asked).await;
     fake.state().unauthorized_takes = Duration::ZERO;
     let _who_asks = List::open(&core, &main, "secrets", &["a"]).await;
@@ -314,7 +530,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     let plugin = Plugin::new(r#"{"token":"t"}"#);
     let cluster = Cluster::default();
     let fake = &cluster.fake;
-    let path = "/api/v1/namespaces/a/secrets".to_owned();
+    let path = SECRETS.to_owned();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
     let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
@@ -326,7 +542,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
 
     let asked = fake.count(&path);
     fake.state().unauthorized_takes = Duration::from_secs(60);
-    core.sign_in("kind-p").await.unwrap();
+    signs_in(&core, &main).await;
     testing::until("a try is under way", || fake.count(&path) > asked).await;
     {
         let mut state = fake.state();
@@ -346,7 +562,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     assert_eq!(plugin.runs(), runs + 1, "the person's");
 
     fake.state().unauthorized.clear();
-    core.sign_in("kind-p").await.unwrap();
+    signs_in(&core, &main).await;
     secrets.until(ViewState::Ready, None).await;
     fake.state().unauthorized.insert(path);
     fake.end_watches();
@@ -362,27 +578,22 @@ async fn resources_say_why_the_sign_in_failed_until_one_succeeds() {
     cluster.fake.state().serve("", "pods", "Pod");
     let data = tempfile::tempdir().unwrap();
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
-    let (sender, mut resources) = mpsc::unbounded_channel();
-    core.follow_resources(&main, "kind-p", move |next| sender.send(next).is_ok())
-        .await;
+    let mut resources = follow(&core, &main).await;
     assert_eq!(
         failed(&mut resources).await,
         ErrorCode::CredentialsPluginFailed
     );
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_mins(1)).await;
-    tokio::time::resume();
+    a_minute_passes().await;
     let more = tokio::time::timeout(Duration::from_secs(1), resources.recv()).await;
     assert!(more.is_err(), "{more:?}");
 
     plugin.fail(false);
-    let unauthorized = "/apis".to_owned();
-    cluster.fake.state().unauthorized.insert(unauthorized);
-    core.sign_in("kind-p").await.unwrap();
+    answer(&cluster.fake, &[RESOURCES], Some(StatusCode::UNAUTHORIZED));
+    signs_in(&core, &main).await;
     assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
 
     cluster.fake.state().unauthorized.clear();
-    core.sign_in("kind-p").await.unwrap();
+    signs_in(&core, &main).await;
     serves(&mut resources, "pods").await;
 }
 

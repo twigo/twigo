@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
@@ -2727,6 +2728,42 @@ async fn a_list_of_named_namespaces_whose_context_has_no_clients_goes_per_namesp
     let mut pods = hub.rows(query(&["a", "b"])).await.unwrap();
     until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
     assert_eq!(hub.scopes(), [namespace("a"), namespace("b")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_says_why_its_context_had_no_clients_no_longer_than_it_has_none() {
+    for namespaces in [&["a"][..], &[]] {
+        let fake = Fake::default();
+        {
+            let mut state = fake.state();
+            state.unauthorized.insert(PODS_A.to_owned());
+            state.unauthorized_takes = Duration::from_secs(60);
+            state.reviews_take = Duration::from_secs(60);
+        }
+        let trusted = Arc::new(AtomicBool::new(false));
+        let connect: Connect = {
+            let (trusted, clients) = (Arc::clone(&trusted), fake.clients(Budgets::default()));
+            Arc::new(move |_context| {
+                let clients = if trusted.load(Ordering::Relaxed) {
+                    Ok(Arc::clone(&clients))
+                } else {
+                    Err(ConnectError::new(
+                        IpcError::new(ErrorCode::CredentialsUntrusted, "aws is not trusted"),
+                        twigo_kube::errors::Class::Credential { unanswered: false },
+                    ))
+                };
+                Box::pin(async move { clients })
+            })
+        };
+        let hub = Hub::new(connect);
+        let mut pods = hub.rows(query(namespaces)).await.unwrap();
+        until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
+
+        trusted.store(true, Ordering::Relaxed);
+        sleep(RETRY_WITHIN).await;
+        let asks = ViewState::Connecting { cause: None };
+        assert_eq!(pods.state(), asks, "{namespaces:?}");
+    }
 }
 
 /// Panics under the lock of the store a scope's rows are kept in.

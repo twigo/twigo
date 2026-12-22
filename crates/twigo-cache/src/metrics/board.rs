@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, MetricsState};
+use twigo_kube::client::Clients;
 use twigo_log::Repeats;
 
 use super::fetch::{Failure, fetch};
@@ -13,7 +14,8 @@ use super::refusals::Refusals;
 use super::sample::{Sample, Samples};
 use super::{Api, Context, INTERVAL, Kind, worse};
 use crate::hub::Hub;
-use crate::upstream::unasked;
+use crate::rejected::Rejected;
+use crate::upstream::rest;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -104,6 +106,8 @@ struct State {
     next: u64,
     members: HashMap<u64, Member>,
     requests: HashMap<Scope, Request>,
+    /// The scopes the cluster took no credential for, until it answers them or a reader asks.
+    rejected: HashMap<Scope, Rejected>,
 }
 
 struct Member {
@@ -189,6 +193,17 @@ impl State {
                 _ => None,
             })
     }
+
+    /// Whether the credential the context keeps with `clients` stands refused for any scope, since
+    /// one after another would else run the plugin for it. For a scope that nobody wants now, and
+    /// so none asks again, it stands until the plugin gives another.
+    fn rejects(&mut self, clients: &Clients) -> bool {
+        let requests = &self.requests;
+        self.rejected.retain(|scope, rejected| {
+            rejected.of(clients) && (requests.contains_key(scope) || !rejected.replaced())
+        });
+        !self.rejected.is_empty()
+    }
 }
 
 impl Request {
@@ -257,10 +272,15 @@ impl Board {
             return;
         };
         let added: Vec<Scope> = scopes.difference(&member.wants.scopes).cloned().collect();
+        // One that scrolls on to other scopes has asked before.
+        let asks = member.wants.scopes.is_empty();
         member.wants = Wants::new(scopes);
         self.replan(state);
-        for request in added.iter().filter_map(|want| state.serving(want)) {
-            request.again.send_replace(());
+        if asks {
+            state.rejected.clear();
+            for request in added.iter().filter_map(|want| state.serving(want)) {
+                request.again.send_replace(());
+            }
         }
         let member = &state.members[&id];
         for want in &added {
@@ -282,6 +302,24 @@ impl Board {
         let state = self.state();
         let answer = state.requests.get(scope)?.answer.as_ref()?;
         Some(Arc::clone(&answer.samples))
+    }
+
+    fn rejects(&self, clients: &Clients) -> bool {
+        self.state().rejects(clients)
+    }
+
+    /// The cluster answered a try for `scope`, so it takes its credential.
+    fn accept(&self, scope: &Scope) {
+        self.state().rejected.remove(scope);
+    }
+
+    /// The cluster took no credential of `clients` for `scope`. A try that was `kept` says so to
+    /// no reader that has asked since it began: only an ordinary one answers it.
+    fn reject(&self, scope: &Scope, clients: &Clients, kept: bool, rejected: Rejected) {
+        let mut state = self.state();
+        if !kept || state.rejects(clients) {
+            state.rejected.insert(scope.clone(), rejected);
+        }
     }
 
     fn settled(&self, id: u64) -> bool {
@@ -479,17 +517,13 @@ impl Board {
 
 /// A scope is asked again one interval after its last answer, whatever it was: a server that
 /// refuses is not worth more requests than one that answers. Clients abandoned meanwhile are
-/// followed as the hub's upstreams follow them. After a credential failure it tries only the
-/// credential the context keeps, as the hub's upstreams do, until the server answers, the clients
-/// are rebuilt or a reader asks for the scope anew.
+/// followed as the hub's upstreams follow them, and a credential failure is waited out as they
+/// do ([`Rejected`]), or until a reader asks for the scope anew.
 async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
     let mut api = board.api.clone();
     let mut undecodable = Repeats::default();
-    let mut refused = None;
     loop {
-        if again.borrow_and_update().has_changed() {
-            refused = None;
-        }
+        again.borrow_and_update();
         let version = loop {
             if let Some(version) = api.borrow_and_update().version() {
                 break version;
@@ -509,26 +543,28 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 continue;
             }
         };
-        let mut abandoned = clients.connections().abandoned();
-        let mut plugin = clients.plugin_status();
+        let abandoned = clients.connections().abandoned();
+        let turn = board
+            .turns
+            .acquire()
+            .await
+            .expect("the semaphore stays open");
+        let kept = board.rejects(&clients);
+        let rejected = Rejected::new(&clients, clients.plugin_status());
         let fetched = {
             let previous = board.answered(&scope);
-            let _turn = board
-                .turns
-                .acquire()
-                .await
-                .expect("the semaphore stays open");
-            let clients = if refused == Some(clients.build()) {
-                &clients.kept()
-            } else {
-                &*clients
-            };
+            let clients = if kept { &clients.kept() } else { &*clients };
             fetch(clients, board.kind, version, &scope, previous.as_deref()).await
         };
-        // A connection that fails says nothing of the credential.
-        if !matches!(fetched, Err(Failure::Unavailable)) {
-            refused = None;
+        let refused = matches!(fetched, Err(Failure::Unauthorized));
+        match fetched {
+            Err(Failure::Unauthorized) => board.reject(&scope, &clients, kept, rejected.clone()),
+            // A connection that fails says nothing of the credential.
+            Err(Failure::Unavailable) => {}
+            _ => board.accept(&scope),
         }
+        // Only now, since the next scope's try goes by what this one met.
+        drop(turn);
         match fetched {
             Ok(samples) => {
                 if let Some(followed) = undecodable.ended() {
@@ -536,31 +572,10 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 }
                 board.land(&scope, MetricsState::Ready, samples, Some(&abandoned));
             }
-            Err(Failure::Undecodable) => {
-                if undecodable.failed() {
+            Err(failure) => {
+                if failure == Failure::Undecodable && undecodable.failed() {
                     tracing::error!(context = %board.context, code = %ErrorCode::AnswerUndecodable, "Twigo cannot decode metrics-server's answer");
                 }
-                board.land(
-                    &scope,
-                    MetricsState::Unavailable,
-                    Samples::default(),
-                    Some(&abandoned),
-                );
-            }
-            Err(Failure::Unauthorized) => {
-                board.land(
-                    &scope,
-                    MetricsState::Unavailable,
-                    Samples::default(),
-                    Some(&abandoned),
-                );
-                refused = tokio::select! {
-                    asked = again.changed() => if asked.is_err() { return } else { None },
-                    _ = unasked(&clients, &mut plugin) => Some(clients.build()),
-                };
-                continue;
-            }
-            Err(failure) => {
                 let health = match failure {
                     Failure::Forbidden => MetricsState::Forbidden,
                     _ => MetricsState::Unavailable,
@@ -568,9 +583,16 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 board.land(&scope, health, Samples::default(), Some(&abandoned));
             }
         }
+        let pause = async {
+            if refused {
+                rejected.wait(&clients).await;
+            } else {
+                rest(&clients, INTERVAL).await;
+            }
+        };
         tokio::select! {
-            () = tokio::time::sleep(INTERVAL) => {}
-            _ = abandoned.wait_for(|abandoned| *abandoned) => {}
+            asked = again.changed(), if refused => if asked.is_err() { return },
+            () = pause => {}
         }
     }
 }

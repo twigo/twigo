@@ -435,6 +435,8 @@ async fn clients_refused_for_an_untrusted_plugin_come_once_it_is_trusted_and_at_
         let start = Instant::now();
         rebuild(&current, Ok(fake.clients(Budgets::default())));
         ask();
+        let named = follower.next().await;
+        assert!(matches!(named, Discovered::Pending { .. }), "{named:?}");
         assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
         assert_eq!(start.elapsed(), Duration::ZERO);
     }

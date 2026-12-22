@@ -19,8 +19,9 @@ use twigo_kube::client::Clients;
 use super::{ContextName, Hub, Query, STALE_FOR};
 use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
+use crate::rejected::Rejected;
 use crate::request::{Collection, Format, Selectors};
-use crate::upstream::{self, Failure, backoff, unasked};
+use crate::upstream::{self, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
@@ -82,8 +83,8 @@ impl Hub {
     }
 
     /// What all namespaces of the query's resource come to, asked until it
-    /// answers: again with the hub's backoff while it fails, and as an upstream
-    /// asks again ([`unasked`]) where the cluster took none of the context's
+    /// answers: again with the hub's backoff while it fails, and as
+    /// [`Rejected`] says where the cluster took none of the context's
     /// credentials. `waits` hears what it waits on.
     pub(super) async fn resolved(
         &self,
@@ -91,34 +92,42 @@ impl Hub {
         mut waits: impl FnMut(ViewState),
     ) -> Resolved {
         let mut backoff = backoff();
-        let mut refused = None;
-        let mut given = false;
+        let mut tried = None;
+        let mut rejected: Option<Rejected> = None;
         loop {
             match self.clients(&query.context).await {
                 Ok(clients) => {
-                    let mut plugin = clients.plugin_status();
-                    let kept = refused == Some(clients.build());
-                    let asks = if kept {
-                        &Arc::new(clients.kept())
-                    } else {
-                        &clients
+                    let build = Some(clients.build());
+                    if std::mem::replace(&mut tried, build) != build {
+                        rejected = None;
+                        waits(ViewState::Connecting { cause: None });
+                    }
+                    let plugin = clients.plugin_status();
+                    let asks = match rejected {
+                        Some(_) => &Arc::new(clients.kept()),
+                        None => &clients,
                     };
                     match self.resolve(query, asks).await {
                         Ok(resolved) => return resolved,
                         Err(ViewState::Unauthorized) => {
-                            refused = Some(clients.build());
                             waits(ViewState::Unauthorized);
-                            given = unasked(&clients, &mut plugin).await;
+                            let rejected = rejected.insert(Rejected::new(&clients, plugin));
+                            rejected.wait(&clients).await;
                             continue;
                         }
-                        // Not answering says nothing of the credential it refused.
-                        Err(_) if kept && !given => {}
-                        Err(waiting) => waits(waiting),
+                        Err(waiting) => {
+                            if rejected.as_ref().is_none_or(Rejected::replaced) {
+                                waits(waiting);
+                            }
+                        }
                     }
                 }
-                Err(cause) => waits(ViewState::Error {
-                    error: cause.into_error(),
-                }),
+                Err(cause) => {
+                    tried = None;
+                    waits(ViewState::Error {
+                        error: cause.into_error(),
+                    });
+                }
             }
             let pause = backoff
                 .next()
