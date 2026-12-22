@@ -20,6 +20,7 @@ use twigo_ipc::{
     Histogram, IpcError, LogBatch, LogContainer, LogEntries, LogMatches, LogPod, LogSource,
     LogView, LogWindow, ObjectRef, OpenLogs, StreamState, ViewState,
 };
+use twigo_kube::client::Cluster;
 
 use crate::logs::buffer::{Buffer, Kind, LIMITS};
 use crate::logs::target::target;
@@ -186,6 +187,8 @@ struct Run {
     buffer: Buffer,
     /// By name.
     pods: Vec<Pod>,
+    /// The cluster they are of.
+    cluster: Option<Cluster>,
     /// The target's pods were listed once, so those that come later join.
     listed: bool,
     streams: Streams,
@@ -215,6 +218,7 @@ impl Run {
             window: None,
             buffer: Buffer::new(LIMITS),
             pods: Vec::new(),
+            cluster: None,
             listed: false,
             streams,
             marks: Marks::default(),
@@ -259,9 +263,14 @@ impl Run {
         if !self.subscriptions.drain() && self.listed {
             return;
         }
-        let Some(objects) = self.subscriptions.pods() else {
-            return;
+        let cluster = self.subscriptions.cluster();
+        let objects = match self.subscriptions.pods() {
+            Some(objects) => objects,
+            // Those it has are of another cluster than its context reaches.
+            None if self.listed && self.cluster != cluster => Vec::new(),
+            None => return,
         };
+        self.cluster = cluster;
         let columns = self.subscriptions.columns();
         let mut before: HashMap<Arc<str>, Pod> = std::mem::take(&mut self.pods)
             .into_iter()
@@ -1033,31 +1042,53 @@ mod tests {
         assert_eq!(run.subscriptions.state(), ViewState::Error { error: gone });
     }
 
-    /// A StatefulSet `web` of the cluster `cluster` with its pods `web-0` to
-    /// one below `pods`, each uid led by the cluster's name.
-    fn stateful(cluster: &str, pods: usize) -> Fake {
+    /// A workload `web` of the cluster `cluster` with its pods `web-0` to one
+    /// below `pods`, each uid led by the cluster's name: a StatefulSet, or a
+    /// Deployment whose pods the last of its ten ReplicaSets controls.
+    fn workload(resource: &str, cluster: &str, pods: usize) -> Fake {
         let fake = Fake::default();
-        let set = format!("{cluster}-web");
+        let owned = |uid: &str| {
+            serde_json::json!([{
+                "apiVersion": "apps/v1", "kind": "Any", "name": "web", "uid": uid, "controller": true,
+            }])
+        };
+        let mut controller = format!("{cluster}-web");
         fake.object(
             "apps",
-            "statefulsets",
+            resource,
             serde_json::json!({
-                "kind": "StatefulSet",
+                "kind": "Any",
                 "apiVersion": "apps/v1",
-                "metadata": { "name": "web", "uid": set },
+                "metadata": { "name": "web", "uid": controller },
                 "spec": { "selector": { "matchLabels": { "app": "web" } } },
             }),
         );
+        if resource == "deployments" {
+            let owners = owned(&controller);
+            for n in 0..10 {
+                controller = format!("{cluster}-r{n}");
+                fake.object(
+                    "apps",
+                    "replicasets",
+                    serde_json::json!({
+                        "kind": "ReplicaSet",
+                        "apiVersion": "apps/v1",
+                        "metadata": {
+                            "name": format!("web-r{n}"),
+                            "uid": controller,
+                            "ownerReferences": owners,
+                        },
+                    }),
+                );
+            }
+        }
         for n in 0..pods {
             let mut pod = web(false);
             pod["metadata"] = serde_json::json!({
                 "name": format!("web-{n}"),
                 "uid": format!("{cluster}-{n}"),
                 "labels": { "app": "web" },
-                "ownerReferences": [{
-                    "apiVersion": "apps/v1", "kind": "StatefulSet", "name": "web",
-                    "uid": set, "controller": true,
-                }],
+                "ownerReferences": owned(&controller),
             });
             fake.pod(pod);
             fake.serve(&format!("web-{n}"), "web", Some("web-a"), None);
@@ -1065,36 +1096,58 @@ mod tests {
         fake
     }
 
-    fn stateful_logs() -> OpenLogs {
+    fn logs_of(resource: &str) -> OpenLogs {
         let mut asked = request("web");
         asked.target.gvr.group = "apps".to_owned();
-        asked.target.gvr.resource = "statefulsets".to_owned();
+        asked.target.gvr.resource = resource.to_owned();
         asked
     }
 
     const TRICKLE: std::time::Duration = std::time::Duration::from_millis(200);
 
     #[tokio::test(start_paused = true)]
-    async fn a_workload_whose_list_ends_later_than_its_row_comes_has_its_pods() {
-        let fake = stateful("one", 2);
-        fake.trickle(TRICKLE);
-        let (hub, _) = fake.hub();
-        let mut run = Run::new(hub, "kind-test".to_owned(), stateful_logs())
-            .await
-            .unwrap();
-        until(&mut run, "its pods", |run| run.pods.len() == 2).await;
-        assert_eq!(run.subscriptions.state(), ViewState::Ready);
+    async fn a_workload_whose_lists_end_later_than_their_rows_come_has_its_pods() {
+        for resource in ["statefulsets", "deployments"] {
+            let fake = workload(resource, "one", 2);
+            fake.trickle(TRICKLE);
+            let (hub, _) = fake.hub();
+            let mut run = Run::new(hub, "kind-test".to_owned(), logs_of(resource))
+                .await
+                .unwrap();
+            until(&mut run, resource, |run| run.pods.len() == 2).await;
+            assert_eq!(run.subscriptions.state(), ViewState::Ready);
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn its_pods_are_those_of_the_cluster_that_the_context_comes_to_reach() {
-        for (asked, there) in [
-            (stateful_logs(), vec!["two-0", "two-1", "two-2"]),
-            (stateful_logs(), vec![]),
-            (request("web-1"), vec![]),
+        const SETS: &str = "statefulsets";
+        const DEPLOYMENTS: &str = "deployments";
+        for (resource, asked, refused, there) in [
+            (SETS, logs_of(SETS), None, vec!["two-0", "two-1", "two-2"]),
+            (SETS, logs_of(SETS), None, vec![]),
+            (SETS, request("web-1"), None, vec![]),
+            (DEPLOYMENTS, logs_of(DEPLOYMENTS), None, vec!["two-0"]),
+            (
+                DEPLOYMENTS,
+                logs_of(DEPLOYMENTS),
+                Some("deployments"),
+                vec![],
+            ),
+            (
+                DEPLOYMENTS,
+                logs_of(DEPLOYMENTS),
+                Some("replicasets"),
+                vec![],
+            ),
+            (DEPLOYMENTS, logs_of(DEPLOYMENTS), Some("pods"), vec![]),
         ] {
-            let (before, after) = (stateful("one", 2), stateful("two", there.len()));
+            let before = workload(resource, "one", 2);
+            let after = workload(resource, "two", there.len());
             after.trickle(TRICKLE);
+            if let Some(list) = refused {
+                after.forbid(list);
+            }
             let first = Arc::new(before.clients());
             let second = Arc::new(after.clients().reaching("another"));
             let (hub, switch) = switching(&first, second);
@@ -1104,7 +1157,7 @@ mod tests {
             switch();
             passes(&mut run, 10).await;
             let uids: Vec<&str> = run.pods.iter().map(|pod| &*pod.uid).collect();
-            assert_eq!(uids, there);
+            assert_eq!(uids, there, "{resource}, refused: {refused:?}");
             let read = after.reads().len();
             passes(&mut run, 60).await;
             assert_eq!(after.reads().len(), read, "no log is asked for in vain");

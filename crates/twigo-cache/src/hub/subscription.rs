@@ -191,6 +191,12 @@ impl<T: Item> Subscription<T> {
         !parts.is_empty() && parts.iter().all(|part| part.upstream.listed_in(cluster))
     }
 
+    /// The cluster its first part's clients reached last, none before the
+    /// first: its context's.
+    pub fn cluster(&self) -> Option<Cluster> {
+        self.inner.parts().first()?.upstream.cluster()
+    }
+
     /// Its rows once every part has listed them, if maybe stale since, or
     /// the state that refuses them. It reads [`Subscription::state`], where
     /// one part's wait outranks another's `stale`. It counts the time that

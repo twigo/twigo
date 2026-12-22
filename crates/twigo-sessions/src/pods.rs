@@ -22,6 +22,7 @@ use twigo_cache::store::Item;
 use twigo_cache::table::{Column, Row};
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
 use twigo_kinds::{PODS, Reach, Resource};
+use twigo_kube::client::Cluster;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
@@ -265,6 +266,12 @@ impl Subscriptions {
             };
         }
         state
+    }
+
+    /// The cluster its context reaches, as the target's own subscription has
+    /// it.
+    pub(crate) fn cluster(&self) -> Option<Cluster> {
+        self.object.cluster()
     }
 
     /// Whether the target's own subscription has listed.

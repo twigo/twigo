@@ -192,6 +192,11 @@ impl<T: Item> Upstream<T> {
         status.listed && status.reached.as_ref() == Some(cluster)
     }
 
+    /// The cluster its last clients reached, none before the first.
+    pub fn cluster(&self) -> Option<twigo_kube::client::Cluster> {
+        self.status().reached.clone()
+    }
+
     /// Rejected credentials ended its run.
     pub fn ended(&self) -> bool {
         matches!(self.status().phase, Phase::Failed(_))

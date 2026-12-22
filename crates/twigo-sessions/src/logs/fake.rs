@@ -120,6 +120,17 @@ impl Fake {
         }
     }
 
+    /// The API server forbids the namespace's list of a resource.
+    pub fn forbid(&self, resource: &str) {
+        let group = if resource == "pods" {
+            "api"
+        } else {
+            "apis/apps"
+        };
+        let path = format!("/{group}/v1/namespaces/{NAMESPACE}/{resource}");
+        self.pods.state().forbidden.insert(path);
+    }
+
     pub fn object(&self, group: &str, resource: &str, mut object: Value) {
         object["metadata"]["namespace"] = json!(NAMESPACE);
         self.pods.put(group, resource, Some(NAMESPACE), object);
