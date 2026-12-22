@@ -29,15 +29,19 @@ import { addressOf, portWords, stateOf } from "./words";
 const COLUMNS: readonly GridColumn[] = [
   { id: "name", title: "Name", width: 240, grow: true },
   { id: "namespace", title: "Namespace", width: 140 },
-  { id: "port", title: "Port", width: 110 },
+  { id: "port", title: "Port", width: 130 },
   { id: "address", title: "On this machine", width: 160 },
   { id: "status", title: "Status", width: 220 },
 ];
 
-/** A cell of several parts that the column may cut, with the whole of it in its tooltip. */
+/**
+ * A cell that the column may cut, with the whole of it in its tooltip. That
+ * lies over the rows below, whose clicks are not its own, so it takes no
+ * pointer and goes as the pointer leaves the cell.
+ */
 function Whole({ about, children }: { about: ReactNode; children: ReactNode }) {
   return (
-    <Tooltip>
+    <Tooltip disableHoverableContent>
       <TooltipTrigger asChild>
         <span className="inline-flex max-w-full min-w-0 items-center align-top">
           {children}
@@ -46,7 +50,7 @@ function Whole({ about, children }: { about: ReactNode; children: ReactNode }) {
       <TooltipContent
         side="bottom"
         align="start"
-        className="grid gap-0.5 break-words"
+        className="pointer-events-none grid gap-0.5 break-words"
       >
         {about}
       </TooltipContent>
@@ -77,8 +81,10 @@ function Cell({ forward, column }: { forward: Forward; column: string }) {
       );
     case "namespace":
       return <span className="text-support">{target.namespace}</span>;
-    case "port":
-      return portWords(forward);
+    case "port": {
+      const port = <span className="truncate">{portWords(forward)}</span>;
+      return <Whole about={port}>{port}</Whole>;
+    }
     case "address":
       return addressOf(forward);
     default: {

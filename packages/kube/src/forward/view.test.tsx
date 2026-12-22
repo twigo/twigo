@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -145,7 +146,19 @@ test("the page lists the space's forwards as a table, under its column titles", 
   ]);
 });
 
-test("a cut name and a cut state say the whole of themselves in their tooltips, the state its pod too", async () => {
+test("a tooltip goes as the pointer leaves its cell, so that the rows it lies over keep their clicks", async () => {
+  await mounted();
+  vi.useRealTimers();
+  const name = within(grid()).getByText("payments-api");
+  fireEvent.pointerMove(name, { pointerType: "mouse" });
+  await screen.findByRole("tooltip");
+  fireEvent.pointerLeave(name.parentElement ?? name, { pointerType: "mouse" });
+  await waitFor(() => {
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+test("a cut name, a cut port and a cut state say the whole of themselves in their tooltips, the state its pod too", async () => {
   const { core } = await mounted();
   resumed(core);
   await settle(2);
@@ -164,6 +177,7 @@ test("a cut name and a cut state say the whole of themselves in their tooltips, 
     "Service payments-gateway",
     "in payments",
   ]);
+  expect(says("metrics 9090")).toEqual(["metrics 9090"]);
   expect(says("Ready")).toEqual([
     "Ready",
     "Pod payments-gateway-6d8b9c7f5-4tkzn",
