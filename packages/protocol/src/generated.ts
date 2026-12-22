@@ -2075,8 +2075,7 @@ affected: Array<Affected>,
  */
 commandLine: string | null, 
 /**
- * What a toast or the status bar says while it counts down or runs:
- * `Deleting pod web-1`.
+ * What a toast says while it counts down or runs: `Deleting pod web-1`.
  */
 doing: string, };
 

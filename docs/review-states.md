@@ -71,8 +71,8 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 ### 5,000 pods
 
 Open the cluster `$base`, then quick access (`⌘P`) with `:pods`.
-The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
-`:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
+The home shows Pods 5,033 (2026-12-04); CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
+`:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`.
 
 ### A list still loading
 
@@ -108,7 +108,7 @@ w config set-context kind-slow --cluster=slow --user=$base
 ```
 
 Open the cluster `kind-slow` and `:pods`, as a new run: a cluster whose list was loaded before does not load again.
-The status bar says `Connecting…`, then `Loading · 2,625` at 1 s and `Loading · 3,709` at 5 s, with skeleton rows in the list, and the rows and `5,033 pods` at 9 s (polled every second from the list's opening, 2026-12-04; a second run showed `Loading · 2,620` at 1 s).
+The list says `Loading · 907` before its filter as it opens and `Loading · 4,881` at 5.9 s, over skeleton rows, and shows its rows and `All 5,031` at 6.2 s (polled every 0.25 s from the list's opening, 2.5 s after the cluster's, whose home counts the pods meanwhile; run once, 2026-12-22).
 Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
 
 ### A list connecting: `Connecting · unreachable`, `Connecting · timed out`
@@ -120,8 +120,8 @@ docker pause twigo-$name-control-plane
 ```
 
 Open `:services` (any kind the page has not listed).
-The status bar says `Connecting…`, then `Connecting · unreachable` and `Connecting · timed out`: first seen 42 s and 72 s after the list opened (polled every 3 s, so each is a moment within 3 s; the pause came 1 to 2 s before the list opened; run once on the head, 2026-12-04).
-The list shows the same line over no rows.
+The list shows a line over no rows, `Connecting · unreachable` and then `Connecting · timed out`: first seen 42 s and 72 s after the list opened (polled every second; the pause came 1 to 2 s before the list opened; run once, 2026-12-22).
+Its strip says nothing, and the cluster's card says `reconnecting` in the mode's place, as the side bar's lists had connected before.
 Undo: `docker unpause twigo-$name-control-plane`.
 
 ## The side bar
@@ -270,9 +270,10 @@ The API server stops answering without closing its connections, so nothing break
 docker pause twigo-$name-control-plane
 ```
 
-The status bar says `No updates · reconnecting · connection lost` first seen 42 s after the pause, and `No updates · reconnecting · timed out` first seen 72 s after it (polled every 3 s; run once on the head, 2026-12-04).
+The cluster's card says `reconnecting` in the mode's place, `Production · reconnecting`, over a dimmed bar of its pods, and with the side bar hidden the title bar's chip says it: first seen 39 s after the pause over a pod list, the home and a pod's page and 44 s after it over another cluster's list (polled every second, run once, 2026-12-22).
+The card's tooltip says why, `Reconnecting: Error reading events stream: … · connect.lost`.
 The 5,033 rows stay, and CPU and Memory turn to dashes whose headers say `metrics-server does not answer, so there are no CPU or memory figures.`
-Undo: `docker unpause twigo-$name-control-plane`; the label was gone 1 s later (polled every 1 s; the dashes were not checked).
+Undo: `docker unpause twigo-$name-control-plane`; the words were gone 1 s later (polled every 0.5 s, 2026-12-22; the dashes were not checked).
 `docker stop` instead of `pause`, which refuses the connection at once, was not run.
 
 ## Credential plugins
@@ -323,13 +324,13 @@ Stop the run and start it again, so that it is a first start.
   `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
 - **Device code.**
   `Trust all`, then open `kind-plugin-devicecode`.
-  The sign-in panel opens above the status bar: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`; the status bar says `Signing in…`.
+  The title bar says `Signing in…` at its right end and the sign-in panel opens under it: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`.
 - **Browser.**
-  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same status.
+  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same words in the title bar.
   A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the side bar and each count.
-  The panel does not open by itself: click `Sign-in failed` in the status bar.
+  `kind-plugin-failed`: the title bar says `Sign-in failed`, the cluster's card `Not marked · not signed in`, and each count of the home and the side bar under its places `exec: executable … failed with exit code 1` with `credentials.plugin-failed`.
+  The panel opens by itself where the window sees the sign-in fail, and stays closed where the cluster is opened again after it: click `Sign-in failed` (both 2026-12-22).
   It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
 
 Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
@@ -540,7 +541,7 @@ They bring `ticker` back as the fixtures make it, at its revision 1, with no env
 
 ## An agent's proposed change
 
-An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: an entry at the right of the status bar, a menu with `Open` and `Dismiss`, and an editor that previews the change.
+An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: words at the title bar's right end, a menu with `Open` and `Dismiss`, and an editor that previews the change.
 An agent does nothing here that a few lines on the shim's stdin do not, so this recipe is the agent.
 
 In the page, run `Connect an Agent…` from the command palette, keep `Claude Code` and press `Connect`.
@@ -558,10 +559,10 @@ EOF
 ```
 
 The sleep keeps the shim's stdin open while the dry runs answer.
-Nothing is granted yet, so both calls fail and the status bar raises the quiet entry `Claude Code asks for kind-twigo-review`.
+Nothing is granted yet, so both calls fail and the title bar says `Claude Code asks for kind-twigo-review` at its right end.
 Open it, choose `Grant…`, keep `Every namespace` and press `Grant`: the plan's confirm asks `Let Claude Code read kind-twigo-review?`, and `Grant` there gives it.
 Run the last command again.
-Each call now answers with its draft, and the status bar says `2 proposed changes`; its tooltip lists both.
+Each call now answers with its draft, and the title bar says `2 proposed changes`; its tooltip lists both.
 A draft ends when the person applies or dismisses it, and a draft of an object the agent already proposed replaces the one before.
 A case that needs a draft the steps before have used up runs the shim's command again first, after the Undos of those steps: a patch over an object that already holds it changes nothing and keeps no draft, and a create of an object that exists is refused.
 
@@ -691,7 +692,7 @@ TWIGO_DEVHOST_FEATURES=inject TWIGO_PANIC="list settle" pnpm --filter @twigo/des
 ```
 
 Cargo builds the host with the feature before it starts.
-Every list ends on `Twigo hit an internal error`, `This view stopped.`, `internal.panic`, `Reopen` and `Report…`; the home's counts say the same, and the status bar says `Error`.
+Every list ends on `Twigo hit an internal error`, `This view stopped.`, `internal.panic`, `Reopen` and `Report…`; the home's counts say the same.
 Other item names (`pod shell`, `forward`, `log stream`, `hub upstream`, `plan run`) were not run.
 A duty that panics (`TWIGO_PANIC="unlock expiry"`) ends in the fatal path, which the app shows as a sheet on its window: the host has none, so it prints `twigo-devhost cannot go on: unlock expiry cannot go on` and exits with 1 within 2 s of its start, while Vite goes on serving.
 The page says `Twigo could not start`, `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`, and the console logs a WebSocket that was refused (2026-12-04, Chromium).

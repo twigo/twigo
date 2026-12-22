@@ -9,14 +9,14 @@ Decided 2026-11-03 with the workbench redesign (ARCHITECTURE 2.3, 4.1, 4.4, 4.9;
 | Package        | Owns                                                                                                                                                                                                        | Knows nothing of               |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `ui`           | Tokens and the primitives that draw every recurring pattern: actions and menus, status, counts, keys, fields, segmented controls, the data grid, the list of places, property lists, sections, empty states | Kubernetes, IPC, the workbench |
-| `workbench`    | Services and registries, and the parts that render what features contribute: side bar, title bar, panel, editor area, status bar, quick access, the list service                                            | Kubernetes                     |
+| `workbench`    | Services and registries, and the parts that render what features contribute: side bar, title bar, panel, editor area, quick access, the list service                                                        | Kubernetes                     |
 | `kube`         | Kubernetes contributions: column rules and cells, the list and object editors, the side bar's places, details, status entries, quick-access providers                                                       | —                              |
 | `apps/desktop` | Bootstrap only                                                                                                                                                                                              | —                              |
 
 ### Rules
 
 1. **Contributions are data.**
-   An editor, a place of the side bar ([side bar](side-bar-places.md)), a watermark, a status-bar entry, a menu item, a quick-pick item and a column rule are descriptors.
+   An editor, a place of the side bar ([side bar](side-bar-places.md)), a watermark, what waits for the person ([no status bar](no-status-bar.md)), a menu item, a quick-pick item and a column rule are descriptors.
    The workbench renders them; a feature supplies data and callbacks, not chrome.
 2. **One action model.**
    A command (id, title, icon, enablement, keybinding) is the only way to act on objects and the workbench.
