@@ -176,8 +176,8 @@ impl<T: Item> Subscription<T> {
         combine(parts.iter().map(|part| part.upstream.current()))
     }
 
-    /// Every part has held a whole list since it started, so the rows are
-    /// all there, if maybe stale.
+    /// Every part has held a whole list of the cluster it reaches since it
+    /// started, so the rows are all there, if maybe stale.
     pub fn listed(&self) -> bool {
         let parts = self.inner.parts();
         !parts.is_empty() && parts.iter().all(|part| part.upstream.listed())

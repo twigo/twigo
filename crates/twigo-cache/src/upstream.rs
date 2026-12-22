@@ -137,8 +137,11 @@ struct Status {
     phase: Phase,
     /// What its request waits for in the context's stream counter.
     waits: Option<Wait>,
-    /// The store has held a whole list since the upstream started.
+    /// The store has held a whole list of the cluster it reaches since the
+    /// upstream started.
     listed: bool,
+    /// The cluster its last clients reached, whose items the store holds.
+    reached: Option<twigo_kube::client::Cluster>,
     /// The last failure that may pass, which `connecting` and `stale` wait
     /// out; it goes with any other phase, as a part that lists again has
     /// none.
@@ -153,6 +156,7 @@ impl<T: Item> Upstream<T> {
                 phase: Phase::Connecting,
                 waits: None,
                 listed: false,
+                reached: None,
                 cause: None,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
@@ -176,7 +180,8 @@ impl<T: Item> Upstream<T> {
         (self.current(), status.listed)
     }
 
-    /// The store has held a whole list since the upstream started.
+    /// The store has held a whole list of the cluster it reaches since the
+    /// upstream started.
     pub fn listed(&self) -> bool {
         self.status().listed
     }
@@ -221,6 +226,23 @@ impl<T: Item> Upstream<T> {
                 Phase::Connecting
             };
         });
+    }
+
+    /// Its requests go to `cluster` from now on. The items of another one go,
+    /// and the next list is a first one, since they would show as this
+    /// cluster's until a relist ended.
+    fn reach(&self, cluster: &twigo_kube::client::Cluster) {
+        let before = self.status().reached.replace(cluster.clone());
+        if before.is_none_or(|before| before == *cluster) {
+            return;
+        }
+        // First, so a reader of an empty store never finds it listed.
+        self.update(|status| {
+            status.listed = false;
+            status.phase = Phase::Connecting;
+            status.cause = None;
+        });
+        self.store.replace(Items::new());
     }
 
     /// While its watch waits for the budget, the upstream is `queued`; a
@@ -476,6 +498,7 @@ where
                 next = Next::List;
             }
             self.build = Some(clients.build());
+            self.upstream.reach(clients.cluster());
             let outcome = match next {
                 Next::List => self.list(&clients).await,
                 Next::Watch(from) => self.stream(&clients, None, from).await,
