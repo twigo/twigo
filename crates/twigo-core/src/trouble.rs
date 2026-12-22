@@ -15,7 +15,7 @@ use twigo_cache::failing;
 use twigo_cache::once::Jobs;
 use twigo_ipc::{IpcError, SpaceScope, SpaceTrouble, Trouble, TroubleQuery, TroubleUntil};
 use twigo_kinds::PODS;
-use twigo_kube::client::{Build, Clients};
+use twigo_kube::client::{Build, Clients, Cluster};
 use twigo_kube::errors::Class;
 
 use crate::Core;
@@ -36,6 +36,8 @@ pub(crate) struct Counts {
 }
 
 struct Counted {
+    /// The cluster its context reached: a count of another says nothing of the one it reaches now.
+    cluster: Cluster,
     /// When the space may be counted again.
     next: Instant,
     /// What its last count ended with; none while the first runs.
@@ -44,6 +46,16 @@ struct Counted {
 }
 
 impl Counted {
+    /// A space in `cluster` not counted yet, which may be counted from `next` on.
+    fn never(cluster: &Cluster, next: Instant) -> Self {
+        Self {
+            cluster: cluster.clone(),
+            next,
+            trouble: None,
+            stop: None,
+        }
+    }
+
     fn stopped(&self, active: bool, build: Build, namespaces: &[String]) -> bool {
         match &self.stop {
             Some(Stop::UntilActive) => !active,
@@ -103,7 +115,7 @@ fn covered<'a>(scope: &'a SpaceScope, kept: &'a Option<Vec<String>>) -> &'a [Str
 
 impl Counts {
     /// What the last count of the space left, worded as its next count would word it, which
-    /// counts nothing; none for a space not counted yet.
+    /// counts nothing; none for a space not counted yet, or not in the cluster `clients` reach.
     fn held(
         &self,
         scope: &SpaceScope,
@@ -114,7 +126,9 @@ impl Counts {
         let kept = kept_for(scope, kept);
         let namespaces = covered(scope, &kept);
         let spaces = self.spaces.lock().expect("counts lock");
-        let counted = spaces.get(&scope.space)?;
+        let counted = spaces
+            .get(&scope.space)
+            .filter(|counted| counted.cluster == *clients.cluster())?;
         let trouble = counted.trouble.clone()?;
         Some(if counted.stopped(active, clients.build(), namespaces) {
             trouble
@@ -147,11 +161,12 @@ impl Counts {
         let namespaces = covered(scope, &kept);
         let stopped = {
             let mut spaces = self.spaces.lock().expect("counts lock");
-            let counted = spaces.entry(scope.space.clone()).or_insert(Counted {
-                next: now,
-                trouble: None,
-                stop: None,
-            });
+            let counted = spaces
+                .entry(scope.space.clone())
+                .or_insert_with(|| Counted::never(clients.cluster(), now));
+            if counted.cluster != *clients.cluster() {
+                *counted = Counted::never(clients.cluster(), now);
+            }
             let stopped = counted.stopped(active, clients.build(), namespaces);
             if now < counted.next {
                 let trouble = counted.trouble.clone();
@@ -416,6 +431,32 @@ mod tests {
             .filter(|line| line["target"] == "twigo_core::trouble")
             .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_is_of_the_cluster_its_clients_reach_and_of_another_it_is_made_at_once() {
+        let fake = Fake::default();
+        fake.print_pods();
+        failing_pod(&fake, "ns-00");
+        let before = fake.clients(Budgets::default());
+        let after = before.reaching("https://other.example:6443");
+        let counts = Counts::default();
+        let counted = Some(Trouble::Counted {
+            failing: 1,
+            refused: Vec::new(),
+        });
+        let held = |clients| counts.held(&named(1), clients, true, || None);
+        let (trouble, due) = counts
+            .count(&named(1), &before, true, || None, unheld)
+            .await;
+        assert_eq!(trouble, counted);
+        assert_eq!((held(&before), held(&after)), (counted.clone(), None));
+
+        let (trouble, _) = counts.count(&named(1), &after, true, || None, unheld).await;
+        assert!(Instant::now() < due, "in the minute of the count before");
+        assert_eq!(trouble, counted);
+        assert_eq!((held(&before), held(&after)), (None, counted));
+        assert_eq!(reads(&fake).len(), 2);
     }
 
     #[tokio::test(start_paused = true)]
