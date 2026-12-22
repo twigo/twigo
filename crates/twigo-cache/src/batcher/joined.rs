@@ -229,12 +229,30 @@ fn rows_of(query: &ListQuery) -> Query {
 
 impl Joined {
     async fn open(fake: Fake, budgets: Budgets, query: ListQuery) -> Self {
+        Self::with_window(fake, budgets, query, 100).await
+    }
+
+    async fn with_window(fake: Fake, budgets: Budgets, query: ListQuery, rows: u32) -> Self {
         let (hub, clients) = fake.hub(budgets);
-        let rows = hub.rows(rows_of(&query)).await.unwrap();
-        Self::spawn(fake, hub, clients, rows, &query)
+        let read = hub.rows(rows_of(&query)).await.unwrap();
+        let list = Self::unwindowed(fake, hub, clients, read, &query);
+        list.batcher.set_window(0, rows, false);
+        list
     }
 
     fn spawn(
+        fake: Fake,
+        hub: Hub,
+        clients: Arc<Clients>,
+        rows: Subscription<Row>,
+        query: &ListQuery,
+    ) -> Self {
+        let list = Self::unwindowed(fake, hub, clients, rows, query);
+        list.batcher.set_window(0, 100, false);
+        list
+    }
+
+    fn unwindowed(
         fake: Fake,
         hub: Hub,
         clients: Arc<Clients>,
@@ -251,7 +269,6 @@ impl Joined {
             Some(hub.join(&rows_of(query), through)),
             move |batch| sender.send(batch).is_ok(),
         );
-        batcher.set_window(0, 100, false);
         Self {
             fake,
             hub,
@@ -338,6 +355,39 @@ async fn a_deployments_list_counts_the_deployment_whose_pods_crash_as_failing_un
     list.fake
         .delete("pods", Some(NAMESPACE), "checkout-api-4-0");
     list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_shows_no_rows_counts_their_health_as_their_pods_change() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut list = Joined::with_window(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+        0,
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    for at in 0..2 {
+        pod(
+            &list.fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "Running",
+        );
+    }
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+    pod(
+        &list.fake,
+        "checkout-api-4-0",
+        ("ReplicaSet", "checkout-api-4"),
+        "ImagePullBackOff",
+    );
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
         .await;
 }
 
