@@ -5,11 +5,13 @@
 
 use std::convert::Infallible;
 use std::pin::pin;
+use std::time::Duration;
 
 use futures::{StreamExt, stream};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use tokio::time::timeout;
 use twigo_ipc::{CountedKind, IpcError, KindCount};
 use twigo_kinds::{Resource, Scope, segment};
 use twigo_kube::client::Clients;
@@ -21,6 +23,10 @@ use crate::request::{Collection, Format, Selectors};
 
 /// How many requests a count has under way at once.
 const AT_ONCE: usize = 8;
+
+/// How long a list has to answer, so that a server that holds one, as an aggregated API whose
+/// backend is gone may, costs the count its own number and no other's.
+const WITHIN: Duration = Duration::from_secs(5);
 
 /// How many objects of each of `kinds`, in their order, `namespaces` hold, or
 /// every namespace where there are none, each list read once with `clients`
@@ -74,13 +80,14 @@ async fn read(clients: &Clients, path: &str, jobs: &impl Jobs) -> KindCount {
         selectors: Selectors::NONE,
     };
     let mut total = Total::default();
-    match once::page_in(clients, &collection, &mut total, 1, None, jobs).await {
-        Ok(_) => KindCount::Counted {
+    let page = once::page_in(clients, &collection, &mut total, 1, None, jobs);
+    match timeout(WITHIN, page).await {
+        Ok(Ok(_)) => KindCount::Counted {
             count: total.count,
             whole: total.whole,
         },
-        Err(error) if class(error.code) == Class::Forbidden => KindCount::Refused,
-        Err(_) => KindCount::Unknown,
+        Ok(Err(error)) if class(error.code) == Class::Forbidden => KindCount::Refused,
+        Ok(Err(_)) | Err(_) => KindCount::Unknown,
     }
 }
 
@@ -346,6 +353,22 @@ mod tests {
             [KindCount::Unknown, KindCount::Unknown]
         );
         assert!(sent(&fake).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_the_server_holds_costs_its_own_kind_the_number_and_the_count_five_seconds() {
+        let fake = holding("services", &[("a", &["one"])]);
+        fake.state().metrics_takes = Duration::from_secs(60);
+        let kinds = [
+            kind("metrics.k8s.io", "pods", true),
+            kind("", "services", true),
+        ];
+        let from = tokio::time::Instant::now();
+        assert_eq!(
+            count_in(&fake, &kinds, &["a"]).await,
+            [KindCount::Unknown, counted(1)]
+        );
+        assert_eq!(from.elapsed().as_secs(), 5);
     }
 
     #[tokio::test(start_paused = true)]
