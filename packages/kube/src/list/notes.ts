@@ -22,6 +22,10 @@ export interface ListNote {
   readonly tooltip?: string;
 }
 
+/** Whether a note says that the list is not whole or not up to date, and not only that it takes its time. */
+export const isTrouble = ({ tone }: ListNote): boolean =>
+  tone === "warn" || tone === "error";
+
 /**
  * What a list says of itself before its filter (ARCHITECTURE 4.4), the worst
  * first: what keeps it from being whole or up to date, and what it leaves

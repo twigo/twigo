@@ -33,7 +33,7 @@ import {
 import { servedAs } from "../discovery";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
-import { ListNotes } from "./ListNotes";
+import { ListNotes, NOTES_FOLDS, type NotesFold } from "./ListNotes";
 import { listNotes, rowsOf } from "./notes";
 import { pinOf } from "./pin";
 import { stageFor } from "./stages";
@@ -43,13 +43,25 @@ const ORDER: readonly Health[] = ["error", "warn", "ok"];
 /**
  * What the actions give up as their room narrows, one more at each stage:
  * the filter field's key hint, the Group button's label, the words of what
- * the list says of itself, the filter field for an icon button, the health
- * filter for the choice it is on.
+ * the list says of itself, the filter field for an icon button, the words of
+ * trouble, the health filter for the choice it is on. Trouble outlasts the
+ * field: without its words the rows read as all there are, while the icon and
+ * its key still open the filter.
  */
-const STAGES = { keys: 1, group: 2, notes: 3, filter: 4, health: 5 } as const;
+const STAGES = {
+  keys: 1,
+  group: 2,
+  notes: 3,
+  filter: 4,
+  trouble: 5,
+  health: 6,
+} as const;
+
+const foldAt = (stage: number): NotesFold =>
+  stage >= STAGES.trouble ? 2 : stage >= STAGES.notes ? 1 : 0;
 
 /** What the list says of itself takes in the row, with the row's gap after it, `gap-2`. */
-const taking = (notes: HTMLElement | null) =>
+const taking = (notes: HTMLElement | null | undefined) =>
   notes ? notes.offsetWidth + 8 : 0;
 
 /** A health choice with its count written as the trigger shows it: `Failing 3`. */
@@ -167,10 +179,9 @@ function Actions({
   });
 
   const [row, setRow] = useState<HTMLDivElement | null>(null);
-  // What the list says of itself, as it shows, and in words and folded.
+  // What the list says of itself, as it shows, and at each of its folds.
   const shown = useRef<HTMLDivElement>(null);
-  const inWords = useRef<HTMLDivElement>(null);
-  const folded = useRef<HTMLDivElement>(null);
+  const copies = useRef<(HTMLDivElement | null)[]>([]);
   // What each stage's row takes, less what the list says of itself.
   const rests = useRef<number[]>([]);
   const [stage, setStage] = useState(0);
@@ -213,8 +224,7 @@ function Actions({
     rests.current[stage] = row.offsetWidth - taking(shown.current);
     if (stage === STAGES.health && shows) lastMeasured.current = last;
     const needs = rests.current.map(
-      (rest, at) =>
-        rest + taking(at < STAGES.notes ? inWords.current : folded.current),
+      (rest, at) => rest + taking(copies.current[foldAt(at)]),
     );
     const least = needs[STAGES.health];
     if (least !== undefined) {
@@ -302,10 +312,19 @@ function Actions({
     >
       {(notes.length > 0 || rows) && (
         <>
-          <ListNotes {...said} folded={stage >= STAGES.notes} ref={shown} />
+          <ListNotes {...said} fold={foldAt(stage)} ref={shown} />
           <div aria-hidden inert className="invisible absolute top-0 right-0">
-            <ListNotes {...said} folded={false} copy ref={inWords} />
-            <ListNotes {...said} folded copy ref={folded} />
+            {NOTES_FOLDS.map((fold) => (
+              <ListNotes
+                key={fold}
+                {...said}
+                fold={fold}
+                copy
+                ref={(copy) => {
+                  copies.current[fold] = copy;
+                }}
+              />
+            ))}
           </div>
         </>
       )}

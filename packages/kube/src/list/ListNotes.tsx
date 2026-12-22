@@ -8,28 +8,34 @@ import {
   TooltipTrigger,
   type Tone,
 } from "@twigo/ui";
-import type { ListNote, RowCount } from "./notes";
+import { isTrouble, type ListNote, type RowCount } from "./notes";
+
+/** What gives up its words with the room: nothing, all but trouble, and trouble too. */
+export const NOTES_FOLDS = [0, 1, 2] as const;
+export type NotesFold = (typeof NOTES_FOLDS)[number];
 
 /**
  * What a list says of itself before its filter, and how many rows it has.
- * `folded`, with no room for words, the notes are the dot of the first, the
- * worst, which has all of them as its name, and the rows are their number. As
- * a `copy` it is only the look, for the strip to measure.
+ * Folded, the notes are the dot of the first, the worst, which has all of them
+ * as its name, and the rows are their number; notes that begin with trouble
+ * fold last. As a `copy` it is only the look, for the strip to measure.
  */
 export function ListNotes({
   notes,
   rows,
-  folded,
+  fold,
   copy = false,
   ref,
 }: {
   notes: readonly ListNote[];
   rows: RowCount | undefined;
-  folded: boolean;
+  fold: NotesFold;
   copy?: boolean;
   ref?: Ref<HTMLDivElement>;
 }) {
   const [first] = notes;
+  const folded = fold > 0;
+  const dot = first && fold > (isTrouble(first) ? 1 : 0);
   const says = (...lines: (string | undefined)[]) =>
     copy ? [] : lines.filter((line) => line !== undefined);
   return (
@@ -37,32 +43,30 @@ export function ListNotes({
       ref={ref}
       className="flex w-max shrink-0 items-center gap-3 px-1 text-xs whitespace-nowrap text-support"
     >
-      {folded
-        ? first && (
-            <Told
-              lines={says(
-                ...notes.flatMap(({ text, tooltip }) => [text, tooltip]),
-              )}
-            >
-              <span className="flex size-4 items-center justify-center">
-                <Dot
-                  tone={first.tone ?? "idle"}
-                  moves={first.tone !== undefined && !copy}
-                  label={notes.map(({ text }) => text).join(", ")}
-                />
-              </span>
-            </Told>
-          )
-        : notes.map(({ text, tone, tooltip }) => (
-            <Told key={text} lines={says(tooltip)}>
-              <span className="flex items-center gap-1.5">
-                {tone && <Dot tone={tone} moves={!copy} />}
-                <TonedText tone={tone ?? "idle"} className="tabular-nums">
-                  {text}
-                </TonedText>
-              </span>
-            </Told>
-          ))}
+      {dot ? (
+        <Told
+          lines={says(...notes.flatMap(({ text, tooltip }) => [text, tooltip]))}
+        >
+          <span className="flex size-4 items-center justify-center">
+            <Dot
+              tone={first.tone ?? "idle"}
+              moves={first.tone !== undefined && !copy}
+              label={notes.map(({ text }) => text).join(", ")}
+            />
+          </span>
+        </Told>
+      ) : (
+        notes.map(({ text, tone, tooltip }) => (
+          <Told key={text} lines={says(tooltip)}>
+            <span className="flex items-center gap-1.5">
+              {tone && <Dot tone={tone} moves={!copy} />}
+              <TonedText tone={tone ?? "idle"} className="tabular-nums">
+                {text}
+              </TonedText>
+            </span>
+          </Told>
+        ))
+      )}
       {rows && (
         <Told lines={folded ? says(`${rows.total} ${rows.things}`) : []}>
           <span className="tabular-nums">

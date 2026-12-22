@@ -104,17 +104,20 @@ test("one row is counted by the kind discovery serves, whichever version it serv
   expect(notes()?.textContent).toBe("1 settings map");
 });
 
-test("with no room for words the notes are the dot of the first, named by them all, and the rows their number", () => {
-  render(
-    <ListNotes
-      folded
-      notes={[
-        { text: "Forbidden · 1 of 3 namespaces", tone: "error" },
-        { text: "Pods not read", tooltip: "Pods were not read: why" },
-      ]}
-      rows={{ total: "79", things: "deployments" }}
-    />,
-  );
+test("with no room for words the rows are their number and the notes the dot of the first, named by them all, which trouble becomes last", () => {
+  const says = {
+    notes: [
+      { text: "Forbidden · 1 of 3 namespaces", tone: "error" as const },
+      { text: "Pods not read", tooltip: "Pods were not read: why" },
+    ],
+    rows: { total: "79", things: "deployments" },
+  };
+  const { rerender } = render(<ListNotes {...says} fold={1} />);
+  expect(screen.getByText("Forbidden · 1 of 3 namespaces")).toBeTruthy();
+  expect(screen.getByText("deployments").className).toBe("sr-only");
+
+  rerender(<ListNotes {...says} fold={2} />);
+  expect(screen.queryByText("Forbidden · 1 of 3 namespaces")).toBeNull();
   const dot = screen.getByRole("img", {
     name: "Forbidden · 1 of 3 namespaces, Pods not read",
   });
@@ -122,7 +125,6 @@ test("with no room for words the notes are the dot of the first, named by them a
   expect(screen.getByRole("tooltip").textContent).toBe(
     "Forbidden · 1 of 3 namespaces\nPods not read\nPods were not read: why",
   );
-  expect(screen.getByText("deployments").className).toBe("sr-only");
 });
 
 test("a list that leaves namespaces out says of how many it is, and why on hover", async () => {

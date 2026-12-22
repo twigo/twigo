@@ -40,6 +40,7 @@ The list takes one row more.
 
 - A text on the light keeps 4.5:1, which `packages/ui/src/styles/roles.test.ts` holds for every role and all six context colours in both themes: the light is 18 % of the colour at the edge and ends 96 px under it, and support and quiet text on the title bar take `--support-lit` in it.
 - The right end gives way before the cluster's mode and the crumbs do, Go to first and what waits last ([decision](parts-give-way-by-width.md)).
+- The words of what is wrong with a list outlast its filter's field, which an icon and `/` still open: the bar said them in words at any width, and without them the rows read as all there are.
 - With the side bar hidden nothing counts for it, so a lost connection is then heard only from the views on screen: a list, the home, an object's page or a release's.
 
 ## Enforcement
