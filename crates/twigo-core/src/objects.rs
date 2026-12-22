@@ -232,7 +232,7 @@ impl Used {
             _ => HashSet::new(),
         };
         let reading = !wants.is_empty();
-        reader.want(wants);
+        reader.want_unasked(wants);
         let (settled, update) = read(reader);
         let uid = object.and_then(|object| object.meta.uid.clone());
         // An answer that lands between the check and the drain is in the update, not in `settled`.

@@ -16,7 +16,7 @@ use super::sample::{Sample, Samples};
 use super::{Api, Context, INTERVAL, Kind, worse};
 use crate::hub::Hub;
 use crate::rejected::Rejected;
-use crate::upstream::rest;
+use crate::upstream::{abandoned, rest};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -109,18 +109,17 @@ struct State {
     requests: HashMap<Scope, Request>,
     /// Those no reader wants any more whose try has the plugin run, until it ends.
     finishing: HashMap<Scope, Request>,
-    /// The scopes the cluster took no credential for, while it has answered no try and no reader
-    /// has asked since.
+    /// The scopes the cluster took no credential for, until it answers for them or a list asks.
     rejected: HashMap<Scope, Rejected>,
-    /// How many readers have asked.
+    /// How many lists have asked.
     asks: u64,
 }
 
 struct Member {
     wants: Wants,
-    /// It has wanted something, which is when it asks: one that scrolls on, or whose rows go
-    /// and come back, has asked before.
-    asked: bool,
+    /// It has wanted something since it joined. A list asks as it first does, so one that
+    /// scrolls on, or whose rows go and come back, does not.
+    wanted: bool,
     feed: Arc<Mutex<Pending>>,
 }
 
@@ -182,7 +181,7 @@ impl Pending {
 
 struct Request {
     answer: Option<Answer>,
-    /// A reader asked for the scope, which ends the wait after a credential failure.
+    /// Another reader wants the scope, which ends the wait after a credential failure.
     again: watch::Sender<()>,
     /// The try under way, or the last.
     tried: Option<Try>,
@@ -194,7 +193,7 @@ struct Try {
     rejected: Rejected,
     /// It takes only the credential the context keeps.
     kept: bool,
-    /// The readers that had asked as it began.
+    /// The lists that had asked as it began.
     asks: u64,
     /// Cancelled as it ends, or its task does.
     over: CancellationToken,
@@ -224,13 +223,13 @@ impl State {
             })
     }
 
-    /// The try over `clients` that has the plugin run, if one does.
-    fn renewal(&self, clients: &Clients) -> Option<&Try> {
+    /// The try that has the plugin run, if one does.
+    fn renewal(&self) -> Option<&Try> {
         self.requests
             .values()
             .chain(self.finishing.values())
             .filter_map(|request| request.tried.as_ref())
-            .find(|tried| tried.renews() && tried.rejected.of(clients))
+            .find(|tried| tried.renews())
     }
 
     fn begin(&mut self, scope: &Scope, clients: &Clients) -> (Try, DropGuard) {
@@ -296,7 +295,7 @@ impl Board {
             id,
             Member {
                 wants: Wants::default(),
-                asked: false,
+                wanted: false,
                 feed: Arc::clone(&feed),
             },
         );
@@ -309,20 +308,22 @@ impl Board {
         self.replan(&mut state);
     }
 
-    fn want(self: &Arc<Self>, id: u64, scopes: HashSet<Scope>) {
+    fn want(self: &Arc<Self>, id: u64, scopes: HashSet<Scope>, asks: bool) {
         let mut guard = self.state();
         let state = &mut *guard;
         let Some(member) = state.members.get_mut(&id) else {
             return;
         };
         let added: Vec<Scope> = scopes.difference(&member.wants.scopes).cloned().collect();
-        let asks = !member.asked && !scopes.is_empty();
-        member.asked |= asks;
+        let first = !member.wanted && !scopes.is_empty();
+        member.wanted |= first;
         member.wants = Wants::new(scopes);
         self.replan(state);
-        if asks {
-            state.asks += 1;
-            state.rejected.clear();
+        if first {
+            if asks {
+                state.asks += 1;
+                state.rejected.clear();
+            }
             for request in added.iter().filter_map(|want| state.serving(want)) {
                 request.again.send_replace(());
             }
@@ -356,7 +357,7 @@ impl Board {
         loop {
             let renewal = {
                 let mut state = self.state();
-                match state.renewal(clients) {
+                match state.renewal() {
                     None => return state.begin(scope, clients),
                     Some(renewal) => renewal.over.clone(),
                 }
@@ -370,7 +371,7 @@ impl Board {
         let mut guard = self.state();
         let state = &mut *guard;
         match failed {
-            // It ran no plugin for the reader that has asked meanwhile.
+            // It ran no plugin for the list that has asked meanwhile.
             Some(Failure::Unauthorized) if tried.kept && tried.asks != state.asks => {}
             Some(Failure::Unauthorized) => {
                 let rejected = tried.rejected.clone();
@@ -451,14 +452,14 @@ impl Board {
                     .map(|scope| (*scope).clone()),
             );
         }
-        // A try that has the plugin run goes on while a reader that asked is there, or each scope
+        // A try that has the plugin run goes on while a reader of usage is there, or each scope
         // that is scrolled past before its answer would run it anew.
         let dropped = state
             .requests
             .extract_if(|scope, _| !needed.contains(scope))
             .filter(|(_, request)| request.tried.as_ref().is_some_and(Try::renews));
         state.finishing.extend(dropped);
-        if !state.members.values().any(|member| member.asked) {
+        if !state.members.values().any(|member| member.wanted) {
             state.finishing.clear();
         }
         for scope in needed {
@@ -593,7 +594,7 @@ impl Board {
 /// A scope is asked again one interval after its last answer, whatever it was: a server that
 /// refuses is not worth more requests than one that answers. Clients abandoned meanwhile are
 /// followed as the hub's upstreams follow them, and a credential failure is waited out as they
-/// do ([`Rejected`]), or until a reader asks for the scope anew.
+/// do ([`Rejected`]), or until another reader wants the scope.
 async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
     let mut api = board.api.clone();
     let mut undecodable = Repeats::default();
@@ -618,8 +619,8 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 continue;
             }
         };
-        let abandoned = clients.connections().abandoned();
-        let (tried, fetched) = {
+        let over = clients.connections().abandoned();
+        let attempt = async {
             let _turn = board
                 .turns
                 .acquire()
@@ -633,9 +634,16 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 &*clients
             };
             let fetched = fetch(clients, board.kind, version, &scope, previous.as_deref()).await;
-            // Before `land`, which has the namespaces asked for as the cluster's scope is refused.
             board.end(&scope, &tried, under_way, fetched.as_ref().err().copied());
             (tried, fetched)
+        };
+        let (tried, fetched) = tokio::select! {
+            biased;
+            () = abandoned(&clients) => {
+                board.state().finishing.remove(&scope);
+                continue;
+            }
+            ended = attempt => ended,
         };
         let refused = matches!(fetched, Err(Failure::Unauthorized));
         match fetched {
@@ -643,7 +651,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 if let Some(followed) = undecodable.ended() {
                     tracing::info!(context = %board.context, followed, "metrics-server's answer decodes again");
                 }
-                board.land(&scope, MetricsState::Ready, samples, Some(&abandoned));
+                board.land(&scope, MetricsState::Ready, samples, Some(&over));
             }
             Err(failure) => {
                 if failure == Failure::Undecodable && undecodable.failed() {
@@ -653,7 +661,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                     Failure::Forbidden => MetricsState::Forbidden,
                     _ => MetricsState::Unavailable,
                 };
-                board.land(&scope, health, Samples::default(), Some(&abandoned));
+                board.land(&scope, health, Samples::default(), Some(&over));
             }
         }
         let pause = async {
@@ -700,8 +708,19 @@ impl Reader {
 
     /// A scope no reader wants stops being polled at once, with no linger.
     pub fn want(&mut self, scopes: HashSet<Scope>) {
+        self.set(scopes, true);
+    }
+
+    /// As [`want`](Self::want), with nobody asking for the plugin to run again: the details
+    /// have a reader for each row they rest on.
+    pub fn want_unasked(&mut self, scopes: HashSet<Scope>) {
+        self.set(scopes, false);
+    }
+
+    fn set(&mut self, scopes: HashSet<Scope>, asks: bool) {
         if scopes != self.wants {
-            self.context.board(self.kind).want(self.id, scopes.clone());
+            let board = self.context.board(self.kind);
+            board.want(self.id, scopes.clone(), asks);
             self.wants = scopes;
         }
     }

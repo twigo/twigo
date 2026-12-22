@@ -17,8 +17,8 @@ use twigo_core::testing::{self, Cluster};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
     Ack, Cell, ContextAuth, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState,
-    OpenRelease, PluginStatus, ReleaseListQuery, ReleaseParts, ReleaseRef, SetWindow, Sort,
-    SubscriptionId, ViewState,
+    ObjectParts, ObjectQuery, OpenObject, OpenRelease, PluginStatus, ReleaseListQuery,
+    ReleaseParts, ReleaseRef, SetParts, SetWindow, Sort, SubscriptionId, ViewState,
 };
 
 use crate::Plugin;
@@ -54,11 +54,7 @@ impl List {
     ) -> Self {
         let query = ListQuery {
             space: "kind-p".to_owned(),
-            gvr: Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: resource.to_owned(),
-            },
+            gvr: core_resource(resource),
             namespaced: true,
             namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
             label_selector: None,
@@ -172,6 +168,14 @@ impl List {
     }
 }
 
+fn core_resource(resource: &str) -> Gvr {
+    Gvr {
+        group: String::new(),
+        version: "v1".to_owned(),
+        resource: resource.to_owned(),
+    }
+}
+
 /// A core whose context `kind-p` signs in with `plugin`, which the person trusts, and its window,
 /// in front.
 async fn trusting(
@@ -240,6 +244,39 @@ async fn opens(
         list.until(ViewState::Unauthorized, None).await;
     }
     (resources, Some(list))
+}
+
+fn overview(usage: bool) -> ObjectParts {
+    ObjectParts {
+        overview: true,
+        usage,
+        ..ObjectParts::default()
+    }
+}
+
+/// Opens the pod `p` of `namespace`, with its usage.
+async fn opens_pod(core: &Started, main: &Arc<Window>, namespace: &str) -> SubscriptionId {
+    let object = ObjectQuery {
+        space: "kind-p".to_owned(),
+        gvr: core_resource("pods"),
+        namespaced: true,
+        namespace: Some(namespace.to_owned()),
+        name: "p".to_owned(),
+    };
+    let parts = overview(true);
+    let request = OpenObject { object, parts };
+    let (sender, mut sent) = mpsc::unbounded_channel();
+    let id = core
+        .object_open(main, request, move |batch| sender.send(batch.seq).is_ok())
+        .await
+        .unwrap();
+    let page = Arc::clone(main);
+    tokio::spawn(async move {
+        while let Some(seq) = sent.recv().await {
+            let _closed = page.object_ack(Ack { id, seq });
+        }
+    });
+    id
 }
 
 /// Pods in `count` namespaces, whose usage the cluster takes no credential for, and where it is
@@ -351,8 +388,12 @@ async fn tried_unasked(fake: &Fake, paths: &[&str]) {
 /// Ends each pause before a try that nobody asks for, and every timeout of whatever else runs in
 /// the test.
 async fn a_minute_passes() {
+    passes(Duration::from_mins(1)).await;
+}
+
+async fn passes(time: Duration) {
     tokio::time::pause();
-    tokio::time::advance(Duration::from_mins(1)).await;
+    tokio::time::advance(time).await;
     tokio::time::resume();
 }
 
@@ -544,6 +585,20 @@ async fn another_plugin_in_the_kubeconfig_is_run_for_what_the_cluster_refused() 
 }
 
 #[tokio::test]
+async fn a_list_of_all_namespaces_waits_for_no_plugin_the_kubeconfig_names_no_more() {
+    let [plugin, other] = [r#"{"token":"t"}"#, r#"{"token":"u"}"#].map(Plugin::new);
+    let cluster = Cluster::default();
+    let data = tempfile::tempdir().unwrap();
+    plugin.hold(true);
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut secrets = List::open(&core, &main, "secrets", &[]).await;
+    testing::until("it runs", || plugin.runs() == 1).await;
+
+    names(&core, data.path(), &other).await;
+    secrets.until(ViewState::Ready, None).await;
+}
+
+#[tokio::test]
 async fn a_list_rbac_refused_since_has_the_plugin_run_for_the_next_refusal_of_its_credential() {
     let plugin = Plugin::new(r#"{"token":"t"}"#);
     let cluster = Cluster::default();
@@ -637,7 +692,11 @@ async fn usage_refused_for_the_credential_runs_the_plugin_once_for_each_who_asks
     })
     .await;
     tried_unasked(fake, shown).await;
-    assert_eq!(plugin.runs(), 5, "and one for who sorted a list by it");
+    assert_eq!(
+        plugin.runs(),
+        5,
+        "and one for who opened a list sorted by it"
+    );
 
     fake.state().unauthorized.remove(everywhere);
     tried_unasked(fake, &[everywhere]).await;
@@ -716,23 +775,115 @@ async fn usage_waits_for_no_try_with_the_kept_credential() {
 }
 
 #[tokio::test]
+async fn the_details_of_one_row_after_another_run_no_plugin_for_usage_the_cluster_refused() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let paths = refused_usage(fake, 3);
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &[]).await;
+    pods.until(ViewState::Ready, None).await;
+    pods.shows(0..3, true);
+    pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
+        .await;
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
+
+    for at in 0..paths.len() {
+        let again = asked_again(fake, &paths[at..=at]);
+        let id = opens_pod(&core, &main, &format!("n{at:02}")).await;
+        testing::until("its usage is asked for at once", again).await;
+        main.object_close(id).unwrap();
+    }
+    tried_unasked(fake, &paths).await;
+    assert_eq!(plugin.runs(), 2);
+}
+
+#[tokio::test]
+async fn a_page_hidden_by_the_browser_signs_in_no_more_as_it_comes_back() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let path = &*refused_usage(fake, 1)[0];
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &[]).await;
+    pods.until(ViewState::Ready, None).await;
+
+    plugin.hold(true);
+    let id = opens_pod(&core, &main, "n00").await;
+    let shows = |usage| {
+        let parts = overview(usage);
+        main.object_set_parts(SetParts { id, parts }).unwrap();
+    };
+    testing::until("it runs after the 401", || plugin.runs() == 2).await;
+    shows(false);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    tried(fake, &[path], async { plugin.hold(false) }).await;
+    tried(fake, &[path], async { shows(true) }).await;
+    tried_unasked(fake, &[path]).await;
+    assert_eq!(plugin.runs(), 2);
+}
+
+#[tokio::test]
 async fn usage_waits_for_no_plugin_the_kubeconfig_names_no_more() {
     let [plugin, other] = [r#"{"token":"t"}"#, r#"{"token":"u"}"#].map(Plugin::new);
     let cluster = Cluster::default();
     let fake = &cluster.fake;
-    let paths = refused_usage(fake, 2);
+    let paths = refused_usage(fake, 5);
     let data = tempfile::tempdir().unwrap();
     let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
     let mut pods = List::open(&core, &main, "pods", &[]).await;
     pods.until(ViewState::Ready, None).await;
     plugin.hold(true);
-    pods.shows(0..1, true);
+    pods.shows(0..4, true);
     testing::until("it runs after the 401", || plugin.runs() == 2).await;
 
     answer(fake, &[], None);
     names(&core, data.path(), &other).await;
-    tried(fake, &[&paths[1]], async { pods.shows(1..2, true) }).await;
+    tried(fake, &[&paths[4]], async { pods.shows(4..5, true) }).await;
     assert_eq!(plugin.runs(), 2, "it runs still");
+}
+
+#[tokio::test]
+async fn usage_runs_no_plugin_the_kubeconfig_names_no_more_as_the_window_comes_back() {
+    let a_flush = Duration::from_millis(200);
+    for in_view in [true, false] {
+        let [plugin, other] = [r#"{"token":"t"}"#, r#"{"token":"u"}"#].map(Plugin::new);
+        let cluster = Cluster::default();
+        let fake = &cluster.fake;
+        let path = &*refused_usage(fake, 1)[0];
+        answer(fake, &[], None);
+        let data = tempfile::tempdir().unwrap();
+        let (core, windows, main) = trusting(&plugin, &cluster, data.path()).await;
+        let mut pods = List::open(&core, &main, "pods", &[]).await;
+        pods.until(ViewState::Ready, None).await;
+        pods.shows(0..1, true);
+        pods.until(ViewState::Ready, Some(MetricsState::Ready))
+            .await;
+
+        windows.focus("main", false);
+        answer(fake, &[path], Some(StatusCode::UNAUTHORIZED));
+        a_minute_passes().await;
+        let waits = |status: &PluginStatus| matches!(status, PluginStatus::Waiting);
+        plugin_is(&core, &main, waits).await;
+        pods.shows(0..1, in_view);
+        tokio::time::sleep(a_flush).await;
+        let asked = fake.count(path);
+        names(&core, data.path(), &other).await;
+        tokio::time::sleep(a_flush).await;
+        windows.focus("main", true);
+        testing::until("the next one runs", || {
+            other.runs() > 0 && (fake.count(path) > asked) == in_view
+        })
+        .await;
+        tokio::time::sleep(a_flush * 2).await;
+        a_minute_passes().await;
+        tokio::time::sleep(a_flush).await;
+        assert_eq!(plugin.runs(), 1);
+        assert_eq!(fake.count(path) > asked, in_view);
+    }
 }
 
 #[tokio::test]
@@ -830,13 +981,41 @@ async fn usage_runs_the_plugin_for_the_next_refusal_only_once_the_cluster_took_i
     tried_unasked(fake, &[scrolled]).await;
     assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
 
-    answer(fake, &paths, None);
-    a_minute_passes().await;
-    pods.until(ViewState::Ready, Some(MetricsState::Ready))
+    for (answers, says, runs) in [
+        (None, MetricsState::Ready, 3),
+        (Some(StatusCode::FORBIDDEN), MetricsState::Forbidden, 4),
+    ] {
+        answer(fake, &paths, answers);
+        a_minute_passes().await;
+        pods.until(ViewState::Ready, Some(says)).await;
+        answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+        a_minute_passes().await;
+        testing::until("it runs for the next refusal", || plugin.runs() == runs).await;
+        pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn usage_refused_for_one_namespace_runs_no_plugin_as_the_cluster_answers_for_another() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let paths = refused_usage(fake, 2);
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &[]).await;
+    pods.until(ViewState::Ready, None).await;
+    pods.shows(0..2, true);
+    pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
         .await;
-    answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
-    a_minute_passes().await;
-    testing::until("it runs for the next refusal", || plugin.runs() == 3).await;
+
+    answer(fake, &[&paths[1]], Some(StatusCode::UNAUTHORIZED));
+    for _ in 0..12 {
+        passes(Duration::from_secs(16)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
 }
 
 #[tokio::test]

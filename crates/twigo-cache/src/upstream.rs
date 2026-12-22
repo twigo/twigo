@@ -730,13 +730,7 @@ where
         };
         let mut retired = clients.connections().retired();
         retired.mark_unchanged();
-        // Abandoned clients say so to whoever looks, however late.
-        let mut abandoned = clients.connections().abandoned();
-        let mut abandoned = std::pin::pin!(async move {
-            if abandoned.wait_for(|abandoned| *abandoned).await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        });
+        let mut abandoned = std::pin::pin!(abandoned(clients));
         let start = match listing {
             Some(_) => WatchFrom::InitialEvents,
             None => WatchFrom::ResourceVersion(&from),
@@ -1013,11 +1007,20 @@ where
 /// Waits `delay` out, or until the context has other clients than `clients`,
 /// of which what these met says nothing: they may reach another cluster.
 pub(crate) async fn rest(clients: &Clients, delay: Duration) {
-    let mut abandoned = clients.connections().abandoned();
     tokio::select! {
         () = tokio::time::sleep(delay) => {}
-        _ = abandoned.wait_for(|abandoned| *abandoned) => {}
+        () = abandoned(clients) => {}
     }
+}
+
+/// Waits until the context has other clients than `clients`, which say so to whoever looks,
+/// however late. A request over them may wait for a plugin the kubeconfig names no more.
+pub(crate) async fn abandoned(clients: &Clients) {
+    let mut abandoned = clients.connections().abandoned();
+    abandoned
+        .wait_for(|abandoned| *abandoned)
+        .await
+        .expect("the clients hold their connections");
 }
 
 /// Marks an upstream as holding a watch while the guard lives.
