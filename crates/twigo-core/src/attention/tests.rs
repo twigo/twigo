@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use http::StatusCode;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -10,6 +11,7 @@ use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Connect, ConnectError, Hub, LINGER};
 use twigo_ipc::{Cause, Change, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
 use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::errors::Class;
 
 use super::*;
 
@@ -301,6 +303,42 @@ async fn a_query_that_waits_on_a_list_answers_connecting_after_three_seconds() {
         "{:?}",
         answer.status
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_query_of_all_namespaces_answers_at_once_where_the_cluster_takes_no_credentials() {
+    let fake = cluster();
+    {
+        let mut state = fake.state();
+        state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
+        state.unauthorized.insert("/api/v1/namespaces".to_owned());
+    }
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let started = Instant::now();
+    let answer = read_once(&hub, CONTEXT.to_owned(), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(answer.status, ViewState::Unauthorized);
+    assert!(started.elapsed() < SETTLE, "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_query_answers_at_once_why_the_clients_of_its_context_cannot_be_had() {
+    let error = IpcError::new(
+        ErrorCode::CredentialsUntrusted,
+        "Twigo runs aws only once you trust it",
+    );
+    let cause = ConnectError::new(error.clone(), Class::Credential { unanswered: false });
+    let hub = Hub::new(Arc::new(move |_context| {
+        let cause = cause.clone();
+        Box::pin(async move { Err(cause) })
+    }));
+    let started = Instant::now();
+    let answer = read_once(&hub, CONTEXT.to_owned(), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(answer.status, ViewState::Error { error });
+    assert!(started.elapsed() < SETTLE, "{:?}", started.elapsed());
 }
 
 fn said(spans: &[Span]) -> String {

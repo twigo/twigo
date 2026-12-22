@@ -177,12 +177,11 @@ impl Hub {
     }
 
     /// How many named namespaces a list of the context may take an upstream
-    /// each for, a quarter of the watches the context may hold now; none if
-    /// its clients cannot be had.
-    async fn share(&self, context: &str) -> Option<usize> {
-        let clients = self.clients(context).await.ok()?;
+    /// each for, a quarter of the watches the context may hold now.
+    async fn share(&self, context: &str) -> Result<usize, ConnectError> {
+        let clients = self.clients(context).await?;
         let capacity = clients.usage().borrow().capacity;
-        Some(capacity / SHARE)
+        Ok(capacity / SHARE)
     }
 
     /// The rows of a resource in the query's namespaces, unless a name

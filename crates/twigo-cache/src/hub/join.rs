@@ -12,7 +12,7 @@ use std::task::Poll;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, Part, Parts, PodsJoin, ViewState};
 use twigo_kinds::{PODS, REPLICA_SETS, Reach};
@@ -80,7 +80,8 @@ pub struct Read {
     pub pods: Option<Delta<Row>>,
     pub replica_sets: Option<Delta<Row>>,
     pub state: PodsJoin,
-    /// The least ready of the pods and the ReplicaSets it reads, `connecting` while it opens them.
+    /// The least ready of the pods and the ReplicaSets it reads, `connecting` while it opens them
+    /// and is not refused.
     pub status: ViewState,
     /// What it reads has listed or been refused, so nothing more is on its way; true where it
     /// reads none.
@@ -90,6 +91,9 @@ pub struct Read {
 pub struct Join {
     state: PodsJoin,
     opening: Option<Opening>,
+    /// Why the opening has yet to come to anything, where the pods' own subscription would call
+    /// that a refusal.
+    refused: watch::Receiver<Option<IpcError>>,
     held: Option<Held>,
     /// The namespaces whose ReplicaSets the cluster refused, whose pods it leaves out, as it
     /// cannot say whose they are.
@@ -106,6 +110,9 @@ impl Join {
                 Opened::PastShare => self.state = PodsJoin::PastShare,
                 Opened::Refused(error) => self.state = PodsJoin::Refused { error },
             }
+        } else if self.opening.is_some() {
+            let refused = self.refused.borrow().clone();
+            self.state = refused.map_or(PodsJoin::Read, |error| PodsJoin::Refused { error });
         }
         let Some(held) = &self.held else {
             let opening = self.state == PodsJoin::Read;
@@ -282,11 +289,13 @@ impl Hub {
             Through::Itself => Some(rows.clone()),
             Through::ReplicaSets => Some(query(&REPLICA_SETS)),
         };
+        let (refuse, refused) = watch::channel(None);
         Join {
             state: PodsJoin::Read,
             opening: Some(Opening::Asked(
-                async move { hub.open(pods, replica_sets, through).await }.boxed(),
+                async move { hub.open(pods, replica_sets, through, &refuse).await }.boxed(),
             )),
+            refused,
             held: None,
             unowned: Vec::new(),
         }
@@ -295,17 +304,25 @@ impl Hub {
     /// Subscribes to `pods`, and to `replica_sets`, unless either would take an upstream for more
     /// namespaces than the share of the context's watches that a list may take: those it names,
     /// or for all namespaces those it resolves to. The ReplicaSets of a ReplicaSet's rows are
-    /// those rows' own, whose upstreams the rows already hold, so only its pods count.
-    async fn open(&self, pods: Query, replica_sets: Option<Query>, through: Through) -> Opened {
+    /// those rows' own, whose upstreams the rows already hold, so only its pods count. It asks
+    /// until it knows, and `refuse` tells what it was refused meanwhile.
+    async fn open(
+        &self,
+        pods: Query,
+        replica_sets: Option<Query>,
+        through: Through,
+        refuse: &watch::Sender<Option<IpcError>>,
+    ) -> Opened {
         let mut namespaces = pods.namespaces.clone();
         namespaces.sort();
         namespaces.dedup();
         if namespaces.len() != 1 {
             let mut backoff = backoff();
             let share = loop {
-                if let Some(share) = self.share(&pods.context).await {
-                    break share;
-                }
+                match self.share(&pods.context).await {
+                    Ok(share) => break share,
+                    Err(cause) => refuse.send_replace(Some(cause.into_error())),
+                };
                 tokio::time::sleep(
                     backoff
                         .next()
@@ -317,7 +334,7 @@ impl Hub {
                 let counted = replica_sets
                     .as_ref()
                     .filter(|_| through == Through::ReplicaSets);
-                self.all_past(&pods, counted, share).await
+                self.all_past(&pods, counted, share, refuse).await
             } else {
                 namespaces.len() > share
             };
@@ -344,8 +361,14 @@ impl Hub {
     /// pods are within it, since a list past it reads neither; but where what the pods resolve to
     /// is not kept and the cluster has no more namespaces than `share`, neither can be past it,
     /// and their subscriptions resolve both at once.
-    async fn all_past(&self, pods: &Query, replica_sets: Option<&Query>, share: usize) -> bool {
-        let mut resolving = pin!(self.resolved_past(pods, share));
+    async fn all_past(
+        &self,
+        pods: &Query,
+        replica_sets: Option<&Query>,
+        share: usize,
+        refuse: &watch::Sender<Option<IpcError>>,
+    ) -> bool {
+        let mut resolving = pin!(self.resolved_past(pods, share, refuse));
         let Some(replica_sets) = replica_sets else {
             return resolving.await;
         };
@@ -362,13 +385,21 @@ impl Hub {
                 resolving.await
             }
         };
-        pods_past || self.resolved_past(replica_sets, share).await
+        pods_past || self.resolved_past(replica_sets, share, refuse).await
     }
 
     /// Whether a subscription to all namespaces of `query` would take an upstream for more
     /// namespaces than `share`: one for each a review allows, where the person may not list the
     /// resource cluster-wide.
-    async fn resolved_past(&self, query: &Query, share: usize) -> bool {
-        self.resolved(query, |_| ()).await.allowed.len() > share
+    async fn resolved_past(
+        &self,
+        query: &Query,
+        share: usize,
+        refuse: &watch::Sender<Option<IpcError>>,
+    ) -> bool {
+        let waits = |waiting: ViewState| {
+            refuse.send_replace(waiting.refusal());
+        };
+        self.resolved(query, waits).await.allowed.len() > share
     }
 }
