@@ -10,13 +10,12 @@ import {
   symbolsProvider,
 } from "./quickaccess/providers";
 import { TOGGLE_SIDE_BAR } from "./parts/sideBar";
-import { useChordEntries, useSpaceEntries } from "./parts/StatusItems";
-import { useShellEnvironmentEntries } from "./parts/shellEnvironment";
+import { registerShellEnvironmentWaits } from "./parts/shellEnvironmentWaits";
 import {
   RETRY_SHELL_ENVIRONMENT,
   SHOW_SHELL_ENVIRONMENT,
 } from "./parts/shellEnvironmentIds";
-import { useCredentialEntries } from "./parts/credentials/credentialEntries";
+import { registerCredentialWaits } from "./parts/credentials/credentialWaits";
 import { registerAgents } from "./agents/register";
 import { registerListCommands } from "./lists/commands";
 import { CLOSE_SPACE, registerCloseSpace } from "./spaces/closeCommand";
@@ -31,7 +30,7 @@ import {
   UNDO,
   UNDOABLE,
 } from "./operations/service";
-import { useOperationEntries } from "./operations/entries";
+import { registerOperationWaits } from "./operations/waits";
 
 /** The last key of each is the one that menus and the palette show. */
 const ZOOM: readonly {
@@ -60,9 +59,9 @@ const ZOOM: readonly {
   },
 ];
 
-/** The workbench's own commands, keys and status-bar items, through the same registries as any feature. */
+/** The workbench's own commands, keys and what of it waits for the person, through the same registries as any feature. */
 export function registerCore(workbench: Workbench): void {
-  const { commands, keybindings, spaces, editors, views, quickAccess, menus } =
+  const { commands, keybindings, spaces, editors, quickAccess, menus } =
     workbench;
   const rules: KeybindingRule[] = [];
 
@@ -356,18 +355,9 @@ export function registerCore(workbench: Workbench): void {
     });
   }
 
-  views.registerStatusBarItem({
-    id: "workbench.space",
-    alignment: "left",
-    priority: 1000,
-    useEntries: useSpaceEntries,
-  });
-  views.registerStatusBarItem({
-    id: "workbench.operations",
-    alignment: "left",
-    priority: 180,
-    useEntries: useOperationEntries,
-  });
+  registerCredentialWaits(workbench);
+  registerShellEnvironmentWaits(workbench);
+  registerOperationWaits(workbench);
   commands.register({
     id: CANCEL_COUNTDOWN,
     title: "Cancel the Countdown",
@@ -399,14 +389,8 @@ export function registerCore(workbench: Workbench): void {
       when: `${COUNTING_DOWN} && !inputFocus`,
     },
   ]);
-  views.registerStatusBarItem({
-    id: "workbench.chord",
-    alignment: "right",
-    priority: 100,
-    useEntries: useChordEntries,
-  });
 
-  const { shellEnvironment } = workbench;
+  const { shellEnvironment, waits } = workbench;
   commands.register({
     id: RETRY_SHELL_ENVIRONMENT,
     title: "Retry Loading the Shell Environment",
@@ -420,19 +404,7 @@ export function registerCore(workbench: Workbench): void {
     category: "Shell Environment",
     enablement: "shellEnvironment == failed",
     run: () => {
-      shellEnvironment.setDetailsOpen(true);
+      waits.show(true);
     },
-  });
-  views.registerStatusBarItem({
-    id: "workbench.shellEnvironment",
-    alignment: "left",
-    priority: 200,
-    useEntries: useShellEnvironmentEntries,
-  });
-  views.registerStatusBarItem({
-    id: "workbench.credentials",
-    alignment: "left",
-    priority: 190,
-    useEntries: useCredentialEntries,
   });
 }

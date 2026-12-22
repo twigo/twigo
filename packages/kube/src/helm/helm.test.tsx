@@ -156,14 +156,12 @@ test("a release whose request failed keeps the label's status and tone, with a m
   expect(rowOf("epsilon", "payments").dataset.tone).toBe("error");
 });
 
-test("a release that cannot be read counts as failing in the health filter and the status bar, and its filter shows it", async () => {
+test("a release that cannot be read counts as failing in the health filter, which shows it", async () => {
   const fake = await listed();
   const health = (name: string) =>
     screen.getByRole("button", { name: new RegExp(`^${name}`) });
   expect(health("Failing").textContent).toBe("Failing2");
   expect(health("Healthy").textContent).toBe("Healthy3");
-  expect(screen.getByText("2 failing")).toBeTruthy();
-  expect(screen.getByText("6 Helm releases")).toBeTruthy();
   fireEvent.click(health("Failing"));
   await settle(4);
   expect(fake.requests("list_set_view")).toHaveLength(1);

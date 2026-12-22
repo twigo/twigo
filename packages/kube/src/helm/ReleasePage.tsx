@@ -28,6 +28,7 @@ import {
   useScopeKeys,
   useWorkbench,
 } from "@twigo/workbench";
+import { lostBy, useLost } from "../connection";
 import { useResources } from "../discovery";
 import { yamlOfObject } from "../edit/object";
 import { ObjectHeader } from "../object/ObjectHeader";
@@ -222,6 +223,11 @@ export function ReleasePage({
       },
     },
     editorShown,
+  );
+  useLost(
+    services.connections,
+    release.space,
+    editorShown ? lostBy(snapshot.status, HELM_RELEASES) : undefined,
   );
   const { revision, previous, epoch } = snapshot;
   const shown = states.shown(uri, epoch);

@@ -6,8 +6,9 @@ import {
   type ListQuery,
   type ValueCount,
 } from "@twigo/protocol";
+import { lostIn, type Connections } from "../connection";
 import { kindKey } from "../kinds";
-import { Asked, mapOf } from "./wanted";
+import { Asked, mapOf, type Host } from "./wanted";
 
 /** The kinds whose trouble the side bar says, by `group/resource`: these always, */
 export const ALWAYS_LIVE: readonly string[] = ["/pods", "/nodes"];
@@ -65,6 +66,12 @@ export class LiveCounts extends Asked<Counted> {
   readonly #allowed = new Map<string, Map<string, boolean>>();
   /** The access review on its way for each space. */
   readonly #reviews = new Map<string, object>();
+  readonly #connections: Connections;
+
+  constructor(workbench: Host, connections: Connections) {
+    super(workbench);
+    this.#connections = connections;
+  }
 
   /** Its lists close with the next ask, which names none while the space's resources are not known. */
   override forget(space: string): void {
@@ -124,6 +131,7 @@ export class LiveCounts extends Asked<Counted> {
     for (const [id, open] of this.#open) {
       if (!which(open, id)) continue;
       open.view.close();
+      this.#connections.say(open.view, open.space, undefined);
       this.#open.delete(id);
     }
   }
@@ -134,7 +142,9 @@ export class LiveCounts extends Asked<Counted> {
     const asked = JSON.stringify(query);
     view.setWindow(0, 0);
     view.subscribe(() => {
-      const { status, total, counts } = view.getSnapshot();
+      const snapshot = view.getSnapshot();
+      const { status, total, counts } = snapshot;
+      this.#connections.say(view, space, lostIn(snapshot, query.gvr));
       if (showsRows(status)) this.#set(space, id, asked, { total, counts });
       else if (isRefused(status)) this.#set(space, id, asked, null);
     });

@@ -59,6 +59,13 @@ export class Forwards {
     return this.ofSpace(space).filter(({ state }) => state.state !== "stopped");
   }
 
+  /** A space's forwards that failed: not those that the cluster's mode refuses, which have ended. */
+  failed(space: string): readonly Forward[] {
+    return this.ofSpace(space).filter(
+      ({ state }) => state.state === "failed" && !state.error.blocked,
+    );
+  }
+
   /** The forward the space's list has selected, while it exists. */
   selected(space: string): ForwardId | undefined {
     const id = this.#selected.get(space);

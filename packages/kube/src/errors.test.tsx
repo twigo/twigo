@@ -180,6 +180,7 @@ test("a space whose discovery failed says why and its code on its connection", a
       tone: "error",
       label:
         "The cluster refused the connection: Connection refused (os error 61) · connect.refused",
+      trouble: "unreachable",
     });
   });
 });

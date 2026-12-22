@@ -689,17 +689,29 @@ test.each(THEMES)(
   },
 );
 
-const SIDE_BAR = "../../../workbench/src/styles.css";
-const inSideBar = (pattern: RegExp) => Number(classOf(SIDE_BAR, pattern));
-const WASH = inSideBar(
-  /\.twigo-side\[data-color\] \{[^}]*?var\(--twigo-context\) (\d+)%/,
+const WORKBENCH = "../../../workbench/src/styles.css";
+const BAR_BUTTON = "../../../workbench/src/parts/barButton.ts";
+const inWorkbench = (pattern: RegExp) => Number(classOf(WORKBENCH, pattern));
+
+/** A gradient down from the window's top: the share of the context's colour there, and where none is left. */
+const gradientOf = (rule: string) => ({
+  most: inWorkbench(
+    new RegExp(String.raw`${rule} \{[^}]*?var\(--twigo-context\) (\d+)%`),
+  ),
+  end: inWorkbench(new RegExp(String.raw`${rule} \{[^}]*?transparent (\d+)px`)),
+});
+const WASH = gradientOf(String.raw`\.twigo-side\[data-color\]`);
+const LIT_BAR = String.raw`\.twigo-titlebar\[data-color\]\[data-strong\]`;
+const LIGHT = gradientOf(
+  String.raw`\.twigo-side\[data-color\]\[data-strong\],\s*${LIT_BAR}`,
 );
-const WASH_END = inSideBar(
-  /\.twigo-side\[data-color\] \{[^}]*?transparent (\d+)px/,
-);
-const CARD = inSideBar(
+const CARD = inWorkbench(
   /\.twigo-side\[data-color\] \.twigo-side-active::before \{[^}]*?var\(--twigo-context\) (\d+)%/,
 );
+const CHIP = inWorkbench(
+  /\.twigo-mode-chip \{[^}]*?var\(--twigo-context\) (\d+)%/,
+);
+const CONTROL_TOP = 6;
 const CAPTION_TOP = 42;
 const ROW_TOP = 68;
 const CHIP_TOP = 90;
@@ -712,8 +724,43 @@ const CONTEXT_COLOURS = [
   "purple",
 ] as const;
 
+const tintedWith = (
+  context: (typeof CONTEXT_COLOURS)[number],
+  percent: number,
+  theme: Theme,
+  under: Color,
+) => {
+  const tint = colour(`var(--context-${context})`, theme);
+  tint.alpha = percent / 100;
+  return over(tint, under);
+};
+const shareAt = ({ most, end }: typeof WASH, top: number) =>
+  (most * (end - top)) / end;
+
+const troubles = (what: string, theme: Theme, under: Color) =>
+  TONES.map((tone) =>
+    reading(
+      `the words of a cluster in ${tone} on ${what}`,
+      under.contrast(
+        eightBit(
+          colour(
+            classOf(
+              WORKBENCH,
+              new RegExp(
+                String.raw`\.twigo-mode-trouble\[data-trouble="${tone}"\] \{\s*color: ([^;]+);`,
+              ),
+            ),
+            theme,
+          ),
+        ),
+        "WCAG21",
+      ),
+      4.5,
+    ),
+  );
+
 test.each(THEMES)(
-  "%s: in the side bar of each cluster colour, the roles read at 4.5:1 and its quiet icons at 3:1 on the wash where the caption and a row stand, and what stands on the active cluster's card reads at 4.5:1 on the wash and past it, its mode hovered too",
+  "%s: in the side bar of each cluster colour, under the light of a production one too, the roles read at 4.5:1 and its quiet icons at 3:1 where the caption and a row stand, and what stands on the active cluster's card reads at 4.5:1 there and past it, its mode or its trouble hovered too",
   (theme) => {
     const hovered = (under: Color) =>
       over(colour("var(--row-hover)", theme), under);
@@ -729,54 +776,58 @@ test.each(THEMES)(
       inks: readonly string[],
     ) => [
       ...texts(`the first line of ${what}`, line, ["strong", "error"]),
-      ...texts(`the chip of ${what}`, chip, ["support", ...inks]),
-      ...texts(`the hovered chip of ${what}`, hovered(chip), [
-        "support",
-        ...inks,
+      ...(
+        [
+          [`the chip of ${what}`, chip],
+          [`the hovered chip of ${what}`, hovered(chip)],
+        ] as const
+      ).flatMap(([on, fill]) => [
+        ...texts(on, fill, ["support", ...inks]),
+        ...troubles(on, theme, fill),
       ]),
     ];
     const found = CONTEXT_COLOURS.flatMap((context) => {
-      const mixed = (percent: number, under: Color) =>
-        over(
-          colour(
-            `color-mix(in oklab, var(--context-${context}) ${String(percent)}%, transparent)`,
-            theme,
-          ),
-          under,
-        );
-      const washAt = (top: number) =>
-        mixed(Math.round((WASH * (WASH_END - top)) / WASH_END), bare);
-      const rows = (
-        [
-          [`the ${context} wash at the caption`, washAt(CAPTION_TOP)],
-          [`the ${context} wash at a row`, washAt(ROW_TOP)],
-        ] as const
-      ).flatMap(([what, wash]) =>
-        (
-          [
-            [what, wash],
-            [`hovered ${what}`, hovered(wash)],
-          ] as const
-        ).flatMap(([on, fill]) => [
-          ...texts(on, fill, ["content", "support", "error"]),
-          reading(`quiet on ${on}`, textOn("quiet", theme, fill), NON_TEXT),
-        ]),
-      );
+      const onCard = (under: Color) => tintedWith(context, CARD, theme, under);
       const inks = [`context-${context}-ink`];
       return [
-        ...rows,
-        ...card(
-          `the ${context} card on the wash`,
-          mixed(CARD, washAt(ROW_TOP)),
-          mixed(CARD, washAt(CHIP_TOP)),
-          inks,
-        ),
-        ...card(
-          `the ${context} card`,
-          mixed(CARD, bare),
-          mixed(CARD, bare),
-          inks,
-        ),
+        ...(
+          [
+            ["wash", WASH],
+            ["light", LIGHT],
+          ] as const
+        ).flatMap(([name, gradient]) => {
+          const at = (top: number) =>
+            tintedWith(context, shareAt(gradient, top), theme, bare);
+          return [
+            ...(
+              [
+                [`the ${context} ${name} at the caption`, at(CAPTION_TOP)],
+                [`the ${context} ${name} at a row`, at(ROW_TOP)],
+              ] as const
+            ).flatMap(([what, under]) =>
+              (
+                [
+                  [what, under],
+                  [`hovered ${what}`, hovered(under)],
+                ] as const
+              ).flatMap(([on, fill]) => [
+                ...texts(on, fill, ["content", "support", "error"]),
+                reading(
+                  `quiet on ${on}`,
+                  textOn("quiet", theme, fill),
+                  NON_TEXT,
+                ),
+              ]),
+            ),
+            ...card(
+              `the ${context} card on the ${name}`,
+              onCard(at(ROW_TOP)),
+              onCard(at(CHIP_TOP)),
+              inks,
+            ),
+          ];
+        }),
+        ...card(`the ${context} card`, onCard(bare), onCard(bare), inks),
       ];
     });
     const plain = over(colour("var(--row-active)", theme), bare);
@@ -787,5 +838,72 @@ test.each(THEMES)(
       [],
     );
     expect(unmet([...found, ...uncoloured])).toEqual([]);
+  },
+);
+
+const litRoles = declarations(
+  [
+    ...withoutComments(read(WORKBENCH)).matchAll(
+      new RegExp(String.raw`${LIT_BAR} \{([^}]*)\}`, "g"),
+    ),
+  ]
+    .map(([, body]) => body)
+    .join("\n"),
+);
+
+test.each(THEMES)(
+  "%s: on the light of a production context of each colour, every role reads at 4.5:1 on the title bar and on what its controls fill, a key on its keycap too, and so do the chip's words and those of a cluster that is not reached on the chip's tint",
+  (theme) => {
+    const fills = [
+      classOf(BAR_BUTTON, /hover:bg-([\w-]+)/),
+      classOf(BAR_BUTTON, /aria-expanded:bg-([\w-]+)/),
+      ...triggerFills,
+    ];
+    const fill = (name: string, under: Color) =>
+      over(colour(`var(--${name})`, theme), under);
+    const roles = (
+      names: readonly (typeof ROLES)[number][],
+      what: string,
+      under: Color,
+    ) =>
+      names.map((name) =>
+        reading(
+          `${name} on ${what}`,
+          under.contrast(
+            eightBit(colour(litRoles.get(name) ?? `var(--${name})`, theme)),
+            "WCAG21",
+          ),
+          4.5,
+        ),
+      );
+    const found = CONTEXT_COLOURS.flatMap((context) => {
+      const bar = tintedWith(
+        context,
+        shareAt(LIGHT, CONTROL_TOP),
+        theme,
+        surface("shell", theme),
+      );
+      const chip = tintedWith(context, CHIP, theme, bar);
+      return [
+        ...roles(ROLES, `the ${context} light`, bar),
+        ...fills.flatMap((name) =>
+          roles(ROLES, `${name} on the ${context} light`, fill(name, bar)),
+        ),
+        ...triggerFills.flatMap((name) =>
+          roles(
+            ["support"],
+            `a keycap on ${name} on the ${context} light`,
+            fill(keycapFill, fill(name, bar)),
+          ),
+        ),
+        reading(
+          `the chip's words on the ${context} light`,
+          textOn(`context-${context}-ink`, theme, chip),
+          4.5,
+        ),
+        ...troubles(`the chip on the ${context} light`, theme, chip),
+      ];
+    });
+    expect(unmet(found)).toEqual([]);
   },
 );

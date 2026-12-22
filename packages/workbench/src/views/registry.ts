@@ -1,6 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import type { ContextColor } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
 import { Changes } from "../changes";
 import {
@@ -9,52 +8,6 @@ import {
   type Lookup,
   type When,
 } from "../contextkey/when";
-
-export type Alignment = "left" | "right";
-
-/**
- * One entry of the status bar, as data (ARCHITECTURE 4.1): the bar draws
- * every entry alike, so a contribution says what it shows, not how.
- */
-export interface StatusEntry {
-  /** Unique within its item. */
-  readonly id: string;
-  /** Empty for an entry that is a mark, which its tooltip then names. */
-  readonly text: string;
-  readonly icon?: LucideIcon;
-  /** Spins the icon while work is under way. */
-  readonly spin?: boolean;
-  /** A dot before the text. */
-  readonly tone?: Tone;
-  /** The text in the quiet role: a fact more than a state. */
-  readonly quiet?: boolean;
-  /** The context's colour behind the entry, as the side bar's swatch has it. */
-  readonly accent?: ContextColor;
-  /** What hover shows, and the name of an entry with no text. */
-  readonly tooltip?: string;
-  /** A click; without one the entry only shows. */
-  readonly run?: () => void;
-  /** Set when `run` shows or hides something. */
-  readonly expanded?: boolean;
-  /** A popover the entry opens, dismissed by Escape or a click elsewhere. */
-  readonly popover?: {
-    readonly open: boolean;
-    readonly onOpenChange: (open: boolean) => void;
-    readonly content: ReactNode;
-  };
-  /** A panel that stays above the entry until its owner closes it. */
-  readonly panel?: ReactNode;
-}
-
-export interface StatusBarItem {
-  readonly id: string;
-  readonly alignment: Alignment;
-  /** Higher sits further out: leftmost on the left, rightmost on the right. */
-  readonly priority: number;
-  readonly when?: string;
-  /** A hook: the entries to show now, none to show nothing. */
-  readonly useEntries: () => readonly StatusEntry[];
-}
 
 /**
  * What the editor area of a space shows while no editor is open, in place
@@ -138,24 +91,21 @@ export interface PlaceSource {
   readonly usePlaces: (space: string, folds: Folds) => Places;
 }
 
-interface Conditional<T> {
-  readonly item: T;
-  readonly when: When | undefined;
-}
-
-/** The status-bar items, watermarks and places that features contribute. */
+/** The watermarks and places that features contribute. */
 export class Views {
   readonly changes = new Changes();
-  readonly #items = new Map<string, Conditional<StatusBarItem>>();
-  readonly #watermarks = new Map<string, Conditional<Watermark>>();
+  readonly #watermarks = new Map<
+    string,
+    { readonly item: Watermark; readonly when: When | undefined }
+  >();
   readonly #places = new Map<string, PlaceSource>();
 
-  registerStatusBarItem(item: StatusBarItem): () => void {
-    return this.#add(this.#items, item.id, conditional(item));
-  }
-
   registerWatermark(watermark: Watermark): () => void {
-    return this.#add(this.#watermarks, watermark.id, conditional(watermark));
+    return this.#add(this.#watermarks, watermark.id, {
+      item: watermark,
+      when:
+        watermark.when === undefined ? undefined : parseWhen(watermark.when),
+    });
   }
 
   registerPlaces(source: PlaceSource): () => void {
@@ -167,23 +117,11 @@ export class Views {
     return [...this.#places.values()].sort((a, b) => a.order - b.order);
   }
 
-  /** Every `when` of a status-bar item or a watermark. */
+  /** Every `when` of a watermark. */
   whens(): string[] {
-    return [...this.#items.values(), ...this.#watermarks.values()].flatMap(
-      ({ item }) => (item.when === undefined ? [] : [item.when]),
+    return [...this.#watermarks.values()].flatMap(({ item }) =>
+      item.when === undefined ? [] : [item.when],
     );
-  }
-
-  statusBarItems(alignment: Alignment, lookup: Lookup): StatusBarItem[] {
-    return [...this.#items.values()]
-      .filter(({ item }) => item.alignment === alignment)
-      .filter(({ when }) => !when || evaluate(when, lookup))
-      .map(({ item }) => item)
-      .sort((a, b) =>
-        alignment === "left"
-          ? b.priority - a.priority
-          : a.priority - b.priority,
-      );
   }
 
   /** The first registered watermark whose `when` holds. */
@@ -204,13 +142,4 @@ export class Views {
       this.changes.emit();
     };
   }
-}
-
-function conditional<T extends { readonly when?: string }>(
-  item: T,
-): Conditional<T> {
-  return {
-    item,
-    when: item.when === undefined ? undefined : parseWhen(item.when),
-  };
 }

@@ -71,9 +71,7 @@ export const test = base.extend({
       errors.push(message);
       void page.close({ reason: message });
     });
-    const started = page
-      .getByRole("contentinfo")
-      .getByRole("status", { name: /Kubernetes v/ });
+    const started = page.getByRole("treeitem", { name: /^Pods/ }).first();
     await expect(started.or(failed(page))).toBeVisible();
     await stopsIfFailed(page);
     const close = page.getByRole("button", { name: /^Close / });

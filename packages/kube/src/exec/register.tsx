@@ -1,12 +1,10 @@
 import { RotateCcw, SquareTerminal } from "lucide-react";
 import * as v from "valibot";
 import type { ShellKind, ShellTarget } from "@twigo/protocol";
-import {
-  useChanges,
-  type ContextKeyDescriptor,
-  type QuickPickItem,
-  type StatusEntry,
-  type Workbench,
+import type {
+  ContextKeyDescriptor,
+  QuickPickItem,
+  Workbench,
 } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import { EXEC_KIND, execUri, parseExecUri, type ExecInput } from "../uri";
@@ -39,17 +37,16 @@ const REQUEST = v.object({
 
 const URI_ARGUMENT = v.object({ uri: v.string() });
 
-/**
- * Shells and attaches in the panel (ARCHITECTURE 4.6): the `exec` editor
- * of `tabs`, opened by `s` on a pod, in its details and its context menu,
- * and in an object editor's title through `k8s.shell.open`; a status-bar
- * entry lists the open shells.
- */
 const EXEC_KEYS: readonly ContextKeyDescriptor[] = [
   { key: "exec.open", description: "A shell is open." },
   { key: "exec.ended", description: "The shell in the active tab has ended." },
 ];
 
+/**
+ * Shells and attaches in the panel (ARCHITECTURE 4.6): the `exec` editor
+ * of `tabs`, opened by `s` on a pod, in its details and its context menu,
+ * and in an object editor's title through `k8s.shell.open`.
+ */
 export function registerExec(
   workbench: Workbench,
   tabs: ExecTabs,
@@ -244,31 +241,5 @@ export function registerExec(
       label: execTitle(tab.input),
       description: tab.input.namespace,
     }),
-  });
-
-  workbench.views.registerStatusBarItem({
-    id: "kube.shells",
-    alignment: "left",
-    priority: 170,
-    useEntries: () => {
-      useChanges(tabs.changes);
-      useChanges(workbench.spaces.changes);
-      const space = workbench.spaces.active?.id;
-      const live = tabs
-        .list()
-        .filter(([, tab]) => tab.input.space === space && tab.live);
-      const hidden =
-        space !== undefined && !workbench.spaces.state(space).panel.visible;
-      const entry: StatusEntry = {
-        id: "shells",
-        text: live.length === 1 ? "1 shell" : `${String(live.length)} shells`,
-        icon: SquareTerminal,
-        tooltip: "Open shells: go to one",
-        run: () => {
-          void commands.execute("k8s.shell.show", keys.lookup(null));
-        },
-      };
-      return live.length === 0 || hidden ? [] : [entry];
-    },
   });
 }

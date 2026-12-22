@@ -71,8 +71,6 @@ export class Agents {
   readonly #draftEnds = new Set<(id: DraftId) => void>();
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
-  #menuOpen = false;
-  #draftMenuOpen = false;
   #sheet: Sheet | undefined;
   #connecting: Connecting | undefined;
 
@@ -100,17 +98,6 @@ export class Agents {
     return this.#asks;
   }
 
-  /** Whether the menu of the asks is open; it closes with the last of them. */
-  get menuOpen(): boolean {
-    return this.#menuOpen;
-  }
-
-  setMenuOpen(open: boolean): void {
-    if (this.#menuOpen === open) return;
-    this.#menuOpen = open;
-    this.changes.emit();
-  }
-
   /** The changes agents proposed that the person has neither applied nor dismissed. */
   get drafts(): readonly Draft[] {
     return this.#drafts;
@@ -118,17 +105,6 @@ export class Agents {
 
   draft(id: DraftId): Draft | undefined {
     return this.#drafts.find((draft) => draft.id === id);
-  }
-
-  /** Whether the menu of the drafts is open; it closes with the last of them. */
-  get draftMenuOpen(): boolean {
-    return this.#draftMenuOpen;
-  }
-
-  setDraftMenuOpen(open: boolean): void {
-    if (this.#draftMenuOpen === open) return;
-    this.#draftMenuOpen = open;
-    this.changes.emit();
   }
 
   /** Tells `listener` of each draft the core ends, whether or not the page lists it. */
@@ -310,7 +286,6 @@ export class Agents {
     const drafts = this.#drafts.filter((draft) => draft.id !== id);
     if (drafts.length !== this.#drafts.length) {
       this.#drafts = drafts;
-      if (drafts.length === 0) this.#draftMenuOpen = false;
       this.changes.emit();
     }
     for (const listener of this.#draftEnds) listener(id);
@@ -358,7 +333,6 @@ export class Agents {
     const asks = this.#asks.filter((ask) => askKey(ask) !== key);
     if (asks.length === this.#asks.length) return;
     this.#asks = asks;
-    if (asks.length === 0) this.#menuOpen = false;
     this.changes.emit();
   }
 

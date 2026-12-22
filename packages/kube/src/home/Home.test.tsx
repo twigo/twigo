@@ -6,7 +6,13 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Attention, Cause, Change, ValueCount } from "@twigo/protocol";
+import type {
+  Attention,
+  Cause,
+  Change,
+  Discovered,
+  ValueCount,
+} from "@twigo/protocol";
 import {
   attentionBatch,
   cause,
@@ -302,6 +308,36 @@ test("the Deployments tile counts the failing ones and the pending ones apart, e
   expect(workbench.editors.active).toBe(
     "twigo://prod-eu/list/apps/v1/deployments?h=error",
   );
+});
+
+test("the cluster's version shows once the cluster says it, though it did not as the home opened", async () => {
+  const fake = counting();
+  fake.reply("resources_watch", () => null);
+  fake.reject("cluster_version", new Error("no route"));
+  const answer = async (discovered: Discovered) => {
+    act(() => {
+      fake.stream("resources_watch").push(discovered);
+    });
+    await settle();
+  };
+  const ready: Discovered = {
+    state: "ready",
+    cluster: "https://prod-eu.example:6443",
+    resources: [...RESOURCES],
+  };
+  const workbench = await mountKube(fake);
+  await answer({ state: "failed", error: wire("connect.other", "no route") });
+  await answer(ready);
+  expect(screen.getByText("6 nodes")).toBeTruthy();
+
+  fake.reply("cluster_version", { gitVersion: "v1.37.0" });
+  for (const uri of ["twigo://prod-eu/list/v1/pods", "twigo://prod-eu/home"]) {
+    act(() => {
+      workbench.editors.open(uri);
+    });
+    await settle();
+  }
+  expect(screen.getByText("Kubernetes v1.37.0 · 6 nodes")).toBeTruthy();
 });
 
 test("a list the credentials may not read shows – and why, never 0", async () => {

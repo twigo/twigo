@@ -54,6 +54,10 @@
   --content: oklch(0.25 0.008 250);
   --support: oklch(0.48 0.008 250);
   --quiet: oklch(0.55 0.008 250);
+  /* Support and quiet on the title bar while a production context lights it
+     (ARCHITECTURE 6.4): halfway to content, since a key on a hovered control
+     reads under 4.5:1 there in either. */
+  --support-lit: color-mix(in oklab, var(--support) 50%, var(--content));
   --accent: oklch(0.945 0.008 250);
   --accent-foreground: var(--content);
   --destructive: oklch(0.577 0.245 27.325);
@@ -101,7 +105,7 @@
   /* Hairlines in alpha tiers. */
   --border-subtle: oklch(0 0 0 / 4%);
 
-  /* The shell carries the title bar and the status bar.
+  /* The shell carries the title bar.
      The side bar and the panel share its tone; the editor is the one
      surface that stands out: white on light, darkest on dark. */
   --shell: oklch(0.975 0.008 250);
@@ -126,15 +130,6 @@
   --context-green: oklch(0.62 0.14 150);
   --context-blue: oklch(0.58 0.15 245);
   --context-purple: oklch(0.58 0.17 300);
-  /* A context's colour as a fill under white text, as the status bar's
-     space entry: deep enough for 4.5:1 in both themes. */
-  --context-red-solid: oklch(0.52 0.19 25);
-  --context-orange-solid: oklch(0.52 0.14 55);
-  --context-yellow-solid: oklch(0.52 0.11 90);
-  --context-green-solid: oklch(0.52 0.13 150);
-  --context-blue-solid: oklch(0.52 0.15 245);
-  --context-purple-solid: oklch(0.52 0.17 300);
-  --context-solid-foreground: oklch(0.99 0 0);
   /* A context's colour as text: the mode's chip in the title bar, at 4.5:1
      or more on the chip's tint over the bar's gradient where it is
      strongest under a chip. */
@@ -336,13 +331,6 @@
   --color-context-green: var(--context-green);
   --color-context-blue: var(--context-blue);
   --color-context-purple: var(--context-purple);
-  --color-context-red-solid: var(--context-red-solid);
-  --color-context-orange-solid: var(--context-orange-solid);
-  --color-context-yellow-solid: var(--context-yellow-solid);
-  --color-context-green-solid: var(--context-green-solid);
-  --color-context-blue-solid: var(--context-blue-solid);
-  --color-context-purple-solid: var(--context-purple-solid);
-  --color-context-solid-foreground: var(--context-solid-foreground);
   --color-context-red-ink: var(--context-red-ink);
   --color-context-orange-ink: var(--context-orange-ink);
   --color-context-yellow-ink: var(--context-yellow-ink);

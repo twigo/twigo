@@ -57,7 +57,7 @@ Taken as proposed, without a question of their own:
 The window, chosen with the owner on live variants of it:
 
 - The agents live on their page, `twigo:///agents`, and no quick input lists them.
-- An agent's ask is a quiet entry of the status bar, not a toast, and one ask opens the same menu as several: Grant… and Not now.
+- An agent's ask waits quietly at the title bar's right end ([no status bar](no-status-bar.md)), not in a toast, and one ask opens the same menu as several: Grant… and Not now.
 - The page's columns line up across the clients' cards.
 
 ## Why

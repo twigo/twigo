@@ -239,6 +239,7 @@ struct Unread {
     release: Release,
     stamp: Stamp,
     secret: Box<str>,
+    kept: bool,
 }
 
 #[derive(Default)]
@@ -342,6 +343,7 @@ impl Held {
             return None;
         }
         Some(Unread {
+            kept: self.reads.rejected(&release),
             release,
             stamp,
             secret: name,
@@ -485,14 +487,15 @@ impl Fetches {
                 release,
                 stamp,
                 secret,
+                kept,
             } = unread;
             let _permit = permits
                 .acquire_owned()
                 .await
                 .expect("a list's permits are never closed");
             let namespace = release.namespace.as_deref().unwrap_or_default();
-            let read =
-                fetch::decoded(&hub, &context, namespace, &secret, twigo_helm::summary).await;
+            let summary = twigo_helm::summary;
+            let read = fetch::decoded(&hub, &context, namespace, &secret, kept, summary).await;
             (release, stamp, read)
         });
     }

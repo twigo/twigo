@@ -1,6 +1,6 @@
 # A part that does not fit gives way in stages, by widths its stages cannot change
 
-Decided 2026-11-15, for the title bar, the details' row of actions, a list's actions and a list editor's columns; on 2026-11-16 for a row of views and a list's scope chip, which left the list's actions on 2026-12-12 for the title bar's scope crumb (ARCHITECTURE 4.2); on 2026-11-18 and 2026-11-19 for an object page's header, vitals and layout (ARCHITECTURE 4.1, 4.3, 4.4, 4.9).
+Decided 2026-11-15, for the title bar, the details' row of actions, a list's actions and a list editor's columns; on 2026-11-16 for a row of views and a list's scope chip, which left the list's actions on 2026-12-12 for the title bar's scope crumb (ARCHITECTURE 4.2); on 2026-11-18 and 2026-11-19 for an object page's header, vitals and layout; on 2026-12-22 for what a hidden panel and what waits say in the title bar and what a list says of itself ([decision](no-status-bar.md)) (ARCHITECTURE 4.1, 4.3, 4.4, 4.9).
 
 ## Context
 
@@ -18,10 +18,10 @@ A width estimated by counting a text's characters misses for capitals and digits
 ## Decision
 
 - A part that can be too narrow takes the fullest of its stages that fits, in a fixed order kept in one place beside it:
-  - the title bar: Go to to its icon and its key, the mode chip to its icon, then the crumbs cut in the middle (ARCHITECTURE 4.1);
+  - the title bar: Go to to its icon and its key, the sessions of a hidden panel to their icon and their number, what waits to its icon and how many more there are, the mode chip to its icon, then the crumbs cut in the middle (ARCHITECTURE 4.1);
   - the details' row of actions: the keys, then the labels from the last pinned action back (4.3);
   - a row of views, an object's in the details and in an editor (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
-  - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, the field to an icon, the health control to a menu (4.4);
+  - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, what the list says of itself to a dot and a number, the field to an icon, the words of what is wrong with the list to a dot too, the health control to a menu (4.4);
   - a list editor's columns: by each column rule's `drop`, the name column never (4.4);
   - an object's header, whose two lines are facts and not controls (4.3):
     - the first line: the kind's word and the whole name; the name's generated part cut as a list row cuts it; the kind's word gone, its icon staying; the name cut in the middle, down to 12 characters;
@@ -31,6 +31,7 @@ A width estimated by counting a text's characters misses for capitals and digits
 - What decides a stage is never a width the stage changed.
   - The title bar, the row of actions, a row of views, an object's header lines and its vitals' cells measure hidden copies of themselves at their natural size, one per stage, part or form, `aria-hidden` and out of sight in a box of no height.
   - A list's actions read their own row at each stage as it shows, which never shrinks, so that is the stage's natural width, against the room the strip leaves beside its tabs, which the actions do not move.
+    What the list says of itself is left out of that width and read from a hidden copy of each of its folds, since it comes, goes and changes while the stage stays, and its new width then counts at every stage at once.
     Each of these reads is in a layout effect, and React runs it and the state updates it schedules before the browser paints ([`useLayoutEffect`](https://github.com/reactjs/react.dev/blob/46a54e0592729712b7640308b53268e84fdc7c9f/src/content/reference/react/useLayoutEffect.md?plain=1#L262)), so a turn to a stage that is too wide never shows.
     Beside docked details that room is less what the details take, which is read in a layout effect too as they dock, before the width observers report it.
     A text in the filter changes the counts, and so the row: each count keeps room for the most digits it had with no text, by an invisible copy of them, and while the filter field or its Clear button has the focus no stage moves, so the field never shifts under the caret; while the filter's popover is open the filter stays an icon.
@@ -53,7 +54,7 @@ A width estimated by counting a text's characters misses for capitals and digits
 - A part folds before it cuts, but for an object's header, whose lines are facts: they cut before they drop.
   The first line's first cut is the name's generated part, as a list row cuts it (`TITLE_STAGES`), and its kind word, which is never cut, leaves before the name is cut in the middle, down to a floor.
   The second line cuts its node and then its owner's name in the middle, drops the owner's kind word and then the node, and cuts the namespace last; its age never cuts and never leaves.
-  The title bar cuts its crumbs only once Go to and the chip have given way, and then in the middle, down to a floor of characters with a middle of at least 2em, the scope and the editor's title together and the name once they are at their floors.
+  The title bar cuts its crumbs only once its right end and the chip have given way, and then in the middle, down to a floor of characters with a middle of at least 2em, the scope and the editor's title together and the name once they are at their floors.
   The row of actions only folds; a row of views folds its trailing tabs first and cuts the shown tab's label only where even that and More are too wide; a list's actions only fold; and a list editor's columns leave whole, once the name column has given up the free width it takes.
 - A part measures once, never once per row: one title bar, one row of actions per details, one row of views per details or editor, one strip per group, and a grid's own width, from which every row draws its columns; whether a row's hover icons have room comes from the columns' widths.
 

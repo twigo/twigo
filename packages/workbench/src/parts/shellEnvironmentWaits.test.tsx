@@ -10,9 +10,8 @@ import { createFake, wire, type FakeBackend } from "@twigo/protocol/testing";
 import type { ShellEnvironment } from "@twigo/protocol";
 import { testWorkbench } from "../fake";
 import { carriesCode, inWorkbench } from "../testing";
-import { useShellEnvironmentEntries } from "./shellEnvironment";
 import { SHOW_SHELL_ENVIRONMENT } from "./shellEnvironmentIds";
-import { StatusEntries } from "./StatusBar";
+import { WaitsButton } from "./WaitsButton";
 
 afterEach(cleanup);
 
@@ -26,9 +25,7 @@ const TIMED_OUT: ShellEnvironment = {
 async function show(fake: FakeBackend) {
   const workbench = await testWorkbench(fake);
   await act(() => workbench.shellEnvironment.watch());
-  render(<StatusEntries useEntries={useShellEnvironmentEntries} />, {
-    wrapper: inWorkbench(workbench),
-  });
+  render(<WaitsButton folded={false} />, { wrapper: inWorkbench(workbench) });
   return workbench;
 }
 
@@ -68,9 +65,7 @@ test("a timed-out environment explains itself, shows the shell's output and retr
   expect(screen.getByText("Loading nvm…")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect((await screen.findByRole("status")).textContent).toBe(
-    "Loading shell environment…",
-  );
+  expect(await screen.findByText("Loading shell environment…")).toBeTruthy();
   expect(fake.requests("shell_environment_retry")).toEqual([null]);
   act(() => {
     fake.stream("shell_environment_watch").push(TIMED_OUT);

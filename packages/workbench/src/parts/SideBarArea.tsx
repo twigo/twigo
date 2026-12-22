@@ -3,6 +3,7 @@ import { PanelLeft } from "lucide-react";
 import { IconButton } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
 import { Clusters } from "./Clusters";
+import { useModeCues } from "./modeCues";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import { TOGGLE_SIDE_BAR } from "./sideBar";
 import { SidePlaces } from "./SidePlaces";
@@ -11,7 +12,8 @@ import { useHandOnFocus } from "./useHandOnFocus";
 /**
  * The side bar (ARCHITECTURE 4.1), as tall as the window at its left: the open
  * clusters, then the places of the active one. Its top takes the active
- * cluster's colour. Its top row drags the window and leaves the window's
+ * cluster's colour, and a production one's in the light that goes on over the
+ * title bar (6.4). Its top row drags the window and leaves the window's
  * buttons their room. Hidden, it is not mounted, so that no source of places
  * works for it.
  */
@@ -21,12 +23,14 @@ export function SideBarArea() {
   useChanges(colors.changes);
   const space = spaces.active;
   const color = space && colors.ofSpace(space);
+  const { strong } = useModeCues();
   const ref = useHandOnFocus<HTMLElement>();
   return (
     <section
       ref={ref}
       aria-label="Side Bar"
       data-color={color}
+      data-strong={strong ? "" : undefined}
       style={
         color &&
         ({

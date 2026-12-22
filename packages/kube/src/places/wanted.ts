@@ -1,7 +1,7 @@
 import { useEffect, useId } from "react";
 import { Changes, useChanges, type Workbench } from "@twigo/workbench";
 
-type Host = Pick<
+export type Host = Pick<
   Workbench,
   "backend" | "frames" | "spaces" | "sideBar" | "credentials"
 >;

@@ -151,8 +151,7 @@ pub struct Plan {
     /// The kubectl or helm command that does the same; none for what only
     /// Twigo does, such as a change of a context's mode.
     pub command_line: Option<String>,
-    /// What a toast or the status bar says while it counts down or runs:
-    /// `Deleting pod web-1`.
+    /// What a toast says while it counts down or runs: `Deleting pod web-1`.
     pub doing: String,
 }
 

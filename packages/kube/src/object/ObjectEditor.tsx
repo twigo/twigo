@@ -13,6 +13,7 @@ import {
   type Asked,
   type Capabilities,
 } from "../capabilities";
+import { lostBy, useLost, type Connections } from "../connection";
 import {
   hasStatusSubresource,
   servedAs,
@@ -74,6 +75,7 @@ export function ObjectEditor(props: ObjectEditorProps) {
 
 type ObjectEditorProps = EditorProps & {
   discovery: Discovery;
+  connections: Connections;
   overviews: OverviewStates;
   pages: PageStates;
   tabs: ObjectTabs;
@@ -87,6 +89,7 @@ type ObjectEditorProps = EditorProps & {
 function ObjectPage({
   uri,
   discovery,
+  connections,
   overviews,
   pages,
   tabs,
@@ -152,6 +155,11 @@ function ObjectPage({
       history: tab === "history",
     },
     visible,
+  );
+  useLost(
+    connections,
+    input?.space ?? "",
+    visible && input ? lostBy(snapshot.status, input.gvr) : undefined,
   );
   const reveal = useSecretReveal(id);
   const page = tab === "overview";

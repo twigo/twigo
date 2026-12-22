@@ -1,8 +1,9 @@
 import { Bot, FileCode, GitCompare, House, ShipWheel } from "lucide-react";
-import type { ClusterVersion, Trouble, TroubleQuery } from "@twigo/protocol";
+import type { Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
   errorOneLine,
+  type ErrorLike,
   type SpaceConnection,
   type SpaceCount,
   type Workbench,
@@ -10,6 +11,7 @@ import {
 import { byHealth } from "./columns";
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
+import type { Lost } from "./connection";
 import { KUBE_KEYS } from "./contextKeys";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
@@ -23,7 +25,7 @@ import { ListIcon, ObjectIcon } from "./KindIcon";
 import { PODS } from "./kinds";
 import { ListActions } from "./list/ListActions";
 import { ListEditor } from "./list/ListEditor";
-import { clusterEntries, listEntries } from "./list/statusEntries";
+import { troubleWords } from "./list/errorWords";
 import { ObjectEditor } from "./object/ObjectEditor";
 import { OverviewStates } from "./object/overviewStates";
 import { OBJECT_FILTERED, OBJECT_URI } from "./object/pageStates";
@@ -71,8 +73,7 @@ import {
 export function registerKube(workbench: Workbench): void {
   workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
-  const { views, editors, commands, keybindings, quickAccess, menus } =
-    workbench;
+  const { editors, commands, keybindings, quickAccess, menus } = workbench;
   const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
   quickAccess.register(listProvider(workbench, services.discovery));
@@ -100,18 +101,6 @@ export function registerKube(workbench: Workbench): void {
   workbench.agentOpens.registerAddress(openedUri);
 
   registerKubePlaces(workbench, services);
-  views.registerStatusBarItem({
-    id: "kube.cluster",
-    alignment: "left",
-    priority: 900,
-    useEntries: clusterEntries(services.statuses, services.discovery),
-  });
-  views.registerStatusBarItem({
-    id: "kube.list",
-    alignment: "right",
-    priority: 100,
-    useEntries: listEntries(services),
-  });
   registerSpaceStatus(workbench, services);
 
   editors.register({
@@ -179,6 +168,7 @@ export function registerKube(workbench: Workbench): void {
       <ObjectEditor
         uri={uri}
         discovery={services.discovery}
+        connections={services.connections}
         overviews={services.overviews}
         pages={services.pages}
         tabs={objectTabs}
@@ -326,28 +316,24 @@ export function registerKube(workbench: Workbench): void {
  * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active one only, so a cluster
  * left behind shows idle until it is active again, or the failure it had
- * while Rust has no count of its pods. A one-context cluster's Kubernetes
- * version comes once it first connects, and its count of failing pods once
- * Rust has read it. The active one, while the side bar shows, stands as its
- * row of Pods counts them, and one that is not reached has no count, since
- * what it had is old.
+ * while Rust has no count of its pods. What reads the active one tells when
+ * its connection is lost (`Connections`). A cluster's count of failing pods
+ * comes once Rust has read it. The active one, while the side bar shows,
+ * stands as its row of Pods counts them, and one that discovery failed for
+ * has no count, since what it had is old.
  */
 function registerSpaceStatus(
   workbench: Workbench,
   services: ListServices,
 ): void {
-  const { discovery, statuses, live } = services;
+  const { discovery, connections, statuses, live } = services;
   const changes = new Changes();
-  const versions = new Map<string, string>();
-  const asked = new Map<string, Promise<ClusterVersion>>();
   let counts = new Map<string, Trouble>();
   const countAnew = followTrouble(workbench, (next) => {
     counts = next;
     changes.emit();
   });
   const forget = (space: string) => {
-    versions.delete(space);
-    asked.delete(space);
     counts.delete(space);
     changes.emit();
   };
@@ -356,35 +342,11 @@ function registerSpaceStatus(
     forget(space);
     countAnew();
   });
-  discovery.changes.subscribe(() => {
-    const space = workbench.spaces.active;
-    const [only, ...more] = space?.contexts ?? [];
-    if (
-      space &&
-      only !== undefined &&
-      more.length === 0 &&
-      !asked.has(space.id) &&
-      discovery.last(space.id)?.state === "ready"
-    ) {
-      const version = discovery.version(only);
-      asked.set(space.id, version);
-      const current = () => asked.get(space.id) === version;
-      version.then(
-        ({ gitVersion }) => {
-          if (!current()) return;
-          versions.set(space.id, gitVersion);
-          changes.emit();
-        },
-        () => {
-          if (current()) asked.delete(space.id);
-        },
-      );
-    }
-    changes.emit();
-  });
   for (const source of [
     workbench.spaces.changes,
     workbench.sideBar.changes,
+    discovery.changes,
+    connections.changes,
     statuses.changes,
     live.changes,
   ])
@@ -396,7 +358,7 @@ function registerSpaceStatus(
     status: (space) => {
       const last = discovery.last(space);
       const active = workbench.spaces.active?.id === space;
-      const version = versions.get(space);
+      const version = discovery.version(space)?.gitVersion;
       const trouble = counts.get(space);
       const counted = trouble?.state === "counted";
       const failure =
@@ -404,24 +366,50 @@ function registerSpaceStatus(
           ? last.error
           : undefined;
       const pods = failure ? undefined : shownPods(workbench, services, space);
-      const failing = failure && counted ? undefined : failingOf(trouble);
+      const unread =
+        trouble?.state === "failed" && trouble.until === "nextRead";
+      const failing =
+        failure && (counted || unread) ? undefined : failingOf(trouble);
       const known = {
         ...(version !== undefined && { version }),
         ...(pods ? podsStand(pods, trouble) : failing && { failing }),
       };
-      if (failure)
-        return { tone: "error", label: errorOneLine(failure), ...known };
+      if (failure) return { ...unreached(failure), ...known };
       if (!active)
         return {
           tone: "idle",
           label: last ? "In the background" : "Not connected yet",
           ...known,
         };
-      return last?.state === "ready"
-        ? { tone: "ok", label: "Connected", ...known }
-        : { tone: "warn", label: "Connecting", ...known };
+      const lost = connections.lost(space);
+      if (lost) return { ...lostWords(lost), ...known };
+      const slow = discovery.slow(space);
+      if (last?.state !== "ready" || slow)
+        return {
+          tone: "warn",
+          label: "Connecting",
+          ...(slow && { trouble: "connecting" }),
+          ...known,
+        };
+      return { tone: "ok", label: "Connected", ...known };
     },
   });
+}
+
+const unreached = (error: ErrorLike): SpaceConnection => ({
+  tone: "error",
+  label: errorOneLine(error),
+  trouble: troubleWords(error),
+});
+
+function lostWords(lost: Lost): SpaceConnection {
+  if (!lost.retried) return unreached(lost.error);
+  const why = lost.error ? `: ${errorOneLine(lost.error)}` : "";
+  return {
+    tone: "warn",
+    label: `Reconnecting${why}`,
+    trouble: "reconnecting",
+  };
 }
 
 /**

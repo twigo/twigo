@@ -268,8 +268,8 @@ const LIST = {
 } as CSSProperties;
 const TOAST = { width: "var(--width)" };
 const GAP = 6;
-/** The status bar's 24 px and 8 px of air: the lowest the front toast sits. */
-const FLOOR = 32;
+/** The air between the front toast and the window's lower and right edges. */
+const AIR = 12;
 /**
  * While the stack is closed sonner caps a toast behind the front one to the
  * front's height, and hides the children of its own styled toasts only
@@ -337,14 +337,14 @@ function useSpreadHeight() {
 }
 
 /**
- * `clearance` is the height of what the window shows above its status bar
- * that the toasts must not cover, and `ceiling` the height of what it shows
- * under its top that they must not reach. The toasts sit above the
- * clearance while they fit there, spread by a hover, else as low as it takes
- * to keep them whole under the ceiling, but never below the status bar's
- * edge: a stack taller than the window lets its top go past the title bar,
- * and the front toast stays in the window. A window of 600 px or less, where
- * sonner takes other offsets, gets the same ones.
+ * `clearance` is the height of what the window shows at its lower edge that
+ * the toasts must not cover, and `ceiling` the height of what it shows under
+ * its top that they must not reach. The toasts sit above the clearance while
+ * they fit there, spread by a hover, else as low as it takes to keep them
+ * whole under the ceiling, but never below the window's edge: a stack taller
+ * than the window lets its top go past the title bar, and the front toast
+ * stays in the window. A window of 600 px or less, where sonner takes other
+ * offsets, gets the same ones.
  */
 export function Toaster({
   clearance = 0,
@@ -354,8 +354,8 @@ export function Toaster({
   ceiling?: number;
 }) {
   const { section, height } = useSpreadHeight();
-  const bottom = `max(${String(FLOOR)}px, min(${String(FLOOR + clearance)}px, calc(100dvh - ${String(ceiling + 8 + height)}px)))`;
-  const offset = { bottom, right: 12 };
+  const bottom = `max(${String(AIR)}px, min(${String(AIR + clearance)}px, calc(100dvh - ${String(ceiling + 8 + height)}px)))`;
+  const offset = { bottom, right: AIR };
   return (
     <SonnerToaster
       ref={section}

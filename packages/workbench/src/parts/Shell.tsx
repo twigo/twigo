@@ -3,16 +3,17 @@ import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
 import { Toaster } from "@twigo/ui";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import { useChanges, useWorkbench } from "../react";
+import { SignInPanel } from "./credentials/SignInPanel";
 import { ReviewDialog, TrustDialog } from "./credentials/TrustDialog";
 import { AgentsHost } from "../agents/AgentsHost";
 import { ApprovalHost } from "../approvals/ApprovalHost";
 import { ReportDialog } from "../report/ReportDialog";
 import { ConfirmHost } from "../operations/ConfirmHost";
+import { Announcer } from "./Announcer";
 import { EditorArea } from "./EditorArea";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import { PanelArea } from "./PanelArea";
 import { SideBarArea } from "./SideBarArea";
-import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
 import { UnlockBanner } from "./UnlockBanner";
 
@@ -28,10 +29,10 @@ const DEFAULT_SIZE: Readonly<Record<Sized, number>> = {
 
 /**
  * The parts of ARCHITECTURE 4.1: the side bar beside a column of the title
- * bar, the editor area over the panel, and the status bar. Whether the side
- * bar shows is the app's; whether the panel does belongs to the active space,
- * so the split of the editor area and the panel remounts with it. Sizes are
- * the app's.
+ * bar and the editor area over the panel, down to the window's lower edge.
+ * Whether the side bar shows is the app's; whether the panel does belongs to
+ * the active space, so the split of the editor area and the panel remounts
+ * with it. Sizes are the app's.
  */
 export function Shell() {
   const workbench = useWorkbench();
@@ -85,19 +86,30 @@ export function Shell() {
         </Allotment.Pane>
         <Allotment.Pane minSize={320} priority={LayoutPriority.High}>
           <div className="flex h-full flex-col">
-            <PanelBoundary
-              label="Title bar"
-              fallback={(crash) => (
-                <div
-                  data-tauri-drag-region
-                  className="flex h-9 shrink-0 items-center border-b border-border bg-shell pl-[92px]"
-                >
-                  <PartCrash crash={crash} />
-                </div>
-              )}
-            >
-              <TitleBar />
-            </PanelBoundary>
+            <div className="relative shrink-0">
+              <PanelBoundary
+                label="Title bar"
+                fallback={(crash) => (
+                  <div
+                    data-tauri-drag-region
+                    className="flex h-9 shrink-0 items-center border-b border-border bg-shell pl-[92px]"
+                  >
+                    <PartCrash crash={crash} />
+                  </div>
+                )}
+              >
+                <TitleBar />
+                <Announcer />
+              </PanelBoundary>
+              <PanelBoundary
+                label="Sign in"
+                fallback={(crash) => (
+                  <PartCrash crash={crash} className="h-7 px-3.5" />
+                )}
+              >
+                <SignInPanel />
+              </PanelBoundary>
+            </div>
             <UnlockBanner />
             <div className="min-h-0 flex-1">
               <Allotment
@@ -151,17 +163,6 @@ export function Shell() {
                 </Allotment.Pane>
               </Allotment>
             </div>
-            <PanelBoundary
-              label="Status bar"
-              fallback={(crash) => (
-                <PartCrash
-                  crash={crash}
-                  className="h-6 border-t border-border bg-shell px-2"
-                />
-              )}
-            >
-              <StatusBar />
-            </PanelBoundary>
           </div>
         </Allotment.Pane>
       </Allotment>

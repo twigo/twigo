@@ -5,7 +5,6 @@
 //! cargo test -p twigo-core --test core trouble::
 
 use std::collections::HashMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +22,8 @@ use twigo_ipc::{
     CountKinds, CountedKind, ErrorCode, Gvr, KindCount, SpaceScope, SpaceTrouble, Trouble,
     TroubleQuery, TroubleUntil, ViewState,
 };
+
+use crate::Plugin;
 
 /// What each namespace's pods answer: their statuses, or a status code.
 #[derive(Clone)]
@@ -453,27 +454,12 @@ async fn a_namespace_whose_pods_are_refused_is_named_and_the_others_are_counted_
 
 #[tokio::test]
 async fn a_count_runs_no_credential_plugin() {
-    let dir = tempfile::tempdir().unwrap();
-    let plugin = dir.path().join("plugin");
-    std::fs::write(
-        &plugin,
-        format!(
-            "#!/bin/sh\necho run >> '{}'\nprintf '{{\"apiVersion\":\"client.authentication.k8s.io/v1\",\"kind\":\"ExecCredential\",\"status\":{{\"token\":\"t\",\"expirationTimestamp\":\"2020-01-01T00:00:00Z\"}}}}'\n",
-            dir.path().join("runs").display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let runs = || {
-        std::fs::read_to_string(dir.path().join("runs"))
-            .map(|runs| runs.lines().count())
-            .unwrap_or(0)
-    };
+    let plugin = Plugin::new(r#"{"token":"t","expirationTimestamp":"2020-01-01T00:00:00Z"}"#);
     let server = Server::default();
     server.answer("a", Pods::Statuses(vec!["Error"]));
     let script = server.script(|_| false);
     let data = tempfile::tempdir().unwrap();
-    let kubeconfig = testing::kubeconfig(&[], Some(&plugin));
+    let kubeconfig = testing::kubeconfig(&[], Some(&plugin.path()));
     let (core, windows) = core(&kubeconfig, data.path(), &script).await;
     core.space_open("kind-p").await.unwrap();
     let review = core.review().await;
@@ -481,7 +467,7 @@ async fn a_count_runs_no_credential_plugin() {
         .unwrap();
     windows.focus("main", true);
     core.cluster_version("kind-p").await.unwrap();
-    assert_eq!(runs(), 1);
+    assert_eq!(plugin.runs(), 1);
 
     let main = windows.open("main");
     let mut sent = follow(&core, &main, query(Some("kind-p"), &[("kind-p", "a")])).await;
@@ -506,7 +492,7 @@ async fn a_count_runs_no_credential_plugin() {
         core.kinds_count(of_kinds).await.unwrap(),
         [KindCount::Unknown]
     );
-    assert_eq!(runs(), 1, "the expired credential is not got again");
+    assert_eq!(plugin.runs(), 1, "the expired credential is not got again");
     assert!(server.reads().is_empty());
 }
 

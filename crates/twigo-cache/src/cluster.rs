@@ -75,8 +75,9 @@ struct Facts {
     /// and when it came.
     may: HashMap<Asked, (bool, Instant)>,
     /// The reviews under way, by what they ask, which each asker of the same
-    /// waits for instead of sending its own.
-    reviewing: HashMap<Asked, Review>,
+    /// waits for instead of sending its own; those of [`Clients::kept`] apart,
+    /// whose `401` is no answer to who may get another credential.
+    reviewing: HashMap<(Asked, bool), Review>,
     /// By group and resource, what its all namespaces came to.
     resolved: HashMap<(String, String), Memo>,
 }
@@ -118,13 +119,14 @@ impl Cluster {
             {
                 return Ok(may);
             }
+            let review = (asked.clone(), clients.are_kept());
             facts
                 .reviewing
-                .entry(asked.clone())
+                .entry(review.clone())
                 .or_insert_with(|| {
                     let (cluster, build, ask) = (Arc::clone(self), clients.build(), ask());
                     #[expect(clippy::disallowed_methods, reason = "joined by every asker through twigo_panic::joined; the ask's own panic is caught and answered as `internal.panic`")]
-                    let review = tokio::spawn(async move {
+                    let answer = tokio::spawn(async move {
                         let may = AssertUnwindSafe(ask)
                             .catch_unwind()
                             .await
@@ -134,13 +136,13 @@ impl Cluster {
                                 }))
                             });
                         let mut facts = cluster.facts(build);
-                        facts.reviewing.remove(&asked);
+                        facts.reviewing.remove(&review);
                         if let Ok(may) = may {
                             facts.may.insert(asked, (may, Instant::now()));
                         }
                         may
                     });
-                    async move { twigo_panic::joined(review.await) }
+                    async move { twigo_panic::joined(answer.await) }
                         .boxed()
                         .shared()
                 })
@@ -249,6 +251,21 @@ mod tests {
 
     fn bug() -> Failure {
         panic!("a review's bug")
+    }
+
+    #[tokio::test]
+    async fn a_review_with_the_kept_credential_answers_nobody_who_may_get_another() {
+        let (_hub, clients) = Fake::default().hub(Budgets::default());
+        let (cluster, kept) = (Arc::new(Cluster::default()), Arc::new(clients.kept()));
+        let access = list_pods();
+        let refused = || async { Err(Failure::Unauthorized) }.boxed();
+        let allowed = || async { Ok(true) }.boxed();
+        let (unasked, asked) = tokio::join!(
+            cluster.review(&kept, Some("a"), &access, refused),
+            cluster.review(&clients, Some("a"), &access, allowed),
+        );
+        assert!(matches!(unasked, Err(Failure::Unauthorized)));
+        assert!(matches!(asked, Ok(true)));
     }
 
     #[tokio::test]

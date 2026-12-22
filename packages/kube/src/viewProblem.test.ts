@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ViewState } from "@twigo/protocol";
-import { partsLine } from "./list/statusEntries";
+import { partsLine } from "./list/partsLine";
 import { viewProblem } from "./viewProblem";
 
 test("a refusal is worded once: the empty state and the parts' tooltip say the same sentence, as Rust does", () => {

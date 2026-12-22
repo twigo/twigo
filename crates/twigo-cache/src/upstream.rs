@@ -2,11 +2,12 @@
 //! streamed where the server compresses streaming lists and in pages
 //! elsewhere, then a watch resumed from its last `resourceVersion`, a relist
 //! on `410 Gone`, a probe when it goes quiet, and a backoff after failures,
-//! refusals included; only rejected credentials stop it.
+//! refusals included; rejected credentials wait until the cluster takes them.
 //!
 //! Each line of a watch is decoded and stored as it arrives, so a slow
 //! reader never holds the connection back.
 
+use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,6 +22,7 @@ use http::{HeaderMap, Request};
 use http_body_util::BodyExt;
 use jiff::Timestamp;
 use kube::client::Body;
+use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
@@ -31,6 +33,7 @@ use crate::cluster::{Cluster, REFUSED_FOR};
 use crate::decode::{Decode, DecodeError, Event, Page};
 use crate::encoding;
 use crate::hub::ContextName;
+use crate::rejected::Rejected;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
 use crate::store::{Item, Items, Store};
 
@@ -104,6 +107,16 @@ pub(crate) struct Spec {
     pub resource: String,
 }
 
+impl Spec {
+    pub fn collection(&self) -> Collection<'_> {
+        Collection {
+            path: &self.path,
+            format: self.format,
+            selectors: &self.selectors,
+        }
+    }
+}
+
 /// An upstream's store and state, which its subscriptions read.
 pub(crate) struct Upstream<T> {
     pub store: Store<T>,
@@ -124,11 +137,10 @@ enum Phase {
     Stale,
     /// Refused, `forbidden` or an error, while it retries.
     Refused(ViewState),
-    /// The context's clients could not be had, while it retries: a new hold
-    /// ends the wait.
+    /// The context's clients could not be had, or the cluster took none of
+    /// its credentials: a new hold ends the wait.
     Unconnected(ViewState),
-    /// `unauthorized`, retried only when someone subscribes again: a retry
-    /// by itself would run a credential plugin again.
+    /// Its run panicked: a new hold starts another.
     Failed(ViewState),
 }
 
@@ -146,6 +158,31 @@ struct Status {
     /// out; it goes with any other phase, as a part that lists again has
     /// none.
     cause: Option<IpcError>,
+    /// The cluster took none of the context's credentials, and has answered
+    /// no try since. A failure that may pass says nothing of a credential.
+    rejected: Option<Rejected>,
+}
+
+impl Status {
+    /// The next try says itself, in place of what the ones before met, and
+    /// carries whichever credential the context gets. A list that has listed
+    /// is stale until the cluster answers it.
+    fn again(&mut self) {
+        self.cause = None;
+        self.rejected = None;
+        self.phase = if self.listed {
+            Phase::Stale
+        } else {
+            Phase::Connecting
+        };
+    }
+
+    /// The cluster answers, and what it has is still to be listed again.
+    fn answered(&mut self) {
+        if self.listed {
+            self.phase = Phase::Relisting;
+        }
+    }
 }
 
 impl<T: Item> Upstream<T> {
@@ -158,6 +195,7 @@ impl<T: Item> Upstream<T> {
                 listed: false,
                 reached: None,
                 cause: None,
+                rejected: None,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
@@ -197,7 +235,7 @@ impl<T: Item> Upstream<T> {
         self.status().reached.clone()
     }
 
-    /// Rejected credentials ended its run.
+    /// A panic ended its run.
     pub fn ended(&self) -> bool {
         matches!(self.status().phase, Phase::Failed(_))
     }
@@ -209,18 +247,15 @@ impl<T: Item> Upstream<T> {
     /// Ends the wait of a part whose first list RBAC refused once it has run
     /// [`RETRY_WITHIN`], so the one who subscribes anew finds out within that
     /// whether the refusal still holds. An upstream that waits for its
-    /// clients shows the try it is about to make, as [`Upstream::restart`]
-    /// does, and makes it now, so a plugin trusted since is not read as
-    /// untrusted again.
+    /// clients, or for credentials the cluster takes, shows the try it is
+    /// about to make, as [`Upstream::restart`] does, and makes it now, so a
+    /// plugin trusted since is not read as untrusted again.
     pub fn retry(&self) {
         self.update(|status| {
             if matches!(status.phase, Phase::Unconnected(_)) {
-                status.phase = if status.listed {
-                    Phase::Relisting
-                } else {
-                    Phase::Connecting
-                };
+                status.again();
             }
+            status.rejected = None;
         });
         self.retry.notify_waiters();
     }
@@ -231,30 +266,28 @@ impl<T: Item> Upstream<T> {
         self.store.recover();
         self.update(|status| {
             status.waits = None;
-            status.phase = if status.listed {
-                Phase::Relisting
-            } else {
-                Phase::Connecting
-            };
+            status.again();
         });
     }
 
-    /// Its requests go to `cluster` from now on. The items of another one go,
-    /// and the next list is a first one, since they would show as this
-    /// cluster's until a relist ended.
+    /// It has clients, so it says no more why there were none, and its
+    /// requests go to `cluster` from now on. The items of another one go, and
+    /// the next list is a first one, since they would show as this cluster's
+    /// until a relist ended.
     fn reach(&self, cluster: &twigo_kube::client::Cluster) {
         let before = self.status().reached.replace(cluster.clone());
-        if before.is_none_or(|before| before == *cluster) {
-            return;
-        }
+        let moved = before.is_some_and(|before| before != *cluster);
         // First, so who reads the emptied store and then asks whether it has
         // listed hears no.
         self.update(|status| {
-            status.listed = false;
-            status.phase = Phase::Connecting;
-            status.cause = None;
+            status.listed &= !moved;
+            if moved || matches!(status.phase, Phase::Unconnected(ViewState::Error { .. })) {
+                status.again();
+            }
         });
-        self.store.replace(Items::new());
+        if moved {
+            self.store.replace(Items::new());
+        }
     }
 
     /// While its watch waits for the budget, the upstream is `queued`; a
@@ -270,6 +303,12 @@ impl<T: Item> Upstream<T> {
         change(&mut status);
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
+        }
+        if matches!(
+            status.phase,
+            Phase::Syncing(_) | Phase::Ready | Phase::Relisting | Phase::Refused(_)
+        ) {
+            status.rejected = None;
         }
         let view = match (&status.phase, status.waits) {
             (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
@@ -322,8 +361,8 @@ pub(crate) enum Wait {
     Request,
 }
 
-/// Runs the upstream until the server rejects its credentials; the hub
-/// aborts it to stop it. A run after a failure starts from the items the store kept.
+/// Runs the upstream until the hub aborts it. A run after a panic starts from
+/// the items the store kept.
 pub(crate) async fn run<D: Decode>(
     env: Env,
     spec: Spec,
@@ -370,19 +409,15 @@ async fn start<D: Decode>(
         backoff: backoff(),
         unwatchable: false,
     };
+    let ended = twigo_panic::contain("hub upstream", run.run(next)).await;
     // A panic ends the upstream as a failure: the lists on it say so, and the
     // next list that holds it starts it again.
-    let ended = twigo_panic::contain("hub upstream", run.run(next))
-        .await
-        .unwrap_or_else(|_| {
-            Err(ViewState::Error {
-                error: IpcError::panicked("the watch behind this list"),
-            })
-        });
-    if let Err(view) = ended {
+    if ended.is_err() {
         run.upstream.update(|status| {
             status.waits = None;
-            status.phase = Phase::Failed(view);
+            status.phase = Phase::Failed(ViewState::Error {
+                error: IpcError::panicked("the watch behind this list"),
+            });
         });
     }
 }
@@ -394,8 +429,8 @@ pub fn backoff() -> ExponentialBackoff {
 }
 
 /// The pause before what RBAC refused is asked again, as a part whose first
-/// list it refused waits: the hub's own lifetime of RBAC's no,
-/// `REFUSED_FOR`, 30–60 s.
+/// list it refused waits, and one whose credentials the cluster rejected: the
+/// hub's own lifetime of RBAC's no, `REFUSED_FOR`, 30–60 s.
 pub fn refusal_pause() -> Duration {
     paced(REFUSED_FOR, REFUSED_FOR)
         .next()
@@ -448,8 +483,6 @@ enum Outcome {
         next: Next,
         connection: WatchConnection,
     },
-    /// `410 Gone`: the server no longer has what the watch resumes from.
-    Gone,
     Failed {
         error: kube::Error,
         verb: &'static str,
@@ -496,7 +529,8 @@ impl<D: Decode> Run<D>
 where
     D::Item: Item,
 {
-    async fn run(&mut self, mut next: Next) -> Result<(), ViewState> {
+    async fn run(&mut self, mut next: Next) -> Infallible {
+        let upstream = Arc::clone(&self.upstream);
         loop {
             let clients = match (self.env.connect)(self.spec.context.clone()).await {
                 Ok(clients) => clients,
@@ -505,12 +539,22 @@ where
                     continue;
                 }
             };
-            if self.build.is_some_and(|held| held != clients.build()) {
+            let before = self.build.replace(clients.build());
+            self.upstream.reach(clients.cluster());
+            if before.is_some_and(|before| before != clients.build()) {
                 // Rebuilt clients may reach another server.
                 next = Next::List;
+                self.upstream.update(Status::again);
             }
-            self.build = Some(clients.build());
-            self.upstream.reach(clients.cluster());
+            let tried = Rejected::new(&clients);
+            // Before the mark is read, so none who asks falls between.
+            let asked = upstream.retry.notified();
+            let kept = upstream.status().rejected.is_some();
+            let clients = if kept {
+                Arc::new(clients.kept())
+            } else {
+                clients
+            };
             let outcome = match next {
                 Next::List => self.list(&clients).await,
                 Next::Watch(from) => self.stream(&clients, None, from).await,
@@ -535,7 +579,6 @@ where
                     next
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
-                Outcome::Gone => Next::List,
                 Outcome::NoColumns(next) => {
                     self.interrupted(None);
                     self.pause(&clients).await;
@@ -560,7 +603,10 @@ where
                 }
                 Outcome::Failed { error, verb, next } => {
                     match failure(&error, verb, &self.spec.resource) {
-                        Failure::Gone => Next::List,
+                        Failure::Gone => {
+                            self.upstream.update(Status::answered);
+                            Next::List
+                        }
                         Failure::Transient(cause) => {
                             self.interrupted(Some(cause));
                             self.pause(&clients).await;
@@ -570,7 +616,17 @@ where
                             self.refused(&clients, view).await;
                             next
                         }
-                        Failure::Unauthorized => return Err(ViewState::Unauthorized),
+                        Failure::Unauthorized => {
+                            // An ordinary try answers who asked while it was
+                            // under way, and one with the kept credential does not.
+                            let asked = if kept {
+                                asked
+                            } else {
+                                upstream.retry.notified()
+                            };
+                            self.unauthorized(&clients, tried, asked).await;
+                            next
+                        }
                     }
                 }
             };
@@ -583,9 +639,6 @@ where
         let listed = self.upstream.status().listed;
         if !listed {
             self.forget_partial();
-        }
-        if listed && !self.unwatchable {
-            self.set_phase(Phase::Relisting);
         }
         let listing = || Listing {
             collected: listed.then(Items::new),
@@ -603,7 +656,7 @@ where
                         .page(clients, &self.spec.group, &self.spec.version);
                     if !listed {
                         self.forget_partial();
-                        self.set_phase(Phase::Connecting);
+                        self.upstream.update(Status::again);
                     }
                 }
                 outcome => return outcome,
@@ -623,7 +676,7 @@ where
     async fn paginate(&mut self, clients: &Arc<Clients>, mut listing: Listing<D::Item>) -> Outcome {
         let mut token: Option<Box<str>> = None;
         let from = loop {
-            let listed = match request::list(&self.collection(), LIMIT, token.as_deref()) {
+            let listed = match request::list(&self.spec.collection(), LIMIT, token.as_deref()) {
                 Ok(mut request) => {
                     request.extensions_mut().insert(self.list_waiting.clone());
                     fetch(clients, request, &self.env.clock).await
@@ -677,18 +730,12 @@ where
         };
         let mut retired = clients.connections().retired();
         retired.mark_unchanged();
-        // Abandoned clients say so to whoever looks, however late.
-        let mut abandoned = clients.connections().abandoned();
-        let mut abandoned = std::pin::pin!(async move {
-            if abandoned.wait_for(|abandoned| *abandoned).await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        });
+        let mut abandoned = std::pin::pin!(abandoned(clients));
         let start = match listing {
             Some(_) => WatchFrom::InitialEvents,
             None => WatchFrom::ResourceVersion(&from),
         };
-        let mut request = match request::watch(&self.collection(), start, TIMEOUT_SECONDS) {
+        let mut request = match request::watch(&self.spec.collection(), start, TIMEOUT_SECONDS) {
             Ok(request) => request,
             Err(error) => {
                 let next = again(&from, &listing);
@@ -822,7 +869,6 @@ where
                     }
                 }
                 Event::Error(_) if listing.is_some() => return Outcome::NotStreamed,
-                Event::Error(status) if status.code == 410 => return Outcome::Gone,
                 Event::Error(status) => {
                     let next = again(&from, &listing);
                     let error = kube::Error::Api(Box::new(
@@ -842,7 +888,12 @@ where
     fn add(&self, listing: &mut Listing<D::Item>, item: D::Item) {
         listing.loaded = listing.loaded.saturating_add(1);
         match &mut listing.collected {
-            Some(items) => self.upstream.store.collect(items, item),
+            Some(items) => {
+                self.upstream.store.collect(items, item);
+                if listing.loaded == 1 && !self.unwatchable {
+                    self.upstream.update(Status::answered);
+                }
+            }
             None => {
                 self.upstream.store.upsert(item);
                 self.set_phase(Phase::Syncing(listing.loaded));
@@ -862,16 +913,17 @@ where
     }
 
     /// A list or watch broke off: the upstream is stale while it
-    /// reconnects, or still relisting. `cause` is the failure that broke it,
-    /// when one did; it replaces the last one, which stays till then.
+    /// reconnects, but still unauthorized while the context has no credential
+    /// but the one refused.
+    /// `cause` is the failure that broke it, when one did; it replaces the
+    /// last one, which stays till then.
     fn interrupted(&self, cause: Option<IpcError>) {
         self.upstream.update(|status| {
-            if cause.is_some() {
-                status.cause = cause;
+            if status.rejected.as_ref().is_some_and(|it| !it.replaced()) {
+                return;
             }
-            if status.phase != Phase::Relisting {
-                status.phase = Phase::Stale;
-            }
+            status.phase = Phase::Stale;
+            status.cause = cause.or(status.cause.take());
         });
     }
 
@@ -918,6 +970,21 @@ where
         }
     }
 
+    /// Shows that the cluster took none of the context's credentials, then
+    /// waits to try the one the context keeps, or whichever it gets once a
+    /// subscription that holds the upstream anew `asked`.
+    async fn unauthorized(&mut self, clients: &Clients, rejected: Rejected, asked: Notified<'_>) {
+        self.upstream.update(|status| {
+            status.phase = Phase::Unconnected(ViewState::Unauthorized);
+            status.rejected = Some(rejected.clone());
+        });
+        tokio::select! {
+            biased;
+            () = asked => self.upstream.update(Status::again),
+            () = rejected.wait(clients) => {}
+        }
+    }
+
     fn report(&self, view: &ViewState) {
         if let ViewState::Error { error } = view
             && self.upstream.current() != *view
@@ -935,24 +1002,25 @@ where
             .next()
             .expect("the backoff has no maximum of attempts")
     }
-
-    fn collection(&self) -> Collection<'_> {
-        Collection {
-            path: &self.spec.path,
-            format: self.spec.format,
-            selectors: &self.spec.selectors,
-        }
-    }
 }
 
 /// Waits `delay` out, or until the context has other clients than `clients`,
 /// of which what these met says nothing: they may reach another cluster.
-async fn rest(clients: &Clients, delay: Duration) {
-    let mut abandoned = clients.connections().abandoned();
+pub(crate) async fn rest(clients: &Clients, delay: Duration) {
     tokio::select! {
         () = tokio::time::sleep(delay) => {}
-        _ = abandoned.wait_for(|abandoned| *abandoned) => {}
+        () = abandoned(clients) => {}
     }
+}
+
+/// Waits until the context has other clients than `clients`, which say so to whoever looks,
+/// however late. A request over them may wait for a plugin the kubeconfig names no more.
+pub(crate) async fn abandoned(clients: &Clients) {
+    let mut abandoned = clients.connections().abandoned();
+    abandoned
+        .wait_for(|abandoned| *abandoned)
+        .await
+        .expect("the clients hold their connections");
 }
 
 /// Marks an upstream as holding a watch while the guard lives.

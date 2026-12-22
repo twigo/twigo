@@ -47,7 +47,7 @@ export function ErrorMessage({
 }: CodeProps & { message?: string; lead?: string }) {
   return (
     <>
-      {`${lead}${message}`}
+      <span className="wrap-anywhere">{`${lead}${message}`}</span>
       <ErrorCode error={error} {...code} />
     </>
   );

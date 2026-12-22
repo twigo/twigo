@@ -101,8 +101,6 @@ export function logsState({ status, pods }: LogsSnapshot): SessionState {
   return streams.includes("error") ? "failed" : "ended";
 }
 
-const READING: ReadonlySet<SessionState> = new Set(["connecting", "running"]);
-
 /**
  * Each logs tab's choices and its session in Rust, by the tab's URI, so a
  * tab that mounts again, as panel tabs do when they show, keeps its lines;
@@ -150,18 +148,6 @@ export class LogsTabs {
   uris(space: string): readonly string[] {
     const uris = new Set([...this.#tabs.keys(), ...this.#sessions.keys()]);
     return [...uris].filter((uri) => parseLogsUri(uri)?.space === space);
-  }
-
-  /** How many tabs of a space hold a session that reads. */
-  live(space: string): number {
-    return [...this.#sessions.keys()].filter((uri) => {
-      const state = this.#states.get(uri);
-      return (
-        parseLogsUri(uri)?.space === space &&
-        state !== undefined &&
-        READING.has(state)
-      );
-    }).length;
   }
 
   /** How a tab says the session of `uri` stands; none while no tab has opened it. */

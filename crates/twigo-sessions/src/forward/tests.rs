@@ -13,7 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
-use twigo_cache::hub::{Hub, LINGER};
+use twigo_cache::hub::{Hub, LINGER, Subscription};
+use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
 use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, SERVICES, STATEFUL_SETS};
@@ -3371,6 +3372,57 @@ async fn a_forward_failed_for_a_plugin_not_trusted_proves_at_once_when_it_is_tru
         lift(&forward.forward);
         forward.ready().await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_whose_target_s_page_is_open_is_proven_as_any_other() {
+    let opened = async |fake: &Fake, restored: bool| {
+        two_pods(fake);
+        fake.set_delay(Duration::from_millis(50));
+        let forward = start(fake, service_target(), restored, Budgets::default());
+        let namespace = Some(NAMESPACE.to_owned());
+        let mut page = forward
+            .hub
+            .object("kind-test", SERVICES.resource(), namespace, "web")
+            .unwrap();
+        shows(&mut page, |state| *state == ViewState::Ready).await;
+        (forward, page)
+    };
+    for lift in [Forward::connected, Forward::signed_in] {
+        let fake = Fake::default();
+        let (mut forward, mut page) = opened(&fake, false).await;
+        forward.ready().await;
+        tokio::time::sleep(LINGER + Duration::from_secs(1)).await;
+        fake.set_unauthorized(true);
+        fake.end_watches();
+        shows(&mut page, |state| state.refusal().is_some()).await;
+        let client = forward.client();
+        forward.state("the forward fails", is_failed).await;
+        drop(client);
+        forward
+            .until("it has no connections", |status| status.connections == 0)
+            .await;
+        tokio::time::sleep(LINGER + Duration::from_secs(1)).await;
+
+        fake.set_unauthorized(false);
+        lift(&forward.forward);
+        forward.ready().await;
+    }
+
+    let fake = Fake::default();
+    let (mut forward, _page) = opened(&fake, true).await;
+    forward.renew.replace();
+    forward.forward.connected();
+    forward.ready().await;
+}
+
+async fn shows(page: &mut Subscription<Object>, wanted: impl Fn(&ViewState) -> bool) {
+    within("the page", async {
+        while !wanted(&page.state()) {
+            page.changed().await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

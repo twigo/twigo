@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
@@ -631,6 +632,68 @@ async fn a_list_of_all_namespaces_is_past_its_share_by_the_namespaces_its_pods_o
         Some(PodsJoin::Read),
         "one cluster-wide upstream of pods is within it"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_weighs_its_share_only_once_the_cluster_takes_the_credentials() {
+    let fake = cluster();
+    checkout(&fake);
+    for name in [NAMESPACE, "a", "b", "c"] {
+        fake.add("namespaces", None, name);
+        fake.allow(Some(name), "list", "pods");
+    }
+    fake.state()
+        .reviews_fail
+        .insert(None, StatusCode::UNAUTHORIZED);
+    let budgets = Budgets {
+        watches: 12,
+        ..Budgets::default()
+    };
+    let mut list = Joined::open(fake, budgets, query("apps", "deployments", &[])).await;
+    list.until(|list| matches!(list.joined, Some(PodsJoin::Refused { .. })))
+        .await;
+
+    list.fake.state().reviews_fail.clear();
+    list.until(|list| list.joined == Some(PodsJoin::PastShare))
+        .await;
+    assert_eq!(list.hub.upstreams("pods"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_shows_rows_says_its_pods_are_not_read_until_the_cluster_takes_the_credentials()
+{
+    let fake = cluster();
+    checkout(&fake);
+    let listed = query("apps", "deployments", &[]);
+    let (hub, clients) = fake.hub(Budgets::default());
+    let rows = hub.rows(rows_of(&listed)).await.unwrap();
+    while rows.state() != ViewState::Ready {
+        sleep(Duration::from_millis(10)).await;
+    }
+    {
+        let mut state = fake.state();
+        state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
+        state.unauthorized.insert("/api/v1/namespaces".to_owned());
+    }
+
+    let mut list = Joined::spawn(fake, hub, clients, rows, &listed);
+    list.until(|list| matches!(list.joined, Some(PodsJoin::Refused { .. })))
+        .await;
+    let Some(PodsJoin::Refused { error }) = &list.joined else {
+        panic!("the pods were refused: {:?}", list.joined);
+    };
+    assert_eq!(error.code, ErrorCode::ServerUnauthorized);
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+
+    {
+        let mut state = list.fake.state();
+        state.reviews_fail.clear();
+        state.unauthorized.clear();
+    }
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::Read));
 }
 
 #[tokio::test(start_paused = true)]

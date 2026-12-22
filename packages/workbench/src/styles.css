@@ -15,6 +15,12 @@
 .twigo-workbench .split-view-view > * {
   isolation: isolate;
 }
+/* Beside a hidden part it would draw the window's own edge. */
+.twigo-workbench
+  .split-view-view:not(.split-view-view-visible)
+  + .split-view-view::before {
+  --separator-border: transparent;
+}
 
 /* The side bar's top takes the active cluster's colour, and its card with it. */
 .twigo-side[data-color] {
@@ -39,22 +45,36 @@
     transparent 360px
   );
 }
-/* A context whose mode wants to be seen (ARCHITECTURE 6.4): the status bar
-   tinted in its colour. */
-.twigo-statusbar[data-strong] {
-  background: color-mix(in oklab, var(--twigo-context) 16%, var(--shell));
-  color: var(--content);
-  box-shadow: inset 0 1px 0
-    color-mix(in oklab, var(--twigo-context) 40%, transparent);
+/* A context whose mode wants to be seen (ARCHITECTURE 6.4): one light in its
+   colour along the window's top, over the side bar and the title bar alike. */
+.twigo-side[data-color][data-strong],
+.twigo-titlebar[data-color][data-strong] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--twigo-context) 18%, transparent),
+    transparent 96px
+  );
 }
-/* Its text steps up a role, and quiet with it: quiet keeps 4.5:1 on the shell,
-   not on the tint. */
-.twigo-statusbar[data-strong] .text-quiet {
-  color: var(--support);
+.twigo-titlebar[data-color][data-strong] {
+  --support: var(--support-lit);
+  --quiet: var(--support-lit);
+  border-bottom-color: color-mix(
+    in oklab,
+    var(--twigo-context) 32%,
+    transparent
+  );
 }
 .twigo-mode-chip {
   color: var(--twigo-context-ink);
   background: color-mix(in oklab, var(--twigo-context) 14%, transparent);
+}
+/* What the chip says of its cluster's trouble: the tone a step towards the
+   text, since on the context's tint it reads under 4.5:1 by itself. */
+.twigo-mode-trouble[data-trouble="error"] {
+  color: color-mix(in oklab, var(--error) 70%, var(--strong));
+}
+.twigo-mode-trouble[data-trouble="warn"] {
+  color: color-mix(in oklab, var(--warn-foreground) 70%, var(--strong));
 }
 /* Dockview on the design tokens. Tabs connect to their content (VS Code
    1.144 dropped detached pill tabs for this): the strip takes the shell's

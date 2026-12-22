@@ -424,14 +424,13 @@ test("an open of a space whose context the catalog lacks moves nothing, tells th
   }
 });
 
-test("an open while the window has the focus is a quiet entry at the status bar's right, named by its words, its tooltip where Show goes", async () => {
+test("the title bar says an open while the window has the focus, its tooltip where Show goes", async () => {
   const { open } = await mounted();
   open("dev", "twigo://dev/note/web");
   const button = screen.getByRole("button", { name: "Claude Code opened web" });
-  expect(button.title).toBe("Show web");
-  expect(button.className).toContain("text-quiet");
-  const bar = screen.getByRole("contentinfo");
-  expect(bar.lastElementChild?.contains(button)).toBe(true);
+  expect(screen.getByRole("banner").contains(button)).toBe(true);
+  fireEvent.focus(button);
+  expect(screen.getByRole("tooltip").textContent).toBe("Show web");
 });
 
 test("Show goes there as the person's own open does, the keys included, and the entry goes", async () => {

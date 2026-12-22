@@ -1,13 +1,15 @@
-import type {
-  Column,
-  ListQuery,
-  Parts,
-  PodsJoin,
-  ValueCount,
-  ViewState,
+import {
+  isRefused,
+  type Column,
+  type ListQuery,
+  type Parts,
+  type PodsJoin,
+  type ValueCount,
+  type ViewState,
 } from "@twigo/protocol";
+import type { Tone } from "@twigo/ui";
 import { Changes } from "@twigo/workbench";
-import { caused } from "./errorWords";
+import { caused, errorLabel } from "./errorWords";
 
 export interface ListStatus {
   readonly title: string;
@@ -23,7 +25,7 @@ export interface ListStatus {
   readonly joined: PodsJoin | null;
 }
 
-/** What each open list editor shows, by URI, for the status bar, the side bar and its own title. */
+/** What each open list editor shows, by URI, for its strip and the side bar. */
 export class ListStatuses {
   readonly changes = new Changes();
   readonly #lists = new Map<string, ListStatus>();
@@ -45,7 +47,7 @@ export function leavesOut({ unready }: Parts): boolean {
   return unready.some(({ shown }) => !shown);
 }
 
-export function stateLabel(status: ViewState): string | undefined {
+export function stateLabel(status: ViewState): string {
   switch (status.state) {
     case "queued":
       return "Waiting for a stream slot";
@@ -58,11 +60,24 @@ export function stateLabel(status: ViewState): string | undefined {
     case "stale":
       return `No updates · reconnecting${caused(status.cause)}`;
     case "ready":
+      return "Ready";
     case "forbidden":
+      return "Forbidden";
     case "unauthorized":
+      return "Unauthorized";
     case "error":
-      return undefined;
+      return errorLabel(status.error);
   }
+}
+
+/** Amber is for what waits on something that failed or ran out, and never for a list that only takes its time. */
+export function stateTone(status: ViewState): Tone {
+  if (isRefused(status)) return "error";
+  const waits =
+    status.state === "queued" ||
+    status.state === "stale" ||
+    (status.state === "connecting" && status.cause !== undefined);
+  return waits ? "warn" : "idle";
 }
 
 /** The line over a list's skeleton, once its cluster has said why it does not answer; none while it only takes its time. */
@@ -72,7 +87,7 @@ export function waitingLine(status: ViewState): string | undefined {
     : undefined;
 }
 
-/** What shows of a list is the same, so that a batch that changes only a measure repaints neither the status bar nor the side bar. */
+/** What shows of a list is the same, so that a batch that changes only a measure repaints neither its strip nor the side bar. */
 function same(a: ListStatus, b: ListStatus): boolean {
   return (
     a.title === b.title &&

@@ -83,24 +83,36 @@ export function accessOfSpace(
 }
 
 /**
- * The chip's words, `Production · read-only`. A Production context says
+ * The chip's words, `Production` and `read-only`. A Production context says
  * read-write too, since that is the one to notice; other types leave it out,
  * and a context with no type says it when somebody chose it, a kubeconfig's
  * lock overridden among them, and that nobody did.
  */
-export function chipLabel(access: ContextAccess): string {
-  const { environment, mode, source, unlockedUntil } = access;
-  const type = environment === null ? undefined : environmentLabel(environment);
-  if (unlockedUntil !== null) {
-    return type === undefined ? "Unlocked" : `${type} · unlocked`;
+function chipWords({
+  environment,
+  mode,
+  source,
+  unlockedUntil,
+}: ContextAccess): readonly [string, string?] {
+  if (environment === null) {
+    if (unlockedUntil !== null) return ["Unlocked"];
+    return [source.kind === "unmarked" ? NOT_MARKED : modeLabel(mode)];
   }
-  if (type === undefined) {
-    if (source.kind !== "unmarked") return modeLabel(mode);
-    return NOT_MARKED;
-  }
+  const type = environmentLabel(environment);
+  if (unlockedUntil !== null) return [type, "unlocked"];
   return mode === "read-write" && environment !== "production"
-    ? type
-    : `${type} · ${mode}`;
+    ? [type]
+    : [type, mode];
+}
+
+/** The chip's words on one line: `Production · read-only`. */
+export function chipLabel(access: ContextAccess): string {
+  return chipWords(access).join(" · ");
+}
+
+/** The first of the chip's words, which it keeps while its cluster's trouble takes the place of the second: `Production`. */
+export function chipLead(access: ContextAccess): string {
+  return chipWords(access)[0];
 }
 
 /**

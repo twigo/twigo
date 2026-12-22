@@ -22,6 +22,11 @@ Findings that belong to no step yet.
   It goes once a release carries [andreacorbellini/rust-atomic-write-file#18](https://github.com/andreacorbellini/rust-atomic-write-file/pull/18).
 - Credentials (`twigo_kube::credentials`, ARCHITECTURE 6.2):
   - `aws eks get-token` and aws-iam-authenticator run unattended, but an AWS profile with `mfa_serial` or a `credential_process` can prompt; Twigo cannot tell from the exec entry.
+  - A plugin that never asks the person and failed for a moment, as before the network is back after a sleep, is not run again with nobody asking, so its lists and its cluster's card say `not signed in` until a view sends a request, as Retry does.
+    A run as a window gets the focus, or one at most every half a minute once the API server can be reached, would end that; either may repeat the prompt of such an AWS profile.
+  - What was asked over clients that the kubeconfig has replaced waits until their plugin's run ends, a sign-in's for up to 10 minutes, but for watches, usage and what a list of all namespaces waits for (ARCHITECTURE 3.2): the home, the pods that a list of Deployments joins, a list of more chosen namespaces than its share, a command.
+    A review sent over them also has that plugin run as the window comes back, and as it ends drops what the reviews over the next clients have learnt, so the side bar may say that the pods may not be listed until a list of the pods of all namespaces is opened again.
+    One place that ends such a request with its clients, and asks again over the next ones where it only reads, would end all of these.
   - On Linux, killing a plugin's process group on a timeout or a cancel may kill a browser `xdg-open` started inside it; not verified.
   - The oidc refresh follows no redirect of the issuer's discovery document or token endpoint, where Go's client follows up to ten.
   - The webview reads whether a plugin may ask the person to sign in when its status changes, not when the login shell's environment does, so an `AAD_LOGIN_METHOD` the shell gains later shows at the next run.
@@ -39,8 +44,8 @@ Findings that belong to no step yet.
 - Metrics (`twigo_cache::metrics`, ARCHITECTURE 3.6):
   - A pod deleted and created again under one name, with the same values at the next scrape, shows no sample until its values change: the view drops a sample with its row's uid, and the poller tells only what changed, since the API carries no uid.
   - A view keeps its last samples while it reads none, as a hidden window does, so they show for as long as the first answer takes when the window comes back; nothing marks them as old.
+  - A credential that the server refuses for usage alone is forgotten with the last reader of usage, so pods opened one after another, each closed before the next and with no list of pods beside them, have the credential plugin run for each; kept with the failures that the poller remembers, the refusal would stand between them.
   - An open pod's requests and limits come from its containers: a pod-level `spec.resources` is not read.
-  - A context's follower that a list or an object holds while no watch does, or while the watch is replaced, keeps a CRD or APIService upstream that a `401` ended: following again asks only a follower that a failed credential stopped to fetch again, so a CRD installed since goes unseen until nothing holds the follower or the context's fingerprint changes (ARCHITECTURE 3.6).
   - A refusal the poller remembers survives the Metrics API being removed and installed again when the context's follower ended between that change and the next reader: the follower's channel is closed by then, and the value it held last equals the one it holds again.
   - `tests::twenty_five_plugins_that_never_answer_run_only_for_the_space_opened` in `twigo-core` failed once in three full runs of its library tests on 2026-11-13 and passed alone every time; nothing in it reads metrics.
 - OpenAPI documents (`twigo_kube::openapi` and `twigo_apply::openapi`, ARCHITECTURE 3.6):

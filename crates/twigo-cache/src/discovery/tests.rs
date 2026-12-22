@@ -11,6 +11,7 @@ use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig::Fingerprint;
 
 use super::*;
+use crate::cluster::REFUSED_FOR;
 use crate::fake::{Fake, fingerprint};
 use crate::hub::{Connect, ConnectError};
 
@@ -207,7 +208,59 @@ async fn a_failed_discovery_tries_again_after_the_longest_backoff() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn unauthorized_discovery_waits_for_another_follower() {
+async fn discovery_whose_credential_failed_goes_on_once_the_cluster_takes_one() {
+    fn fail(fake: &Fake, kind: ErrorKind, fails: bool) {
+        let mut state = fake.state();
+        if kind == ErrorKind::Timeout {
+            state.plugin_timed_out = fails;
+        } else {
+            state.unauthorized = fails.then(|| "/apis".to_owned()).into_iter().collect();
+        }
+    }
+    for kind in [ErrorKind::Unauthorized, ErrorKind::Timeout] {
+        let fake = fake();
+        fail(&fake, kind, true);
+        let cache = tempfile::tempdir().unwrap();
+        let mut follower = follower(&fake, cache.path()).await;
+        assert_eq!(failure(&next(&mut follower).await), kind);
+        assert!(
+            timeout(Duration::from_secs(600), follower.next())
+                .await
+                .is_err(),
+            "it says the failure once"
+        );
+
+        fail(&fake, kind, false);
+        let start = Instant::now();
+        assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
+        let most = 2 * REFUSED_FOR;
+        assert!(start.elapsed() <= most, "{kind:?} {:?}", start.elapsed());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_out_of_reach_says_nothing_of_the_credential_it_rejected() {
+    let fake = fake();
+    fake.state().unauthorized.insert("/apis".to_owned());
+    let (hub, clients) = fake.hub(Budgets::default());
+    let cache = tempfile::tempdir().unwrap();
+    let mut follower = over(hub, cache.path()).await;
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
+
+    fake.state().refused = true;
+    clients.connections().retire();
+    let said = timeout(Duration::from_secs(300), follower.next()).await;
+    assert!(said.is_err(), "{said:?}");
+
+    fake.state().refused = false;
+    fake.state().unauthorized.clear();
+    let start = Instant::now();
+    assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
+    assert!(start.elapsed() <= RETRY_WITHIN, "{:?}", start.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_the_cluster_refuses_once_it_takes_the_credential_says_the_refusal() {
     let fake = fake();
     fake.state().unauthorized.insert("/apis".to_owned());
     let cache = tempfile::tempdir().unwrap();
@@ -215,15 +268,22 @@ async fn unauthorized_discovery_waits_for_another_follower() {
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
 
     fake.state().unauthorized.clear();
-    let before = asked(&fake, "/apis");
-    assert!(
-        timeout(Duration::from_secs(600), follower.next())
-            .await
-            .is_err()
-    );
-    assert_eq!(asked(&fake, "/apis"), before);
-    let mut another = self::follower(&fake, cache.path()).await;
-    assert_eq!(names(&next(&mut another).await), ["namespaces"]);
+    fake.state().forbidden.insert("/apis".to_owned());
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Forbidden);
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_clients_say_nothing_of_the_credential_of_those_before() {
+    let fake = fake();
+    fake.state().unauthorized.insert("/apis".to_owned());
+    let current = Arc::new(Mutex::new(Ok(fake.clients(Budgets::default()))));
+    let cache = tempfile::tempdir().unwrap();
+    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
+
+    fake.state().refused = true;
+    rebuild(&current, Ok(fake.clients(Budgets::default())));
+    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unavailable);
 }
 
 #[tokio::test(start_paused = true)]
@@ -239,24 +299,24 @@ async fn replaced_clients_ask_again_at_once() {
     rebuild(&current, Ok(fake.clients(Budgets::default())));
     assert_eq!(names(&next(&mut follower).await), ["namespaces", "gadgets"]);
     assert_eq!(start.elapsed(), Duration::ZERO);
-}
 
-#[tokio::test(start_paused = true)]
-async fn a_timed_out_credential_plugin_waits_for_another_follower() {
-    let fake = fake();
-    fake.state().plugin_timed_out = true;
-    let cache = tempfile::tempdir().unwrap();
-    let mut follower = follower(&fake, cache.path()).await;
-    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Timeout);
-
-    fake.state().plugin_timed_out = false;
-    let before = asked(&fake, "/apis");
+    fake.state().unauthorized.insert("/apis".to_owned());
+    rebuild(&current, Ok(fake.clients(Budgets::default())));
     assert!(
-        timeout(Duration::from_secs(600), follower.next())
+        timeout(Duration::from_secs(20), follower.next())
             .await
-            .is_err()
+            .is_err(),
+        "a failed credential keeps the resources it knew"
     );
-    assert_eq!(asked(&fake, "/apis"), before);
+    let start = Instant::now();
+    fake.state().unauthorized.clear();
+    fake.state().serve("example.com", "widgets", "Widget");
+    rebuild(&current, Ok(fake.clients(Budgets::default())));
+    assert_eq!(
+        names(&next(&mut follower).await),
+        ["namespaces", "gadgets", "widgets"]
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
 }
 
 #[tokio::test(start_paused = true)]
@@ -301,49 +361,6 @@ async fn a_refused_start_fails_rather_than_trust_the_cache() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stopped_follower_leaves_rebuilt_clients_to_the_next_one() {
-    let fake = fake();
-    fake.state().unauthorized.insert("/apis".to_owned());
-    let current = Arc::new(Mutex::new(Ok(fake.clients(Budgets::default()))));
-    let cache = tempfile::tempdir().unwrap();
-    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
-    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
-
-    fake.state().unauthorized.clear();
-    rebuild(&current, Ok(fake.clients(Budgets::default())));
-    let before = asked(&fake, "/apis");
-    assert!(
-        timeout(Duration::from_secs(600), follower.next())
-            .await
-            .is_err()
-    );
-    assert_eq!(asked(&fake, "/apis"), before);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_untrusted_plugin_stops_the_follower() {
-    let fake = fake();
-    let current = Arc::new(Mutex::new(Err(ConnectError::new(
-        IpcError::new(
-            ErrorCode::CredentialsUntrusted,
-            "Twigo runs aws only once you trust it".to_owned(),
-        ),
-        Class::Credential { unanswered: false },
-    ))));
-    let cache = tempfile::tempdir().unwrap();
-    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
-    assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
-
-    *current.lock().unwrap() = Ok(fake.clients(Budgets::default()));
-    assert!(
-        timeout(Duration::from_secs(600), follower.next())
-            .await
-            .is_err()
-    );
-    assert_eq!(asked(&fake, "/apis"), 0);
-}
-
-#[tokio::test(start_paused = true)]
 async fn clients_that_cannot_be_built_fail_rather_than_show_the_last_server() {
     let fake = fake();
     let current = Arc::new(Mutex::new(Ok(fake.clients(Budgets::default()))));
@@ -379,7 +396,7 @@ fn rebuild(current: &Current, next: Result<Arc<Clients>, ConnectError>) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stopped_follower_restarts_once_its_kubeconfig_entry_changes() {
+async fn a_follower_whose_credential_failed_restarts_as_its_kubeconfig_entry_changes() {
     let fake = fake();
     fake.state()
         .unauthorized
@@ -390,8 +407,10 @@ async fn a_stopped_follower_restarts_once_its_kubeconfig_entry_changes() {
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
 
     fake.state().unauthorized.clear();
+    let start = Instant::now();
     edit.send_replace(Some(fingerprint("https://b.example:6443")));
     assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
+    assert_eq!(start.elapsed(), Duration::ZERO);
 
     let start = Instant::now();
     fake.state().serve("example.com", "gadgets", "Gadget");
@@ -406,23 +425,45 @@ async fn a_stopped_follower_restarts_once_its_kubeconfig_entry_changes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn clients_refused_for_an_untrusted_plugin_come_once_the_entry_changes() {
+async fn clients_refused_for_an_untrusted_plugin_come_once_it_is_trusted_and_at_once_when_asked() {
     let fake = fake();
-    let current = Arc::new(Mutex::new(Err(ConnectError::new(
-        IpcError::new(
-            ErrorCode::CredentialsUntrusted,
-            "Twigo runs aws only once you trust it".to_owned(),
-        ),
-        Class::Credential { unanswered: false },
-    ))));
+    let current = Arc::new(Mutex::new(Err(untrusted())));
     let (edit, entry) = watch::channel(Some(fingerprint("https://a.example:6443")));
     let cache = tempfile::tempdir().unwrap();
     let mut follower = edited_over(Hub::new(swapping(&current)), cache.path(), entry).await;
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
 
-    *current.lock().unwrap() = Ok(fake.clients(Budgets::default()));
-    edit.send_replace(Some(fingerprint("https://a.example:6443/other")));
+    let start = Instant::now();
+    rebuild(&current, Ok(fake.clients(Budgets::default())));
     assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
+    assert!(start.elapsed() <= RETRY_WITHIN, "{:?}", start.elapsed());
+
+    let edits = || {
+        edit.send_replace(Some(fingerprint("https://a.example:6443/other")));
+    };
+    let retry = follower.retry();
+    let asks: [&dyn Fn(); 2] = [&edits, &|| retry.ask()];
+    for ask in asks {
+        rebuild(&current, Err(untrusted()));
+        assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
+        let start = Instant::now();
+        rebuild(&current, Ok(fake.clients(Budgets::default())));
+        ask();
+        let named = follower.next().await;
+        assert!(matches!(named, Discovered::Pending { .. }), "{named:?}");
+        assert_eq!(names(&next(&mut follower).await), ["namespaces"]);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+}
+
+fn untrusted() -> ConnectError {
+    ConnectError::new(
+        IpcError::new(
+            ErrorCode::CredentialsUntrusted,
+            "Twigo runs aws only once you trust it".to_owned(),
+        ),
+        Class::Credential { unanswered: false },
+    )
 }
 
 #[tokio::test(start_paused = true)]

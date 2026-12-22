@@ -5,11 +5,13 @@ paths:
   - "packages/ui/src/tree/**"
   - "packages/kube/src/places/**"
   - "packages/kube/src/forward/**"
+  - "packages/kube/src/list/**"
+  - "packages/kube/src/connection.ts"
   - "packages/kube/src/register.tsx"
   - "crates/twigo-cache/src/totals.rs"
 ---
 
-# The side bar
+# The side bar, and where a thing is said
 
 - The side bar is the clusters and one list of places, with no switcher ([decision](../../docs/decisions/side-bar-places.md)): a feature with more to go to registers a `PlaceSource`, a row that opens a page in the editor area, and never a second view of the side bar.
 - A source is data: groups of places with their numbers; the workbench folds, orders and draws them, and `kube` says what they are.
@@ -18,5 +20,8 @@ paths:
 - A number that could not be read is no number, never 0, and one of the scope before is `stale`.
 - A row never leaves under the pointer: a kind that falls to zero keeps its row until the scope changes, its source loads anew, the space is shown again or the person hides the empty ones, and one that showed before its number came until the pointer leaves the list.
 - What a space's cluster said, its numbers, its count of failing pods and its version among it, goes as its context reaches another cluster (`Discovery.onMoved`) and, with the space's sessions, as it is closed (`spaces.onClose`).
-- While the side bar shows, the title bar and the status bar say neither the cluster nor its mode or colour, but for the status bar's tint in a production context; while it is hidden they do.
+- While the side bar shows, the title bar says neither the cluster nor its mode or colour, but for a production context's light along the window's top; while it is hidden it does.
+- There is no status bar ([decision](../../docs/decisions/no-status-bar.md)): what is so of a cluster is said on its card, what is so of a list before its filter (`listNotes`), and what waits for the person at the title bar's right end, as a `Wait` of a registered source, beside the sessions of a hidden panel, only while there is any.
+  A source answers from its `changes` alone, since what it said is kept until one of them moves.
+- Nothing in sight says that a cluster is connected, so a view that reads one tells `Connections` when its stream is lost (`useLost`), and only while it hears of the cluster.
 - A person reads "cluster" where the code, the kept state and the context keys say space.

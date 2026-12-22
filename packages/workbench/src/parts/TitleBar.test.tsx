@@ -4,7 +4,9 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
+import { Bot } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ACCESS,
@@ -18,6 +20,7 @@ import { testWorkbench, threeSpaces } from "../fake";
 import type { Platform } from "../keybindings/chord";
 import { Changes } from "../changes";
 import type { EditorScope } from "../editors/registry";
+import type { SpaceConnection } from "../spaces/status";
 import { confirmAsking, inWorkbench, nameOf, tabOf } from "../testing";
 import { EditorArea } from "./EditorArea";
 import { TitleBar } from "./TitleBar";
@@ -53,7 +56,13 @@ afterEach(() => {
   globalThis.ResizeObserver = unsized;
 });
 
-const COPIES = { words: 400, goTo: 110, goToFolded: 60 };
+const COPIES = {
+  crumbs: 400,
+  "end 0": 110,
+  "end 1": 60,
+  "end 2": 60,
+  "end 3": 60,
+};
 
 function measure(width: number, copies: Partial<typeof COPIES> = COPIES) {
   const sizes: Record<string, number> = { ...COPIES, ...copies };
@@ -126,6 +135,7 @@ test("the whole title bar drags the window, its controls excepted", async () => 
 
 test("with the side bar shown the bar says neither the space, its mode nor its colour, and keeps no room; hidden, it says them after the window's buttons and the button that shows the side bar", async () => {
   const workbench = await testWorkbench(threeSpaces());
+  workbench.spaces.select("staging");
   const { container } = render(<TitleBar />, {
     wrapper: inWorkbench(workbench),
   });
@@ -148,12 +158,36 @@ test("with the side bar shown the bar says neither the space, its mode nor its c
   act(() => {
     workbench.sideBar.show(false);
   });
-  expect(said()).toEqual([true, true, "red", true]);
+  expect(said()).toEqual([true, true, "orange", true]);
   expect(room()).toBe(`${String(TRAFFIC_LIGHTS)}px`);
 
   fireEvent.click(screen.getByRole("button", { name: "Show the side bar" }));
   expect(workbench.sideBar.shown).toBe(true);
   expect(said()).toEqual([false, false, null, false]);
+});
+
+test("a production context lights the bar in its colour, whether the side bar shows or not, and no other does", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { container } = render(<TitleBar />, {
+    wrapper: inWorkbench(workbench),
+  });
+  const light = () => {
+    const header = container.querySelector("header");
+    return header?.dataset.strong === undefined
+      ? "none"
+      : header.style.getPropertyValue("--twigo-context");
+  };
+  for (const shown of [true, false]) {
+    act(() => {
+      workbench.sideBar.show(shown);
+      workbench.spaces.select("prod-eu");
+    });
+    expect(light()).toBe("var(--context-red)");
+    act(() => {
+      workbench.spaces.select("staging");
+    });
+    expect(light()).toBe("none");
+  }
 });
 
 test("only macOS keeps room for the window's buttons", async () => {
@@ -216,7 +250,7 @@ test("several namespaces read as the first name and how many follow, with every 
     name: "Select namespace, auth +2",
   });
   expect(scope.textContent).toBe("auth+2");
-  const copy = container.querySelector('[data-copy="words"]')?.textContent;
+  const copy = container.querySelector('[data-copy="crumbs"]')?.textContent;
   expect(copy).toContain("auth+2");
   expect(copy).not.toContain("checkout");
   fireEvent.focus(scope);
@@ -613,6 +647,85 @@ test("Go to folds before the chip does, and both come back as the bar widens", a
   expect([goTo(), words()]).toEqual(["⌘P", ""]);
   measure(1440);
   expect([goTo(), words()]).toEqual(["Go to⌘P", "Production · read-only"]);
+});
+
+test("what waits keeps its words longer than the sessions do, and folds before the chip", async () => {
+  const { workbench } = await mounted();
+  await settled();
+  const waits = new Changes();
+  workbench.waits.register({
+    order: 1,
+    changes: [waits],
+    waits: () => [
+      {
+        id: "a",
+        icon: Bot,
+        text: "An agent asks",
+        action: { label: "Show", run: () => undefined },
+      },
+    ],
+  });
+  vi.spyOn(workbench.spaces, "state").mockReturnValue({
+    ...workbench.spaces.state("prod-eu"),
+    panel: { visible: false, maximized: false },
+  });
+  vi.spyOn(workbench.editors, "sessionsIn").mockReturnValue(2);
+  act(() => {
+    waits.emit();
+    workbench.editors.changes.emit();
+  });
+  const said = (width: number) => {
+    measure(width, { "end 0": 300, "end 1": 250, "end 2": 200, "end 3": 90 });
+    return [
+      screen.getByRole("button", { name: "Go to" }),
+      within(screen.getByRole("button", { name: "2 sessions" })).getByText(
+        "sessions",
+      ),
+      screen.getByRole("button", { name: "An agent asks" }),
+      screen.getByRole("button", { name: /^Mode of prod-eu/ }),
+    ].map((part) =>
+      part.classList.contains("sr-only") ? "" : part.textContent,
+    );
+  };
+  const MODE = "Production · read-only";
+  expect(said(1280)).toEqual(["Go to⌘P", "sessions", "An agent asks", MODE]);
+  expect(said(820)).toEqual(["⌘P", "sessions", "An agent asks", MODE]);
+  expect(said(760)).toEqual(["⌘P", "", "An agent asks", MODE]);
+  expect(said(640)).toEqual(["⌘P", "", "", MODE]);
+  expect(said(590)).toEqual(["⌘P", "", "", ""]);
+});
+
+test("a cluster that is not reached says so after its type, in the mode's place, and why on hover and in the popover", async () => {
+  const { workbench } = await mounted();
+  await settled();
+  const changes = new Changes();
+  let status: SpaceConnection = { tone: "ok", label: "Connected" };
+  workbench.spaceStatus.register({ changes, status: () => status });
+  const chip = () => screen.getByRole("button", { name: /^Mode of prod-eu/ });
+  expect(chip().textContent).toBe("Production · read-only");
+  status = {
+    tone: "warn",
+    label: "Reconnecting: connection refused",
+    trouble: "reconnecting",
+  };
+  act(() => {
+    changes.emit();
+  });
+  expect(chip().textContent).toBe("Production · reconnecting");
+  expect(chip().getAttribute("aria-label")).toBe(
+    "Mode of prod-eu: Production · reconnecting",
+  );
+  fireEvent.focus(chip());
+  expect(screen.getByRole("tooltip").textContent).toBe(status.label);
+  fireEvent.click(chip());
+  expect(
+    screen.getByRole("dialog", { name: "Mode of prod-eu" }).textContent,
+  ).toContain(status.label);
+
+  measure(500);
+  expect(chip().textContent).toBe("");
+  expect(chip().querySelector("svg")).toBeNull();
+  expect(chip().querySelector(".animate-pulse")).not.toBeNull();
 });
 
 test("a bar that has not been measured shows Go to and the chip whole", async () => {

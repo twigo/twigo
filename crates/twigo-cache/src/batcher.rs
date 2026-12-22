@@ -238,7 +238,6 @@ impl<S: Source> Batches for Run<S> {
         if let Some(metrics) = &self.metrics {
             self.view.set_api(metrics.api());
         }
-        let reshaped = self.reshaped.is_some();
         let all = match self.reshaped.take() {
             Some((number, shape)) => {
                 self.first_order = FirstOrder::default();
@@ -261,9 +260,6 @@ impl<S: Source> Batches for Run<S> {
                 self.view.resolved();
             }
             metrics.want(self.view.wants(self.reading));
-            if reshaped {
-                metrics.ask_again();
-            }
             let (answered, update) = metrics.read();
             settled = answered;
             self.view.samples(update);

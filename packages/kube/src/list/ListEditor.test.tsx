@@ -232,7 +232,7 @@ test("a health asks for its values and shows the rows the core answers with, eve
     list.push(listed(list.request));
   });
   await settle();
-  expect(screen.getByText("5,000 pods")).toBeTruthy();
+  expect(counts()).toEqual(before);
 });
 
 test("All on a list whose URI picks a health asks for every row", async () => {
@@ -252,7 +252,7 @@ test("All on a list whose URI picks a health asks for every row", async () => {
     list.push(listed(list.request));
   });
   await settle();
-  expect(screen.getByText("5,000 pods")).toBeTruthy();
+  expect(health("All").textContent).toBe("All5,000");
 });
 
 test("/ in the list focuses the filter field, whose text the list asks the core for and shows the rows it answers with", async () => {
@@ -1095,10 +1095,17 @@ async function podsList() {
   return { workbench, send };
 }
 
-test("the status bar's counts follow the active list while a maximized panel covers it", async () => {
+test("the side bar's row of a kind follows its open list while a maximized panel covers it", async () => {
   const { workbench, send } = await podsList();
-  expect(screen.getByText("3 pods")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /failing$/ })).toBeNull();
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1100));
+  const row = () =>
+    screen
+      .getAllByRole("treeitem")
+      .find(({ textContent }) => textContent.startsWith("Pods"))?.textContent;
+  expect(row()).toMatch(/^Pods\D*3$/);
 
   act(() => {
     workbench.spaces.setPanel(workbench.spaces.active?.id ?? "", {
@@ -1110,6 +1117,5 @@ test("the status bar's counts follow the active list while a maximized panel cov
   await send(0);
   await send(4);
   expect(workbench.editors.active).toBe(PODS_URI);
-  expect(screen.getByText("7 pods")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "4 failing" })).toBeTruthy();
+  expect(row()).toMatch(/^Pods\D*4 failing 7$/);
 });

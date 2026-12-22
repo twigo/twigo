@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Parts } from "@twigo/protocol";
 import {
   createFake,
   listBatch,
@@ -13,7 +14,7 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { stripKept } from "@twigo/workbench";
-import { listed, serving } from "../../test/cluster";
+import { answering, listed, serving } from "../../test/cluster";
 import { openList as openOn } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -111,6 +112,75 @@ test("the actions give up one thing at a time as the strip narrows: the key hint
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Filter rows" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Group rows" })).toBeTruthy();
+});
+
+const isDot = (notes: Element) => notes.querySelector("[role=img]") !== null;
+
+/** The stage of the actions, of a list with these parts, and how it says what it says of itself, at each room in turn. */
+async function saying(parts: Parts, rooms: readonly number[]) {
+  const isNotes = (element: Element) =>
+    element.parentElement?.hasAttribute("inert") === true ||
+    element.nextElementSibling?.hasAttribute("inert") === true;
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+    configurable: true,
+    get(this: HTMLElement): number {
+      if (isNotes(this)) return isDot(this) ? 50 : 200;
+      const [notes] = this.children;
+      return notes && isNotes(notes)
+        ? (TAKES[stageOf(this)] ?? 0) + 8 + (isDot(notes) ? 50 : 200)
+        : 0;
+    },
+  });
+  await openOn(
+    answering(serving(createFake()), (query) => ({ ...listed(query), parts })),
+  );
+  return rooms.map((room) => {
+    withRoom(room);
+    const [notes] = actions().children;
+    return [stageOf(actions()), notes && isDot(notes) ? "dot" : "words"];
+  });
+}
+
+test("what a list says of itself folds to a dot before the filter gives up its field, and has its words back with the room", async () => {
+  expect(
+    await saying(
+      { count: 1, omitted: 11, unready: [] },
+      [908, 907, 867, 807, 657, 497, 658, 808, 908],
+    ),
+  ).toEqual([
+    [0, "words"],
+    [1, "words"],
+    [2, "words"],
+    [2, "dot"],
+    [3, "dot"],
+    [4, "dot"],
+    [2, "dot"],
+    [2, "words"],
+    [0, "words"],
+  ]);
+});
+
+test("what is wrong with a list keeps its words until the filter has given up its field", async () => {
+  const refused: Parts = {
+    count: 3,
+    omitted: 0,
+    unready: [
+      {
+        part: { kind: "namespace", name: "auth" },
+        state: { state: "forbidden", verb: "watch", resource: "pods" },
+        shown: false,
+      },
+    ],
+  };
+  expect(await saying(refused, [808, 807, 648, 647, 497, 648, 808])).toEqual([
+    [2, "words"],
+    [3, "words"],
+    [3, "words"],
+    [3, "dot"],
+    [4, "dot"],
+    [3, "words"],
+    [2, "words"],
+  ]);
 });
 
 test("a strip that widens again brings the actions back in the order they went", async () => {

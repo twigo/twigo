@@ -56,19 +56,22 @@ impl Failed {
 }
 
 /// The revision the Secret `name` of `namespace` holds in `context`, read
-/// by `decode`; `helm.revision-gone` once the Secret is gone.
+/// by `decode`; `helm.revision-gone` once the Secret is gone. With `kept` the
+/// request carries only the credential the context keeps.
 pub(crate) async fn decoded<T: Send + 'static>(
     hub: &Hub,
     context: &str,
     namespace: &str,
     name: &str,
+    kept: bool,
     decode: fn(&Stored<'_>) -> Result<T, IpcError>,
 ) -> Result<T, Failed> {
     let clients = hub.clients(context).await.map_err(|cause| {
         let class = cause.class();
         Failed::Request(cause.into_error(), class)
     })?;
-    let fetched = fetched(&clients, namespace, name).await?;
+    let clients = if kept { &clients.kept() } else { &*clients };
+    let fetched = fetched(clients, namespace, name).await?;
     decoding(twigo_panic::blocking(move || fetched.decode(decode))).await
 }
 

@@ -7,7 +7,10 @@
 //! version of the Secret it was for. It is asked again once the hub's
 //! backoff has passed, or, after a refusal or a failed credential, once RBAC's
 //! no has had the time the hub gives it to pass, or at once after a relist;
-//! its pause grows while that Secret's requests fail.
+//! its pause grows while that Secret's requests fail. After a failed
+//! credential the requests for its key, of any Secret, carry only the one
+//! the context keeps, as an upstream's tries with nobody asking do
+//! (ARCHITECTURE 3.2).
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -17,7 +20,7 @@ use backon::ExponentialBackoff;
 use tokio::time::Instant;
 use twigo_cache::hub::{backoff, refusal_pause};
 use twigo_cache::meta::Meta;
-use twigo_ipc::IpcError;
+use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::errors::Class;
 
 use super::fetch::Failed;
@@ -79,6 +82,14 @@ impl<K: Eq + Hash, T> Reads<K, T> {
             .map(|failing| &failing.error)
     }
 
+    /// Whether the cluster took no credential for `key`, and has answered no
+    /// request for it since.
+    pub(super) fn rejected(&self, key: &K) -> bool {
+        self.failed
+            .get(key)
+            .is_some_and(|failing| failing.rejected.is_some())
+    }
+
     pub(super) fn asking(&self, key: &K, stamp: &Stamp) -> bool {
         self.asked.get(key) == Some(stamp)
     }
@@ -108,9 +119,9 @@ impl<K: Eq + Hash, T> Reads<K, T> {
     }
 
     /// Takes what the request for `stamp` of `key` answered, unless it is no
-    /// longer the one asked, and says whether it did: a failed request grows
-    /// the pause of the last one for that Secret, anything else is kept as
-    /// `keep` makes it.
+    /// longer the one asked, and says whether it did: a failed request comes
+    /// after the last one that failed, anything else is kept as `keep` makes
+    /// it.
     pub(super) fn answered<U>(
         &mut self,
         key: K,
@@ -125,7 +136,6 @@ impl<K: Eq + Hash, T> Reads<K, T> {
         let last = self.failed.remove(&key);
         match read {
             Err(Failed::Request(error, class)) => {
-                let last = last.filter(|last| last.stamp.same_secret(&stamp));
                 self.failed
                     .insert(key, Failing::after(last, stamp, error, class));
             }
@@ -179,16 +189,34 @@ impl<K: Eq + Hash, T> Reads<K, T> {
 struct Failing {
     stamp: Stamp,
     error: IpcError,
+    /// Why the cluster took no credential, while it has answered no request
+    /// since.
+    rejected: Option<IpcError>,
     backoff: ExponentialBackoff,
     due: Instant,
 }
 
 impl Failing {
-    /// `error` of the request for `stamp`, of `class`; after `last`, the
-    /// pause grows. A refusal or a failed credential waits as the hub waits
-    /// out RBAC's no, since asking again would run the plugin again.
+    /// `error` of the request for `stamp`, of `class`: after `last`, the
+    /// pause grows if that was for the same Secret, and a refused credential
+    /// stays so for any. A refusal or a failed credential waits as the hub
+    /// waits out RBAC's no.
     fn after(last: Option<Failing>, stamp: Stamp, error: IpcError, class: Class) -> Self {
-        let mut backoff = last.map_or_else(backoff, |last| last.backoff);
+        let (mut backoff, rejected) = match last {
+            Some(last) if last.stamp.same_secret(&stamp) => (last.backoff, last.rejected),
+            last => (backoff(), last.and_then(|last| last.rejected)),
+        };
+        let (error, rejected) = match class {
+            Class::Credential { .. } => {
+                // One that found no credential kept does not say why.
+                let why = rejected
+                    .filter(|_| error.code == ErrorCode::CredentialsNotKept)
+                    .unwrap_or(error);
+                (why.clone(), Some(why))
+            }
+            Class::Transient => (error, rejected),
+            _ => (error, None),
+        };
         let pause = match class {
             Class::Forbidden | Class::Credential { .. } => refusal_pause(),
             _ => backoff
@@ -198,6 +226,7 @@ impl Failing {
         Self {
             stamp,
             error,
+            rejected,
             backoff,
             due: Instant::now() + pause,
         }

@@ -132,7 +132,7 @@ pub(crate) async fn compare(
     let [from, to] = [request.from, request.to]
         .map(|revision| fetch::secret_name(&request.release.name, revision));
     let page = |name| async move {
-        fetch::decoded(hub, context, namespace, name, twigo_helm::page)
+        fetch::decoded(hub, context, namespace, name, false, twigo_helm::page)
             .await
             .map_err(fetch::Failed::error)
     };

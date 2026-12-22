@@ -16,7 +16,7 @@ use super::registry::{Guard, Spawn};
 use super::{Hub, Key, Query, STALE_FOR, failed};
 use crate::store::{Drained, Feed, Item, RowKey};
 use crate::table::{Column, Row};
-use crate::upstream::{Upstream, backoff};
+use crate::upstream::Upstream;
 
 pub(super) struct Part<T> {
     pub(super) upstream: Arc<Upstream<T>>,
@@ -492,8 +492,9 @@ const ITEM: &str = "list settle";
 
 /// Settles what a subscription to all namespaces, or to several, reads, and nothing if the
 /// subscription ends first. What all namespaces wait on and does not answer is tried again
-/// with the hub's backoff, the subscription saying what it waits on meanwhile; a panic ends it
-/// with what it waits on `internal.panic`.
+/// with the hub's backoff, and once the cluster takes the credentials it rejected, the
+/// subscription saying what it waits on meanwhile; a panic ends it with what it waits on
+/// `internal.panic`.
 pub(super) async fn settle(
     subscription: Weak<SubscriptionInner<Row>>,
     hub: Hub,
@@ -517,7 +518,7 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
         // Clients that cannot be had, and a review that fails, are no yes: the list borrows a
         // running or lingering cluster-wide upstream, else reads the namespaces one by one.
         let cluster_wide = match hub.share(&query.context).await {
-            Some(share) if query.namespaces.len() > share => hub.may_list(&query).await,
+            Ok(share) if query.namespaces.len() > share => hub.may_list(&query).await,
             _ => false,
         };
         if let Some(subscription) = subscription.upgrade() {
@@ -525,32 +526,25 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
         }
         return;
     }
-    let mut backoff = backoff();
+    let Some(mut swapped) = subscription.upgrade().map(|held| held.swapped.subscribe()) else {
+        return;
+    };
+    let ended = async { while swapped.changed().await.is_ok() {} };
     let mut told = None;
-    let resolved = loop {
-        let waiting = match hub.resolve(&query).await {
-            Ok(resolved) => break resolved,
-            Err(waiting) => waiting,
-        };
+    let resolved = hub.resolved(&query, |waiting| {
         if let ViewState::Error { error } = &waiting
             && told.as_ref() != Some(error)
         {
             tracing::warn!(context = %query.context, code = %error.code, "a list cannot get its context's clients");
             told = Some(error.clone());
         }
-        {
-            let Some(subscription) = subscription.upgrade() else {
-                return;
-            };
-            subscription.wait(waiting.clone());
+        if let Some(subscription) = subscription.upgrade() {
+            subscription.wait(waiting);
         }
-        if waiting == ViewState::Unauthorized {
-            return;
-        }
-        let pause = backoff
-            .next()
-            .expect("the backoff has no maximum of attempts");
-        tokio::time::sleep(pause).await;
+    });
+    let resolved = tokio::select! {
+        resolved = resolved => resolved,
+        () = ended => return,
     };
     let Some(subscription) = subscription.upgrade() else {
         return;

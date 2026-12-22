@@ -11,7 +11,6 @@ export class ShellEnvironmentStatus {
   readonly changes = new Changes();
   #current: ShellEnvironment = { state: "resolving" };
   #retrying = false;
-  #detailsOpen = false;
 
   constructor(
     private readonly backend: Backend,
@@ -29,15 +28,6 @@ export class ShellEnvironmentStatus {
     return this.#retrying;
   }
 
-  get detailsOpen(): boolean {
-    return this.#detailsOpen;
-  }
-
-  setDetailsOpen(open: boolean): void {
-    this.#detailsOpen = open;
-    this.changes.emit();
-  }
-
   async watch(): Promise<void> {
     const watch = new Watch<ShellEnvironment>(
       (on) => this.backend.subscribe("shell_environment_watch", null, on),
@@ -49,7 +39,6 @@ export class ShellEnvironmentStatus {
   }
 
   async retry(): Promise<void> {
-    this.#detailsOpen = false;
     await this.backend.invoke("shell_environment_retry", null);
   }
 

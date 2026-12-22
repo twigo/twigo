@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Discovered, Trouble } from "@twigo/protocol";
+import type { Discovered, Trouble, ViewState } from "@twigo/protocol";
 import {
   context,
   createFake,
+  listBatch,
   objectBatch,
   OBJECTS,
   RESOURCES,
@@ -78,6 +79,61 @@ test("the active cluster's status is what discovery answers, and a cluster left 
   expect(status("dev")).toEqual(["idle", "Not connected yet"]);
 });
 
+test("the active cluster's card says that it connects once its first answer takes long, and until it comes", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  const trouble = () => workbench.spaceStatus.get("staging")?.trouble;
+  const pending = (cluster: string) =>
+    answer("staging", {
+      state: "pending",
+      cluster: `https://${cluster}.example:6443`,
+    });
+  const slow = async () => {
+    await act(() => vi.advanceTimersByTimeAsync(1800));
+    expect(trouble()).toBeUndefined();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(trouble()).toBe("connecting");
+  };
+  await select(workbench, "staging");
+  await slow();
+  await pending("staging");
+  expect(trouble()).toBe("connecting");
+  await answer("staging", reached("staging"));
+  expect(trouble()).toBeUndefined();
+
+  await pending("moved");
+  await slow();
+});
+
+test("a cluster shown again says that it connects too once it takes long, though its last resources show, and why once a view of it knows", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  await select(workbench, "staging");
+  await select(workbench, "prod-eu");
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
+  expect(told(workbench)).toEqual(CONNECTED);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(told(workbench)).toEqual({
+    tone: "warn",
+    trouble: "connecting",
+    label: "Connecting",
+  });
+  const push = pushing(fake, "nodes");
+  await push({ state: "connecting", cause: LOST });
+  expect(told(workbench)).toEqual({
+    ...RECONNECTING,
+    label: "Reconnecting: The connection was closed · connect.lost",
+  });
+  await push({ state: "ready" });
+  await answer("prod-eu", reached("prod-eu"));
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
 test("a cluster whose discovery failed says why, active or not", async () => {
   const { fake, answer } = connecting("staging");
   const workbench = await mountKube(fake);
@@ -95,7 +151,124 @@ test("a cluster whose discovery failed says why, active or not", async () => {
   expect(status("prod-eu")).toEqual(["ok", "Connected"]);
 });
 
-test("a cluster that is not reached says why its pods are not counted and no count it had, and one in the background is reached again once Rust counts them", async () => {
+const LOST = wire("connect.lost", "The connection was closed");
+
+/** What the active cluster's card says besides its mode, and its tooltip. */
+const told = ({ spaceStatus }: Workbench) => {
+  const { tone, trouble, label } = spaceStatus.get("prod-eu") ?? {};
+  return { tone, trouble, label };
+};
+const CONNECTED = { tone: "ok", trouble: undefined, label: "Connected" };
+const RECONNECTING = {
+  tone: "warn",
+  trouble: "reconnecting",
+  label: "Reconnecting",
+};
+
+const show = async ({ editors }: Workbench, uri: string) => {
+  act(() => {
+    editors.open(uri);
+  });
+  await settle();
+};
+
+const pushing = (fake: FakeBackend, resource: string) => {
+  const list = fake.stream(
+    "list_subscribe",
+    ({ gvr }) => gvr.resource === resource,
+  );
+  return async (status: ViewState) => {
+    act(() => {
+      list.push(listBatch({ status }));
+    });
+    await settle();
+  };
+};
+
+test("a cluster whose open list loses its connection reconnects, with why once a try has failed, until the list is up to date again", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  const push = pushing(fake, "configmaps");
+  await push({ state: "ready" });
+  expect(told(workbench)).toEqual(CONNECTED);
+  await push({ state: "stale" });
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await push({ state: "stale", cause: LOST });
+  expect(told(workbench)).toEqual({
+    ...RECONNECTING,
+    label: "Reconnecting: The connection was closed · connect.lost",
+  });
+  await push({ state: "ready" });
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a cluster that stops taking the credentials of its open list is not signed in, and closing the list takes that back", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  const uri = "twigo://prod-eu/list/v1/configmaps";
+  await show(workbench, uri);
+  await pushing(fake, "configmaps")({ state: "unauthorized" });
+  expect(told(workbench)).toEqual({
+    tone: "error",
+    trouble: "not signed in",
+    label: "The cluster does not accept the credentials. · server.unauthorized",
+  });
+  act(() => {
+    workbench.editors.close(uri);
+  });
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a cluster that only reconnects keeps the count of its failing pods", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await settle();
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 2, refused: [] },
+      },
+    ]);
+  });
+  await pushing(fake, "nodes")({ state: "stale" });
+  expect(workbench.spaceStatus.get("prod-eu")).toMatchObject({
+    ...RECONNECTING,
+    failing: { count: 2 },
+  });
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("the home and an object's page tell a lost connection too, each while it shows", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
+  await pushing(fake, "nodes")({ state: "stale" });
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await show(workbench, OBJECT);
+  expect(told(workbench)).toEqual(CONNECTED);
+
+  act(() => {
+    fake
+      .stream("object_open")
+      .push(objectBatch({ status: { state: "stale" } }));
+  });
+  await settle();
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a cluster that is not reached says no count it had nor why twice, only what a count waits for, and one in the background is reached again once Rust counts them", async () => {
   const { fake, answer } = connecting("staging");
   const workbench = await kubeWorkbench(fake);
   const status = says(workbench);
@@ -109,7 +282,6 @@ test("a cluster that is not reached says why its pods are not counted and no cou
   const error = wire("connect.other", "no route");
   const unread: Trouble = { state: "failed", error, until: "nextRead" };
   const failed = ["error", "no route · connect.other"];
-  const uncounted = "Pods not counted: no route · connect.other";
   await answer("prod-eu", reached("prod-eu"));
   count(counted);
   expect(failing()).toEqual({ count: 2, words: "2 pods failing" });
@@ -117,12 +289,17 @@ test("a cluster that is not reached says why its pods are not counted and no cou
   expect(status("prod-eu")).toEqual(failed);
   expect(failing()).toBeUndefined();
   count(unread);
-  expect(failing()).toEqual({ uncounted });
+  expect(failing()).toBeUndefined();
 
   await select(workbench, "staging");
   count(unread);
   expect(status("prod-eu")).toEqual(failed);
-  expect(failing()).toEqual({ uncounted });
+  expect(failing()).toBeUndefined();
+  count({ ...unread, until: "opened" });
+  expect(failing()).toEqual({
+    uncounted:
+      "Pods not counted until you open the cluster: no route · connect.other",
+  });
   count(counted);
   expect(status("prod-eu")).toEqual(["idle", "In the background"]);
   expect(failing()).toEqual({ count: 2, words: "2 pods failing" });

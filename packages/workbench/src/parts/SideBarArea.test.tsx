@@ -124,6 +124,58 @@ test("a row's dot and tooltip follow its connection, and only a cluster that is 
   );
 });
 
+test("the tooltip of a row says the version of its cluster once known", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  statusOf(workbench, () => ({
+    tone: "ok",
+    label: "Connected",
+    version: "v1.37.0",
+  }));
+  bar(workbench);
+  fireEvent.focus(cluster("staging"));
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "staging⌘2ConnectedKubernetes v1.37.0",
+  );
+});
+
+test("the active cluster's card says it is not reached in the mode's place, over a bar of its pods that stays and is dimmed", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const health = { failing: 1, pending: 0, healthy: 9, words: "1 of 10 fail" };
+  let status: SpaceConnection = { tone: "ok", label: "Connected", health };
+  const changed = statusOf(workbench, () => status);
+  bar(workbench);
+  const mode = () => screen.getByRole("button", { name: /^Mode of prod-eu/ });
+  const pods = () => screen.getByRole("img", { name: "1 of 10 fail" });
+  expect(mode().textContent).toBe("Production · read-only");
+  expect(pods().classList).not.toContain("opacity-40");
+  status = {
+    tone: "warn",
+    label: "Reconnecting: connection refused",
+    trouble: "reconnecting",
+    health,
+  };
+  changed();
+  expect(mode().textContent).toBe("Production · reconnecting");
+  expect(pods().classList).toContain("opacity-40");
+});
+
+test("the bar's top takes the active cluster's colour, in the light of a production one", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { container } = bar(workbench);
+  const top = () => {
+    const side = container.querySelector<HTMLElement>(".twigo-side");
+    return [
+      side?.style.getPropertyValue("--twigo-context"),
+      side?.dataset.strong !== undefined,
+    ];
+  };
+  expect(top()).toEqual(["var(--context-red)", true]);
+  act(() => {
+    workbench.spaces.select("staging");
+  });
+  expect(top()).toEqual(["var(--context-orange)", false]);
+});
+
 test("a row counts what fails in its cluster and is named with it, and its tooltip says the count, the namespaces it leaves out, or why there is none", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const failing = new Map<string, SpaceCount>([

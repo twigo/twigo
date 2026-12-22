@@ -324,6 +324,7 @@ impl Batches for Open {
                     self.fetching.push(page_of(
                         &self.target,
                         &held.row,
+                        self.pages.rejected(&()),
                         revision,
                         held.stamp.clone(),
                     ));
@@ -351,8 +352,12 @@ impl Batches for Open {
             && self.parts.overview
             && self.newest.ask((), &held.stamp)
         {
-            self.fetching
-                .push(newest_of(&self.target, &held.row, held.stamp.clone()));
+            self.fetching.push(newest_of(
+                &self.target,
+                &held.row,
+                self.newest.rejected(&()),
+                held.stamp.clone(),
+            ));
         }
         // Taken after this tick's asks, so that one for a revision no longer
         // wanted is not.
@@ -452,6 +457,7 @@ impl Batches for Open {
                         self.fetching.push(line_of(
                             &self.target,
                             &held.row,
+                            self.lines.rejected(&revision),
                             revision,
                             held.stamp.clone(),
                             &self.permits,
@@ -670,6 +676,7 @@ fn undecoded(revision: u32, status: &str, problem: Option<IpcError>) -> Revision
 fn decoded<T: Send + 'static>(
     target: &Target,
     row: &Row,
+    kept: bool,
     decode: fn(&Stored<'_>) -> Result<T, IpcError>,
 ) -> impl Future<Output = Result<T, Failed>> + Send + 'static {
     let (hub, context, namespace) = (
@@ -678,27 +685,35 @@ fn decoded<T: Send + 'static>(
         target.namespace.clone(),
     );
     let secret = row.meta.name.clone();
-    async move { fetch::decoded(&hub, &context, &namespace, &secret, decode).await }
+    async move { fetch::decoded(&hub, &context, &namespace, &secret, kept, decode).await }
 }
 
-fn page_of(target: &Target, row: &Row, revision: u32, stamp: Stamp) -> BoxFuture<'static, Answer> {
-    let page = decoded(target, row, twigo_helm::page);
+fn page_of(
+    target: &Target,
+    row: &Row,
+    kept: bool,
+    revision: u32,
+    stamp: Stamp,
+) -> BoxFuture<'static, Answer> {
+    let page = decoded(target, row, kept, twigo_helm::page);
     Box::pin(async move { Answer::Page(revision, stamp, page.await.map(Arc::new)) })
 }
 
-fn newest_of(target: &Target, row: &Row, stamp: Stamp) -> BoxFuture<'static, Answer> {
-    let summary = decoded(target, row, twigo_helm::summary);
+fn newest_of(target: &Target, row: &Row, kept: bool, stamp: Stamp) -> BoxFuture<'static, Answer> {
+    let summary = decoded(target, row, kept, twigo_helm::summary);
     Box::pin(async move { Answer::Latest(stamp, summary.await) })
 }
 
 fn line_of(
     target: &Target,
     row: &Row,
+    kept: bool,
     revision: u32,
     stamp: Stamp,
     permits: &Arc<Semaphore>,
 ) -> BoxFuture<'static, Answer> {
-    let (line, permits) = (decoded(target, row, history_line), Arc::clone(permits));
+    let line = decoded(target, row, kept, history_line);
+    let permits = Arc::clone(permits);
     Box::pin(async move {
         let _permit = permits
             .acquire_owned()

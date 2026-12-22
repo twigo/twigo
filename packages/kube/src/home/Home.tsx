@@ -75,24 +75,36 @@ function HomeCounts({
   useChanges(spaces.changes);
   const [, root] = useFocusTarget(uri);
   const space = spaces.list.find((candidate) => candidate.id === id);
-  const resources = useResources(services.discovery, id);
+  const { connections, discovery } = services;
+  const resources = useResources(discovery, id);
   const scope = spaces.state(id).namespaces;
-  const nodes = useTally(id, resources, NODES, statusColumn(NODES), scope);
-  const pods = useTally(id, resources, PODS, statusColumn(PODS), scope);
+  const nodes = useTally(
+    connections,
+    id,
+    resources,
+    NODES,
+    statusColumn(NODES),
+    scope,
+  );
+  const pods = useTally(
+    connections,
+    id,
+    resources,
+    PODS,
+    statusColumn(PODS),
+    scope,
+  );
   const deployments = useTally(
+    connections,
     id,
     resources,
     DEPLOYMENTS,
     statusColumn(DEPLOYMENTS),
     scope,
   );
-  const events = useTally(id, resources, EVENTS, "Type", scope);
+  const events = useTally(connections, id, resources, EVENTS, "Type", scope);
   const attention = useAttention(id, scope);
-  const [only, ...more] = space?.contexts ?? [];
-  const version = useClusterVersion(
-    services.discovery,
-    more.length === 0 ? only : undefined,
-  )?.gitVersion;
+  const version = useClusterVersion(discovery, id)?.gitVersion;
 
   const open = (
     tally: Tally,

@@ -439,8 +439,9 @@ pub enum ViewState {
         loaded: u32,
     },
     Ready,
+    /// The cluster answers, and what it has is listed again.
     Relisting,
-    /// No event or bookmark in time; reconnecting.
+    /// No event or bookmark in time, or the stream broke; reconnecting.
     Stale {
         /// The last failure that may pass, which each retry meets.
         #[serde(default, skip_serializing_if = "Option::is_none")]

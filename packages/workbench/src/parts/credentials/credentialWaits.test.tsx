@@ -25,9 +25,9 @@ import {
 } from "../../credentials.fake";
 import { testWorkbench, threeSpaces } from "../../fake";
 import { inWorkbench } from "../../testing";
-import { StatusEntries } from "../StatusBar";
-import { useCredentialEntries } from "./credentialEntries";
+import { WaitsButton } from "../WaitsButton";
 import { SignInBody } from "./SignIn";
+import { SignInPanel } from "./SignInPanel";
 import { ReviewDialog, TrustDialog } from "./TrustDialog";
 
 afterEach(cleanup);
@@ -46,7 +46,8 @@ async function show(fake: FakeBackend) {
   await act(() => workbench.credentials.start());
   render(
     <>
-      <StatusEntries useEntries={useCredentialEntries} />
+      <WaitsButton folded={false} />
+      <SignInPanel />
       <TrustDialog />
     </>,
     { wrapper: inWorkbench(workbench) },
@@ -118,9 +119,10 @@ test("a command that is not found says so with its install hint and asks no trus
       },
     }).fake,
   );
-  const entry = await screen.findByRole("status");
-  expect(entry.textContent).toBe("aws not found");
-  expect(entry.title).toContain("brew install awscli");
+  fireEvent.click(await screen.findByRole("button", { name: "aws not found" }));
+  expect(screen.getByRole("dialog", { name: "Waiting" }).textContent).toContain(
+    "brew install awscli",
+  );
   expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
 });
 
@@ -135,9 +137,12 @@ test("a plugin kuberc denies says why and asks no trust", async () => {
       "prod-eu": { state: "denied", command: "aws", error: DENY_ALL },
     }).fake,
   );
-  const entry = await screen.findByRole("status");
-  expect(entry.textContent).toBe("aws denied by kuberc");
-  expect(entry.title).toContain(DENY_ALL.message);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "aws denied by kuberc" }),
+  );
+  expect(screen.getByRole("dialog", { name: "Waiting" }).textContent).toContain(
+    DENY_ALL.message,
+  );
   expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
 });
 
@@ -230,6 +235,16 @@ test("Escape and clicks go to the app and leave the panel, and the focus, where 
   field.remove();
 });
 
+test("the focus the panel holds goes to the editor as it closes", async () => {
+  const workbench = await show(scripted(DEVICE).fake);
+  const hide = await screen.findByRole("button", { name: "Hide" });
+  const panel = screen.getByRole("region", { name: "Sign in" });
+  const release = vi.spyOn(workbench.editors, "releaseFocus");
+  hide.focus();
+  fireEvent.click(hide);
+  expect(release).toHaveBeenCalledExactlyOnceWith(panel);
+});
+
 test("the elapsed time counts from the run's start", async () => {
   const workbench = await show(scripted(DEVICE).fake);
   await screen.findByText("F3JQ7K9PL");
@@ -268,7 +283,7 @@ test("the output opens when the run fails after it printed", async () => {
   ).toBeTruthy();
 });
 
-test("the status bar names a plugin by its command's name, not its path", async () => {
+test("the title bar names a plugin by its command's name, not its path", async () => {
   const auths = {
     "prod-eu": untrusted(AZURE),
     staging: untrusted(OIDC),
@@ -308,13 +323,14 @@ test("a copy the clipboard refuses is reported", async () => {
   expect(writeText).toHaveBeenCalledWith("F3JQ7K9PL");
 });
 
-test("the panel sits with its item, which closes and opens it", async () => {
+test("a click on what the title bar says of a sign-in hides its panel and shows it, and the words say whether it shows", async () => {
   await show(scripted(DEVICE).fake);
-  const panel = await screen.findByRole("region", { name: "Sign in" });
-  const item = screen.getByRole("button", { name: "Signing in…" });
-  expect(panel.parentElement).toBe(item.parentElement);
-  fireEvent.click(item);
-  expect(screen.queryByRole("region", { name: "Sign in" })).toBeNull();
-  fireEvent.click(item);
-  expect(screen.getByRole("region", { name: "Sign in" })).toBeTruthy();
+  const panel = () => screen.queryByRole("region", { name: "Sign in" });
+  const words = await screen.findByRole("button", { name: "Signing in…" });
+  const state = () => [words.getAttribute("aria-expanded"), panel() !== null];
+  expect(state()).toEqual(["true", true]);
+  fireEvent.click(words);
+  expect(state()).toEqual(["false", false]);
+  fireEvent.click(words);
+  expect(state()).toEqual(["true", true]);
 });

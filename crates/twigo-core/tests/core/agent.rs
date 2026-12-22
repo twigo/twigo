@@ -6,7 +6,6 @@
 
 use std::io::Write;
 use std::ops::Deref;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,11 +38,13 @@ use twigo_ipc::{
 };
 use twigo_policy::{ClientId, ClusterDigest, Steward};
 
+use crate::Plugin;
+
 const WAIT: Duration = Duration::from_secs(5);
 
 struct Cluster {
     cluster: testing::Cluster,
-    dir: tempfile::TempDir,
+    plugin: Plugin,
 }
 
 impl Deref for Cluster {
@@ -56,31 +57,14 @@ impl Deref for Cluster {
 
 impl Cluster {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let plugin = dir.path().join("plugin");
-        std::fs::write(
-            &plugin,
-            format!(
-                "#!/bin/sh\necho run >> '{}'\nprintf '{{\"apiVersion\":\"client.authentication.k8s.io/v1\",\"kind\":\"ExecCredential\",\"status\":{{\"token\":\"t\"}}}}'\n",
-                dir.path().join("runs").display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             cluster: testing::Cluster::default(),
-            dir,
+            plugin: Plugin::new(r#"{"token":"t"}"#),
         }
     }
 
     fn kubeconfig(&self) -> String {
-        testing::kubeconfig(&[], Some(&self.dir.path().join("plugin")))
-    }
-
-    fn runs(&self) -> usize {
-        std::fs::read_to_string(self.dir.path().join("runs"))
-            .map(|runs| runs.lines().count())
-            .unwrap_or(0)
+        testing::kubeconfig(&[], Some(&self.plugin.path()))
     }
 
     async fn core(&self, data: &Path) -> (Started, Windows) {
@@ -703,7 +687,7 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
         .await
         .unwrap();
     assert!(cluster.sent().is_empty(), "nothing connects to answer");
-    assert_eq!(cluster.runs(), 0, "no plugin runs to answer");
+    assert_eq!(cluster.plugin.runs(), 0, "no plugin runs to answer");
     let names: Vec<&str> = listed.contexts.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["kind-a", "kind-b", "kind-p"]);
     let kind_a = &listed.contexts[0];
@@ -2448,7 +2432,7 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
         assert_eq!(unsigned.code, ErrorCode::CredentialsSignInNeeded);
         assert_eq!(unsigned.message, "sign in to kind-p in Twigo");
     }
-    assert_eq!(cluster.runs(), 0, "no plugin ran");
+    assert_eq!(cluster.plugin.runs(), 0, "no plugin ran");
     assert!(cluster.sent().is_empty());
 }
 
@@ -2490,7 +2474,7 @@ async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_ne
             core.cluster_version("kind-p").await.unwrap();
             windows.focus("main", focused);
             cluster.fake.state().unauthorized = [refused.to_owned()].into();
-            let runs = cluster.runs();
+            let runs = cluster.plugin.runs();
             let call = async {
                 match read {
                     "the Secrets" => agent
@@ -2512,7 +2496,7 @@ async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_ne
                 .unwrap_err();
             assert_eq!(unsigned.code, ErrorCode::CredentialsSignInNeeded, "{what}");
             assert_eq!(unsigned.message, "sign in to kind-p in Twigo", "{what}");
-            assert_eq!(cluster.runs(), runs, "no plugin ran for {what}");
+            assert_eq!(cluster.plugin.runs(), runs, "no plugin ran for {what}");
             cluster.fake.state().unauthorized.clear();
         }
     }

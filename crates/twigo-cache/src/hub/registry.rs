@@ -156,7 +156,7 @@ impl Hub {
     }
 
     /// Holds the upstream of `key`, started if there is none or if its run
-    /// ended, as rejected credentials end it.
+    /// ended, as a panic ends it.
     pub(super) fn hold<T: Item>(&self, key: &Key, filter: Option<Arc<HashSet<String>>>) -> Part<T>
     where
         Self: Spawn<T>,

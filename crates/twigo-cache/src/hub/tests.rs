@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
@@ -396,11 +397,20 @@ async fn a_resource_the_server_cannot_watch_is_listed_again() {
     let added = Instant::now();
     until_rows(&mut pods, &["p1", "p2"]).await;
     assert!(added.elapsed() <= Duration::from_secs(15));
-    assert_eq!(
-        pods.state(),
-        ViewState::Ready,
-        "between lists, no relisting"
-    );
+
+    fake.state().body_takes = Duration::from_secs(1);
+    for number in 0..500 {
+        fake.add("pods", Some("a"), &format!("more-{number}"));
+    }
+    let polled = async {
+        while pods.items().len() < 502 {
+            pods.changed().await;
+            assert_eq!(pods.state(), ViewState::Ready, "a poll in pages too");
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), polled)
+        .await
+        .expect("a poll came");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1357,6 +1367,72 @@ async fn a_watch_resumed_from_a_compacted_version_relists_with_its_rows() {
     assert_eq!(fake.count("sendInitialEvents"), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_relist_whose_connection_goes_says_that_it_reconnects() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    let (hub, clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    fake.state().hold_initial = true;
+    fake.end_watches();
+    fake.add("pods", Some("a"), "p2");
+    fake.compact();
+    until(&mut pods, |state| *state == ViewState::Relisting).await;
+
+    clients.connections().retire();
+    let reconnecting = ViewState::Stale { cause: None };
+    until(&mut pods, |state| *state == reconnecting).await;
+    assert_eq!(names(&pods), ["p1"]);
+
+    fake.release_initial();
+    ready(&mut pods).await;
+    assert_eq!(names(&pods), ["p1", "p2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relist_that_fails_says_why_until_the_server_answers() {
+    for refuses in ["the connection", "RBAC"] {
+        let (before, after) = (Fake::default(), Fake::default());
+        before.add("pods", Some("a"), "p1");
+        after.add("pods", Some("a"), "p2");
+        let first = before.clients_reaching(Budgets::default(), "one");
+        let second = after.clients_reaching(Budgets::default(), "one");
+        let (hub, switch) = switching(&first, second);
+        let mut pods = hub.rows(query(&["a"])).await.unwrap();
+        ready(&mut pods).await;
+
+        let says = |state: &ViewState| match refuses {
+            "RBAC" => *state == forbidden(),
+            _ => {
+                matches!(state, ViewState::Stale { .. })
+                    && waits_on(state) == Some(ErrorCode::ConnectRefused)
+            }
+        };
+        match refuses {
+            "RBAC" => drop(after.state().forbidden.insert(PODS_A.to_owned())),
+            _ => after.state().refused = true,
+        }
+        switch();
+        until(&mut pods, says).await;
+        let changed = tokio::time::timeout(Duration::from_secs(60), pods.changed()).await;
+        assert!(changed.is_err(), "{refuses}: its tries say nothing else");
+        assert_eq!(names(&pods), ["p1"], "{refuses}");
+
+        after.state().hold_initial = true;
+        after.state().refused = false;
+        after.state().forbidden.clear();
+        sleep(RETRY_WITHIN).await;
+        assert!(says(&pods.state()), "{refuses}: {:?}", pods.state());
+        after.stream_initial();
+        until(&mut pods, |state| *state == ViewState::Relisting).await;
+        assert_eq!(names(&pods), ["p1"], "{refuses}: until it has listed");
+        after.release_initial();
+        ready(&mut pods).await;
+        assert_eq!(names(&pods), ["p2"], "{refuses}");
+    }
+}
+
 type Restarts = Arc<Mutex<HashMap<String, (u32, Option<i64>)>>>;
 
 struct Printing {
@@ -1805,10 +1881,17 @@ async fn rebuilt_clients_keep_the_rows_of_their_cluster_and_start_over_on_anothe
         Unauthorized,
         OutOfReach,
     }
+    let reconnecting = ViewState::Stale { cause: None };
     let connecting = ViewState::Connecting { cause: None };
     for (cluster, stood, rows, state) in [
-        ("one", Before::Watched, vec!["old"], ViewState::Relisting),
-        ("one", Before::OutOfReach, vec!["old"], ViewState::Relisting),
+        ("one", Before::Watched, vec!["old"], reconnecting.clone()),
+        (
+            "one",
+            Before::Unauthorized,
+            vec!["old"],
+            reconnecting.clone(),
+        ),
+        ("one", Before::OutOfReach, vec!["old"], reconnecting),
         ("another", Before::Watched, vec![], connecting.clone()),
         ("another", Before::Unauthorized, vec![], connecting.clone()),
         ("another", Before::OutOfReach, vec![], connecting),
@@ -1853,21 +1936,24 @@ async fn rebuilt_clients_keep_the_rows_of_their_cluster_and_start_over_on_anothe
 
 #[tokio::test(start_paused = true)]
 async fn a_refusal_ends_with_the_clients_that_met_it() {
-    let fake = Fake::default();
-    fake.add("pods", Some("a"), "p1");
-    fake.state().forbidden.insert(PODS_A.to_owned());
-    let first = fake.clients(Budgets::default());
-    let (hub, switch) = switching(&first, fake.clients(Budgets::default()));
-    let mut pods = hub.rows(query(&["a"])).await.unwrap();
-    until(&mut pods, |state| {
-        matches!(state, ViewState::Forbidden { .. })
-    })
-    .await;
+    for refusal in [forbidden(), ViewState::Unauthorized] {
+        let fake = Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        match refusal {
+            ViewState::Unauthorized => fake.state().unauthorized.insert(PODS_A.to_owned()),
+            _ => fake.state().forbidden.insert(PODS_A.to_owned()),
+        };
+        let first = fake.clients(Budgets::default());
+        let (hub, switch) = switching(&first, fake.clients(Budgets::default()));
+        let mut pods = hub.rows(query(&["a"])).await.unwrap();
+        until(&mut pods, |state| *state == refusal).await;
 
-    fake.state().forbidden.clear();
-    switch();
-    sleep(Duration::from_millis(10)).await;
-    assert_eq!(names(&pods), ["p1"]);
+        fake.state().unauthorized.clear();
+        fake.state().forbidden.clear();
+        switch();
+        sleep(Duration::from_millis(10)).await;
+        assert_eq!(names(&pods), ["p1"], "{refusal:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -2036,22 +2122,15 @@ async fn a_forbidden_upstream_retries_until_it_is_allowed() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn rejected_credentials_wait_to_be_subscribed_again() {
+async fn rejected_credentials_are_tried_again_at_once_for_a_new_subscription() {
     let fake = Fake::default();
-    fake.state()
-        .unauthorized
-        .insert("/api/v1/namespaces/a/pods".to_owned());
+    fake.state().unauthorized.insert(PODS_A.to_owned());
     let (hub, _clients) = fake.hub(Budgets::default());
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     until(&mut pods, |state| *state == ViewState::Unauthorized).await;
-    sleep(Duration::from_secs(30)).await;
-    assert_eq!(
-        fake.count("namespaces/a/pods"),
-        1,
-        "no retry, which would run a plugin by itself"
-    );
 
     fake.state().unauthorized.clear();
+    let start = Instant::now();
     let mut again = hub.rows(query(&["a"])).await.unwrap();
     assert_eq!(
         again.state(),
@@ -2059,11 +2138,93 @@ async fn rejected_credentials_wait_to_be_subscribed_again() {
         "not the failure it retries"
     );
     ready(&mut again).await;
-    assert_eq!(
-        pods.state(),
-        ViewState::Ready,
-        "both share the restarted upstream"
-    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(pods.state(), ViewState::Ready, "both share the upstream");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_credentials_were_rejected_goes_on_by_itself_once_the_cluster_takes_them() {
+    for watches_alone in [false, true] {
+        let fake = Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let mut pods = hub.rows(query(&["a"])).await.unwrap();
+        ready(&mut pods).await;
+
+        if watches_alone {
+            fake.state().unauthorized_watches = true;
+        } else {
+            fake.state().unauthorized.insert(PODS_A.to_owned());
+        }
+        fake.end_watches();
+        until(&mut pods, |state| *state == ViewState::Unauthorized).await;
+        let sent = fake.count(PODS_A);
+        let changed = tokio::time::timeout(Duration::from_secs(600), pods.changed()).await;
+        assert!(changed.is_err(), "its tries say nothing else");
+        let tries = fake.count(PODS_A) - sent;
+        assert!((10..=20).contains(&tries), "once in 30 to 60 s: {tries}");
+
+        fake.state().unauthorized_watches = false;
+        fake.state().unauthorized.clear();
+        fake.add("pods", Some("a"), "p2");
+        until_rows(&mut pods, &["p1", "p2"]).await;
+        assert_eq!(pods.state(), ViewState::Ready);
+        assert_eq!(
+            fake.count("sendInitialEvents"),
+            1,
+            "it watches on from where it was refused, and lists nothing again"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_subscription_shares_the_try_under_way_unless_nobody_asked_for_that_one() {
+    let fake = Fake::default();
+    fake.state().unauthorized.insert(PODS_A.to_owned());
+    fake.state().unauthorized_takes = Duration::from_secs(5);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    let _second = hub.rows(query(&["a"])).await.unwrap();
+    until(&mut pods, |state| *state == ViewState::Unauthorized).await;
+    sleep(Duration::from_secs(20)).await;
+    assert_eq!(fake.count(PODS_A), 1);
+
+    while fake.count(PODS_A) == 1 {
+        sleep(Duration::from_secs(1)).await;
+    }
+    let _third = hub.rows(query(&["a"])).await.unwrap();
+    fake.state().unauthorized.clear();
+    let start = Instant::now();
+    ready(&mut pods).await;
+    assert!(start.elapsed() <= Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_out_of_reach_says_nothing_of_the_credentials_it_rejected() {
+    for namespaces in [&["a"][..], &[]] {
+        let fake = Fake::default();
+        fake.allow(None, "list", "pods");
+        fake.state().unauthorized.insert(PODS_A.to_owned());
+        fake.state()
+            .reviews_fail
+            .insert(None, StatusCode::UNAUTHORIZED);
+        let (hub, clients) = fake.hub(Budgets::default());
+        let mut pods = hub.rows(query(namespaces)).await.unwrap();
+        until(&mut pods, |state| *state == ViewState::Unauthorized).await;
+
+        fake.state().refused = true;
+        clients.connections().retire();
+        let changed = tokio::time::timeout(Duration::from_secs(300), pods.changed()).await;
+        assert!(changed.is_err(), "{namespaces:?}: {:?}", pods.state());
+
+        fake.state().refused = false;
+        fake.state().unauthorized.clear();
+        fake.state().reviews_fail.clear();
+        let start = Instant::now();
+        ready(&mut pods).await;
+        assert!(start.elapsed() <= RETRY_WITHIN, "{namespaces:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -2567,6 +2728,48 @@ async fn a_list_of_named_namespaces_whose_context_has_no_clients_goes_per_namesp
     let mut pods = hub.rows(query(&["a", "b"])).await.unwrap();
     until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
     assert_eq!(hub.scopes(), [namespace("a"), namespace("b")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_says_why_its_context_had_no_clients_no_longer_than_it_has_none() {
+    for namespaces in [&["a"][..], &[]] {
+        let fake = Fake::default();
+        {
+            let mut state = fake.state();
+            state.unauthorized.insert(PODS_A.to_owned());
+            state.unauthorized_takes = Duration::from_secs(60);
+            state.reviews_take = Duration::from_secs(60);
+            state
+                .reviews_fail
+                .insert(None, StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let trusted = Arc::new(AtomicBool::new(false));
+        let connect: Connect = {
+            let (trusted, clients) = (Arc::clone(&trusted), fake.clients(Budgets::default()));
+            Arc::new(move |_context| {
+                let clients = if trusted.load(Ordering::Relaxed) {
+                    Ok(Arc::clone(&clients))
+                } else {
+                    Err(ConnectError::new(
+                        IpcError::new(ErrorCode::CredentialsUntrusted, "aws is not trusted"),
+                        twigo_kube::errors::Class::Credential { unanswered: false },
+                    ))
+                };
+                Box::pin(async move { clients })
+            })
+        };
+        let hub = Hub::new(connect);
+        let mut pods = hub.rows(query(namespaces)).await.unwrap();
+        for _ in 0..2 {
+            trusted.store(false, Ordering::Relaxed);
+            until(&mut pods, |state| matches!(state, ViewState::Error { .. })).await;
+
+            trusted.store(true, Ordering::Relaxed);
+            sleep(RETRY_WITHIN).await;
+            let asks = ViewState::Connecting { cause: None };
+            assert_eq!(pods.state(), asks, "{namespaces:?}");
+        }
+    }
 }
 
 /// Panics under the lock of the store a scope's rows are kept in.

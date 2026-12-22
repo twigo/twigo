@@ -19,8 +19,9 @@ use twigo_kube::client::Clients;
 use super::{ContextName, Hub, Query, STALE_FOR};
 use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
+use crate::rejected::Rejected;
 use crate::request::{Collection, Format, Selectors};
-use crate::upstream::{self, ConnectError, Failure, backoff};
+use crate::upstream::{self, Failure, abandoned, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
@@ -34,11 +35,16 @@ impl Hub {
     /// two of its longest waits from the first failure, and says `stale`
     /// after; a try under way is never cut.
     pub async fn namespaces(&self, context: &str) -> Result<Vec<String>, ViewState> {
-        let context = ContextName::new(context);
         let mut backoff = backoff();
         let mut failed_at = None;
         loop {
-            let cause = match self.read_namespaces(&context).await {
+            let read = match self.clients(context).await {
+                Ok(clients) => self.read_namespaces(&clients).await,
+                Err(cause) => Err(ViewState::Error {
+                    error: cause.into_error(),
+                }),
+            };
+            let cause = match read {
                 Err(ViewState::Stale { cause }) => cause,
                 answered => return answered,
             };
@@ -55,10 +61,7 @@ impl Hub {
     }
 
     /// One try of [`namespaces`](Self::namespaces).
-    async fn read_namespaces(&self, context: &ContextName) -> Result<Vec<String>, ViewState> {
-        let clients = (self.inner.connect)(context.clone())
-            .await
-            .map_err(unconnected)?;
+    async fn read_namespaces(&self, clients: &Clients) -> Result<Vec<String>, ViewState> {
         let resource = twigo_kinds::NAMESPACES.resource();
         let path = resource.path(&Scope::Cluster);
         let collection = Collection {
@@ -67,7 +70,7 @@ impl Hub {
             selectors: Selectors::NONE,
         };
         let rows = upstream::read(
-            &clients,
+            clients,
             &self.inner.clock,
             &collection,
             &resource.name(),
@@ -77,6 +80,64 @@ impl Hub {
         let mut names: Vec<String> = rows.iter().map(|row| row.meta.name.to_string()).collect();
         names.sort();
         Ok(names)
+    }
+
+    /// What all namespaces of the query's resource come to, asked until it
+    /// answers: again with the hub's backoff while it fails, and as
+    /// [`Rejected`] says where the cluster took none of the context's
+    /// credentials. `waits` hears what it waits on.
+    pub(super) async fn resolved(
+        &self,
+        query: &Query,
+        mut waits: impl FnMut(ViewState),
+    ) -> Resolved {
+        let mut backoff = backoff();
+        let mut had = None;
+        let mut rejected: Option<Rejected> = None;
+        loop {
+            match self.clients(&query.context).await {
+                Ok(clients) => {
+                    let build = Some(clients.build());
+                    if std::mem::replace(&mut had, build) != build {
+                        rejected = None;
+                        waits(ViewState::Connecting { cause: None });
+                    }
+                    let tried = Rejected::new(&clients);
+                    let asks = match rejected {
+                        Some(_) => &Arc::new(clients.kept()),
+                        None => &clients,
+                    };
+                    let answered = tokio::select! {
+                        biased;
+                        () = abandoned(&clients) => continue,
+                        answered = self.resolve(query, asks) => answered,
+                    };
+                    match answered {
+                        Ok(resolved) => return resolved,
+                        Err(ViewState::Unauthorized) => {
+                            waits(ViewState::Unauthorized);
+                            rejected.insert(tried).wait(&clients).await;
+                            continue;
+                        }
+                        Err(waiting) => {
+                            if rejected.as_ref().is_none_or(Rejected::replaced) {
+                                waits(waiting);
+                            }
+                        }
+                    }
+                }
+                Err(cause) => {
+                    had = None;
+                    waits(ViewState::Error {
+                        error: cause.into_error(),
+                    });
+                }
+            }
+            let pause = backoff
+                .next()
+                .expect("the backoff has no maximum of attempts");
+            tokio::time::sleep(pause).await;
+        }
     }
 
     /// What all namespaces of the query's resource come to for a person who
@@ -90,22 +151,18 @@ impl Hub {
     /// background for the lists after it; a resolution that fails or leaves a
     /// review unanswered keeps the set, which the next list resolves again.
     /// What does not answer is no answer:
-    /// when the clients, the cluster-wide review or the list of namespaces
-    /// fail with anything but a refusal, the state the subscription waits on
-    /// comes instead, and a review the server refuses leaves the cluster part
-    /// to say what it answers.
-    pub(super) async fn resolve(&self, query: &Query) -> Result<Resolved, ViewState> {
+    /// when the cluster-wide review or the list of namespaces fail with
+    /// anything but a refusal, the state the subscription waits on comes
+    /// instead, and a review the server refuses leaves the cluster part to
+    /// say what it answers.
+    async fn resolve(&self, query: &Query, clients: &Arc<Clients>) -> Result<Resolved, ViewState> {
         let access = list_access(&query.resource);
-        let context = ContextName::new(&query.context);
-        let clients = (self.inner.connect)(context.clone())
-            .await
-            .map_err(unconnected)?;
-        let cluster = self.inner.cluster(&context);
-        let Some(kept) = cluster.resolved(&clients, &access) else {
-            return self.renew(query, &clients, &cluster).await;
+        let cluster = self.inner.cluster(&ContextName::new(&query.context));
+        let Some(kept) = cluster.resolved(clients, &access) else {
+            return self.renew(query, clients, &cluster).await;
         };
         if kept.renew {
-            let (hub, query) = (self.clone(), query.clone());
+            let (hub, query, clients) = (self.clone(), query.clone(), Arc::clone(clients));
             #[expect(
                 clippy::disallowed_methods,
                 reason = "an item: the renewal of the kept namespaces runs under contain; a panic leaves the set unsettled, so the next resolve renews again"
@@ -128,10 +185,10 @@ impl Hub {
         &self,
         query: &Query,
         clients: &Arc<Clients>,
-        cluster: &Cluster,
+        cluster: &Arc<Cluster>,
     ) -> Result<Resolved, ViewState> {
         let access = list_access(&query.resource);
-        match self.ask(query, &access).await {
+        match self.ask(clients, cluster, &access).await {
             Ok((resolved, true)) => {
                 cluster.set_resolved(clients, &access, resolved.clone());
                 Ok(resolved)
@@ -147,10 +204,14 @@ impl Hub {
     /// every question answered. A cluster-wide yes, a review the server
     /// refuses and namespaces it refuses are no namespace, which the cluster
     /// part then answers as the cluster does.
-    async fn ask(&self, query: &Query, access: &Access) -> Result<(Resolved, bool), ViewState> {
+    async fn ask(
+        &self,
+        clients: &Arc<Clients>,
+        cluster: &Arc<Cluster>,
+        access: &Access,
+    ) -> Result<(Resolved, bool), ViewState> {
         let none = (Resolved::default(), true);
-        let context = ContextName::new(&query.context);
-        match self.review(&context, None, access).await {
+        match review(clients, cluster, None, access).await {
             Ok(true) | Err(Failure::Refused(_)) => return Ok(none),
             Ok(false) => {}
             Err(Failure::Unauthorized) => return Err(ViewState::Unauthorized),
@@ -160,7 +221,7 @@ impl Hub {
                 });
             }
         }
-        let names = match self.read_namespaces(&context).await {
+        let names = match self.read_namespaces(clients).await {
             Ok(names) => names,
             Err(ViewState::Forbidden { .. }) => return Ok(none),
             Err(ViewState::Unauthorized) => return Err(ViewState::Unauthorized),
@@ -173,9 +234,9 @@ impl Hub {
         let reviews: Vec<BoxFuture<'static, Result<bool, Failure>>> = names
             .iter()
             .map(|name| {
-                let (hub, context, access, name) =
-                    (self.clone(), context.clone(), access.clone(), name.clone());
-                async move { hub.review(&context, Some(&name), &access).await }.boxed()
+                let (clients, cluster) = (Arc::clone(clients), Arc::clone(cluster));
+                let (access, name) = (access.clone(), name.clone());
+                async move { review(&clients, &cluster, Some(&name), &access).await }.boxed()
             })
             .collect();
         let mut asked = futures::stream::iter(reviews).buffered(REVIEWS);
@@ -233,46 +294,43 @@ impl Hub {
         namespace: Option<&str>,
         access: &Access,
     ) -> Option<bool> {
-        let context = &ContextName::new(context);
+        let clients = self.clients(context).await.ok()?;
+        let cluster = self.inner.cluster(&ContextName::new(context));
         if access.name.is_some() {
             let whole = Access {
                 name: None,
                 ..access.clone()
             };
-            if matches!(self.review(context, namespace, &whole).await, Ok(true)) {
+            if matches!(
+                review(&clients, &cluster, namespace, &whole).await,
+                Ok(true)
+            ) {
                 return Some(true);
             }
         }
-        self.review(context, namespace, access).await.ok()
+        review(&clients, &cluster, namespace, access).await.ok()
     }
+}
 
-    async fn review(
-        &self,
-        context: &ContextName,
-        namespace: Option<&str>,
-        access: &Access,
-    ) -> Result<bool, Failure> {
-        let namespace = authorized_in(namespace, access);
-        let clients = (self.inner.connect)(context.clone())
-            .await
-            .map_err(|cause| Failure::Transient(cause.into_error()))?;
-        let ask = || {
-            let clients = Arc::clone(&clients);
-            let (namespace, access) = (namespace.map(str::to_owned), access.clone());
-            async move {
-                allows(&clients, namespace.as_deref(), &access)
-                    .await
-                    .map_err(|error| {
-                        upstream::failure(&error, "create", "selfsubjectaccessreviews")
-                    })
-            }
-            .boxed()
-        };
-        self.inner
-            .cluster(context)
-            .review(&clients, namespace, access, ask)
-            .await
-    }
+/// The answer `cluster` keeps for the access, else a review of `clients`.
+async fn review(
+    clients: &Arc<Clients>,
+    cluster: &Arc<Cluster>,
+    namespace: Option<&str>,
+    access: &Access,
+) -> Result<bool, Failure> {
+    let namespace = authorized_in(namespace, access);
+    let ask = || {
+        let clients = Arc::clone(clients);
+        let (namespace, access) = (namespace.map(str::to_owned), access.clone());
+        async move {
+            allows(&clients, namespace.as_deref(), &access)
+                .await
+                .map_err(|error| upstream::failure(&error, "create", "selfsubjectaccessreviews"))
+        }
+        .boxed()
+    };
+    cluster.review(clients, namespace, access, ask).await
 }
 
 /// Whether RBAC lets the credential of `clients` do `access` in
@@ -325,12 +383,5 @@ pub(super) fn list_access(resource: &Resource) -> Access {
         resource: resource.resource.clone(),
         subresource: None,
         name: None,
-    }
-}
-
-/// What a subscription waits on while its context's clients fail: their error.
-fn unconnected(cause: ConnectError) -> ViewState {
-    ViewState::Error {
-        error: cause.into_error(),
     }
 }

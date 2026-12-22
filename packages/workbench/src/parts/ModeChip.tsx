@@ -9,6 +9,9 @@ import {
   PopoverContent,
   PopoverTrigger,
   Segmented,
+  StatusDot,
+  type Tone,
+  TonedText,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -25,6 +28,7 @@ import {
 import {
   accessOfSpace,
   chipLabel,
+  chipLead,
   currentMode,
   describeAccess,
   ENVIRONMENTS,
@@ -44,25 +48,52 @@ const CHIP =
 const PLAIN =
   "relative isolate -my-1 -ml-1 flex h-6 max-w-full items-center gap-1 px-1 text-2xs font-semibold whitespace-nowrap before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-sm hover:before:bg-row-hover focus-visible:before:shadow-[var(--focus-ring)]";
 
-function useChip() {
-  const { spaces, catalog } = useWorkbench();
+/** What the chip says of the active context, and of its cluster's trouble in the mode's place while there is some. */
+interface ChipWords {
+  readonly access: ContextAccess;
+  readonly context: string;
+  readonly label: string;
+  readonly trouble: Trouble | undefined;
+}
+
+interface Trouble {
+  readonly tone: Tone;
+  /** `reconnecting` */
+  readonly words: string;
+  readonly why: string;
+}
+
+function useChip(): ChipWords | undefined {
+  const { spaces, catalog, spaceStatus } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(catalog.changes);
+  useChanges(spaceStatus.changes);
   const space = spaces.active;
   const access = space && accessOfSpace(catalog, space);
   const [context] = space?.contexts ?? [];
-  const label = access && chipLabel(access);
-  return access && label && context !== undefined
-    ? { access, label, context }
-    : undefined;
+  if (!access || context === undefined) return undefined;
+  const status = spaceStatus.get(space.id);
+  return status?.trouble === undefined
+    ? { access, context, label: chipLabel(access), trouble: undefined }
+    : {
+        access,
+        context,
+        label: chipLead(access),
+        trouble: {
+          tone: status.tone,
+          words: status.trouble,
+          why: status.label,
+        },
+      };
 }
 
 /**
  * The mode after the context's name (ARCHITECTURE 6.4), in the context's
  * colour, as NN/g asks of a mode: say it where you are looking. It opens
  * what set it, and the choices the person has; a context nobody marked has a
- * quiet one. Folded, it is its icon, and its words are the tooltip; `plain`,
- * it is its words with no fill.
+ * quiet one. While the cluster is not reached it says so in the mode's place,
+ * after the type. Folded, it is its icon, or a dot for the trouble, and its
+ * words are the tooltip; `plain`, it is its words with no fill.
  */
 export function ModeChip({
   folded,
@@ -75,7 +106,7 @@ export function ModeChip({
   if (!chip) return null;
   // Its own state per context, so a popover left open on one never opens on
   // the next.
-  return <Chip key={chip.context} {...chip} folded={folded} plain={plain} />;
+  return <Chip key={chip.context} chip={chip} folded={folded} plain={plain} />;
 }
 
 /** The chip with its words as the title bar's hidden copy, to measure what it takes. */
@@ -84,21 +115,22 @@ export function ModeChipCopy() {
   return (
     chip && (
       <span className={CHIP}>
-        <ChipFace access={chip.access} label={chip.label} folded={false} />
+        <ChipFace chip={chip} folded={false} />
       </span>
     )
   );
 }
 
 function ChipFace({
-  access,
-  label,
+  chip: { access, label, trouble },
   folded,
 }: {
-  access: ContextAccess;
-  label: string;
+  chip: ChipWords;
   folded: boolean;
 }) {
+  if (folded && trouble) {
+    return <StatusDot tone={trouble.tone} pulse={trouble.tone === "warn"} />;
+  }
   const Icon = access.unlockedUntil
     ? LockOpen
     : access.source.kind === "unmarked"
@@ -111,27 +143,35 @@ function ChipFace({
   const Shown = Icon ?? (folded ? Tag : undefined);
   return (
     <>
-      {Shown && <Shown aria-hidden className="size-3" />}
-      {!folded && label}
+      {Shown && <Shown aria-hidden className="size-3 shrink-0" />}
+      {!folded && (
+        <span className="truncate">
+          {label}
+          {trouble && (
+            <span className="twigo-mode-trouble" data-trouble={trouble.tone}>
+              {" "}
+              · {trouble.words}
+            </span>
+          )}
+        </span>
+      )}
     </>
   );
 }
 
 function Chip({
-  context,
-  access,
-  label,
+  chip,
   folded,
   plain,
 }: {
-  context: string;
-  access: ContextAccess;
-  label: string;
+  chip: ChipWords;
   folded: boolean;
   plain: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const { access, context, label, trouble } = chip;
   const unmarked = access.source.kind === "unmarked";
+  const said = trouble ? `${label} · ${trouble.words}` : label;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
@@ -139,7 +179,7 @@ function Chip({
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label={`Mode of ${context}: ${label}`}
+              aria-label={`Mode of ${context}: ${said}`}
               className={cn(
                 "outline-none",
                 plain
@@ -154,11 +194,16 @@ function Chip({
                 folded && "w-5 justify-center px-0",
               )}
             >
-              <ChipFace access={access} label={label} folded={folded} />
+              <ChipFace chip={chip} folded={folded} />
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
-        {folded && <TooltipContent>{label}</TooltipContent>}
+        {(folded || trouble) && (
+          <TooltipContent side="bottom" className="wrap-anywhere">
+            {folded && <p>{said}</p>}
+            {trouble && <p>{trouble.why}</p>}
+          </TooltipContent>
+        )}
       </Tooltip>
       <PopoverContent
         aria-label={`Mode of ${context}`}
@@ -172,7 +217,7 @@ function Chip({
           });
         }}
       >
-        <ModeDetails context={context} access={access} />
+        <ModeDetails context={context} access={access} trouble={trouble} />
       </PopoverContent>
     </Popover>
   );
@@ -181,9 +226,11 @@ function Chip({
 function ModeDetails({
   context,
   access,
+  trouble,
 }: {
   context: string;
   access: ContextAccess;
+  trouble: Trouble | undefined;
 }) {
   const { commands, keys } = useWorkbench();
   const locked = unchangeable(access.source);
@@ -195,6 +242,11 @@ function ModeDetails({
     <div className="grid gap-3">
       <div className="grid gap-1">
         <div className="font-medium">{context}</div>
+        {trouble && (
+          <TonedText tone={trouble.tone} className="wrap-anywhere">
+            {trouble.why}
+          </TonedText>
+        )}
         <div className="text-support">{modeHelp(access.mode)}</div>
       </div>
       <Row label="Mode">
