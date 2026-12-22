@@ -93,20 +93,29 @@ fn keep_received<T: Item>(columns: Option<&[Column]>, item: &mut T, held: &T) {
 pub enum RowKey {
     Uid(Arc<str>),
     /// Objects the server builds without a uid, such as ComponentStatus.
-    Name {
-        namespace: Option<Box<str>>,
-        name: Box<str>,
-    },
+    Name(Box<Named>),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Named {
+    pub namespace: Option<Box<str>>,
+    pub name: Box<str>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<RowKey>() == 16,
+    "a key that grows past 16 bytes widens the store's map and every list view's: 16 bytes more cost 512 KB in each at 20,000 rows"
+);
 
 impl RowKey {
     pub fn of(meta: &Meta) -> Self {
         match &meta.uid {
             Some(uid) => RowKey::Uid(Arc::clone(uid)),
-            None => RowKey::Name {
+            None => RowKey::Name(Box::new(Named {
                 namespace: meta.namespace.clone(),
                 name: meta.name.clone(),
-            },
+            })),
         }
     }
 }

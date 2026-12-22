@@ -109,7 +109,8 @@ pub(super) struct Tracked {
     pub(super) row: Arc<Row>,
     pub(super) sample: Option<Arc<Sample>>,
     pub(super) health: Health,
-    count: Option<Box<str>>,
+    /// What it is counted under, one text for every row counted so.
+    count: Option<Arc<str>>,
     group: Option<GroupKey>,
     kept: bool,
     /// Its place in the index, of a kept row in a view that has one.
@@ -132,7 +133,7 @@ pub(super) struct Group {
     tracked: u32,
     /// Those the values keep.
     pub(super) rows: u32,
-    pub(super) counts: HashMap<Box<str>, u32>,
+    pub(super) counts: HashMap<Arc<str>, u32>,
 }
 
 impl QueryView {
@@ -229,10 +230,14 @@ impl QueryView {
         {
             return;
         }
-        let count = layout.counted(&row, health);
-        if let Some(count) = &count {
-            *self.counts.entry(count.clone()).or_default() += 1;
-        }
+        let count = layout.counted(&row, health).map(|text| {
+            let text = match self.counts.get_key_value(&*text) {
+                Some((held, _)) => Arc::clone(held),
+                None => text.into(),
+            };
+            *self.counts.entry(Arc::clone(&text)).or_default() += 1;
+            text
+        });
         let kept = match &layout.values {
             Some((at, values)) => values.contains(&*layout.text(&row, health, *at)),
             None => true,
@@ -246,7 +251,7 @@ impl QueryView {
             tally.tracked += 1;
             tally.rows += u32::from(kept);
             if let Some(count) = &count {
-                *tally.counts.entry(count.clone()).or_default() += 1;
+                *tally.counts.entry(Arc::clone(count)).or_default() += 1;
             }
         }
         self.kept += u32::from(kept);
@@ -318,7 +323,7 @@ impl QueryView {
     }
 }
 
-fn uncount(counts: &mut HashMap<Box<str>, u32>, value: &str) {
+fn uncount(counts: &mut HashMap<Arc<str>, u32>, value: &str) {
     if let Some(count) = counts.get_mut(value) {
         *count -= 1;
         if *count == 0 {

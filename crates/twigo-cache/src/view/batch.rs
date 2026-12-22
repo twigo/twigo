@@ -283,7 +283,7 @@ impl QueryView {
 }
 
 /// Counts largest first, then by value.
-fn sorted(counts: &HashMap<Box<str>, u32>) -> Vec<ValueCount> {
+fn sorted(counts: &HashMap<Arc<str>, u32>) -> Vec<ValueCount> {
     let mut sorted: Vec<ValueCount> = counts
         .iter()
         .map(|(value, count)| ValueCount {

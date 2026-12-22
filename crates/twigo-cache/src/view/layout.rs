@@ -85,6 +85,11 @@ impl Spec {
     pub fn metrics(&self) -> Option<Kind> {
         self.metrics
     }
+
+    /// Every row of the source is one of the view's.
+    pub(super) fn takes_all(&self) -> bool {
+        self.labels.is_none() && self.owners.is_none() && self.shape.text.is_none()
+    }
 }
 
 /// The part of a query that a list changes in place (ARCHITECTURE 3.4): which
@@ -400,12 +405,12 @@ impl Layout {
 
     /// What the row is counted under in the count column: its text, but none for a Health that
     /// is not known.
-    pub(super) fn counted(&self, row: &Row, health: Health) -> Option<Box<str>> {
+    pub(super) fn counted<'a>(&self, row: &'a Row, health: Health) -> Option<Cow<'a, str>> {
         let at = self.count?;
         if matches!(self.sources[at], Source::Health) && health.word().is_none() {
             return None;
         }
-        Some(self.text(row, health, at).into())
+        Some(self.text(row, health, at))
     }
 
     /// What the text filter reads of a column: of a duration the server

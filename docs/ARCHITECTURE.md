@@ -775,7 +775,8 @@ Memory for 5,000 pods on kind 1.37 with kwok (`bench/pods.sh`), counting allocat
 A Table row takes about 700 bytes, half of a `PartialObjectMeta<Pod>` without managedFields.
 The hub's row store adds about 130 bytes a row for its key and map, by `examples/hub_memory.rs` on the same cluster (2026-11-02, three runs alike).
 A row's meta-lite (`Meta`) is 128 bytes and the row (`Row`) 144, held by const assertions in `twigo-cache`, so an `Arc<Row>` with its two counters asks for 160 bytes, which macOS 27.2's malloc keeps in a class of 160 where 176 would take 192 (`malloc_size` after `malloc`, 2026-11-17).
-`created` and `received` (3.4) are milliseconds in `i64`s rather than timestamps to fit in it, so the stamp costs a stored row nothing; `hub_memory` was not run again since it came.
+`created` and `received` (3.4) are milliseconds in `i64`s rather than timestamps to fit in it, so the stamp costs a stored row nothing.
+A row's key (`RowKey`), which the store's map and every list view's hold, is 16 bytes, by a const assertion too, and shares the row's uid; `hub_memory` was not run again since the stamp and that key came.
 
 ### 3.4 Query views: Rust sorts, filters and windows
 

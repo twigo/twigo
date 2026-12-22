@@ -27,7 +27,7 @@ use tokio::task::JoinSet;
 use twigo_cache::batcher::Source;
 use twigo_cache::hub::{Delta, Hub, Shown, Subscription};
 use twigo_cache::meta::Meta;
-use twigo_cache::store::RowKey;
+use twigo_cache::store::{Named, RowKey};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_helm::Summary;
 use twigo_ipc::{ErrorCode, IpcError, Printed};
@@ -153,10 +153,10 @@ pub(crate) struct Release {
 
 impl Release {
     fn key(&self) -> RowKey {
-        RowKey::Name {
+        RowKey::Name(Box::new(Named {
             namespace: self.namespace.clone(),
             name: self.name.clone(),
-        }
+        }))
     }
 }
 
