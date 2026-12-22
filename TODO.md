@@ -131,6 +131,10 @@ Findings that belong to no step yet.
   - `theme.ts` hands xterm the tokens in sRGB hex and carries an `@todo`: the WebGL addon's pattern glyphs, such as ░, throw on `oklch` (`drawPatternChar` in 0.20.0-beta.333); xterm.js had no issue for it on 2026-11-10.
   - xterm is on 6.1.0-beta.340, past the 6.1.0-beta.304 VS Code 1.145.2 locks, for [#6201](https://github.com/xtermjs/xterm.js/pull/6201) (a resize parsed again what the write queue had parsed), until a 6.1.0 release.
   - WebGL draws an emoji with a skin tone, or a flag, a cell per code point; xterm's `unicode-graphemes` addon was not tried.
+- A context that comes to reach another cluster while Twigo runs, as when a kind cluster is made again under its name (ARCHITECTURE 3.3, 3.6):
+  - A home that is open keeps the last hour's changes of the cluster before until it opens again: its item reads them once (`Recent`, `crates/twigo-core/src/attention/changes.rs`), and what a list's read found is held by context and path for its minute (`Hours`).
+  - A home that is open for a person who may not list cluster-wide keeps the namespaces that the cluster before let them read (`settling`, `crates/twigo-cache/src/hub/subscription.rs`, runs once), so it can say that nothing needs attention there, while a list opens anew.
+  - An object's History keeps the revisions of the cluster before until the new one has answered (`next`, `packages/protocol/src/object.ts`).
 - Port-forwards (`twigo_sessions::forward`, `twigo_core::forward`, ARCHITECTURE 4.6):
   - The HTTP request tester of 4.3 comes later: the `forward` tab has Open in browser and Copy address only.
   - A server that answers only after end of input gets no answer through a forward, as through kubectl on containerd: no half-close reaches the pod over `v4.channel.k8s.io`, and kubectl's SPDY tunnel loses the answer after 1 s on containerd 2.3.4 (kind 1.37, 2026-11-11, ARCHITECTURE 4.6).
