@@ -64,6 +64,23 @@ export type PlaceRow =
 
 const parentOf = (row: PlaceRow) => ("parent" in row ? row.parent : undefined);
 
+const idsOf = (rows: readonly PlaceRow[]) => rows.map(({ id }) => id);
+
+/** The row the person left the cursor at, among the rows as they stood while it was one of them. */
+interface Cursor {
+  readonly id: string;
+  readonly among: readonly string[];
+}
+
+/** Where the cursor is: at its row, or, while that is gone, at the one in its place, the next that stood after it or else the last before. */
+function cursorAt(rows: readonly PlaceRow[], { id, among }: Cursor): number {
+  const shown = idsOf(rows);
+  const was = among.indexOf(id);
+  const nearest = [...among.slice(was), ...among.slice(0, was).reverse()];
+  const near = nearest.find((each) => shown.includes(each));
+  return near === undefined ? 0 : shown.indexOf(near);
+}
+
 /**
  * One list of places under captions, with no indent and no lines: a caption or
  * a group folds its rows, and shows its chevron only under the pointer or once
@@ -94,20 +111,17 @@ export function PlaceList({
 }) {
   const ids = useId();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const [cursor, setCursor] = useState<{
-    readonly id: string;
-    readonly at: number;
-  }>();
+  const [cursor, setCursor] = useState<Cursor>();
   const opens = (row: PlaceRow | undefined) =>
     row?.kind === "place" && row.address === active;
-  const found = rows.findIndex((row) =>
-    cursor === undefined ? opens(row) : row.id === cursor.id,
-  );
-  // Where the cursor's row left, the one that came in its place has it.
-  const at = found < 0 ? Math.min(cursor?.at ?? 0, rows.length - 1) : found;
+  const at = cursor
+    ? cursorAt(rows, cursor)
+    : Math.max(rows.findIndex(opens), 0);
   const current = rows[at];
-  if (cursor && current && (current.id !== cursor.id || at !== cursor.at)) {
-    setCursor({ id: current.id, at });
+  if (cursor && current?.id === cursor.id) {
+    const among = idsOf(rows);
+    if (among.join() !== cursor.among.join())
+      setCursor({ id: cursor.id, among });
   }
   const rowId = (index: number) => `${ids}-${String(index)}`;
 
@@ -119,7 +133,7 @@ export function PlaceList({
   const moveTo = (index: number) => {
     const row = rows[index];
     if (!row) return;
-    setCursor({ id: row.id, at: index });
+    setCursor({ id: row.id, among: idsOf(rows) });
     scrollTo(rowId(index));
   };
   const latest = useRef({ rows, at, moveTo, onOpen, onToggle });
@@ -127,7 +141,13 @@ export function PlaceList({
     latest.current = { rows, at, moveTo, onOpen, onToggle };
   });
   const controller = useMemo<ListController>(() => {
-    const row = () => latest.current.rows[latest.current.at];
+    // The cursor's row, which it stays at though the one it stands for comes
+    // back, since the person acts on it.
+    const row = () => {
+      const { rows: shown, at: index } = latest.current;
+      latest.current.moveTo(index);
+      return shown[index];
+    };
     return {
       move(delta) {
         const { rows: shown, at: index } = latest.current;

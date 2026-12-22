@@ -282,6 +282,38 @@ test("where the row with the cursor leaves, the one that comes in its place has 
   expect(scrolled).not.toHaveBeenCalled();
 });
 
+const flat = (...ids: readonly string[]) => ids.map((id) => place(id));
+
+test("where others leave with the cursor's row, the next that stood after it has the cursor, else the last before it, until its own row comes back", () => {
+  const all = flat("a", "b", "c", "d", "e");
+  const { show, move } = list(all);
+  move((list) => {
+    list.move(2);
+  });
+  expect(cursorRow()).toBe(row("c").id);
+  show(flat("d", "e"));
+  expect(cursorRow()).toBe(row("d").id);
+  show(flat("a", "b"));
+  expect(cursorRow()).toBe(row("b").id);
+  show(all);
+  expect(cursorRow()).toBe(row("c").id);
+});
+
+test("the row that stands in for the cursor's keeps the cursor once the person acts on it", () => {
+  const all = flat("a", "b", "c");
+  const { show, move, onOpen } = list(all);
+  move((list) => {
+    list.move(1);
+  });
+  show(flat("a", "c"));
+  move((list) => {
+    list.activate();
+  });
+  expect(onOpen).toHaveBeenLastCalledWith("c", false);
+  show(all);
+  expect(cursorRow()).toBe(row("c").id);
+});
+
 test("rows that come above the cursor or the active place scroll nothing", () => {
   const { show, move } = list(ROWS, "pods");
   expect(scrolled).toHaveBeenLastCalledWith(row("Pods"));
