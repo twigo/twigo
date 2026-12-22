@@ -718,7 +718,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   After `unauthorized`, a 401 the auth layer's retry did not cure or a credential plugin that failed, the request that was refused is sent again as the plugin gives a credential, so a sign-in brings back every list at once, and every 30–60 s, which sees a change on the server's side too.
   It goes through clients that take only the credential the context keeps (`Clients::kept`, 6.2): an ordinary try with nobody asking would answer a server that keeps refusing with a run of the plugin, whose new credential would wake every other list that waits, one sign-in after another.
   It is the refused request itself, a watch from where it stopped, and none that stands in for it, since a server may take a credential for a list and refuse it for the watch.
-  The upstream stays `unauthorized` until the server answers one: a cluster out of reach says nothing of the credential, and is tried with the backoff meanwhile.
+  The tries carry only that credential until the server answers one, through an outage too, since a cluster out of reach says nothing of the credential: one that refuses it again as it is back runs no plugin.
+  For the same reason the upstream stays `unauthorized` through the outage, until the plugin has given another credential: from then on a try that fails says why, as any other, so a person who has signed in no longer reads that they should.
   A subscription that holds the upstream anew, as Retry does, ends the wait and tries at once with an ordinary request, which may run the plugin.
   An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff, and a subscription that holds it anew shows `connecting` (`relisting` once it has listed) at once and ends the wait, so a forward's proof after the person trusts the plugin (4.6) does not read the error of the try before.
 
@@ -1124,7 +1125,8 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
     A space keeps its last resources in the side bar while that name is the same, so a switch shows it at once, and shows a placeholder until the new cluster answers when the name changed.
   - A failed fetch keeps the resources the server last answered to the follower, and is tried again after 5 s, the hub's longest backoff.
     A copy from the disk cache counts only once the server has confirmed it, since only the server's ETags tell apart clusters at the same address with the same trust, as behind a load balancer; clients that cannot be built fail it rather than show another cluster's resources.
-  - A fetch whose credential failed is tried again as an upstream that the cluster refused (3.2): with only the credential the context keeps, as its plugin gives one and every 30–60 s, and until the server answers, what the first said stays.
+  - A fetch whose credential failed is tried again as an upstream that the cluster refused (3.2): with only the credential the context keeps, as its plugin gives one and every 30–60 s.
+    Until the plugin gives another or the server answers, a try that fails says again why the first did.
   - A change of the context's fingerprint, and a watch that follows the space anew, end the wait after any failure.
     The follower then holds its CRD and APIService upstreams anew, which ends the wait of those that failed too (3.2), and fetches with whichever credential the context gets; the fetches due after a change stay, since the server's discovery may still lag it, and a change that the new upstreams list but the old ones had not told yet gets its own.
     The fingerprint is taken once the catalog's sources have been read, so their first read at a start is no change, and it leaves out the oidc tokens that Twigo and kubelogin write back (6.2) and other contexts' entries, so neither sets off a fetch.

@@ -556,7 +556,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 );
                 refused = tokio::select! {
                     asked = again.changed() => if asked.is_err() { return } else { None },
-                    () = unasked(&clients, &mut plugin) => Some(clients.build()),
+                    _ = unasked(&clients, &mut plugin) => Some(clients.build()),
                 };
                 continue;
             }

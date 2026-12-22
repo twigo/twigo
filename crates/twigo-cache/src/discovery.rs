@@ -65,10 +65,7 @@ pub struct Follower {
     poll: Instant,
     /// What the last fetch's failure asks for.
     failed: Option<Failed>,
-    /// The clients whose credential the cluster did not take, and why: until
-    /// it answers them, or somebody asks, their fetches carry only the
-    /// credential the context keeps, and one that fails says this again.
-    refused: Option<(Build, IpcError)>,
+    refused: Option<Refused>,
     /// The cluster the last `Pending` named.
     named: Option<Cluster>,
     last: Option<Discovered>,
@@ -86,6 +83,15 @@ enum Failed {
     /// unless the person changes the context's entry or whoever follows the
     /// context again asks for it (ARCHITECTURE 3.6).
     Credential(Arc<Clients>, Option<watch::Receiver<Status>>),
+}
+
+/// A credential the cluster did not take: until it answers, or somebody asks,
+/// the fetches over the same clients carry only the one the context keeps.
+struct Refused {
+    clients: Build,
+    /// Why, which each fetch that fails says again until the context's plugin
+    /// gives another.
+    why: Option<IpcError>,
 }
 
 #[derive(Clone)]
@@ -202,7 +208,12 @@ impl Follower {
             tokio::select! {
                 () = edited(&mut self.entry) => {}
                 _ = self.heard.changed() => {}
-                () = unasked(clients, plugin) => return,
+                given = unasked(clients, plugin) => {
+                    if given && let Some(refused) = &mut self.refused {
+                        refused.why = None;
+                    }
+                    return;
+                }
             }
             return self.restart().await;
         }
@@ -297,7 +308,7 @@ impl Follower {
         let cached = self.known.as_ref().map(|(_, discovery)| discovery);
         let plugin = clients.plugin_status();
         self.refused
-            .take_if(|(refused, _)| *refused != clients.build());
+            .take_if(|refused| refused.clients != clients.build());
         let api = match self.refused {
             Some(_) => clients.kept().api,
             None => clients.api.clone(),
@@ -328,7 +339,11 @@ impl Follower {
                 let error = IpcError::from(&error);
                 let failed = match class {
                     Some(Class::Credential { .. }) => {
-                        self.refused.get_or_insert((clients.build(), error.clone()));
+                        let refused = self.refused.get_or_insert(Refused {
+                            clients: clients.build(),
+                            why: None,
+                        });
+                        refused.why.get_or_insert_with(|| error.clone());
                         Failed::Credential(clients, plugin)
                     }
                     // Who does not answer says nothing of the credential.
@@ -338,11 +353,11 @@ impl Follower {
                         Failed::Retry
                     }
                 };
-                let says = match &self.refused {
-                    Some((_, refused)) => refused.clone(),
-                    None => error,
-                };
-                return Some(self.failure(says, failed));
+                let why = self
+                    .refused
+                    .as_ref()
+                    .and_then(|refused| refused.why.clone());
+                return Some(self.failure(why.unwrap_or(error), failed));
             }
         }
         self.failed = None;

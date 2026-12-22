@@ -158,23 +158,23 @@ struct Status {
     /// out; it goes with any other phase, as a part that lists again has
     /// none.
     cause: Option<IpcError>,
+    /// The cluster took none of the context's credentials: until it answers,
+    /// or a subscription asks, the tries carry only the one the context
+    /// keeps. A failure that may pass says nothing of a credential.
+    kept: bool,
 }
 
 impl Status {
-    /// The next try says itself, in place of what the ones before met.
+    /// The next try says itself, in place of what the ones before met, and
+    /// carries whichever credential the context gets.
     fn again(&mut self) {
         self.cause = None;
+        self.kept = false;
         self.phase = if self.listed {
             Phase::Relisting
         } else {
             Phase::Connecting
         };
-    }
-
-    /// The cluster took none of the context's credentials: until it answers,
-    /// or a subscription asks, the tries carry only the one the context keeps.
-    fn unauthorized(&self) -> bool {
-        self.phase == Phase::Unconnected(ViewState::Unauthorized)
     }
 
     /// The last try failed, and what it met holds until the server answers.
@@ -193,6 +193,7 @@ impl<T: Item> Upstream<T> {
                 listed: false,
                 reached: None,
                 cause: None,
+                kept: false,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
@@ -252,6 +253,7 @@ impl<T: Item> Upstream<T> {
             if matches!(status.phase, Phase::Unconnected(_)) {
                 status.again();
             }
+            status.kept = false;
         });
         self.retry.notify_waiters();
     }
@@ -296,6 +298,12 @@ impl<T: Item> Upstream<T> {
         change(&mut status);
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
+        }
+        if matches!(
+            status.phase,
+            Phase::Syncing(_) | Phase::Ready | Phase::Refused(_)
+        ) {
+            status.kept = false;
         }
         let view = match (&status.phase, status.waits) {
             (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
@@ -395,6 +403,7 @@ async fn start<D: Decode>(
         build: None,
         backoff: backoff(),
         unwatchable: false,
+        given: false,
     };
     let ended = twigo_panic::contain("hub upstream", run.run(next)).await;
     // A panic ends the upstream as a failure: the lists on it say so, and the
@@ -503,6 +512,9 @@ struct Run<D: Decode> {
     /// The server answered a watch with 405, as for ComponentStatus: the
     /// upstream lists again every [`POLL`].
     unwatchable: bool,
+    /// The context's plugin gave a credential after the cluster last refused
+    /// one.
+    given: bool,
 }
 
 type Lines = Pin<Box<dyn AsyncBufRead + Send>>;
@@ -536,9 +548,9 @@ where
                 self.upstream.update(Status::again);
             }
             let plugin = clients.plugin_status();
-            // Before the phase is read, so none who asks falls between.
+            // Before the mark is read, so none who asks falls between.
             let asked = upstream.retry.notified();
-            let kept = upstream.status().unauthorized();
+            let kept = upstream.status().kept;
             let clients = if kept {
                 Arc::new(clients.kept())
             } else {
@@ -915,12 +927,12 @@ where
 
     /// A list or watch broke off: the upstream is stale while it
     /// reconnects, but still relisting where nothing failed, and still
-    /// unauthorized where the server has not answered since. `cause` is the
-    /// failure that broke it, when one did; it replaces the last one, which
-    /// stays till then.
+    /// unauthorized while the context has no credential but the one refused.
+    /// `cause` is the failure that broke it, when one did; it replaces the
+    /// last one, which stays till then.
     fn interrupted(&self, cause: Option<IpcError>) {
         self.upstream.update(|status| {
-            if status.unauthorized() {
+            if status.phase == Phase::Unconnected(ViewState::Unauthorized) && !self.given {
                 return;
             }
             if cause.is_some() || status.phase != Phase::Relisting {
@@ -982,11 +994,14 @@ where
         mut plugin: Option<watch::Receiver<credentials::Status>>,
         asked: Notified<'_>,
     ) {
-        self.set_phase(Phase::Unconnected(ViewState::Unauthorized));
+        self.upstream.update(|status| {
+            status.phase = Phase::Unconnected(ViewState::Unauthorized);
+            status.kept = true;
+        });
         tokio::select! {
             biased;
             () = asked => self.upstream.update(Status::again),
-            () = unasked(clients, &mut plugin) => {}
+            given = unasked(clients, &mut plugin) => self.given = given,
         }
     }
 
@@ -1024,11 +1039,12 @@ async fn rest(clients: &Clients, delay: Duration) {
 /// other clients than `clients`, or a [`refusal_pause`]. Such a try carries
 /// only the credential the context keeps ([`Clients::kept`]), so it runs no
 /// plugin, whose credential would wake every other that waits, and opens no
-/// sign-in.
+/// sign-in. Answers whether the plugin gave another: with the same one, a try
+/// that the cluster does not answer leaves standing that it refused it.
 pub(crate) async fn unasked(
     clients: &Clients,
     plugin: &mut Option<watch::Receiver<credentials::Status>>,
-) {
+) -> bool {
     let given = async {
         let Some(plugin) = plugin else {
             return std::future::pending().await;
@@ -1044,8 +1060,8 @@ pub(crate) async fn unasked(
         }
     };
     tokio::select! {
-        () = rest(clients, refusal_pause()) => {}
-        () = given => {}
+        () = rest(clients, refusal_pause()) => false,
+        () = given => true,
     }
 }
 

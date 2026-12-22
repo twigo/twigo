@@ -92,6 +92,7 @@ impl Hub {
     ) -> Resolved {
         let mut backoff = backoff();
         let mut refused = None;
+        let mut given = false;
         loop {
             match self.clients(&query.context).await {
                 Ok(clients) => {
@@ -107,11 +108,11 @@ impl Hub {
                         Err(ViewState::Unauthorized) => {
                             refused = Some(clients.build());
                             waits(ViewState::Unauthorized);
-                            unasked(&clients, &mut plugin).await;
+                            given = unasked(&clients, &mut plugin).await;
                             continue;
                         }
-                        // Who does not answer says nothing of the credential.
-                        Err(_) if kept => {}
+                        // Not answering says nothing of the credential it refused.
+                        Err(_) if kept && !given => {}
                         Err(waiting) => waits(waiting),
                     }
                 }

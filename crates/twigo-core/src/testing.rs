@@ -671,6 +671,11 @@ pub async fn digest(core: &Core, context: &str) -> ClusterDigest {
         .expect("the context's entries are read")
 }
 
+/// Tells `core` that the machine woke from sleep.
+pub fn wake(core: &Core) {
+    core.connections.wake();
+}
+
 /// Waits until `reached` holds, for up to ten seconds, and fails the test
 /// naming `what` when it does not.
 pub async fn until(what: &str, mut reached: impl FnMut() -> bool) {
