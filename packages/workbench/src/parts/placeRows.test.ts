@@ -1,7 +1,12 @@
 import { Box } from "lucide-react";
 import { expect, test } from "vitest";
 import type { Place, PlaceGroup } from "../views/registry";
-import { placeRows, stayingPlaces } from "./placeRows";
+import {
+  NONE_STAYING,
+  placeRows,
+  stayingPlaces,
+  type Staying,
+} from "./placeRows";
 
 const place = (uri: string, total?: number): Place => ({
   uri,
@@ -14,27 +19,41 @@ const rows = (
   groups: readonly PlaceGroup[],
   {
     active,
-    staying = [],
+    staying = NONE_STAYING,
     shown = [],
-  }: { active?: string; staying?: string[]; shown?: string[] } = {},
+  }: { active?: string; staying?: Staying; shown?: string[] } = {},
 ) =>
   placeRows(groups, {
     active,
-    staying: new Set(staying),
+    staying,
     showsEmpty: (group) => shown.includes(group),
   });
+
+const stay = (
+  groups: readonly PlaceGroup[],
+  {
+    active,
+    pointed = false,
+    before = NONE_STAYING,
+  }: { active?: string; pointed?: boolean; before?: Staying } = {},
+) => stayingPlaces(groups, { active, pointed, before });
 
 /** One line a row: what it is, what it is called and what it holds. */
 const lines = (found: ReturnType<typeof rows>) =>
   found.map((row) => {
     if (row.kind === "place") return `${row.parent ?? "-"} ${row.address}`;
-    const failing = !row.open && row.failing ? ` ${String(row.failing)}` : "";
+    const failing =
+      !row.open && row.numbers ? ` ${String(row.numbers.marked?.count)}` : "";
     const empty =
       row.kind === "caption" && row.open && row.empty
         ? ` ${String(row.empty.count)}${row.empty.shown ? " shown" : ""}`
         : "";
     return `${row.kind} ${row.label} ${row.open ? "open" : "folded"}${failing}${empty}`;
   });
+
+const failing = (count: number) => ({
+  marked: { tone: "error", count, word: "failing" } as const,
+});
 
 const CUSTOM: PlaceGroup = {
   id: "custom",
@@ -50,7 +69,7 @@ const CUSTOM: PlaceGroup = {
       id: "custom/x.io",
       caption: "x.io",
       open: false,
-      failing: 2,
+      numbers: failing(2),
       places: [place("widgets")],
     },
   ],
@@ -64,7 +83,7 @@ test("a group with no caption gives its places by themselves, a caption's groups
       id: "storage",
       caption: "Storage",
       open: false,
-      failing: 1,
+      numbers: failing(1),
       places: [place("claims")],
     },
   ]);
@@ -111,28 +130,50 @@ test("asked to show them, it shows every place and counts those that count nothi
   ]);
 });
 
+/** The rows of Workloads once its places count what `totals` say, with those that stay from before. */
+const then = (staying: Staying, totals: Readonly<Record<string, number>>) =>
+  lines(
+    rows(
+      [
+        {
+          ...WORKLOADS,
+          places: Object.entries(totals).map(([uri, total]) =>
+            place(uri, total),
+          ),
+        },
+      ],
+      { staying },
+    ),
+  ).slice(1);
+
 test("a place that had something or was open stays at nothing until it is forgotten", () => {
   const before = [{ ...WORKLOADS, places: [place("jobs", 2), place("b", 0)] }];
-  const staying = stayingPlaces(before, "b");
-  const after = [{ ...WORKLOADS, places: [place("jobs", 0), place("b", 0)] }];
-  expect(lines(rows(after, { staying }))).toEqual([
-    "caption Workloads open",
+  const staying = stay(before, { active: "b" });
+  expect(then(staying, { jobs: 0, b: 0 })).toEqual([
     "workloads jobs",
     "workloads b",
   ]);
-  expect(lines(rows(after))).toEqual(["caption Workloads open 2"]);
+  expect(then(NONE_STAYING, { jobs: 0, b: 0 })).toEqual([]);
+  expect(stay(before, { before: staying })).toBe(staying);
 });
 
-test("a number of the scope before keeps no row in place", () => {
+test("a place that shows before its own number comes stays at nothing only while the pointer is over the list", () => {
   const before: PlaceGroup = {
     ...WORKLOADS,
-    places: [{ ...place("jobs"), numbers: { total: 2, stale: true } }],
+    places: [
+      place("jobs"),
+      { ...place("pods"), numbers: { total: 2, stale: true } },
+      place("cronjobs", 0),
+    ],
   };
-  expect(lines(rows([before]))).toEqual([
-    "caption Workloads open",
-    "workloads jobs",
-  ]);
-  expect(stayingPlaces([before], undefined)).toEqual([]);
+  const totals = { jobs: 0, pods: 0, cronjobs: 0 };
+  expect(then(stay([before]), totals)).toEqual([]);
+  const pointed = stay([before], { pointed: true });
+  expect(pointed.kept.size).toBe(0);
+  expect(then(pointed, totals)).toEqual(["workloads jobs", "workloads pods"]);
+  expect(stay([{ ...before, open: false }], { pointed: true })).toBe(
+    NONE_STAYING,
+  );
 });
 
 test("a pinned list and its kind are two rows of one address", () => {

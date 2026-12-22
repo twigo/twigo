@@ -63,16 +63,23 @@ export function createServices(workbench: Workbench): ListServices {
     releases.closed(uri);
     marks.closed(uri);
   });
+  const discovery = new Discovery(workbench);
+  const live = new LiveCounts(workbench);
+  const totals = new KindTotals(workbench);
+  discovery.onMoved((space) => {
+    live.forget(space);
+    totals.forget(space);
+  });
   return {
-    discovery: new Discovery(workbench),
+    discovery,
     presets: new ListPresets(workbench.state),
     states,
     selection: new Selection(),
     statuses: new ListStatuses(),
     measures: new KnownMeasures(),
     pinned: new PinnedLists(workbench.spaces),
-    live: new LiveCounts(workbench),
-    totals: new KindTotals(workbench),
+    live,
+    totals,
     overviews: new OverviewStates(),
     pages,
     capabilities,

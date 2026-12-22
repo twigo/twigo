@@ -12,25 +12,46 @@ export const emptyKey = (group: string): string => `${group}/empty`;
 const foldsEmpty = (group: PlaceGroup): boolean =>
   group.foldsEmpty === true && group.caption !== undefined;
 
+/** The rows that stay in a group that folds its empty places though they count nothing. */
+export interface Staying {
+  /** Had something in the scope, or were open. */
+  readonly kept: ReadonlySet<string>;
+  /** Showed before their number came, with the pointer over the list, until it leaves. */
+  readonly held: ReadonlySet<string>;
+}
+
+export const NONE_STAYING: Staying = { kept: new Set(), held: new Set() };
+
 /**
- * The rows that must not leave a group that folds its empty places when they
- * empty: the ones with something in them, not in the scope before, and the
- * one that is open.
+ * `before` with the rows that must not leave by themselves from now on, the
+ * same object where there are none to add: a click would land on the row that
+ * comes in their place. `pointed` says that the pointer is over the list.
  */
 export function stayingPlaces(
   groups: readonly PlaceGroup[],
-  active: string | undefined,
-): string[] {
-  return groups
-    .filter(foldsEmpty)
-    .flatMap((group) =>
-      group.places
-        .filter(
-          ({ uri, numbers }) =>
-            uri === active || (!numbers?.stale && (numbers?.total ?? 0) > 0),
-        )
-        .map((place) => placeRowId(group, place)),
-    );
+  {
+    active,
+    pointed,
+    before,
+  }: {
+    readonly active: string | undefined;
+    readonly pointed: boolean;
+    readonly before: Staying;
+  },
+): Staying {
+  const kept = new Set(before.kept);
+  const held = new Set(before.held);
+  for (const group of groups.filter(foldsEmpty))
+    for (const place of group.places) {
+      const { total, stale } = place.numbers ?? {};
+      if (place.uri === active || (total !== undefined && total > 0 && !stale))
+        kept.add(placeRowId(group, place));
+      else if (pointed && group.open !== false && total !== 0)
+        held.add(placeRowId(group, place));
+    }
+  return kept.size > before.kept.size || held.size > before.held.size
+    ? { kept, held }
+    : before;
 }
 
 /**
@@ -47,7 +68,7 @@ export function placeRows(
     showsEmpty,
   }: {
     readonly active: string | undefined;
-    readonly staying: ReadonlySet<string>;
+    readonly staying: Staying;
     readonly showsEmpty: (group: string) => boolean;
   },
 ): PlaceRow[] {
@@ -70,7 +91,7 @@ export function placeRows(
     }
   };
   const addNested = (group: PlaceGroup, parent: string | undefined) => {
-    const { id, caption, open = true, failing } = group;
+    const { id, caption, open = true, numbers } = group;
     if (caption === undefined) {
       addContent(group, group.places, parent);
       return;
@@ -83,14 +104,12 @@ export function placeRows(
       ...(parent !== undefined && { parent }),
     } as const;
     rows.push(
-      open
-        ? { ...row, open }
-        : { ...row, open, ...(failing !== undefined && { failing }) },
+      open ? { ...row, open } : { ...row, open, ...(numbers && { numbers }) },
     );
     if (open) addContent(group, group.places, id);
   };
   for (const group of groups) {
-    const { id, caption, open = true, failing } = group;
+    const { id, caption, open = true, numbers } = group;
     if (caption === undefined) {
       addContent(group, group.places, undefined);
     } else if (!open) {
@@ -99,7 +118,7 @@ export function placeRows(
         id,
         label: caption,
         open,
-        ...(failing !== undefined && { failing }),
+        ...(numbers && { numbers }),
       });
     } else {
       const empty = foldsEmpty(group)
@@ -110,7 +129,10 @@ export function placeRows(
       const shown = showsEmpty(id);
       const hidden = shown
         ? []
-        : empty.filter((place) => !staying.has(placeRowId(group, place)));
+        : empty.filter((place) => {
+            const row = placeRowId(group, place);
+            return !staying.kept.has(row) && !staying.held.has(row);
+          });
       const count = (shown ? empty : hidden).length;
       rows.push({
         kind: "caption",

@@ -224,8 +224,11 @@ test("a row says how many fail in red, else how many wait in amber, then how man
   expect(numbers("Stateful Sets")).toEqual({ total: 0 });
   expect(numbers("Replica Sets")).toEqual({ total: 7 });
   expect(numbers("Secrets")).toBeUndefined();
-  expect(caption("workloads")).toMatchObject({ failing: 3, foldsEmpty: true });
-  expect(caption("cluster")?.failing).toBeUndefined();
+  expect(caption("workloads")).toMatchObject({
+    numbers: { marked: { tone: "error", count: 3, word: "failing" } },
+    foldsEmpty: true,
+  });
+  expect(caption("cluster")?.numbers).toBeUndefined();
 });
 
 test("the kinds are loading until their first numbers come, and show as soon as they do", async () => {
@@ -447,7 +450,7 @@ test("while the side bar is hidden nothing is read, and hiding it closes its lis
 test("an answer for a scope the space has left is dropped, and the numbers before stand until their own come", async () => {
   const fake = discovering(CLUSTER);
   const totals = fake.hold("kinds_count");
-  const { numbers, narrow } = await mounted({ fake });
+  const { numbers, narrow, asked } = await mounted({ fake });
   const release = (count: number) =>
     act(async () => {
       totals.release(Array.from({ length: 4 }, () => counted(count)));
@@ -461,13 +464,34 @@ test("an answer for a scope the space has left is dropped, and the numbers befor
   await narrow(["checkout"]);
   const before = { total: 1, stale: true };
   expect(numbers("Config Maps")).toEqual(before);
+  expect(asked()).toHaveLength(2);
   await release(2);
   expect(numbers("Config Maps")).toEqual(before);
+  expect(
+    fake.requests("kinds_count").map(({ namespaces }) => namespaces),
+  ).toEqual([[], ["payments"], ["checkout"]]);
   await release(3);
   expect(numbers("Config Maps")).toEqual({ total: 3 });
 });
 
-test("an answer that comes once another cluster is active is dropped, and asked again as its own shows", async () => {
+test("a cluster that takes minutes to answer is asked one turn at a time, and still gives its numbers", async () => {
+  const fake = discovering(CLUSTER);
+  const totals = fake.hold("kinds_count");
+  const { numbers, asked } = await mounted({ fake });
+  await wait(150_000);
+  expect(asked()).toHaveLength(1);
+  await act(async () => {
+    totals.release(Array.from({ length: 4 }, () => counted(3)));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(numbers("Config Maps")).toEqual({ total: 3 });
+  await wait(59_900);
+  expect(asked()).toHaveLength(1);
+  await wait(200);
+  expect(asked()).toHaveLength(2);
+});
+
+test("an answer that comes once another cluster is active stands as its own shows again", async () => {
   const fake = discovering(CLUSTER);
   fake.contexts(context("qa"));
   const totals = fake.hold("kinds_count");
@@ -486,8 +510,46 @@ test("an answer that comes once another cluster is active is dropped, and asked 
     await vi.advanceTimersByTimeAsync(0);
   });
   await show("prod-eu");
+  expect(numbers("Config Maps")).toEqual({ total: 1 });
+  expect(asked()).toHaveLength(2);
+});
+
+test("once a context reaches another cluster nothing the one before said stands: its numbers, its refusals and what the person may list", async () => {
+  const fake = discovering(CLUSTER);
+  fake.reply(
+    "kinds_count",
+    answering({ configmaps: counted(12), widgets: { state: "refused" } }),
+  );
+  const { source, push, numbers, asked } = await mounted({ fake });
+  await push("pods", 10);
+  await wait(1000);
+  expect(numbers("Pods")).toEqual({ total: 10 });
+  expect(numbers("Config Maps")).toEqual({ total: 12 });
+  expect(asked()).toHaveLength(1);
+
+  fake.hold("kinds_count");
+  const reach = async (state: "pending" | "ready") => {
+    act(() => {
+      fake.stream("resources_watch").push({
+        state,
+        cluster: "https://other.example:6443",
+        resources: CLUSTER,
+      });
+    });
+    await settle(1);
+  };
+  await reach("pending");
+  expect(source.result.current.loading).toBe(true);
+  await reach("ready");
+  expect(source.result.current.loading).toBe(true);
+  expect(asked().slice(1)).toEqual([
+    ["configmaps", "cronjobs", "replicasets", "widgets"],
+  ]);
+  expect(fake.requests("access_review")).toHaveLength(2);
+  await wait(1000);
+  expect(source.result.current.loading).toBeUndefined();
+  expect(numbers("Pods")).toBeUndefined();
   expect(numbers("Config Maps")).toBeUndefined();
-  expect(asked()).toHaveLength(3);
 });
 
 test("across a change of scope a list's numbers stay until the new list answers", async () => {
@@ -677,12 +739,10 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
     await settle(1);
   };
   await shows(7);
-  const said = {
-    marked: { tone: "error", count: 1, word: "failing" },
-    total: 7,
-  };
+  const marked = { tone: "error", count: 1, word: "failing" };
+  const said = { marked, total: 7 };
   expect(numbers("Pods")).toEqual(said);
-  expect(caption("workloads")?.failing).toBe(1);
+  expect(caption("workloads")?.numbers).toEqual({ marked });
   expect(workbench.spaceStatus.get("prod-eu")?.health?.words).toBe(
     "7 pods, 1 failing",
   );
@@ -906,7 +966,7 @@ test("past ten namespaces no namespaced kind is read or counted, while a kind of
   ]);
   const marked = { tone: "error", count: 1, word: "failing" };
   expect(numbers("Nodes")).toEqual({ marked, total: 3 });
-  expect(caption("cluster")?.failing).toBe(1);
+  expect(caption("cluster")?.numbers).toEqual({ marked });
   expect(pinned.result.current.groups[0]?.places[0]?.numbers).toEqual({
     marked,
   });
@@ -923,6 +983,44 @@ test("past ten namespaces no namespaced kind is read or counted, while a kind of
   expect(numbers("Config Maps")).toEqual({ total: 5 });
   await narrow(names(11));
   expect(numbers("Config Maps")).toBeUndefined();
+});
+
+test("the number an open list says stays in its row once the list closes, and the next turn leaves the kind out", async () => {
+  const fake = discovering(CLUSTER);
+  fake.reply("kinds_count", ALL_COUNTED);
+  const { workbench, numbers, asked } = await mounted({
+    fake,
+    start: mountKube,
+  });
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await wait(1000);
+  expect(numbers("Config Maps")).toEqual({ total: 12 });
+  const before = asked().length;
+
+  const uri = "twigo://prod-eu/list/v1/configmaps";
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await wait(30_000);
+  act(() => {
+    fake
+      .stream("list_subscribe", ({ gvr }) => gvr.resource === "configmaps")
+      .push(listBatch({ total: 14 }));
+  });
+  await settle(1);
+  expect(numbers("Config Maps")).toEqual({ total: 14 });
+  act(() => {
+    workbench.editors.close(uri);
+  });
+  await settle(1);
+  expect(numbers("Config Maps")).toEqual({ total: 14 });
+  await wait(30_000);
+  expect(asked().slice(before)).toEqual([
+    ["cronjobs", "replicasets", "widgets"],
+  ]);
+  expect(numbers("Config Maps")).toEqual({ total: 14 });
 });
 
 test("ten namespaces are read", async () => {
@@ -958,6 +1056,21 @@ test("an access review that fails is asked again after a minute, and reads nothi
   expect(lists()).toEqual([]);
   fake.reply("access_review", ({ checks }) => checks.map(() => true));
   await wait(60_000);
+  expect(lists()).toEqual(LIVE);
+});
+
+test("no access review is asked while the window is hidden", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const fake = discovering(CLUSTER);
+  fake.hold("kinds_count");
+  const { lists } = await mounted({ fake });
+  expect(fake.requests("access_review")).toEqual([]);
+  hidden.mockReturnValue(false);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await settle(1);
+  expect(fake.requests("access_review")).toHaveLength(1);
   expect(lists()).toEqual(LIVE);
 });
 

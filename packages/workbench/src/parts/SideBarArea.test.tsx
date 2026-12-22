@@ -281,29 +281,21 @@ test("Open a cluster opens quick access on the contexts, and so does the row tha
   expect(screen.queryByRole("tree")).toBeNull();
 });
 
-test("under the active cluster's name its pods' health is a picture named by its words, and a neutral one until they are counted", async () => {
+test("under the active cluster's name its pods' health is a picture named by its words, and a neutral one until they are counted and while the cluster is not reached", async () => {
   const workbench = await testWorkbench(threeSpaces());
-  const counted: Partial<SpaceConnection> = {};
-  const changed = statusOf(workbench, () => ({
-    tone: "ok",
-    label: "Connected",
-    ...counted,
-  }));
+  let now: SpaceConnection = { tone: "ok", label: "Connected" };
+  const changed = statusOf(workbench, () => now);
   bar(workbench);
-  expect(
-    within(clusters()).getByRole("img", { name: "Pods not counted" }),
-  ).not.toBeNull();
-  Object.assign(counted, {
-    health: {
-      failing: 3,
-      pending: 0,
-      healthy: 409,
-      words: "412 pods, 3 failing",
-    },
-  });
+  const picture = () => within(clusters()).getByRole("img").ariaLabel;
+  expect(picture()).toBe("Pods not counted");
+  const words = "412 pods, 3 failing";
+  now = { ...now, health: { failing: 3, pending: 0, healthy: 409, words } };
+  changed();
+  expect(picture()).toBe(words);
+  now = { ...now, tone: "error", label: "Unreachable" };
   changed();
   expect(
-    within(clusters()).getByRole("img", { name: "412 pods, 3 failing" }),
+    within(clusters()).getByRole("img", { name: "Pods not counted" }),
   ).not.toBeNull();
 });
 
@@ -467,12 +459,15 @@ test("what a person folds is kept for its cluster", async () => {
 });
 
 /** A group that folds its empty places, whose totals the test changes. */
-function counted(workbench: Workbench) {
-  const totals = new Map([
-    ["pods", 3],
-    ["jobs", 0],
-    ["cronjobs", 0],
-  ]);
+function counted(
+  workbench: Workbench,
+  start: Readonly<Record<string, number | undefined>> = {
+    pods: 3,
+    jobs: 0,
+    cronjobs: 0,
+  },
+) {
+  const totals = new Map(Object.entries(start));
   const changed = source(workbench, "kinds", 500, () => {
     const group: PlaceGroup = {
       id: "Workloads",
@@ -516,6 +511,19 @@ test("a place that had something stays at nothing until the scope changes or its
     workbench.spaces.select("prod-eu");
   });
   expect(screen.queryByRole("treeitem", { name: "jobs 0" })).toBeNull();
+});
+
+test("a place that showed before its number came stays at nothing while the pointer is over the list", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const set = counted(workbench, { pods: 3, jobs: undefined });
+  bar(workbench);
+  const pods = screen.getByRole("treeitem", { name: "pods 3" });
+  fireEvent.pointerEnter(pods);
+  set("jobs", 0);
+  expect(screen.getByRole("treeitem", { name: "jobs 0" })).not.toBeNull();
+  fireEvent.pointerLeave(pods);
+  expect(screen.queryByRole("treeitem", { name: "jobs 0" })).toBeNull();
+  expect(screen.getByRole("button", { name: "1 empty" })).not.toBeNull();
 });
 
 test("N empty shows the empty places, and Hide empty takes back every one, the ones that had something too", async () => {

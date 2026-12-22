@@ -78,14 +78,14 @@ export class LiveCounts implements Asked<Counted> {
 
   constructor(private readonly workbench: Host) {
     this.#ready = workbench.credentials.ready;
-    // A space or a scope that changed comes with the next ask of a source.
-    workbench.sideBar.changes.subscribe(() => {
+    const sync = () => {
       this.#sync();
-    });
+    };
+    // A space or a scope that changed comes with the next ask of a source.
+    workbench.sideBar.changes.subscribe(sync);
+    document.addEventListener("visibilitychange", sync);
     workbench.spaces.onClose((space) => {
-      this.#tallies.delete(space);
-      this.#allowed.delete(space);
-      this.#reviews.delete(space);
+      this.forget(space);
       this.#sync();
     });
     workbench.credentials.changes.subscribe(() => {
@@ -112,6 +112,18 @@ export class LiveCounts implements Asked<Counted> {
   release(owner: string): void {
     this.#wanted.delete(owner);
     this.#sync();
+  }
+
+  /** Drops what a space's cluster said, as it is closed or its context reaches another cluster: a list still asked for opens anew with the next ask. */
+  forget(space: string): void {
+    this.#tallies.delete(space);
+    this.#allowed.delete(space);
+    this.#reviews.delete(space);
+    for (const [id, open] of this.#open) {
+      if (open.space !== space) continue;
+      open.view.close();
+      this.#open.delete(id);
+    }
   }
 
   get(space: string, { id, query }: Counted): Read | undefined {
@@ -158,7 +170,8 @@ export class LiveCounts implements Asked<Counted> {
       }
       this.#open.set(id, this.#view(space, id, query));
     }
-    if (unreviewed.length > 0) this.#review(space, unreviewed);
+    if (unreviewed.length > 0 && !document.hidden)
+      this.#review(space, unreviewed);
   }
 
   #view(space: string, id: string, query: ListQuery) {

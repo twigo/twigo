@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,11 +23,14 @@ export interface PlaceRowNumbers {
     readonly word: string;
   };
   readonly total?: number;
+  /** They are out of date, and dim where the new ones are late. */
+  readonly stale?: boolean;
 }
 
-/** A run of rows under a label: a folded one says how many fail in it. */
+/** A run of rows under a label: a folded one has the numbers that sum it up. */
 type Folding = { readonly id: string; readonly label: string } & (
-  { readonly open: true } | { readonly open: false; readonly failing?: number }
+  | { readonly open: true }
+  | { readonly open: false; readonly numbers?: PlaceRowNumbers }
 );
 
 /** A row of a list of places as it shows: the owner flattens what is open. */
@@ -64,7 +68,8 @@ const parentOf = (row: PlaceRow) => ("parent" in row ? row.parent : undefined);
  * One list of places under captions, with no indent and no lines: a caption or
  * a group folds its rows, and shows its chevron only under the pointer or once
  * it is folded. A click opens a place, a double click keeps what it opened.
- * The list commands move through it while it has the focus.
+ * The list commands move through it while it has the focus. It is one tab
+ * stop, and the button of the caption that has the cursor the next.
  */
 export function PlaceList({
   label,
@@ -89,41 +94,50 @@ export function PlaceList({
 }) {
   const ids = useId();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const [cursor, setCursor] = useState<string>();
+  const [cursor, setCursor] = useState<{
+    readonly id: string;
+    readonly at: number;
+  }>();
   const opens = (row: PlaceRow | undefined) =>
     row?.kind === "place" && row.address === active;
-  const at = Math.max(
-    0,
-    rows.findIndex((row) =>
-      cursor === undefined ? opens(row) : row.id === cursor,
-    ),
+  const found = rows.findIndex((row) =>
+    cursor === undefined ? opens(row) : row.id === cursor.id,
   );
+  // Where the cursor's row left, the one that came in its place has it.
+  const at = found < 0 ? Math.min(cursor?.at ?? 0, rows.length - 1) : found;
   const current = rows[at];
+  if (cursor && current && (current.id !== cursor.id || at !== cursor.at)) {
+    setCursor({ id: current.id, at });
+  }
   const rowId = (index: number) => `${ids}-${String(index)}`;
 
   // Of two rows that open the active place, the one with the cursor, so a
   // click does not scroll to the other.
   const activeAt = opens(current) ? at : rows.findIndex(opens);
-  useScrolledTo(cursor, current?.id === cursor ? rowId(at) : undefined);
   useScrolledTo(active, activeAt < 0 ? undefined : rowId(activeAt));
 
-  const latest = useRef({ rows, at, onOpen, onToggle });
+  const moveTo = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    setCursor({ id: row.id, at: index });
+    scrollTo(rowId(index));
+  };
+  const latest = useRef({ rows, at, moveTo, onOpen, onToggle });
   useEffect(() => {
-    latest.current = { rows, at, onOpen, onToggle };
+    latest.current = { rows, at, moveTo, onOpen, onToggle };
   });
   const controller = useMemo<ListController>(() => {
-    const moveTo = (index: number) => {
-      const { rows: shown } = latest.current;
-      const row = shown[Math.min(Math.max(index, 0), shown.length - 1)];
-      if (row) setCursor(row.id);
-    };
     const row = () => latest.current.rows[latest.current.at];
     return {
       move(delta) {
-        moveTo(latest.current.at + delta);
+        const { rows: shown, at: index } = latest.current;
+        latest.current.moveTo(
+          Math.min(Math.max(index + delta, 0), shown.length - 1),
+        );
       },
       moveToEdge(edge) {
-        moveTo(edge === "first" ? 0 : latest.current.rows.length - 1);
+        const { rows: shown } = latest.current;
+        latest.current.moveTo(edge === "first" ? 0 : shown.length - 1);
       },
       activate() {
         const target = row();
@@ -140,7 +154,9 @@ export function PlaceList({
           return;
         }
         const parent = parentOf(target);
-        if (parent !== undefined) setCursor(parent);
+        latest.current.moveTo(
+          latest.current.rows.findIndex(({ id }) => id === parent),
+        );
       },
       expand() {
         const target = row();
@@ -148,7 +164,8 @@ export function PlaceList({
         const { rows: shown, at: index } = latest.current;
         const next = shown[index + 1];
         if (!target.open) latest.current.onToggle(target.id);
-        else if (next && parentOf(next) === target.id) moveTo(index + 1);
+        else if (next && parentOf(next) === target.id)
+          latest.current.moveTo(index + 1);
       },
     };
   }, []);
@@ -187,7 +204,7 @@ export function PlaceList({
             active={opens(row)}
             cursor={index === at}
             onClick={() => {
-              setCursor(row.id);
+              moveTo(index);
               if (row.kind === "place") onOpen(row.address, false);
               else onToggle(row.id);
             }}
@@ -217,10 +234,12 @@ function useScrolledTo(what: string | undefined, id: string | undefined) {
       return;
     }
     last.current = what;
-    if (id !== undefined) {
-      document.getElementById(id)?.scrollIntoView({ block: "nearest" });
-    }
+    if (id !== undefined) scrollTo(id);
   }, [what, id]);
+}
+
+function scrollTo(id: string) {
+  document.getElementById(id)?.scrollIntoView({ block: "nearest" });
 }
 
 function PlaceItem({
@@ -315,7 +334,7 @@ function PlaceItem({
           </>
         )}
       </span>
-      <Trailing row={row} onToggleEmpty={onToggleEmpty} />
+      <Trailing row={row} cursor={cursor} onToggleEmpty={onToggleEmpty} />
     </div>
   );
 }
@@ -330,34 +349,54 @@ function Mark({ mark: Icon }: { mark: LucideIcon | string }) {
   );
 }
 
-/** What ends a row: its numbers, or what fails in a folded run, or its empty places. */
+/** What ends a row: its numbers, or an open caption's empty places. */
 function Trailing({
   row,
+  cursor,
   onToggleEmpty,
 }: {
   row: PlaceRow;
+  cursor: boolean;
   onToggleEmpty: () => void;
 }) {
-  if (row.kind === "place") {
+  if (row.kind === "place" || !row.open) {
     return row.numbers && <Numbers {...row.numbers} />;
-  }
-  if (!row.open) {
-    return (
-      row.failing !== undefined &&
-      row.failing > 0 && (
-        <Numbers
-          marked={{ tone: "error", count: row.failing, word: "failing" }}
-        />
-      )
-    );
   }
   if (row.kind !== "caption" || !row.empty) return null;
   return (
+    <EmptyPlaces {...row.empty} cursor={cursor} onToggle={onToggleEmpty} />
+  );
+}
+
+/** Shows and hides a caption's empty places. It is reached by Tab from its caption alone, so that the list has no tab stop a caption. */
+function EmptyPlaces({
+  count,
+  shown,
+  cursor,
+  onToggle,
+}: {
+  count: number;
+  shown: boolean;
+  cursor: boolean;
+  onToggle: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    return () => {
+      // It goes once no place is empty, and the browser would drop its focus to the page.
+      if (button && button === document.activeElement)
+        button.closest<HTMLElement>("[role=tree]")?.focus();
+    };
+  }, []);
+  return (
     <button
+      ref={ref}
       type="button"
+      tabIndex={cursor ? 0 : -1}
       onClick={(event) => {
         event.stopPropagation();
-        onToggleEmpty();
+        onToggle();
       }}
       onKeyDown={(event) => {
         // Enter and Space press this button, not the row under the cursor.
@@ -365,14 +404,19 @@ function Trailing({
       }}
       className="-mr-1 shrink-0 rounded-xs px-1 font-normal text-quiet outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)]"
     >
-      {row.empty.shown ? "Hide empty" : `${String(row.empty.count)} empty`}
+      {shown ? "Hide empty" : `${String(count)} empty`}
     </button>
   );
 }
 
-function Numbers({ marked, total }: PlaceRowNumbers) {
+function Numbers({ marked, total, stale }: PlaceRowNumbers) {
   return (
-    <span className="inline-flex shrink-0 items-center gap-2 text-xs font-normal">
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-2 text-xs font-normal transition-opacity",
+        stale && "opacity-50 delay-500",
+      )}
+    >
       {marked && (
         <span className="inline-flex items-center gap-1 text-support">
           <StatusDot tone={marked.tone} />

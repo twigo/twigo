@@ -33,6 +33,9 @@ export class Discovery {
   readonly #spaces = new Map<string, Loaded<readonly Resource[]>>();
   /** The cluster each space's resources came from. */
   readonly #clusters = new Map<string, string>();
+  /** The cluster each space's context reached last, whatever became of its resources. */
+  readonly #reached = new Map<string, string>();
+  readonly #moved = new Set<(space: string) => void>();
   readonly #versions = new Map<string, Promise<ClusterVersion>>();
   #space: string | undefined;
   #ready: number;
@@ -73,6 +76,14 @@ export class Discovery {
   /** Whether the space's resources came, or why not; undefined until Rust answered. */
   last(space: string): Loaded<readonly Resource[]> | undefined {
     return this.#spaces.get(space);
+  }
+
+  /** Tells `listener` each space whose context has come to reach another cluster, so that what the one before said goes. */
+  onMoved(listener: (space: string) => void): () => void {
+    this.#moved.add(listener);
+    return () => {
+      this.#moved.delete(listener);
+    };
   }
 
   /** The space's resources once they come, or why they did not. */
@@ -125,6 +136,13 @@ export class Discovery {
   }
 
   #set(space: string, discovered: Discovered): void {
+    if (discovered.state !== "failed") {
+      const { cluster } = discovered;
+      const before = this.#reached.get(space);
+      this.#reached.set(space, cluster);
+      if (before !== undefined && before !== cluster)
+        for (const moved of this.#moved) moved(space);
+    }
     switch (discovered.state) {
       case "pending":
         if (this.#clusters.get(space) === discovered.cluster) return;

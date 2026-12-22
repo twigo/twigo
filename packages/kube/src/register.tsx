@@ -416,19 +416,22 @@ function registerSpaceStatus(
  * query goes again whenever the spaces, their scopes or the active space
  * change, once the one before has answered, as Rust keeps the page's
  * follow that took its turn last, and only the latest one's counts count.
+ * While the side bar or the window is hidden it names no cluster, and the
+ * counts stay as they were.
  */
 function followTrouble(
   workbench: Workbench,
   onCounts: (counts: Map<string, Trouble>) => void,
 ): void {
-  const { spaces, backend } = workbench;
+  const { spaces, sideBar, backend } = workbench;
   let sent: string | undefined;
   let latest = 0;
   let following = Promise.resolve();
   const follow = () => {
+    const read = sideBar.shown && !document.hidden ? spaces.list : [];
     const query: TroubleQuery = {
       active: spaces.active?.id ?? null,
-      spaces: spaces.list.map(({ id }) => ({
+      spaces: read.map(({ id }) => ({
         space: id,
         namespaces: [...spaces.state(id).namespaces],
       })),
@@ -440,7 +443,7 @@ function followTrouble(
       const mine = ++latest;
       await backend
         .subscribe("trouble_watch", query, (troubles) => {
-          if (mine !== latest) return;
+          if (mine !== latest || read.length === 0) return;
           onCounts(
             new Map(troubles.map(({ space, trouble }) => [space, trouble])),
           );
@@ -451,6 +454,8 @@ function followTrouble(
     });
   };
   spaces.changes.subscribe(follow);
+  sideBar.changes.subscribe(follow);
+  document.addEventListener("visibilitychange", follow);
   follow();
 }
 

@@ -23,6 +23,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const connecting = (...unanswered: string[]) => {
@@ -204,9 +205,7 @@ test.each<[string, Trouble, string]>([
 });
 
 test("a change of the clusters that leaves the query of their counts as it was asks for no new count", async () => {
-  const fake = createFake();
-  const workbench = await mountKube(fake);
-  await settle(1);
+  const { fake, workbench } = await counting();
   expect(fake.streams("trouble_watch")).toHaveLength(1);
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
@@ -225,6 +224,44 @@ test("a change of the clusters that leaves the query of their counts as it was a
   await settle(1);
   expect(fake.streams("trouble_watch")).toHaveLength(2);
 });
+
+test.each<[string, (workbench: Workbench, shown: boolean) => void]>([
+  [
+    "the side bar",
+    ({ sideBar }, shown) => {
+      sideBar.show(shown);
+    },
+  ],
+  [
+    "the window",
+    (_, shown) => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(!shown);
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+  ],
+])(
+  "while %s is hidden no cluster's failing pods are counted, and the last count stays",
+  async (_part, show) => {
+    const { fake, workbench, count, failing } = await counting();
+    const asked = () =>
+      fake.stream("trouble_watch").request.spaces.map(({ space }) => space);
+    count({ staging: { state: "counted", failing: 2, refused: [] } });
+
+    act(() => {
+      show(workbench, false);
+    });
+    await settle(1);
+    expect(asked()).toEqual([]);
+    count({});
+    expect(failing("staging")).toEqual({ count: 2, words: "2 pods failing" });
+
+    act(() => {
+      show(workbench, true);
+    });
+    await settle(1);
+    expect(asked()).toEqual(["prod-eu", "staging"]);
+  },
+);
 
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
   const fake = createFake();

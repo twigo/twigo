@@ -57,7 +57,7 @@ const ROWS: readonly PlaceRow[] = [
     id: "config",
     label: "Config",
     open: false,
-    failing: 2,
+    numbers: { marked: { tone: "error", count: 2, word: "failing" } },
   },
 ];
 
@@ -178,9 +178,20 @@ test("a row reads its count in the tone with its word, then its total, and not i
   expect(row("Port forwards 2 running")).not.toBeNull();
 });
 
-test("a folded caption says how many fail", () => {
+test("a folded caption says the numbers that sum it up", () => {
   list();
   expect(row("Config 2 failing")).not.toBeNull();
+});
+
+test("numbers that are out of date dim", () => {
+  const { show } = list([
+    place("pods", { numbers: { total: 7, stale: true } }),
+  ]);
+  const dims = () =>
+    screen.getByText("7").parentElement?.classList.contains("opacity-50");
+  expect(dims()).toBe(true);
+  show([place("pods", { numbers: { total: 7 } })]);
+  expect(dims()).toBe(false);
 });
 
 test("an open caption's button shows and hides its empty places", () => {
@@ -220,6 +231,55 @@ test("Enter and Space on the empty button are not the list's keys", () => {
   fireEvent.keyDown(button, { key: "j" });
   expect(onKeyDown).toHaveBeenCalledTimes(1);
   window.removeEventListener("keydown", onKeyDown);
+});
+
+test("Tab goes from the list to the button of the caption that has the cursor, and to no other", () => {
+  const caption = (id: string): PlaceRow => ({
+    kind: "caption",
+    id,
+    label: id,
+    open: true,
+    empty: { count: 1, shown: false },
+  });
+  const { move } = list([caption("a"), caption("b")]);
+  const reached = () =>
+    screen.getAllByRole("button").map((button) => button.tabIndex);
+  expect(reached()).toEqual([0, -1]);
+  move((list) => {
+    list.move(1);
+  });
+  expect(reached()).toEqual([-1, 0]);
+});
+
+test("the focus of a caption's button goes to the list as the button goes", () => {
+  const caption: PlaceRow = {
+    kind: "caption",
+    id: "workloads",
+    label: "Workloads",
+    open: true,
+  };
+  const { show } = list([
+    { ...caption, empty: { count: 1, shown: false } },
+    place("jobs", { parent: "workloads" }),
+  ]);
+  screen.getByRole("button", { name: "1 empty" }).focus();
+  show([caption, place("jobs", { parent: "workloads" })]);
+  expect(document.activeElement).toBe(screen.getByRole("tree"));
+});
+
+test("where the row with the cursor leaves, the one that comes in its place has it, and the last one where none does, and nothing scrolls", () => {
+  const { show, move } = list(ROWS, "home");
+  move((list) => {
+    list.move(3);
+  });
+  expect(cursorRow()).toBe(row("Jobs").id);
+  scrolled.mockReset();
+  const without = ROWS.filter((each) => each.id !== "jobs");
+  show(without, "home");
+  expect(cursorRow()).toBe(row("Pods").id);
+  show(without.slice(0, 2), "home");
+  expect(cursorRow()).toBe(row("Workloads").id);
+  expect(scrolled).not.toHaveBeenCalled();
 });
 
 test("rows that come above the cursor or the active place scroll nothing", () => {

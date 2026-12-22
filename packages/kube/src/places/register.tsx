@@ -255,6 +255,13 @@ function kindPlaces(services: ListServices) {
       )
       .map(({ gvr, namespaced }) => ({ gvr, namespaced }));
     useWanted(live, space, lists);
+    useEffect(() => {
+      for (const kind of others) {
+        const uri = listUri({ space, gvr: kind.gvr });
+        const said = openTally(statuses, uri, namespaces);
+        if (said && !said.stale) totals.learn(space, kind, said.total);
+      }
+    });
     useWanted(totals, space, others);
     const answered = ({ gvr, namespaced }: Resource) => {
       if (!isCounted(namespaced, namespaces)) return true;
@@ -296,10 +303,12 @@ function kindPlaces(services: ListServices) {
         ...(numbers && { numbers }),
       };
     };
-    const failingOf = (caption: string) => {
+    const failingOf = (caption: string): PlaceNumbers | undefined => {
       const gvr = TROUBLE[caption];
-      const marked = gvr && tallyOf(gvr)?.marked;
-      return marked?.tone === "error" ? marked.count : undefined;
+      const { marked, stale = false } = (gvr && tallyOf(gvr)) ?? {};
+      return marked?.tone === "error"
+        ? { marked, ...(stale && { stale }) }
+        : undefined;
     };
 
     if (resources.state === "failed")
@@ -324,7 +333,7 @@ function kindPlaces(services: ListServices) {
           id,
           caption: title,
           open,
-          ...(failing && { failing }),
+          ...(failing && { numbers: failing }),
           foldsEmpty: true,
           places: placesOf(id, open, kinds),
           ...(groups.length > 0 && {
@@ -345,7 +354,8 @@ function kindPlaces(services: ListServices) {
  * The groups of a space whose rows may show, none until the first ones do. An
  * open group waits for its first numbers, for a second at most, so that a row
  * that folds as empty does not show only to leave; those waiting show
- * together, and a group shown once does not wait again.
+ * together, and a group shown once does not wait again while the space keeps
+ * its resources, which it loses as its context reaches another cluster.
  */
 function useShownGroups(
   space: string,
@@ -367,6 +377,8 @@ function useShownGroups(
     const ids = [...(passed ?? []), ...waiting.map(({ id }) => id)];
     setShown(new Map(shown).set(space, new Set(ids)));
     setExpired(undefined);
+  } else if (!ready && passed) {
+    setShown(new Map([...shown].filter(([id]) => id !== space)));
   }
   const pending = due && !answered;
   useEffect(() => {

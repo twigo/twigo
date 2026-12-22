@@ -77,7 +77,7 @@ export interface PlaceNumbers {
   };
   /** How many there are. */
   readonly total?: number;
-  /** Set while they are of the scope before, until their own come: such numbers keep no row in place. */
+  /** Set while they are of the scope before, until their own come: they dim where those are late, and keep no row in place. */
   readonly stale?: boolean;
 }
 
@@ -102,8 +102,8 @@ export interface PlaceGroup {
   readonly caption?: string;
   /** Whether its rows show, as {@link Folds} says; they do where no caption folds it. */
   readonly open?: boolean;
-  /** How many fail in it, which its caption says while it is folded. */
-  readonly failing?: number;
+  /** What its caption says of it while it is folded, such as how many fail. */
+  readonly numbers?: PlaceNumbers;
   /** Its places with a total of 0 wait behind `N empty`. */
   readonly foldsEmpty?: boolean;
   readonly places: readonly Place[];
