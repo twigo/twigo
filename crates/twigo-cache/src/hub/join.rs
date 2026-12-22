@@ -367,25 +367,8 @@ impl Hub {
 
     /// Whether a subscription to all namespaces of `query` would take an upstream for more
     /// namespaces than `share`: one for each a review allows, where the person may not list the
-    /// resource cluster-wide. What does not answer is asked again with the hub's backoff, as the
-    /// subscription's settling asks it; credentials the cluster refuses leave the subscription to
-    /// say so.
+    /// resource cluster-wide.
     async fn resolved_past(&self, query: &Query, share: usize) -> bool {
-        let mut backoff = backoff();
-        loop {
-            if let Ok(clients) = self.clients(&query.context).await {
-                match self.resolve(query, &clients).await {
-                    Ok(resolved) => return resolved.allowed.len() > share,
-                    Err(ViewState::Unauthorized) => return false,
-                    Err(_) => {}
-                }
-            }
-            tokio::time::sleep(
-                backoff
-                    .next()
-                    .expect("the backoff has no maximum of attempts"),
-            )
-            .await;
-        }
+        self.resolved(query, |_| ()).await.allowed.len() > share
     }
 }

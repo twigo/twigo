@@ -22,6 +22,7 @@ use http::{HeaderMap, Request};
 use http_body_util::BodyExt;
 use jiff::Timestamp;
 use kube::client::Body;
+use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
@@ -168,6 +169,12 @@ impl Status {
         } else {
             Phase::Connecting
         };
+    }
+
+    /// The cluster took none of the context's credentials: until it answers,
+    /// or a subscription asks, the tries carry only the one the context keeps.
+    fn unauthorized(&self) -> bool {
+        self.phase == Phase::Unconnected(ViewState::Unauthorized)
     }
 
     /// The last try failed, and what it met holds until the server answers.
@@ -512,6 +519,7 @@ where
     D::Item: Item,
 {
     async fn run(&mut self, mut next: Next) -> Infallible {
+        let upstream = Arc::clone(&self.upstream);
         loop {
             let clients = match (self.env.connect)(self.spec.context.clone()).await {
                 Ok(clients) => clients,
@@ -528,6 +536,14 @@ where
                 self.upstream.update(Status::again);
             }
             let plugin = clients.plugin_status();
+            // Before the phase is read, so none who asks falls between.
+            let asked = upstream.retry.notified();
+            let kept = upstream.status().unauthorized();
+            let clients = if kept {
+                Arc::new(clients.kept())
+            } else {
+                clients
+            };
             let outcome = match next {
                 Next::List => self.list(&clients).await,
                 Next::Watch(from) => self.stream(&clients, None, from).await,
@@ -588,8 +604,15 @@ where
                             next
                         }
                         Failure::Unauthorized => {
-                            self.unauthorized(&clients, plugin).await;
-                            Next::List
+                            // An ordinary try answers who asked while it was
+                            // under way, and one with the kept credential does not.
+                            let asked = if kept {
+                                asked
+                            } else {
+                                upstream.retry.notified()
+                            };
+                            self.unauthorized(&clients, plugin, asked).await;
+                            next
                         }
                     }
                 }
@@ -891,11 +914,15 @@ where
     }
 
     /// A list or watch broke off: the upstream is stale while it
-    /// reconnects, but still relisting where nothing failed. `cause` is the
+    /// reconnects, but still relisting where nothing failed, and still
+    /// unauthorized where the server has not answered since. `cause` is the
     /// failure that broke it, when one did; it replaces the last one, which
     /// stays till then.
     fn interrupted(&self, cause: Option<IpcError>) {
         self.upstream.update(|status| {
+            if status.unauthorized() {
+                return;
+            }
             if cause.is_some() || status.phase != Phase::Relisting {
                 status.phase = Phase::Stale;
             }
@@ -947,22 +974,19 @@ where
     }
 
     /// Shows that the cluster took none of the context's credentials, then
-    /// waits until it takes the one the context keeps, or until a subscription
-    /// that holds the upstream anew asks, which may run the plugin.
+    /// waits to try the one the context keeps, or whichever it gets once a
+    /// subscription that holds the upstream anew `asked`.
     async fn unauthorized(
         &mut self,
         clients: &Clients,
-        plugin: Option<watch::Receiver<credentials::Status>>,
+        mut plugin: Option<watch::Receiver<credentials::Status>>,
+        asked: Notified<'_>,
     ) {
-        let collection = self.spec.collection();
-        // Before the state shows, so a subscription that sees it wakes the wait.
-        let retry = self.upstream.retry.notified();
         self.set_phase(Phase::Unconnected(ViewState::Unauthorized));
         tokio::select! {
-            () = taken(clients, plugin, &self.env.clock, &collection) => {
-                self.upstream.update(Status::again);
-            }
-            () = retry => {}
+            biased;
+            () = asked => self.upstream.update(Status::again),
+            () = unasked(clients, &mut plugin) => {}
         }
     }
 
@@ -995,51 +1019,33 @@ async fn rest(clients: &Clients, delay: Duration) {
     }
 }
 
-/// Ends once the cluster takes the credential the context of `clients` keeps,
-/// asked for one item of `collection`, or once the context has other clients.
-/// `plugin` is the context's as it stood before the request that was refused,
-/// so a credential that came meanwhile is tried at once.
-pub(crate) async fn taken(
+/// The wait before what the cluster took no credential for is tried again with
+/// nobody asking: until the context's `plugin` gives another or the context has
+/// other clients than `clients`, or a [`refusal_pause`]. Such a try carries
+/// only the credential the context keeps ([`Clients::kept`]), so it runs no
+/// plugin, whose credential would wake every other that waits, and opens no
+/// sign-in.
+pub(crate) async fn unasked(
     clients: &Clients,
-    mut plugin: Option<watch::Receiver<credentials::Status>>,
-    clock: &Clock,
-    collection: &Collection<'_>,
+    plugin: &mut Option<watch::Receiver<credentials::Status>>,
 ) {
-    let kept = clients.kept();
-    let mut abandoned = clients.connections().abandoned();
-    let asking = async {
+    let given = async {
+        let Some(plugin) = plugin else {
+            return std::future::pending().await;
+        };
         loop {
-            unasked(&mut plugin).await;
-            match page(&kept, clock, collection, 1, None).await {
-                Err(Unread::Request(error))
-                    if matches!(
-                        classify(&error),
-                        Class::Credential { .. } | Class::Transient
-                    ) => {}
-                _ => return,
+            plugin.changed().await.expect("the clients hold the plugin");
+            if matches!(
+                *plugin.borrow_and_update(),
+                credentials::Status::Ready { .. }
+            ) {
+                return;
             }
         }
     };
     tokio::select! {
-        () = asking => {}
-        _ = abandoned.wait_for(|abandoned| *abandoned) => {}
-    }
-}
-
-/// The wait before what a credential failure stopped is tried again with no
-/// one asking: until the context's plugin changes, or a [`refusal_pause`].
-/// Such a try takes the credential the context keeps ([`Clients::kept`]), so
-/// it runs no plugin, opens no sign-in and rejects nothing.
-pub(crate) async fn unasked(plugin: &mut Option<watch::Receiver<credentials::Status>>) {
-    let changed = async {
-        let Some(plugin) = plugin else {
-            return std::future::pending().await;
-        };
-        plugin.changed().await.expect("the clients hold the plugin");
-    };
-    tokio::select! {
-        () = tokio::time::sleep(refusal_pause()) => {}
-        () = changed => {}
+        () = rest(clients, refusal_pause()) => {}
+        () = given => {}
     }
 }
 

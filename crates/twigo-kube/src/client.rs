@@ -101,6 +101,7 @@ pub struct Clients {
     counter: Counter,
     connections: Connections,
     gate: Gate,
+    getting: Getting,
     provider: Option<Provider>,
     /// The UI's `api` client of [`Clients::reader`], once built.
     reader: OnceLock<Client>,
@@ -405,7 +406,8 @@ impl Clients {
             connections: connections.clone(),
         };
         let gate = gate.reaching(cluster.digest());
-        let (api, sessions) = shared.clients(&gate, getting(gate.actor()));
+        let getting = getting(gate.actor());
+        let (api, sessions) = shared.clients(&gate, getting);
         Ok(Clients {
             api,
             sessions,
@@ -414,6 +416,7 @@ impl Clients {
             counter,
             connections,
             gate,
+            getting,
             provider: options.provider,
             reader: OnceLock::new(),
             stack: Arc::new(move |gate, getting| shared.clients(gate, getting)),
@@ -473,6 +476,11 @@ impl Clients {
         self.stacked(self.gate.clone(), Getting::Kept)
     }
 
+    /// Whether these are [`Clients::kept`].
+    pub fn are_kept(&self) -> bool {
+        self.getting == Getting::Kept
+    }
+
     /// How the context's credential plugin stands, as it changes: what
     /// [`Clients::kept`] takes changes only with it. None where its
     /// credentials come from no plugin.
@@ -495,6 +503,7 @@ impl Clients {
             counter: self.counter.clone(),
             connections: self.connections.clone(),
             gate,
+            getting,
             provider: self.provider.clone(),
             reader: OnceLock::new(),
             stack: Arc::clone(&self.stack),

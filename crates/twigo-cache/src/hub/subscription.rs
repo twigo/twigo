@@ -16,7 +16,7 @@ use super::registry::{Guard, Spawn};
 use super::{Hub, Key, Query, STALE_FOR, failed};
 use crate::store::{Drained, Feed, Item, RowKey};
 use crate::table::{Column, Row};
-use crate::upstream::{Upstream, backoff, taken};
+use crate::upstream::Upstream;
 
 pub(super) struct Part<T> {
     pub(super) upstream: Arc<Upstream<T>>,
@@ -529,52 +529,22 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
     let Some(mut swapped) = subscription.upgrade().map(|held| held.swapped.subscribe()) else {
         return;
     };
-    let says = |waiting| {
-        subscription
-            .upgrade()
-            .map(|subscription| subscription.wait(waiting))
-    };
-    let mut backoff = backoff();
+    let ended = async { while swapped.changed().await.is_ok() {} };
     let mut told = None;
-    let resolved = loop {
-        let waiting = match hub.clients(&query.context).await {
-            Ok(clients) => {
-                let plugin = clients.plugin_status();
-                match hub.resolve(&query, &clients).await {
-                    Ok(resolved) => break resolved,
-                    Err(ViewState::Unauthorized) => {
-                        if says(ViewState::Unauthorized).is_none() {
-                            return;
-                        }
-                        let spec = key.spec();
-                        let collection = spec.collection();
-                        let ended = async { while swapped.changed().await.is_ok() {} };
-                        tokio::select! {
-                            () = taken(&clients, plugin, &hub.inner.clock, &collection) => {}
-                            () = ended => return,
-                        }
-                        says(ViewState::Connecting { cause: None });
-                        continue;
-                    }
-                    Err(waiting) => waiting,
-                }
-            }
-            Err(cause) => {
-                let error = cause.into_error();
-                if told.as_ref() != Some(&error) {
-                    tracing::warn!(context = %query.context, code = %error.code, "a list cannot get its context's clients");
-                    told = Some(error.clone());
-                }
-                ViewState::Error { error }
-            }
-        };
-        if says(waiting).is_none() {
-            return;
+    let resolved = hub.resolved(&query, |waiting| {
+        if let ViewState::Error { error } = &waiting
+            && told.as_ref() != Some(error)
+        {
+            tracing::warn!(context = %query.context, code = %error.code, "a list cannot get its context's clients");
+            told = Some(error.clone());
         }
-        let pause = backoff
-            .next()
-            .expect("the backoff has no maximum of attempts");
-        tokio::time::sleep(pause).await;
+        if let Some(subscription) = subscription.upgrade() {
+            subscription.wait(waiting);
+        }
+    });
+    let resolved = tokio::select! {
+        resolved = resolved => resolved,
+        () = ended => return,
     };
     let Some(subscription) = subscription.upgrade() else {
         return;

@@ -2,10 +2,10 @@
 //! the disk cache revalidated with its ETags, and again after the CRDs or
 //! APIServices the hub lists change, every minute while the person may not
 //! list them, after the hub's longest backoff while it fails, which keeps
-//! the resources the server last answered, and once the context's entry in
-//! the kubeconfig changes, even after a failed credential stopped it. It
-//! lasts as long as something follows the context, with a follower shared by
-//! all that do.
+//! the resources the server last answered, once the cluster takes a
+//! credential it refused, and once the context's entry in the kubeconfig
+//! changes. It lasts as long as something follows the context, with a
+//! follower shared by all that do.
 
 mod followed;
 
@@ -19,7 +19,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{Discovered, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
-use twigo_kube::client::Cluster;
+use twigo_kube::client::{Build, Clients, Cluster};
+use twigo_kube::credentials::Status;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::errors::{Class, classify};
 use twigo_kube::kubeconfig::Fingerprint;
@@ -28,6 +29,7 @@ use crate::hub::{Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
 use crate::metrics::Api;
 use crate::request::Selectors;
 use crate::table::Row;
+use crate::upstream::unasked;
 
 /// The API server updates its discovery from a change of a CRD or an
 /// APIService in a controller of its own, which may not be done when the
@@ -63,6 +65,10 @@ pub struct Follower {
     poll: Instant,
     /// What the last fetch's failure asks for.
     failed: Option<Failed>,
+    /// The clients whose credential the cluster did not take, and why: until
+    /// it answers them, or somebody asks, their fetches carry only the
+    /// credential the context keeps, and one that fails says this again.
+    refused: Option<(Build, IpcError)>,
     /// The cluster the last `Pending` named.
     named: Option<Cluster>,
     last: Option<Discovered>,
@@ -73,14 +79,13 @@ pub struct Follower {
     heard: watch::Receiver<()>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failed {
     Retry,
-    /// The context's credential failed: retrying would run its plugin by
-    /// itself, so it asks again once the person changes the context's
-    /// entry, or whoever follows the context again asks it to
-    /// (ARCHITECTURE 3.6).
-    Stop,
+    /// The context's credential failed with these clients, whose plugin
+    /// stood so before the fetch: the next waits as the hub's upstreams do,
+    /// unless the person changes the context's entry or whoever follows the
+    /// context again asks for it (ARCHITECTURE 3.6).
+    Credential(Arc<Clients>, Option<watch::Receiver<Status>>),
 }
 
 #[derive(Clone)]
@@ -123,6 +128,7 @@ impl Follower {
             burst: None,
             poll: Instant::now() + POLL,
             failed: None,
+            refused: None,
             named: None,
             last: None,
             served: Api::Absent,
@@ -167,8 +173,8 @@ impl Follower {
         }
     }
 
-    /// Asks it to fetch again, as a new follower would, when a failed credential stopped it or
-    /// stops the fetch under way, without waiting for the context's entry to change.
+    /// Asks it to fetch again, as a new follower would, when its last fetch failed or the one
+    /// under way does, with whichever credential the context gets.
     pub fn retry(&self) -> Retry {
         Retry(Arc::clone(&self.asked))
     }
@@ -192,14 +198,15 @@ impl Follower {
     }
 
     async fn wait(&mut self) {
-        if self.failed == Some(Failed::Stop) {
+        if let Some(Failed::Credential(clients, plugin)) = &mut self.failed {
             tokio::select! {
                 () = edited(&mut self.entry) => {}
                 _ = self.heard.changed() => {}
+                () = unasked(clients, plugin) => return,
             }
             return self.restart().await;
         }
-        let retry = (self.failed == Some(Failed::Retry)).then(|| Instant::now() + RETRY_WITHIN);
+        let retry = self.failed.is_some().then(|| Instant::now() + RETRY_WITHIN);
         loop {
             let refused = self.indexes.iter().any(Index::refused);
             let due = self.due.first().copied();
@@ -209,6 +216,7 @@ impl Follower {
             let changed = tokio::select! {
                 biased;
                 () = edited(&mut self.entry) => return self.restart().await,
+                _ = self.heard.changed(), if retry.is_some() => return self.restart().await,
                 () = replaced(&mut self.abandoned) => return,
                 () = sleep_until(due.unwrap_or(self.poll)), if due.is_some() => {
                     self.due.remove(0);
@@ -235,8 +243,8 @@ impl Follower {
             .collect();
     }
 
-    /// Holds the indexes anew, which ends the wait of those whose credential
-    /// failed, and forgets the failure. The fetches due after a change stay,
+    /// Holds the indexes anew, which ends the wait of those that failed too,
+    /// and forgets the failure. The fetches due after a change stay,
     /// since the server's discovery may still lag it, and a change the old
     /// subscriptions had not told yet is one too.
     async fn restart(&mut self) {
@@ -247,6 +255,7 @@ impl Follower {
             .any(|(new, old)| new.seen.is_some() && new.seen != old.seen);
         self.indexes = indexes;
         self.failed = None;
+        self.refused = None;
         if untold {
             self.schedule();
         }
@@ -255,15 +264,16 @@ impl Follower {
     /// The cluster when the clients reach another than the one named last,
     /// else discovery; none when an edit came while it was asked.
     async fn fetch(&mut self) -> Option<Discovered> {
-        self.heard.borrow_and_update();
+        if self.heard.borrow_and_update().has_changed() {
+            self.refused = None;
+        }
         let clients = match self.hub.clients(&self.context).await {
             Ok(clients) => clients,
             Err(error) => {
                 // Whatever server the context now reaches, it is not known.
                 self.abandoned = None;
                 self.known = None;
-                let stop = matches!(error.class(), Class::Credential { .. });
-                return Some(self.failure(error.into_error(), stop));
+                return Some(self.failure(error.into_error(), Failed::Retry));
             }
         };
         self.abandoned = Some(clients.connections().abandoned());
@@ -285,10 +295,17 @@ impl Follower {
             self.confirmed = false;
         }
         let cached = self.known.as_ref().map(|(_, discovery)| discovery);
+        let plugin = clients.plugin_status();
+        self.refused
+            .take_if(|(refused, _)| *refused != clients.build());
+        let api = match self.refused {
+            Some(_) => clients.kept().api,
+            None => clients.api.clone(),
+        };
         let refreshed = tokio::select! {
             biased;
             () = edited(&mut self.entry) => None,
-            refreshed = Discovery::refresh(&clients.api, cached) => Some(refreshed),
+            refreshed = Discovery::refresh(&api, cached) => Some(refreshed),
         };
         let Some(refreshed) = refreshed else {
             // The request may wait on the old cluster's timeout or sign-in,
@@ -304,16 +321,32 @@ impl Follower {
                 self.confirmed = true;
             }
             Err(error) => {
-                let stop = match &error {
-                    Error::Request(request) => {
-                        matches!(classify(request), Class::Credential { .. })
-                    }
-                    Error::NotAggregated { .. } | Error::Decode { .. } => false,
+                let class = match &error {
+                    Error::Request(request) => Some(classify(request)),
+                    _ => None,
                 };
-                return Some(self.failure(IpcError::from(&error), stop));
+                let error = IpcError::from(&error);
+                let failed = match class {
+                    Some(Class::Credential { .. }) => {
+                        self.refused.get_or_insert((clients.build(), error.clone()));
+                        Failed::Credential(clients, plugin)
+                    }
+                    // Who does not answer says nothing of the credential.
+                    Some(Class::Transient) => Failed::Retry,
+                    _ => {
+                        self.refused = None;
+                        Failed::Retry
+                    }
+                };
+                let says = match &self.refused {
+                    Some((_, refused)) => refused.clone(),
+                    None => error,
+                };
+                return Some(self.failure(says, failed));
             }
         }
         self.failed = None;
+        self.refused = None;
         let (cluster, discovery) = self.known.as_ref().expect("refreshed or revalidated");
         Some(Discovered::Ready {
             cluster: cluster.as_str().to_owned(),
@@ -323,8 +356,8 @@ impl Follower {
 
     /// The resources the server last answered, a failed refresh
     /// notwithstanding, or the failure when it answered none.
-    fn failure(&mut self, error: IpcError, stop: bool) -> Discovered {
-        self.failed = Some(if stop { Failed::Stop } else { Failed::Retry });
+    fn failure(&mut self, error: IpcError, failed: Failed) -> Discovered {
+        self.failed = Some(failed);
         match &self.known {
             Some((cluster, discovery)) if self.confirmed => Discovered::Ready {
                 cluster: cluster.as_str().to_owned(),

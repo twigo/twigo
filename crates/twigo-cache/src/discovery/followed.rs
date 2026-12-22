@@ -141,7 +141,7 @@ impl Followed {
     }
 
     /// What one `resources_watch` sends: the resources as they stand, then each change. A
-    /// follower that a failed credential stopped fetches again, as a new one would.
+    /// follower whose credential failed fetches again, as a new one would.
     pub fn follow(self: &Arc<Self>) -> Resources {
         self.retry.ask();
         Resources {

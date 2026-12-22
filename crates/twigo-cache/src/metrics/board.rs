@@ -485,9 +485,11 @@ impl Board {
 async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
     let mut api = board.api.clone();
     let mut undecodable = Repeats::default();
-    let mut kept = false;
+    let mut refused = None;
     loop {
-        again.borrow_and_update();
+        if again.borrow_and_update().has_changed() {
+            refused = None;
+        }
         let version = loop {
             if let Some(version) = api.borrow_and_update().version() {
                 break version;
@@ -516,11 +518,17 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 .acquire()
                 .await
                 .expect("the semaphore stays open");
-            let clients = if kept { &clients.kept() } else { &*clients };
+            let clients = if refused == Some(clients.build()) {
+                &clients.kept()
+            } else {
+                &*clients
+            };
             fetch(clients, board.kind, version, &scope, previous.as_deref()).await
         };
         // A connection that fails says nothing of the credential.
-        kept &= matches!(fetched, Err(Failure::Unavailable));
+        if !matches!(fetched, Err(Failure::Unavailable)) {
+            refused = None;
+        }
         match fetched {
             Ok(samples) => {
                 if let Some(followed) = undecodable.ended() {
@@ -546,10 +554,9 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                     Samples::default(),
                     Some(&abandoned),
                 );
-                kept = tokio::select! {
-                    () = unasked(&mut plugin) => true,
-                    asked = again.changed() => if asked.is_err() { return } else { false },
-                    _ = abandoned.wait_for(|abandoned| *abandoned) => false,
+                refused = tokio::select! {
+                    asked = again.changed() => if asked.is_err() { return } else { None },
+                    () = unasked(&clients, &mut plugin) => Some(clients.build()),
                 };
                 continue;
             }

@@ -89,6 +89,10 @@ pub struct State {
     pub forbidden_field_selectors: HashSet<String>,
     /// Paths that answer `401`.
     pub unauthorized: HashSet<String>,
+    /// Every watch answers `401`, a streaming list among them.
+    pub unauthorized_watches: bool,
+    /// Each `401` waits this long before it is answered.
+    pub unauthorized_takes: std::time::Duration,
     /// Paths that answer `503` with a plain-text body, as the aggregator does for a server that is down.
     pub no_endpoints: HashSet<String>,
     /// Resources the server cannot watch, as ComponentStatus.
@@ -981,7 +985,12 @@ impl Fake {
             let _waiting = Waiting::start(self, Wait::Get);
             tokio::time::sleep(takes).await;
         }
-        Ok(self.respond(request))
+        let response = self.respond(request);
+        if response.status() == StatusCode::UNAUTHORIZED {
+            let takes = self.state().unauthorized_takes;
+            tokio::time::sleep(takes).await;
+        }
+        Ok(response)
     }
 
     async fn review(&self, request: Request<kube::client::Body>) -> Response<Body> {
@@ -1084,7 +1093,9 @@ impl Fake {
         {
             return status(StatusCode::FORBIDDEN, "Forbidden");
         }
-        if state.unauthorized.contains(&path) {
+        if state.unauthorized.contains(&path)
+            || (state.unauthorized_watches && param("watch") == Some("true"))
+        {
             return status(StatusCode::UNAUTHORIZED, "Unauthorized");
         }
         if path == "/api" || path == "/apis" {

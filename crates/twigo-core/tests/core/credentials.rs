@@ -3,14 +3,19 @@
 //!
 //! cargo test -p twigo-core --test core credentials::
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::join_all;
+use http::StatusCode;
 use tokio::sync::mpsc;
+use twigo_cache::fake::Fake;
 use twigo_core::testing::{self, Cluster};
-use twigo_core::{Core, Window};
+use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    Ack, Gvr, ListBatch, ListQuery, MetricsState, SetWindow, SubscriptionId, ViewState,
+    Ack, Discovered, ErrorCode, Gvr, ListBatch, ListQuery, MetricsState, SetWindow, SubscriptionId,
+    ViewState,
 };
 
 use crate::Plugin;
@@ -96,36 +101,96 @@ impl List {
     }
 }
 
-#[tokio::test]
-async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
-    let plugin = Plugin::new(r#"{"token":"t"}"#);
-    let cluster = Cluster::default();
-    let fake = &cluster.fake;
-    fake.serve_metrics("v1beta1");
-    fake.add("pods", Some("a"), "p1");
-    fake.pod_usage("a", "p1", &[("main", "1m", "1Mi")]);
-    fake.add("secrets", Some("a"), "s1");
-    fake.add("configmaps", Some("a"), "c1");
-    fake.allow(Some("a"), "list", "configmaps");
-    let data = tempfile::tempdir().unwrap();
+/// A core whose context `kind-p` signs in with `plugin`, which the person trusts, and its window,
+/// in front.
+async fn trusting(
+    plugin: &Plugin,
+    cluster: &Cluster,
+    data: &Path,
+) -> (Started, Windows, Arc<Window>) {
     let kubeconfig = testing::kubeconfig(&[], Some(&plugin.path()));
-    let (core, windows) = cluster.core(&kubeconfig, data.path()).await;
+    let (core, windows) = cluster.core(&kubeconfig, data).await;
     core.space_open("kind-p").await.unwrap();
     let review = core.review().await;
     core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
         .unwrap();
     windows.focus("main", true);
     let main = windows.open("main");
+    (core, windows, main)
+}
+
+/// Waits until the resources `sent` last say the cluster serves `resource`.
+async fn serves(sent: &mut mpsc::UnboundedReceiver<Discovered>, resource: &str) {
+    loop {
+        if let Discovered::Ready { resources, .. } = testing::next(sent).await
+            && resources.iter().any(|found| found.gvr.resource == resource)
+        {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.serve_metrics("v1beta1");
+    fake.state().serve("", "pods", "Pod");
+    fake.add("pods", Some("a"), "p1");
+    fake.pod_usage("a", "p1", &[("main", "1m", "1Mi")]);
+    fake.add("secrets", Some("a"), "s1");
+    fake.add("configmaps", Some("a"), "c1");
+    fake.allow(Some("a"), "list", "configmaps");
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
     let mut pods = List::open(&core, &main, "pods", &["a"]).await;
     pods.until(ViewState::Ready, None).await;
+    let (sender, mut resources) = mpsc::unbounded_channel();
+    core.follow_resources(&main, "kind-p", move |next| sender.send(next).is_ok())
+        .await;
+    serves(&mut resources, "pods").await;
 
-    let refused = [
-        "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods",
-        "/api/v1/namespaces/a/secrets",
-        "/api/v1/configmaps",
-    ];
+    let refuse = |refuses: bool| {
+        let mut state = fake.state();
+        state.unauthorized.clear();
+        state.reviews_fail.clear();
+        if refuses {
+            state.unauthorized.extend(
+                [
+                    "/apis",
+                    "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods",
+                    "/api/v1/namespaces/a/secrets",
+                ]
+                .map(str::to_owned),
+            );
+            state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
+        }
+    };
+    let tries = || {
+        let asked = &fake.state().requests;
+        [
+            "/apis",
+            "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods",
+            "/api/v1/namespaces/a/secrets",
+            "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+        ]
+        .map(|path| {
+            let to = |(_, uri): &&(_, String)| uri.split('?').next() == Some(path);
+            asked.iter().filter(to).count()
+        })
+    };
+    let [discoveries, ..] = tries();
     plugin.fail(true);
-    fake.state().unauthorized = refused.map(str::to_owned).into();
+    refuse(true);
+    fake.state().serve("example.com", "gadgets", "Gadget");
+    fake.add_to(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        None,
+        "gadgets.example.com",
+    );
+    testing::until("discovery is refused", || tries()[0] > discoveries).await;
     pods.shows(true);
     pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
         .await;
@@ -136,7 +201,6 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
 
     plugin.fail(false);
-    let tries = || refused.map(|path| fake.count(path));
     let before = tries();
     core.sign_in("kind-p").await.unwrap();
     testing::until("each tries the credential the sign-in got", || {
@@ -144,11 +208,99 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     })
     .await;
 
-    fake.state().unauthorized.clear();
+    refuse(false);
     core.sign_in("kind-p").await.unwrap();
     pods.until(ViewState::Ready, Some(MetricsState::Ready))
         .await;
     secrets.until(ViewState::Ready, None).await;
     everywhere.until(ViewState::Ready, None).await;
+    serves(&mut resources, "gadgets").await;
     assert_eq!(plugin.runs(), 4, "the person's two, and none beside them");
+}
+
+#[tokio::test]
+async fn resources_say_why_the_sign_in_failed_until_one_succeeds() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    plugin.fail(true);
+    let cluster = Cluster::default();
+    cluster.fake.state().serve("", "pods", "Pod");
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let (sender, mut resources) = mpsc::unbounded_channel();
+    core.follow_resources(&main, "kind-p", move |next| sender.send(next).is_ok())
+        .await;
+    let error = loop {
+        if let Discovered::Failed { error } = testing::next(&mut resources).await {
+            break error;
+        }
+    };
+    assert_eq!(error.code, ErrorCode::CredentialsPluginFailed);
+    let more = tokio::time::timeout(Duration::from_secs(1), resources.recv()).await;
+    assert!(more.is_err(), "{more:?}");
+
+    plugin.fail(false);
+    core.sign_in("kind-p").await.unwrap();
+    serves(&mut resources, "pods").await;
+}
+
+#[tokio::test]
+async fn what_takes_a_credential_for_one_request_and_not_for_another_runs_the_plugin_once_more() {
+    struct Case {
+        refused: &'static str,
+        refuse: fn(&Fake),
+        namespaces: &'static [&'static str],
+        listed_first: bool,
+    }
+    let cases = [
+        Case {
+            refused: "the watch",
+            refuse: |fake| {
+                fake.state().unauthorized_watches = true;
+                fake.end_watches();
+            },
+            namespaces: &["a"],
+            listed_first: true,
+        },
+        Case {
+            refused: "a first list that streams",
+            refuse: |fake| fake.state().unauthorized_watches = true,
+            namespaces: &["a"],
+            listed_first: false,
+        },
+        Case {
+            refused: "the reviews of all namespaces",
+            refuse: |fake| {
+                fake.state()
+                    .reviews_fail
+                    .insert(None, StatusCode::UNAUTHORIZED);
+            },
+            namespaces: &[],
+            listed_first: false,
+        },
+    ];
+    join_all(cases.map(|case| async move {
+        let plugin = Plugin::new(r#"{"token":"t"}"#);
+        let cluster = Cluster::default();
+        cluster.fake.add("pods", Some("a"), "p1");
+        let data = tempfile::tempdir().unwrap();
+        let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+        if !case.listed_first {
+            (case.refuse)(&cluster.fake);
+        }
+        let mut pods = List::open(&core, &main, "pods", case.namespaces).await;
+        if case.listed_first {
+            pods.until(ViewState::Ready, None).await;
+            (case.refuse)(&cluster.fake);
+        }
+        pods.until(ViewState::Unauthorized, None).await;
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            plugin.runs(),
+            2,
+            "{}: the first, and one after the 401",
+            case.refused
+        );
+    }))
+    .await;
 }

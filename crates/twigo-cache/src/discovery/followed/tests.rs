@@ -486,7 +486,7 @@ async fn clients_that_cannot_be_built_after_an_answer_leave_what_it_confirmed_ke
 }
 
 #[tokio::test(start_paused = true)]
-async fn following_again_makes_a_follower_that_a_failed_credential_stopped_fetch_again() {
+async fn following_again_fetches_at_once_though_the_credential_failed() {
     let fake = fake();
     fake.state().unauthorized.insert(APIS.to_owned());
     let cache = tempfile::tempdir().unwrap();
@@ -499,16 +499,14 @@ async fn following_again_makes_a_follower_that_a_failed_credential_stopped_fetch
     assert_eq!(error.kind, twigo_ipc::ErrorKind::Unauthorized);
 
     fake.state().unauthorized.clear();
-    let stopped = requests(&fake);
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert_eq!(requests(&fake), stopped, "it waits to be followed again");
-
+    let start = Instant::now();
     let mut again = followed.follow();
     assert!(matches!(ready(&mut again).await, Discovered::Failed { .. }));
     assert!(
         matches!(ready(&mut again).await, Discovered::Ready { .. }),
         "and then the cluster answers"
     );
+    assert_eq!(start.elapsed(), Duration::ZERO);
     assert!(followed.api().borrow().columns(Kind::Pods));
 }
 
