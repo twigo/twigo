@@ -906,7 +906,6 @@ test("a run that ends says so led by the tile of the space it was asked for, wha
 
 test("a run says how it ended led by its space's tile though the space was closed meanwhile", async () => {
   const run = await started(plan({ kind: "atOnce" }), [], true);
-  run.fake.reply("space_close", null);
   await act(() => run.workbench.spaces.close("dev"));
   run.fake
     .stream("command_execute")

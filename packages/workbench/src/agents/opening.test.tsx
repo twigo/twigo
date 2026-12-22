@@ -470,8 +470,7 @@ test("the entry goes once the person moves to its tab, and an open of what the p
 });
 
 test("the entry goes with its cluster, once the person closes it", async () => {
-  const { workbench, open, fake } = await mounted();
-  fake.reply("space_close", null);
+  const { workbench, open } = await mounted();
   open("dev", "twigo://dev/note/web");
   await act(() => workbench.spaces.close("staging"));
   expect(entry()).not.toBeNull();

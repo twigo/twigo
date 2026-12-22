@@ -51,9 +51,9 @@ const WITH_LOCAL = [...THREE, named("kind-local", null)];
 
 function listing(contexts: readonly Context[] = THREE): FakeBackend {
   const fake = createFake();
+  fake.contexts(...contexts);
+  fake.spaces(space("prod-eu"), space("staging"), space("dev"));
   fake.reply("contexts_watch", catalogOf(...contexts));
-  fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
-  fake.reply("space_open", (name) => space(name));
   return fake;
 }
 
@@ -70,6 +70,8 @@ async function window(fake: FakeBackend = listing()) {
   await settled(Promise.all([catalog.watch(), spaces.load()]));
   return { spaces, state, keys, fake, onError };
 }
+
+const ids = ({ list }: Spaces) => list.map(({ id }) => id);
 
 function next(first: FakeBackend, contexts?: readonly Context[]): FakeBackend {
   const fake = listing(contexts);
@@ -259,15 +261,13 @@ test("a space no one scoped follows its context's namespace as the catalog comes
 });
 
 test("closing a space takes it off the list, tells who listens, and an active one gives its place to the one beside it", async () => {
-  const fake = listing();
-  fake.reply("space_close", null);
-  const { spaces, keys } = await window(fake);
+  const { spaces, keys, fake } = await window();
   const closed = vi.fn();
   spaces.onClose(closed);
 
   spaces.select("dev");
   await settled(spaces.close("prod-eu"));
-  expect(spaces.list.map(({ id }) => id)).toEqual(["staging", "dev"]);
+  expect(ids(spaces)).toEqual(["staging", "dev"]);
   expect(spaces.active?.id).toBe("dev");
   expect(keys.lookup(null)("space.count")).toBe(2);
   expect(closed).toHaveBeenLastCalledWith("prod-eu");
@@ -295,13 +295,63 @@ test("a close the core refuses leaves the list as the core has it, and tells nob
       code: "space.not-found",
     }),
   );
-  expect(spaces.list.map(({ id }) => id)).toEqual([
-    "prod-eu",
-    "staging",
-    "dev",
-  ]);
+  expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
   expect(keys.lookup(null)("space.count")).toBe(3);
   expect(closed).not.toHaveBeenCalled();
+});
+
+test.each<[string, (spaces: Spaces) => void]>([
+  [
+    "an agent opens it",
+    (spaces) => {
+      spaces.add(space("dev"));
+    },
+  ],
+  [
+    "the person goes to what an agent opened in it",
+    (spaces) => {
+      spaces.show(space("dev"));
+    },
+  ],
+])(
+  "a space that comes back as it closes, since %s, goes once the core has closed it, and one beside it is active",
+  async (_why, back) => {
+    const { spaces } = await window();
+    spaces.select("staging");
+    const closing = spaces.close("dev");
+    back(spaces);
+    expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
+    await settled(closing);
+    expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
+    expect(spaces.active?.id).toBe("staging");
+  },
+);
+
+test("a space that the core opens for an agent once it has closed it stays", async () => {
+  const { spaces, fake } = await window();
+  const answer = fake.hold("space_close");
+  const closing = spaces.close("dev");
+  spaces.add(space("dev"));
+  answer.release(null);
+  await settled(closing);
+  expect(ids(spaces)).toEqual(["prod-eu", "staging", "dev"]);
+});
+
+test("a space whose close the core has not answered stays off the list as another close is refused", async () => {
+  const { spaces, fake } = await window();
+  const answer = fake.hold("space_close");
+  const first = spaces.close("dev");
+  fake.refuse("space_close", "space.not-found");
+  await settled(
+    expect(spaces.close("staging")).rejects.toMatchObject({
+      code: "space.not-found",
+    }),
+  );
+  expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
+  fake.spaces(space("prod-eu"), space("staging"));
+  answer.release(null);
+  await settled(first);
+  expect(ids(spaces)).toEqual(["prod-eu", "staging"]);
 });
 
 test("with no space for any listed context, the first context's space opens", async () => {

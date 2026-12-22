@@ -1,5 +1,5 @@
 import type { CommandName, SubscriptionCommand, ResponseOf } from "../backend";
-import type { Context } from "../generated";
+import type { Context, Space } from "../generated";
 import { ACCESS, context, keybindingsFile, settings, space } from "./builders";
 import type { Reply } from "./fake";
 import { RESOURCES } from "./recorded";
@@ -55,24 +55,40 @@ export const ID_OPENS = [
   "logs_open",
 ] as const satisfies readonly IdOpen[];
 
+/** What the fake's core lists. */
+export interface Listed {
+  readonly contexts: Context[];
+  /** The open spaces, once the test or a space opened or closed has said which: one for each context till then. */
+  spaces?: readonly Space[];
+}
+
 /**
  * What a workbench and the kube package start with, so that a test scripts
  * only what it is about: one space of one context, nothing stored, nothing
  * forwarded or offered, nothing wrong, and what `createWorkbench` watches
  * quiet.
  */
-export function startup(contexts: () => readonly Context[]): Replies {
+export function startup(listed: Listed): Replies {
+  const open = () =>
+    listed.spaces ?? listed.contexts.map(({ name }) => space(name));
   return {
     state_load: { app: {}, spaces: {} },
     state_set: null,
-    spaces_list: () => contexts().map(({ name }) => space(name)),
+    spaces_list: () => [...open()],
     space_open: (id) => {
-      if (!contexts().some(({ name }) => name === id)) {
+      if (!listed.contexts.some(({ name }) => name === id)) {
         throw new Error(`no context ${id} is in the catalog the test gave`);
       }
-      return space(id);
+      const opened = space(id);
+      if (!open().some((each) => each.id === id))
+        listed.spaces = [...open(), opened];
+      return opened;
     },
-    contexts_watch: () => ({ contexts: [...contexts()], failures: [] }),
+    space_close: (id) => {
+      listed.spaces = open().filter((each) => each.id !== id);
+      return null;
+    },
+    contexts_watch: () => ({ contexts: [...listed.contexts], failures: [] }),
     resources_watch: (id, stream) => {
       stream.push({
         state: "ready",

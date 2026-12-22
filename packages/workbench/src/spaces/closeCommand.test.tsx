@@ -16,12 +16,6 @@ import { CLOSE_SPACE } from "./closeCommand";
 
 afterEach(cleanup);
 
-function closing() {
-  const fake = threeSpaces();
-  fake.reply("space_close", null);
-  return fake;
-}
-
 const ids = (workbench: Workbench) => workbench.spaces.list.map(({ id }) => id);
 
 async function close(workbench: Workbench, args?: string) {
@@ -32,7 +26,7 @@ async function close(workbench: Workbench, args?: string) {
 }
 
 test("Close Cluster closes the cluster its menu is for, says so led by its tile, and offers to open it again", async () => {
-  const fake = closing();
+  const fake = threeSpaces();
   const workbench = await testWorkbench(fake);
   await close(workbench, "staging");
   expect(fake.requests("space_close")).toEqual(["staging"]);
@@ -50,8 +44,7 @@ test("Close Cluster closes the cluster its menu is for, says so led by its tile,
 });
 
 test("Close Cluster closes the active one where no menu names one, and is off while one alone is open", async () => {
-  const fake = closing();
-  const workbench = await testWorkbench(fake);
+  const workbench = await testWorkbench(threeSpaces());
   const enabled = () =>
     workbench.commands.enabled(CLOSE_SPACE, workbench.keys.lookup(null));
   await close(workbench);
@@ -63,8 +56,8 @@ test("Close Cluster closes the active one where no menu names one, and is off wh
 });
 
 test("a second Close Cluster before the first is answered leaves the last cluster open", async () => {
-  const fake = closing();
-  fake.reply("spaces_list", [space("prod-eu"), space("staging")]);
+  const fake = threeSpaces();
+  fake.spaces(space("prod-eu"), space("staging"));
   const workbench = await testWorkbench(fake);
   await Promise.all([close(workbench), close(workbench)]);
   expect(fake.requests("space_close")).toEqual(["prod-eu"]);
@@ -72,11 +65,8 @@ test("a second Close Cluster before the first is answered leaves the last cluste
 });
 
 test("a cluster of several contexts is closed with nothing to offer it back", async () => {
-  const fake = closing();
-  fake.reply("spaces_list", [
-    space("prod-eu"),
-    space("both", ["staging", "dev"]),
-  ]);
+  const fake = threeSpaces();
+  fake.spaces(space("prod-eu"), space("both", ["staging", "dev"]));
   const workbench = await testWorkbench(fake);
   await close(workbench, "both");
   expect(await screen.findByText("Closed both")).not.toBeNull();
@@ -84,7 +74,7 @@ test("a cluster of several contexts is closed with nothing to offer it back", as
 });
 
 test("a row's menu and the File menu have Close Cluster", async () => {
-  const workbench = await testWorkbench(closing());
+  const workbench = await testWorkbench(threeSpaces());
   const rowMenu = workbench
     .actions("space/context", workbench.keys.lookup(null), "staging")
     .flat()

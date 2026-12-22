@@ -153,7 +153,6 @@ test("closing a cluster ends its logs, shells and terminals, one still on its wa
   await run("k8s.terminal.new");
   await run("k8s.shell.open", { ...TARGET, container: "api" });
   await run("k8s.logs.open", TARGET);
-  fake.reply("space_close", null);
   const late = fake.hold("terminal_create");
   act(() => {
     void workbench.commands.execute(

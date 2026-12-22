@@ -929,7 +929,6 @@ test("a closed cluster's lists are closed, and its numbers and its count of fail
   const fake = discovering(CLUSTER);
   fake.contexts(context("qa"));
   fake.reply("kinds_count", ALL_COUNTED);
-  fake.reply("space_close", null);
   const { workbench, source, views, push, numbers } = await mounted({ fake });
   await push("pods", 10);
   await wait(1000);

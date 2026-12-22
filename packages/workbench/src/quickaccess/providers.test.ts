@@ -33,8 +33,7 @@ function catalog(): FakeBackend {
     context("analytics", { namespace: "batch" }),
     context("kind-local", { source: "~/.kube/kind.yaml" }),
   );
-  fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
-  fake.reply("space_open", (name) => space(name));
+  fake.spaces(space("prod-eu"), space("staging"), space("dev"));
   return fake;
 }
 

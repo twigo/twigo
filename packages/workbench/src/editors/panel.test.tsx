@@ -293,9 +293,7 @@ test("Show the side bar leaves with the focus going to the editor area's active 
 test.each(["staging", "prod-eu"])(
   "the focus on the row of %s goes to the editor area's active editor as the cluster is closed",
   async (closing) => {
-    const fake = threeSpaces();
-    fake.reply("space_close", null);
-    const { workbench, editors } = await mounted(fake);
+    const { workbench, editors } = await mounted(threeSpaces());
     withFields(workbench);
     act(() => {
       workbench.spaces.select("staging");
