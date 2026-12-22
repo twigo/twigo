@@ -29,7 +29,7 @@ export interface SpaceHealth {
 
 export interface SpaceConnection {
   readonly tone: Tone;
-  /** Says the state in words, for the row's tooltip: `Reconnecting · the connection to the cluster was refused`. */
+  /** Says the state in words, for the row's tooltip: `Reconnecting: The cluster refused the connection · connect.refused`. */
   readonly label: string;
   /**
    * What is wrong in a word or two, while something is, which the active
@@ -38,7 +38,7 @@ export interface SpaceConnection {
   readonly trouble?: string;
   /** The version of what the space reaches, once known: `v1.33.4`. */
   readonly version?: string;
-  /** Of a space that is not reached only why it has no count: one from before is old. */
+  /** Of a space that was not reached only why it has no count: one from before is old, but while the connection is tried again it stands. */
   readonly failing?: SpaceCount;
   /** Known only while the side bar shows, of the active space while it is reached. */
   readonly health?: SpaceHealth;

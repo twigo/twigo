@@ -1,0 +1,130 @@
+import {
+  showsRows,
+  type Gvr,
+  type Parts,
+  type PodsJoin,
+  type ViewState,
+} from "@twigo/protocol";
+import type { Tone } from "@twigo/ui";
+import { errorOneLine } from "@twigo/workbench";
+import { statusColumn } from "../columns";
+import { lostBy, lostIn } from "../connection";
+import { inText, singularTitle } from "../kinds";
+import { stateLabel, stateTone, type ListStatus } from "./listStatus";
+import { asSeen, partsLine } from "./partsLine";
+import { namespaceWords } from "./scope";
+
+/** One thing a list says of itself before its filter: a state in its tone, or a quiet fact. */
+export interface ListNote {
+  readonly text: string;
+  readonly tone?: Tone;
+  /** What hover says beyond the text. */
+  readonly tooltip?: string;
+}
+
+/**
+ * What a list says of itself before its filter (ARCHITECTURE 4.4), the worst
+ * first: what keeps it from being whole or up to date, and what it leaves
+ * out. What its body says in the rows' place it leaves to the body, and a
+ * connection that is lost to the cluster's card.
+ */
+export function listNotes(list: ListStatus, gvr: Gvr): readonly ListNote[] {
+  const shows = showsRows(list.status);
+  const state = stateNote(list, gvr);
+  const unread = shows ? unreadPods(list.joined) : undefined;
+  return [
+    ...(state ? [state] : shows ? leftOut(list) : []),
+    ...(unread === undefined
+      ? []
+      : [{ text: "Pods not read", tooltip: unread }]),
+  ];
+}
+
+function stateNote(list: ListStatus, gvr: Gvr): ListNote | undefined {
+  const line = partsLine(toldParts(list, gvr));
+  if (line) return line;
+  const state = spoken(list);
+  const says =
+    state.state === "queued" ||
+    (state.state === "syncing" && state.loaded > 0) ||
+    (state.state === "stale" && !lostIn(list, gvr));
+  if (!says) return undefined;
+  const cause = state.state === "stale" ? state.cause : undefined;
+  return {
+    text: stateLabel(state),
+    tone: stateTone(state),
+    ...(cause && { tooltip: errorOneLine(cause) }),
+  };
+}
+
+/**
+ * The parts whose state the strip says. One that lists again or only lost its
+ * connection keeps its rows, and the card says the connection; one that
+ * connects along with the whole list shows as the skeleton.
+ */
+function toldParts({ status, parts }: ListStatus, gvr: Gvr): Parts {
+  const connects = status.state === "connecting";
+  return {
+    ...parts,
+    unready: parts.unready.filter((part) =>
+      part.shown
+        ? part.state.state !== "relisting" && !lostBy(part.state, gvr)
+        : !connects || asSeen(part).state.state !== "connecting",
+    ),
+  };
+}
+
+/**
+ * The state of a list, but for a list of one part whose rows are shown, that
+ * part's own state, as the list's calls a part that waits for a stream slot
+ * `stale`.
+ */
+function spoken({ status, parts }: ListStatus): ViewState {
+  const [only] = parts.unready;
+  return parts.count === 1 && only?.shown ? only.state : status;
+}
+
+function leftOut({ title, parts: { count, omitted } }: ListStatus): ListNote[] {
+  if (omitted === 0) return [];
+  return [
+    {
+      text: `${String(count)} of ${namespaceWords(count + omitted)}`,
+      tooltip: `${title} in the ${namespaceWords(count)} these credentials may list; ${String(omitted)} ${omitted === 1 ? "other is" : "others are"} left out`,
+    },
+  ];
+}
+
+/** Why a list of a kind that owns pods says its health from its own columns alone, where it does. */
+export function unreadPods(joined: PodsJoin | null): string | undefined {
+  switch (joined?.state) {
+    case "pastShare":
+      return "Pods were not read: the list reads more namespaces than its share of the cluster's watches.";
+    case "refused":
+      return `Pods were not read: ${errorOneLine(joined.error)}`;
+    case "refusedIn":
+      return `Pods of ${joined.namespaces.join(", ")} were not read: ${errorOneLine(joined.error)}`;
+    case "read":
+    case undefined:
+      return undefined;
+  }
+}
+
+/** How many rows a list has and what it calls them: `79`, `config maps`. */
+export interface RowCount {
+  readonly total: string;
+  readonly things: string;
+}
+
+/** The rows of a list whose health does not count them; `kind` is what discovery calls one. */
+export function rowsOf(
+  { status, title, total }: ListStatus,
+  gvr: Gvr,
+  kind: string | undefined,
+): RowCount | undefined {
+  if (!showsRows(status) || statusColumn(gvr) !== undefined) return undefined;
+  return {
+    total: total.toLocaleString("en"),
+    things:
+      total === 1 && kind !== undefined ? singularTitle(kind) : inText(title),
+  };
+}

@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Discovered, Trouble } from "@twigo/protocol";
+import type { Discovered, Trouble, ViewState } from "@twigo/protocol";
 import {
   context,
   createFake,
+  listBatch,
   objectBatch,
   OBJECTS,
   RESOURCES,
@@ -93,6 +94,123 @@ test("a cluster whose discovery failed says why, active or not", async () => {
   await select(workbench, "prod-eu");
   expect(status("staging")).toEqual(failed);
   expect(status("prod-eu")).toEqual(["ok", "Connected"]);
+});
+
+const LOST = wire("connect.lost", "The connection was closed");
+
+/** What the active cluster's card says besides its mode, and its tooltip. */
+const told = ({ spaceStatus }: Workbench) => {
+  const { tone, trouble, label } = spaceStatus.get("prod-eu") ?? {};
+  return { tone, trouble, label };
+};
+const CONNECTED = { tone: "ok", trouble: undefined, label: "Connected" };
+const RECONNECTING = {
+  tone: "warn",
+  trouble: "reconnecting",
+  label: "Reconnecting",
+};
+
+const show = async ({ editors }: Workbench, uri: string) => {
+  act(() => {
+    editors.open(uri);
+  });
+  await settle();
+};
+
+const pushing = (fake: FakeBackend, resource: string) => {
+  const list = fake.stream(
+    "list_subscribe",
+    ({ gvr }) => gvr.resource === resource,
+  );
+  return async (status: ViewState) => {
+    act(() => {
+      list.push(listBatch({ status }));
+    });
+    await settle();
+  };
+};
+
+test("a cluster whose open list loses its connection reconnects, with why once a try has failed, until the list is up to date again", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  const push = pushing(fake, "configmaps");
+  await push({ state: "ready" });
+  expect(told(workbench)).toEqual(CONNECTED);
+  await push({ state: "stale" });
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await push({ state: "stale", cause: LOST });
+  expect(told(workbench)).toEqual({
+    ...RECONNECTING,
+    label: "Reconnecting: The connection was closed · connect.lost",
+  });
+  await push({ state: "ready" });
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a cluster that stops taking the credentials of its open list is not signed in, and closing the list takes that back", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  const uri = "twigo://prod-eu/list/v1/configmaps";
+  await show(workbench, uri);
+  await pushing(fake, "configmaps")({ state: "unauthorized" });
+  expect(told(workbench)).toEqual({
+    tone: "error",
+    trouble: "not signed in",
+    label: "The cluster does not accept the credentials. · server.unauthorized",
+  });
+  act(() => {
+    workbench.editors.close(uri);
+  });
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a cluster that only reconnects keeps the count of its failing pods", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await settle();
+  act(() => {
+    fake.stream("trouble_watch").push([
+      {
+        space: "prod-eu",
+        trouble: { state: "counted", failing: 2, refused: [] },
+      },
+    ]);
+  });
+  await pushing(fake, "nodes")({ state: "stale" });
+  expect(workbench.spaceStatus.get("prod-eu")).toMatchObject({
+    ...RECONNECTING,
+    failing: { count: 2 },
+  });
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("the home and an object's page tell a lost connection too, each while it shows", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  expect(workbench.editors.active).toBe("twigo://prod-eu/home");
+  await pushing(fake, "nodes")({ state: "stale" });
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await show(workbench, OBJECT);
+  expect(told(workbench)).toEqual(CONNECTED);
+
+  act(() => {
+    fake
+      .stream("object_open")
+      .push(objectBatch({ status: { state: "stale" } }));
+  });
+  await settle();
+  expect(told(workbench)).toEqual(RECONNECTING);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  expect(told(workbench)).toEqual(CONNECTED);
 });
 
 test("a cluster that is not reached says why its pods are not counted and no count it had, and one in the background is reached again once Rust counts them", async () => {

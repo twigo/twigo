@@ -30,8 +30,11 @@ import {
   statusColumn,
   type Health,
 } from "../columns";
+import { servedAs } from "../discovery";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
+import { ListNotes } from "./ListNotes";
+import { listNotes, rowsOf } from "./notes";
 import { pinOf } from "./pin";
 import { stageFor } from "./stages";
 
@@ -39,10 +42,15 @@ const ORDER: readonly Health[] = ["error", "warn", "ok"];
 
 /**
  * What the actions give up as their room narrows, one more at each stage:
- * the filter field's key hint, the Group button's label, the filter field
- * for an icon button, the health filter for the choice it is on.
+ * the filter field's key hint, the Group button's label, the words of what
+ * the list says of itself, the filter field for an icon button, the health
+ * filter for the choice it is on.
  */
-const STAGES = { keys: 1, group: 2, filter: 3, health: 4 } as const;
+const STAGES = { keys: 1, group: 2, notes: 3, filter: 4, health: 5 } as const;
+
+/** What the list says of itself takes in the row, with the row's gap after it, `gap-2`. */
+const taking = (notes: HTMLElement | null) =>
+  notes ? notes.offsetWidth + 8 : 0;
 
 /** A health choice with its count written as the trigger shows it: `Failing 3`. */
 const counted = ({ label, count }: SegmentedItem<Health | "all">) =>
@@ -53,8 +61,8 @@ const ICON_BUTTON =
 
 /**
  * What a list editor shows at the right of its group's tab strip
- * (ARCHITECTURE 4.4): its health as one control, its text filter, its
- * grouping, and the pin that keeps it in the side bar.
+ * (ARCHITECTURE 4.4): what it says of itself, its health as one control, its
+ * text filter, its grouping, and the pin that keeps it in the side bar.
  */
 export function ListActions({
   uri,
@@ -78,12 +86,13 @@ function Actions({
   services: ListServices;
 }) {
   const { editors, keybindings, spaces } = useWorkbench();
-  const { states, statuses, presets, pinned } = services;
+  const { states, statuses, presets, pinned, discovery } = services;
   useChanges(states.changes);
   useChanges(states.strip);
   useChanges(statuses.changes);
   useChanges(presets.changes);
   useChanges(pinned.changes);
+  useChanges(discovery.changes);
   useChanges(keybindings.changes);
   useChanges(spaces.changes);
   const list = statuses.get(uri);
@@ -106,6 +115,11 @@ function Actions({
     (candidate) => candidate.name === preset.group,
   )?.name;
   const find = keybindings.primary("list.find");
+  const found = discovery.last(input.space);
+  const kind =
+    found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
+  const notes = list ? listNotes(list, gvr) : [];
+  const rows = list && rowsOf(list, gvr, kind);
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
 
@@ -153,7 +167,11 @@ function Actions({
   });
 
   const [row, setRow] = useState<HTMLDivElement | null>(null);
-  // What each stage's row takes.
+  // What the list says of itself, as it shows, and in words and folded.
+  const shown = useRef<HTMLDivElement>(null);
+  const inWords = useRef<HTMLDivElement>(null);
+  const folded = useRef<HTMLDivElement>(null);
+  // What each stage's row takes, less what the list says of itself.
   const rests = useRef<number[]>([]);
   const [stage, setStage] = useState(0);
   const [filtering, setFiltering] = useState(false);
@@ -161,13 +179,15 @@ function Actions({
   const iconFilter = stage >= STAGES.filter;
   // What besides the stage and the room changes the row's width: a count
   // gaining a digit, the choice the health filter names, the grouping the
-  // Group button names.
+  // Group button names, what the list says of itself.
   const fit = JSON.stringify([
     items.map(({ count }) => String(count ?? 0).length),
     digits,
     current?.value,
     preset.group,
     groupable.length > 0,
+    notes.map(({ text }) => text),
+    rows,
   ]);
   const taken = useWidth(row);
   // What the last stage shows once the list shows its rows: the health
@@ -190,13 +210,17 @@ function Actions({
   // has the focus that the turn would take.
   useLayoutEffect(() => {
     if (room === undefined || !row) return;
-    rests.current[stage] = row.offsetWidth;
+    rests.current[stage] = row.offsetWidth - taking(shown.current);
     if (stage === STAGES.health && shows) lastMeasured.current = last;
-    const rest = rests.current[STAGES.health];
-    if (rest !== undefined) {
+    const needs = rests.current.map(
+      (rest, at) =>
+        rest + taking(at < STAGES.notes ? inWords.current : folded.current),
+    );
+    const least = needs[STAGES.health];
+    if (least !== undefined) {
       states.setStripMin(
         uri,
-        stripKept(editors.sharesGroupWithPermanent(uri)) + rest,
+        stripKept(editors.sharesGroupWithPermanent(uri)) + least,
       );
     }
     const focused = fieldBox.current?.contains(document.activeElement) === true;
@@ -211,12 +235,7 @@ function Actions({
       setStage(STAGES.health);
       return;
     }
-    const next = stageFor(
-      rests.current,
-      stage,
-      room - inspector,
-      STAGES.health,
-    );
+    const next = stageFor(needs, stage, room - inspector, STAGES.health);
     const settled = focused
       ? stage
       : filtering
@@ -268,6 +287,7 @@ function Actions({
     </div>
   );
 
+  const said = { notes, rows };
   return (
     <div
       ref={setRow}
@@ -280,6 +300,15 @@ function Actions({
       }}
       className="relative flex shrink-0 items-center gap-2"
     >
+      {(notes.length > 0 || rows) && (
+        <>
+          <ListNotes {...said} folded={stage >= STAGES.notes} ref={shown} />
+          <div aria-hidden inert className="invisible absolute top-0 right-0">
+            <ListNotes {...said} folded={false} copy ref={inWords} />
+            <ListNotes {...said} folded copy ref={folded} />
+          </div>
+        </>
+      )}
       {shows &&
         counts &&
         current &&

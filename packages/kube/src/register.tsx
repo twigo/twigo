@@ -3,6 +3,7 @@ import type { ClusterVersion, Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
   errorOneLine,
+  type ErrorLike,
   type SpaceConnection,
   type SpaceCount,
   type Workbench,
@@ -10,6 +11,7 @@ import {
 import { byHealth } from "./columns";
 import { listScope, objectScope } from "./editorScope";
 import { RequestDetail } from "./approvals/RequestDetail";
+import type { Lost } from "./connection";
 import { KUBE_KEYS } from "./contextKeys";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
@@ -23,7 +25,7 @@ import { ListIcon, ObjectIcon } from "./KindIcon";
 import { PODS } from "./kinds";
 import { ListActions } from "./list/ListActions";
 import { ListEditor } from "./list/ListEditor";
-import { clusterEntries, listEntries } from "./list/statusEntries";
+import { troubleWords } from "./list/errorWords";
 import { ObjectEditor } from "./object/ObjectEditor";
 import { OverviewStates } from "./object/overviewStates";
 import { OBJECT_FILTERED, OBJECT_URI } from "./object/pageStates";
@@ -71,8 +73,7 @@ import {
 export function registerKube(workbench: Workbench): void {
   workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
-  const { views, editors, commands, keybindings, quickAccess, menus } =
-    workbench;
+  const { editors, commands, keybindings, quickAccess, menus } = workbench;
   const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
   quickAccess.register(listProvider(workbench, services.discovery));
@@ -100,18 +101,6 @@ export function registerKube(workbench: Workbench): void {
   workbench.agentOpens.registerAddress(openedUri);
 
   registerKubePlaces(workbench, services);
-  views.registerStatusBarItem({
-    id: "kube.cluster",
-    alignment: "left",
-    priority: 900,
-    useEntries: clusterEntries(services.statuses, services.discovery),
-  });
-  views.registerStatusBarItem({
-    id: "kube.list",
-    alignment: "right",
-    priority: 100,
-    useEntries: listEntries(services),
-  });
   registerSpaceStatus(workbench, services);
 
   editors.register({
@@ -179,6 +168,7 @@ export function registerKube(workbench: Workbench): void {
       <ObjectEditor
         uri={uri}
         discovery={services.discovery}
+        connections={services.connections}
         overviews={services.overviews}
         pages={services.pages}
         tabs={objectTabs}
@@ -326,17 +316,18 @@ export function registerKube(workbench: Workbench): void {
  * Each cluster's connection as the side bar draws it (ARCHITECTURE 4.2), as
  * discovery last answered: Rust follows the active one only, so a cluster
  * left behind shows idle until it is active again, or the failure it had
- * while Rust has no count of its pods. A one-context cluster's Kubernetes
- * version comes once it first connects, and its count of failing pods once
- * Rust has read it. The active one, while the side bar shows, stands as its
- * row of Pods counts them, and one that is not reached has no count, since
- * what it had is old.
+ * while Rust has no count of its pods. Once discovery has answered, what
+ * reads the active one tells when its connection is lost (`Connections`). A
+ * one-context cluster's Kubernetes version comes once it first connects, and
+ * its count of failing pods once Rust has read it. The active one, while the
+ * side bar shows, stands as its row of Pods counts them, and one that
+ * discovery failed for has no count, since what it had is old.
  */
 function registerSpaceStatus(
   workbench: Workbench,
   services: ListServices,
 ): void {
-  const { discovery, statuses, live } = services;
+  const { discovery, connections, statuses, live } = services;
   const changes = new Changes();
   const versions = new Map<string, string>();
   const asked = new Map<string, Promise<ClusterVersion>>();
@@ -385,6 +376,7 @@ function registerSpaceStatus(
   for (const source of [
     workbench.spaces.changes,
     workbench.sideBar.changes,
+    connections.changes,
     statuses.changes,
     live.changes,
   ])
@@ -409,19 +401,37 @@ function registerSpaceStatus(
         ...(version !== undefined && { version }),
         ...(pods ? podsStand(pods, trouble) : failing && { failing }),
       };
-      if (failure)
-        return { tone: "error", label: errorOneLine(failure), ...known };
+      if (failure) return { ...unreached(failure), ...known };
       if (!active)
         return {
           tone: "idle",
           label: last ? "In the background" : "Not connected yet",
           ...known,
         };
-      return last?.state === "ready"
-        ? { tone: "ok", label: "Connected", ...known }
-        : { tone: "warn", label: "Connecting", ...known };
+      if (last?.state !== "ready")
+        return { tone: "warn", label: "Connecting", ...known };
+      const lost = connections.lost(space);
+      return lost
+        ? { ...lostWords(lost), ...known }
+        : { tone: "ok", label: "Connected", ...known };
     },
   });
+}
+
+const unreached = (error: ErrorLike): SpaceConnection => ({
+  tone: "error",
+  label: errorOneLine(error),
+  trouble: troubleWords(error),
+});
+
+function lostWords(lost: Lost): SpaceConnection {
+  if (!lost.retried) return unreached(lost.error);
+  const why = lost.error ? `: ${errorOneLine(lost.error)}` : "";
+  return {
+    tone: "warn",
+    label: `Reconnecting${why}`,
+    trouble: "reconnecting",
+  };
 }
 
 /**

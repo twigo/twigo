@@ -13,7 +13,7 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { stripKept } from "@twigo/workbench";
-import { listed, serving } from "../../test/cluster";
+import { answering, listed, serving } from "../../test/cluster";
 import { openList as openOn } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -111,6 +111,49 @@ test("the actions give up one thing at a time as the strip narrows: the key hint
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Filter rows" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Group rows" })).toBeTruthy();
+});
+
+test("what a list says of itself folds to a dot before the filter gives up its field, and has its words back with the room", async () => {
+  const folded = (notes: Element) => notes.querySelector("[role=img]") !== null;
+  const isNotes = (element: Element) =>
+    element.parentElement?.hasAttribute("inert") === true ||
+    element.nextElementSibling?.hasAttribute("inert") === true;
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+    configurable: true,
+    get(this: HTMLElement): number {
+      if (isNotes(this)) return folded(this) ? 50 : 200;
+      const [notes] = this.children;
+      return notes && isNotes(notes)
+        ? (TAKES[stageOf(this)] ?? 0) + 8 + (folded(notes) ? 50 : 200)
+        : 0;
+    },
+  });
+  await openOn(
+    answering(serving(createFake()), (query) => ({
+      ...listed(query),
+      parts: { count: 1, omitted: 11, unready: [] },
+    })),
+  );
+  const at = (room: number) => {
+    withRoom(room);
+    const [notes] = actions().children;
+    return [stageOf(actions()), notes && folded(notes) ? "dot" : "words"];
+  };
+  const narrowing = [908, 907, 867, 807, 657, 497].map(at);
+  expect(narrowing).toEqual([
+    [0, "words"],
+    [1, "words"],
+    [2, "words"],
+    [2, "dot"],
+    [3, "dot"],
+    [4, "dot"],
+  ]);
+  expect(screen.getByRole("img", { name: "1 of 12 namespaces" })).toBeTruthy();
+  expect([658, 808, 908].map(at)).toEqual([
+    [2, "dot"],
+    [2, "words"],
+    [0, "words"],
+  ]);
 });
 
 test("a strip that widens again brings the actions back in the order they went", async () => {

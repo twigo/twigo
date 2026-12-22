@@ -77,6 +77,32 @@ test("forwards that failed are counted in red in place of the running ones", asy
   expect(place()?.numbers).toEqual(failing);
 });
 
+test("forwards that wait for a pod again are counted in amber, before those that run", async () => {
+  const { core, place } = await mounted([
+    at(1, { state: "ready" }),
+    at(2, { state: "ready" }),
+  ]);
+  core.told(
+    at(2, {
+      state: "reconnecting",
+      reason: {
+        code: "forward.no-ready-pod",
+        kind: "unavailable",
+        message: "no pod is ready",
+      },
+    }),
+  );
+  await settle(2);
+  expect(place()?.numbers).toEqual({
+    marked: { tone: "warn", count: 1, word: "reconnecting" },
+  });
+  core.told(at(2, { state: "ready" }));
+  await settle(2);
+  expect(place()?.numbers).toEqual({
+    marked: { tone: "ok", count: 2, word: "running" },
+  });
+});
+
 test("a forward that the cluster's mode blocks neither runs nor fails", async () => {
   const { core, place } = await mounted([
     at(1, { state: "ready" }),

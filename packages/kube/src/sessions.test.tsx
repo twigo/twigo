@@ -106,11 +106,11 @@ const only = <T,>(list: readonly (readonly [string, T])[]) => {
   if (!first) throw new Error("no tab");
   return first;
 };
-const statusBar = () => screen.getByRole("contentinfo");
+/** The title bar's count of the sessions that run on in the hidden panel. */
+const hidden = () => screen.queryByRole("button", { name: /^\d+ sessions?$/ });
 
 test("hiding the panel ends no session, and its tabs and sessions are there when it shows again", async () => {
-  const { workbench, shells, terminals, logs, run, panel, closed } =
-    await mounted();
+  const { workbench, shells, terminals, run, panel, closed } = await mounted();
   const ended = closed();
   await run("k8s.terminal.new");
   await run("k8s.shell.open", { ...TARGET, container: "api" });
@@ -127,14 +127,13 @@ test("hiding the panel ends no session, and its tabs and sessions are there when
   expect(ended()).toEqual([]);
   expect(shells.list().map(([, tab]) => tab.live)).toEqual([true]);
   expect(terminals.list().map(([, tab]) => tab.live)).toEqual([true]);
-  expect(logs.live(SPACE)).toBe(1);
-  expect(within(statusBar()).getByText("3 sessions")).toBeTruthy();
+  expect(hidden()?.textContent).toBe("3 sessions");
 
-  fireEvent.click(within(statusBar()).getByText("3 sessions"));
+  fireEvent.click(hidden() ?? document.body);
   await settle(4);
   expect(panel().visible).toBe(true);
   expect(tabsIn("panel").sort()).toEqual(uris);
-  expect(within(statusBar()).queryByText("3 sessions")).toBeNull();
+  expect(hidden()).toBeNull();
   expect(workbench.editors.activeIn("panel")).toBeDefined();
 });
 
@@ -261,7 +260,7 @@ test("a session that ends by itself keeps its tab and the panel, and is not coun
   expect(panel().visible).toBe(true);
   await run("workbench.action.closePanel");
   expect(tabsIn("panel")).toEqual([uri]);
-  expect(within(statusBar()).queryByText(/sessions?$/)).toBeNull();
+  expect(hidden()).toBeNull();
 });
 
 test("the tab of each kind of session, logs, shell and terminal, says how its session stands", async () => {
@@ -318,7 +317,7 @@ async function hiddenWithLogs() {
   return { ...mount, batch };
 }
 
-const counted = () => within(statusBar()).queryByText("1 session") !== null;
+const counted = () => hidden()?.textContent === "1 session";
 
 test.each(STREAMS)(
   "a logs session whose target is %j is counted: %s, and the count follows it",
@@ -446,21 +445,7 @@ test("a tab of a previous instance, whose streams all ended, is not counted", as
       .getSnapshot()
       .pods?.flatMap((pod) => pod.containers.map(({ stream }) => stream.state)),
   ).toContain("ended");
-  expect(logs.live(SPACE)).toBe(0);
-  expect(within(statusBar()).queryByText(/sessions?$/)).toBeNull();
-});
-
-test("while the panel is hidden the status bar counts the sessions in one entry, and shows the shells' own once the panel shows", async () => {
-  const { run } = await mounted();
-  await run("k8s.shell.open", { ...TARGET, container: "api" });
-  expect(within(statusBar()).queryByText("1 shell")).not.toBeNull();
-  expect(within(statusBar()).queryByText("1 session")).toBeNull();
-  await run("workbench.action.closePanel");
-  expect(within(statusBar()).queryByText("1 shell")).toBeNull();
-  expect(within(statusBar()).queryByText("1 session")).not.toBeNull();
-  await run("workbench.action.togglePanel");
-  expect(within(statusBar()).queryByText("1 shell")).not.toBeNull();
-  expect(within(statusBar()).queryByText("1 session")).toBeNull();
+  expect(hidden()).toBeNull();
 });
 
 const close = (name: string) => {

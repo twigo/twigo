@@ -595,12 +595,10 @@ test("a shell that waits says so in the tab, with the cluster's sessions", async
   screen.getByText("Queued");
 });
 
-test("the status bar lists open shells while there are any, to go to one or close it", async () => {
+test("Go to Shell… and Close Shell… list the open shells, to go to one or close it", async () => {
   const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
-  expect(screen.queryByText(/shells?$/)).toBeNull();
   await open("qa", ONE);
   await open("qa", ONE);
-  screen.getByText("2 shells");
 
   const show = workbench.commands.execute(
     "k8s.shell.show",
@@ -627,13 +625,6 @@ test("the status bar lists open shells while there are any, to go to one or clos
   await close;
   expect(panelTabs()).toEqual([execUri({ ...RUNNING, n: 2 })]);
   expect(tabs.has(execUri(RUNNING))).toBe(false);
-  screen.getByText("1 shell");
-});
-
-test("a shell that ended is not counted among the open ones", async () => {
-  const { open } = await mounted({ session: NO_SHELL });
-  await open("qa", ONE);
-  expect(screen.queryByText(/^\d+ shells?$/)).toBeNull();
 });
 
 test("a shell tab that opens takes the focus", async () => {

@@ -260,7 +260,7 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
   expect(screen.getByText("No pods in the namespaces shown")).toBeTruthy();
   expect(
     screen.getByText(
-      "The namespaces that are not ready are left out; the status bar says which.",
+      "The namespaces that are not ready are left out; the note beside the filter says which.",
     ),
   ).toBeTruthy();
 
@@ -1217,12 +1217,12 @@ const groupOf = (row: HTMLElement) =>
   [...row.querySelectorAll("[role=gridcell] > span")].map(
     (part) => part.textContent,
   );
-const statusCount = (health: string) =>
+const stripCount = (health: string) =>
   Number(
-    within(screen.getByRole("contentinfo"))
-      .getByRole("button", { name: new RegExp(` ${health}$`) })
-      .textContent.split(" ")[0]
-      ?.replace(/,/g, ""),
+    screen
+      .getByRole("button", { name: new RegExp(`^${health}`) })
+      .textContent.slice(health.length)
+      .replace(/,/g, ""),
   );
 
 async function groupBy(column: string) {
@@ -1303,8 +1303,8 @@ test("grouping by Namespace puts each group's rows under a header with its count
       return total + Number(part?.split(" ")[0]?.replace(/,/g, "") ?? 0);
     }, 0);
   expect(sum("pods")).toBe(25);
-  expect(sum("failing")).toBe(statusCount("failing"));
-  expect(sum("pending")).toBe(statusCount("pending"));
+  expect(sum("failing")).toBe(stripCount("Failing"));
+  expect(sum("pending")).toBe(stripCount("Pending"));
   expect(sum("failing")).toBeGreaterThan(0);
   expect(sum("pending")).toBeGreaterThan(0);
 });

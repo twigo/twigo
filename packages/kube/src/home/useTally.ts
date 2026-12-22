@@ -7,6 +7,7 @@ import {
   type ValueCount,
 } from "@twigo/protocol";
 import { useWorkbench, type ErrorLike } from "@twigo/workbench";
+import { lostIn, useLost, type Connections } from "../connection";
 import type { Loaded } from "../discovery";
 import { useListView } from "../list/useListView";
 import { viewProblem } from "../viewProblem";
@@ -32,6 +33,7 @@ export type Tally =
  * IPC. A list the credentials may not read is missing, never 0.
  */
 export function useTally(
+  connections: Connections,
   space: string,
   resources: Loaded<readonly Resource[]>,
   gvr: Gvr,
@@ -57,6 +59,7 @@ export function useTally(
       countBy,
     });
   const { snapshot, setWindow } = useListView(backend, frames, query);
+  useLost(connections, space, lostIn(snapshot, gvr));
   useEffect(() => {
     setWindow(0, 0);
   }, [setWindow]);

@@ -48,6 +48,7 @@ import {
   rowTone,
   statusColumn,
 } from "../columns";
+import { lostIn, useLost } from "../connection";
 import { inText, kindIcon } from "../kinds";
 import { rowState } from "../rowState";
 import { cellsOf, objectOfRow } from "../selection";
@@ -117,8 +118,15 @@ function Grid({
     quickAccess,
     settings,
   } = workbench;
-  const { presets, states, selection, statuses, measures, capabilities } =
-    services;
+  const {
+    connections,
+    presets,
+    states,
+    selection,
+    statuses,
+    measures,
+    capabilities,
+  } = services;
   useChanges(spaces.changes);
   useChanges(settings.changes);
   useChanges(states.changes);
@@ -161,6 +169,7 @@ function Grid({
     setWindow,
     setMetrics,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
+  useLost(connections, input.space, lostIn(snapshot, gvr));
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);
@@ -616,7 +625,7 @@ function Grid({
           >
             <p>
               {leavesOut(snapshot.parts)
-                ? "The namespaces that are not ready are left out; the status bar says which."
+                ? "The namespaces that are not ready are left out; the note beside the filter says which."
                 : snapshot.parts.omitted > 0
                   ? `Nothing of this kind exists in them, and these credentials may not list ${isHelmList(gvr) ? "Secrets" : things} in the other ${String(snapshot.parts.omitted)}.`
                   : narrowed

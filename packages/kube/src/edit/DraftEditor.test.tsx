@@ -470,7 +470,7 @@ test("a draft the core no longer has opens as an ended proposal with nothing to 
   expect(screen.getByText("This proposal ended")).toBeTruthy();
 });
 
-test("a failed tab already in front asks again when the person opens it again, as the status bar's Open does", async () => {
+test("a failed tab already in front asks again when the person opens it again, as Open in the title bar's menu does", async () => {
   const { fake, openAgain } = await drafted({ opened: "lost" });
   await screen.findByText("Cannot open this proposal");
 

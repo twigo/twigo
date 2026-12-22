@@ -15,6 +15,12 @@
 .twigo-workbench .split-view-view > * {
   isolation: isolate;
 }
+/* Beside a hidden part it would draw the window's own edge. */
+.twigo-workbench
+  .split-view-view:not(.split-view-view-visible)
+  + .split-view-view::before {
+  --separator-border: transparent;
+}
 
 /* The side bar's top takes the active cluster's colour, and its card with it. */
 .twigo-side[data-color] {

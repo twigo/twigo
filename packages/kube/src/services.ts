@@ -1,5 +1,6 @@
 import type { Workbench } from "@twigo/workbench";
 import { Capabilities } from "./capabilities";
+import { Connections } from "./connection";
 import { Discovery } from "./discovery";
 import { ListStatuses } from "./list/listStatus";
 import { KnownMeasures } from "./list/measures";
@@ -18,13 +19,14 @@ import { Selection } from "./selection";
 /** The state Kubernetes keeps beside the workbench's, one of each per window. */
 export interface ListServices {
   readonly discovery: Discovery;
+  readonly connections: Connections;
   /** Each kind's columns, widths and grouping. */
   readonly presets: ListPresets;
   /** Each list editor's sort, filters and collapsed groups. */
   readonly states: ListStates;
   /** Each list editor's selected row and marks. */
   readonly selection: Selection;
-  /** Each list editor's rows and state, for the status bar and the side bar. */
+  /** Each list editor's rows and state, for its strip and the side bar. */
   readonly statuses: ListStatuses;
   /** Which columns of each kind are measures, as the session's lists learnt it. */
   readonly measures: KnownMeasures;
@@ -64,7 +66,8 @@ export function createServices(workbench: Workbench): ListServices {
     marks.closed(uri);
   });
   const discovery = new Discovery(workbench);
-  const live = new LiveCounts(workbench);
+  const connections = new Connections();
+  const live = new LiveCounts(workbench, connections);
   const totals = new KindTotals(workbench);
   discovery.onMoved((space) => {
     live.forget(space);
@@ -72,6 +75,7 @@ export function createServices(workbench: Workbench): ListServices {
   });
   return {
     discovery,
+    connections,
     presets: new ListPresets(workbench.state),
     states,
     selection: new Selection(),

@@ -1,0 +1,109 @@
+import { expect, test } from "vitest";
+import type { Parts, PartState, ViewState } from "@twigo/protocol";
+import { wire } from "@twigo/protocol/testing";
+import { PODS } from "./kinds";
+import { Connections, lostIn } from "./connection";
+
+const CUSTOM = { group: "example.com", version: "v1", resource: "widgets" };
+const WHOLE: Parts = { count: 1, omitted: 0, unready: [] };
+
+const refused = wire("connect.refused", "Connection refused (os error 61)");
+const unavailable = wire("server.unavailable", "the server is not ready");
+
+const lost = (status: ViewState, gvr = PODS) =>
+  lostIn({ status, parts: WHOLE }, gvr);
+
+test.each<[string, ViewState]>([
+  ["is up to date", { state: "ready" }],
+  ["connects for the first time", { state: "connecting" }],
+  ["loads", { state: "syncing", loaded: 500 }],
+  ["lists again", { state: "relisting" }],
+  ["waits for a stream slot", { state: "queued" }],
+  [
+    "the person may not read",
+    { state: "forbidden", verb: "list", resource: "pods" },
+  ],
+  [
+    "the server answers with an error of its own",
+    { state: "error", error: wire("server.invalid", "unknown field") },
+  ],
+])("a list that %s has not lost its cluster", (_, status) => {
+  expect(lost(status)).toBeUndefined();
+});
+
+test("a list whose stream broke off has lost its cluster, which is tried again, with why once a try has failed", () => {
+  expect(lost({ state: "stale" })).toEqual({ retried: true });
+  expect(lost({ state: "stale", cause: refused })).toEqual({
+    retried: true,
+    error: refused,
+  });
+  expect(lost({ state: "connecting", cause: refused })).toEqual({
+    retried: true,
+    error: refused,
+  });
+});
+
+test("a list that cannot reach its cluster at all, or whose credentials it does not take, has lost it for good", () => {
+  expect(lost({ state: "error", error: refused })).toEqual({
+    retried: false,
+    error: refused,
+  });
+  expect(lost({ state: "unauthorized" })).toMatchObject({
+    retried: false,
+    error: { code: "server.unauthorized" },
+  });
+});
+
+test("an answer that the server is not ready is the cluster's trouble only for a kind the API server itself serves", () => {
+  const stale: ViewState = { state: "stale", cause: unavailable };
+  expect(lost(stale)).toEqual({ retried: true, error: unavailable });
+  expect(lost(stale, CUSTOM)).toBeUndefined();
+  expect(lost({ state: "stale", cause: refused }, CUSTOM)).toEqual({
+    retried: true,
+    error: refused,
+  });
+});
+
+test("the parts of a list tell what is lost, one that says why before one that does not, and not the list's own state, which calls a part that waits for a slot stale", () => {
+  const part = (name: string, state: ViewState): PartState => ({
+    part: { kind: "namespace", name },
+    state,
+    shown: true,
+  });
+  const of = (...unready: PartState[]) =>
+    lostIn(
+      { status: { state: "stale" }, parts: { count: 3, omitted: 0, unready } },
+      PODS,
+    );
+  expect(of(part("auth", { state: "queued" }))).toBeUndefined();
+  expect(
+    of(
+      part("auth", { state: "queued" }),
+      part("ledger", { state: "stale" }),
+      part("payments", { state: "stale", cause: refused }),
+    ),
+  ).toEqual({ retried: true, error: refused });
+});
+
+test("the views of a cluster are one voice: one that says why comes first, and the card hears only of what changes", () => {
+  const connections = new Connections();
+  let heard = 0;
+  connections.changes.subscribe(() => {
+    heard += 1;
+  });
+  connections.say("list", "prod-eu", { retried: true });
+  connections.say("list", "prod-eu", { retried: true });
+  expect(heard).toBe(1);
+  connections.say("home", "prod-eu", { retried: true, error: refused });
+  expect(connections.lost("prod-eu")).toEqual({
+    retried: true,
+    error: refused,
+  });
+  expect(connections.lost("staging")).toBeUndefined();
+
+  connections.say("home", "prod-eu", undefined);
+  expect(connections.lost("prod-eu")).toEqual({ retried: true });
+  connections.say("list", "prod-eu", undefined);
+  expect(connections.lost("prod-eu")).toBeUndefined();
+  expect(heard).toBe(4);
+});
