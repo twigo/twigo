@@ -822,7 +822,7 @@ No row differs between the sides at either size: every pair of ranges overlaps.
   It read 148 to 150 MB in the first four runs after the resize, two of `before` and one each of `after` and `share` (2026-12-11, 19:11 to 20:04 UTC), and 118 to 126 MB in the eleven after them.
   Those four missed the target of < 140 MB.
   What the core held more in the first hour after the resize was not looked into.
-  The events that a resize leaves, which the API server keeps an hour, are one candidate: the home counts them, the harness samples the memory while its upstreams still linger, 21 to 29 s after the first rows in one run of 2026-12-22, and on the development host the list of 20,000 pods opened from the home took 124 to 130 MB with them and 95 to 98 without them (three runs each of dc05da9b, kind 1.37, 2026-12-22).
+  The events that a resize leaves, which the API server keeps an hour, are one candidate: the home counts them, the harness samples the memory while its upstreams still linger, 21 to 29 s after the first rows in one run of 2026-12-22, and on the development host the list of 20,000 pods opened as the core started took 124 to 130 MB with them and 95 to 98 without them (three runs each of dc05da9b, kind 1.37, 2026-12-22).
   Yet [the runs of 2026-12-09](#results-on-the-fixture) began right after their resize too and read 117 to 119 MB.
 - **Sort read slower than on 2026-12-09, on every side.**
   At 20,000 pods it read 64 to 71 ms, against 55 to 61 ms in [the runs above](#results-on-the-fixture), and missed the target of < 70 ms in five of the fifteen runs, two of `before`, one of `after` and two of `share`; at 5,000 it read 36 to 43 ms against 23 to 29 ms, under its target of < 50 ms.
