@@ -13,8 +13,8 @@ test("a screen reader hears how the active cluster is reached, and what comes to
   const workbench = await testWorkbench(threeSpaces());
   const changes = new Changes();
   const connections: Record<string, SpaceConnection> = {
-    "prod-eu": { tone: "warn", label: "Connecting" },
-    staging: { tone: "ok", label: "Connected" },
+    "prod-eu": { tone: "ok", label: "Connected" },
+    staging: { tone: "warn", label: "Connecting" },
   };
   let asks: readonly Wait[] = [];
   workbench.spaceStatus.register({
@@ -27,11 +27,11 @@ test("a screen reader hears how the active cluster is reached, and what comes to
     waits: () => asks,
   });
   render(<WorkbenchView workbench={workbench} />);
-  const region = screen.getByText("prod-eu: Connecting").parentElement;
+  const region = screen.getByText("prod-eu: Connected").parentElement;
   const said = () =>
     [...(region?.children ?? [])].map(({ textContent }) => textContent);
   expect(region?.getAttribute("role")).toBe("status");
-  expect(said()).toEqual(["prod-eu: Connecting"]);
+  expect(said()).toEqual(["prod-eu: Connected"]);
 
   asks = [{ id: "a", icon: Bot, text: "An agent asks" }];
   connections["prod-eu"] = {
@@ -47,6 +47,6 @@ test("a screen reader hears how the active cluster is reached, and what comes to
   act(() => {
     workbench.spaces.select("staging");
   });
-  expect(said()).toEqual(["staging: Connected", "An agent asks"]);
+  expect(said()).toEqual(["An agent asks"]);
   expect(region?.isConnected).toBe(true);
 });

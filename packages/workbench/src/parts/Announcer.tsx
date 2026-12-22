@@ -13,9 +13,12 @@ export function Announcer() {
   useChanges(waits.changes);
   const space = spaces.active;
   const state = space && spaceStatus.get(space.id);
+  // A cluster that has yet to answer says nothing until that takes long, as on its card.
+  const reached =
+    state?.trouble ?? (state?.tone === "ok" ? state.label : undefined);
   return (
     <div role="status" aria-atomic={false} className="sr-only">
-      {state && <p>{`${space.name}: ${state.trouble ?? state.label}`}</p>}
+      {space && reached && <p>{`${space.name}: ${reached}`}</p>}
       {waits.list.map(({ id, text }) => (
         <p key={id}>{text}</p>
       ))}
