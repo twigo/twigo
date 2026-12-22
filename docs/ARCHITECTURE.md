@@ -2146,8 +2146,8 @@ Extensions add commands, not prefixes.
       A connection's `404` is the forward's only when no other pod is left: with another, the forward stays as it is, its `pod` names where that connection and the next go, and only its `failure` says what happened.
       `Ready` once a proof worked, and, while the forward watches, only if a pod can still be reached when it does.
       A connection's first bytes from its pod prove a forward that is neither `Ready` nor `Failed`, whether a proof is under way or not, and bytes during a probe prove it too.
-      A cluster that does not answer is said so: `the cluster does not answer` once the hub is stale, in the forward's reason and in the failure of a connection that waited 20 s for a pod.
-      While the hub connects, the forward says `the cluster has not answered yet` only when a 20 s wait for a pod ends then, a connection's or a proof's: in that connection's failure and in the forward's reason, which the hub's connecting alone leaves as it is.
+      A cluster that does not answer is said so: `the cluster does not answer` once a try of the hub's has failed, `stale` with its cause (3.2), in the forward's reason and in the failure of a connection that waited 20 s for a pod.
+      While the hub connects, or is `stale` with no try failed yet, the forward says `the cluster has not answered yet` only when a 20 s wait for a pod ends then, a connection's or a proof's: in that connection's failure and in the forward's reason, which the hub's connecting alone leaves as it is.
       A hub that has no stream slot to give is said so too, `waiting for a stream slot of this context`, in the same places; its subscription is queued while its watch waits for one of the context's watches, all taken.
       A forward that already says `the cluster does not answer` keeps that reason while the retry of its pods' first list waits for a request slot, since a proof nobody asked for changes nothing while the pick is unknown.
       A connection whose 20 s end during that wait fails with `the cluster has not answered yet`, and the forward's reason follows it then.

@@ -230,8 +230,7 @@ fn rejects(state: &ViewState) -> bool {
 
 /// Why nothing is listed yet, when it is known: a subscription is queued
 /// while its watch waits for one of the context's watches, all taken, and
-/// the cluster does not answer when one that has listed nothing yet is
-/// reconnecting.
+/// the cluster does not answer when a try of one that reconnects has failed.
 fn unanswered(states: &[ViewState]) -> Option<IpcError> {
     if states.contains(&ViewState::Queued) {
         return Some(IpcError::new(
@@ -241,7 +240,7 @@ fn unanswered(states: &[ViewState]) -> Option<IpcError> {
     }
     states
         .iter()
-        .any(|state| matches!(state, ViewState::Stale { .. }))
+        .any(|state| matches!(state, ViewState::Stale { cause: Some(_) }))
         .then(|| {
             IpcError::new(
                 ErrorCode::ForwardClusterUnanswered,
