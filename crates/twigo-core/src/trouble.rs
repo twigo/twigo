@@ -4,7 +4,8 @@
 //! where it holds them listed, else read as a Table without objects through
 //! those clients as they take only the credential kept, and sends the counts.
 //! The counts are the core's, whatever pages follow: one at a time, and a
-//! space counted again no sooner than a minute after its last count started.
+//! space counted again no sooner than a minute after the start of its last
+//! count that ended.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -190,15 +191,12 @@ impl Counts {
         let whole = looked
             .as_ref()
             .is_ok_and(|parts| parts.iter().all(|(_, held)| held.is_some()));
-        {
-            let mut spaces = self.spaces.lock().expect("counts lock");
+        if stopped && !whole {
+            let spaces = self.spaces.lock().expect("counts lock");
             let counted = spaces
-                .get_mut(&scope.space)
+                .get(&scope.space)
                 .expect("a space being counted stays counted");
-            if stopped && !whole {
-                return (counted.trouble.clone(), now + EVERY);
-            }
-            counted.next = now + EVERY;
+            return (counted.trouble.clone(), now + EVERY);
         }
         let read = match looked {
             Ok(parts) => read(&clients.kept(), &parts).await,
@@ -237,6 +235,7 @@ impl Counts {
         }
         counted.trouble = Some(trouble.clone());
         counted.stop = stop;
+        counted.next = now + EVERY;
         (
             Some(if stopped { trouble } else { waiting(trouble) }),
             counted.next,
@@ -457,6 +456,28 @@ mod tests {
         assert_eq!(trouble, counted);
         assert_eq!((held(&before), held(&after)), (None, counted));
         assert_eq!(reads(&fake).len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_cut_short_is_made_again_at_once() {
+        let fake = Fake::default();
+        fake.print_pods();
+        failing_pod(&fake, "ns-00");
+        fake.state().body_takes = Duration::from_secs(2);
+        let clients = fake.clients(Budgets::default());
+        let counts = Counts::default();
+        let (one, second) = (named(1), Duration::from_secs(1));
+        let cut = counts.count(&one, &clients, true, || None, unheld);
+        assert!(tokio::time::timeout(second, cut).await.is_err());
+
+        let (trouble, _) = counts.count(&one, &clients, true, || None, unheld).await;
+        assert_eq!(
+            trouble,
+            Some(Trouble::Counted {
+                failing: 1,
+                refused: Vec::new()
+            })
+        );
     }
 
     #[tokio::test(start_paused = true)]
