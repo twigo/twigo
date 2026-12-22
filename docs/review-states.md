@@ -12,6 +12,7 @@ An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the 
 Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
 The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
 Later that day the hovers of [A setting whose value does not fit](#a-setting-whose-value-does-not-fit), and the steps of [The two settings editors](#the-two-settings-editors) for `Preferences: Reveal File` and for a save on its way, were run once more on a new kind 1.37.0, with the page in the same Chromium.
+The recipes of [The side bar](#the-side-bar) were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -186,6 +187,12 @@ for n in 01 02 03 04 05 06 07 08 09 10 11; do k create namespace review-scope-$n
 In the picker of the namespaces' crumb type `review-scope`, tick ten of them with Space and take them with Enter: `Config Maps 10`, and `Workloads` with `7 empty`.
 Tick the eleventh too: every namespaced kind shows, with no number, and only what is not namespaced keeps its own, as `Nodes 11`.
 Undo: `All namespaces` in the picker, and `k get namespace -o name | grep review-scope | xargs kubectl --kubeconfig $kubeconfig delete`.
+
+### Numbers of the scope before
+
+In the picker of the namespaces' crumb type `kube-system`, and once it is listed, `docker pause twigo-$name-control-plane` and take it with Enter.
+`Pods`, `Deployments` and the other kinds the side bar watches say the numbers of `kube-system` at once, from the rows the core holds; the others keep those of every namespace and dim after half a second.
+Undo: `docker unpause twigo-$name-control-plane`, and their own numbers come undimmed; then `All namespaces` in the picker.
 
 ## Refused and unreachable
 
