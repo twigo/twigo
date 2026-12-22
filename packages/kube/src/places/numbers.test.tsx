@@ -1058,6 +1058,45 @@ test("the number an open list says stays in its row once the list closes, and th
   expect(numbers("Config Maps")).toEqual({ total: 14 });
 });
 
+test("a kind counted whole is not asked again while its list is open, nor once it closes", async () => {
+  const fake = discovering(CLUSTER);
+  fake.reply(
+    "kinds_count",
+    answering({ configmaps: counted(12), widgets: counted(300, true) }),
+  );
+  const { workbench, numbers, asked } = await mounted({
+    fake,
+    start: mountKube,
+  });
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await wait(1000);
+  const before = asked().length;
+  expect(asked().flat()).toContain("widgets");
+
+  const uri = "twigo://prod-eu/list/example.com/v1/widgets";
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await settle(1);
+  act(() => {
+    fake
+      .stream("list_subscribe", ({ gvr }) => gvr.resource === "widgets")
+      .push(listBatch({ total: 301 }));
+  });
+  await wait(130_000);
+  expect(numbers("Widgets")).toEqual({ total: 301 });
+  act(() => {
+    workbench.editors.close(uri);
+  });
+  await wait(130_000);
+  expect(numbers("Widgets")).toEqual({ total: 301 });
+  const after = asked().slice(before);
+  expect(after.length).toBeGreaterThan(2);
+  expect(after.flat()).not.toContain("widgets");
+});
+
 test("the number an open list says of the scope before is not taken for the new one", async () => {
   const fake = discovering(CLUSTER);
   fake.reply("kinds_count", ALL_COUNTED);

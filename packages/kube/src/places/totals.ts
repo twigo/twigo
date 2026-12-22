@@ -56,7 +56,10 @@ export class KindTotals extends Asked<CountedKind> {
   learn(space: string, kind: CountedKind, count: number): void {
     const key = kindKey(kind.gvr);
     const scope = this.#scopeOf(space, kind);
-    mapOf(this.#answered, space).set(key, { scope, at: Date.now() });
+    const answered = mapOf(this.#answered, space);
+    const { scope: before, settled } = answered.get(key) ?? {};
+    const whole = settled === "whole" && before === scope;
+    answered.set(key, { scope, at: Date.now(), ...(whole && { settled }) });
     mapOf(this.#counts, space).set(key, { scope, count });
   }
 
