@@ -573,6 +573,7 @@ fn nanos(time: jiff::Timestamp) -> i64 {
 #[cfg(test)]
 mod tests {
     use tokio::sync::mpsc;
+    use twigo_cache::fake::switching;
     use twigo_cache::flush::FLUSH;
     use twigo_ipc::{Containers, ErrorCode, Gvr, LevelFilter, LogTarget, Since};
 
@@ -1030,6 +1031,89 @@ mod tests {
         until(&mut run, "the pod gone", |run| run.pods.is_empty()).await;
         let gone = IpcError::new(ErrorCode::TargetGone, "pods web-1 is gone");
         assert_eq!(run.subscriptions.state(), ViewState::Error { error: gone });
+    }
+
+    /// A StatefulSet `web` of the cluster `cluster` with its pods `web-0` to
+    /// one below `pods`, each uid led by the cluster's name.
+    fn stateful(cluster: &str, pods: usize) -> Fake {
+        let fake = Fake::default();
+        let set = format!("{cluster}-web");
+        fake.object(
+            "apps",
+            "statefulsets",
+            serde_json::json!({
+                "kind": "StatefulSet",
+                "apiVersion": "apps/v1",
+                "metadata": { "name": "web", "uid": set },
+                "spec": { "selector": { "matchLabels": { "app": "web" } } },
+            }),
+        );
+        for n in 0..pods {
+            let mut pod = web(false);
+            pod["metadata"] = serde_json::json!({
+                "name": format!("web-{n}"),
+                "uid": format!("{cluster}-{n}"),
+                "labels": { "app": "web" },
+                "ownerReferences": [{
+                    "apiVersion": "apps/v1", "kind": "StatefulSet", "name": "web",
+                    "uid": set, "controller": true,
+                }],
+            });
+            fake.pod(pod);
+            fake.serve(&format!("web-{n}"), "web", Some("web-a"), None);
+        }
+        fake
+    }
+
+    fn stateful_logs() -> OpenLogs {
+        let mut asked = request("web");
+        asked.target.gvr.group = "apps".to_owned();
+        asked.target.gvr.resource = "statefulsets".to_owned();
+        asked
+    }
+
+    const TRICKLE: std::time::Duration = std::time::Duration::from_millis(200);
+
+    #[tokio::test(start_paused = true)]
+    async fn a_workload_whose_list_ends_later_than_its_row_comes_has_its_pods() {
+        let fake = stateful("one", 2);
+        fake.trickle(TRICKLE);
+        let (hub, _) = fake.hub();
+        let mut run = Run::new(hub, "kind-test".to_owned(), stateful_logs())
+            .await
+            .unwrap();
+        until(&mut run, "its pods", |run| run.pods.len() == 2).await;
+        assert_eq!(run.subscriptions.state(), ViewState::Ready);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn its_pods_are_those_of_the_cluster_that_the_context_comes_to_reach() {
+        for (asked, there) in [
+            (stateful_logs(), vec!["two-0", "two-1", "two-2"]),
+            (stateful_logs(), vec![]),
+            (request("web-1"), vec![]),
+        ] {
+            let (before, after) = (stateful("one", 2), stateful("two", there.len()));
+            after.trickle(TRICKLE);
+            let first = Arc::new(before.clients());
+            let second = Arc::new(after.clients().reaching("another"));
+            let (hub, switch) = switching(&first, second);
+            let mut run = Run::new(hub, "kind-test".to_owned(), asked).await.unwrap();
+            until(&mut run, "its pods", |run| !run.pods.is_empty()).await;
+
+            switch();
+            passes(&mut run, 10).await;
+            let uids: Vec<&str> = run.pods.iter().map(|pod| &*pod.uid).collect();
+            assert_eq!(uids, there);
+            let read = after.reads().len();
+            passes(&mut run, 60).await;
+            assert_eq!(after.reads().len(), read, "no log is asked for in vain");
+        }
+    }
+
+    async fn passes(run: &mut Run, seconds: u64) {
+        let end = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        until(run, "the time", |_| tokio::time::Instant::now() >= end).await;
     }
 
     fn deleted(run: &Run) -> bool {

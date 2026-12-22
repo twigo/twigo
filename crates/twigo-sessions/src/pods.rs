@@ -70,6 +70,8 @@ pub(crate) struct Subscriptions {
     /// it has listed or waits for a stream slot: the old pods answer until
     /// then.
     next: Option<Following>,
+    /// What [`Subscriptions::lists`] said at the last look.
+    listed: [bool; 3],
 }
 
 enum Following {
@@ -117,6 +119,7 @@ impl Subscriptions {
                 Reach::Owns | Reach::Through(..) => Some(Following::Waiting),
             },
             next: None,
+            listed: [false; 3],
         };
         subscriptions.follow();
         Ok(subscriptions)
@@ -126,10 +129,13 @@ impl Subscriptions {
         &self.target
     }
 
-    /// Whether anything changed since the last look.
+    /// Whether anything changed since the last look: a row, or which of the
+    /// lists are whole, since one that ends with no row changes nothing else.
     pub(crate) fn drain(&mut self) -> bool {
         self.promote();
-        let mut changed = drained(&self.object);
+        let listed = self.lists();
+        let mut changed = std::mem::replace(&mut self.listed, listed) != listed;
+        changed |= drained(&self.object);
         if let Some(controlled) = &self.controlled {
             changed |= drained(controlled);
         }
@@ -140,6 +146,16 @@ impl Subscriptions {
             changed |= drained(pods);
         }
         changed
+    }
+
+    /// Which of its subscriptions have listed: the target, what controls its
+    /// pods, the pods.
+    fn lists(&self) -> [bool; 3] {
+        [
+            self.object.listed(),
+            self.controlled.as_ref().is_some_and(Subscription::listed),
+            matches!(&self.pods, Some(Following::Selector { pods, .. }) if pods.listed()),
+        ]
     }
 
     /// Waits for a change of any subscription.

@@ -1937,7 +1937,7 @@ Extensions add commands, not prefixes.
     The page polls its reads in its own task, so a panic in one ends the page.
     In a quick crash loop the status may name as the previous instance one the kubelet has removed, so that line is read with `previous` only while a new instance runs.
   - Designed with the owner on 2026-11-03 ([research](research/workbench-design.md)), for step 10:
-    - a logs tab follows an owner, not a pod: `deployment auth-api` merges its pods' lines and picks up the new pods of a rollout, since a tab tied to one pod dies with each rollout (lens#8163); watch the log budget (3.2);
+    - a logs tab follows an owner, not a pod: `deployment auth-api` merges its pods' lines and picks up the new pods of a rollout, since a tab tied to one pod dies with each rollout (lens#8163); once its context reaches another cluster, the pods it had leave and that one's join; watch the log budget (3.2);
     - one toolbar: the pods and container, a time range, follow, wrap and timestamps, a level filter, a filter that keeps only matching lines, and apart from it a search that steps through matches as `3 of 5`;
     - a volume histogram above the lines, warnings and errors in their tones, where a drag picks the time range;
     - a narrow pod column of each line's generated suffix, levels read from structured fields, and only warning and error lines tinted;

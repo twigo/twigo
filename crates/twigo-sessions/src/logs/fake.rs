@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures::channel::mpsc;
@@ -20,6 +21,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
 use serde_json::{Value, json};
 use tower::BoxError;
+use twigo_cache::fake::Streams;
 use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_kube::client::{Budgets, Clients, Gate, Options, Pipe};
 
@@ -78,13 +80,17 @@ impl Fake {
         self.state.lock().unwrap()
     }
 
-    pub fn hub(&self) -> (Hub, Arc<Clients>) {
+    pub fn clients(&self) -> Clients {
         let fake = self.clone();
         let service = tower::service_fn(move |request: Request<kube::client::Body>| {
             let fake = fake.clone();
             async move { fake.respond(request).await }
         });
-        let clients = Arc::new(Clients::over(Pipe::new(service), Budgets::default()));
+        Clients::over(Pipe::new(service), Budgets::default())
+    }
+
+    pub fn hub(&self) -> (Hub, Arc<Clients>) {
+        let clients = Arc::new(self.clients());
         let connect: Connect = {
             let clients = Arc::clone(&clients);
             Arc::new(move |_context| {
@@ -104,6 +110,14 @@ impl Fake {
         let config = kube::Config::new(http::Uri::from_static("https://fake.invalid"));
         Clients::piped(&config, gate, Options::default(), Pipe::new(service))
             .expect("a config with no credential builds")
+    }
+
+    /// Its lists come a row at each interval, and end an interval after the
+    /// last.
+    pub fn trickle(&self, every: Duration) {
+        for group in ["", "apps"] {
+            self.pods.streams(group, Streams::Trickle(every));
+        }
     }
 
     pub fn object(&self, group: &str, resource: &str, mut object: Value) {
