@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   Button,
   cn,
@@ -9,7 +9,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@twigo/ui";
-import { useChanges, useWorkbench } from "../react";
+import { useChanges, useReturnFocus, useWorkbench } from "../react";
 import { opensMenu, type Wait } from "../waits/service";
 import { BAR_BUTTON, BAR_BUTTON_LIVE } from "./barButton";
 import { useHandOnFocus } from "./useHandOnFocus";
@@ -30,6 +30,7 @@ export function WaitsButton({
 }) {
   const { waits } = useWorkbench();
   useChanges(waits.changes);
+  const returnFocus = useReturnFocus(waits.open);
   const { list } = waits;
   const [first, ...more] = list;
   if (!first) return null;
@@ -46,14 +47,7 @@ export function WaitsButton({
     </>
   );
   if (copy) return <span className={BAR_BUTTON}>{face}</span>;
-  const said =
-    more.length > 0
-      ? list.map(({ text }) => text)
-      : first.tooltip !== undefined
-        ? [first.tooltip]
-        : folded
-          ? [first.text]
-          : [];
+  const lines = tooltipOf(list, folded);
   return (
     <Held>
       {opensMenu(list) ? (
@@ -63,7 +57,7 @@ export function WaitsButton({
             waits.show(open);
           }}
         >
-          <Told lines={said}>
+          <Told lines={lines}>
             <PopoverTrigger asChild>
               <button
                 type="button"
@@ -77,16 +71,13 @@ export function WaitsButton({
             aria-label="Waiting"
             align="end"
             className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-1.5 text-xs"
+            onCloseAutoFocus={returnFocus}
           >
-            <ul>
-              {list.map((wait) => (
-                <WaitRow key={wait.id} wait={wait} />
-              ))}
-            </ul>
+            <WaitRows list={list} />
           </PopoverContent>
         </Popover>
       ) : first.action ? (
-        <Told lines={said}>
+        <Told lines={lines}>
           <button
             type="button"
             aria-expanded={first.action.expanded}
@@ -97,7 +88,7 @@ export function WaitsButton({
           </button>
         </Told>
       ) : (
-        <Told lines={said}>
+        <Told lines={lines}>
           <span role="status" className={cn(BAR_BUTTON, "text-content")}>
             {face}
           </span>
@@ -105,6 +96,15 @@ export function WaitsButton({
       )}
     </Held>
   );
+}
+
+/** What the tooltip adds to the words: nothing while what they opened hangs right under them, where it would cover it. */
+function tooltipOf(list: readonly Wait[], folded: boolean): readonly string[] {
+  if (list.some(({ action }) => action?.expanded)) return [];
+  const [first, second] = list;
+  if (second) return list.map(({ text }) => text);
+  if (first?.tooltip !== undefined) return [first.tooltip];
+  return folded && first ? [first.text] : [];
 }
 
 /** The button's place while anything waits: the focus it holds as the last thing goes moves to the editor. */
@@ -154,6 +154,22 @@ function WaitIcon({
         className,
       )}
     />
+  );
+}
+
+function WaitRows({ list }: { list: readonly Wait[] }) {
+  const ref = useRef<HTMLUListElement>(null);
+  // A button that ends what waits goes with it, and the focus it held falls to
+  // the page, where no key does anything.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) ref.current?.focus();
+  }, [list]);
+  return (
+    <ul ref={ref} tabIndex={-1} className="outline-none">
+      {list.map((wait) => (
+        <WaitRow key={wait.id} wait={wait} />
+      ))}
+    </ul>
   );
 }
 

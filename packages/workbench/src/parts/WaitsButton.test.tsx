@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Bot, KeyRound } from "lucide-react";
@@ -123,6 +124,38 @@ test("folded, its icon is an image of its words, which the tooltip says, and how
   expect(
     screen.getByRole("button", { name: "An agent asks +1" }).textContent,
   ).toBe(" +1");
+});
+
+test("nothing is said over what its words opened under them", async () => {
+  const show = (expanded: boolean): Wait => ({
+    ...SIGN_IN,
+    action: { label: "Show", run: () => undefined, expanded },
+  });
+  const { now } = await waiting(show(false), ASK);
+  const button = screen.getByRole("button", { name: "Sign-in failed +1" });
+  expect(told(button)).toEqual(["Sign-in failed", "An agent asks"]);
+  now(show(true), ASK);
+  expect(told(button)).toEqual([]);
+});
+
+test("the menu keeps the focus as a row goes with the button that ended it, and gives it back as it closes to what had it before", async () => {
+  const dismiss: Wait = {
+    ...ASK,
+    content: <button type="button">Dismiss</button>,
+  };
+  const { workbench, now } = await waiting(dismiss, SIGN_IN);
+  const back = vi.spyOn(workbench.editors, "returnFocus");
+  const button = screen.getByRole("button", { name: "An agent asks +1" });
+  button.focus();
+  fireEvent.click(button);
+  screen.getByRole("button", { name: "Dismiss" }).focus();
+  now(SIGN_IN, { ...SIGN_IN, id: "c" });
+  expect(menu()?.contains(document.activeElement)).toBe(true);
+  expect(back).not.toHaveBeenCalled();
+  now();
+  await waitFor(() => {
+    expect(back).toHaveBeenCalledExactlyOnceWith(button);
+  });
 });
 
 test("the focus it holds goes to the editor as the last thing goes", async () => {
