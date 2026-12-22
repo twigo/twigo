@@ -10,7 +10,7 @@ Decided 2026-12-04, in the smoke findings pass after P14.
 - A control that shows an icon in place of words shows it as `role="img"` named by what it stands for, and the control takes its name from that content.
 - A menu that shows its choice is named by what it sets, then what it shows: `Rows by health: Failing 3`.
   `ActionDropdown` builds that from its `label` and its `choice`, which is the text the trigger draws.
-- A link or chip that shows part of what it names has a name whose words hold what it shows, in order: `Select namespace, payments +2` for a crumb that shows `payments` and `+2`.
+- A link or chip that shows part of what it names has a name whose words hold what it shows, in order: `Select namespace, payments +2` for a button that shows `payments` and `+2`.
 - Text a control draws in separate flex items has a space between them in the DOM, which the row does not draw, so that text read off the page does not run together.
 - The names of a control that has no text on screen, an `IconButton` or a trigger that shows an icon alone, stay `aria-label`s.
 

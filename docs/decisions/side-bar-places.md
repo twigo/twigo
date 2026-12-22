@@ -11,6 +11,7 @@ The tiles told clusters apart by two letters and a colour, and a kind said how m
 ## Decision
 
 - **One bar as tall as the window**: the opened clusters by name, then one list of places for the active one.
+  Go to stands over them, and what waits for the person under them, while there is any ([decision](window-top-row.md)).
 - **A place is a row that opens an editor.**
   A feature with more to go to adds a row and a page, never a second view of the side bar: port-forwards became a page, and an extension's views will be pages with rows of their own.
 - **Places are data** (`PlaceSource`, `packages/workbench/src/views/registry.ts`): a hook that answers with groups of places for a space.
@@ -30,7 +31,7 @@ The tiles told clusters apart by two letters and a colour, and a kind said how m
   Kinds with no object wait behind `N empty`, but a kind that falls to zero keeps its row until the scope changes, its source loads anew, the space is shown again or the person hides the empty ones.
   A kind that showed before its first number came, and has none, goes behind `N empty` with it, or once the pointer leaves the list.
 - **Whether the side bar shows is the app's**, and hidden it is not mounted, so nothing counts for it.
-  The cluster, its mode and its colour are then in the title bar, and in one place at a time: while the side bar shows, the title bar says none of them, but for the light of a production context along the window's top, which is a cue of its own (ARCHITECTURE 6.4).
+  The cluster, its mode, its colour and its namespaces are then at the start of the window's top row, and in one place at a time: while the side bar shows, the row says none of them ([decision](window-top-row.md)).
 - **A person reads "cluster"** where the code, the kept state and the context keys say space.
 
 ## Why
