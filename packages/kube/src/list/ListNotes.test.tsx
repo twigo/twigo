@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Parts, PartState, ViewState } from "@twigo/protocol";
@@ -14,6 +15,8 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
 import { answering, listed, serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
@@ -47,10 +50,19 @@ const tooltipOf = (text: string) => {
   const note = [...(notes()?.children ?? [])].find(
     ({ textContent }) => textContent === text,
   );
-  if (!note) throw new Error(`no note ${text}`);
-  fireEvent.focus(note);
+  if (!(note instanceof HTMLElement)) throw new Error(`no note ${text}`);
+  act(() => {
+    note.focus();
+  });
   return screen.getByRole("tooltip").textContent;
 };
+
+/** What the strip tells a screen reader. */
+const heard = () =>
+  within(
+    screen.getByRole("button", { name: /to the side bar$/ }).parentElement ??
+      document.body,
+  ).getByRole("status").textContent;
 
 const withParts = (parts: Parts, status?: ViewState) =>
   answering(serving(createFake()), (query) => ({
@@ -104,7 +116,7 @@ test("one row is counted by the kind discovery serves, whichever version it serv
   expect(notes()?.textContent).toBe("1 settings map");
 });
 
-test("with no room for words the rows are their number and the notes the dot of the first, named by them all, which trouble becomes last", () => {
+test("with no room for words the rows are their number and the notes the dot of the first, named by them all, which trouble becomes last", async () => {
   const says = {
     notes: [
       { text: "Forbidden · 1 of 3 namespaces", tone: "error" as const },
@@ -112,7 +124,9 @@ test("with no room for words the rows are their number and the notes the dot of 
     ],
     rows: { total: "79", things: "deployments" },
   };
-  const { rerender } = render(<ListNotes {...says} fold={1} />);
+  const { rerender } = render(<ListNotes {...says} fold={1} />, {
+    wrapper: inWorkbench(await testWorkbench()),
+  });
   expect(screen.getByText("Forbidden · 1 of 3 namespaces")).toBeTruthy();
   expect(screen.getByText("deployments").className).toBe("sr-only");
 
@@ -133,6 +147,7 @@ test("a list that leaves namespaces out says of how many it is, and why on hover
   expect(tooltipOf("1 of 12 namespaces")).toContain(
     "Pods in the 1 namespace these credentials may list; 11 others are left out",
   );
+  expect(heard()).toBe("");
 });
 
 const FORBIDDEN: ViewState = {
@@ -159,6 +174,7 @@ test("a list that has the rows of one namespace says that the others are refused
   expect(tooltipOf("Forbidden · 2 of 3 namespaces")).toContain(
     "auth, payments: You may not watch pods. · server.forbidden",
   );
+  expect(heard()).toBe("Forbidden · 2 of 3 namespaces");
   expect(screen.queryByText("Access denied")).toBeNull();
   expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
 });

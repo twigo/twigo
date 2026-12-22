@@ -8,11 +8,13 @@ import {
   TooltipTrigger,
   type Tone,
 } from "@twigo/ui";
-import { isTrouble, type ListNote, type RowCount } from "./notes";
-
-/** What gives up its words with the room: nothing, all but trouble, and trouble too. */
-export const NOTES_FOLDS = [0, 1, 2] as const;
-export type NotesFold = (typeof NOTES_FOLDS)[number];
+import { useHandOnFocus } from "@twigo/workbench";
+import {
+  isTrouble,
+  type ListNote,
+  type NotesFold,
+  type RowCount,
+} from "./notes";
 
 /**
  * What a list says of itself before its filter, and how many rows it has.
@@ -46,33 +48,35 @@ export function ListNotes({
       {dot ? (
         <Told
           lines={says(...notes.flatMap(({ text, tooltip }) => [text, tooltip]))}
+          className="flex size-4 items-center justify-center"
         >
-          <span className="flex size-4 items-center justify-center">
-            <Dot
-              tone={first.tone ?? "idle"}
-              moves={first.tone !== undefined && !copy}
-              label={notes.map(({ text }) => text).join(", ")}
-            />
-          </span>
+          <Dot
+            tone={first.tone ?? "idle"}
+            moves={first.tone !== undefined && !copy}
+            label={notes.map(({ text }) => text).join(", ")}
+          />
         </Told>
       ) : (
-        notes.map(({ text, tone, tooltip }) => (
-          <Told key={text} lines={says(tooltip)}>
-            <span className="flex items-center gap-1.5">
-              {tone && <Dot tone={tone} moves={!copy} />}
-              <TonedText tone={tone ?? "idle"} className="tabular-nums">
-                {text}
-              </TonedText>
-            </span>
+        notes.map(({ text, tone, tooltip }, index) => (
+          <Told
+            key={index}
+            lines={says(tooltip)}
+            className="flex items-center gap-1.5"
+          >
+            {tone && <Dot tone={tone} moves={!copy} />}
+            <TonedText tone={tone ?? "idle"} className="tabular-nums">
+              {text}
+            </TonedText>
           </Told>
         ))
       )}
       {rows && (
-        <Told lines={folded ? says(`${rows.total} ${rows.things}`) : []}>
-          <span className="tabular-nums">
-            {rows.total}{" "}
-            <span className={cn(folded && "sr-only")}>{rows.things}</span>
-          </span>
+        <Told
+          lines={folded ? says(`${rows.total} ${rows.things}`) : []}
+          className="tabular-nums"
+        >
+          {rows.total}{" "}
+          <span className={cn(folded && "sr-only")}>{rows.things}</span>
         </Told>
       )}
     </div>
@@ -97,20 +101,37 @@ function Dot({
   );
 }
 
+/** Words with more to them, which hover and focus say. */
 function Told({
   lines,
+  className,
   children,
 }: {
   lines: readonly string[];
+  className: string;
   children: ReactNode;
 }) {
-  if (lines.length === 0) return children;
+  const ref = useHandOnFocus<HTMLSpanElement>();
+  const more = lines.length > 0;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent className="wrap-anywhere whitespace-pre-line">
-        {lines.join("\n")}
-      </TooltipContent>
+      <TooltipTrigger asChild>
+        <span
+          ref={ref}
+          {...(more && { tabIndex: 0 })}
+          className={cn(
+            className,
+            "rounded-xs outline-none focus-visible:shadow-[var(--focus-ring)]",
+          )}
+        >
+          {children}
+        </span>
+      </TooltipTrigger>
+      {more && (
+        <TooltipContent className="wrap-anywhere whitespace-pre-line">
+          {lines.join("\n")}
+        </TooltipContent>
+      )}
     </Tooltip>
   );
 }

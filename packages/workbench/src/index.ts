@@ -37,6 +37,7 @@ export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
 export { Watch } from "./watch";
 export { stripKept } from "./parts/strip";
+export { useHandOnFocus } from "./parts/useHandOnFocus";
 export {
   EditorShownContext,
   useActionRoom,

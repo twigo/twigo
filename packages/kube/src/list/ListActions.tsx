@@ -33,8 +33,14 @@ import {
 import { servedAs } from "../discovery";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
-import { ListNotes, NOTES_FOLDS, type NotesFold } from "./ListNotes";
-import { listNotes, rowsOf } from "./notes";
+import { ListNotes } from "./ListNotes";
+import {
+  isTrouble,
+  listNotes,
+  NOTES_FOLDS,
+  rowsOf,
+  type NotesFold,
+} from "./notes";
 import { pinOf } from "./pin";
 import { stageFor } from "./stages";
 
@@ -456,6 +462,13 @@ function Actions({
           else pinned.pin(input.space, pin);
         }}
       />
+      {/* What is wrong and no more: how many rows have loaded moves with each batch. */}
+      <p role="status" className="sr-only">
+        {notes
+          .filter(isTrouble)
+          .map(({ text }) => text)
+          .join(", ")}
+      </p>
     </div>
   );
 }

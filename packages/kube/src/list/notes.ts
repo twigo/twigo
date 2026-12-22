@@ -22,6 +22,10 @@ export interface ListNote {
   readonly tooltip?: string;
 }
 
+/** What gives up its words with the room: nothing, all but trouble, and trouble too. */
+export const NOTES_FOLDS = [0, 1, 2] as const;
+export type NotesFold = (typeof NOTES_FOLDS)[number];
+
 /** Whether a note says that the list is not whole or not up to date, and not only that it takes its time. */
 export const isTrouble = ({ tone }: ListNote): boolean =>
   tone === "warn" || tone === "error";

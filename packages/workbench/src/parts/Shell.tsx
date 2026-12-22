@@ -9,6 +9,7 @@ import { AgentsHost } from "../agents/AgentsHost";
 import { ApprovalHost } from "../approvals/ApprovalHost";
 import { ReportDialog } from "../report/ReportDialog";
 import { ConfirmHost } from "../operations/ConfirmHost";
+import { Announcer } from "./Announcer";
 import { EditorArea } from "./EditorArea";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import { PanelArea } from "./PanelArea";
@@ -98,6 +99,7 @@ export function Shell() {
                 )}
               >
                 <TitleBar />
+                <Announcer />
               </PanelBoundary>
               <PanelBoundary
                 label="Sign in"
