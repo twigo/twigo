@@ -139,7 +139,7 @@ test("nothing that reads text throws, whatever the nesting", () => {
   expect(parseManifest(`a: ${"[".repeat(12000)}\n`)).toMatchObject({
     ok: false,
   });
-}, 20_000);
+});
 
 test("one-line JSON reads in linear time", () => {
   const object = (keys: number) =>
