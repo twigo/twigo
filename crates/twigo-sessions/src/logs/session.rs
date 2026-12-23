@@ -1351,8 +1351,14 @@ mod tests {
         fake.serve("web-1", "web", Some("web-b"), None);
     }
 
+    /// A time after those it gave before, as macOS's clock counts whole microseconds.
+    fn later() -> i64 {
+        std::thread::sleep(std::time::Duration::from_micros(1));
+        now()
+    }
+
     async fn new_up(fake: &Fake, run: &mut Run) {
-        fake.write("web-1", "web", "web-b", now(), "new up");
+        fake.write("web-1", "web", "web-b", later(), "new up");
         until(run, "the new pod's line", |run| {
             texts(run).iter().any(|text| text == "new up")
         })
@@ -1527,7 +1533,7 @@ mod tests {
 
     fn other(text: &str) -> (i64, Kind) {
         (
-            now(),
+            later(),
             Kind::Line {
                 origin: Arc::new(Origin {
                     pod: "web-2".into(),
