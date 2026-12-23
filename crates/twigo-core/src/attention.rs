@@ -156,6 +156,12 @@ impl Reading {
             _ => combine([deployments.status.clone(), read.status].into_iter()),
         };
         let changed = fold || status != self.status || read.state != self.joined;
+        if let Some(changes) = &mut self.changes
+            && answers(&status)
+            && !answers(&self.status)
+        {
+            changes.answered();
+        }
         self.status = status;
         self.joined = read.state;
         self.pods_read = pods_read;
@@ -269,6 +275,11 @@ impl Reading {
                 .map_or(Changes::Reading, |changes| changes.shown().clone()),
         }
     }
+}
+
+/// Whether the cluster gives what the attention reads, with the rows or RBAC's no.
+fn answers(status: &ViewState) -> bool {
+    matches!(status, ViewState::Ready | ViewState::Forbidden { .. })
 }
 
 /// What needs attention now, read once: it waits until the Deployments and the pods have listed or

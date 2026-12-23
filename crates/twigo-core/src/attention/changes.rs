@@ -18,6 +18,7 @@ use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_cache::writes::{HOUR, WriteDecoder};
 use twigo_ipc::{Change, Changes, IpcError};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, Kind, STATEFUL_SETS, Scope};
+use twigo_kube::errors::{self, Class};
 
 use super::Kept;
 use super::causes::{MOST, reference};
@@ -69,10 +70,10 @@ struct Held {
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
 
 impl Hours {
-    /// The writes of `namespaces` of `context`, each list read where its last finished read began
-    /// more than a minute ago or none finished, of the kinds of [`KINDS`], a namespace after
+    /// The writes of `namespaces` of `context`, each list read where its last answered read began
+    /// more than a minute ago or none was answered, of the kinds of [`KINDS`], a namespace after
     /// another where the scope names some, the newest first. What a list refused is left out while
-    /// another's was read.
+    /// another's was read, and a credential that failed for one is not tried for the rest.
     pub(super) async fn of(
         &self,
         hub: &Hub,
@@ -87,7 +88,7 @@ impl Hours {
         let mut items = Vec::new();
         let mut listed = false;
         let mut refused = None;
-        for kind in KINDS {
+        'lists: for kind in KINDS {
             for scope in &scopes {
                 match self
                     .list(hub, context, kind, &kind.resource().path(scope))
@@ -97,7 +98,13 @@ impl Hours {
                         listed = true;
                         items.extend(writes.iter().cloned());
                     }
-                    Err(error) => refused = refused.or(Some(error)),
+                    Err(error) => {
+                        let class = errors::class(error.code);
+                        refused = refused.or(Some(error));
+                        if matches!(class, Class::Credential { .. }) {
+                            break 'lists;
+                        }
+                    }
                 }
             }
         }
@@ -121,7 +128,8 @@ impl Hours {
             return held.read.clone();
         }
         let read = read_list(hub, context, kind, path).await;
-        *held = Some(Held {
+        let answered = !matches!(&read, Err(error) if unanswered(error));
+        *held = answered.then(|| Held {
             until: began + EVERY,
             read: read.clone(),
         });
@@ -143,6 +151,11 @@ impl Hours {
                 .or_default(),
         )
     }
+}
+
+/// Whether a list failed for want of an answer, which RBAC's no is.
+fn unanswered(error: &IpcError) -> bool {
+    errors::class(error.code) != Class::Forbidden
 }
 
 async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
@@ -184,24 +197,43 @@ async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) ->
 /// What an open attention says of the writes: its read, which the item polls, and the fold of what
 /// the read found with the causes and the ReplicaSets.
 pub(super) struct Recent {
+    read: Box<dyn Fn() -> Answer + Send>,
     writes: Writes,
     fresh: bool,
     shown: Changes,
 }
 
+type Answer = BoxFuture<'static, Result<Found, IpcError>>;
+
 enum Writes {
-    Reading(BoxFuture<'static, Result<Found, IpcError>>),
+    Reading(Answer),
     Read(Result<Found, IpcError>),
 }
 
 impl Recent {
     pub(super) fn new(kept: Arc<Kept>, hub: Hub, context: String, namespaces: Vec<String>) -> Self {
+        let asked = Arc::new((kept, hub, context, namespaces));
+        let read = move || {
+            let asked = Arc::clone(&asked);
+            async move {
+                let (kept, hub, context, namespaces) = &*asked;
+                kept.hours.of(hub, context, namespaces).await
+            }
+            .boxed()
+        };
         Self {
-            writes: Writes::Reading(
-                async move { kept.hours.of(&hub, &context, &namespaces).await }.boxed(),
-            ),
+            writes: Writes::Reading(read()),
+            read: Box::new(read),
             fresh: false,
             shown: Changes::Reading,
+        }
+    }
+
+    /// Reads the writes again where no list was answered, now that the cluster answers.
+    pub(super) fn answered(&mut self) {
+        if matches!(&self.writes, Writes::Read(Err(error)) if unanswered(error)) {
+            self.writes = Writes::Reading((self.read)());
+            self.fresh = true;
         }
     }
 

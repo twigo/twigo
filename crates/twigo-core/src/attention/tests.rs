@@ -2648,6 +2648,31 @@ async fn a_scope_whose_lists_all_refuse_says_so_and_one_whose_other_lists_answer
 }
 
 #[tokio::test(start_paused = true)]
+async fn writes_whose_credential_failed_are_read_once_the_cluster_takes_it() {
+    let fake = cluster();
+    written(
+        &fake,
+        "apps",
+        "deployments",
+        "checkout-api",
+        vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
+    );
+    let path = |resource| format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}");
+    let lists = ["deployments", "statefulsets", "daemonsets"].map(path);
+    fake.state().unauthorized.extend(lists);
+    let mut attended = Attended::open(&fake).await;
+    let refused = |attention: &Attention| matches!(attention.changes, Changes::Refused { .. });
+    attended.until("the refusal", refused).await;
+    assert_eq!(metadata_reads(&fake, "statefulsets"), 0, "not tried again");
+
+    fake.state().unauthorized.clear();
+    attended.said.clear();
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
+    assert!(!attended.said.iter().any(refused), "{:?}", attended.said);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_writes_are_read_at_most_once_a_minute_for_a_scope_however_often_it_opens() {
     let fake = cluster();
     written(
