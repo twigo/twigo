@@ -24,7 +24,6 @@ Findings that belong to no step yet.
   - `aws eks get-token` and aws-iam-authenticator run unattended, but an AWS profile with `mfa_serial` or a `credential_process` can prompt; Twigo cannot tell from the exec entry.
   - A plugin that never asks the person and failed for a moment, as before the network is back after a sleep, is not run again with nobody asking, so its lists and its cluster's card say `not signed in` until a view sends a request, as Retry does.
     A run as a window gets the focus, or one at most every half a minute once the API server can be reached, would end that; either may repeat the prompt of such an AWS profile.
-  - A log whose credential failed ends with that error and is not read again (`Outcome::Unauthorized`, `crates/twigo-sessions/src/logs/stream.rs`), so one that met a plugin the person had not trusted yet keeps saying so until it is opened again, while lists, the resources and usage go on by themselves (`Rejected`, `crates/twigo-cache/src/rejected.rs`).
   - On Linux, killing a plugin's process group on a timeout or a cancel may kill a browser `xdg-open` started inside it; not verified.
   - The oidc refresh follows no redirect of the issuer's discovery document or token endpoint, where Go's client follows up to ten.
   - The webview reads whether a plugin may ask the person to sign in when its status changes, not when the login shell's environment does, so an `AAD_LOGIN_METHOD` the shell gains later shows at the next run.

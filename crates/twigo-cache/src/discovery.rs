@@ -17,16 +17,16 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{Discovered, ErrorCode, IpcError, ViewState};
+use twigo_ipc::{Discovered, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
-use twigo_kube::client::{Clients, Cluster, Connections};
+use twigo_kube::client::{Cluster, Connections};
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::errors::{Class, classify};
 use twigo_kube::kubeconfig::Fingerprint;
 
 use crate::hub::{Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
 use crate::metrics::Api;
-use crate::rejected::Rejected;
+use crate::rejected::Refusal;
 use crate::request::Selectors;
 use crate::table::Row;
 
@@ -62,11 +62,11 @@ pub struct Follower {
     /// When the first change since the last fetch came.
     burst: Option<Instant>,
     poll: Instant,
-    /// What the last fetch's failure asks for.
-    failed: Option<Failed>,
-    /// The credential the cluster did not take, and why, which each fetch that
-    /// fails says again until the context's plugin gives another.
-    rejected: Option<(Rejected, IpcError)>,
+    failed: bool,
+    /// Where the cluster took no credential, the next fetch waits as the hub's
+    /// upstreams do, unless the person changes the context's entry or whoever
+    /// follows the context again asks for it (ARCHITECTURE 3.6).
+    refusal: Refusal,
     /// The cluster the last `Pending` named.
     named: Option<Cluster>,
     last: Option<Discovered>,
@@ -75,14 +75,6 @@ pub struct Follower {
     asked: Arc<watch::Sender<()>>,
     /// Whether it was asked since the last fetch began.
     heard: watch::Receiver<()>,
-}
-
-enum Failed {
-    Retry,
-    /// The context's credential failed with these clients: the next waits as
-    /// the hub's upstreams do, unless the person changes the context's entry
-    /// or whoever follows the context again asks for it (ARCHITECTURE 3.6).
-    Credential(Arc<Clients>),
 }
 
 #[derive(Clone)]
@@ -124,8 +116,8 @@ impl Follower {
             due: Vec::new(),
             burst: None,
             poll: Instant::now() + POLL,
-            failed: None,
-            rejected: None,
+            failed: false,
+            refusal: Refusal::default(),
             named: None,
             last: None,
             served: Api::Absent,
@@ -196,17 +188,15 @@ impl Follower {
     }
 
     async fn wait(&mut self) {
-        if let (Some(Failed::Credential(clients)), Some((rejected, _))) =
-            (&self.failed, &self.rejected)
-        {
+        if self.refusal.waits() {
             tokio::select! {
                 () = edited(&mut self.entry) => {}
                 _ = self.heard.changed() => {}
-                () = rejected.wait(clients) => return,
+                () = self.refusal.wait() => return,
             }
             return self.restart().await;
         }
-        let retry = self.failed.is_some().then(|| Instant::now() + RETRY_WITHIN);
+        let retry = self.failed.then(|| Instant::now() + RETRY_WITHIN);
         loop {
             let refused = self.indexes.iter().any(Index::refused);
             let due = self.due.first().copied();
@@ -254,8 +244,8 @@ impl Follower {
             .zip(&self.indexes)
             .any(|(new, old)| new.seen.is_some() && new.seen != old.seen);
         self.indexes = indexes;
-        self.failed = None;
-        self.rejected = None;
+        self.failed = false;
+        self.refusal = Refusal::default();
         if untold {
             self.schedule();
         }
@@ -266,7 +256,7 @@ impl Follower {
     /// asked.
     async fn fetch(&mut self) -> Option<Discovered> {
         if self.heard.borrow_and_update().has_changed() {
-            self.rejected = None;
+            self.refusal = Refusal::default();
         }
         let clients = match self.hub.clients(&self.context).await {
             Ok(clients) => clients,
@@ -275,7 +265,7 @@ impl Follower {
                 self.over = None;
                 self.known = None;
                 self.named = None;
-                return Some(self.failure(error.into_error(), Failed::Retry));
+                return Some(self.failure(error.into_error()));
             }
         };
         self.over = Some(clients.connections().clone());
@@ -297,13 +287,7 @@ impl Follower {
             self.confirmed = false;
         }
         let cached = self.known.as_ref().map(|(_, discovery)| discovery);
-        let tried = Rejected::new(&clients);
-        self.rejected
-            .take_if(|(rejected, _)| !rejected.of(&clients));
-        let api = match self.rejected {
-            Some(_) => clients.kept().api,
-            None => clients.api.clone(),
-        };
+        let tried = self.refusal.next(&clients);
         let refreshed = tokio::select! {
             biased;
             () = edited(&mut self.entry) => {
@@ -313,7 +297,7 @@ impl Follower {
                 return None;
             }
             () = clients.connections().abandoned() => return None,
-            refreshed = Discovery::refresh(&api, cached) => refreshed,
+            refreshed = Discovery::refresh(&tried.clients.api, cached) => refreshed,
         };
         match refreshed {
             Ok(None) => self.confirmed = true,
@@ -324,31 +308,15 @@ impl Follower {
             }
             Err(error) => {
                 let class = match &error {
-                    Error::Request(request) => Some(classify(request)),
-                    _ => None,
+                    Error::Request(request) => classify(request),
+                    _ => Class::Refused,
                 };
-                // Who does not answer says nothing of the credential.
-                let answered = !matches!(class, Some(Class::Credential { .. } | Class::Transient));
-                self.rejected.take_if(|_| answered);
-                let error = IpcError::from(&error);
-                // One that found no credential kept does not say why.
-                let unsaid = error.code == ErrorCode::CredentialsNotKept;
-                let why = match &self.rejected {
-                    Some((rejected, why)) if unsaid || !rejected.replaced() => why.clone(),
-                    _ => error,
-                };
-                let failed = match class {
-                    Some(Class::Credential { .. }) => {
-                        self.rejected = Some((tried, why.clone()));
-                        Failed::Credential(clients)
-                    }
-                    _ => Failed::Retry,
-                };
-                return Some(self.failure(why, failed));
+                let why = self.refusal.failed(tried, class, IpcError::from(&error));
+                return Some(self.failure(why));
             }
         }
-        self.failed = None;
-        self.rejected = None;
+        self.failed = false;
+        self.refusal = Refusal::default();
         let (cluster, discovery) = self.known.as_ref().expect("refreshed or revalidated");
         Some(Discovered::Ready {
             cluster: cluster.as_str().to_owned(),
@@ -358,8 +326,8 @@ impl Follower {
 
     /// The resources the server last answered, a failed refresh
     /// notwithstanding, or the failure when it answered none.
-    fn failure(&mut self, error: IpcError, failed: Failed) -> Discovered {
-        self.failed = Some(failed);
+    fn failure(&mut self, error: IpcError) -> Discovered {
+        self.failed = true;
         match &self.known {
             Some((cluster, discovery)) if self.confirmed => Discovered::Ready {
                 cluster: cluster.as_str().to_owned(),

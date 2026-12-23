@@ -17,10 +17,12 @@ use twigo_core::testing::{self, Cluster};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
     Access, AccessQuery, Ack, Attention, Cell, Changes, CompareRevisions, CompareWorkloadRevisions,
-    ComparedPart, ContextAuth, Discovered, Environment, ErrorCode, ForwardTarget, Gvr, ListBatch,
-    ListQuery, MetricsState, ObjectParts, ObjectQuery, OpenObject, OpenRelease, PlanRequest,
-    PluginStatus, ReleaseListQuery, ReleaseParts, ReleaseRef, ResourceRef, SchemaQuery, SetParts,
-    SetWindow, ShellPod, Sort, SpaceScope, SubscriptionId, ViewState, WorkloadRef,
+    ComparedPart, Containers, ContextAuth, Discovered, Environment, ErrorCode, ForwardTarget, Gvr,
+    LevelFilter, ListBatch, ListQuery, LogSource, LogTarget, LogView, LogWindow, MetricsState,
+    ObjectParts, ObjectQuery, OpenLogs, OpenObject, OpenRelease, PlanRequest, PluginStatus,
+    ReleaseListQuery, ReleaseParts, ReleaseRef, ResourceRef, SchemaQuery, SetLogWindow, SetParts,
+    SetWindow, ShellPod, Since, Sort, SpaceScope, StreamState, SubscriptionId, ViewState,
+    WorkloadRef,
 };
 
 use crate::Plugin;
@@ -330,6 +332,51 @@ async fn opens_home(core: &Started, main: &Arc<Window>) -> mpsc::UnboundedReceiv
     said
 }
 
+async fn opens_log(core: &Started, main: &Arc<Window>) -> mpsc::UnboundedReceiver<StreamState> {
+    let target = LogTarget {
+        space: "kind-p".to_owned(),
+        gvr: core_resource("pods"),
+        namespace: "a".to_owned(),
+        name: "p".to_owned(),
+    };
+    let source = LogSource {
+        containers: Containers::Default,
+        pods: None,
+        since: Since::Start,
+        previous: false,
+    };
+    let view = LogView {
+        level: LevelFilter::All,
+        filter: None,
+        search: None,
+        range: None,
+    };
+    let request = OpenLogs {
+        target,
+        source,
+        view,
+    };
+    let (sender, mut sent) = mpsc::unbounded_channel();
+    let id = core
+        .logs_open(main, request, move |batch| sender.send(batch).is_ok())
+        .await
+        .unwrap();
+    let window = LogWindow::Tail { count: 10 };
+    main.logs_set_window(SetLogWindow { id, window }).unwrap();
+    let (says, said) = mpsc::unbounded_channel();
+    let page = Arc::clone(main);
+    tokio::spawn(async move {
+        while let Some(batch) = sent.recv().await {
+            let _closed = page.logs_ack(Ack { id, seq: batch.seq });
+            let pods = batch.pods.into_iter().flatten();
+            for container in pods.flat_map(|pod| pod.containers) {
+                let _unheard = says.send(container.stream);
+            }
+        }
+    });
+    said
+}
+
 /// Pods in `count` namespaces, whose usage the cluster takes no credential for, and where it is
 /// read.
 fn refused_usage(fake: &Fake, count: usize) -> Vec<String> {
@@ -597,6 +644,63 @@ async fn the_home_reads_the_writes_a_failed_sign_in_left_out_by_itself_and_runs_
     while let Some(code) = left_out().await {
         assert_ne!(code, ErrorCode::CredentialsNotKept);
     }
+    assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
+}
+
+#[tokio::test]
+async fn a_log_a_failed_sign_in_stopped_is_read_on_by_itself_and_runs_no_plugin() {
+    let log = "/api/v1/namespaces/a/pods/p/log";
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let running = json!({ "name": "web", "containerID": "web-a", "state": { "running": {} } });
+    fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "metadata": { "name": "p", "namespace": "a", "uid": "uid-p" },
+            "spec": { "containers": [{ "name": "web" }] },
+            "status": { "phase": "Running", "containerStatuses": [running] },
+        }),
+    );
+    answer(fake, &[log], Some(StatusCode::UNAUTHORIZED));
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &["a"]).await;
+    pods.until(ViewState::Ready, None).await;
+
+    plugin.fail(true);
+    let mut stream = opens_log(&core, &main).await;
+    let mut failures = Vec::new();
+    while failures.is_empty() {
+        if let StreamState::Error { error } = testing::next(&mut stream).await {
+            failures.push(error.code);
+        }
+    }
+    a_minute_of_watches(fake).await;
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
+
+    plugin.fail(false);
+    tried(fake, &[log], signs_in(&core, &main)).await;
+    tried_unasked(fake, &[log]).await;
+    answer(fake, &[log], None);
+    tried_unasked(fake, &[log]).await;
+    loop {
+        match testing::next(&mut stream).await {
+            StreamState::Error { error } => failures.push(error.code),
+            StreamState::Following => break,
+            _ => {}
+        }
+    }
+    failures.dedup();
+    assert_eq!(
+        failures,
+        [
+            ErrorCode::CredentialsPluginFailed,
+            ErrorCode::ServerUnauthorized
+        ]
+    );
     assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
 }
 

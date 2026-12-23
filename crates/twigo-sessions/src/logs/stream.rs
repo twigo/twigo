@@ -21,7 +21,7 @@ use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use twigo_cache::hub::{Hub, backoff};
+use twigo_cache::hub::{Hub, Refusal, backoff};
 use twigo_ipc::{ErrorCode, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
 use twigo_kube::errors::{Class, classify};
@@ -168,17 +168,6 @@ enum Outcome {
     /// (`GetKubeletContainerLogs`, kubernetes v1.37.0), as when it has
     /// removed the container already.
     Unreadable(IpcError),
-    /// Rejected credentials: retrying would run a plugin by itself.
-    Unauthorized(IpcError),
-}
-
-/// How a request or a connect that failed ends a read: rejected credentials
-/// stop it, anything else is waited out.
-fn refused(error: IpcError, class: Class) -> Outcome {
-    match class {
-        Class::Credential { .. } => Outcome::Unauthorized(error),
-        class => Outcome::Failed { error, class },
-    }
 }
 
 /// What the rest of an old instance's log held of the lines read.
@@ -294,6 +283,7 @@ pub async fn run(stream: Stream, mut pod: watch::Receiver<Arc<Value>>, events: &
         stream,
         backoff: backoff(),
         resume: Resume::default(),
+        refusal: Refusal::default(),
     };
     if reader.stream.previous {
         reader.previous(&mut pod, events).await;
@@ -306,6 +296,7 @@ struct Reader {
     stream: Stream,
     backoff: ExponentialBackoff,
     resume: Resume,
+    refusal: Refusal,
 }
 
 impl Reader {
@@ -436,12 +427,6 @@ impl Reader {
                         .await;
                     self.pause(pod).await;
                 }
-                Outcome::Unauthorized(error) => {
-                    events
-                        .send(Event::State(StreamState::Error { error }))
-                        .await;
-                    return;
-                }
             }
         }
     }
@@ -492,8 +477,8 @@ impl Reader {
     /// reads as the previous one once a later one runs, from `from` while
     /// the resume holds no line, up to `before`, the time of the later
     /// one's first line, and tries again while the cluster cannot be
-    /// reached and the status names `old`, but not once the pod's channel
-    /// closed. The lines it holds back, before the latest one read, it
+    /// reached or takes no credential and the status names `old`, but not
+    /// once the pod's channel closed. The lines it holds back, before the latest one read, it
     /// neither sends nor counts, so a rest that holds none of the lines
     /// read, or that it gives up, leaves the resume to the instance they
     /// came from.
@@ -520,7 +505,7 @@ impl Reader {
                 // final.
                 Outcome::Failed {
                     error,
-                    class: Class::Transient,
+                    class: Class::Transient | Class::Credential { .. },
                 } => {
                     events
                         .send(Event::State(StreamState::Error { error }))
@@ -607,19 +592,22 @@ impl Reader {
                         .await;
                     self.pause(pod).await;
                 }
-                Outcome::Unauthorized(error) => {
-                    events
-                        .send(Event::State(StreamState::Error { error }))
-                        .await;
-                    return;
-                }
             }
         }
     }
 
-    /// Waits for the pod to change, or the backoff; not at all once the
-    /// pod's channel has closed, which the read loops then find gone.
+    /// Waits for the pod to change, or the backoff; after a read refused for
+    /// its credential, as [`Refusal`] says and through the pod's changes, none
+    /// of which brings another. Not at all once the pod's channel has closed,
+    /// which the read loops then find gone.
     async fn pause(&mut self, pod: &mut watch::Receiver<Arc<Value>>) {
+        if self.refusal.waits() {
+            tokio::select! {
+                () = self.refusal.wait() => {}
+                () = left(pod) => {}
+            }
+            return;
+        }
         let delay = self
             .backoff
             .next()
@@ -646,14 +634,21 @@ impl Reader {
             Ok(clients) => clients,
             Err(cause) => {
                 let class = cause.class();
-                return refused(cause.into_error(), class);
+                let error = cause.into_error();
+                return Outcome::Failed { error, class };
             }
         };
-        tokio::select! {
+        let tried = self.refusal.next(&clients);
+        let outcome = tokio::select! {
             biased;
             () = clients.connections().abandoned() => Outcome::Cut,
-            outcome = self.read_over(&clients, kind, from, before, events) => outcome,
-        }
+            outcome = self.read_over(&tried.clients, kind, from, before, events) => outcome,
+        };
+        let Outcome::Failed { error, class } = outcome else {
+            return outcome;
+        };
+        let error = self.refusal.failed(tried, class, error);
+        Outcome::Failed { error, class }
     }
 
     async fn read_over(
@@ -721,8 +716,14 @@ impl Reader {
         };
         let lines = match opened {
             Ok(lines) => lines,
-            Err(error) => return refused(twigo_kube::errors::request(&error), classify(&error)),
+            Err(error) => {
+                return Outcome::Failed {
+                    error: twigo_kube::errors::request(&error),
+                    class: classify(&error),
+                };
+            }
         };
+        self.refusal = Refusal::default();
         events.send(Event::State(StreamState::Following)).await;
         let mut lines = std::pin::pin!(lines);
         let mut fresh = false;
@@ -857,6 +858,10 @@ fn gone(pod: &watch::Receiver<Arc<Value>>) -> bool {
     pod.has_changed().is_err()
 }
 
+async fn left(pod: &mut watch::Receiver<Arc<Value>>) {
+    while pod.changed().await.is_ok() {}
+}
+
 /// Waits until the status names another instance of the container than
 /// `id`, the one a read started for; never once the pod's channel has
 /// closed, so a read under way ends by itself.
@@ -873,11 +878,13 @@ async fn moved_off(pod: &mut watch::Receiver<Arc<Value>>, container: &str, id: &
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use serde_json::json;
+    use tokio::time::Instant;
     use tokio_util::task::AbortOnDropHandle;
-    use twigo_cache::hub::Connect;
+    use twigo_cache::hub::{Connect, ConnectError, RETRY_WITHIN};
     use twigo_ipc::ErrorKind;
 
     use super::resume::{SECOND, second};
@@ -1052,6 +1059,10 @@ mod tests {
         move |followed| followed.entries().iter().any(|each| each == entry)
     }
 
+    fn failed(kind: ErrorKind) -> impl Fn(&Followed) -> bool {
+        move |followed| matches!(followed.state(), Some(StreamState::Error { error }) if error.kind == kind)
+    }
+
     /// web-a writes lines 1 to 3 into an open follow, whose connection
     /// then dies; meanwhile web-a writes 4 and 5 and crashes, and the
     /// kubelet starts web-b.
@@ -1111,18 +1122,22 @@ mod tests {
         assert_eq!(followed.ends(), [T0 + 5 * SECOND]);
     }
 
+    type Fails = fn(&Fake, &str, &str);
+
     #[tokio::test(start_paused = true)]
     async fn a_rest_the_kubelet_cannot_give_at_once_is_read_once_it_can() {
-        let fake = Fake::default();
-        let followed = cut_across_a_restart(&fake).await;
-        fake.fail_previous("web-1", "web");
-        followed.tell(restarted("web-b", "web-a"));
-        followed.until("the new instance", has("web-b 12")).await;
-        assert_eq!(followed.entries(), ACROSS);
-        let unavailable = followed.events.lock().unwrap().iter().any(|event| {
-            matches!(event, Event::State(StreamState::Error { error }) if error.kind == ErrorKind::Unavailable)
-        });
-        assert!(unavailable);
+        for (fails, kind) in [
+            (Fake::fail_previous as Fails, ErrorKind::Unavailable),
+            (Fake::reject, ErrorKind::Unauthorized),
+        ] {
+            let fake = Fake::default();
+            let followed = cut_across_a_restart(&fake).await;
+            fails(&fake, "web-1", "web");
+            followed.tell(restarted("web-b", "web-a"));
+            followed.until("the error", failed(kind)).await;
+            followed.until("the new instance", has("web-b 12")).await;
+            assert_eq!(followed.entries(), ACROSS);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1140,23 +1155,24 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_rest_the_kubelet_cannot_give_is_given_up_once_the_status_names_others() {
-        let fake = Fake::default();
-        let followed = cut_across_a_restart(&fake).await;
-        fake.fail_previous("web-1", "web");
-        followed.tell(restarted("web-b", "web-a"));
-        followed
-            .until("the error", |followed| {
-                matches!(followed.state(), Some(StreamState::Error { .. }))
-            })
-            .await;
-        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-c", 21..=21);
-        followed.tell(restarted("web-c", "web-b"));
-        followed.until("the latest instance", has("web-c 21")).await;
-        assert_eq!(
-            followed.entries(),
-            ["web-a 1", "web-a 2", "web-a 3", "ended", "web-c 21"]
-        );
+        for (fails, kind) in [
+            (Fake::fail_previous as Fails, ErrorKind::Unavailable),
+            (Fake::reject, ErrorKind::Unauthorized),
+        ] {
+            let fake = Fake::default();
+            let followed = cut_across_a_restart(&fake).await;
+            fails(&fake, "web-1", "web");
+            followed.tell(restarted("web-b", "web-a"));
+            followed.until("the error", failed(kind)).await;
+            fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+            numbered(&fake, "web-c", 21..=21);
+            followed.tell(restarted("web-c", "web-b"));
+            followed.until("the latest instance", has("web-c 21")).await;
+            assert_eq!(
+                followed.entries(),
+                ["web-a 1", "web-a 2", "web-a 3", "ended", "web-c 21"]
+            );
+        }
     }
 
     const MS: i64 = 1_000_000;
@@ -1769,25 +1785,77 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn rejected_credentials_end_a_stream_with_their_error_and_no_other_read() {
-        for previous in [false, true] {
+    async fn a_log_refused_for_its_credential_is_asked_for_again_within_a_minute() {
+        for (previous, line) in [(false, "web-b 11"), (true, "web-a 1")] {
             let fake = Fake::default();
             fake.serve("web-1", "web", Some("web-b"), Some("web-a"));
             numbered(&fake, "web-a", 1..=1);
             numbered(&fake, "web-b", 11..=11);
+            fake.stop("web-1", "web", "web-a");
             fake.reject("web-1", "web");
             let followed = Followed::new(&fake, restarted("web-b", "web-a"), previous);
-            followed.until("finished", Followed::finished).await;
-            assert!(
-                matches!(
-                    followed.state(),
-                    Some(StreamState::Error { error }) if error.kind == ErrorKind::Unauthorized
-                ),
-                "{:?}",
-                followed.state()
-            );
-            assert!(followed.entries().is_empty(), "{:?}", followed.entries());
+            followed
+                .until("the refusal", failed(ErrorKind::Unauthorized))
+                .await;
+            let refused = Instant::now();
+            followed.until("its line", has(line)).await;
+            let after = refused.elapsed().as_secs();
+            assert!((29..=60).contains(&after), "{after} s");
+            assert_eq!(fake.reads().len(), 2);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_that_leaves_ends_the_wait_of_its_refused_stream() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        numbered(&fake, "web-a", 1..=2);
+        let mut followed = Followed::new(&fake, web(running(), json!({})), false);
+        followed.until("two lines", has("web-a 2")).await;
+        fake.reject("web-1", "web");
+        fake.strand("web-1", "web");
+        followed.cut();
+        followed
+            .until("the refusal", failed(ErrorKind::Unauthorized))
+            .await;
+        followed.tell(web(crashed("web-a"), json!({})));
+        let left = Instant::now();
+        followed.leave();
+        followed.until("finished", Followed::finished).await;
+        assert!(left.elapsed() < Duration::from_secs(1));
+        assert_eq!(followed.entries(), ["web-a 1", "web-a 2", "ended"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_log_whose_clients_could_not_be_had_is_read_once_they_are() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        numbered(&fake, "web-a", 1..=1);
+        let clients = Arc::new(fake.clients());
+        let trusted = Arc::new(AtomicBool::new(false));
+        let connect: Connect = {
+            let (clients, trusted) = (Arc::clone(&clients), Arc::clone(&trusted));
+            Arc::new(move |_context| {
+                let had = if trusted.load(Ordering::Relaxed) {
+                    Ok(Arc::clone(&clients))
+                } else {
+                    let error = IpcError::new(ErrorCode::CredentialsUntrusted, "not trusted yet");
+                    let class = Class::Credential { unanswered: false };
+                    Err(ConnectError::new(error, class))
+                };
+                Box::pin(async move { had })
+            })
+        };
+        let pod = web(running(), json!({}));
+        let followed = Followed::through(Hub::new(connect), clients, pod, Since::Start, false);
+        followed
+            .until("the refusal", failed(ErrorKind::Unauthorized))
+            .await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        trusted.store(true, Ordering::Relaxed);
+        let since = Instant::now();
+        followed.until("its line", has("web-a 1")).await;
+        assert!(since.elapsed() <= RETRY_WITHIN);
     }
 
     #[tokio::test(start_paused = true)]

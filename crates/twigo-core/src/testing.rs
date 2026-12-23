@@ -425,7 +425,9 @@ impl Cluster {
                         "/openapi/v3" => Bytes::from_static(INDEX),
                         "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
                         "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
-                        path if path.ends_with("/log") => {
+                        path if path.ends_with("/log")
+                            && !fake.state().unauthorized.contains(path) =>
+                        {
                             let sent = (tokio::time::Instant::now(), request.uri().to_string());
                             fake.state().requests.push(sent);
                             let held = stall.enter();

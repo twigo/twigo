@@ -859,13 +859,60 @@ mod tests {
             !matches!(failed.0, ViewState::Error { .. }),
             "the tab is not what failed"
         );
-        let said: Vec<_> = events
-            .lines()
-            .into_iter()
-            .filter(|line| line["fields"]["message"] == "a log stream ended in error")
-            .collect();
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert_eq!(said[0]["fields"]["code"], "internal.panic");
+        assert_eq!(unread(&events), ["internal.panic"]);
+    }
+
+    fn unread(events: &twigo_log::Captured) -> Vec<String> {
+        let lines = events.lines().into_iter();
+        lines
+            .filter(|line| line["fields"]["message"] == "a log cannot be read")
+            .map(|line| line["fields"]["code"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_that_asks_again_says_its_error_until_it_is_answered() {
+        let events = twigo_log::capture();
+        let fake = Fake::default();
+        fake.pod(web(false));
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let (hub, _) = fake.hub();
+        let mut run = Run::new(hub, "kind-test".to_owned(), request("web-1"))
+            .await
+            .unwrap();
+        until(&mut run, "its stream", |run| {
+            states(run) == [StreamState::Following]
+        })
+        .await;
+        let (_, id) = run.streams.running().next().unwrap();
+        let failed = StreamState::Error {
+            error: IpcError::new(ErrorCode::ServerUnavailable, "the cluster is down"),
+        };
+        let mut said = Vec::new();
+        for state in [
+            failed.clone(),
+            StreamState::Connecting,
+            failed.clone(),
+            StreamState::Connecting,
+            StreamState::Following,
+            StreamState::Connecting,
+        ] {
+            run.streams.send(id, Event::State(state));
+            run.tick();
+            said.extend(states(&run));
+        }
+        assert_eq!(
+            said,
+            [
+                failed.clone(),
+                failed.clone(),
+                failed.clone(),
+                failed,
+                StreamState::Following,
+                StreamState::Connecting,
+            ]
+        );
+        assert_eq!(unread(&events), ["server.unavailable"]);
     }
 
     #[tokio::test(start_paused = true)]
