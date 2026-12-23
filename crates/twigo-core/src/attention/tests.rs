@@ -2703,66 +2703,71 @@ fn whole(attention: &Attention) -> bool {
 }
 
 #[tokio::test(start_paused = true)]
-async fn each_list_of_writes_is_read_again_until_the_cluster_answers_it_while_its_other_lists_stand()
- {
+async fn a_list_of_writes_that_was_not_read_is_asked_for_again_while_the_others_stand() {
     let fake = cluster();
     for (resource, manager, age) in [("deployments", "helm", 10), ("statefulsets", "ci", 5)] {
         let write = managed(manager, "Apply", None, &minutes(age), true);
         written(&fake, "apps", resource, "web", vec![write]);
     }
     let [_, stateful_sets, daemon_sets] = lists_of_writes();
-    fake.state().no_endpoints.insert(stateful_sets);
-    fake.state().forbidden.insert(daemon_sets);
+    fake.state().forbidden.insert(stateful_sets);
+    fake.state().no_endpoints.insert(daemon_sets);
     let mut attended = Attended::open(&fake).await;
     attended.drain_for(Duration::from_secs(1)).await;
     let last = attended.said.last().unwrap();
     assert_eq!(last.status, ViewState::Ready);
     assert_eq!(managers(read(last).1), ["helm"]);
-    assert!(unread(last).is_some_and(|code| code != ErrorCode::ServerForbidden));
+    assert_eq!(unread(last), Some(ErrorCode::ServerForbidden));
 
     attended.said.clear();
-    let asked = metadata_reads(&fake, "daemonsets");
-    for minute in 0..5 {
-        if minute == 4 {
-            fake.state().no_endpoints.clear();
-        }
+    let asked = metadata_reads(&fake, "statefulsets");
+    for _ in 0..5 {
         attended.drain_for(Duration::from_secs(60)).await;
         fake.bookmark();
     }
+    let asked = metadata_reads(&fake, "statefulsets") - asked;
+    assert!(
+        (4..=10).contains(&asked),
+        "asked for {asked} times in five minutes"
+    );
+    assert_eq!(attended.said, [], "nothing changed");
+
+    {
+        let mut state = fake.state();
+        state.forbidden.clear();
+        state.no_endpoints.clear();
+    }
+    attended.drain_for(Duration::from_secs(61)).await;
     let stood = |said: &Attention| said.status == ViewState::Ready;
     assert!(attended.said.iter().all(stood), "{:?}", attended.said);
     let last = attended.said.last().unwrap();
+    assert!(whole(last), "{last:?}");
     assert_eq!(managers(read(last).1), ["ci", "helm"]);
-    assert_eq!(unread(last), Some(ErrorCode::ServerForbidden));
     assert_eq!(metadata_reads(&fake, "deployments"), 1);
-    assert_eq!(
-        metadata_reads(&fake, "daemonsets"),
-        asked,
-        "RBAC's no stands"
-    );
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_an_api_server_refused_as_it_started_is_read_once_it_answers_the_watches() {
-    let fake = cluster();
-    let write = managed("helm", "Apply", None, &minutes(10), true);
-    written(&fake, "apps", "deployments", "web", vec![write]);
-    fake.state().forbidden.extend(lists_of_writes());
-    let mut attended = Attended::open(&fake).await;
-    attended.drain_for(Duration::from_secs(300)).await;
-    let last = attended.said.last().unwrap();
-    assert!(matches!(last.status, ViewState::Forbidden { .. }));
-    assert_eq!(unread(last), Some(ErrorCode::ServerForbidden));
-    let asked = metadata_reads(&fake, "daemonsets");
-    assert!(asked <= 2, "asked for {asked} times in five minutes");
+async fn what_an_api_server_refused_as_it_started_is_read_as_soon_as_it_answers_the_watches() {
+    let whose_own_pause_may_end_first = 10;
+    for _ in 0..whose_own_pause_may_end_first {
+        let fake = cluster();
+        let write = managed("helm", "Apply", None, &minutes(10), true);
+        written(&fake, "apps", "deployments", "web", vec![write]);
+        fake.state().forbidden.extend(lists_of_writes());
+        let mut attended = Attended::open(&fake).await;
+        attended.drain_for(Duration::from_secs(5)).await;
+        let last = attended.said.last().unwrap();
+        assert!(matches!(last.status, ViewState::Forbidden { .. }));
+        assert_eq!(unread(last), Some(ErrorCode::ServerForbidden));
 
-    fake.state().forbidden.clear();
-    let answered = |attention: &Attention| attention.status == ViewState::Ready;
-    attended.until("the cluster answers", answered).await;
-    attended.drain_for(Duration::from_secs(1)).await;
-    let last = attended.said.last().unwrap();
-    assert!(whole(last), "{last:?}");
-    assert_eq!(managers(read(last).1), ["helm"]);
+        fake.state().forbidden.clear();
+        let answered = |attention: &Attention| attention.status == ViewState::Ready;
+        attended.until("the cluster answers", answered).await;
+        attended.drain_for(Duration::from_secs(1)).await;
+        let last = attended.said.last().unwrap();
+        assert!(whole(last), "{last:?}");
+        assert_eq!(managers(read(last).1), ["helm"]);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -2807,9 +2812,14 @@ async fn the_home_says_that_writes_are_missing_where_the_credential_goes_between
         state.plugin_timed_out = false;
         state.body_takes = Duration::from_secs(10);
     }
-    while metadata_reads(&fake, "deployments") == 0 {
-        attended.drain_for(Duration::from_secs(1)).await;
-    }
+    let asked_again = async {
+        while metadata_reads(&fake, "deployments") == 0 {
+            attended.drain_for(Duration::from_secs(1)).await;
+        }
+    };
+    timeout(Duration::from_secs(120), asked_again)
+        .await
+        .expect("the lists are asked for again");
     fake.state().credential_not_kept = true;
     attended.clients.connections().retire();
     attended.said.clear();
@@ -2821,6 +2831,17 @@ async fn the_home_says_that_writes_are_missing_where_the_credential_goes_between
     for said in attended.said.iter().filter(read) {
         assert_eq!(unread(said), Some(ErrorCode::CredentialsPluginTimeout));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_namespace_named_twice_says_each_write_once() {
+    let fake = cluster();
+    let write = managed("helm", "Apply", None, &minutes(10), true);
+    written(&fake, "apps", "deployments", "web", vec![write]);
+    let twice = [NAMESPACE, NAMESPACE];
+    let mut attended = Attended::open_in(&fake, Budgets::default(), &twice).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(managers(read(&attention).1), ["helm"]);
 }
 
 #[tokio::test(start_paused = true)]

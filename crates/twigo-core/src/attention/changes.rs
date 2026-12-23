@@ -3,7 +3,7 @@
 //! asked for until it is read and then not again for a minute, however often the home shows, and
 //! folded with the causes and the ReplicaSets that the item reads.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::pending;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -147,19 +147,12 @@ async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str, ke
 pub(super) struct Recent {
     asked: Arc<Asked>,
     /// What came of each of its lists, in their order; none before the first reads have ended.
-    came: Vec<Option<Result<(), Failed>>>,
+    came: Vec<Option<Result<(), IpcError>>>,
     /// What the lists that were read found, the newest write first.
     items: Vec<Item>,
     reads: Reads,
     fresh: bool,
     shown: Changes,
-}
-
-/// Why a list was not read, and whether the next reads ask for it again.
-#[derive(Clone)]
-struct Failed {
-    error: IpcError,
-    again: bool,
 }
 
 struct Asked {
@@ -173,7 +166,7 @@ enum Reads {
     /// Lists by their place, which the item polls, and whether what the attention follows came to
     /// be answered since they began.
     UnderWay(BoxFuture<'static, Vec<(usize, Read)>>, bool),
-    /// The lists to ask for again are read then.
+    /// The lists that were not read are asked for again then.
     Due(Instant),
     Done,
 }
@@ -184,6 +177,7 @@ impl Recent {
         let scopes: Vec<Scope> = if namespaces.is_empty() {
             vec![Scope::Cluster]
         } else {
+            let namespaces = BTreeSet::from_iter(namespaces);
             namespaces.into_iter().map(Scope::Namespace).collect()
         };
         let lists: Vec<_> = KINDS
@@ -211,20 +205,16 @@ impl Recent {
         recent
     }
 
-    /// The lists that the next reads ask for.
+    /// The lists that were not read.
     fn left(&self) -> impl Iterator<Item = usize> {
         self.came
             .iter()
             .enumerate()
-            .filter(|(_, came)| match came {
-                None => true,
-                Some(Ok(())) => false,
-                Some(Err(failed)) => failed.again,
-            })
+            .filter(|(_, came)| !matches!(came, Some(Ok(()))))
             .map(|(at, _)| at)
     }
 
-    /// Reads the lists that are left, one after another; a credential that failed for one has
+    /// Asks for the lists that are left, one after another; a credential that failed for one has
     /// failed for those after it.
     fn read(&mut self, kept: bool) {
         let asked = Arc::clone(&self.asked);
@@ -260,12 +250,9 @@ impl Recent {
                     self.items.extend(writes.iter().cloned());
                     *came = Some(Ok(()));
                 }
-                // It does not say why none is kept, as the failure before it does.
+                // It says less than the failure before it.
                 Err(error) if error.code == ErrorCode::CredentialsNotKept && came.is_some() => {}
-                Err(error) => {
-                    let again = answered_since || errors::class(error.code) != Class::Forbidden;
-                    *came = Some(Err(Failed { error, again }));
-                }
+                Err(error) => *came = Some(Err(error)),
             }
         }
         self.items
@@ -279,19 +266,13 @@ impl Recent {
         self.fresh = true;
     }
 
-    /// Asks again for each list that was not read, since the cluster answers what the attention
-    /// follows: at once, or as the reads under way end. RBAC's no is asked for again only then, as
-    /// an API server that has just started says it for a while of what it allows.
+    /// Asks again for the lists that were not read, at once or as the reads under way end, since
+    /// the cluster has come to answer what the attention follows.
     pub(super) fn answered(&mut self) {
-        let came = self.came.iter_mut().flatten();
-        for failed in came.filter_map(|came| came.as_mut().err()) {
-            failed.again = true;
-        }
-        let left = self.left().next().is_some();
         match &mut self.reads {
             Reads::UnderWay(_, answered_since) => *answered_since = true,
-            reads if left => *reads = Reads::Due(Instant::now()),
-            _ => {}
+            Reads::Due(due) => *due = Instant::now(),
+            Reads::Done => {}
         }
     }
 
@@ -344,8 +325,7 @@ impl Recent {
     /// start of each cause, by the uid of its workload.
     pub(super) fn fold(&mut self, owners: &Owners, started: &HashMap<Box<str>, Timestamp>) {
         let mut came = self.came.iter().flatten();
-        let failed = came.clone().find_map(|came| came.as_ref().err());
-        let refused = failed.map(|failed| failed.error.clone());
+        let refused = came.clone().find_map(|came| came.as_ref().err()).cloned();
         self.shown = match refused {
             _ if came.any(Result::is_ok) => {
                 fold(&self.items, refused, owners, started, Instant::now())
