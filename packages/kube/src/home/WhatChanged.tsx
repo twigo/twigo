@@ -83,7 +83,7 @@ export const WhatChanged = memo(function WhatChanged({
         <p className="text-xs text-support">
           <ErrorMessage
             error={changes.refused}
-            lead="Some lists were not read: "
+            lead="Some writes may be missing: "
           />
         </p>
       )}

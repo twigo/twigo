@@ -332,11 +332,16 @@ impl Streams {
                     taken.restarts.push((Arc::clone(origin), restarting));
                 }
                 Event::State(state) => {
+                    // One that asks again says its error until it is answered.
                     if let Some(running) = key.and_then(|key| self.running.get_mut(&key))
                         && running.state != state
+                        && !matches!(
+                            (&running.state, &state),
+                            (StreamState::Error { .. }, StreamState::Connecting)
+                        )
                     {
                         if let StreamState::Error { error } = &state {
-                            tracing::warn!(code = %error.code, "a log stream ended in error");
+                            tracing::warn!(code = %error.code, "a log cannot be read");
                         }
                         running.state = state;
                         taken.changed = true;

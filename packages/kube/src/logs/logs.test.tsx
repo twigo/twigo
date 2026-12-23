@@ -171,6 +171,12 @@ test("entries become lines and markers: a level's tone, the current mark, a cras
   expect(
     lineItem({ ...ended, restarting: "2026-11-03T10:40:59Z" }, options),
   ).toMatchObject({ text: "Container api exited with code 1 (Error)" });
+  expect(
+    lineItem(
+      { ...ended, exitCode: null, reason: null, restarting: null },
+      options,
+    ),
+  ).toMatchObject({ tone: "idle", text: "Container api exited" });
   const joined: LogEntry = {
     type: "joined",
     id: 6,

@@ -1,10 +1,14 @@
 //! A credential of a context that its cluster did not take (ARCHITECTURE 3.2): what asks again
-//! with nobody asking, an upstream, the reviews of all namespaces, the resources and the usage,
-//! waits and says alike.
+//! with nobody asking, an upstream, the reviews of all namespaces, the resources, the usage and a
+//! log, waits and says alike.
+
+use std::sync::Arc;
 
 use tokio::sync::watch;
+use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::{Build, Clients};
 use twigo_kube::credentials::Status;
+use twigo_kube::errors::Class;
 
 use crate::upstream::{refusal_pause, rest};
 
@@ -65,5 +69,68 @@ impl Rejected {
             () = rest(clients, refusal_pause()) => {}
             () = replaced => {}
         }
+    }
+}
+
+/// A try of a reader that asks again by itself, as [`Refusal::next`] makes it.
+pub struct Try {
+    pub clients: Arc<Clients>,
+    rejected: Rejected,
+}
+
+/// What such a reader keeps of the last credential refused to it, with why, which it says until a
+/// try is answered.
+#[derive(Default)]
+pub struct Refusal {
+    stands: Option<(Try, IpcError)>,
+    /// The last try was refused, and not only left unanswered.
+    waits: bool,
+}
+
+impl Refusal {
+    /// The next try over the context's `clients`: while the refusal stands, only with the
+    /// credential they keep. What other clients met says nothing of these.
+    pub fn next(&mut self, clients: &Arc<Clients>) -> Try {
+        self.stands
+            .take_if(|(refused, _)| !refused.rejected.of(clients));
+        let rejected = Rejected::new(clients);
+        let clients = match self.stands {
+            Some(_) => Arc::new(clients.kept()),
+            None => Arc::clone(clients),
+        };
+        Try { clients, rejected }
+    }
+
+    /// What the reader says of `tried`, which failed as `class` with `error`.
+    pub fn failed(&mut self, tried: Try, class: Class, error: IpcError) -> IpcError {
+        self.waits = matches!(class, Class::Credential { .. });
+        // Who does not answer says nothing of the credential.
+        if !self.waits && class != Class::Transient {
+            self.stands = None;
+        }
+        // One that found no credential kept does not say why.
+        let unsaid = error.code == ErrorCode::CredentialsNotKept;
+        let why = match &self.stands {
+            Some((refused, why)) if unsaid || !refused.rejected.replaced() => why.clone(),
+            _ => error,
+        };
+        if self.waits {
+            self.stands = Some((tried, why.clone()));
+        }
+        why
+    }
+
+    /// Whether the last try was refused, so that the next waits as [`Refusal::wait`] does.
+    pub fn waits(&self) -> bool {
+        self.waits
+    }
+
+    /// Waits once for each refusal, so that a reader which then cannot have the context's clients
+    /// waits as after any failure.
+    pub async fn wait(&mut self) {
+        if let Some((refused, _)) = &self.stands {
+            refused.rejected.wait(&refused.clients).await;
+        }
+        self.waits = false;
     }
 }

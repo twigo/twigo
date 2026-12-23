@@ -63,6 +63,8 @@ struct Container {
     follow_fails: bool,
     /// The next read is refused, as for rejected credentials.
     rejects: bool,
+    /// What it says after the lines of each read, which it then ends.
+    says: Option<String>,
 }
 
 #[derive(Default)]
@@ -202,6 +204,11 @@ impl Fake {
         instance.followers.clear();
     }
 
+    /// The kubelet can read a removed instance's log again.
+    pub fn restore(&self, pod: &str, container: &str, instance: &str) {
+        self.state().instance(pod, container, instance).removed = false;
+    }
+
     pub fn rotate(&self, pod: &str, container: &str, instance: &str) {
         self.state()
             .instance(pod, container, instance)
@@ -250,6 +257,10 @@ impl Fake {
 
     pub fn reject(&self, pod: &str, container: &str) {
         self.state().container(pod, container).rejects = true;
+    }
+
+    pub fn says(&self, pod: &str, container: &str, says: Option<&str>) {
+        self.state().container(pod, container).says = says.map(str::to_owned);
     }
 
     /// The next read of a container breaks after `lines` lines.
@@ -339,6 +350,7 @@ impl State {
         };
         let breaks = served.breaks.take();
         let holds = std::mem::take(&mut served.holds);
+        let says = served.says.clone();
         let instance = served.instances.entry(id).or_default();
         if instance.removed {
             let gone = "failed to try resolving symlinks in path \"/var/log/pods/0.log\": lstat /var/log/pods/0.log: no such file or directory\n";
@@ -372,6 +384,10 @@ impl State {
             return body;
         }
         lines.iter().for_each(send);
+        if let Some(says) = says {
+            send(&Bytes::from(says));
+            return body;
+        }
         if holds {
             self.stranded.push(sender);
             return body;

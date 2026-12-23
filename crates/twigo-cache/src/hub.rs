@@ -53,6 +53,7 @@ use crate::upstream::{Clock, Spec};
 use registry::Registry;
 use subscription::settle;
 
+pub use crate::rejected::{Refusal, Try};
 pub use crate::upstream::{Connect, ConnectError, RETRY_WITHIN, backoff, refusal_pause};
 pub use access::{allows, authorized_in};
 pub use join::{Join, Read as JoinRead, Through};

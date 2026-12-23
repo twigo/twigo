@@ -353,8 +353,8 @@ total: number,
  */
 writes: Array<Change>, 
 /**
- * The first refusal of a list that was left out while another's was read, so that the
- * writes are not all of them.
+ * The first refusal of a list whose last read failed, so that the writes may not be all of
+ * them.
  */
 refused: IpcError | null, } | { "state": "refused", error: IpcError, };
 
@@ -1526,9 +1526,14 @@ styles: Array<TextStyle>,
  */
 marks: Array<TextRange>, } | { "type": "ended", id: number, pod: string, container: string, 
 /**
- * RFC 3339.
+ * RFC 3339; where the pod's status no longer says how it ended, the
+ * start of the first later instance that it names.
  */
-time: string, exitCode: number | null, reason: string | null, 
+time: string, 
+/**
+ * None where the pod's status no longer says it.
+ */
+exitCode: number | null, reason: string | null, 
 /**
  * RFC 3339, when the kubelet starts it again, in a crash loop's
  * back-off. The kubelet tells it only once the back-off's waiting

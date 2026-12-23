@@ -58,11 +58,12 @@ pub enum Changes {
         total: u32,
         /// The newest 20 and the writes marked as before a cause, the newest first.
         writes: Vec<Change>,
-        /// The first refusal of a list that was left out while another's was read, so that the
-        /// writes are not all of them.
+        /// The first refusal of a list whose last read failed, so that the writes may not be all of
+        /// them.
         refused: Option<IpcError>,
     },
-    /// None of the lists that hold the writes was read, the first for this reason.
+    /// The last read of every list that holds the writes failed, the first for this reason, and no
+    /// write that one found before is of the last hour.
     Refused { error: IpcError },
 }
 

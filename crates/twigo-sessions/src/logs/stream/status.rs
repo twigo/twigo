@@ -54,6 +54,26 @@ impl<'a> Status<'a> {
         .find(|terminated| terminated["containerID"] == id)
     }
 
+    /// When the first of the instances it names after `id` began; where it
+    /// names `id` no more, all but `older` came after it.
+    pub fn next(&self, id: &str, older: Option<&str>) -> Option<&'a str> {
+        let state = &self.0["state"];
+        let named = [
+            &self.0["lastState"]["terminated"],
+            &state["terminated"],
+            &state["running"],
+        ];
+        let is = |state: &Value, id: &str| state["containerID"] == id;
+        let later = named
+            .iter()
+            .position(|state| is(state, id))
+            .map_or(0, |at| at + 1);
+        named[later..]
+            .iter()
+            .filter(|state| older.is_none_or(|older| !is(state, older)))
+            .find_map(|state| start_of(state))
+    }
+
     pub fn waiting(&self) -> Option<String> {
         self.0["state"]["waiting"]["reason"]
             .as_str()
@@ -70,6 +90,22 @@ impl<'a> Status<'a> {
     }
 }
 
+/// When an instance began, by its state. One that the container runtime could
+/// not start ended as it began, and has the Unix epoch for its start.
+fn start_of(state: &Value) -> Option<&str> {
+    ["startedAt", "finishedAt"]
+        .into_iter()
+        .filter_map(|key| state[key].as_str())
+        .find(|at| second_of(at) > Some(0))
+}
+
+/// The second that a status names in RFC 3339, in nanoseconds since the Unix
+/// epoch.
+pub fn second_of(time: &str) -> Option<i64> {
+    let at: jiff::Timestamp = time.parse().ok()?;
+    i64::try_from(at.as_nanosecond()).ok()
+}
+
 /// Whether the kubelet has an instance of the container to read: the
 /// previous one, or the one it reads now.
 pub fn readable(pod: &Value, container: &str, previous: bool) -> bool {
@@ -82,14 +118,19 @@ pub fn readable(pod: &Value, container: &str, previous: bool) -> bool {
     })
 }
 
+/// Whether the pod is done, so that none of its containers runs again.
+pub fn is_over(pod: &Value) -> bool {
+    matches!(
+        pod["status"]["phase"].as_str(),
+        Some("Succeeded" | "Failed")
+    )
+}
+
 /// Whether the kubelet runs the container again after it ended with
 /// `exit_code`: as the pod's restart policy says, a sidecar always, an init
 /// container only after a failure, none once the pod is done or deleted.
 pub fn restarts(pod: &Value, container: &str, exit_code: Option<i64>) -> bool {
-    let phase = pod["status"]["phase"].as_str();
-    if matches!(phase, Some("Succeeded" | "Failed"))
-        || pod["metadata"]["deletionTimestamp"].is_string()
-    {
+    if is_over(pod) || pod["metadata"]["deletionTimestamp"].is_string() {
         return false;
     }
     let spec = &pod["spec"];

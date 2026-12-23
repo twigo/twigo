@@ -228,8 +228,10 @@ pub enum LogEntry {
         id: u64,
         pod: String,
         container: String,
-        /// RFC 3339.
+        /// RFC 3339; where the pod's status no longer says how it ended, the
+        /// start of the first later instance that it names.
         time: String,
+        /// None where the pod's status no longer says it.
         exit_code: Option<i32>,
         reason: Option<String>,
         /// RFC 3339, when the kubelet starts it again, in a crash loop's

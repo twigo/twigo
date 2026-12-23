@@ -1,4 +1,4 @@
-//! The case `home`: the admin's space with nothing open but its home, held for 60 s
+//! The case `home`: the admin's space with nothing open but its home, held for 70 s
 //! (`apps/desktop/bench/home.ts`).
 
 use serde::Deserialize;
@@ -29,7 +29,7 @@ struct Results {
 pub struct Home {
     results: Results,
     memory: Vec<Sample>,
-    /// The API server's `/metrics` before the app started and at the end of the 60 s.
+    /// The API server's `/metrics` before the app started and at the end of the 70 s.
     apiserver: (String, String),
 }
 

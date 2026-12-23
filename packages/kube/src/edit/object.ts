@@ -667,6 +667,25 @@ function tabInIndentation(
   return column < first[0].length - 1;
 }
 
+type Collection = CST.BlockMap | CST.BlockSequence | CST.FlowCollection;
+
+/** Every item under a node with the collection that holds it, in the text's order. `CST.visit` finds that collection from the document down for each item, which is slow in text that nests deeply. */
+function* itemsUnder(
+  root: CST.Token | undefined,
+): Generator<readonly [CST.CollectionItem, Collection]> {
+  const left: (readonly [CST.CollectionItem, Collection])[] = [];
+  const add = (token: CST.Token | null | undefined) => {
+    if (!token || !("items" in token)) return;
+    for (const item of [...token.items].reverse()) left.push([item, token]);
+  };
+  add(root);
+  for (let next = left.pop(); next; next = left.pop()) {
+    yield next;
+    add(next[0].value);
+    add(next[0].key);
+  }
+}
+
 const TAB_AFTER = new Set(["seq-item-ind", "explicit-key-ind"]);
 const TAB_AFTER_COLON = new Set(["map-value-ind"]);
 
@@ -699,19 +718,15 @@ function scannerProblem(
         !/^(?:[ \t\r\n]|$)/.test(text.charAt(offset + source.length)),
     );
   const NO_SPACE = "Kubectl refuses a tag that has no space after it.";
-  let found: Problem | undefined;
   for (const token of tokens) {
     if (token.type !== "document") continue;
     const rootTag = glued(token.start);
     if (rootTag) return { message: NO_SPACE, offset: rootTag.offset };
-    CST.visit(token, (item, path) => {
-      if (path.length === 0) return undefined;
-      const parent = CST.visit.parentCollection(token, path);
+    for (const [item, parent] of itemsUnder(token.value)) {
       const collection = parent.type;
       const tag = glued(item.start) ?? glued(item.sep);
       if (tag) {
-        found = { message: NO_SPACE, offset: tag.offset };
-        return CST.visit.BREAK;
+        return { message: NO_SPACE, offset: tag.offset };
       }
       const blockMap = collection === "block-map";
       const block = blockMap || collection === "block-seq";
@@ -730,14 +745,13 @@ function scannerProblem(
             ? undefined
             : tabAfter(item.sep, TAB_AFTER_COLON));
         if (tabbed) {
-          found = {
+          return {
             message: "Kubectl refuses a tab after this indicator.",
             offset: tabbed.offset,
           };
-          return CST.visit.BREAK;
         }
       }
-      if (!blockMap && collection !== "flow-collection") return undefined;
+      if (!blockMap && collection !== "flow-collection") continue;
       const colon = item.sep?.find(({ type }) => type === "map-value-ind");
       if (
         !blockMap &&
@@ -748,12 +762,11 @@ function scannerProblem(
             item.start.slice(index).some(({ type }) => type === "newline"),
         )
       ) {
-        found = {
+        return {
           message:
             "Kubectl refuses a key whose tag or anchor is on a line above it.",
           offset: item.start[0]?.offset ?? 0,
         };
-        return CST.visit.BREAK;
       }
       if (explicit) {
         if (
@@ -762,27 +775,25 @@ function scannerProblem(
             lines.linePos(colon.offset).col !==
               lines.linePos(explicit.offset).col)
         ) {
-          found = {
+          return {
             message:
               "A ? key needs its : on a line of its own, in the same column.",
             offset: explicit.offset,
           };
-          return CST.visit.BREAK;
         }
-        return undefined;
+        continue;
       }
       if (
         item.key &&
         "source" in item.key &&
         /[\n\u2028\u2029]/.test(item.key.source)
       ) {
-        found = {
+        return {
           message: item.key.source.includes("\n")
             ? "Kubectl refuses a key that spans lines."
             : SEPARATOR_MESSAGE,
           offset: item.key.offset,
         };
-        return CST.visit.BREAK;
       }
       const colonIndex = item.sep?.findIndex(
         ({ type }) => type === "map-value-ind",
@@ -793,15 +804,12 @@ function scannerProblem(
         item.sep?.slice(0, colonIndex).some(({ type }) => type === "newline") &&
         item.key
       ) {
-        found = {
+        return {
           message: "Kubectl refuses a key whose : is not on its line.",
           offset: item.key.offset,
         };
-        return CST.visit.BREAK;
       }
-      return undefined;
-    });
-    if (found) return found;
+    }
   }
   let body = 0;
   for (const match of text.matchAll(/^ *\t/gm)) {

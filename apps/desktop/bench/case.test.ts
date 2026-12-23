@@ -286,7 +286,7 @@ test("the home's Needs attention is painted at its first rows, or at its words t
   }
 });
 
-test("the home case times its Needs attention from the space's opening, holds the home until the harness's samples fall 45 to 55 s after it, and reports what was drawn", async () => {
+test("the home case times its Needs attention from the space's opening, holds the home until the harness's samples fall 45 to 55 s after it and past its second read of the writes, and reports what was drawn", async () => {
   vi.spyOn(performance, "now").mockReturnValue(20_000);
   const steps: string[] = [];
   vi.mocked(sleep).mockImplementation((ms) => {
@@ -328,6 +328,7 @@ test("the home case times its Needs attention from the space's opening, holds th
     expect(steps).toEqual([
       "sleep 17000",
       "steady",
+      "sleep 10000",
       "sleep 25000",
       "visible",
       "sleep 30000",
