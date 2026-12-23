@@ -23,5 +23,6 @@ paths:
 - There is no title bar ([decision](../../docs/decisions/window-top-row.md)): the tabs are the window's top row, which starts with the cluster, its mode and its namespaces only while the side bar is hidden, and is never tinted.
 - There is no status bar ([decision](../../docs/decisions/no-status-bar.md)): what is so of a cluster is said on its card, what is so of a list before its filter (`listNotes`), and what waits for the person at the side bar's foot, or at the end of the window's top row while the bar is hidden, as a `Wait` of a registered source, beside the sessions of a hidden panel, only while there is any.
   A source answers from its `changes` alone, since what it said is kept until one of them moves.
+- A control that comes and goes hands on the focus it holds, which would fall to the page: it stands in `Held`, or `useHandOnFocus` gives its ref in a component that goes with it.
 - Nothing in sight says that a cluster is connected, so a view that reads one tells `Connections` when its stream is lost (`useLost`), and only while it hears of the cluster.
 - A person reads "cluster" where the code, the kept state and the context keys say space.
