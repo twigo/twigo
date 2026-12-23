@@ -8,6 +8,7 @@
 //! gives the revision it returns to the next number.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use http::Method;
 use serde_json::{Map, Value, json};
@@ -115,22 +116,21 @@ struct Chosen {
 /// view follows them; a list the cluster refuses is the history's problem.
 pub(crate) async fn revisions(core: &Core, request: WorkloadRef) -> Result<History, IpcError> {
     let WorkloadRef { space, target } = request;
-    let target = workload(core, &space, target)?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    let object = get(&clients, &target.path).await?;
-    Ok(match listed(&clients, &object).await {
-        Ok(objects) => History {
-            revisions: revisions::revisions(&object, &objects),
-            problem: None,
-        },
-        Err(problem) => History {
-            revisions: Vec::new(),
-            problem: Some(problem),
-        },
-    })
+    let target = &workload(core, &space, target)?;
+    let read = |clients: Arc<Clients>| async move {
+        let object = get(&clients, &target.path).await?;
+        Ok(match listed(&clients, &object).await {
+            Ok(objects) => History {
+                revisions: revisions::revisions(&object, &objects),
+                problem: None,
+            },
+            Err(problem) => History {
+                revisions: Vec::new(),
+                problem: Some(problem),
+            },
+        })
+    };
+    core.hub.over(&target.context, read).await?
 }
 
 /// The workload a rollback acts on, of a kind that has revisions.
@@ -182,19 +182,18 @@ pub(crate) async fn compare(
         from,
         to,
     } = request;
-    let target = workload(core, &space, target)?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    let object = get(&clients, &target.path).await?;
-    let held = Held::of(&target, &object)?;
-    let (from, to) =
-        futures::try_join!(held.revision(&clients, &from), held.revision(&clients, &to))?;
-    Ok(ComparedTemplates {
-        from: revisions::normalised(&from.template),
-        to: revisions::normalised(&to.template),
-    })
+    let (target, from, to) = (&workload(core, &space, target)?, &from, &to);
+    let read = |clients: Arc<Clients>| async move {
+        let object = get(&clients, &target.path).await?;
+        let held = Held::of(target, &object)?;
+        let (from, to) =
+            futures::try_join!(held.revision(&clients, from), held.revision(&clients, to))?;
+        Ok(ComparedTemplates {
+            from: revisions::normalised(&from.template),
+            to: revisions::normalised(&to.template),
+        })
+    };
+    core.hub.over(&target.context, read).await?
 }
 
 /// A workload as a rollback holds it, to read its revisions by name.

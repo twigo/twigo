@@ -11,7 +11,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, sleep_until};
-use twigo_cache::hub::{ConnectError, Hub};
+use twigo_cache::hub::Hub;
 use twigo_cache::once;
 use twigo_cache::owners::Owners;
 use twigo_cache::request::{Collection, Format, Selectors};
@@ -159,16 +159,16 @@ fn unanswered(error: &IpcError) -> bool {
 }
 
 async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
-    let clients = hub
-        .clients(context)
-        .await
-        .map_err(ConnectError::into_error)?;
-    let collection = Collection {
+    let collection = &Collection {
         path,
         format: Format::Metadata,
         selectors: Selectors::NONE,
     };
-    let read = once::paged_in(&clients, &collection, &mut WriteDecoder, usize::MAX, &Pool).await?;
+    let read = hub
+        .over(context, |clients| async move {
+            once::paged_in(&clients, collection, &mut WriteDecoder, usize::MAX, &Pool).await
+        })
+        .await??;
     let (now, since) = (Timestamp::now(), Instant::now());
     let mut items = Vec::new();
     for object in read.items {

@@ -711,32 +711,36 @@ impl Core {
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
-        let clients = self
-            .clients(context)
-            .await
-            .map_err(|e| IpcError::from(&e))?;
-        let info = clients
-            .api
-            .apiserver_version()
-            .await
-            .map_err(|e| twigo_kube::errors::request(&e))?;
-        let version = twigo_kube::release::cluster_version(info);
-        self.connections
-            .note_version(context, &clients, &version.git_version);
-        Ok(version)
+        let read = |clients: Arc<Clients>| async move {
+            let info = clients
+                .api
+                .apiserver_version()
+                .await
+                .map_err(|e| twigo_kube::errors::request(&e))?;
+            let version = twigo_kube::release::cluster_version(info);
+            self.connections
+                .note_version(context, &clients, &version.git_version);
+            Ok(version)
+        };
+        self.hub.over(context, read).await?
     }
 
     /// The JSON Schema of a kind in a space's cluster, from the OpenAPI
     /// document of its group/version (ARCHITECTURE 3.6), which is dropped
     /// once the schema is made.
     pub async fn schema(&self, query: SchemaQuery) -> Result<String, IpcError> {
-        let context = self.context(&query.space)?;
-        let clients = self
-            .clients(&context)
-            .await
-            .map_err(|e| IpcError::from(&e))?;
-        self.schema_with(&clients, query.group, query.version, query.kind)
-            .await
+        let SchemaQuery {
+            space,
+            group,
+            version,
+            kind,
+        } = query;
+        let context = self.context(&space)?;
+        let read = |clients: Arc<Clients>| {
+            let (group, version, kind) = (group.clone(), version.clone(), kind.clone());
+            async move { self.schema_with(&clients, group, version, kind).await }
+        };
+        self.hub.over(&context, read).await?
     }
 
     /// The JSON Schema of a kind, read with `clients`, as [`Core::schema`]

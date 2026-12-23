@@ -261,12 +261,11 @@ pub(crate) async fn containers(
         pod,
     } = request;
     let context = core.context(&space)?;
-    let object = pods(context.clone(), namespace, pod)?;
-    let clients = core
-        .clients(&context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    let live = get(&clients, &object.path).await?;
+    let path = &pods(context.clone(), namespace, pod)?.path;
+    let live = core
+        .hub
+        .over(&context, |clients| async move { get(&clients, path).await })
+        .await??;
     offered(&live)
 }
 

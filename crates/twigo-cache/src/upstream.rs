@@ -90,6 +90,12 @@ impl ConnectError {
     }
 }
 
+impl From<ConnectError> for IpcError {
+    fn from(error: ConnectError) -> Self {
+        error.into_error()
+    }
+}
+
 /// The time now, which stamps what the server answers.
 pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 

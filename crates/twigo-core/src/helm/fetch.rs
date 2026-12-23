@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -66,12 +67,14 @@ pub(crate) async fn decoded<T: Send + 'static>(
     kept: bool,
     decode: fn(&Stored<'_>) -> Result<T, IpcError>,
 ) -> Result<T, Failed> {
-    let clients = hub.clients(context).await.map_err(|cause| {
+    let read = |clients: Arc<Clients>| async move {
+        let clients = if kept { &clients.kept() } else { &*clients };
+        fetched(clients, namespace, name).await
+    };
+    let fetched = hub.over(context, read).await.map_err(|cause| {
         let class = cause.class();
         Failed::Request(cause.into_error(), class)
-    })?;
-    let clients = if kept { &clients.kept() } else { &*clients };
-    let fetched = fetched(clients, namespace, name).await?;
+    })??;
     decoding(twigo_panic::blocking(move || fetched.decode(decode))).await
 }
 

@@ -670,12 +670,12 @@ impl Core {
 
     async fn read_target(&self, context: &str, target: &ForwardTarget) -> Result<Value, IpcError> {
         let resource = Resource::new(target.gvr.clone(), true);
-        let path = resource.object_path(Some(&target.namespace), &target.name)?;
-        let clients = self
-            .clients(context)
-            .await
-            .map_err(|error| IpcError::from(&error))?;
-        actions::get(&clients, &path).await
+        let path = &resource.object_path(Some(&target.namespace), &target.name)?;
+        self.hub
+            .over(context, |clients| async move {
+                actions::get(&clients, path).await
+            })
+            .await?
     }
 
     async fn bind(&self, key: &Key, local: u16) -> Result<Bound, IpcError> {

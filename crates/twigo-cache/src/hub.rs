@@ -176,6 +176,24 @@ impl Hub {
         (self.inner.connect)(ContextName::new(context)).await
     }
 
+    /// What `read` gives over the context's clients, for what is read once
+    /// and no upstream follows: asked anew over the next clients as soon as
+    /// they replace those it runs over, which may reach another cluster.
+    pub async fn over<F: Future>(
+        &self,
+        context: &str,
+        read: impl Fn(Arc<Clients>) -> F,
+    ) -> Result<F::Output, ConnectError> {
+        loop {
+            let clients = self.clients(context).await?;
+            tokio::select! {
+                biased;
+                () = clients.connections().abandoned() => {}
+                read = read(Arc::clone(&clients)) => return Ok(read),
+            }
+        }
+    }
+
     /// How many named namespaces a list of the context may take an upstream
     /// each for, a quarter of the watches the context may hold now.
     async fn share(&self, context: &str) -> Result<usize, ConnectError> {

@@ -312,20 +312,25 @@ async fn logs(
 /// The pod's container to read, from one read of the pod; none where the pod is gone or none
 /// crashed.
 async fn container(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<Crashed>, Class> {
-    let clients = hub.clients(context).await.map_err(|error| error.class())?;
-    let path = PODS
+    let path = &PODS
         .resource()
         .path(&Scope::Namespace(pod.namespace.to_string()));
-    let read = once::named(
-        &clients,
-        &path,
-        Format::Object,
-        &pod.name,
-        &mut ObjectDecoder::new(),
-        &Here,
-    )
-    .await
-    .map_err(|error| errors::class(error.code))?;
+    let read = hub
+        .over(context, |clients| async move {
+            let mut decoder = ObjectDecoder::new();
+            once::named(
+                &clients,
+                path,
+                Format::Object,
+                &pod.name,
+                &mut decoder,
+                &Here,
+            )
+            .await
+        })
+        .await
+        .map_err(|error| error.class())?
+        .map_err(|error| errors::class(error.code))?;
     Ok(read
         .and_then(|read| serde_json::from_str::<Value>(read.json.get()).ok())
         .and_then(|object| crashed(&object)))
