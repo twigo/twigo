@@ -222,12 +222,17 @@ fn writes(data: &Path, plugin: &Plugin) {
 /// Has the kubeconfig name `plugin` in place of the last, which the person trusts too.
 async fn names(core: &Started, data: &Path, plugin: &Plugin) {
     writes(data, plugin);
-    let digest = loop {
-        if let [found] = &core.review().await.plugins[..] {
-            break found.plugin.digest.clone();
+    let review = async {
+        loop {
+            if let [found] = &core.review().await.plugins[..] {
+                return found.plugin.digest.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
     };
+    let digest = tokio::time::timeout(Duration::from_secs(10), review)
+        .await
+        .expect("the kubeconfig is read again within ten seconds");
     core.trust_plugins(vec![digest]).unwrap();
 }
 
@@ -941,7 +946,7 @@ async fn a_list_rbac_refused_since_has_the_plugin_run_for_the_next_refusal_of_it
     let runs = plugin.runs();
 
     answer(fake, &[SECRETS], Some(StatusCode::UNAUTHORIZED));
-    a_minute_passes().await;
+    tried_unasked(fake, &[SECRETS]).await;
     secrets.until(ViewState::Unauthorized, None).await;
     assert_eq!(plugin.runs(), runs + 1);
 }
@@ -1027,7 +1032,7 @@ async fn usage_refused_for_the_credential_runs_the_plugin_once_for_each_who_asks
     fake.state().unauthorized.remove(everywhere);
     tried_unasked(fake, &[everywhere]).await;
     fake.state().unauthorized.insert(everywhere.to_owned());
-    a_minute_passes().await;
+    tried_unasked(fake, &[everywhere]).await;
     testing::until("and one for the next refusal", || plugin.runs() == 6).await;
 }
 
@@ -1191,7 +1196,7 @@ async fn usage_runs_no_plugin_the_kubeconfig_names_no_more_as_the_window_comes_b
 
         windows.focus("main", false);
         answer(fake, &[path], Some(StatusCode::UNAUTHORIZED));
-        a_minute_passes().await;
+        tried_unasked(fake, &[path]).await;
         let waits = |status: &PluginStatus| matches!(status, PluginStatus::Waiting);
         plugin_is(&core, &main, waits).await;
         pods.shows(0..1, in_view);
@@ -1237,7 +1242,7 @@ async fn usage_the_plugin_runs_for_is_asked_for_again_though_its_rows_went() {
 
     windows.focus("main", false);
     refuses(first);
-    a_minute_passes().await;
+    tried_unasked(fake, &[first]).await;
     plugin_is(&core, &main, waits).await;
     takes_it();
     pods.shows(1..2, true);
@@ -1253,7 +1258,7 @@ async fn usage_the_plugin_runs_for_is_asked_for_again_though_its_rows_went() {
 
     plugin.hold(true);
     refuses(next);
-    a_minute_passes().await;
+    tried_unasked(fake, &[next]).await;
     testing::until("it runs after the 401", || plugin.runs() == 3).await;
     takes_it();
     pods.shows(1..2, false);
@@ -1267,7 +1272,7 @@ async fn usage_the_plugin_runs_for_is_asked_for_again_though_its_rows_went() {
     takes_it();
     tried_unasked(fake, &[next]).await;
     refuses(next);
-    a_minute_passes().await;
+    tried_unasked(fake, &[next]).await;
     plugin_is(&core, &main, waits).await;
     main.list_unsubscribe(pods.id).unwrap();
     tokio::time::sleep(a_flush).await;
@@ -1312,10 +1317,10 @@ async fn usage_runs_the_plugin_for_the_next_refusal_only_once_the_cluster_took_i
         (Some(StatusCode::FORBIDDEN), MetricsState::Forbidden, 4),
     ] {
         answer(fake, &paths, answers);
-        a_minute_passes().await;
+        tried_unasked(fake, &[scrolled]).await;
         pods.until(ViewState::Ready, Some(says)).await;
         answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
-        a_minute_passes().await;
+        tried_unasked(fake, &[scrolled]).await;
         testing::until("it runs for the next refusal", || plugin.runs() == runs).await;
         pods.until(ViewState::Ready, Some(MetricsState::Unavailable))
             .await;
@@ -1448,7 +1453,7 @@ async fn an_open_release_the_cluster_refused_runs_no_plugin_by_itself_nor_after_
         tried_unasked(fake, &paths).await;
     }
     answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
-    a_minute_passes().await;
+    tried_unasked(fake, &paths).await;
     testing::until("it runs for the next refusal", || plugin.runs() > runs).await;
 }
 
