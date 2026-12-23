@@ -8,6 +8,7 @@ import {
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
 import { scopeWords } from "../spaces/scope";
+import { useHandOnFocus } from "./useHandOnFocus";
 
 /** A namespace's characters that its cut leaves. */
 const FLOOR = 16;
@@ -32,6 +33,7 @@ export function ScopePicker({
 }) {
   const { spaces, quickAccess } = useWorkbench();
   useChanges(spaces.changes);
+  const ref = useHandOnFocus<HTMLButtonElement>();
   const space = spaces.active;
   if (!space) return null;
   const { namespaces } = spaces.state(space.id);
@@ -62,6 +64,7 @@ export function ScopePicker({
     <Tooltip>
       <TooltipTrigger asChild>
         <button
+          ref={ref}
           type="button"
           aria-label={`Select namespace, ${folded && count > 0 ? `${String(count)}: ${all}` : shown}`}
           onClick={() => {

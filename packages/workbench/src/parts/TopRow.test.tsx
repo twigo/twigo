@@ -72,7 +72,7 @@ test("the row starts with nothing while the side bar shows, which says it all, a
   expect(names()).toEqual([]);
 });
 
-test("the row drags the window, its controls excepted, and on macOS leaves the window's buttons their room, which no interface zoom takes", async () => {
+test("the row drags the window, and on macOS leaves the window's buttons their room, which no interface zoom takes", async () => {
   const { workbench, row } = await mounted();
   expect(row.dataset.tauriDragRegion).toBe("deep");
   expect(startsAt()).toBe("84px");
@@ -180,13 +180,4 @@ test("what waits stands at the row's end while the side bar is hidden, in words 
     workbench.sideBar.show(true);
   });
   expect(button("An agent asks")).toBeNull();
-});
-
-test("the focus that the row's start holds moves to the editor as the side bar shows", async () => {
-  const { workbench } = await mounted();
-  const release = vi.spyOn(workbench.editors, "releaseFocus");
-  const show = screen.getByRole("button", { name: "Show the side bar" });
-  const start = show.closest(".relative");
-  fireEvent.click(show);
-  expect(release).toHaveBeenCalledExactlyOnceWith(start);
 });

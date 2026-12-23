@@ -11,9 +11,9 @@ import {
 } from "@twigo/ui";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
 import { opensMenu, type Wait } from "../waits/service";
+import { Held } from "./Held";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import { FOOT_ROW, ROW_BUTTON } from "./rowButton";
-import { useHandOnFocus } from "./useHandOnFocus";
 
 /** Where it stands: a row of the side bar's foot, or at the end of the window's top row in words or as an icon. */
 type Look = "row" | "words" | "icon";
@@ -125,12 +125,6 @@ function tooltipOf(list: readonly Wait[], folded: boolean): readonly string[] {
   if (second) return list.map(({ text }) => text);
   if (first?.tooltip !== undefined) return [first.tooltip];
   return folded && first ? [first.text] : [];
-}
-
-/** The button's place while there is anything to do about what waits: the focus it holds as that goes moves to the editor. */
-function Held({ children }: { children: ReactNode }) {
-  const ref = useHandOnFocus<HTMLSpanElement>();
-  return <span ref={ref}>{children}</span>;
 }
 
 function Told({

@@ -12,6 +12,7 @@ import {
   useStage,
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
+import { useHandOnFocus } from "./useHandOnFocus";
 
 const GO_TO = "Go to";
 const QUICK_OPEN = "workbench.action.quickOpen";
@@ -86,8 +87,10 @@ export function GoToButton() {
   const { quickAccess, keybindings } = useWorkbench();
   useChanges(keybindings.changes);
   const keys = keybindings.keysOf(QUICK_OPEN)?.label;
+  const ref = useHandOnFocus<HTMLButtonElement>();
   return (
     <IconButton
+      ref={ref}
       icon={Search}
       label={GO_TO}
       {...(keys !== undefined && { keys })}

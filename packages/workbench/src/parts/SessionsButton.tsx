@@ -7,6 +7,7 @@ import {
   TooltipTrigger,
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
+import { Held } from "./Held";
 import { FOOT_ROW, ROW_BUTTON } from "./rowButton";
 import { useHiddenSessions } from "./useHiddenSessions";
 
@@ -46,32 +47,37 @@ export function SessionsButton({
   if (copy) return <span className={className}>{face}</span>;
   const shortcut = keybindings.keysOf(TOGGLE_PANEL);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-keyshortcuts={shortcut?.shortcut}
-          onClick={() => {
-            // The button goes as the panel shows, and the session takes the focus it held.
-            void commands.execute(TOGGLE_PANEL, keys.lookup(null)).then(() => {
-              editors.keepFocus("panel");
-            });
-          }}
-          className={cn(className, live, "hover:text-content")}
-        >
-          {face}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side={inFoot ? "top" : "bottom"}>
-        <ButtonTip
-          label={
-            inFoot
-              ? "Show the panel"
-              : `Show the panel, ${String(count)} ${words}`
-          }
-          keys={shortcut?.label}
-        />
-      </TooltipContent>
-    </Tooltip>
+    <Held>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-keyshortcuts={shortcut?.shortcut}
+            onClick={({ currentTarget }) => {
+              // The button goes as the panel shows, and the session takes the focus it held, not the editor.
+              currentTarget.blur();
+              void commands
+                .execute(TOGGLE_PANEL, keys.lookup(null))
+                .then(() => {
+                  editors.keepFocus("panel");
+                });
+            }}
+            className={cn(className, live, "hover:text-content")}
+          >
+            {face}
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side={inFoot ? "top" : "bottom"}>
+          <ButtonTip
+            label={
+              inFoot
+                ? "Show the panel"
+                : `Show the panel, ${String(count)} ${words}`
+            }
+            keys={shortcut?.label}
+          />
+        </TooltipContent>
+      </Tooltip>
+    </Held>
   );
 }

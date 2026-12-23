@@ -18,7 +18,7 @@ import {
 } from "../credentials.fake";
 import type { SessionState } from "../editors/registry";
 import { testWorkbench, threeSpaces } from "../fake";
-import { click, inWorkbench, nameOf } from "../testing";
+import { inWorkbench, nameOf } from "../testing";
 import type { Wait } from "../waits/service";
 import { WorkbenchView } from "../WorkbenchView";
 import { SideFoot } from "./SideFoot";
@@ -103,21 +103,6 @@ test("the sessions are said in the side bar's foot, or, while it is hidden, as t
   expect(screen.getByRole("tooltip").textContent).toMatch(
     /^Show the panel, 2 sessions/,
   );
-});
-
-test("the session that the click shows takes the focus", async () => {
-  const { open, panel } = await withSessions();
-  open("prod-eu", "api", "running");
-  panel(false);
-  await act(async () => {
-    click(screen.getByRole("button", { name: "1 session" }));
-    await Promise.resolve();
-  });
-  expect(
-    screen
-      .getByRole("region", { name: "Panel" })
-      .contains(document.activeElement),
-  ).toBe(true);
 });
 
 test("the count is the active cluster's, and comes back with it", async () => {

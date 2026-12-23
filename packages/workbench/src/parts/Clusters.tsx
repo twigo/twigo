@@ -178,8 +178,12 @@ function Failing({ count, words }: { count: number; words?: string }) {
 /** What is left of the active context's unlock, which Rust ends by itself, and a way to end it now (ARCHITECTURE 6.4). */
 function Unlocked({ until }: { until: number }) {
   const { commands, keys } = useWorkbench();
+  const ref = useHandOnFocus<HTMLParagraphElement>();
   return (
-    <p className="flex items-center justify-between gap-2 text-xs text-warn-foreground">
+    <p
+      ref={ref}
+      className="flex items-center justify-between gap-2 text-xs text-warn-foreground"
+    >
       <span className="min-w-0 truncate">
         Locks again in <Countdown key={until} until={until} />
       </span>{" "}
