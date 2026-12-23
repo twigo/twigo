@@ -27,6 +27,7 @@ vi.mock("./driver", () => ({
 beforeEach(() => {
   asleep.now = 1_795_000_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => asleep.now);
+  vi.spyOn(performance, "now").mockImplementation(() => asleep.now);
 });
 
 afterEach(() => {
@@ -353,7 +354,7 @@ test("the terminal watches through the proxy and straight to the cluster in the 
     ["watch-4", "proxy"],
     ["watched-4", "proxy"],
   ]);
-}, 20_000);
+});
 
 test("a watch that never shows the pods fails with the end of what the terminal printed", async () => {
   let now = 0;
@@ -389,7 +390,7 @@ test("a window counts the terminal's bytes at every tick from its marker to its 
   expect(series[series.length - 1]?.[1]).toBe(
     (series[0]?.[1] ?? 0) + 140 * 100,
   );
-}, 20_000);
+});
 
 test("a window lasts its time on the clock when the page's timers fire late", async () => {
   const bench = fake();
@@ -404,7 +405,7 @@ test("a window lasts its time on the clock when the page's timers fire late", as
     expect(last - first).toBeGreaterThanOrEqual(WINDOW_MS);
     expect(last - first).toBeLessThan(WINDOW_MS + 1000);
   }
-}, 20_000);
+});
 
 test("the first list is the whole of it, counted by its lines and not by its bytes", async () => {
   let now = 0;
@@ -438,7 +439,7 @@ test("the watch is stopped and the shell is at its prompt before the sessions ar
     "\x03",
     "printf 'at-prompt-%s\\n' 42\r",
   ]);
-}, 20_000);
+});
 
 test("the echo of the command that proves the prompt is not its output: a shell that never runs it fails the run before the sessions are sampled", async () => {
   let now = 0;
@@ -458,7 +459,7 @@ test("a terminal that prints more than a prompt while the sessions are sampled f
   await expect(bench.run()).rejects.toThrow(
     "the terminal printed 2000 bytes after its watch stopped",
   );
-}, 20_000);
+});
 
 test("a prompt that is redrawn while the sessions are sampled is not output", async () => {
   const bench = fake();
@@ -466,4 +467,4 @@ test("a prompt that is redrawn while the sessions are sampled is not output", as
     if (ms === SESSIONS_MS) bench.say("$ ");
   };
   await bench.run();
-}, 20_000);
+});
