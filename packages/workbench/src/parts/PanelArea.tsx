@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   themeLight,
   type DockviewTheme,
@@ -7,7 +7,9 @@ import {
 import { PanelBottom } from "lucide-react";
 import { ActionBar, EmptyState, InlineActions, KeyHints } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
+import { useTopPlace, type Docks } from "./dockTop";
 import { GroupActions, SpaceDock } from "./EditorArea";
+import { GroupEnd } from "./TopRowEnd";
 import { useInertWhile } from "./useInertWhile";
 
 const THEME: DockviewTheme = {
@@ -21,7 +23,7 @@ const THEME: DockviewTheme = {
  * URI, such as logs, with tabs and splits, kept per space (ARCHITECTURE
  * 4.1).
  */
-export function PanelArea() {
+export function PanelArea({ docks }: { docks: Docks }) {
   const { spaces, keys, editors } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(editors.changes);
@@ -62,6 +64,8 @@ export function PanelArea() {
           key={space.id}
           space={space.id}
           area="panel"
+          atTop={maximized}
+          docks={docks}
           theme={THEME}
           actions={PanelGroupActions}
           watermark={EmptyPanel}
@@ -79,40 +83,22 @@ function PanelGroupActions(props: IDockviewHeaderActionsProps) {
   const workbench = useWorkbench();
   useChanges(workbench.menus.changes);
   useChanges(workbench.keys.changes);
-  const [corner, setCorner] = useState(false);
-  const { containerApi, group } = props;
-
-  useEffect(() => {
-    const measure = () => {
-      // Dockview places each group in a view of its own, so offsets are 0.
-      const boxes = containerApi.groups.map((each) =>
-        each.element.getBoundingClientRect(),
-      );
-      const top = Math.min(...boxes.map((box) => box.top));
-      const right = Math.max(
-        ...boxes.filter((box) => box.top === top).map((box) => box.right),
-      );
-      const own = group.element.getBoundingClientRect();
-      setCorner(own.top === top && own.right === right);
-    };
-    measure();
-    const layout = containerApi.onDidLayoutChange(measure);
-    return () => {
-      layout.dispose();
-    };
-  }, [containerApi, group]);
-
+  const { corner } = useTopPlace(props.group);
   const lookup = workbench.keys.lookup(null);
   return (
-    <div className="flex h-full items-center">
-      <GroupActions {...props} />
-      {corner && (
-        <InlineActions
-          className="pr-1.5"
-          actions={workbench.actions("panel/title", lookup).flat()}
-        />
-      )}
-    </div>
+    <GroupActions
+      {...props}
+      after={
+        <>
+          {corner && (
+            <InlineActions
+              actions={workbench.actions("panel/title", lookup).flat()}
+            />
+          )}
+          <GroupEnd group={props.group} />
+        </>
+      }
+    />
   );
 }
 

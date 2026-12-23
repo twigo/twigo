@@ -42,21 +42,33 @@ export class PanelBoundary extends Component<Props, State> {
         this.setState({ error: undefined });
       },
     };
-    if (this.props.fallback) return this.props.fallback(crash);
-    return (
-      <EmptyState
-        icon={CircleAlert}
-        variant="error"
-        title={`${crash.label} crashed`}
-        className="h-full"
-        action={{ label: "Try again", onClick: crash.retry }}
-      >
-        <pre className="max-w-full overflow-auto rounded-lg border border-border bg-muted p-2 text-left font-mono text-2xs">
-          {error.message}
-        </pre>
-      </EmptyState>
+    return this.props.fallback ? (
+      this.props.fallback(crash)
+    ) : (
+      <PanelCrash crash={crash} />
     );
   }
+}
+
+/** A crashed panel: what crashed and why, in its whole room. */
+export function PanelCrash({
+  crash: { label, error, retry },
+}: {
+  crash: Crash;
+}) {
+  return (
+    <EmptyState
+      icon={CircleAlert}
+      variant="error"
+      title={`${label} crashed`}
+      className="h-full"
+      action={{ label: "Try again", onClick: retry }}
+    >
+      <pre className="max-w-full overflow-auto rounded-lg border border-border bg-muted p-2 text-left font-mono text-2xs">
+        {error.message}
+      </pre>
+    </EmptyState>
+  );
 }
 
 /** A crashed bar: its frame stays, with the message in one line or, `iconOnly`, in a tooltip. */

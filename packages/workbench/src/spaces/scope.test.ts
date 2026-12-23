@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { scopeWords } from "./scope";
 
-test("a scope says its first name and how many follow it, as a crumb prints them and as its control is named, all of them in a line, and the tooltip's words", () => {
+test("a scope says its first name and how many follow it, as its picker prints them and is named, all of them in a line, and the tooltip's words", () => {
   expect(scopeWords([])).toEqual({
     name: "All namespaces",
     more: 0,

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import type { ObjectRef } from "@twigo/protocol";
-import { ActionRow, EmptyState, FullActionRow, IconButton } from "@twigo/ui";
+import {
+  ActionRow,
+  EmptyState,
+  FullActionRow,
+  IconButton,
+  useClientWidth,
+} from "@twigo/ui";
 import {
   useChanges,
   useScopeKeys,
@@ -40,7 +46,7 @@ import { ObjectContent } from "./ObjectContent";
 import { ObjectHeader } from "./ObjectHeader";
 import { noContainerRuns } from "./noContainerRuns";
 import { ObjectViews } from "./ObjectViews";
-import { FULL_PAGE, useClientWidth, useHeld } from "./pageStage";
+import { FULL_PAGE, useHeld } from "./pageStage";
 import { PropertyColumns } from "./propertyColumns";
 import type { OverviewStates } from "./overviewStates";
 import {

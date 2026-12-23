@@ -1,6 +1,6 @@
 import { useState, type ReactNode, type Ref } from "react";
 import type { Span, Vital } from "@twigo/protocol";
-import { cn, TonedText, type Tone } from "@twigo/ui";
+import { cn, TonedText, type Tone, useClientWidth } from "@twigo/ui";
 import { restartedRecently } from "../age";
 import { Quantity } from "../Quantity";
 import { useNowAs } from "../useNow";
@@ -13,7 +13,7 @@ import {
   type Figure,
   type Resource,
 } from "./figures";
-import { useClientWidth, useFits } from "./pageStage";
+import { useFits } from "./pageStage";
 import { TONE } from "./tone";
 import { Sentence, ValueView } from "./values";
 import type { Verdict } from "./verdict";

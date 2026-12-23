@@ -690,31 +690,10 @@ test.each(THEMES)(
 );
 
 const WORKBENCH = "../../../workbench/src/styles.css";
-const BAR_BUTTON = "../../../workbench/src/parts/barButton.ts";
-const inWorkbench = (pattern: RegExp) => Number(classOf(WORKBENCH, pattern));
-
-/** A gradient down from the window's top: the share of the context's colour there, and where none is left. */
-const gradientOf = (rule: string) => ({
-  most: inWorkbench(
-    new RegExp(String.raw`${rule} \{[^}]*?var\(--twigo-context\) (\d+)%`),
-  ),
-  end: inWorkbench(new RegExp(String.raw`${rule} \{[^}]*?transparent (\d+)px`)),
-});
-const WASH = gradientOf(String.raw`\.twigo-side\[data-color\]`);
-const LIT_BAR = String.raw`\.twigo-titlebar\[data-color\]\[data-strong\]`;
-const LIGHT = gradientOf(
-  String.raw`\.twigo-side\[data-color\]\[data-strong\],\s*${LIT_BAR}`,
-);
-const CARD = inWorkbench(
-  /\.twigo-side\[data-color\] \.twigo-side-active::before \{[^}]*?var\(--twigo-context\) (\d+)%/,
-);
-const CHIP = inWorkbench(
-  /\.twigo-mode-chip \{[^}]*?var\(--twigo-context\) (\d+)%/,
-);
-const CONTROL_TOP = 6;
-const CAPTION_TOP = 42;
-const ROW_TOP = 68;
-const CHIP_TOP = 90;
+const CLUSTERS = "../../../workbench/src/parts/Clusters.tsx";
+const CHIP = "../../../workbench/src/parts/ModeChip.tsx";
+const ROW_BUTTON = "../../../workbench/src/parts/rowButton.ts";
+const BADGE = "../../../workbench/src/operations/ContextBadge.tsx";
 const CONTEXT_COLOURS = [
   "red",
   "orange",
@@ -724,19 +703,35 @@ const CONTEXT_COLOURS = [
   "purple",
 ] as const;
 
-const tintedWith = (
+const filled = (name: string, theme: Theme, under: Color) =>
+  over(colour(`var(--${name})`, theme), under);
+
+/** A part in a cluster's colour: the share of it that the part's own table of classes gives. */
+const clusterTint = (
   context: (typeof CONTEXT_COLOURS)[number],
-  percent: number,
+  file: string,
   theme: Theme,
   under: Color,
 ) => {
   const tint = colour(`var(--context-${context})`, theme);
-  tint.alpha = percent / 100;
+  const share = new RegExp(
+    String.raw`${context}: "(?:before:)?bg-context-${context}/(\d+)"`,
+  );
+  tint.alpha = Number(classOf(file, share)) / 100;
   return over(tint, under);
 };
-const shareAt = ({ most, end }: typeof WASH, top: number) =>
-  (most * (end - top)) / end;
 
+const texts = (
+  what: string,
+  theme: Theme,
+  under: Color,
+  names: readonly string[],
+) =>
+  names.map((name) =>
+    reading(`${name} on ${what}`, textOn(name, theme, under), 4.5),
+  );
+
+/** The words of a cluster that is not reached, in the mode's place. */
 const troubles = (what: string, theme: Theme, under: Color) =>
   TONES.map((tone) =>
     reading(
@@ -759,149 +754,80 @@ const troubles = (what: string, theme: Theme, under: Color) =>
     ),
   );
 
+const chipHover = classOf(CHIP, /hover:before:bg-([\w-]+)/);
+
 test.each(THEMES)(
-  "%s: in the side bar of each cluster colour, under the light of a production one too, the roles read at 4.5:1 and its quiet icons at 3:1 where the caption and a row stand, and what stands on the active cluster's card reads at 4.5:1 there and past it, its mode or its trouble hovered too",
+  "%s: on the active cluster's card, in each colour and in none, its name, its counts, its namespaces, the end of an unlock and the words of its mode or its trouble read at 4.5:1, those that a press opens hovered too",
   (theme) => {
-    const hovered = (under: Color) =>
-      over(colour("var(--row-hover)", theme), under);
     const bare = surface("sidebar", theme);
-    const texts = (what: string, fill: Color, names: readonly string[]) =>
-      names.map((name) =>
-        reading(`${name} on ${what}`, textOn(name, theme, fill), 4.5),
-      );
-    const card = (
-      what: string,
-      line: Color,
-      chip: Color,
-      inks: readonly string[],
-    ) => [
-      ...texts(`the first line of ${what}`, line, ["strong", "error"]),
-      ...(
+    const cards = CONTEXT_COLOURS.map(
+      (context) =>
         [
-          [`the chip of ${what}`, chip],
-          [`the hovered chip of ${what}`, hovered(chip)],
-        ] as const
-      ).flatMap(([on, fill]) => [
-        ...texts(on, fill, ["support", ...inks]),
-        ...troubles(on, theme, fill),
-      ]),
-    ];
-    const found = CONTEXT_COLOURS.flatMap((context) => {
-      const onCard = (under: Color) => tintedWith(context, CARD, theme, under);
-      const inks = [`context-${context}-ink`];
+          `the ${context} card`,
+          clusterTint(context, CLUSTERS, theme, bare),
+          context,
+        ] as const,
+    );
+    const plain = [
+      "the card of a cluster with no colour",
+      filled("row-active", theme, bare),
+      undefined,
+    ] as const;
+    const found = [...cards, plain].flatMap(([what, card, context]) => {
+      const ink = context === undefined ? [] : [`context-${context}-ink`];
       return [
+        ...texts(what, theme, card, ["strong", "error", "warn-foreground"]),
         ...(
           [
-            ["wash", WASH],
-            ["light", LIGHT],
+            [what, card],
+            [`hovered ${what}`, filled(chipHover, theme, card)],
           ] as const
-        ).flatMap(([name, gradient]) => {
-          const at = (top: number) =>
-            tintedWith(context, shareAt(gradient, top), theme, bare);
-          return [
-            ...(
-              [
-                [`the ${context} ${name} at the caption`, at(CAPTION_TOP)],
-                [`the ${context} ${name} at a row`, at(ROW_TOP)],
-              ] as const
-            ).flatMap(([what, under]) =>
-              (
-                [
-                  [what, under],
-                  [`hovered ${what}`, hovered(under)],
-                ] as const
-              ).flatMap(([on, fill]) => [
-                ...texts(on, fill, ["content", "support", "error"]),
-                reading(
-                  `quiet on ${on}`,
-                  textOn("quiet", theme, fill),
-                  NON_TEXT,
-                ),
-              ]),
-            ),
-            ...card(
-              `the ${context} card on the ${name}`,
-              onCard(at(ROW_TOP)),
-              onCard(at(CHIP_TOP)),
-              inks,
-            ),
-          ];
-        }),
-        ...card(`the ${context} card`, onCard(bare), onCard(bare), inks),
+        ).flatMap(([on, under]) => [
+          ...texts(on, theme, under, ["content", "support", ...ink]),
+          ...troubles(on, theme, under),
+        ]),
       ];
     });
-    const plain = over(colour("var(--row-active)", theme), bare);
-    const uncoloured = card(
-      "the card of a cluster with no colour",
-      plain,
-      plain,
-      [],
-    );
-    expect(unmet([...found, ...uncoloured])).toEqual([]);
+    expect(unmet(found)).toEqual([]);
   },
 );
 
-const litRoles = declarations(
-  [
-    ...withoutComments(read(WORKBENCH)).matchAll(
-      new RegExp(String.raw`${LIT_BAR} \{([^}]*)\}`, "g"),
-    ),
-  ]
-    .map(([, body]) => body)
-    .join("\n"),
+test.each(THEMES)(
+  "%s: the type or the mode of the cluster a dialog acts on reads at 4.5:1 on its colour's tint, over the popover and the card",
+  (theme) => {
+    const found = CONTEXT_COLOURS.flatMap((context) =>
+      (["popover", "card"] as const).flatMap((on) =>
+        texts(
+          `the ${context} badge on the ${on}`,
+          theme,
+          clusterTint(context, BADGE, theme, surface(on, theme)),
+          [`context-${context}-ink`],
+        ),
+      ),
+    );
+    expect(unmet(found)).toEqual([]);
+  },
 );
 
 test.each(THEMES)(
-  "%s: on the light of a production context of each colour, every role reads at 4.5:1 on the title bar and on what its controls fill, a key on its keycap too, and so do the chip's words and those of a cluster that is not reached on the chip's tint",
+  "%s: in the window's top row the words of a mode in each cluster colour, those of a cluster that is not reached and what waits read at 4.5:1, hovered and open too",
   (theme) => {
-    const fills = [
-      classOf(BAR_BUTTON, /hover:bg-([\w-]+)/),
-      classOf(BAR_BUTTON, /aria-expanded:bg-([\w-]+)/),
-      ...triggerFills,
-    ];
-    const fill = (name: string, under: Color) =>
-      over(colour(`var(--${name})`, theme), under);
-    const roles = (
-      names: readonly (typeof ROLES)[number][],
-      what: string,
-      under: Color,
-    ) =>
-      names.map((name) =>
-        reading(
-          `${name} on ${what}`,
-          under.contrast(
-            eightBit(colour(litRoles.get(name) ?? `var(--${name})`, theme)),
-            "WCAG21",
-          ),
-          4.5,
-        ),
-      );
-    const found = CONTEXT_COLOURS.flatMap((context) => {
-      const bar = tintedWith(
-        context,
-        shareAt(LIGHT, CONTROL_TOP),
-        theme,
-        surface("shell", theme),
-      );
-      const chip = tintedWith(context, CHIP, theme, bar);
+    const row = surface("shell", theme);
+    const found = [
+      undefined,
+      chipHover,
+      classOf(ROW_BUTTON, /hover:bg-([\w-]+)/),
+      classOf(ROW_BUTTON, /aria-expanded:bg-([\w-]+)/),
+    ].flatMap((fill) => {
+      const what = `${fill ?? "bare"} in the row`;
+      const under = fill === undefined ? row : filled(fill, theme, row);
       return [
-        ...roles(ROLES, `the ${context} light`, bar),
-        ...fills.flatMap((name) =>
-          roles(ROLES, `${name} on the ${context} light`, fill(name, bar)),
-        ),
-        ...triggerFills.flatMap((name) =>
-          roles(
-            ["support"],
-            `a keycap on ${name} on the ${context} light`,
-            fill(keycapFill, fill(name, bar)),
-          ),
-        ),
-        reading(
-          `the chip's words on the ${context} light`,
-          textOn(`context-${context}-ink`, theme, chip),
-          4.5,
-        ),
-        ...troubles(`the chip on the ${context} light`, theme, chip),
+        ...texts(what, theme, under, [
+          "content",
+          "support",
+          ...CONTEXT_COLOURS.map((context) => `context-${context}-ink`),
+        ]),
+        ...troubles(what, theme, under),
       ];
     });
     expect(unmet(found)).toEqual([]);

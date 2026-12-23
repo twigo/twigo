@@ -85,7 +85,7 @@ const typed = () =>
     ?.value.toString() ?? "";
 
 const withRoom = (room: number) => {
-  layout.resize(strip(), room + 40);
+  layout.resize(strip(), room + 80);
 };
 
 const counted = (row: HTMLElement) =>
@@ -245,20 +245,26 @@ test("the health filter that became a choice names the one it is on and picks an
   ).toBeTruthy();
 });
 
-test("details docked beside the list take their width from the room, and the actions end at the list's edge", async () => {
-  laidOut();
-  await openList();
-  withRoom(680);
-  expect(stageOf(actions())).toBe(1);
-  expect(actions().style.marginRight).toBe("0px");
+/** Docks the details of the first row beside a list `width` px wide, in a window 1,280 px wide. */
+async function docked(width: number) {
   fireEvent.click(screen.getAllByRole("row")[1] ?? document.body);
   await settle(1);
   const column = grid().parentElement;
   if (!column) throw new Error("no list column");
-  layout.resize(column, 810);
+  layout.resize(column, width);
   await settle(1);
-  expect(actions().style.marginRight).toBe("470px");
-  expect(stageOf(actions())).toBe(4);
+  return column;
+}
+
+test("details docked beside the list take their width from the room, and the actions end at the list's edge", async () => {
+  laidOut();
+  await openList();
+  withRoom(1200);
+  expect(stageOf(actions())).toBe(0);
+  expect(actions().style.marginRight).toBe("0px");
+  const column = await docked(650);
+  expect(actions().style.marginRight).toBe("630px");
+  expect(stageOf(actions())).toBe(3);
   expect(column.style.minWidth).toBe(
     `${String(stripKept(true) + (TAKES[4] ?? 0))}px`,
   );
@@ -268,7 +274,17 @@ test("details docked beside the list take their width from the room, and the act
   layout.resize(column, 1280);
   await settle(1);
   expect(actions().style.marginRight).toBe("0px");
-  expect(stageOf(actions())).toBe(1);
+  expect(stageOf(actions())).toBe(0);
+});
+
+test("in a strip too narrow for the actions to end at the list's edge they stay at its end, over the details, and take its room", async () => {
+  laidOut();
+  await openList();
+  withRoom(600);
+  const stage = stageOf(actions());
+  await docked(810);
+  expect(actions().style.marginRight).toBe("0px");
+  expect(stageOf(actions())).toBe(stage);
 });
 
 test("the least a list keeps beside docked details is known as they first dock, though its actions never had to give way", async () => {

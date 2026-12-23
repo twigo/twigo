@@ -10,7 +10,7 @@ export function scopeNames(names: readonly string[]): string[] {
 
 /**
  * What a scope says: its first name and how many follow it, those two as a
- * crumb prints them and named as its control is, every name in one line, and
+ * picker prints them and named as its control is, every name in one line, and
  * that line as a tooltip says it.
  */
 export function scopeWords(namespaces: readonly string[]): {

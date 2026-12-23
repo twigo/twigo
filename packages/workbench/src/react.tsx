@@ -84,14 +84,23 @@ export function useScopeKeys(
   });
 }
 
-/**
- * How wide the actions at the right of a group's tab strip may be before a
- * tab gives way: what the strip leaves beside its tabs and its overflow
- * button. Undefined until the strip is measured.
- */
-export const ActionRoomContext = createContext<number | undefined>(undefined);
+/** What a group's tab strip leaves the actions at its right. */
+export interface ActionRoom {
+  /** How wide the actions may be before a tab gives way: what the strip leaves beside its tabs, its overflow button and what stands at its ends. Undefined until the strip is measured. */
+  readonly room: number | undefined;
+  /** How wide they may be with every tab but the active one and its space's permanent one scrolled away. */
+  readonly most: number;
+  /** What stands after the actions, with the space before it: a strip at the window's top can end in more than them. */
+  readonly end: number;
+}
 
-export function useActionRoom(): number | undefined {
+export const ActionRoomContext = createContext<ActionRoom>({
+  room: undefined,
+  most: 0,
+  end: 0,
+});
+
+export function useActionRoom(): ActionRoom {
   return useContext(ActionRoomContext);
 }
 

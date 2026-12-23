@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
-import { TitleBarEnd } from "../parts/TitleBarEnd";
+import { SideFoot } from "../parts/SideFoot";
 import { inWorkbench } from "../testing";
 import { client, withAgents } from "./fake";
 import { ASK_LASTS_MS } from "./service";
@@ -24,7 +24,7 @@ const CURSOR = client("b2", "Cursor");
 
 async function shown() {
   const mounted = await withAgents([CLAUDE, CURSOR]);
-  render(<TitleBarEnd folds={0} />, {
+  render(<SideFoot />, {
     wrapper: inWorkbench(mounted.workbench),
   });
   return mounted;
@@ -59,7 +59,7 @@ const told = (button: HTMLElement) => {
   return said;
 };
 
-test("the title bar says an ask in its own words, its tooltip when, and says nothing while nobody asks", async () => {
+test("an ask waits in its own words, its tooltip when, and nothing waits while nobody asks", async () => {
   const { fake } = await shown();
   expect(entry(/asks/)).toBeNull();
   const at = Date.now() - 60_000;

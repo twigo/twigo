@@ -21,7 +21,7 @@ export interface Opened {
  * What agents open in the window (ARCHITECTURE 4.3, 6.6). An agent opens
  * while the person may be typing, so while the window has the focus an open
  * moves nothing the person uses: the editor joins its space as a tab that is
- * not active, the space joins the side bar, and the title bar tells of the
+ * not active, the space joins the side bar, and what waits tells of the
  * newest until the person goes there, by Show or to its tab, closes its
  * cluster, or ten minutes pass. While another app has it, the open goes there
  * as the person's own would, and no editor takes the keys: they stay where
@@ -49,7 +49,7 @@ export class AgentOpens {
     });
   }
 
-  /** The open the title bar tells of. */
+  /** The open that what waits tells of. */
   get told(): Opened | undefined {
     return this.#told;
   }
@@ -94,7 +94,7 @@ export class AgentOpens {
     this.editors.open(this.#addressOf(found.id, opening));
   }
 
-  /** Goes to what the title bar tells of, as the person's own open does. */
+  /** Goes to the open it tells of, as the person's own open does. */
   show(): void {
     const told = this.#told;
     if (told === undefined) return;

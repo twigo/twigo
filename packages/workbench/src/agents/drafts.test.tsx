@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { Draft, DraftId } from "@twigo/protocol";
 import { space, type FakeBackend } from "@twigo/protocol/testing";
-import { TitleBarEnd } from "../parts/TitleBarEnd";
+import { SideFoot } from "../parts/SideFoot";
 import { inWorkbench } from "../testing";
 import { draft, draftId, withAgents } from "./fake";
 import { when } from "./words";
@@ -25,7 +25,7 @@ async function shown() {
     if (opening.kind !== "draft") throw new Error("the test opens drafts");
     return `twigo://${id}/draft/${opening.id}`;
   });
-  render(<TitleBarEnd folds={0} />, {
+  render(<SideFoot />, {
     wrapper: inWorkbench(mounted.workbench),
   });
   return mounted;
@@ -94,7 +94,7 @@ const told = (button: HTMLElement) => {
   return said;
 };
 
-test("the title bar says who proposes a change, or how many are proposed, with each in the tooltip, and says nothing without one", async () => {
+test("what waits says who proposes a change, or how many are proposed, with each in the tooltip, and nothing waits without one", async () => {
   const { fake } = await shown();
   expect(entry(/propose/)).toBeNull();
   const at = Date.now() - 60_000;

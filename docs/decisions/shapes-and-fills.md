@@ -12,9 +12,9 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 
 - A control has one edge: a fill or an outline, never both.
   - A field rests on a fill, `--well`, takes `--well-hover` under the pointer, and shows a ring only while it has the focus.
-  - A toolbar picker that shows its choice (`TriggerButton`) takes the same fills, and stays lit while its menu is open; so does the title bar's Go to button, as the search field it replaced did (2026-12-12).
+  - A toolbar picker that shows its choice (`TriggerButton`) takes the same fills, and stays lit while its menu is open; so does Go to over the side bar, as the search field it replaced did (2026-12-12).
   - The list's Group button and `TabBar`'s More are bare, in support, with `--row-hover` under the pointer and while their menu is open.
-  - A keycap is a fill of its own, `--keycap`; the mode chip is its context's tint alone.
+  - A keycap is a fill of its own, `--keycap`; the badge of a dialog's cluster is its context's tint alone, and the words of a mode have no fill but under the pointer.
   - `Segmented`, for options and filters, is a track on `--well` with 2 px of padding and its pressed choice a plate on `--plate`, its label in the strong role.
 - The fills a control rests and hovers on are overlays, as a row's hover and selection are, so they differ from every surface they sit on: the shell, the editor, a card, a popover, a dialog.
 - Radius follows height: 4 px up to 22 px (`rounded-sm`), 6 px from 24 to 32 px (`rounded-md`), 8 px for cards, popovers, menus, toasts and dialogs (`rounded-lg`).
@@ -28,6 +28,7 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 
 An outline and a fill on the same control give the eye two edges to find, and a row of such controls reads as boxes before it reads as words.
 A fill alone needs to show on every surface, which a surface token cannot: a field on the editor's colour had no edge at all in the logs' toolbar, which lies on the editor, so the fills are overlays: `--well`, 6 % black in light and 6 % white in dark, stands 1.14:1 to 1.18:1 from the shell and the editor.
+The edge of an outlined button is an overlay too, 12 % of `--content`: `--border`, a grey of its own in light, lay 1.01:1 to 1.10:1 from the card of a cluster in the side bar, where 12 % keeps 1.26:1 or more over the shell, the editor, a popover, a banner and the card in all six colours, in both themes (read back from a canvas in Chromium 160, 2026-12-23).
 
 A field's placeholder then cannot be quiet: the well takes quiet under 4.5:1, 3.9:1 over the light shell and 3.7:1 when hovered, where support keeps 5.0:1 or more, so a placeholder on the well reads in support.
 
@@ -48,12 +49,12 @@ The owner chose the full hairline for the sashes over the subtle one, looking at
 
 - Text on a fill is held at 4.5:1 by `packages/ui/src/styles/roles.test.ts`, which resolves the stylesheets: every role on the well and the hovered well, on the track and the pressed plate, and a keycap's text over a hovered field, on each surface they sit on.
 - A text field that is not `SearchField` takes `bg-well` itself, as the confirm dialog's typed name does.
-- A width that a removed outline changed by 2 px moves the stages that measure it (the title bar's Go to, the mode chip, a list's actions), which read widths from the elements themselves and follow by themselves.
+- A width that a removed outline changed by 2 px moves the stages that measure it (Go to, the words of a mode, a list's actions), which read widths from the elements themselves and follow by themselves.
 
 ## Where it is implemented
 
 - The tokens: `--well`, `--well-hover`, `--plate`, `--keycap` and the radii in [`packages/ui/src/styles/theme.css`](../../packages/ui/src/styles/theme.css).
-- The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx) and [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) in `packages/ui/src/components`, and the title bar's Go to in [`packages/workbench/src/parts/TitleBarEnd.tsx`](../../packages/workbench/src/parts/TitleBarEnd.tsx).
+- The controls: [`search-field.tsx`](../../packages/ui/src/components/search-field.tsx), [`trigger.tsx`](../../packages/ui/src/components/trigger.tsx), [`kbd.tsx`](../../packages/ui/src/components/kbd.tsx), [`segmented.tsx`](../../packages/ui/src/components/segmented.tsx) and [`tab-bar.tsx`](../../packages/ui/src/components/tab-bar.tsx) in `packages/ui/src/components`, and Go to in [`packages/workbench/src/parts/GoTo.tsx`](../../packages/workbench/src/parts/GoTo.tsx).
 - The plates in full-size hit boxes: [`packages/ui/src/tree/PlaceList.tsx`](../../packages/ui/src/tree/PlaceList.tsx) and [`packages/workbench/src/parts/Clusters.tsx`](../../packages/workbench/src/parts/Clusters.tsx).
 - The tabs and the sashes: [`packages/workbench/src/styles.css`](../../packages/workbench/src/styles.css).
 - The rule [`.claude/rules/shapes.md`](../../.claude/rules/shapes.md) holds it for work in the frontend packages.

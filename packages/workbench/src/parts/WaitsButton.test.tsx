@@ -25,7 +25,7 @@ async function waiting(...first: Wait[]) {
   const changes = new Changes();
   let now: readonly Wait[] = first;
   workbench.waits.register({ order: 1, changes: [changes], waits: () => now });
-  const view = render(<WaitsButton folded={false} />, {
+  const view = render(<WaitsButton look="words" />, {
     wrapper: inWorkbench(workbench),
   });
   return {
@@ -115,9 +115,9 @@ test("of several things the first is said and the rest counted, with all in the 
   expect(menu()).toBeNull();
 });
 
-test("folded, its icon is an image of its words, which the tooltip says, and how many more stays", async () => {
+test("as an icon it is an image of its words, which the tooltip says, and how many more stays", async () => {
   const { container, rerender, now } = await waiting(ASK);
-  rerender(<WaitsButton folded />);
+  rerender(<WaitsButton look="icon" />);
   expect(container.textContent).toBe("");
   expect(told(screen.getByRole("img", { name: "An agent asks" }))).toEqual([
     "An agent asks",

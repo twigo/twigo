@@ -106,7 +106,7 @@ test("dragged part sizes are the app's: they stay as spaces switch, and come bac
   expect(sizes()).toEqual([300, 200]);
 });
 
-test("toasts stay above the panel's tab strip as far up as the panel measures while it shows, at the window's edge once it is hidden or maximized, and under the title bar", async () => {
+test("toasts stay above the panel's tab strip as far up as the panel measures while it shows, at the window's edge once it is hidden or maximized, and under the window's top row", async () => {
   const workbench = await testWorkbench();
   render(<WorkbenchView workbench={workbench} />);
   const space = workbench.spaces.active?.id ?? "";
@@ -149,9 +149,6 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
   });
   lay("rows", [700, 0]);
   expect(placed()).toEqual({ above: 12, under: 44 });
-  expect([
-    ...(document.querySelector(".twigo-titlebar")?.classList ?? []),
-  ]).toContain("h-9");
 });
 
 test("a drag that takes the panel under its snap point hides it, and one that takes it past again shows it, while a layout nobody dragged leaves visibility to the store", async () => {

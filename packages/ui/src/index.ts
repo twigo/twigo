@@ -18,6 +18,12 @@ export { leaving, type Leaver } from "./lib/leaving";
 export { fuzzyMatch, type TextMatch, type TextRange } from "./lib/match";
 export { srgbHex } from "./lib/srgb";
 export { useCopy } from "./lib/useCopy";
+export {
+  STAGE_COPIES,
+  STAGE_MARGIN,
+  useClientWidth,
+  useStage,
+} from "./lib/stage";
 export { useWidth } from "./lib/useWidth";
 export * from "./components/actions";
 export * from "./components/banner";

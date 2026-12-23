@@ -4,6 +4,7 @@ import * as v from "valibot";
 import type { ContextColor, Space } from "@twigo/protocol";
 import {
   ActionContextMenu,
+  Button,
   cn,
   Count,
   CutInTheMiddle,
@@ -15,26 +16,29 @@ import {
   TooltipTrigger,
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
+import { RELOCK_CONTEXT } from "../spaces/modeCommands";
 import { accessOfSpace, chipLabel, lockOf } from "../spaces/modes";
 import type { SpaceConnection, SpaceHealth } from "../spaces/status";
 import { appKey } from "../state/keys";
+import { CLUSTER_SWATCH, ContextSwatch } from "./ContextSwatch";
+import { Countdown } from "./Countdown";
 import { ModeChip } from "./ModeChip";
+import { ScopePicker } from "./ScopePicker";
 import { ownName } from "./spaceBadge";
-import { NAME_FLOOR, NAME_SEPARATOR } from "./strip";
+import { NAME_FLOOR, NAME_SEPARATOR, OWN_NAME_FLOOR } from "./strip";
 import { useHandOnFocus } from "./useHandOnFocus";
 
 /** Past this many clusters the rest wait behind `N more`, so that the places stay in sight. */
 const SHOWN = 6;
-/** A row is narrower than the title bar, so it cuts a shorter name. */
-const ROW_FLOOR = 16;
 
-const SWATCH: Readonly<Record<ContextColor, string>> = {
-  red: "bg-context-red",
-  orange: "bg-context-orange",
-  yellow: "bg-context-yellow",
-  green: "bg-context-green",
-  blue: "bg-context-blue",
-  purple: "bg-context-purple",
+/** The active cluster's card, in its colour. */
+const CARD: Readonly<Record<ContextColor, string>> = {
+  red: "before:bg-context-red/13",
+  orange: "before:bg-context-orange/13",
+  yellow: "before:bg-context-yellow/13",
+  green: "before:bg-context-green/13",
+  blue: "before:bg-context-blue/13",
+  purple: "before:bg-context-purple/13",
 };
 
 /** Whether the group is open, and whether it shows the clusters past the sixth: the app's, as the clusters are. */
@@ -53,7 +57,7 @@ const countedOf = (state: SpaceConnection | undefined) =>
 
 /**
  * The open clusters by name (ARCHITECTURE 4.2), the active one as a card with
- * its mode and the health of its pods, and ⌘1..9 by position. Past six the
+ * its mode, its namespaces and the health of its pods, and ⌘1..9 by position. Past six the
  * rest wait behind `N more`, and the caption folds the group to the active one.
  */
 export function Clusters() {
@@ -171,6 +175,31 @@ function Failing({ count, words }: { count: number; words?: string }) {
   );
 }
 
+/** What is left of the active context's unlock, which Rust ends by itself, and a way to end it now (ARCHITECTURE 6.4). */
+function Unlocked({ until }: { until: number }) {
+  const { commands, keys } = useWorkbench();
+  const ref = useHandOnFocus<HTMLParagraphElement>();
+  return (
+    <p
+      ref={ref}
+      className="flex items-center justify-between gap-2 text-xs text-warn-foreground"
+    >
+      <span className="min-w-0 truncate">
+        Locks again in <Countdown key={until} until={until} />
+      </span>{" "}
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          void commands.execute(RELOCK_CONTEXT, keys.lookup(null));
+        }}
+      >
+        Lock now
+      </Button>
+    </p>
+  );
+}
+
 const healthRuns = ({ failing, pending, healthy }: SpaceHealth) =>
   [
     { tone: "error", count: failing },
@@ -191,6 +220,7 @@ function ClusterRow({
   const { spaces, colors, catalog, keybindings, spaceStatus, keys } = workbench;
   const color = colors.ofSpace(space);
   const access = accessOfSpace(catalog, space);
+  const unlockedUntil = access?.unlockedUntil ?? null;
   const lock = lockOf(access);
   const state = spaceStatus.get(space.id);
   const counted = countedOf(state);
@@ -213,7 +243,11 @@ function ClusterRow({
         ref={ref}
         className={cn(
           "relative isolate before:absolute before:inset-x-1.5 before:inset-y-0 before:-z-10 before:rounded-md",
-          active ? "twigo-side-active" : "hover:before:bg-row-hover",
+          active
+            ? color
+              ? CARD[color]
+              : "before:bg-row-active"
+            : "hover:before:bg-row-hover",
         )}
       >
         <Tooltip>
@@ -230,12 +264,7 @@ function ClusterRow({
                 aria-hidden
                 className="flex size-4 shrink-0 items-center justify-center"
               >
-                <span
-                  className={cn(
-                    "size-2.5 rounded-xs",
-                    color ? SWATCH[color] : "bg-quiet",
-                  )}
-                />
+                <ContextSwatch color={color} className={CLUSTER_SWATCH} />
               </span>
               <span
                 className={cn(
@@ -245,7 +274,7 @@ function ClusterRow({
               >
                 <CutInTheMiddle
                   text={ownName(space.name)}
-                  floor={ROW_FLOOR}
+                  floor={OWN_NAME_FLOOR}
                   separator={NAME_SEPARATOR}
                   aria-hidden
                 />
@@ -308,7 +337,9 @@ function ClusterRow({
         </Tooltip>
         {active && (
           <div className="pr-3.5 pb-2 pl-9">
-            <ModeChip folded={false} plain />
+            <ModeChip className="-ml-1 w-fit" />
+            {unlockedUntil !== null && <Unlocked until={unlockedUntil} />}
+            <ScopePicker className="relative isolate -ml-1 w-fit max-w-full px-1 text-xs before:absolute before:inset-x-0 before:inset-y-0.5 before:-z-10 before:rounded-sm hover:bg-transparent hover:before:bg-row-hover" />
             <ShareBar
               label={health?.words ?? "Pods not counted"}
               runs={health ? healthRuns(health) : []}

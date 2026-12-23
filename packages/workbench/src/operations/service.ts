@@ -51,7 +51,7 @@ export interface Marking {
   readonly cancel: () => void;
 }
 
-/** A run under way that said it waits, for the title bar. */
+/** A run under way that said it waits. */
 export interface Running {
   readonly id: number;
   /** Null for what acts on no context. */

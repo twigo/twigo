@@ -17,15 +17,15 @@ vi.mock("allotment", () => {
   return { Allotment, LayoutPriority: { High: "HIGH" } };
 });
 
-vi.mock("./TitleBar", () => ({
-  TitleBar: () => {
-    throw new Error("title bar broke");
-  },
-}));
-
 vi.mock("./Clusters", () => ({
   Clusters: () => {
     throw new Error("cluster list broke");
+  },
+}));
+
+vi.mock("./ScopePicker", () => ({
+  ScopePicker: () => {
+    throw new Error("scope broke");
   },
 }));
 
@@ -38,25 +38,51 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** What the crashed parts say, without the regions that announce. */
 const alerts = () =>
-  screen.getAllByRole("alert").map((a) => a.getAttribute("title"));
+  screen.getAllByRole("alert").flatMap(({ title }) => title || []);
 
-test("a crashed title bar or cluster list leaves the rest of the window working", async () => {
+/** The window's top row that a crash leaves, which still drags the window. */
+const topRow = () =>
+  document.querySelector<HTMLElement>(
+    '[data-top][data-tauri-drag-region="deep"]',
+  );
+
+test("a crashed cluster list, or a crashed start of the top row while the side bar is hidden, leaves the rest of the window working", async () => {
   const workbench = await testWorkbench();
   render(<WorkbenchView workbench={workbench} />);
-  expect(alerts()).toEqual(
-    expect.arrayContaining([
-      expect.stringContaining("Title bar crashed: title bar broke"),
-      expect.stringContaining("Clusters crashed: cluster list broke"),
-    ]),
-  );
+  expect(alerts()).toEqual(["Clusters crashed: cluster list broke"]);
   expect(
-    screen.getByRole("button", { name: "Try again: Title bar crashed" }),
+    screen.getByRole("button", { name: "Try again: Clusters crashed" }),
   ).toBeTruthy();
+  act(() => {
+    workbench.sideBar.show(false);
+  });
+  expect(alerts()).toEqual(["Cluster crashed: scope broke"]);
+  expect(
+    topRow()?.contains(screen.getByTitle("Cluster crashed: scope broke")),
+  ).toBe(true);
   act(() => {
     workbench.quickAccess.show(">");
   });
   expect(screen.getByRole("combobox")).toBeTruthy();
+});
+
+test("a crashed Go to leaves the side bar and its top row, which still drags the window", async () => {
+  const workbench = await testWorkbench();
+  vi.spyOn(workbench.keybindings, "keysOf").mockImplementation(() => {
+    throw new Error("keys broke");
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  standing();
+  expect(alerts()).toContain("Go to crashed: keys broke");
+  const toggle = screen.getByRole("button", { name: "Hide the side bar" });
+  expect(
+    toggle.parentElement?.contains(
+      screen.getByTitle("Go to crashed: keys broke"),
+    ),
+  ).toBe(true);
+  expect(toggle.parentElement?.dataset.tauriDragRegion).toBe("deep");
 });
 
 test("a crash in quick access closes it, and it opens again", async () => {
@@ -132,7 +158,15 @@ test("a crash in the editor area leaves the rest of the window working", async (
   standing();
   expect(screen.getByText("Editor area crashed")).toBeTruthy();
   expect(screen.getByText("dock broke")).toBeTruthy();
+  expect(topRow()).not.toBeNull();
   stillWorks(workbench);
+
+  act(() => {
+    workbench.spaces.setPanel("prod-eu", { visible: true, maximized: true });
+  });
+  const panel = screen.getByRole("region", { name: "Panel" });
+  expect(topRow()?.closest("[aria-label=Panel]")).toBe(panel);
+  expect(document.querySelectorAll("[data-top]")).toHaveLength(1);
 });
 
 test("a crashed group's actions leave their tab, the editor and the next editor's actions working", async () => {

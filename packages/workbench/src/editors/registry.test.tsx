@@ -13,10 +13,8 @@ import { Changes } from "../changes";
 import { click, inWorkbench, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { stored, testWorkbench, threeSpaces } from "../fake";
 import { EditorArea } from "../parts/EditorArea";
-import { TitleBar } from "../parts/TitleBar";
 import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
-import type { EditorScope } from "./registry";
 
 afterEach(cleanup);
 
@@ -962,7 +960,7 @@ test("a restored layout's tab says the namespaces its editor owns after the titl
   workbench.editors.register({
     kind: "late",
     title: nameOf,
-    scope: () => ({ namespaces: ["payments"], own: true, tooltip: "own" }),
+    scope: () => ["payments"],
     component: function Late({ uri }) {
       useEffect(() => {
         if (renamed) workbench.editors.setTitle(uri, "Renamed");
@@ -985,11 +983,11 @@ test("a restored layout's tab says the namespaces its editor owns after the titl
 
 const PLACED = "twigo://prod-eu/placed/a";
 
-async function placed(
-  fake: FakeBackend,
-  scope: { current: EditorScope | undefined },
-  setsTitle?: string,
-) {
+interface Scope {
+  current: readonly string[] | undefined;
+}
+
+async function placed(fake: FakeBackend, scope: Scope, setsTitle?: string) {
   const workbench = await testWorkbench(fake);
   const moved = new Changes();
   workbench.editors.register({
@@ -1004,38 +1002,25 @@ async function placed(
       return <p>body of {uri}</p>;
     },
   });
-  const view = render(
-    <>
-      <TitleBar />
-      <EditorArea />
-    </>,
-    { wrapper: inWorkbench(workbench) },
-  );
-  return { workbench, moved, container: view.container };
+  render(<EditorArea atTop docks={new Set()} />, {
+    wrapper: inWorkbench(workbench),
+  });
+  return { workbench, moved };
 }
 
 type Placed = Awaited<ReturnType<typeof placed>>;
 
-function readings({ workbench, container }: Placed) {
+function readings({ workbench }: Placed) {
   return {
     title: workbench.editors.title(PLACED),
-    crumb: container.querySelector("header > div:first-child > span:last-child")
-      ?.textContent,
     recent: workbench.recent.list("prod-eu").map(({ title }) => title),
     tab: tabOf(PLACED).getAttribute("aria-label"),
   };
 }
 
-const OWN: EditorScope = {
-  namespaces: ["payments"],
-  tooltip: "own",
-  own: true,
-};
+const OWN = ["payments"];
 
-async function restarted(
-  scope: { current: EditorScope | undefined },
-  setsTitle?: string,
-) {
+async function restarted(scope: Scope, setsTitle?: string) {
   const fake = threeSpaces();
   const first = await placed(fake, scope, setsTitle);
   act(() => {
@@ -1054,7 +1039,6 @@ test("a layout restored after a restart names an own-scope editor as a fresh ope
   const { fresh, second } = await restarted({ current: OWN });
   expect(fresh).toEqual({
     title: "a",
-    crumb: "a",
     recent: ["a"],
     tab: "a · payments",
   });
@@ -1065,7 +1049,6 @@ test("a restored editor is called what the editor was called, not the words its 
   const { second } = await restarted({ current: OWN }, "Alpha");
   expect(readings(second)).toEqual({
     title: "Alpha",
-    crumb: "Alpha",
     recent: ["Alpha"],
     tab: "Alpha · payments",
   });
@@ -1108,7 +1091,7 @@ test("a tab its space brings back never reads its editor's name without the name
 });
 
 test("a restored tab drops the namespaces as its editor's scope goes, as a fresh one does", async () => {
-  const scope: { current: EditorScope | undefined } = { current: OWN };
+  const scope: Scope = { current: OWN };
   const { second } = await restarted(scope);
   scope.current = undefined;
   act(() => {
@@ -1116,7 +1099,6 @@ test("a restored tab drops the namespaces as its editor's scope goes, as a fresh
   });
   expect(readings(second)).toEqual({
     title: "a",
-    crumb: "a",
     recent: ["a"],
     tab: "a",
   });

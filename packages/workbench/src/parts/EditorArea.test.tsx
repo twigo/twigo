@@ -22,8 +22,15 @@ import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
 import { inWorkbench, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
+import { STRIP } from "./dockTop";
 import { EditorTab } from "./EditorArea";
-import { PERMANENT_TAB, stripKept, TAB_MAX, TITLE_FLOOR } from "./strip";
+import {
+  PERMANENT_TAB,
+  STRIP_LEAVES,
+  stripKept,
+  TAB_MAX,
+  TITLE_FLOOR,
+} from "./strip";
 
 afterEach(() => {
   cleanup();
@@ -284,6 +291,47 @@ test("a tab whose title ends in what tells tabs apart cuts it in the middle past
   expect(title("validating-webhook-configurations").children).toHaveLength(0);
 });
 
+test("a tab says the namespaces its editor owns after its title, in its name too, cut in the middle past the floor, and follows them as the editor's scope changes", async () => {
+  const workbench = await testWorkbench(createFake());
+  const changes = new Changes();
+  let owned: readonly string[] | undefined;
+  workbench.editors.register({
+    kind: "list",
+    title: nameOf,
+    scope: () => owned,
+    scopeChanges: changes,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  const PODS = "twigo://prod-eu/list/pods";
+  act(() => {
+    workbench.editors.open(PODS);
+  });
+  const shows = (namespaces: readonly string[] | undefined) => {
+    act(() => {
+      owned = namespaces;
+      changes.emit();
+    });
+    const tab = tabOf(PODS);
+    const name = tab.getAttribute("aria-label");
+    expect(tab.querySelector(".twigo-tab-title")?.textContent).toBe(name);
+    return {
+      name,
+      cut: [...(tab.querySelector(".grid")?.children ?? [])].map(
+        (part) => part.textContent,
+      ),
+    };
+  };
+  expect(shows(undefined)).toEqual({ name: "pods", cut: [] });
+  expect(shows(["auth"])).toEqual({ name: "pods · auth", cut: [] });
+  expect(shows(["payments", "checkout-staging"])).toEqual({
+    name: "pods · payments, checkout-staging",
+    cut: ["pods · pa", "yments, checkout-", "staging"],
+  });
+  expect(workbench.editors.title(PODS)).toBe("pods");
+  expect(shows(undefined)).toEqual({ name: "pods", cut: [] });
+});
+
 test("a session's tab says how the session stands: nothing while it runs, a pulse while it connects, ended after its title, an error dot once it failed, and it follows the session", async () => {
   const workbench = await testWorkbench(createFake());
   const states = new Map<string, SessionState>([
@@ -388,7 +436,12 @@ test("an empty editor area shows the first watermark whose when holds, else its 
 });
 
 function Room() {
-  return <p>room {String(useActionRoom())}</p>;
+  const { room, most, end } = useActionRoom();
+  return (
+    <p>
+      room {String(room)}, at most {most}, before {end}
+    </p>
+  );
 }
 
 function fakeResizes() {
@@ -430,98 +483,225 @@ function fakeResizes() {
   };
 }
 
-test("a group's actions get the strip's width less its tabs, the space before and between them, the overflow button and the space after them, as the tabs come and go and the strip resizes", async () => {
-  const resizes = fakeResizes();
-  let strip = 900;
-  const tabs: Record<string, number> = {
-    "twigo://prod-eu/note/a": 120,
-    "twigo://prod-eu/note/b": 220,
-  };
+/** Gives a strip, its tabs, what it starts with and what stands after its actions the widths that a test says, which it may change. */
+function laidOut(sizes: {
+  strip: number;
+  tabs: (uri: string) => number;
+  start?: number;
+  end?: number;
+}) {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.classList.contains("dv-tabs-and-actions-container")
-        ? strip
-        : 0;
+      return this.matches(STRIP) ? sizes.strip : 0;
     },
   });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return tabs[this.dataset.tabPanelId ?? ""] ?? 0;
+      const { tabPanelId } = this.dataset;
+      if (tabPanelId !== undefined) return sizes.tabs(tabPanelId);
+      if (this.textContent === "") return 0;
+      if (this.matches(".dv-pre-actions-container")) return sizes.start ?? 0;
+      return this.matches(".dv-right-actions-container div > :last-child")
+        ? (sizes.end ?? 0)
+        : 0;
     },
   });
+  return () => {
+    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+  };
+}
+
+async function withRooms() {
+  const workbench = await testWorkbench(createFake());
+  workbench.editors.register({
+    kind: "note",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+    actions: Room,
+  });
+  return workbench;
+}
+
+test("a group's actions get the strip's width less its tabs, the space before and between them, the overflow button, the room to drag the window by and the space after them, as the tabs come and go and the strip resizes, and at most what the tab in front leaves", async () => {
+  const resizes = fakeResizes();
+  const sizes = {
+    strip: 900,
+    tabs: (uri: string) => (uri.endsWith("/a") ? 120 : 220),
+  };
+  const restore = laidOut(sizes);
   try {
-    const workbench = await testWorkbench(createFake());
-    workbench.editors.register({
-      kind: "note",
-      title: nameOf,
-      component: ({ uri }) => <p>body of {uri}</p>,
-      actions: Room,
+    const workbench = await withRooms();
+    render(<WorkbenchView workbench={workbench} />);
+    act(() => {
+      workbench.editors.open(A, { preview: false });
+    });
+    await act(() => Promise.resolve());
+    expect(screen.getByText("room 702, at most 702, before 0")).toBeTruthy();
+
+    act(() => {
+      workbench.editors.open(B, { preview: false });
+    });
+    await act(() => Promise.resolve());
+    expect(screen.getByText("room 480, at most 602, before 0")).toBeTruthy();
+
+    sizes.strip = 700;
+    resizes.report(700);
+    expect(screen.getByText("room 280, at most 402, before 0")).toBeTruthy();
+
+    act(() => {
+      workbench.editors.close(B);
+    });
+    await act(() => Promise.resolve());
+    expect(screen.getByText("room 502, at most 502, before 0")).toBeTruthy();
+  } finally {
+    resizes.restore();
+    restore();
+  }
+});
+
+test("what the window's top row starts and ends with takes its width from the actions between them, and a strip under another has neither, nor room to drag the window by", async () => {
+  const restore = laidOut({ strip: 900, tabs: () => 120, start: 300, end: 60 });
+  try {
+    const workbench = await withRooms();
+    workbench.sideBar.show(false);
+    workbench.waits.register({
+      order: 1,
+      changes: [],
+      waits: () => [{ id: "a", icon: House, text: "An agent asks" }],
     });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
+      workbench.editors.open(A, { preview: false });
+      workbench.editors.open(B, { preview: false });
     });
     await act(() => Promise.resolve());
-    expect(screen.getByText("room 742")).toBeTruthy();
+    expect(screen.getByText("room 212, at most 334, before 68")).toBeTruthy();
 
+    await act(() =>
+      workbench.commands.execute(
+        "workbench.action.moveEditorToBelowGroup",
+        workbench.keys.lookup(null),
+      ),
+    );
+    expect(screen.getByText("room 334, at most 334, before 68")).toBeTruthy();
+    expect(screen.getByText("room 742, at most 742, before 0")).toBeTruthy();
+  } finally {
+    restore();
+  }
+});
+
+test("as the side bar goes and comes the window's top row takes the room it leaves in the same render, before a resize is reported", async () => {
+  const sizes = { strip: 0, tabs: () => 120, start: 0 };
+  const restore = laidOut(sizes);
+  const workbench = await withRooms();
+  const place = {
+    offsetParent: () => document.body,
+    clientHeight: () => 600,
+    clientWidth(this: HTMLElement) {
+      if (!this.matches(STRIP)) return workbench.sideBar.shown ? 900 : 1156;
+      const grid = this.closest<HTMLElement>(".dv-grid-view");
+      return parseFloat(grid?.style.width ?? "");
+    },
+  };
+  for (const [name, get] of Object.entries(place)) {
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get,
+    });
+  }
+  try {
+    render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
+      workbench.editors.open(A, { preview: false });
     });
-    await act(() => Promise.resolve());
-    expect(screen.getByText("room 520")).toBeTruthy();
+    const shows = async (shown: boolean) => {
+      sizes.start = shown ? 0 : 300;
+      act(() => {
+        workbench.sideBar.show(shown);
+      });
+      await act(() => Promise.resolve());
+      return screen.getByText(/^room/).textContent;
+    };
+    expect(await shows(false)).toBe("room 658, at most 658, before 0");
+    expect(await shows(true)).toBe("room 702, at most 702, before 0");
+  } finally {
+    restore();
+    for (const name of Object.keys(place)) {
+      Reflect.deleteProperty(HTMLElement.prototype, name);
+    }
+  }
+});
 
-    strip = 700;
-    resizes.report(700);
-    expect(screen.getByText("room 320")).toBeTruthy();
-
+test("a strip at the window's top holds the room to drag the window by against its tabs while a list with its actions fits beside it, and gives it to them where it is narrower or under another", async () => {
+  const resizes = fakeResizes();
+  const sizes = {
+    strip: STRIP_LEAVES + 100,
+    tabs: () => 900,
+    start: 100,
+  };
+  const restore = laidOut(sizes);
+  try {
+    const workbench = await withRooms();
+    workbench.sideBar.show(false);
+    const { container } = render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.close("twigo://prod-eu/note/b");
+      workbench.editors.open(A, { preview: false });
+      workbench.editors.open(B, { preview: false });
     });
     await act(() => Promise.resolve());
-    expect(screen.getByText("room 542")).toBeTruthy();
+    const rooms = () =>
+      [
+        ...container.querySelectorAll<HTMLElement>(
+          `.twigo-dockview:not(.twigo-panel) ${STRIP}`,
+        ),
+      ].map((strip) => strip.style.getPropertyValue("--twigo-drag-room"));
+    expect(rooms()).toEqual(["40px"]);
+
+    sizes.strip -= 1;
+    resizes.report(sizes.strip);
+    expect(rooms()).toEqual(["0px"]);
+
+    sizes.strip += 1;
+    resizes.report(sizes.strip);
+    expect(rooms()).toEqual(["40px"]);
+
+    await act(() =>
+      workbench.commands.execute(
+        "workbench.action.moveEditorToBelowGroup",
+        workbench.keys.lookup(null),
+      ),
+    );
+    expect(rooms().sort()).toEqual(["0px", "40px"]);
   } finally {
     resizes.restore();
-    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
-    Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+    restore();
   }
 });
 
 test("a strip as wide as what it keeps besides its actions, and a stage of theirs, leaves them that stage beside the permanent editor's tab and an active tab at its widest", async () => {
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get(this: HTMLElement) {
-      return this.classList.contains("dv-tabs-and-actions-container")
-        ? stripKept(true) + 300
-        : 0;
-    },
-  });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
-    configurable: true,
-    get(this: HTMLElement) {
-      const panel = this.dataset.tabPanelId;
-      return panel === undefined ? 0 : panel === HOME ? PERMANENT_TAB : TAB_MAX;
-    },
+  const restore = laidOut({
+    strip: stripKept(true) + 300,
+    tabs: (uri) => (uri === HOME ? PERMANENT_TAB : TAB_MAX),
   });
   try {
-    const workbench = await testWorkbench(createFake());
+    const workbench = await withRooms();
     withHome(workbench);
-    workbench.editors.register({
-      kind: "note",
-      title: nameOf,
-      component: ({ uri }) => <p>body of {uri}</p>,
-      actions: Room,
-    });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
+      workbench.editors.open(A, { preview: false });
     });
     await act(() => Promise.resolve());
-    expect(screen.getByText("room 300")).toBeTruthy();
+    expect(screen.getByText("room 300, at most 300, before 0")).toBeTruthy();
+    act(() => {
+      workbench.editors.open(B, { preview: false });
+    });
+    await act(() => Promise.resolve());
+    expect(screen.getByText("room 78, at most 300, before 0")).toBeTruthy();
   } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
-    Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+    restore();
   }
 });
 

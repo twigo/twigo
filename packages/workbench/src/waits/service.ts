@@ -5,7 +5,8 @@ import { Changes } from "../changes";
 /**
  * One thing that waits for the person or runs on wherever they look, such as
  * an agent's ask, a sign-in or a deletion, as data (ARCHITECTURE 4.1): the
- * title bar's right end says it for as long as it does.
+ * side bar's foot, or while it is hidden the end of the window's top row, says
+ * it for as long as it does.
  */
 export interface Wait {
   /** Unique among all that waits. */
@@ -32,7 +33,7 @@ export interface WaitAction {
 }
 
 export interface WaitSource {
-  /** From the top down, ascending: the first that waits is the one the title bar has words for. */
+  /** From the top down, ascending: the first that waits is the one its button has words for. */
   readonly order: number;
   /** What moves when `waits` may answer otherwise. */
   readonly changes: readonly Changes[];
@@ -45,7 +46,7 @@ interface Said {
   waits: readonly Wait[];
 }
 
-/** Whether a click opens the menu: there is more to read or to choose from than the title bar's words and one action. */
+/** Whether a click opens the menu: there is more to read or to choose from than the button's words and one action. */
 export function opensMenu([first, second]: readonly Wait[]): boolean {
   return (
     second !== undefined ||

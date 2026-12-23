@@ -1,6 +1,7 @@
 # The window has no status bar: each thing is said where it belongs, while there is something to say
 
 Decided 2026-12-22 with the owner, from three variants on a live cluster (ARCHITECTURE 4.1, 4.2, 4.4, 6.4).
+The title bar went right after it ([decision](window-top-row.md)): what waits moved from its right end to the side bar's foot, and the light of a production context, which this decision had put along the window's top in place of the tinted bar, is gone.
 
 ## Context
 
@@ -15,11 +16,11 @@ The variants were no bar, a footer at the bottom of the side bar, and a capsule 
 
 - **No status bar and no registry for one.**
   A new thing to say has one of three places, by what it is about:
-  - **A cluster**: its card in the side bar, or the title bar's chip while the side bar is hidden.
+  - **A cluster**: its card in the side bar, or the start of the window's top row while the side bar is hidden.
     A lost connection stands in the mode's place, `Production · reconnecting`, so that no row moves.
   - **A list**: before its filter, `79 config maps`, `Forbidden · 2 of 3 namespaces`, `Loading · 2,625`.
-  - **What waits for the person, or runs on wherever they look**: the title bar's right end, only while there is any.
-    The first key of a chord and the sessions of a hidden panel stand there on their own.
+  - **What waits for the person, or runs on wherever they look**: the side bar's foot, or the end of the window's top row while the side bar is hidden, only while there is any.
+    The sessions of a hidden panel stand there on their own, and the first key of a chord where quick access drops.
     All else is a `Wait` of a registered source: credentials that need the person, a login shell's environment that did not load, an agent's ask or draft, what an agent opened, a port-forward that failed while the side bar is hidden, a deletion that waits.
     The first is said in its own words and the rest are counted, so that a new source needs no room of its own.
 - **What runs on and has a page** is counted on its row in the side bar, as port-forwards are.
@@ -29,22 +30,20 @@ The variants were no bar, a footer at the bottom of the side bar, and a capsule 
   A cluster that takes more than 2 s to answer once its space is shown is said too, rows of the last time or not.
   And what is said must end by itself: the resources, the lists, the usage and the releases that a refused credential stopped go on once the cluster takes one, whoever asked for it (ARCHITECTURE 3.2, 3.6), or the card would say `not signed in` after the person has signed in.
   Getting a credential stays the person's or a view's: with nobody asking, no plugin runs and no token is refreshed, so a plugin that failed for a moment, as before the network is back after a sleep, leaves `not signed in` until a Retry, a Sign In or another view asks.
-- **A production context lights the window's top**, over the side bar and the title bar alike, in place of the tinted bar: the second cue of its mode (ARCHITECTURE 6.4) stays on a large surface that is always in sight.
 
 ## Why
 
 What a person looks for is beside what they look at: whether these rows are old is asked of the rows' cluster, and how many rows a filter leaves is asked while typing in it.
 
-A footer of the side bar keeps `Connected` in sight, but takes rows from the places, more of them the more there is to say, cuts a long text, and goes with the side bar.
+The footer that was shown kept `Connected` in sight, but took rows from the places all the time, more of them the more there was to say, and went with the side bar.
+The foot that says what waits is there only while something does, takes a row for it and one for the sessions of a hidden panel, and moves no place, and the window's top row says the same while the side bar is hidden.
 A capsule covers the rows it floats over, which are the ones being read.
-The title bar is there in every state of the window and has free room at its right end, and what comes and goes there moves nothing but what else waits.
 
 The list takes one row more.
 
 ## Consequences
 
-- A text on the light keeps 4.5:1, which `packages/ui/src/styles/roles.test.ts` holds for every role and all six context colours in both themes: the light is 18 % of the colour at the edge and ends 96 px under it, and support and quiet text on the title bar take `--support-lit` in it.
-- The right end gives way before the cluster's mode and the crumbs do, Go to first and what waits last ([decision](parts-give-way-by-width.md)).
+- At the side bar's foot the words of what waits take two lines at most, and at the end of the window's top row they give way to an icon and how many more wait ([decision](parts-give-way-by-width.md)); the tooltip or the menu has them whole.
 - The words of what is wrong with a list outlast its filter's field, which an icon and `/` still open: the bar said them in words at any width, and without them the rows read as all there are.
 - With the side bar hidden nothing counts for it, so a lost connection is then heard only from the views on screen: a list, the home, an object's page or a release's.
   A port-forward that reconnects, which goes on by itself, is then said by its tab and its page alone.
@@ -54,5 +53,5 @@ The list takes one row more.
 
 ## Enforcement
 
-- There is no part and no registry to put a status entry in; what waits is a `Wait` (`packages/workbench/src/waits/service.ts`), data that the title bar draws.
+- There is no part and no registry to put a status entry in; what waits is a `Wait` (`packages/workbench/src/waits/service.ts`), data that the side bar's foot and the window's top row draw.
 - The rule files `.claude/rules/side-bar.md` and `.claude/rules/frontend.md`.
