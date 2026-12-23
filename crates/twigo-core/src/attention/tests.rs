@@ -3174,6 +3174,36 @@ async fn a_home_stops_saying_that_nothing_was_written_while_a_read_waits_for_lon
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_home_whose_replica_sets_moved_while_it_was_hidden_shows_again_with_no_blink() {
+    let fake = cluster();
+    let mut attended = Attended::open(&fake).await;
+    changes_of_open(&mut attended).await;
+
+    tokio::time::sleep(Duration::from_secs(420)).await;
+    replica_set(&fake, "web-1", Some("web"), 2);
+    tokio::time::sleep(Duration::from_secs(180)).await;
+    fake.state().body_takes = Duration::from_millis(200);
+    let hidden = attended.said.len();
+    attended.drain_for(Duration::from_secs(5)).await;
+    assert!(attended.said.len() > hidden);
+    assert!(attended.said[hidden..].iter().all(whole), "no blink");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_waits_for_the_lists_it_may_read_does_not_say_that_all_were_refused() {
+    let fake = cluster();
+    let [_, stateful_sets, _] = lists_of_writes();
+    fake.state().forbidden.insert(stateful_sets);
+    let mut attended = Attended::open(&fake).await;
+    changes_of_open(&mut attended).await;
+
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    fake.state().body_takes = Duration::from_secs(5);
+    attended.drain_for(Duration::from_secs(2)).await;
+    assert_eq!(attended.said.last().unwrap().changes, Changes::Reading);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_write_leaves_an_hour_after_it_was_made_while_a_read_waits() {
     let fake = cluster();
     let write = managed("helm", "Apply", None, &minutes(10), true);

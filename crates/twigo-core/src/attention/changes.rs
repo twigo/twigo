@@ -33,8 +33,9 @@ const EVERY: Duration = Duration::from_secs(60);
 /// each, is read less often.
 const EACH: Duration = Duration::from_millis(250);
 
-/// How long a read takes before what stands is folded again without it: one that is answered at
-/// once brings what is new, and a page that shows again would only blink before it.
+/// How long a read takes before what stands is folded again without it, and may turn out not to be
+/// known: one that is answered at once brings what is new, and a page that shows again would only
+/// blink before it.
 const SLOW: Duration = Duration::from_secs(1);
 
 /// How many of those times after its last read a list no more says that nothing was written since,
@@ -238,6 +239,8 @@ enum Reads {
         answered_since: bool,
         /// When what stands is folded again, since it grows old while they wait.
         ages: Instant,
+        /// They have taken [`SLOW`].
+        slow: bool,
     },
     /// At that moment, or as soon as the page shows after it.
     Due(Moment),
@@ -315,6 +318,7 @@ impl Recent {
             reads: reads.boxed(),
             answered_since: false,
             ages: Instant::now() + SLOW,
+            slow: false,
         };
     }
 
@@ -372,10 +376,13 @@ impl Recent {
     /// none are under way.
     pub(super) async fn arrive(&mut self) {
         match &mut self.reads {
-            Reads::UnderWay { reads, ages, .. } => match timeout_at(*ages, reads).await {
+            Reads::UnderWay {
+                reads, ages, slow, ..
+            } => match timeout_at(*ages, reads).await {
                 Ok(reads) => self.take(reads),
                 Err(_) => {
                     *ages = Instant::now() + EVERY;
+                    *slow = true;
                     self.fresh = true;
                 }
             },
@@ -407,11 +414,13 @@ impl Recent {
             came.error.is_none()
                 && listed.is_some_and(|listed| !listed.began.after(late).has_come(now))
         });
+        let all_failed = self.came.iter().all(|came| came.error.is_some());
         let refused = self.failed().next().cloned();
         self.shown = match refused {
             refused if read || !items.is_empty() => fold(&items, refused, owners, started),
-            Some(error) => Changes::Refused { error },
-            None => Changes::Reading,
+            Some(error) if all_failed => Changes::Refused { error },
+            _ if matches!(self.reads, Reads::UnderWay { slow: true, .. }) => Changes::Reading,
+            _ => return,
         };
     }
 }
