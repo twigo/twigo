@@ -18,12 +18,13 @@ import { workloadOf } from "./workload";
 
 const DiffView = lazy(() => import("../edit/DiffView"));
 
-/** The refusals that a new preview may lift: the cluster moved on, another preview took this one's place, or a pause that a resume lifts. */
+/** The refusals that a new preview may lift: the cluster or the context moved on, another preview took this one's place, or a pause that a resume lifts. */
 const RETRYABLE = [
   "action.object-changed",
   "action.revision-gone",
   "action.paused",
   "bus.preview-replaced",
+  "credentials.replaced",
 ];
 
 /**

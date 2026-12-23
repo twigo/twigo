@@ -367,21 +367,23 @@ test("a dry run that answers ready after a newer one of the workload was asked i
   expect(roll()).toBeNull();
 });
 
-test("a dry run the core answers with bus.preview-replaced offers Preview Again", async () => {
-  const fake = createFake();
-  fake.contexts(context("prod-eu", { access: ACCESS.development }));
-  fake.refuse(
-    "rollback_preview",
-    "bus.preview-replaced",
-    "another preview took its place",
-  );
-  await opened(fake);
-  expect(screen.getByText("bus.preview-replaced")).toBeDefined();
-  fake.reply("rollback_preview", ready());
-  fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
-  await settle();
-  expect(screen.getByTestId("diff")).toBeDefined();
-});
+test.each([
+  ["bus.preview-replaced", "another preview took its place"],
+  ["credentials.replaced", "the context changed"],
+] as const)(
+  "a dry run the core answers with %s offers Preview Again",
+  async (code, message) => {
+    const fake = createFake();
+    fake.contexts(context("prod-eu", { access: ACCESS.development }));
+    fake.refuse("rollback_preview", code, message);
+    await opened(fake);
+    expect(screen.getByText(code)).toBeDefined();
+    fake.reply("rollback_preview", ready());
+    fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
+    await settle();
+    expect(screen.getByTestId("diff")).toBeDefined();
+  },
+);
 
 test("a workload that already runs the revision's template says so and offers no Roll Back", async () => {
   await opened(writable({ state: "unchanged", number: 3 }));
