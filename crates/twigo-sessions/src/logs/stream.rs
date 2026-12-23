@@ -1917,21 +1917,62 @@ mod tests {
 
         let mut lines = Vec::new();
         while lines.len() < 100 {
-            let (_, event) = tokio::time::timeout(Duration::from_secs(60), taken.recv())
-                .await
-                .expect("the stream goes on")
-                .expect("the stream is open");
-            if let Event::Entry {
-                kind: Kind::Line { text, .. },
-                ..
-            } = event
-            {
-                lines.push(text.to_string());
-            }
+            lines.extend(line_of(&mut taken).await);
             assert!(taken.len() <= 4);
         }
         let expected: Vec<String> = (1..=100).map(|n| format!("web-a {n}")).collect();
         assert_eq!(lines, expected);
         task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clients_replaced_while_the_session_is_slow_lose_no_line_and_repeat_none() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let expected: Vec<String> = (1..=100).map(|n| n.to_string()).collect();
+        for (n, text) in (1..).zip(&expected) {
+            fake.write("web-1", "web", "web-a", T0 + n * SECOND / 7, text);
+        }
+        let last = Arc::new(Mutex::new(None));
+        let connect: Connect = {
+            let last = Arc::clone(&last);
+            Arc::new(move |_context| {
+                let clients = Arc::new(fake.clients());
+                *last.lock().unwrap() = Some(Arc::clone(&clients));
+                Box::pin(async move { Ok(clients) })
+            })
+        };
+        let stream = over(Hub::new(connect), Since::Start, false);
+        let (_pod, receiver) = watch::channel(Arc::new(web(running(), json!({}))));
+        let (told, mut taken) = mpsc::channel(4);
+        let task = tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
+
+        let mut lines = Vec::new();
+        while lines.len() < 100 {
+            let Some(line) = line_of(&mut taken).await else {
+                continue;
+            };
+            lines.push(line);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if let Some(clients) = last.lock().unwrap().take() {
+                clients.connections().abandon();
+            }
+        }
+        assert_eq!(lines, expected);
+        task.abort();
+    }
+
+    async fn line_of(taken: &mut mpsc::Receiver<(u64, Event)>) -> Option<String> {
+        let (_, event) = tokio::time::timeout(Duration::from_secs(60), taken.recv())
+            .await
+            .expect("the stream goes on")
+            .expect("the stream is open");
+        match event {
+            Event::Entry {
+                kind: Kind::Line { text, .. },
+                ..
+            } => Some(text.to_string()),
+            _ => None,
+        }
     }
 }

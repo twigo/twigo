@@ -16,11 +16,11 @@ use twigo_cache::fake::Fake;
 use twigo_core::testing::{self, Cluster};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    Access, AccessQuery, Ack, Attention, Cell, Changes, ContextAuth, Discovered, Environment,
-    ErrorCode, Gvr, ListBatch, ListQuery, MetricsState, ObjectParts, ObjectQuery, OpenObject,
-    OpenRelease, PlanRequest, PluginStatus, ReleaseListQuery, ReleaseParts, ReleaseRef,
-    ResourceRef, SchemaQuery, SetParts, SetWindow, Sort, SpaceScope, SubscriptionId, ViewState,
-    WorkloadRef,
+    Access, AccessQuery, Ack, Attention, Cell, Changes, CompareRevisions, CompareWorkloadRevisions,
+    ComparedPart, ContextAuth, Discovered, Environment, ErrorCode, ForwardTarget, Gvr, ListBatch,
+    ListQuery, MetricsState, ObjectParts, ObjectQuery, OpenObject, OpenRelease, PlanRequest,
+    PluginStatus, ReleaseListQuery, ReleaseParts, ReleaseRef, ResourceRef, SchemaQuery, SetParts,
+    SetWindow, ShellPod, Sort, SpaceScope, SubscriptionId, ViewState, WorkloadRef,
 };
 
 use crate::Plugin;
@@ -762,21 +762,58 @@ async fn what_is_read_once_waits_for_no_plugin_the_kubeconfig_names_no_more() {
     let cluster = Cluster::default();
     let fake = &cluster.fake;
     cluster.deployment();
+    release(fake, 1);
+    let pod = json!({
+        "kind": "Pod",
+        "apiVersion": "v1",
+        "metadata": { "name": "p", "namespace": "a", "uid": "p" },
+        "spec": { "containers": [{ "name": "app", "ports": [{ "containerPort": 8080 }] }] },
+        "status": { "containerStatuses": [{ "name": "app", "state": { "running": {} } }] },
+    });
+    fake.put("", "pods", Some("a"), pod);
     fake.add("namespaces", None, "a");
     fake.allow(None, "list", "pods");
     let data = tempfile::tempdir().unwrap();
     plugin.hold(true);
     let (core, _windows, _main) = trusting(&other, &cluster, data.path()).await;
     names(&core, data.path(), &plugin).await;
-    let space = || "kind-p".to_owned();
-    let web = || WorkloadRef {
+    let [space, namespace] = ["kind-p", "a"].map(|name| || name.to_owned());
+    let web = || ResourceRef {
+        gvr: deployments(),
+        namespaced: true,
+        namespace: Some(namespace()),
+        name: "web".to_owned(),
+    };
+    let history = WorkloadRef {
         space: space(),
-        target: ResourceRef {
-            gvr: deployments(),
-            namespaced: true,
-            namespace: Some("a".to_owned()),
+        target: web(),
+    };
+    let templates = CompareWorkloadRevisions {
+        space: space(),
+        target: web(),
+        from: "web-1".to_owned(),
+        to: "web-1".to_owned(),
+    };
+    let values = CompareRevisions {
+        release: ReleaseRef {
+            space: space(),
+            namespace: namespace(),
             name: "web".to_owned(),
         },
+        from: 1,
+        to: 1,
+        part: ComparedPart::Values,
+    };
+    let ports = ForwardTarget {
+        space: space(),
+        gvr: core_resource("pods"),
+        namespace: namespace(),
+        name: "p".to_owned(),
+    };
+    let shell = ShellPod {
+        space: space(),
+        namespace: namespace(),
+        pod: "p".to_owned(),
     };
     let schema = SchemaQuery {
         space: space(),
@@ -802,7 +839,11 @@ async fn what_is_read_once_waits_for_no_plugin_the_kubeconfig_names_no_more() {
             core.namespaces("kind-p"),
             core.schema(schema),
             core.access_review(may),
-            core.revisions_get(web()),
+            core.revisions_get(history),
+            core.revisions_compare(templates),
+            core.helm_compare(values),
+            core.forward_ports(ports),
+            core.shell_containers(shell),
         )
     };
     let edits = async {
@@ -810,12 +851,21 @@ async fn what_is_read_once_waits_for_no_plugin_the_kubeconfig_names_no_more() {
         writes(data.path(), &other);
     };
     let (read, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(10), reads), edits);
-    let (version, namespaces, schema, may, history) = read.expect("read within 10 s");
+    let (version, namespaces, schema, may, history, templates, values, ports, shell) =
+        read.expect("read within 10 s");
     assert_eq!(version.unwrap().git_version, "v1.37.0");
     assert_eq!(namespaces.unwrap(), ["a"]);
     assert!(schema.unwrap().contains("replicas"));
     assert_eq!(may.unwrap(), [true, false], "as the cluster says");
     assert_eq!(history.unwrap().revisions.len(), 1);
+    assert_eq!(
+        templates.unwrap().to["spec"]["containers"][0]["image"],
+        "app:1"
+    );
+    let unread = values.unwrap_err().code;
+    assert_eq!(unread, ErrorCode::HelmNotARelease, "it was fetched");
+    assert_eq!(ports.unwrap().default, 8080);
+    assert_eq!(shell.unwrap().containers, ["app"]);
 }
 
 #[tokio::test]
