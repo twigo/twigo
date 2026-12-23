@@ -117,10 +117,7 @@ impl Resume {
     /// back what came before the latest line; where it starts: the second
     /// of the latest line, or `from` while there is none.
     pub fn start(&mut self, read: Read, from: ReadFrom) -> ReadFrom {
-        let same = matches!(
-            read,
-            Read::Follow { same: true } | Read::Rest { same: true } | Read::Previous
-        );
+        let same = matches!(read, Read::Follow { same: true } | Read::Previous);
         let first = self.first;
         self.skip = self.latest.map(|(latest, left)| Skip {
             left,
@@ -128,7 +125,7 @@ impl Resume {
             same,
             first,
         });
-        self.hold = self.last_at().filter(|_| matches!(read, Read::Rest { .. }));
+        self.hold = self.last_at().filter(|_| read == Read::Rest);
         self.tail = self.latest.is_none() && matches!(from, ReadFrom::Lines(_));
         self.latest
             .map_or(from, |(at, _)| ReadFrom::Time(second(at)))

@@ -54,22 +54,24 @@ impl<'a> Status<'a> {
         .find(|terminated| terminated["containerID"] == id)
     }
 
-    /// When the first of the instances it names after `id` began; all of them
-    /// came after one that it names no more.
-    pub fn next(&self, id: &str) -> Option<&'a str> {
+    /// When the first of the instances it names after `id` began; where it
+    /// names `id` no more, all but `older` came after it.
+    pub fn next(&self, id: &str, older: Option<&str>) -> Option<&'a str> {
         let state = &self.0["state"];
         let named = [
             &self.0["lastState"]["terminated"],
             &state["terminated"],
             &state["running"],
         ];
+        let is = |state: &Value, id: &str| state["containerID"] == id;
         let later = named
             .iter()
-            .position(|state| state["containerID"] == id)
+            .position(|state| is(state, id))
             .map_or(0, |at| at + 1);
         named[later..]
             .iter()
-            .find_map(|state| state["startedAt"].as_str())
+            .filter(|state| older.is_none_or(|older| !is(state, older)))
+            .find_map(|state| start_of(state))
     }
 
     pub fn waiting(&self) -> Option<String> {
@@ -86,6 +88,15 @@ impl<'a> Status<'a> {
             .then(|| twigo_kinds::pod::next_start(finished, waiting["message"].as_str()?))
             .flatten()
     }
+}
+
+/// When an instance began, by its state. One that the container runtime could
+/// not start ended as it began, and has the Unix epoch for its start.
+fn start_of(state: &Value) -> Option<&str> {
+    ["startedAt", "finishedAt"]
+        .into_iter()
+        .filter_map(|key| state[key].as_str())
+        .find(|at| second_of(at) > Some(0))
 }
 
 /// The second that a status names in RFC 3339, in nanoseconds since the Unix

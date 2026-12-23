@@ -22,7 +22,7 @@ use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use twigo_cache::hub::{Hub, Refusal, backoff};
 use twigo_ipc::{ErrorCode, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
@@ -109,11 +109,6 @@ const UNREAD: Duration = Duration::from_secs(30);
 /// follow it after the lines it has.
 const UNSAID: Duration = Duration::from_secs(1);
 
-/// How long a stream that the kubelet gave the logs of later instances alone
-/// waits for the status to name them: a watch whose credential was refused
-/// with the log's is asked for again within a minute.
-const UNTOLD: Duration = Duration::from_secs(60);
-
 /// Where a stream reads.
 #[derive(Clone)]
 pub struct Stream {
@@ -151,10 +146,9 @@ enum Read {
     Follow { same: bool },
     /// The kubelet's previous instance, to its end.
     Previous,
-    /// What the kubelet's previous instance wrote after the latest line
-    /// read; `same` when that line is the old instance's own and the status
-    /// does not say yet that it is the previous one.
-    Rest { same: bool },
+    /// The rest of the instance the resume's lines may have come from, as
+    /// the kubelet's previous one.
+    Rest,
 }
 
 /// How a read ended.
@@ -195,9 +189,6 @@ enum Rest {
     /// None of them, as it ended before their latest: they were a later
     /// instance's.
     Lacked,
-    /// None of them, as it began after their latest: it is the log of
-    /// another, that came and went since, or its own rotated.
-    Later,
     /// It was not read, which says nothing of them.
     GaveUp,
 }
@@ -231,16 +222,6 @@ struct Reading {
 }
 
 impl Reading {
-    fn new(id: &str, since: Option<i64>) -> Self {
-        Self {
-            id: id.to_owned(),
-            got: Got::Nothing,
-            since,
-            rotated: false,
-            own_last: None,
-        }
-    }
-
     /// Where its `Ended` stands: after its own last line, else after the
     /// latest one read.
     fn last(&self, resume: &Resume) -> Option<i64> {
@@ -309,6 +290,7 @@ pub async fn run(stream: Stream, mut pod: watch::Receiver<Arc<Value>>, events: &
         refusal: Refusal::default(),
         unread: false,
         ended: None,
+        older: None,
     };
     if reader.stream.previous {
         reader.previous(&mut pod, events).await;
@@ -326,6 +308,9 @@ struct Reader {
     /// which it is asked for again.
     unread: bool,
     ended: Option<Ended>,
+    /// The instance that the status named before the latest one read, as it
+    /// does again once the container runtime has lost that one.
+    older: Option<String>,
 }
 
 impl Reader {
@@ -337,7 +322,11 @@ impl Reader {
         loop {
             let current = Arc::clone(&pod.borrow_and_update());
             let status = Status::of(&current, &self.stream.origin.container);
-            let instance = status.as_ref().and_then(Status::current).map(|(id, _)| id);
+            let instance = status
+                .as_ref()
+                .and_then(Status::current)
+                .map(|(id, _)| id)
+                .filter(|id| self.older.as_deref() != Some(*id));
             if let Some(old) = reading.take_if(|reading| instance != Some(reading.id.as_str())) {
                 done = Some(self.finish(old, status.as_ref(), from, pod, events).await);
                 from = ReadFrom::Start;
@@ -385,8 +374,9 @@ impl Reader {
                 && let Some(missed) = status.previous()
                 && missed != id
                 && missed != done.id
+                && self.older.as_deref() != Some(missed)
             {
-                let missed = Reading::new(missed, self.resume.last_at());
+                let missed = self.start(missed, Some(status));
                 *done = self.finish(missed, Some(status), from, pod, events).await;
                 continue;
             }
@@ -395,15 +385,14 @@ impl Reader {
             // kubelet still reads it, unless the last found it did not and the
             // status still says it runs, as after its log was rotated, or the
             // kubelet gave its rest as the previous instance already.
-            let last = self.resume.last_at();
-            let read = reading.get_or_insert_with(|| Reading::new(id, last));
+            let read = reading.get_or_insert_with(|| self.start(id, status.as_ref()));
             let same = !std::mem::take(&mut read.rotated)
                 && read.own_last.is_none()
                 && read.got != Got::Nothing;
             let origin = Arc::clone(&self.stream.origin);
             let outcome = tokio::select! {
                 outcome = self.read(Read::Follow { same }, from, None, events) => outcome,
-                true = moved_off(pod, &origin.container, id) => Outcome::Cut,
+                () = moved_off(pod, &origin.container, id) => Outcome::Cut,
             };
             let mut unreadable = None;
             if let Outcome::Unreadable(error) = &outcome {
@@ -440,16 +429,8 @@ impl Reader {
                     self.pause(pod).await;
                 }
                 Outcome::Moved { at } => {
-                    let same = self.resume.last_at() != read.since;
-                    let rest = self.rest(same, id, from, at, pod, events).await;
+                    let rest = self.rest(id, from, at, pod, events).await;
                     read.got = Got::Cut;
-                    // Whose log that is, the status says once it names others.
-                    if let Rest::Later = rest {
-                        let told = moved_off(pod, &origin.container, id);
-                        if let Ok(true) = timeout(UNTOLD, told).await {
-                            continue;
-                        }
-                    }
                     // The kubelet's previous instance held what came of this
                     // one, so it reads a later one; else the log was rotated,
                     // or has its first line, and the previous instance is an
@@ -486,6 +467,20 @@ impl Reader {
         }
     }
 
+    fn start(&mut self, id: &str, status: Option<&Status<'_>>) -> Reading {
+        self.older = status
+            .and_then(Status::previous)
+            .filter(|older| *older != id)
+            .map(str::to_owned);
+        Reading {
+            id: id.to_owned(),
+            got: Got::Nothing,
+            since: self.resume.last_at(),
+            rotated: false,
+            own_last: None,
+        }
+    }
+
     /// Ends the instance a follow read once the status names another, or
     /// none: after its rest, when a cut left it unread and the kubelet now
     /// reads it as the previous instance, with its `Ended` once the status
@@ -508,7 +503,7 @@ impl Reader {
                 && old.own_last.is_none()
                 && status.previous() == Some(old.id.as_str())
             {
-                Some(self.rest(false, &old.id, from, None, pod, events).await)
+                Some(self.rest(&old.id, from, None, pod, events).await)
             } else {
                 None
             };
@@ -538,7 +533,6 @@ impl Reader {
     /// the instance they came from.
     async fn rest(
         &mut self,
-        same: bool,
         old: &str,
         from: ReadFrom,
         before: Option<i64>,
@@ -546,14 +540,14 @@ impl Reader {
         events: &Events,
     ) -> Rest {
         loop {
-            if gone(pod) {
+            let current = Arc::clone(&pod.borrow());
+            let status = Status::of(&current, &self.stream.origin.container);
+            if gone(pod) || !status.is_some_and(|status| status.names(old)) {
                 return Rest::GaveUp;
             }
-            let kind = Read::Rest { same };
-            match self.read(kind, from, before, events).await {
+            match self.read(Read::Rest, from, before, events).await {
                 Outcome::Ended { .. } => return Rest::Found,
-                Outcome::Moved { at: None } => return Rest::Lacked,
-                Outcome::Moved { at: Some(_) } => return Rest::Later,
+                Outcome::Moved { .. } => return Rest::Lacked,
                 Outcome::Cut => {}
                 Outcome::Broken => {
                     self.pause(pod).await;
@@ -568,11 +562,6 @@ impl Reader {
                         .send(Event::State(StreamState::Error { error }))
                         .await;
                     self.pause(pod).await;
-                    let current = Arc::clone(&pod.borrow_and_update());
-                    let status = Status::of(&current, &self.stream.origin.container);
-                    if !status.is_some_and(|status| status.names(old)) {
-                        return Rest::GaveUp;
-                    }
                 }
                 _ => return Rest::GaveUp,
             }
@@ -871,7 +860,7 @@ impl Reader {
             id: id.to_owned(),
             given: Instant::now(),
         });
-        let next = status.next(id);
+        let next = status.next(id, self.older.as_deref());
         let time = if terminated.is_some() { finished } else { next };
         let time = time.unwrap_or_default();
         let mut by = second_of(time);
@@ -957,15 +946,16 @@ async fn left(pod: &mut watch::Receiver<Arc<Value>>) {
 }
 
 /// Waits until the status names another instance of the container than
-/// `id`; false once the pod's channel has closed.
-async fn moved_off(pod: &mut watch::Receiver<Arc<Value>>, container: &str, id: &str) -> bool {
-    loop {
-        let moved = Status::of(&pod.borrow_and_update(), container)
-            .is_some_and(|status| status.moved_from(id));
-        if moved || pod.changed().await.is_err() {
-            return moved;
+/// `id`, the one a read started for; never once the pod's channel has
+/// closed, so a read under way ends by itself.
+async fn moved_off(pod: &mut watch::Receiver<Arc<Value>>, container: &str, id: &str) {
+    while pod.changed().await.is_ok() {
+        let current = pod.borrow_and_update();
+        if Status::of(&current, container).is_some_and(|status| status.moved_from(id)) {
+            return;
         }
     }
+    std::future::pending().await
 }
 
 #[cfg(test)]
@@ -1865,6 +1855,18 @@ mod tests {
         assert_eq!(ended, Some(&None));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_log_opened_in_a_back_off_is_read_though_its_first_read_fails() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-b"), None);
+        numbered(&fake, "web-b", 6..=7);
+        fake.stop("web-1", "web", "web-b");
+        fake.fail_follow("web-1", "web");
+        let followed = Followed::new(&fake, web_b_in_back_off(), false);
+        followed.until("its end", has("ended")).await;
+        assert_eq!(followed.entries(), ["web-b 6", "web-b 7", "ended"]);
+    }
+
     impl Followed {
         fn state(&self) -> Option<StreamState> {
             self.events
@@ -2300,10 +2302,14 @@ mod tests {
             fake.stop("web-1", "web", "web-b");
             numbered(&fake, "web-c", 21..=21);
             if told_late {
-                asked_for_the_previous(&fake, &followed).await;
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                followed.until("the third instance", has("web-c 21")).await;
+                assert_eq!(
+                    followed.entries(),
+                    ["web-a 1", "web-a 2", "web-b 6", "web-b 7", "web-c 21"]
+                );
             }
             followed.tell(restarted("web-c", "web-b"));
+            followed.until("both ends", both_ended).await;
             followed.until("the third instance", has("web-c 21")).await;
             assert_eq!(followed.placed(), THREE);
             assert_eq!(followed.codes(), [None, Some(1)]);
@@ -2339,38 +2345,66 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_later_instance_is_read_though_the_status_does_not_name_it() {
-        let fake = Fake::default();
-        let followed = refused_after_two_lines(&fake).await;
-        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-b", 6..=7);
-        fake.stop("web-1", "web", "web-b");
-        numbered(&fake, "web-c", 21..=21);
-        asked_for_the_previous(&fake, &followed).await;
-        let since = Instant::now();
-        followed.until("the third instance", has("web-c 21")).await;
-        assert!((60..=65).contains(&since.elapsed().as_secs()));
-        followed.tell(restarted("web-c", "web-b"));
-        followed.until("both ends", both_ended).await;
-        assert_eq!(
-            followed.placed(),
-            ["web-a 1", "web-a 2", "ended", "ended", "web-c 21"]
-        );
+    async fn an_instance_older_than_one_the_runtime_lost_is_not_read_after_it() {
+        for waits in [false, true] {
+            let fake = Fake::default();
+            fake.serve("web-1", "web", Some("web-b"), Some("web-a"));
+            numbered(&fake, "web-a", 1..=2);
+            fake.stop("web-1", "web", "web-a");
+            numbered(&fake, "web-b", 6..=7);
+            let followed = Followed::new(&fake, restarted("web-b", "web-a"), false);
+            followed.until("its lines", has("web-b 7")).await;
+            fake.stop("web-1", "web", "web-b");
+            if waits {
+                fake.serve("web-1", "web", Some("web-a"), None);
+                let waiting = json!({ "waiting": { "reason": "ContainerCreating" } });
+                followed.tell(web(waiting, crashed("web-a")));
+                followed.until("its end", has("ended")).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            fake.serve("web-1", "web", Some("web-c"), Some("web-a"));
+            numbered(&fake, "web-c", 21..=21);
+            followed.tell(restarted("web-c", "web-a"));
+            followed.until("the third instance", has("web-c 21")).await;
+            assert_eq!(
+                followed.placed(),
+                ["web-b 6", "web-b 7", "ended", "web-c 21"]
+            );
+            assert_eq!(followed.codes(), [None]);
+        }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_pod_that_leaves_ends_a_stream_that_waits_for_its_status() {
-        let fake = Fake::default();
-        let mut followed = refused_after_two_lines(&fake).await;
-        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-b", 6..=7);
-        fake.stop("web-1", "web", "web-b");
-        numbered(&fake, "web-c", 21..=21);
-        asked_for_the_previous(&fake, &followed).await;
-        let left = Instant::now();
-        followed.leave();
-        followed.until("its end", Followed::finished).await;
-        assert!(left.elapsed() < Duration::from_secs(1));
+    async fn an_instance_that_could_not_start_stands_after_the_one_before_it() {
+        let [_, finished] = lived("web-b");
+        let not_started = json!({ "terminated": {
+            "containerID": "web-b", "exitCode": 128, "reason": "StartError",
+            "startedAt": "1970-01-01T00:00:00Z", "finishedAt": finished,
+        } });
+        for third in [false, true] {
+            let fake = Fake::default();
+            let followed = refused_after_two_lines(&fake).await;
+            let mut pod = web(
+                json!({ "waiting": { "reason": "CrashLoopBackOff" } }),
+                json!({}),
+            );
+            if third {
+                fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+                numbered(&fake, "web-c", 21..=21);
+                pod = restarted("web-c", "web-b");
+            } else {
+                fake.serve("web-1", "web", Some("web-b"), Some("web-a"));
+            }
+            fake.stop("web-1", "web", "web-b");
+            pod["status"]["containerStatuses"][0]["lastState"] = not_started.clone();
+            followed.tell(pod);
+            followed.until("both ends", both_ended).await;
+            assert_eq!(
+                followed.placed()[..4],
+                ["web-a 1", "web-a 2", "ended", "ended"]
+            );
+            assert_eq!(followed.codes(), [None, Some(128)]);
+        }
     }
 
     #[tokio::test(start_paused = true)]
