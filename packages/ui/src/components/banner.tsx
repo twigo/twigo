@@ -22,7 +22,6 @@ const ICON: Readonly<Record<keyof typeof TINT, string>> = {
  * `detail` stands under it as a second line that is not.
  */
 export function Banner({
-  lead,
   tone,
   icon: Icon,
   title,
@@ -30,8 +29,6 @@ export function Banner({
   detail,
   action,
 }: {
-  /** What it speaks about, as a tile, which leads it. */
-  lead?: ReactNode;
   tone: keyof typeof TINT;
   icon: LucideIcon;
   title: ReactNode;
@@ -49,7 +46,6 @@ export function Banner({
         TINT[tone],
       )}
     >
-      {lead}
       <span
         className={cn(
           "flex h-4 shrink-0 items-center",
