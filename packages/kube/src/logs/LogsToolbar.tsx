@@ -17,7 +17,6 @@ import {
   type LogsSession,
   type LogTarget,
   type LogsSnapshot,
-  type Since,
   type StreamState,
 } from "@twigo/protocol";
 import {
@@ -44,53 +43,8 @@ import {
 import { sameData } from "@twigo/utils";
 import { errorOneLine, useChanges, useWorkbench } from "@twigo/workbench";
 import { clock, followed, logsKind, podTag, standingMatch } from "./entries";
+import { RANGES, rangeLabel } from "./range";
 import type { LogsTabs } from "./state";
-
-/** Where a session starts, as the range offers it (ARCHITECTURE 4.6). */
-const RANGES: readonly {
-  id: string;
-  label: string;
-  /** What a narrow toolbar's button says. */
-  short: string;
-  since: Since;
-}[] = [
-  {
-    id: "lines",
-    label: "Last 1,000 lines per container",
-    short: "1,000 lines",
-    since: { type: "lines", lines: 1000 },
-  },
-  {
-    id: "5m",
-    label: "Last 5 min",
-    short: "5 min",
-    since: { type: "seconds", seconds: 300 },
-  },
-  {
-    id: "15m",
-    label: "Last 15 min",
-    short: "15 min",
-    since: { type: "seconds", seconds: 900 },
-  },
-  {
-    id: "1h",
-    label: "Last 1 h",
-    short: "1 h",
-    since: { type: "seconds", seconds: 3600 },
-  },
-  {
-    id: "6h",
-    label: "Last 6 h",
-    short: "6 h",
-    since: { type: "seconds", seconds: 21600 },
-  },
-  {
-    id: "start",
-    label: "Since each container started",
-    short: "Since start",
-    since: { type: "start" },
-  },
-];
 
 /**
  * A logs tab's one toolbar (ARCHITECTURE 4.6): the pods and container, the
@@ -360,12 +314,6 @@ export function LogsToolbar({
       )}
     </>
   );
-}
-
-/** What the range's button says: the start picked, short on a narrow toolbar. */
-function rangeLabel(since: Since, narrow: boolean): string {
-  const picked = RANGES.find((range) => sameData(range.since, since));
-  return (narrow ? picked?.short : picked?.label) ?? "Range";
 }
 
 /**

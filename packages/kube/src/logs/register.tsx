@@ -89,7 +89,7 @@ export function registerLogs(
     choice?: { container: string; previous: boolean },
   ) => {
     const uri = logsUri(object);
-    // A finding's instance may have ended long before the tab's 15 minutes.
+    // What led to a finding may be older than the tab's 15 minutes.
     if (choice) {
       tabs.setSource(uri, {
         containers: { type: "named", name: choice.container },

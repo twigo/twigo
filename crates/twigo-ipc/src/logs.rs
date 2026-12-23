@@ -38,12 +38,10 @@ pub enum Containers {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Since {
     /// Its last lines.
-    Lines {
-        lines: u32,
-    },
-    Seconds {
-        seconds: u32,
-    },
+    Lines { lines: u32 },
+    /// So many seconds ago; once every container read has ended, before the
+    /// end of the one that ended last.
+    Seconds { seconds: u32 },
     /// Its start.
     Start,
 }

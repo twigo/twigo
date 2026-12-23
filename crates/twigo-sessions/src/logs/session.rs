@@ -658,6 +658,112 @@ mod tests {
             .collect()
     }
 
+    /// Pod `web-1` with a container of each name that `ended` gives, `Some`
+    /// of the second after `T0` it finished in and `None` for one that runs,
+    /// each after an instance that finished ten minutes before `T0`; each
+    /// wrote a line at its start, a minute before its end and at it.
+    fn wrote(fake: &Fake, ended: &[(&str, Option<i64>)]) {
+        let time = |seconds| {
+            jiff::Timestamp::from_second(T0 / SECOND + seconds)
+                .unwrap()
+                .to_string()
+        };
+        let mut statuses = Vec::new();
+        for (name, end) in ended {
+            let (id, before) = (format!("{name}-b"), format!("{name}-a"));
+            fake.serve("web-1", name, Some(&id), Some(&before));
+            for (id, end) in [(&before, -600), (&id, end.unwrap_or(7_200))] {
+                for at in [end - 3_000, end - 60, end] {
+                    fake.write("web-1", name, id, T0 + at * SECOND, &format!("{id} {at}"));
+                }
+            }
+            let state = match end {
+                Some(end) => {
+                    fake.stop("web-1", name, &id);
+                    serde_json::json!({ "terminated": { "containerID": id, "exitCode": 1, "finishedAt": time(*end) } })
+                }
+                None => serde_json::json!({ "running": { "startedAt": time(0) } }),
+            };
+            fake.stop("web-1", name, &before);
+            statuses.push(serde_json::json!({
+                "name": name, "containerID": id, "state": state,
+                "lastState": { "terminated": { "containerID": before, "exitCode": 2, "finishedAt": time(-600) } },
+            }));
+        }
+        let names: Vec<_> = ended
+            .iter()
+            .map(|(name, _)| serde_json::json!({ "name": name }))
+            .collect();
+        let over = ended.iter().all(|(_, end)| end.is_some());
+        fake.pod(serde_json::json!({
+            "metadata": { "name": "web-1", "uid": "uid-web-1", "creationTimestamp": "2026-11-03T09:00:00Z" },
+            "spec": { "restartPolicy": "Never", "containers": names },
+            "status": { "phase": if over { "Failed" } else { "Running" }, "containerStatuses": statuses },
+        }));
+    }
+
+    /// What a session of the last 15 minutes of every container shows.
+    async fn last_minutes(fake: &Fake, containers: Containers, previous: bool) -> Vec<String> {
+        let (hub, _) = fake.hub();
+        let mut request = request("web-1");
+        request.source = LogSource {
+            containers,
+            pods: None,
+            since: Since::Seconds { seconds: 900 },
+            previous,
+        };
+        let mut run = Run::new(hub, "kind-test".to_owned(), request)
+            .await
+            .unwrap();
+        until(&mut run, "the streams' ends", |run| {
+            let read = states(run);
+            !read.is_empty()
+                && read
+                    .iter()
+                    .all(|state| matches!(state, StreamState::Ended | StreamState::Following))
+        })
+        .await;
+        for _ in 0..20 {
+            run.tick();
+            tokio::time::sleep(FLUSH).await;
+        }
+        texts(&run)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_minutes_of_a_log_that_ended_count_back_from_its_end() {
+        let fake = Fake::default();
+        wrote(&fake, &[("web", Some(0))]);
+        assert_eq!(
+            last_minutes(&fake, Containers::Default, false).await,
+            ["web-b -60", "web-b 0", "web ended"]
+        );
+
+        let fake = Fake::default();
+        wrote(&fake, &[("web", None)]);
+        assert_eq!(
+            last_minutes(&fake, Containers::Default, true).await,
+            ["web-a -660", "web-a -600", "web ended"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_minutes_of_several_logs_are_the_same_ones() {
+        let fake = Fake::default();
+        wrote(&fake, &[("early", Some(-3_600)), ("web", Some(0))]);
+        assert_eq!(
+            last_minutes(&fake, Containers::All, false).await,
+            ["early ended", "web-b -60", "web-b 0", "web ended"]
+        );
+
+        let fake = Fake::default();
+        wrote(&fake, &[("early", Some(-3_600)), ("web", None)]);
+        assert_eq!(
+            last_minutes(&fake, Containers::All, false).await,
+            ["early ended"]
+        );
+    }
+
     /// `web-1` with its container `web` running `web-a`, or deleted with
     /// it killed.
     fn web(deleted: bool) -> serde_json::Value {

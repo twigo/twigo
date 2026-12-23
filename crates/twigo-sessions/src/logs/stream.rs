@@ -24,7 +24,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, timeout_at};
 use twigo_cache::hub::{Hub, Refusal, backoff};
-use twigo_ipc::{ErrorCode, IpcError, LogSource, Since, StreamState};
+use twigo_ipc::{ErrorCode, IpcError, StreamState};
 use twigo_kube::client::{Clients, Waiting};
 use twigo_kube::errors::{Class, classify};
 
@@ -32,9 +32,10 @@ use crate::logs::buffer::{Kind, Origin};
 use crate::logs::level::level;
 use crate::logs::{line, now};
 
-use resume::{Admit, ReadFrom, Resume, SECOND, second};
-pub use status::readable;
+pub use resume::ReadFrom;
+use resume::{Admit, Resume, SECOND, second};
 use status::{Status, is_over, restarts, second_of};
+pub use status::{readable, until};
 
 /// What a stream tells its session.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,7 +118,7 @@ pub struct Stream {
     namespace: String,
     /// The pod and container, which its entries carry.
     origin: Arc<Origin>,
-    since: Since,
+    from: ReadFrom,
     previous: bool,
 }
 
@@ -127,15 +128,16 @@ impl Stream {
         context: &str,
         namespace: &str,
         origin: Arc<Origin>,
-        source: &LogSource,
+        from: ReadFrom,
+        previous: bool,
     ) -> Self {
         Self {
             hub,
             context: context.to_owned(),
             namespace: namespace.to_owned(),
             origin,
-            since: source.since,
-            previous: source.previous,
+            from,
+            previous,
         }
     }
 }
@@ -320,7 +322,7 @@ struct Reader {
 impl Reader {
     async fn follow(&mut self, pod: &mut watch::Receiver<Arc<Value>>, events: &Events) {
         // Where a read starts while the resume holds no line.
-        let mut from = ReadFrom::source(self.stream.since);
+        let mut from = self.stream.from;
         let mut reading: Option<Reading> = None;
         let mut done: Option<Done> = None;
         loop {
@@ -579,7 +581,7 @@ impl Reader {
 
     /// Reads the container's previous instance to its end.
     async fn previous(&mut self, pod: &mut watch::Receiver<Arc<Value>>, events: &Events) {
-        let from = ReadFrom::source(self.stream.since);
+        let from = self.stream.from;
         // The instance whose read a cut or a broken body left unfinished,
         // whose end the stream gives once its pod left, though the status
         // may name a later one as the previous by then; a reread of
@@ -980,7 +982,7 @@ mod tests {
     use tokio::time::Instant;
     use tokio_util::task::AbortOnDropHandle;
     use twigo_cache::hub::{Connect, ConnectError, RETRY_WITHIN};
-    use twigo_ipc::ErrorKind;
+    use twigo_ipc::{ErrorKind, Since};
 
     use super::*;
     use crate::logs::fake::{Fake, NAMESPACE};
@@ -1135,7 +1137,7 @@ mod tests {
                 pod: "web-1".into(),
                 container: "web".into(),
             }),
-            since,
+            from: ReadFrom::source(since, now()),
             previous,
         }
     }

@@ -35,7 +35,8 @@ import { ViewStatus } from "../ViewStatus";
 import { viewProblem } from "../viewProblem";
 import { followed, lineItem, podTag, standingMatch } from "./entries";
 import { LogsToolbar } from "./LogsToolbar";
-import type { LogsTabs } from "./state";
+import { noLines, ticks } from "./range";
+import { logsState, type LogsTabs } from "./state";
 
 /**
  * A logs tab in the panel (ARCHITECTURE 4.6): one toolbar, the volume over
@@ -156,7 +157,11 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
   const reopen = () => {
     tabs.reopen(uri);
   };
-  const narrowed = viewNarrows(tab.view);
+  const empty = noLines(
+    viewNarrows(tab.view),
+    logsState(snapshot),
+    tab.source.since,
+  );
 
   const span: HistogramSpan | undefined =
     histogram && tab.view.range
@@ -337,14 +342,10 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
             total === 0 && (
               <EmptyState
                 icon={ScrollText}
-                title={narrowed ? "No lines match" : "No lines yet"}
+                title={empty.title}
                 className="absolute inset-0 bg-editor"
               >
-                <p>
-                  {narrowed
-                    ? "Clear the filter, the level or the range to see every line."
-                    : "Lines show here as the containers write them."}
-                </p>
+                <p>{empty.body}</p>
               </EmptyState>
             )
           )}
@@ -371,22 +372,4 @@ function spanOf(
     from: (Date.parse(range.from) - begin) / length,
     to: (Date.parse(range.to) - begin) / length,
   };
-}
-
-/** Four labels under the histogram, its end `now` while it reaches the present. */
-function ticks(from: string, to: string, now: number): string[] {
-  const begin = Date.parse(from);
-  const end = Date.parse(to);
-  const seconds = end - begin < 15 * 60_000;
-  const label = (at: number) =>
-    new Date(at).toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      ...(seconds && { second: "2-digit" }),
-    });
-
-  return [0, 1, 2, 3].map((step) => {
-    const at = begin + ((end - begin) * step) / 3;
-    return step === 3 && now - end < 5000 ? "now" : label(at);
-  });
 }
