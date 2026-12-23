@@ -34,7 +34,7 @@ export function SideBarArea() {
       <div
         data-tauri-drag-region="deep"
         style={{ paddingLeft: start }}
-        className="flex h-10 shrink-0 items-center gap-1 pr-1.5"
+        className="flex h-9 shrink-0 items-center gap-1 pr-1.5"
       >
         <SideBarToggle />
         <PanelBoundary

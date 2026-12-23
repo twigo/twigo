@@ -61,13 +61,13 @@
 }
 
 /* A strip at the window's top is the window's top row (ARCHITECTURE 4.1):
-   40 px, whose middle pairs with `trafficLightPosition` in tauri.conf.json. A
-   tab's words stand at that middle, 20 px down. */
+   36 px, whose middle pairs with `trafficLightPosition` in tauri.conf.json. A
+   tab's words stand at that middle, 18 px down. */
 .twigo-dockview .dv-tabs-and-actions-container[data-top] {
-  --dv-tabs-and-actions-container-height: 40px;
+  --dv-tabs-and-actions-container-height: 36px;
 }
 .twigo-dockview [data-top] .dv-tabs-container > .dv-tab {
-  height: 36px;
+  height: 32px;
   padding-bottom: 5px;
 }
 .twigo-dockview .dv-void-container {
@@ -215,7 +215,7 @@
    element, and the area's pane clips what lies outside, so the list is held to
    that element's size, which is why the element is a container: no wider than
    it less 10 px on each side, and no taller than what is left under the tallest
-   strip, 40 px, less 10 px, scrolling inside itself past that. Dockview's own
+   strip, 36 px, less 10 px, scrolling inside itself past that. Dockview's own
    cap on the height stays in the `min`. */
 .twigo-dockview {
   container-type: size;
@@ -225,7 +225,7 @@
   width: max-content;
   min-width: 176px;
   max-width: calc(100cqw - 20px);
-  max-height: min(50vh, 400px, calc(100cqh - 50px));
+  max-height: min(50vh, 400px, calc(100cqh - 46px));
   margin-top: 28px;
   padding: 4px;
   border: 1px solid var(--border);

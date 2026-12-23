@@ -302,7 +302,7 @@ function Open({ session }: { session: Session }) {
     >
       <QuickInput
         ref={root}
-        className="absolute top-11 left-1/2 h-auto w-[min(600px,62vw)] -translate-x-1/2"
+        className="absolute top-10 left-1/2 h-auto w-[min(600px,62vw)] -translate-x-1/2"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();

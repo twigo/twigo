@@ -10,7 +10,7 @@ export function ChordHint() {
   return (
     <div
       role="status"
-      className="pointer-events-none absolute top-11 left-1/2 z-50 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-lg border border-border bg-popover/90 px-2.5 text-xs whitespace-nowrap text-support shadow-lg backdrop-blur-xl"
+      className="pointer-events-none absolute top-10 left-1/2 z-50 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-lg border border-border bg-popover/90 px-2.5 text-xs whitespace-nowrap text-support shadow-lg backdrop-blur-xl"
     >
       <Kbd>{keybindings.label(pending)}</Kbd> then the next key…
     </div>

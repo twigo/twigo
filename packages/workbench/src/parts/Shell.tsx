@@ -24,11 +24,11 @@ import { SideBarArea } from "./SideBarArea";
 import { TopRow } from "./TopRow";
 
 /** The window's top row, as tall as the strips at its top (`[data-top]` in `styles.css`), the side bar's top and `TopRow` beside them. */
-const TOP_ROW = 40;
+const TOP_ROW = 36;
 
 /** What the window's top row lets hang under its right end. */
 const FLOATING =
-  "absolute top-11 right-2 z-50 rounded-lg border border-border bg-popover/90 text-popover-foreground shadow-lg backdrop-blur-xl";
+  "absolute top-10 right-2 z-50 rounded-lg border border-border bg-popover/90 text-popover-foreground shadow-lg backdrop-blur-xl";
 
 /** A crashed part at the window's top, under a row that still drags the window. */
 const crashedAtTop = (crash: Crash) => (

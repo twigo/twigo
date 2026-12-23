@@ -125,21 +125,21 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
     return { above: Number(match[1]), under: Number(match[2]) };
   };
   lay("rows", [700, 0]);
-  expect(placed()).toEqual({ above: 12, under: 48 });
+  expect(placed()).toEqual({ above: 12, under: 44 });
 
   act(() => {
     workbench.spaces.setPanel(space, { visible: true });
   });
   lay("rows", [400, 300]);
-  expect(placed()).toEqual({ above: 312, under: 48 });
+  expect(placed()).toEqual({ above: 312, under: 44 });
   lay("rows", [300, 399.6]);
-  expect(placed()).toEqual({ above: 412, under: 48 });
+  expect(placed()).toEqual({ above: 412, under: 44 });
 
   act(() => {
     workbench.spaces.setPanel(space, { maximized: true });
   });
   lay("rows", [0, 700]);
-  expect(placed()).toEqual({ above: 12, under: 48 });
+  expect(placed()).toEqual({ above: 12, under: 44 });
 
   act(() => {
     workbench.spaces.setPanel(space, {
@@ -148,7 +148,7 @@ test("toasts stay above the panel's tab strip as far up as the panel measures wh
     });
   });
   lay("rows", [700, 0]);
-  expect(placed()).toEqual({ above: 12, under: 48 });
+  expect(placed()).toEqual({ above: 12, under: 44 });
 });
 
 test("a drag that takes the panel under its snap point hides it, and one that takes it past again shows it, while a layout nobody dragged leaves visibility to the store", async () => {

@@ -14,7 +14,7 @@ The variants were one row, the tabs at the window's top; a row for the active ed
 
 ## Decision
 
-- **The tabs are the window's top row**, 40 px high, and nothing lies over them.
+- **The tabs are the window's top row**, 36 px high, and nothing lies over them.
   Each editor group along the top has its tabs there, and beside them what its active editor puts there, as a list its filter.
 - **The side bar says where you are, and the rest of the window is what you opened.**
   Over the side bar stand the window's buttons, the button that hides the bar and Go to.
@@ -39,7 +39,7 @@ This revises:
 
 ## Why
 
-A row that repeats its neighbour costs a row of every list: the first row of a list now begins 68 px under the window's top, 40 of the tabs and 28 of the column headers, where it began at 96.
+A row that repeats its neighbour costs a row of every list: the first row of a list now begins 64 px under the window's top, 36 of the tabs and 28 of the column headers, where it began at 96.
 
 - Apple: "If titling a toolbar seems redundant, you can leave the title area empty", and "Elements that let people return to the previous document and show or hide a sidebar appear at the far leading edge" ([Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), read 2026-12-22).
 - Microsoft: "If you use tabs as the main element of your app, use the title bar space", and "All empty space in the title bar or space taken up by non-interactive elements like the window title should be draggable" ([Title bar](https://learn.microsoft.com/en-us/windows/apps/design/basics/titlebar-design), read 2026-12-22).
@@ -62,7 +62,7 @@ The owner first chose the light of a production context and, once the tabs stood
   With that script in the page, a real mouse on the row's empty part asked for the window's drag and began none of dockview's, and on a tab the other way round (Chromium 160.0.8195.19 and WebKit 27.2 of Playwright); in a debug build of the app on macOS, presses made by a script in its page did the same, and a double one maximized the window (both 2026-12-23).
 - The more tabs, the less of the row is left to drag the window by.
   A strip keeps 40 px for it, but for one of less than 442 px, whose only tab they would cut; the side bar's top drags the window too.
-- The macOS window buttons stand where the row's middle is at a zoom of 100 %, and the interface zoom does not move them, so at 120 % the row's middle is 4 px under theirs.
+- The macOS window buttons stand where the row's middle is at a zoom of 100 %, and the interface zoom does not move them, so at 120 % the row's middle is 3.6 px under theirs.
   Tauri takes `trafficLightPosition` as it builds a window and has no call that moves them later (read in the source of 2.13.1).
 - On Linux and Windows the window keeps the system's title bar over the row, since `titleBarStyle` and `hiddenTitle` are for macOS alone; that was not looked at.
 - Where a part that holds the row crashes, a plain row that still drags the window takes its place.

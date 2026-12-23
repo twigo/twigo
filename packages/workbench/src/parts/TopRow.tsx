@@ -7,7 +7,7 @@ export function TopRow() {
     <div
       data-top=""
       data-tauri-drag-region="deep"
-      className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-shell pr-1.5"
+      className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-shell pr-1.5"
     >
       <TopRowStart />
       <div className="ml-auto">
