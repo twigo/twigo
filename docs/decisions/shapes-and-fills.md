@@ -28,6 +28,7 @@ An object's views were drawn three ways, an underlined tab bar in the details, a
 
 An outline and a fill on the same control give the eye two edges to find, and a row of such controls reads as boxes before it reads as words.
 A fill alone needs to show on every surface, which a surface token cannot: a field on the editor's colour had no edge at all in the logs' toolbar, which lies on the editor, so the fills are overlays: `--well`, 6 % black in light and 6 % white in dark, stands 1.14:1 to 1.18:1 from the shell and the editor.
+The edge of an outlined button is an overlay too, 12 % of `--content`: `--border`, a grey of its own in light, lay 1.01:1 to 1.10:1 from the card of a cluster in the side bar, where 12 % keeps 1.26:1 or more over the shell, the editor, a popover, a banner and the card in all six colours, in both themes (read back from a canvas in Chromium 160, 2026-12-23).
 
 A field's placeholder then cannot be quiet: the well takes quiet under 4.5:1, 3.9:1 over the light shell and 3.7:1 when hovered, where support keeps 5.0:1 or more, so a placeholder on the well reads in support.
 
