@@ -13,7 +13,7 @@
 # each a fresh launch of the app with TWIGO_BENCH_CASE: five, the admin's list of five
 # namespaces, reader-30, reader-100 and reader-300, the list of a ServiceAccount that may read
 # that many, deployments, the admin's Deployments list of every namespace, home, the admin's
-# space with its home held for a minute, and background, a copy of the admin's context opened as a
+# space with its home held for 70 s, and background, a copy of the admin's context opened as a
 # space and left behind the first's home while the window is hidden for 3 minutes, and palette,
 # ⌘P opened on the home twice; the report shows them and never judges them. Last it reads WebKit's
 # own record of the full run's page, each change of its activity state, from the unified log into

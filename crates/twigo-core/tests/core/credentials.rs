@@ -612,7 +612,12 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
 
 #[tokio::test]
 async fn the_home_reads_the_writes_a_failed_sign_in_left_out_by_itself_and_runs_no_plugin() {
-    let writes = "/apis/apps/v1/statefulsets";
+    let lists = [
+        "/apis/apps/v1/deployments",
+        "/apis/apps/v1/statefulsets",
+        "/apis/apps/v1/daemonsets",
+    ];
+    let writes = lists[1];
     let plugin = Plugin::new(r#"{"token":"t"}"#);
     let cluster = Cluster::default();
     let fake = &cluster.fake;
@@ -638,6 +643,19 @@ async fn the_home_reads_the_writes_a_failed_sign_in_left_out_by_itself_and_runs_
     plugin.fail(false);
     signs_in(&core, &main).await;
     tried_unasked(fake, &[writes]).await;
+    {
+        let mut state = fake.state();
+        state.unauthorized.clear();
+        state.no_endpoints.extend(lists.map(str::to_owned));
+    }
+    tried_unasked(fake, &[writes]).await;
+    tried_unasked(fake, &[writes]).await;
+    {
+        let mut state = fake.state();
+        state.no_endpoints.clear();
+        state.unauthorized.insert(writes.to_owned());
+    }
+    tried_unasked(fake, &[writes]).await;
     tried_unasked(fake, &[writes]).await;
     fake.state().unauthorized.clear();
     tried_unasked(fake, &[writes]).await;
@@ -645,6 +663,11 @@ async fn the_home_reads_the_writes_a_failed_sign_in_left_out_by_itself_and_runs_
         assert_ne!(code, ErrorCode::CredentialsNotKept);
     }
     assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
+
+    fake.state().unauthorized.insert(writes.to_owned());
+    tried_unasked(fake, &[writes]).await;
+    while left_out().await.is_none() {}
+    assert_eq!(plugin.runs(), 4, "a home that shows asks for one again");
 }
 
 #[tokio::test]

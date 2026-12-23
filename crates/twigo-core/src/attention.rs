@@ -328,12 +328,21 @@ impl Batches for Open {
         self.reading.arrive().await;
     }
 
+    fn acked(&mut self) {
+        if let Some(changes) = &mut self.reading.changes {
+            changes.acked();
+        }
+    }
+
+    /// One goes out unchanged too once the writes of the last hour are due to be read again, since
+    /// its acknowledgement says that the page shows.
     async fn batch(&mut self, seq: u32) -> Option<AttentionBatch> {
-        if !self.reading.drain() && self.sent.is_some() {
+        let due = self.reading.changes.as_ref().is_some_and(Recent::due);
+        if !self.reading.drain() && self.sent.is_some() && !due {
             return None;
         }
         let attention = self.reading.attention();
-        if self.sent.as_ref() == Some(&attention) {
+        if self.sent.as_ref() == Some(&attention) && !due {
             return None;
         }
         self.sent = Some(attention.clone());

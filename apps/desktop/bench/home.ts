@@ -3,10 +3,14 @@ import { held, type Marks } from "./hold";
 
 /**
  * From the space's opening to `steady.json`, so that the harness's five
- * samples of memory, 10 to 20 s after it, fall 45 to 55 s after the opening
- * and `visible.json`, 25 s after it, 60 s after.
+ * samples of memory, 10 to 20 s after it, fall 45 to 55 s after the opening.
  */
 const STEADY_AT_MS = 35_000;
+/**
+ * What this case waits beyond the others, so that `visible.json` falls 70 s
+ * after the opening, once the home has read the last hour's writes again.
+ */
+const AGAIN_MS = 10_000;
 const ATTENTION_WAIT_MS = 60_000;
 const NOTHING = "Nothing needs attention";
 const REPLACED = "replaced by";
@@ -65,6 +69,6 @@ export async function driveHome({
     ATTENTION_WAIT_MS,
   );
   await sleep(Math.max(0, openedAt + STEADY_AT_MS - performance.now()));
-  await held(marks);
+  await held(marks, () => sleep(AGAIN_MS));
   return { attentionMs: paintedAt - openedAt, items };
 }

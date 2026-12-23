@@ -1240,7 +1240,7 @@ test("what changed says how many of the writes it shows, and why it has none", a
   );
 });
 
-test("what changed says which lists were not read, and not that nothing was written, where some were refused", async () => {
+test("what changed says why writes may be missing, and not that nothing was written, where some lists were refused", async () => {
   const refused = wire(
     "server.forbidden",
     "You may not list statefulsets.apps.",
@@ -1253,7 +1253,7 @@ test("what changed says which lists were not read, and not that nothing was writ
   );
   await mountKube(fake);
   expect(changed()?.textContent).toContain(
-    "No write was found in the lists that were read.Some lists were not read: You may not list statefulsets.apps.",
+    "No write was found in the lists that were read.Some writes may be missing: You may not list statefulsets.apps.",
   );
   expect(changed()?.textContent).not.toContain("No workload was written");
   act(() => {
@@ -1266,6 +1266,6 @@ test("what changed says which lists were not read, and not that nothing was writ
   expect(writes()).toHaveLength(1);
   expect(changed()?.textContent).not.toContain("No write was found");
   expect(changed()?.textContent).toContain(
-    "Some lists were not read: You may not list statefulsets.apps.",
+    "Some writes may be missing: You may not list statefulsets.apps.",
   );
 });

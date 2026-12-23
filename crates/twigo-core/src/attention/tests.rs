@@ -1,9 +1,9 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -177,13 +177,25 @@ struct Attended {
     said: Vec<Attention>,
 }
 
+fn kept(slept: &Arc<AtomicI64>) -> Arc<Kept> {
+    let (slept, wall, start) = (Arc::clone(slept), Timestamp::now(), Instant::now());
+    let clock = move || {
+        let slept = SignedDuration::from_secs(slept.load(Ordering::Relaxed));
+        wall + start.elapsed() + slept
+    };
+    Arc::new(Kept {
+        hours: Hours::with_clock(Arc::new(clock)),
+        ..Kept::default()
+    })
+}
+
 impl Attended {
     async fn open(fake: &Fake) -> Self {
         Self::open_in(fake, Budgets::default(), &[NAMESPACE]).await
     }
 
     async fn open_in(fake: &Fake, budgets: Budgets, namespaces: &[&str]) -> Self {
-        Self::open_with(fake, budgets, namespaces, Arc::default()).await
+        Self::open_with(fake, budgets, namespaces, kept(&Arc::default())).await
     }
 
     async fn open_with(
@@ -2714,10 +2726,10 @@ async fn a_list_of_writes_that_was_not_read_is_asked_for_again_while_the_others_
     fake.state().no_endpoints.insert(daemon_sets);
     let mut attended = Attended::open(&fake).await;
     attended.drain_for(Duration::from_secs(1)).await;
-    let last = attended.said.last().unwrap();
-    assert_eq!(last.status, ViewState::Ready);
-    assert_eq!(managers(read(last).1), ["helm"]);
-    assert_eq!(unread(last), Some(ErrorCode::ServerForbidden));
+    let said = attended.said.pop().unwrap();
+    assert_eq!(said.status, ViewState::Ready);
+    assert_eq!(managers(read(&said).1), ["helm"]);
+    assert_eq!(unread(&said), Some(ErrorCode::ServerForbidden));
 
     attended.said.clear();
     let asked = metadata_reads(&fake, "statefulsets");
@@ -2727,10 +2739,12 @@ async fn a_list_of_writes_that_was_not_read_is_asked_for_again_while_the_others_
     }
     let asked = metadata_reads(&fake, "statefulsets") - asked;
     assert!(
-        (4..=10).contains(&asked),
+        (4..=5).contains(&asked),
         "asked for {asked} times in five minutes"
     );
-    assert_eq!(attended.said, [], "nothing changed");
+    for again in &attended.said {
+        assert_eq!(*again, said, "nothing changed");
+    }
 
     {
         let mut state = fake.state();
@@ -2743,7 +2757,6 @@ async fn a_list_of_writes_that_was_not_read_is_asked_for_again_while_the_others_
     let last = attended.said.last().unwrap();
     assert!(whole(last), "{last:?}");
     assert_eq!(managers(read(last).1), ["ci", "helm"]);
-    assert_eq!(metadata_reads(&fake, "deployments"), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2876,19 +2889,29 @@ async fn the_writes_are_read_at_most_once_a_minute_for_a_scope_however_often_it_
     let attention = again.until("the writes", writes).await;
     assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
     assert_eq!(metadata_reads(&fake, "deployments"), 1, "40 s later");
+    again.drain_for(Duration::from_secs(21)).await;
+    assert_eq!(
+        metadata_reads(&fake, "deployments"),
+        2,
+        "still open 61 s later"
+    );
     drop(again);
 
-    tokio::time::sleep(Duration::from_secs(21)).await;
+    tokio::time::sleep(Duration::from_secs(61)).await;
     let mut later = open(&[NAMESPACE]).await;
     later.until("the writes", writes).await;
-    assert_eq!(metadata_reads(&fake, "deployments"), 2, "61 s later");
+    assert_eq!(
+        metadata_reads(&fake, "deployments"),
+        3,
+        "61 s after that read"
+    );
     drop(later);
 
     let mut elsewhere = open(&["other"]).await;
     elsewhere.until("the writes", writes).await;
     assert_eq!(
         metadata_reads(&fake, "deployments"),
-        2,
+        3,
         "another scope reads its own namespace"
     );
     assert_eq!(
@@ -3005,6 +3028,166 @@ async fn a_context_that_waits_for_its_clients_holds_back_no_other_contexts_write
     assert!(read.is_ok());
 }
 
+async fn minutes_pass(fake: &Fake, attended: &mut Attended, minutes: u32) {
+    for _ in 0..minutes {
+        attended.drain_for(Duration::from_secs(60)).await;
+        fake.bookmark();
+    }
+}
+
+fn writes_of(attention: &Attention) -> Vec<&str> {
+    match &attention.changes {
+        Changes::Read { writes, .. } => managers(writes),
+        _ => Vec::new(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_stays_shown_says_a_write_made_since_it_opened_within_a_minute() {
+    let fake = cluster();
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(read(&attention).0, 0);
+
+    for (count, manager) in [(1, "helm"), (2, "argocd")] {
+        attended.drain_for(Duration::from_secs(20)).await;
+        let write = managed(manager, "Apply", None, &minutes(0), true);
+        written(&fake, "apps", "statefulsets", manager, vec![write]);
+        attended.drain_for(Duration::from_secs(42)).await;
+        assert_eq!(read(attended.said.last().unwrap()).0, count);
+        for resource in ["deployments", "statefulsets", "daemonsets"] {
+            let reads = metadata_reads(&fake, resource);
+            assert_eq!(reads, 1 + count as usize, "{resource}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hidden_home_reads_no_writes_until_it_shows() {
+    let fake = cluster();
+    let old = managed("ci", "Apply", None, &minutes(55), true);
+    written(&fake, "apps", "deployments", "web", vec![old]);
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(writes_of(&attention), ["ci"]);
+    let new = managed("helm", "Apply", None, &minutes(0), true);
+    written(&fake, "apps", "statefulsets", "db", vec![new]);
+
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(metadata_reads(&fake, "deployments"), 1);
+
+    let hidden = attended.said.len();
+    attended.drain_for(Duration::from_secs(1)).await;
+    assert_eq!(writes_of(attended.said.last().unwrap()), ["helm"]);
+    assert!(attended.said[hidden..].iter().all(whole), "no blink");
+    assert_eq!(metadata_reads(&fake, "deployments"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_read_before_stand_beside_why_a_later_read_failed_until_one_is_answered() {
+    let fake = cluster();
+    let write = managed("helm", "Apply", None, &minutes(10), true);
+    written(&fake, "apps", "deployments", "web", vec![write]);
+    let mut attended = Attended::open(&fake).await;
+    changes_of_open(&mut attended).await;
+
+    let [deployments, ..] = lists_of_writes();
+    fake.state().no_endpoints.insert(deployments);
+    let refused = |attention: &Attention| unread(attention).is_some();
+    let attention = attended.until("the refusal", refused).await;
+    assert_eq!(managers(read(&attention).1), ["helm"]);
+
+    fake.state().no_endpoints.clear();
+    let attention = attended.until("the answer", whole).await;
+    assert_eq!(managers(read(&attention).1), ["helm"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn lists_that_held_no_write_and_all_fail_later_are_said_not_to_be_read() {
+    let fake = cluster();
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(read(&attention).0, 0);
+
+    fake.state().no_endpoints.extend(lists_of_writes());
+    let refused = |attention: &Attention| unread(attention).is_some();
+    let attention = attended.until("the refusal", refused).await;
+    assert!(
+        matches!(attention.changes, Changes::Refused { .. }),
+        "{:?}",
+        attention.changes
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scope_of_many_lists_is_read_again_only_after_a_quarter_of_a_second_for_each() {
+    let fake = cluster();
+    let names: Vec<String> = (0..100).map(|at| format!("n{at}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut attended = Attended::open_in(&fake, Budgets::default(), &names).await;
+    changes_of_open(&mut attended).await;
+    let reads = || metadata_reads_in(&fake, "n0", "deployments");
+    attended.drain_for(Duration::from_secs(70)).await;
+    assert_eq!(reads(), 1);
+    attended.drain_for(Duration::from_secs(10)).await;
+    assert_eq!(reads(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_open_through_the_machines_sleep_leaves_out_the_old_writes_and_reads_the_new_as_it_wakes()
+ {
+    let slept = Arc::new(AtomicI64::new(0));
+    let fake = cluster();
+    let write = managed("helm", "Apply", None, &minutes(10), true);
+    written(&fake, "apps", "deployments", "web", vec![write]);
+    let mut attended =
+        Attended::open_with(&fake, Budgets::default(), &[NAMESPACE], kept(&slept)).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(managers(read(&attention).1), ["helm"]);
+
+    slept.store(8 * 60 * 60, Ordering::Relaxed);
+    let write = managed("argocd", "Apply", None, &ago(-8 * 60 * 60), true);
+    written(&fake, "apps", "statefulsets", "db", vec![write]);
+    fake.state().body_takes = Duration::from_secs(5);
+    attended.drain_for(Duration::from_secs(2)).await;
+    let last = attended.said.last().unwrap();
+    assert_eq!(last.changes, Changes::Reading, "it is not known yet");
+    attended.drain_for(Duration::from_secs(15)).await;
+    assert_eq!(writes_of(attended.said.last().unwrap()), ["argocd"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_stops_saying_that_nothing_was_written_while_a_read_waits_for_long() {
+    let fake = cluster();
+    let mut attended = Attended::open(&fake).await;
+    let attention = changes_of_open(&mut attended).await;
+    assert_eq!(read(&attention).0, 0);
+
+    fake.state().body_takes = Duration::from_secs(30);
+    let opened = attended.said.len();
+    minutes_pass(&fake, &mut attended, 6).await;
+    assert!(attended.said[opened..].iter().all(whole), "slow answers");
+
+    fake.state().body_takes = Duration::from_secs(24 * 60 * 60);
+    minutes_pass(&fake, &mut attended, 10).await;
+    assert_eq!(attended.said.last().unwrap().changes, Changes::Reading);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_leaves_an_hour_after_it_was_made_while_a_read_waits() {
+    let fake = cluster();
+    let write = managed("helm", "Apply", None, &minutes(10), true);
+    written(&fake, "apps", "deployments", "web", vec![write]);
+    let mut attended = Attended::open(&fake).await;
+    changes_of_open(&mut attended).await;
+
+    fake.state().body_takes = Duration::from_secs(24 * 60 * 60);
+    minutes_pass(&fake, &mut attended, 49).await;
+    assert_eq!(writes_of(attended.said.last().unwrap()), ["helm"]);
+    minutes_pass(&fake, &mut attended, 3).await;
+    assert_eq!(attended.said.last().unwrap().changes, Changes::Reading);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_write_leaves_the_batch_an_hour_after_it_was_made_while_the_home_stays_shown() {
     let fake = cluster();
@@ -3034,30 +3217,6 @@ async fn a_write_leaves_the_batch_an_hour_after_it_was_made_while_the_home_stays
     let last = attended.said.last().unwrap();
     assert_eq!(read(last).0, 0);
     assert!(read(last).1.is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_write_whose_hour_ends_while_the_home_is_busy_leaves_as_soon_as_it_looks() {
-    let fake = cluster();
-    let write = managed("helm", "Apply", None, &minutes(58), true);
-    written(&fake, "apps", "deployments", "web", vec![write]);
-    let (hub, _clients) = fake.hub(Budgets::default());
-    let namespaces = vec![NAMESPACE.to_owned()];
-    let mut recent = Recent::new(Arc::default(), hub, CONTEXT.to_owned(), namespaces);
-    let total = |recent: &mut Recent| {
-        recent.fold(&Owners::default(), &HashMap::new());
-        match recent.shown() {
-            Changes::Read { total, .. } => *total,
-            other => panic!("{other:?}"),
-        }
-    };
-    recent.arrive().await;
-    assert_eq!(total(&mut recent), 1);
-    tokio::time::sleep(Duration::from_secs(180)).await;
-    timeout(Duration::from_secs(1), recent.arrive())
-        .await
-        .expect("the hour of the write has ended");
-    assert_eq!(total(&mut recent), 0);
 }
 
 #[tokio::test(start_paused = true)]

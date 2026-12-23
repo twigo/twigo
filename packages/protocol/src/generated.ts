@@ -353,8 +353,8 @@ total: number,
  */
 writes: Array<Change>, 
 /**
- * The first refusal of a list that was left out while another's was read, so that the
- * writes are not all of them.
+ * The first refusal of a list whose last read failed, so that the writes may not be all of
+ * them.
  */
 refused: IpcError | null, } | { "state": "refused", error: IpcError, };
 
