@@ -1874,6 +1874,24 @@ async fn rebuilt_clients_forget_a_refusal_and_a_retirement_keeps_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_in_pages_ends_with_its_clients() {
+    let (before, after) = (Fake::default(), Fake::default());
+    before.streams("", Streams::NoWatchList);
+    before.state().body_takes = Duration::from_secs(600);
+    after.add("pods", Some("a"), "p1");
+    let first = before.clients(Budgets::default());
+    let (hub, switch) = switching(&first, after.clients(Budgets::default()));
+    let pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(paged(&before, PODS_A), 1);
+
+    switch();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(pods.state(), ViewState::Ready);
+    assert_eq!(names(&pods), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn rebuilt_clients_keep_the_rows_of_their_cluster_and_start_over_on_another() {
     #[derive(Debug)]
     enum Before {

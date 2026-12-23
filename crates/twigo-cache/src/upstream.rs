@@ -561,9 +561,10 @@ where
             } else {
                 clients
             };
-            let outcome = match next {
-                Next::List => self.list(&clients).await,
-                Next::Watch(from) => self.stream(&clients, None, from).await,
+            let outcome = tokio::select! {
+                biased;
+                () = clients.connections().abandoned() => Outcome::Retired(Next::List),
+                outcome = self.attempt(&clients, next) => outcome,
             };
             next = match outcome {
                 Outcome::Ended { next, quiet } => {
@@ -639,9 +640,16 @@ where
         }
     }
 
+    async fn attempt(&mut self, clients: &Clients, from: Next) -> Outcome {
+        match from {
+            Next::List => self.list(clients).await,
+            Next::Watch(from) => self.stream(clients, None, from).await,
+        }
+    }
+
     /// Lists the collection, by a streaming list where the server
     /// compresses them, and goes on watching.
-    async fn list(&mut self, clients: &Arc<Clients>) -> Outcome {
+    async fn list(&mut self, clients: &Clients) -> Outcome {
         let listed = self.upstream.status().listed;
         if !listed {
             self.forget_partial();
@@ -679,7 +687,7 @@ where
     }
 
     /// A list in pages, then a watch from its `resourceVersion`.
-    async fn paginate(&mut self, clients: &Arc<Clients>, mut listing: Listing<D::Item>) -> Outcome {
+    async fn paginate(&mut self, clients: &Clients, mut listing: Listing<D::Item>) -> Outcome {
         let mut token: Option<Box<str>> = None;
         let from = loop {
             let listed = match request::list(&self.spec.collection(), LIMIT, token.as_deref()) {
@@ -726,7 +734,7 @@ where
     /// list the server does not stream ends as [`Outcome::NotStreamed`].
     async fn stream(
         &mut self,
-        clients: &Arc<Clients>,
+        clients: &Clients,
         mut listing: Option<Listing<D::Item>>,
         mut from: Box<str>,
     ) -> Outcome {
@@ -736,7 +744,6 @@ where
         };
         let mut retired = clients.connections().retired();
         retired.mark_unchanged();
-        let mut abandoned = std::pin::pin!(clients.connections().abandoned());
         let start = match listing {
             Some(_) => WatchFrom::InitialEvents,
             None => WatchFrom::ResourceVersion(&from),
@@ -772,7 +779,6 @@ where
                 }
             },
             _ = retired.changed() => return Outcome::Retired(again(&from, &listing)),
-            () = &mut abandoned => return Outcome::Retired(again(&from, &listing)),
         };
         // A server that streams without compression, as 1.34 to 1.36 do, is
         // paged instead, since its pages come gzipped.
@@ -803,7 +809,6 @@ where
             let read = tokio::select! {
                 read = tokio::time::timeout(idle, lines.read_until(b'\n', &mut line)) => read,
                 () = connection.retired() => return Outcome::Retired(again(&from, &listing)),
-                () = &mut abandoned => return Outcome::Retired(again(&from, &listing)),
             };
             match read {
                 Err(_) if listing.is_some() => {

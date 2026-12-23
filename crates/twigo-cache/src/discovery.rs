@@ -262,7 +262,8 @@ impl Follower {
     }
 
     /// The cluster when the clients reach another than the one named last,
-    /// else discovery; none when an edit came while it was asked.
+    /// else discovery; none when an edit or other clients came while it was
+    /// asked.
     async fn fetch(&mut self) -> Option<Discovered> {
         if self.heard.borrow_and_update().has_changed() {
             self.rejected = None;
@@ -305,14 +306,14 @@ impl Follower {
         };
         let refreshed = tokio::select! {
             biased;
-            () = edited(&mut self.entry) => None,
-            refreshed = Discovery::refresh(&api, cached) => Some(refreshed),
-        };
-        let Some(refreshed) = refreshed else {
-            // The request may wait on the old cluster's timeout or sign-in,
-            // while the edit may have moved the context to another one.
-            self.restart().await;
-            return None;
+            () = edited(&mut self.entry) => {
+                // The request may wait on the old cluster's timeout, while
+                // the edit may have moved the context to another one.
+                self.restart().await;
+                return None;
+            }
+            () = clients.connections().abandoned() => return None,
+            refreshed = Discovery::refresh(&api, cached) => refreshed,
         };
         match refreshed {
             Ok(None) => self.confirmed = true,
