@@ -54,6 +54,18 @@ impl<'a> Status<'a> {
         .find(|terminated| terminated["containerID"] == id)
     }
 
+    /// When the instance the kubelet reads began.
+    pub fn started(&self) -> Option<&'a str> {
+        let state = &self.0["state"];
+        [
+            &state["running"],
+            &state["terminated"],
+            &self.0["lastState"]["terminated"],
+        ]
+        .into_iter()
+        .find_map(|state| state["startedAt"].as_str())
+    }
+
     pub fn waiting(&self) -> Option<String> {
         self.0["state"]["waiting"]["reason"]
             .as_str()
@@ -68,6 +80,13 @@ impl<'a> Status<'a> {
             .then(|| twigo_kinds::pod::next_start(finished, waiting["message"].as_str()?))
             .flatten()
     }
+}
+
+/// The second that a status names in RFC 3339, in nanoseconds since the Unix
+/// epoch.
+pub fn second_of(time: &str) -> Option<i64> {
+    let at: jiff::Timestamp = time.parse().ok()?;
+    i64::try_from(at.as_nanosecond()).ok()
 }
 
 /// Whether the kubelet has an instance of the container to read: the

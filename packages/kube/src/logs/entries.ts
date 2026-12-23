@@ -159,7 +159,6 @@ export function lineItem(
         })),
       };
     case "ended": {
-      const failed = entry.exitCode !== 0;
       // Once it has started again, the lines after the marker say so.
       const until =
         entry.restarting === null ? 0 : Date.parse(entry.restarting) - now;
@@ -170,8 +169,8 @@ export function lineItem(
       return {
         kind: "marker",
         key,
-        icon: failed ? CircleAlert : CircleCheck,
-        tone: failed ? "error" : "idle",
+        icon: entry.exitCode === 0 ? CircleCheck : CircleAlert,
+        tone: entry.exitCode ? "error" : "idle",
         tag: tag(entry.pod, entry.container),
         text: `Container ${entry.container} exited${code}${entry.reason && entry.reason !== "Completed" ? ` (${entry.reason})` : ""}${restarting}`,
       };

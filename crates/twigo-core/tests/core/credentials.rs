@@ -702,6 +702,11 @@ async fn a_log_a_failed_sign_in_stopped_is_read_on_by_itself_and_runs_no_plugin(
         ]
     );
     assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
+
+    answer(fake, &[log], Some(StatusCode::UNAUTHORIZED));
+    tried_unasked(fake, &[log]).await;
+    let runs = || plugin.runs() == 4;
+    testing::until("a refusal after an answer runs the plugin", runs).await;
 }
 
 #[tokio::test]
