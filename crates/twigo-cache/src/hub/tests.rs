@@ -970,6 +970,23 @@ async fn a_probe_whose_body_never_comes_is_no_answer_at_15_s() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_probe_ends_with_its_clients() {
+    let (before, after) = (Fake::default(), Fake::default());
+    after.add("pods", Some("a"), "p1");
+    let first = before.clients(Budgets::default());
+    let (hub, switch) = switching(&first, after.clients(Budgets::default()));
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    before.state().version_body_hangs = true;
+    sleep(IDLE + Duration::from_secs(1)).await;
+    assert_eq!(before.count("/version"), 1, "it went quiet and probed");
+
+    switch();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(names(&pods), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
     let fake = Fake::default();
     let (hub, clients) = fake.hub(Budgets {

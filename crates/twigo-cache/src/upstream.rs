@@ -582,7 +582,10 @@ where
                 }
                 Outcome::Idle { next, connection } => {
                     self.interrupted(None);
-                    answers(&clients, &connection).await;
+                    tokio::select! {
+                        () = clients.connections().abandoned() => {}
+                        _ = answers(&clients, &connection) => {}
+                    }
                     next
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
