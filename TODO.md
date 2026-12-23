@@ -24,9 +24,6 @@ Findings that belong to no step yet.
   - `aws eks get-token` and aws-iam-authenticator run unattended, but an AWS profile with `mfa_serial` or a `credential_process` can prompt; Twigo cannot tell from the exec entry.
   - A plugin that never asks the person and failed for a moment, as before the network is back after a sleep, is not run again with nobody asking, so its lists and its cluster's card say `not signed in` until a view sends a request, as Retry does.
     A run as a window gets the focus, or one at most every half a minute once the API server can be reached, would end that; either may repeat the prompt of such an AWS profile.
-  - What was asked over clients that the kubeconfig has replaced waits until their plugin's run ends, a sign-in's for up to 10 minutes, but for watches, usage and what a list of all namespaces waits for (ARCHITECTURE 3.2): the home, the pods that a list of Deployments joins, a list of more chosen namespaces than its share, a command.
-    A review sent over them also has that plugin run as the window comes back, and as it ends drops what the reviews over the next clients have learnt, so the side bar may say that the pods may not be listed until a list of the pods of all namespaces is opened again.
-    One place that ends such a request with its clients, and asks again over the next ones where it only reads, would end all of these.
   - On Linux, killing a plugin's process group on a timeout or a cancel may kill a browser `xdg-open` started inside it; not verified.
   - The oidc refresh follows no redirect of the issuer's discovery document or token endpoint, where Go's client follows up to ten.
   - The webview reads whether a plugin may ask the person to sign in when its status changes, not when the login shell's environment does, so an `AAD_LOGIN_METHOD` the shell gains later shows at the next run.
@@ -47,7 +44,6 @@ Findings that belong to no step yet.
   - A credential that the server refuses for usage alone is forgotten with the last reader of usage, so pods opened one after another, each closed before the next and with no list of pods beside them, have the credential plugin run for each; kept with the failures that the poller remembers, the refusal would stand between them.
   - An open pod's requests and limits come from its containers: a pod-level `spec.resources` is not read.
   - A refusal the poller remembers survives the Metrics API being removed and installed again when the context's follower ended between that change and the next reader: the follower's channel is closed by then, and the value it held last equals the one it holds again.
-  - `tests::twenty_five_plugins_that_never_answer_run_only_for_the_space_opened` in `twigo-core` failed once in three full runs of its library tests on 2026-11-13 and passed alone every time; nothing in it reads metrics.
 - OpenAPI documents (`twigo_kube::openapi` and `twigo_apply::openapi`, ARCHITECTURE 3.6):
   - The cache keeps every hash a group/version has had for good, so a CRD that is edited often leaves a file for each edit in the cache directory: nothing evicts them yet.
   - The server converts a CRD that has `spec.preserveUnknownFields: true` as preserving unknown fields everywhere ([`NewTypeConverter`'s flag](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go#L695)); the merge shapes read every schema as if it were false, and not verified whether the document says otherwise.
@@ -142,7 +138,7 @@ Findings that belong to no step yet.
   - xterm is on 6.1.0-beta.340, past the 6.1.0-beta.304 VS Code 1.145.2 locks, for [#6201](https://github.com/xtermjs/xterm.js/pull/6201) (a resize parsed again what the write queue had parsed), until a 6.1.0 release.
   - WebGL draws an emoji with a skin tone, or a flag, a cell per code point; xterm's `unicode-graphemes` addon was not tried.
 - A context that comes to reach another cluster while Twigo runs, as when a kind cluster is made again under its name (ARCHITECTURE 3.3, 3.6):
-  - A home that is open keeps the last hour's changes of the cluster before until it opens again: its item reads them once (`Recent`, `crates/twigo-core/src/attention/changes.rs`), and what a list's read found is held by context and path for its minute (`Hours`).
+  - A home that is open keeps the last hour's changes of the cluster before until it opens again: its item reads them again only where no list was answered (`Recent`, `crates/twigo-core/src/attention/changes.rs`), and what a list's read found is held by context and path for its minute (`Hours`).
   - A home that is open for a person who may not list cluster-wide keeps the namespaces that the cluster before let them read (`settling`, `crates/twigo-cache/src/hub/subscription.rs`, runs once), so it can say that nothing needs attention there, while a list opens anew.
   - An object's History keeps the revisions of the cluster before until the new one has answered (`next`, `packages/protocol/src/object.ts`).
 - Port-forwards (`twigo_sessions::forward`, `twigo_core::forward`, ARCHITECTURE 4.6):
