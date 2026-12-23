@@ -58,5 +58,12 @@ export const isNotable = ({ access, trouble }: ChipWords) =>
 /** What the chip shows, for a part that measures it: it is as wide as before while this is the same. */
 export function useChipShown(): string {
   const chip = useChip();
-  return chip ? `${String(isNotable(chip))} ${saidOf(chip)}` : "";
+  if (!chip) return "";
+  const { mode, unlockedUntil } = chip.access;
+  return JSON.stringify([
+    isNotable(chip),
+    mode,
+    unlockedUntil !== null,
+    saidOf(chip),
+  ]);
 }

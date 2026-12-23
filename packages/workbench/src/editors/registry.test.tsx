@@ -1002,7 +1002,9 @@ async function placed(fake: FakeBackend, scope: Scope, setsTitle?: string) {
       return <p>body of {uri}</p>;
     },
   });
-  render(<EditorArea atTop />, { wrapper: inWorkbench(workbench) });
+  render(<EditorArea atTop docks={new Set()} />, {
+    wrapper: inWorkbench(workbench),
+  });
   return { workbench, moved };
 }
 

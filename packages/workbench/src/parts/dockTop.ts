@@ -48,6 +48,9 @@ export const DockTopContext = createContext<DockTop>({
   atTop: false,
 });
 
+/** What lays each mounted dock out at the size of its place, for `Shell`, which changes the size in a commit of its own. */
+export type Docks = Set<() => void>;
+
 /** The strips of a dock's groups, which carry the tabs. */
 export const STRIP = ".dv-tabs-and-actions-container";
 

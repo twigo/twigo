@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
 import { cn, Toaster } from "@twigo/ui";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
@@ -10,6 +10,7 @@ import { ApprovalHost } from "../approvals/ApprovalHost";
 import { ReportDialog } from "../report/ReportDialog";
 import { ConfirmHost } from "../operations/ConfirmHost";
 import { Announcer } from "./Announcer";
+import type { Docks } from "./dockTop";
 import { EditorArea } from "./EditorArea";
 import { ChordHint } from "./ChordHint";
 import {
@@ -63,6 +64,14 @@ export function Shell() {
   const [panelHeight, setPanelHeight] = useState(0);
   const split = useRef<AllotmentHandle>(null);
   const dragging = useRef(false);
+  const [docks] = useState<Docks>(() => new Set());
+
+  // The docks take the width the side bar leaves them as it comes and goes, so
+  // that what the window's top row starts with reads its room before a frame
+  // is painted.
+  useLayoutEffect(() => {
+    for (const layOut of docks) layOut();
+  }, [docks, sideBar.shown]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -141,8 +150,11 @@ export function Shell() {
                 priority={LayoutPriority.High}
                 visible={!maximized}
               >
-                <PanelBoundary label="Editor area" fallback={crashedAtTop}>
-                  <EditorArea atTop={!maximized} />
+                <PanelBoundary
+                  label="Editor area"
+                  {...(!maximized && { fallback: crashedAtTop })}
+                >
+                  <EditorArea atTop={!maximized} docks={docks} />
                 </PanelBoundary>
               </Allotment.Pane>
               <Allotment.Pane
@@ -155,7 +167,7 @@ export function Shell() {
                   label="Panel"
                   {...(maximized && { fallback: crashedAtTop })}
                 >
-                  <PanelArea />
+                  <PanelArea docks={docks} />
                 </PanelBoundary>
               </Allotment.Pane>
             </Allotment>

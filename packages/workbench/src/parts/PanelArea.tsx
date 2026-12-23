@@ -7,7 +7,7 @@ import {
 import { PanelBottom } from "lucide-react";
 import { ActionBar, EmptyState, InlineActions, KeyHints } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
-import { useTopPlace } from "./dockTop";
+import { useTopPlace, type Docks } from "./dockTop";
 import { GroupActions, SpaceDock } from "./EditorArea";
 import { GroupEnd } from "./TopRowEnd";
 import { useInertWhile } from "./useInertWhile";
@@ -23,7 +23,7 @@ const THEME: DockviewTheme = {
  * URI, such as logs, with tabs and splits, kept per space (ARCHITECTURE
  * 4.1).
  */
-export function PanelArea() {
+export function PanelArea({ docks }: { docks: Docks }) {
   const { spaces, keys, editors } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(editors.changes);
@@ -65,6 +65,7 @@ export function PanelArea() {
           space={space.id}
           area="panel"
           atTop={maximized}
+          docks={docks}
           theme={THEME}
           actions={PanelGroupActions}
           watermark={EmptyPanel}

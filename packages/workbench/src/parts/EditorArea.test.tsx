@@ -593,6 +593,48 @@ test("what the window's top row starts and ends with takes its width from the ac
   }
 });
 
+test("as the side bar goes and comes the window's top row takes the room it leaves in the same render, before a resize is reported", async () => {
+  const sizes = { strip: 0, tabs: () => 120, start: 0 };
+  const restore = laidOut(sizes);
+  const workbench = await withRooms();
+  const place = {
+    offsetParent: () => document.body,
+    clientHeight: () => 600,
+    clientWidth(this: HTMLElement) {
+      if (!this.matches(STRIP)) return workbench.sideBar.shown ? 900 : 1156;
+      const grid = this.closest<HTMLElement>(".dv-grid-view");
+      return parseFloat(grid?.style.width ?? "");
+    },
+  };
+  for (const [name, get] of Object.entries(place)) {
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get,
+    });
+  }
+  try {
+    render(<WorkbenchView workbench={workbench} />);
+    act(() => {
+      workbench.editors.open(A, { preview: false });
+    });
+    const shows = async (shown: boolean) => {
+      sizes.start = shown ? 0 : 300;
+      act(() => {
+        workbench.sideBar.show(shown);
+      });
+      await act(() => Promise.resolve());
+      return screen.getByText(/^room/).textContent;
+    };
+    expect(await shows(false)).toBe("room 658, at most 658, before 0");
+    expect(await shows(true)).toBe("room 702, at most 702, before 0");
+  } finally {
+    restore();
+    for (const name of Object.keys(place)) {
+      Reflect.deleteProperty(HTMLElement.prototype, name);
+    }
+  }
+});
+
 test("a strip at the window's top holds the room to drag the window by against its tabs while a list with its actions fits beside it, and gives it to them where it is narrower or under another", async () => {
   const resizes = fakeResizes();
   const sizes = {

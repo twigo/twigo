@@ -160,6 +160,13 @@ test("a crash in the editor area leaves the rest of the window working", async (
   expect(screen.getByText("dock broke")).toBeTruthy();
   expect(topRow()).not.toBeNull();
   stillWorks(workbench);
+
+  act(() => {
+    workbench.spaces.setPanel("prod-eu", { visible: true, maximized: true });
+  });
+  const panel = screen.getByRole("region", { name: "Panel" });
+  expect(topRow()?.closest("[aria-label=Panel]")).toBe(panel);
+  expect(document.querySelectorAll("[data-top]")).toHaveLength(1);
 });
 
 test("a crashed group's actions leave their tab, the editor and the next editor's actions working", async () => {

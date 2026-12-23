@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   DockviewReact,
   themeLight,
@@ -51,6 +52,7 @@ import {
   STRIP,
   useDockTop,
   useTopPlace,
+  type Docks,
 } from "./dockTop";
 import { KubeconfigFailures } from "./KubeconfigFailures";
 import { PanelBoundary, PartCrash } from "./PanelBoundary";
@@ -82,7 +84,7 @@ const THEME: DockviewTheme = {
  * (ARCHITECTURE 4.1, 4.2). `atTop`, the strips along its top are the window's
  * top row, and with no space a plain row stands there.
  */
-export function EditorArea({ atTop }: { atTop: boolean }) {
+export function EditorArea({ atTop, docks }: { atTop: boolean; docks: Docks }) {
   const { spaces, keys, catalog } = useWorkbench();
   useChanges(spaces.changes);
   useChanges(catalog.changes);
@@ -109,6 +111,7 @@ export function EditorArea({ atTop }: { atTop: boolean }) {
           space={space.id}
           area="editor"
           atTop={atTop}
+          docks={docks}
           theme={THEME}
           actions={EditorGroupActions}
           watermark={Watermark}
@@ -135,6 +138,7 @@ export function SpaceDock({
   space,
   area,
   atTop,
+  docks,
   theme,
   actions,
   watermark,
@@ -143,6 +147,7 @@ export function SpaceDock({
   area: Area;
   /** Whether it stands at the window's top. */
   atTop: boolean;
+  docks: Docks;
   theme: DockviewTheme;
   actions: FunctionComponent<IDockviewHeaderActionsProps>;
   watermark: FunctionComponent<IWatermarkPanelProps>;
@@ -159,25 +164,27 @@ export function SpaceDock({
   useEffect(() => {
     if (!api || !host) return;
     let last = "";
-    const observer = new ResizeObserver(([entry]) => {
+    const layOut = () => {
       // A hidden element measures zero, which would collapse the grid: a
       // hidden part is 0 px high, not display:none (allotment 1.20.6).
-      if (!entry || !host.offsetParent) return;
-      // Rounded and deduplicated: a fractional devicePixelRatio would
+      if (!host.offsetParent) return;
+      // Whole pixels and deduplicated: a fractional devicePixelRatio would
       // otherwise lay out against itself.
-      const width = Math.round(entry.contentRect.width);
-      const height = Math.round(entry.contentRect.height);
+      const { clientWidth: width, clientHeight: height } = host;
       if (width === 0 || height === 0) return;
       const size = `${String(width)}x${String(height)}`;
       if (size === last) return;
       last = size;
       api.layout(width, height);
-    });
+    };
+    const observer = new ResizeObserver(layOut);
     observer.observe(host);
+    docks.add(layOut);
     return () => {
       observer.disconnect();
+      docks.delete(layOut);
     };
-  }, [api, host]);
+  }, [api, docks, host]);
 
   useEffect(() => {
     if (!api) return;
@@ -390,10 +397,10 @@ const KEPT_TABS = ".dv-active-tab, :has(.twigo-tab-permanent)";
  * room to drag the window by in a strip at its top, what stands `after` the
  * actions and the space at the end. That room is held against the tabs too,
  * but in a strip too narrow for a list with its actions, whose tab it would
- * cut. Each measure also brings the active tab back into view, since dockview does that only as a tab activates, before the
- * actions settle: by the tab list's own scroll, as dockview 8.8.3's
- * `Tabs._scrollTabIntoView` does, since `scrollIntoView` would scroll the split
- * views around the strip too.
+ * cut. Each measure also brings the active tab back into view, since dockview
+ * does that only as a tab activates, before the actions settle: by the tab
+ * list's own scroll, as dockview 8.8.3's `Tabs._scrollTabIntoView` does, since
+ * `scrollIntoView` would scroll the split views around the strip too.
  */
 function useActionsRoom(after: HTMLElement | null, onTop: boolean): ActionRoom {
   const [measured, setMeasured] = useState<ActionRoom>({
@@ -450,8 +457,12 @@ function useActionsRoom(after: HTMLElement | null, onTop: boolean): ActionRoom {
       }
       measure();
     };
-    const changed = new MutationObserver(watch);
+    // The actions take their stage in the frame that shows what came or went.
+    const changed = new MutationObserver(() => {
+      flushSync(watch);
+    });
     changed.observe(list, { childList: true });
+    changed.observe(start, { childList: true, subtree: true });
     watch();
     return () => {
       observer.disconnect();

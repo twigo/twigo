@@ -148,9 +148,9 @@ function Parts({
               className="ml-0.5 max-w-40 text-body"
             />
           )}
+          <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
         </>
       )}
-      <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
     </>
   );
 }
