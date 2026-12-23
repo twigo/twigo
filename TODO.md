@@ -139,7 +139,7 @@ Findings that belong to no step yet.
   - xterm is on 6.1.0-beta.340, past the 6.1.0-beta.304 VS Code 1.145.2 locks, for [#6201](https://github.com/xtermjs/xterm.js/pull/6201) (a resize parsed again what the write queue had parsed), until a 6.1.0 release.
   - WebGL draws an emoji with a skin tone, or a flag, a cell per code point; xterm's `unicode-graphemes` addon was not tried.
 - A context that comes to reach another cluster while Twigo runs, as when a kind cluster is made again under its name (ARCHITECTURE 3.3, 3.6):
-  - A home that is open keeps the last hour's changes of the cluster before until it opens again: its item reads each list only until the cluster has answered it (`Recent`, `crates/twigo-core/src/attention/changes.rs`), and what a list's read found is held by context and path for its minute (`Hours`).
+  - A home that is open keeps the last hour's changes of the cluster before until it opens again: its item asks again only for the lists that it could not read (`Recent`, `crates/twigo-core/src/attention/changes.rs`), and what a list's read found is held by context and path for its minute (`Hours`).
   - A home that is open for a person who may not list cluster-wide keeps the namespaces that the cluster before let them read (`settling`, `crates/twigo-cache/src/hub/subscription.rs`, runs once), so it can say that nothing needs attention there, while a list opens anew.
   - An object's History keeps the revisions of the cluster before until the new one has answered (`next`, `packages/protocol/src/object.ts`).
 - Port-forwards (`twigo_sessions::forward`, `twigo_core::forward`, ARCHITECTURE 4.6):

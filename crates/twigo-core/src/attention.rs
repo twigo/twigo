@@ -157,10 +157,10 @@ impl Reading {
         };
         let changed = fold || status != self.status || read.state != self.joined;
         if let Some(changes) = &mut self.changes
+            && status != self.status
             && answers(&status)
-            && !answers(&self.status)
         {
-            changes.due();
+            changes.answered();
         }
         self.status = status;
         self.joined = read.state;

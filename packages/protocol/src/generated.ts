@@ -341,8 +341,7 @@ cause: boolean, };
 
 /**
  * The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
- * from the last hour (ARCHITECTURE 4.1), read for an open item until the cluster has answered
- * each list, and not at all for a query.
+ * from the last hour (ARCHITECTURE 4.1), which an open item reads and a query does not.
  */
 export type Changes = { "state": "reading" } | { "state": "read", 
 /**

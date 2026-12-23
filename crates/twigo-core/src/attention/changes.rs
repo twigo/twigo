@@ -1,7 +1,7 @@
 //! What the last hour wrote into a scope's workloads (ARCHITECTURE 4.1): the managedFields of its
 //! Deployments, StatefulSets and DaemonSets, listed in pages with no upstream and no watch, each
-//! list until the cluster answers it, an answer kept for a minute however often the home shows,
-//! and folded with the causes and the ReplicaSets that the item reads.
+//! asked for until it is read and then not again for a minute, however often the home shows, and
+//! folded with the causes and the ReplicaSets that the item reads.
 
 use std::collections::{HashMap, HashSet};
 use std::future::pending;
@@ -48,25 +48,24 @@ pub(super) struct Item {
 
 type Read = Result<Arc<[Item]>, IpcError>;
 
-/// What the cluster last answered each list, by context and path.
+/// What each list's last read found, by context and path.
 #[derive(Default)]
 pub(crate) struct Hours {
     /// A list's slot is held through its read, so that two items open at once read it once, and
-    /// reads that an item's end cuts short leave the lists that were answered.
+    /// reads that an item's end cuts short leave the lists they had read.
     lists: Mutex<HashMap<(String, String), Slot>>,
 }
 
 struct Held {
     until: Instant,
-    read: Read,
+    items: Arc<[Item]>,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
 
 impl Hours {
-    /// The writes of the list at `path`: what the cluster answered a read that began within the
-    /// last minute, else what it answers now, with `kept` for the credential alone that the
-    /// context keeps.
+    /// The writes of the list at `path`: what a read that began within the last minute found, else
+    /// what one finds now, with `kept` for the credential alone that the context keeps.
     pub(super) async fn list(
         &self,
         hub: &Hub,
@@ -79,12 +78,12 @@ impl Hours {
         let mut held = slot.lock().await;
         let began = Instant::now();
         if let Some(held) = held.as_ref().filter(|held| began < held.until) {
-            return held.read.clone();
+            return Ok(Arc::clone(&held.items));
         }
         let read = read_list(hub, context, kind, path, kept).await;
-        *held = answered(&read).then(|| Held {
+        *held = read.as_ref().ok().map(|items| Held {
             until: began + EVERY,
-            read: read.clone(),
+            items: Arc::clone(items),
         });
         read
     }
@@ -104,13 +103,6 @@ impl Hours {
                 .or_default(),
         )
     }
-}
-
-/// Whether the cluster answered a list, with its objects or RBAC's no.
-fn answered<T>(read: &Result<T, IpcError>) -> bool {
-    read.as_ref()
-        .err()
-        .is_none_or(|error| errors::class(error.code) == Class::Forbidden)
 }
 
 async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str, kept: bool) -> Read {
@@ -150,17 +142,24 @@ async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str, ke
     Ok(items.into())
 }
 
-/// What an open attention says of the writes: what its lists found, each read until the cluster
-/// answers it, folded with the causes and the ReplicaSets.
+/// What an open attention says of the writes: what its lists found, each asked for until it is
+/// read, folded with the causes and the ReplicaSets.
 pub(super) struct Recent {
     asked: Arc<Asked>,
-    /// What came of each of its lists, in their order; none where it was not tried.
-    came: Vec<Option<Result<(), IpcError>>>,
+    /// What came of each of its lists, in their order; none before the first reads have ended.
+    came: Vec<Option<Result<(), Failed>>>,
     /// What the lists that were read found, the newest write first.
     items: Vec<Item>,
     reads: Reads,
     fresh: bool,
     shown: Changes,
+}
+
+/// Why a list was not read, and whether the next reads ask for it again.
+#[derive(Clone)]
+struct Failed {
+    error: IpcError,
+    again: bool,
 }
 
 struct Asked {
@@ -171,9 +170,10 @@ struct Asked {
 }
 
 enum Reads {
-    /// Lists by their place, which the item polls.
-    UnderWay(BoxFuture<'static, Vec<(usize, Read)>>),
-    /// The lists that the cluster did not answer are read again then.
+    /// Lists by their place, which the item polls, and whether what the attention follows came to
+    /// be answered since they began.
+    UnderWay(BoxFuture<'static, Vec<(usize, Read)>>, bool),
+    /// The lists to ask for again are read then.
     Due(Instant),
     Done,
 }
@@ -211,62 +211,87 @@ impl Recent {
         recent
     }
 
-    fn unanswered(&self) -> impl Iterator<Item = usize> {
+    /// The lists that the next reads ask for.
+    fn left(&self) -> impl Iterator<Item = usize> {
         self.came
             .iter()
             .enumerate()
-            .filter(|(_, came)| !came.as_ref().is_some_and(answered))
+            .filter(|(_, came)| match came {
+                None => true,
+                Some(Ok(())) => false,
+                Some(Err(failed)) => failed.again,
+            })
             .map(|(at, _)| at)
     }
 
-    /// Reads the lists that are left, one after another; a credential that failed for one is not
-    /// tried for those after it.
+    /// Reads the lists that are left, one after another; a credential that failed for one has
+    /// failed for those after it.
     fn read(&mut self, kept: bool) {
         let asked = Arc::clone(&self.asked);
-        let left: Vec<usize> = self.unanswered().collect();
+        let left: Vec<usize> = self.left().collect();
         let reads = async move {
             let (hub, context) = (&asked.hub, &asked.context);
-            let mut reads = Vec::new();
+            let mut reads = Vec::with_capacity(left.len());
+            let mut no_credential = None;
             for at in left {
                 let (kind, path) = &asked.lists[at];
-                let read = asked.kept.hours.list(hub, context, kind, path, kept).await;
-                let class = read.as_ref().err().map(|error| errors::class(error.code));
-                reads.push((at, read));
-                if matches!(class, Some(Class::Credential { .. })) {
-                    break;
+                let read = match &no_credential {
+                    Some(error) => Err(IpcError::clone(error)),
+                    None => asked.kept.hours.list(hub, context, kind, path, kept).await,
+                };
+                if let Err(error) = &read
+                    && matches!(errors::class(error.code), Class::Credential { .. })
+                {
+                    no_credential = Some(error.clone());
                 }
+                reads.push((at, read));
             }
             reads
         };
-        self.reads = Reads::UnderWay(reads.boxed());
+        self.reads = Reads::UnderWay(reads.boxed(), false);
     }
 
     fn take(&mut self, reads: Vec<(usize, Read)>) {
+        let answered_since = matches!(self.reads, Reads::UnderWay(_, true));
         for (at, read) in reads {
+            let came = &mut self.came[at];
             match read {
                 Ok(writes) => {
                     self.items.extend(writes.iter().cloned());
-                    self.came[at] = Some(Ok(()));
+                    *came = Some(Ok(()));
                 }
-                // It does not say why none is kept, as the error before it does.
-                Err(error) if error.code == ErrorCode::CredentialsNotKept => {}
-                Err(error) => self.came[at] = Some(Err(error)),
+                // It does not say why none is kept, as the failure before it does.
+                Err(error) if error.code == ErrorCode::CredentialsNotKept && came.is_some() => {}
+                Err(error) => {
+                    let again = answered_since || errors::class(error.code) != Class::Forbidden;
+                    *came = Some(Err(Failed { error, again }));
+                }
             }
         }
         self.items
             .sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
-        self.reads = if self.unanswered().next().is_some() {
-            Reads::Due(Instant::now() + refusal_pause())
-        } else {
-            Reads::Done
+        let left = self.left().next().is_some();
+        self.reads = match (left, answered_since) {
+            (false, _) => Reads::Done,
+            (true, true) => Reads::Due(Instant::now()),
+            (true, false) => Reads::Due(Instant::now() + refusal_pause()),
         };
         self.fresh = true;
     }
 
-    /// Reads the lists that are left at once, since the cluster answers again.
-    pub(super) fn due(&mut self) {
-        if let Reads::Due(due) = &mut self.reads {
-            *due = Instant::now();
+    /// Asks again for each list that was not read, since the cluster answers what the attention
+    /// follows: at once, or as the reads under way end. RBAC's no is asked for again only then, as
+    /// an API server that has just started says it for a while of what it allows.
+    pub(super) fn answered(&mut self) {
+        let came = self.came.iter_mut().flatten();
+        for failed in came.filter_map(|came| came.as_mut().err()) {
+            failed.again = true;
+        }
+        let left = self.left().next().is_some();
+        match &mut self.reads {
+            Reads::UnderWay(_, answered_since) => *answered_since = true,
+            reads if left => *reads = Reads::Due(Instant::now()),
+            _ => {}
         }
     }
 
@@ -274,9 +299,13 @@ impl Recent {
     /// a later [`Recent::fold`] shows; pending while neither is to come.
     pub(super) async fn arrive(&mut self) {
         loop {
-            let now = Instant::now();
-            let until = self.items.iter().map(|item| item.until);
-            let next = until.filter(|until| *until > now).min();
+            let (now, held) = (Instant::now(), self.items.len());
+            self.items.retain(|item| item.until > now);
+            if self.items.len() < held {
+                self.fresh = true;
+                return;
+            }
+            let next = self.items.iter().map(|item| item.until).min();
             let turns = async {
                 match next {
                     Some(next) => sleep_until(next).await,
@@ -285,7 +314,7 @@ impl Recent {
             };
             let reads = async {
                 match &mut self.reads {
-                    Reads::UnderWay(reads) => Some(reads.await),
+                    Reads::UnderWay(reads, _) => Some(reads.await),
                     Reads::Due(due) => {
                         sleep_until(*due).await;
                         None
@@ -298,10 +327,7 @@ impl Recent {
                     Some(reads) => return self.take(reads),
                     None => self.read(true),
                 },
-                () = turns => {
-                    self.fresh = true;
-                    return;
-                }
+                () = turns => {}
             }
         }
     }
@@ -318,7 +344,8 @@ impl Recent {
     /// start of each cause, by the uid of its workload.
     pub(super) fn fold(&mut self, owners: &Owners, started: &HashMap<Box<str>, Timestamp>) {
         let mut came = self.came.iter().flatten();
-        let refused = came.clone().find_map(|came| came.as_ref().err()).cloned();
+        let failed = came.clone().find_map(|came| came.as_ref().err());
+        let refused = failed.map(|failed| failed.error.clone());
         self.shown = match refused {
             _ if came.any(Result::is_ok) => {
                 fold(&self.items, refused, owners, started, Instant::now())
@@ -397,7 +424,7 @@ mod tests {
         let hours = Hours::default();
         *hours.slot("kind-a", "/deployments").lock().await = Some(Held {
             until: Instant::now() + EVERY,
-            read: Ok(Arc::from([])),
+            items: Arc::from([]),
         });
         let held = |hours: &Hours| hours.lists.lock().unwrap().len();
         hours.slot("kind-a", "/statefulsets");

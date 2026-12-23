@@ -132,6 +132,9 @@ pub struct State {
     /// Every connection the clients dial fails as when the credential plugin
     /// timed out, so every request does while none is open.
     pub plugin_timed_out: bool,
+    /// Every connection the clients dial fails as when the provider keeps no
+    /// credential.
+    pub credential_not_kept: bool,
     /// Discovery requests never answer.
     pub discovery_hangs: bool,
     /// When each request came, with its path and query.
@@ -570,6 +573,9 @@ impl Fake {
             return Err(Box::new(std::io::Error::from(
                 std::io::ErrorKind::ConnectionRefused,
             )));
+        }
+        if state.credential_not_kept {
+            return Err(Box::new(CredentialError::NotKept));
         }
         if state.plugin_timed_out {
             return Err(Box::new(CredentialError::Run(RunError::Timeout {
