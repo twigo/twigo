@@ -118,14 +118,19 @@ pub fn readable(pod: &Value, container: &str, previous: bool) -> bool {
     })
 }
 
+/// Whether the pod is done, so that none of its containers runs again.
+pub fn is_over(pod: &Value) -> bool {
+    matches!(
+        pod["status"]["phase"].as_str(),
+        Some("Succeeded" | "Failed")
+    )
+}
+
 /// Whether the kubelet runs the container again after it ended with
 /// `exit_code`: as the pod's restart policy says, a sidecar always, an init
 /// container only after a failure, none once the pod is done or deleted.
 pub fn restarts(pod: &Value, container: &str, exit_code: Option<i64>) -> bool {
-    let phase = pod["status"]["phase"].as_str();
-    if matches!(phase, Some("Succeeded" | "Failed"))
-        || pod["metadata"]["deletionTimestamp"].is_string()
-    {
+    if is_over(pod) || pod["metadata"]["deletionTimestamp"].is_string() {
         return false;
     }
     let spec = &pod["spec"];

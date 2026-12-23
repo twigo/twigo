@@ -34,7 +34,7 @@ use crate::logs::{line, now};
 
 use resume::{Admit, ReadFrom, Resume, SECOND, second};
 pub use status::readable;
-use status::{Status, restarts, second_of};
+use status::{Status, is_over, restarts, second_of};
 
 /// What a stream tells its session.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,7 +165,8 @@ enum Outcome {
     /// later instance's, as the kubelet's status had moved on before the
     /// one the stream was told of, or its own rotated; or a rest ended
     /// before it gave the latest line read, so those were a later
-    /// instance's.
+    /// instance's, or reached the first line that a reread found, so it is
+    /// the same log.
     Moved {
         at: Option<i64>,
     },
@@ -184,10 +185,11 @@ enum Outcome {
 
 /// What the rest of an old instance's log held of the lines read.
 enum Rest {
-    /// The latest of them, or lines after it, so they were its.
+    /// The latest of them, or only lines after it, which are its own or those
+    /// of another that came and went since.
     Found,
     /// None of them, as it ended before their latest: they were a later
-    /// instance's.
+    /// instance's; or it is the log that they were read from.
     Lacked,
     /// It was not read, which says nothing of them.
     GaveUp,
@@ -215,9 +217,9 @@ struct Reading {
     /// Its last reread got a log without what came, as after a rotation,
     /// so the next reads it on as it is.
     rotated: bool,
-    /// Its own last line, once the kubelet gave its rest as the previous
-    /// instance while the status still named it: the lines read since are
-    /// a later instance's.
+    /// The last line that the kubelet gave as the previous instance's while
+    /// the status still named this one: its own, or that of another that came
+    /// and went since. The lines read since are a later instance's.
     own_last: Option<i64>,
 }
 
@@ -276,6 +278,8 @@ impl Done {
 struct Ended {
     id: String,
     given: Instant,
+    /// Where it stands, before which no later instance's does.
+    at: i64,
 }
 
 /// Reads the container's log, as the pod it is told of says, until it has
@@ -333,6 +337,10 @@ impl Reader {
                 continue;
             }
             let Some(id) = instance else {
+                if is_over(&current) {
+                    events.send(Event::State(StreamState::Ended)).await;
+                    return;
+                }
                 events
                     .send(Event::State(StreamState::Waiting {
                         reason: status.as_ref().and_then(Status::waiting),
@@ -431,10 +439,10 @@ impl Reader {
                 Outcome::Moved { at } => {
                     let rest = self.rest(id, from, at, pod, events).await;
                     read.got = Got::Cut;
-                    // The kubelet's previous instance held what came of this
-                    // one, so it reads a later one; else the log was rotated,
-                    // or has its first line, and the previous instance is an
-                    // older one, or none.
+                    // The kubelet's previous instance went on from what came
+                    // of this one, so it reads a later one; else it still
+                    // reads this one, whose log was rotated, has its first
+                    // line, or lacks the last one's lines of that second.
                     if let Rest::Found = rest
                         && self.resume.last_at() != read.since
                     {
@@ -527,10 +535,11 @@ impl Reader {
     /// the resume holds no line, up to `before`, the time of the later
     /// one's first line, and tries again while the cluster cannot be
     /// reached or takes no credential and the status names `old`, but not
-    /// once the pod's channel closed. The lines it holds back, before the
-    /// latest one read, it neither sends nor counts, so a rest that holds
-    /// none of the lines read, or that it gives up, leaves the resume to
-    /// the instance they came from.
+    /// once the pod's channel closed. Where the status does not say yet that
+    /// another came and went since, it is that one's log. The lines it holds
+    /// back, before the latest one read, it neither sends nor counts, so a
+    /// rest that ends before that one, or that it gives up, leaves the resume
+    /// to the instance they came from.
     async fn rest(
         &mut self,
         old: &str,
@@ -804,8 +813,11 @@ impl Reader {
                     parsed.text,
                 ));
             };
-            if before.is_some_and(|before| at >= before) {
-                break;
+            match before {
+                // In a back-off the kubelet reads one instance as both.
+                Some(before) if at == before => return Outcome::Moved { at: Some(at) },
+                Some(before) if at > before => break,
+                _ => {}
             }
             let room = events.room().await;
             match self.resume.admit(at, &buffer) {
@@ -838,10 +850,10 @@ impl Reader {
 
 impl Reader {
     /// Gives the `Ended` of the instance `id` once the status says that it
-    /// ended, after its last line, at `last`; once it was given, only its
-    /// next start, which the status may say later. A status that names later
-    /// ones alone says no more than that it ended before the one that the
-    /// kubelet reads began.
+    /// ended, after its last line, at `last`, and after the end given last;
+    /// once it was given, only its next start, which the status may say later.
+    /// A status that names later ones alone says no more than that it ended
+    /// before the one that the kubelet reads began.
     async fn end(&mut self, id: &str, status: &Status<'_>, last: Option<i64>, events: &Events) {
         let terminated = status.termination(id);
         if terminated.is_none() && status.names(id) {
@@ -856,10 +868,6 @@ impl Reader {
             }
             return;
         }
-        self.ended = Some(Ended {
-            id: id.to_owned(),
-            given: Instant::now(),
-        });
         let next = status.next(id, self.older.as_deref());
         let time = if terminated.is_some() { finished } else { next };
         let time = time.unwrap_or_default();
@@ -867,14 +875,18 @@ impl Reader {
         // A line past the second the next one began in is not its.
         let next = next.and_then(second_of);
         let own = last.filter(|at| next.is_none_or(|next| second(*at) <= next));
-        if self.unread || (terminated.is_some() && own != last) {
-            // Its last line may come yet, or be any of that second's.
+        if self.unread || next > by || (terminated.is_some() && own != last) {
+            // The next one began after that second, or its own last line may
+            // come yet or be any of that second's.
             by = by.map(|at| at + SECOND - 1);
         }
-        let at = match (by, own) {
-            (Some(by), Some(last)) => by.max(last),
-            (by, last) => by.or(last).unwrap_or_else(now),
-        };
+        let at = by.max(own).unwrap_or_else(now);
+        let at = self.ended.as_ref().map_or(at, |ended| at.max(ended.at));
+        self.ended = Some(Ended {
+            id: id.to_owned(),
+            given: Instant::now(),
+            at,
+        });
         events
             .send(Event::Entry {
                 at,
@@ -1083,17 +1095,19 @@ mod tests {
                 .collect()
         }
 
-        /// The exit codes its Ended entries give.
+        /// The exit codes its Ended entries give, as they stand in time.
         fn codes(&self) -> Vec<Option<i32>> {
             let events = self.events.lock().unwrap();
             let ended = |event: &Event| match event {
                 Event::Entry {
+                    at,
                     kind: Kind::Ended { exit_code, .. },
-                    ..
-                } => Some(*exit_code),
+                } => Some((*at, *exit_code)),
                 _ => None,
             };
-            events.iter().filter_map(ended).collect()
+            let mut ends: Vec<_> = events.iter().filter_map(ended).collect();
+            ends.sort_by_key(|(at, _)| *at);
+            ends.into_iter().map(|(_, code)| code).collect()
         }
 
         fn finished(&self) -> bool {
@@ -1346,7 +1360,7 @@ mod tests {
                 "web-c 21"
             ]
         );
-        assert_eq!(followed.ends(), [LATE, T0 + 12 * SECOND]);
+        assert_eq!(followed.ends(), [LATE, T0 + 13 * SECOND - 1]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2298,21 +2312,122 @@ mod tests {
             let fake = Fake::default();
             let followed = refused_after_two_lines(&fake).await;
             fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-            numbered(&fake, "web-b", 6..=7);
+            numbered(&fake, "web-b", 6..=6);
+            let crash = T0 + 12 * SECOND + 400 * MS;
+            fake.write("web-1", "web", "web-b", crash, "web-b crash");
             fake.stop("web-1", "web", "web-b");
             numbered(&fake, "web-c", 21..=21);
             if told_late {
                 followed.until("the third instance", has("web-c 21")).await;
                 assert_eq!(
                     followed.entries(),
-                    ["web-a 1", "web-a 2", "web-b 6", "web-b 7", "web-c 21"]
+                    ["web-a 1", "web-a 2", "web-b 6", "web-b crash", "web-c 21"]
                 );
             }
             followed.tell(restarted("web-c", "web-b"));
             followed.until("both ends", both_ended).await;
             followed.until("the third instance", has("web-c 21")).await;
-            assert_eq!(followed.placed(), THREE);
+            assert_eq!(
+                followed.placed(),
+                [
+                    "web-a 1",
+                    "web-a 2",
+                    "ended",
+                    "web-b 6",
+                    "web-b crash",
+                    "ended",
+                    "web-c 21"
+                ]
+            );
             assert_eq!(followed.codes(), [None, Some(1)]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_instance_in_its_back_off_ends_after_what_it_wrote_since_a_cut() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        fake.write("web-1", "web", "web-a", T0 + 5 * SECOND, "web-a crash");
+        let followed = Followed::new(&fake, web(running(), json!({})), false);
+        followed
+            .until("the first instance", has("web-a crash"))
+            .await;
+        fake.stop("web-1", "web", "web-a");
+        fake.serve("web-1", "web", Some("web-b"), Some("web-a"));
+        fake.write("web-1", "web", "web-b", LATE, "web-b start");
+        followed.tell(restarted("web-b", "web-a"));
+        followed.until("the second", has("web-b start")).await;
+
+        fake.strand("web-1", "web");
+        let crash = T0 + 30 * SECOND + 400 * MS;
+        fake.write("web-1", "web", "web-b", crash, "web-b crash");
+        fake.stop("web-1", "web", "web-b");
+        fake.serve("web-1", "web", Some("web-b"), Some("web-b"));
+        followed.cut();
+        followed.tell(web_b_in_back_off());
+        followed.until("both ends", both_ended).await;
+        assert_eq!(
+            followed.placed(),
+            [
+                "web-a crash",
+                "ended",
+                "web-b start",
+                "web-b crash",
+                "ended"
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_instance_of_a_moment_ends_after_the_one_before_it() {
+        let fake = Fake::default();
+        let followed = refused_after_two_lines(&fake).await;
+        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+        fake.write("web-1", "web", "web-b", LATE, "web-b crash");
+        fake.stop("web-1", "web", "web-b");
+        numbered(&fake, "web-c", 21..=21);
+        followed.until("the third instance", has("web-c 21")).await;
+        let mut pod = restarted("web-c", "web-b");
+        let status = &mut pod["status"]["containerStatuses"][0];
+        status["lastState"]["terminated"]["finishedAt"] = json!(rfc3339(T0 + 5 * SECOND));
+        followed.tell(pod);
+        followed.until("both ends", both_ended).await;
+        assert_eq!(followed.codes(), [None, Some(1)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_instance_the_runtime_lost_ends_after_the_one_before_it() {
+        let fake = Fake::default();
+        let followed = silent_after_a_restart(&fake).await;
+        fake.serve("web-1", "web", Some("web-a"), None);
+        fake.stop("web-1", "web", "web-b");
+        let waiting = json!({ "waiting": { "reason": "ContainerCreating" } });
+        followed.tell(web(waiting, crashed("web-a")));
+        followed.until("both ends", both_ended).await;
+        assert_eq!(followed.codes(), [Some(1), None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_done_pod_ends_the_stream_of_an_instance_the_runtime_lost() {
+        let lost = json!({ "terminated": {
+            "exitCode": 137, "reason": "ContainerStatusUnknown",
+            "startedAt": null, "finishedAt": null,
+        } });
+        for last in [json!({}), crashed("web-a")] {
+            let fake = Fake::default();
+            fake.serve("web-1", "web", Some("web-b"), None);
+            numbered(&fake, "web-b", 6..=7);
+            let mut pod = restarted("web-b", "web-a");
+            pod["status"]["containerStatuses"][0]["lastState"] = last.clone();
+            let followed = Followed::new(&fake, pod, false);
+            followed.until("its lines", has("web-b 7")).await;
+            fake.stop("web-1", "web", "web-b");
+            let mut pod = web(lost.clone(), last);
+            pod["status"]["phase"] = json!("Failed");
+            followed.tell(pod);
+            followed.until("finished", Followed::finished).await;
+            assert_eq!(followed.entries(), ["web-b 6", "web-b 7", "ended"]);
+            assert_eq!(followed.state(), Some(StreamState::Ended));
         }
     }
 
@@ -2404,6 +2519,7 @@ mod tests {
                 ["web-a 1", "web-a 2", "ended", "ended"]
             );
             assert_eq!(followed.codes(), [None, Some(128)]);
+            assert_eq!(followed.ends()[0], T0 + 12 * SECOND);
         }
     }
 
