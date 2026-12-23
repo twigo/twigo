@@ -47,6 +47,7 @@ fn said(error: &IpcError) -> String {
         | ErrorCode::KindAmbiguous
         | ErrorCode::CredentialsUntrusted
         | ErrorCode::CredentialsSignInNeeded
+        | ErrorCode::CredentialsReplaced
         | ErrorCode::GrantsUnreadable
         | ErrorCode::FilterInvalidRegex
         | ErrorCode::DraftGone
@@ -76,28 +77,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_unreadable_grants_file_is_said_in_twigo_s_words() {
-        let error = IpcError::new(ErrorCode::GrantsUnreadable, "Twigo's own words");
-        let ContentBlock::Text(text) = &refused(&error).content[0] else {
-            panic!("a text");
-        };
-        let said: serde_json::Value = serde_json::from_str(&text.text).unwrap();
-        assert_eq!(
-            said,
-            json!({"code": "grants.unreadable", "message": "Twigo's own words"})
-        );
-    }
-
-    #[test]
-    fn a_filter_that_does_not_build_is_said_in_twigo_s_words() {
-        let error = IpcError::new(
-            ErrorCode::FilterInvalidRegex,
-            "the filter /\\b/ holds a Unicode \\b",
-        );
-        let ContentBlock::Text(text) = &refused(&error).content[0] else {
-            panic!("a text");
-        };
-        let said: serde_json::Value = serde_json::from_str(&text.text).unwrap();
-        assert_eq!(said["message"], error.message);
+    fn an_agent_reads_twigo_s_own_words_and_of_what_the_cluster_wrote_the_code_alone() {
+        for (code, wire, own) in [
+            (ErrorCode::GrantsUnreadable, "grants.unreadable", true),
+            (ErrorCode::FilterInvalidRegex, "filter.invalid-regex", true),
+            (ErrorCode::CredentialsReplaced, "credentials.replaced", true),
+            (ErrorCode::ServerInvalid, "server.invalid", false),
+        ] {
+            let words = "the filter /\\b/ holds a Unicode \\b";
+            let answer = refused(&IpcError::new(code, words));
+            let ContentBlock::Text(text) = &answer.content[0] else {
+                panic!("a text");
+            };
+            let said: serde_json::Value = serde_json::from_str(&text.text).unwrap();
+            assert_eq!(said["code"], wire);
+            assert_eq!(said["message"] == words, own, "{said}");
+        }
     }
 }

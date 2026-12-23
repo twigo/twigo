@@ -7,7 +7,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, MetricsState};
-use twigo_kube::client::Clients;
+use twigo_kube::client::{Clients, Connections};
 use twigo_log::Repeats;
 
 use super::fetch::{Failure, fetch};
@@ -16,7 +16,7 @@ use super::sample::{Sample, Samples};
 use super::{Api, Context, INTERVAL, Kind, worse};
 use crate::hub::Hub;
 use crate::rejected::Rejected;
-use crate::upstream::{abandoned, rest};
+use crate::upstream::rest;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -483,13 +483,13 @@ impl Board {
         }
     }
 
-    /// A request of `scope` ended in `health` over the clients that `over` follows, if it had any.
+    /// A request of `scope` ended in `health` over the connections `over`, if it had any.
     pub(super) fn land(
         self: &Arc<Self>,
         scope: &Scope,
         health: MetricsState,
         samples: Samples,
-        over: Option<&watch::Receiver<bool>>,
+        over: Option<&Connections>,
     ) {
         let mut guard = self.state();
         let state = &mut *guard;
@@ -619,7 +619,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
                 continue;
             }
         };
-        let over = clients.connections().abandoned();
+        let over = clients.connections().clone();
         let attempt = async {
             let _turn = board
                 .turns
@@ -639,7 +639,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
         };
         let (tried, fetched) = tokio::select! {
             biased;
-            () = abandoned(&clients) => {
+            () = over.abandoned() => {
                 board.state().finishing.remove(&scope);
                 continue;
             }

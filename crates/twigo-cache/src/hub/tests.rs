@@ -970,6 +970,23 @@ async fn a_probe_whose_body_never_comes_is_no_answer_at_15_s() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_probe_ends_with_its_clients() {
+    let (before, after) = (Fake::default(), Fake::default());
+    after.add("pods", Some("a"), "p1");
+    let first = before.clients(Budgets::default());
+    let (hub, switch) = switching(&first, after.clients(Budgets::default()));
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut pods).await;
+    before.state().version_body_hangs = true;
+    sleep(IDLE + Duration::from_secs(1)).await;
+    assert_eq!(before.count("/version"), 1, "it went quiet and probed");
+
+    switch();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(names(&pods), ["p1"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
     let fake = Fake::default();
     let (hub, clients) = fake.hub(Budgets {
@@ -1871,6 +1888,24 @@ async fn rebuilt_clients_forget_a_refusal_and_a_retirement_keeps_it() {
     assert_eq!(streamed(&fake, PODS_A), 2, "new clients ask again");
     assert_eq!(paged(&fake, PODS_A), 3);
     ready(&mut pods).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_in_pages_ends_with_its_clients() {
+    let (before, after) = (Fake::default(), Fake::default());
+    before.streams("", Streams::NoWatchList);
+    before.state().body_takes = Duration::from_secs(600);
+    after.add("pods", Some("a"), "p1");
+    let first = before.clients(Budgets::default());
+    let (hub, switch) = switching(&first, after.clients(Budgets::default()));
+    let pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(paged(&before, PODS_A), 1);
+
+    switch();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(pods.state(), ViewState::Ready);
+    assert_eq!(names(&pods), ["p1"]);
 }
 
 #[tokio::test(start_paused = true)]

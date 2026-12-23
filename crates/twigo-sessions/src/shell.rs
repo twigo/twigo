@@ -153,11 +153,6 @@ impl Session {
     }
 }
 
-pub(crate) async fn abandoned(mut abandoned: watch::Receiver<bool>) {
-    // Its sender lives as long as the clients this session holds.
-    let _ = abandoned.wait_for(|abandoned| *abandoned).await;
-}
-
 /// Runs the session; if it panics, it ends `Failed`, and nothing starts it
 /// again.
 async fn serve(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) {
@@ -183,7 +178,7 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
         mut ends,
         commands,
     } = parked;
-    let mut abandoned = std::pin::pin!(abandoned(clients.connections().abandoned()));
+    let mut abandoned = std::pin::pin!(clients.connections().abandoned());
     let mut network = clients.connections().network();
     macro_rules! end {
         ($end:expr) => {{

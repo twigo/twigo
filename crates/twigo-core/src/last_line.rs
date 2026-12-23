@@ -11,6 +11,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
 use tokio::time::Instant;
 use twigo_cache::hub::Hub;
+use twigo_kube::client::Clients;
 use twigo_kube::errors::{self, Class};
 
 /// How long an answer that nothing has asked for stays, until the next answer comes.
@@ -39,8 +40,7 @@ async fn read(
     container: &str,
     running: bool,
 ) -> Result<Option<String>, Class> {
-    let clients = hub.clients(context).await.map_err(|error| error.class())?;
-    let params = kube::api::LogParams {
+    let params = &kube::api::LogParams {
         container: Some(container.to_owned()),
         previous: running,
         tail_lines: Some(TAIL),
@@ -48,15 +48,19 @@ async fn read(
         ..kube::api::LogParams::default()
     };
     let pods = twigo_kinds::PODS.resource();
-    let request =
-        kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
-            .logs(pod, &params)
+    let path = pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned()));
+    let path = path.as_str();
+    let logs = |clients: Arc<Clients>| async move {
+        let request = kube::core::Request::new(path)
+            .logs(pod, params)
             .map_err(|_| Class::Refused)?;
-    let text = clients
-        .api
-        .request_text(request)
+        let text = clients.api.request_text(request).await;
+        text.map_err(|error| errors::classify(&error))
+    };
+    let text = hub
+        .over(context, logs)
         .await
-        .map_err(|error| errors::classify(&error))?;
+        .map_err(|error| error.class())??;
     Ok(choose(&text))
 }
 

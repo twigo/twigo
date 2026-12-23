@@ -237,8 +237,19 @@ impl Connections {
     }
 
     /// Whether the clients were abandoned.
-    pub fn abandoned(&self) -> watch::Receiver<bool> {
-        self.0.abandoned.subscribe()
+    pub fn are_abandoned(&self) -> bool {
+        *self.0.abandoned.borrow()
+    }
+
+    /// Waits until the clients are abandoned, for whoever waits for more than
+    /// they may give by then.
+    pub async fn abandoned(&self) {
+        self.0
+            .abandoned
+            .subscribe()
+            .wait_for(|abandoned| *abandoned)
+            .await
+            .expect("these connections hold its sender");
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -674,8 +685,7 @@ mod tests {
     fn abandoned_clients_say_so_to_whoever_looks_later() {
         let connections = Connections::default();
         connections.abandon();
-        let abandoned = connections.abandoned();
-        assert!(*abandoned.borrow());
+        assert!(connections.are_abandoned());
         assert_eq!(*connections.retired().borrow(), 1, "retired too");
     }
 

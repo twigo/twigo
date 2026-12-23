@@ -1,9 +1,10 @@
 //! What the last hour wrote into a scope's workloads (ARCHITECTURE 4.1): the managedFields of its
-//! Deployments, StatefulSets and DaemonSets, read once in pages with no upstream and no watch, each
-//! list at most once a minute however often the home shows, and folded with the causes and the
-//! ReplicaSets that the item reads.
+//! Deployments, StatefulSets and DaemonSets, listed in pages with no upstream and no watch, each
+//! asked for until it is read and then not again for a minute, however often the home shows, and
+//! folded with the causes and the ReplicaSets that the item reads.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::future::pending;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,13 +12,14 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, sleep_until};
-use twigo_cache::hub::{ConnectError, Hub};
+use twigo_cache::hub::{Hub, refusal_pause};
 use twigo_cache::once;
 use twigo_cache::owners::Owners;
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_cache::writes::{HOUR, WriteDecoder};
-use twigo_ipc::{Change, Changes, IpcError};
+use twigo_ipc::{Change, Changes, ErrorCode, IpcError};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, Kind, STATEFUL_SETS, Scope};
+use twigo_kube::errors::{self, Class};
 
 use super::Kept;
 use super::causes::{MOST, reference};
@@ -46,84 +48,42 @@ pub(super) struct Item {
 
 type Read = Result<Arc<[Item]>, IpcError>;
 
-/// What a read of a scope found: its writes, and the first refusal of a list that was left out.
-#[derive(Clone)]
-pub(super) struct Found {
-    items: Arc<[Item]>,
-    refused: Option<IpcError>,
-}
-
-/// What each list's last read found, by context and path, the newest write first.
+/// What each list's last read found, by context and path.
 #[derive(Default)]
 pub(crate) struct Hours {
     /// A list's slot is held through its read, so that two items open at once read it once, and
-    /// a read that an item's end cuts short leaves the lists it had read.
+    /// reads that an item's end cuts short leave the lists they had read.
     lists: Mutex<HashMap<(String, String), Slot>>,
 }
 
 struct Held {
     until: Instant,
-    read: Read,
+    items: Arc<[Item]>,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
 
 impl Hours {
-    /// The writes of `namespaces` of `context`, each list read where its last finished read began
-    /// more than a minute ago or none finished, of the kinds of [`KINDS`], a namespace after
-    /// another where the scope names some, the newest first. What a list refused is left out while
-    /// another's was read.
-    pub(super) async fn of(
+    /// The writes of the list at `path`: what a read that began within the last minute found, else
+    /// what one finds now, with `kept` for the credential alone that the context keeps.
+    pub(super) async fn list(
         &self,
         hub: &Hub,
         context: &str,
-        namespaces: &[String],
-    ) -> Result<Found, IpcError> {
-        let scopes: Vec<Scope> = if namespaces.is_empty() {
-            vec![Scope::Cluster]
-        } else {
-            namespaces.iter().cloned().map(Scope::Namespace).collect()
-        };
-        let mut items = Vec::new();
-        let mut listed = false;
-        let mut refused = None;
-        for kind in KINDS {
-            for scope in &scopes {
-                match self
-                    .list(hub, context, kind, &kind.resource().path(scope))
-                    .await
-                {
-                    Ok(writes) => {
-                        listed = true;
-                        items.extend(writes.iter().cloned());
-                    }
-                    Err(error) => refused = refused.or(Some(error)),
-                }
-            }
-        }
-        match refused {
-            Some(error) if !listed => Err(error),
-            refused => {
-                items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
-                Ok(Found {
-                    items: items.into(),
-                    refused,
-                })
-            }
-        }
-    }
-
-    async fn list(&self, hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
+        kind: &'static Kind,
+        path: &str,
+        kept: bool,
+    ) -> Read {
         let slot = self.slot(context, path);
         let mut held = slot.lock().await;
         let began = Instant::now();
         if let Some(held) = held.as_ref().filter(|held| began < held.until) {
-            return held.read.clone();
+            return Ok(Arc::clone(&held.items));
         }
-        let read = read_list(hub, context, kind, path).await;
-        *held = Some(Held {
+        let read = read_list(hub, context, kind, path, kept).await;
+        *held = read.as_ref().ok().map(|items| Held {
             until: began + EVERY,
-            read: read.clone(),
+            items: Arc::clone(items),
         });
         read
     }
@@ -145,17 +105,18 @@ impl Hours {
     }
 }
 
-async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) -> Read {
-    let clients = hub
-        .clients(context)
-        .await
-        .map_err(ConnectError::into_error)?;
-    let collection = Collection {
+async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str, kept: bool) -> Read {
+    let collection = &Collection {
         path,
         format: Format::Metadata,
         selectors: Selectors::NONE,
     };
-    let read = once::paged_in(&clients, &collection, &mut WriteDecoder, usize::MAX, &Pool).await?;
+    let read = hub
+        .over(context, |clients| async move {
+            let clients = if kept { &clients.kept() } else { &*clients };
+            once::paged_in(clients, collection, &mut WriteDecoder, usize::MAX, &Pool).await
+        })
+        .await??;
     let (now, since) = (Timestamp::now(), Instant::now());
     let mut items = Vec::new();
     for object in read.items {
@@ -181,54 +142,174 @@ async fn read_list(hub: &Hub, context: &str, kind: &'static Kind, path: &str) ->
     Ok(items.into())
 }
 
-/// What an open attention says of the writes: its read, which the item polls, and the fold of what
-/// the read found with the causes and the ReplicaSets.
+/// What an open attention says of the writes: what its lists found, each asked for until it is
+/// read, folded with the causes and the ReplicaSets.
 pub(super) struct Recent {
-    writes: Writes,
+    asked: Arc<Asked>,
+    /// What came of each of its lists, in their order; none before the first reads have ended.
+    came: Vec<Option<Result<(), IpcError>>>,
+    /// What the lists that were read found, the newest write first.
+    items: Vec<Item>,
+    reads: Reads,
     fresh: bool,
     shown: Changes,
 }
 
-enum Writes {
-    Reading(BoxFuture<'static, Result<Found, IpcError>>),
-    Read(Result<Found, IpcError>),
+struct Asked {
+    kept: Arc<Kept>,
+    hub: Hub,
+    context: String,
+    lists: Vec<(&'static Kind, String)>,
+}
+
+enum Reads {
+    /// Lists by their place, which the item polls, and whether what the attention follows came to
+    /// be answered since they began.
+    UnderWay(BoxFuture<'static, Vec<(usize, Read)>>, bool),
+    /// The lists that were not read are asked for again then.
+    Due(Instant),
+    Done,
 }
 
 impl Recent {
+    /// The writes of the kinds of [`KINDS`] in `namespaces`, or in all where they name none.
     pub(super) fn new(kept: Arc<Kept>, hub: Hub, context: String, namespaces: Vec<String>) -> Self {
-        Self {
-            writes: Writes::Reading(
-                async move { kept.hours.of(&hub, &context, &namespaces).await }.boxed(),
-            ),
+        let scopes: Vec<Scope> = if namespaces.is_empty() {
+            vec![Scope::Cluster]
+        } else {
+            let namespaces = BTreeSet::from_iter(namespaces);
+            namespaces.into_iter().map(Scope::Namespace).collect()
+        };
+        let lists: Vec<_> = KINDS
+            .into_iter()
+            .flat_map(|kind| {
+                scopes
+                    .iter()
+                    .map(move |scope| (kind, kind.resource().path(scope)))
+            })
+            .collect();
+        let mut recent = Self {
+            came: vec![None; lists.len()],
+            asked: Arc::new(Asked {
+                kept,
+                hub,
+                context,
+                lists,
+            }),
+            items: Vec::new(),
+            reads: Reads::Done,
             fresh: false,
             shown: Changes::Reading,
+        };
+        recent.read(false);
+        recent
+    }
+
+    /// The lists that were not read.
+    fn left(&self) -> impl Iterator<Item = usize> {
+        self.came
+            .iter()
+            .enumerate()
+            .filter(|(_, came)| !matches!(came, Some(Ok(()))))
+            .map(|(at, _)| at)
+    }
+
+    /// Asks for the lists that are left, one after another; a credential that failed for one has
+    /// failed for those after it.
+    fn read(&mut self, kept: bool) {
+        let asked = Arc::clone(&self.asked);
+        let left: Vec<usize> = self.left().collect();
+        let reads = async move {
+            let (hub, context) = (&asked.hub, &asked.context);
+            let mut reads = Vec::with_capacity(left.len());
+            let mut no_credential = None;
+            for at in left {
+                let (kind, path) = &asked.lists[at];
+                let read = match &no_credential {
+                    Some(error) => Err(IpcError::clone(error)),
+                    None => asked.kept.hours.list(hub, context, kind, path, kept).await,
+                };
+                if let Err(error) = &read
+                    && matches!(errors::class(error.code), Class::Credential { .. })
+                {
+                    no_credential = Some(error.clone());
+                }
+                reads.push((at, read));
+            }
+            reads
+        };
+        self.reads = Reads::UnderWay(reads.boxed(), false);
+    }
+
+    fn take(&mut self, reads: Vec<(usize, Read)>) {
+        let answered_since = matches!(self.reads, Reads::UnderWay(_, true));
+        for (at, read) in reads {
+            let came = &mut self.came[at];
+            match read {
+                Ok(writes) => {
+                    self.items.extend(writes.iter().cloned());
+                    *came = Some(Ok(()));
+                }
+                // It says less than the failure before it.
+                Err(error) if error.code == ErrorCode::CredentialsNotKept && came.is_some() => {}
+                Err(error) => *came = Some(Err(error)),
+            }
+        }
+        self.items
+            .sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.uid.cmp(&b.uid)));
+        let left = self.left().next().is_some();
+        self.reads = match (left, answered_since) {
+            (false, _) => Reads::Done,
+            (true, true) => Reads::Due(Instant::now()),
+            (true, false) => Reads::Due(Instant::now() + refusal_pause()),
+        };
+        self.fresh = true;
+    }
+
+    /// Asks again for the lists that were not read, at once or as the reads under way end, since
+    /// the cluster has come to answer what the attention follows.
+    pub(super) fn answered(&mut self) {
+        match &mut self.reads {
+            Reads::UnderWay(_, answered_since) => *answered_since = true,
+            Reads::Due(due) => *due = Instant::now(),
+            Reads::Done => {}
         }
     }
 
-    /// Completes once the read has answered, and again when a write that it found turns an hour
-    /// old, which a later [`Recent::fold`] shows; pending while neither is to come.
+    /// Completes once reads have ended, and when a write that they found turns an hour old, which
+    /// a later [`Recent::fold`] shows; pending while neither is to come.
     pub(super) async fn arrive(&mut self) {
-        if let Writes::Reading(reading) = &mut self.writes {
-            self.writes = Writes::Read(reading.await);
-            self.fresh = true;
-            return;
-        }
-        let now = Instant::now();
-        let next = match &self.writes {
-            Writes::Read(Ok(found)) => found
-                .items
-                .iter()
-                .map(|item| item.until)
-                .filter(|at| *at > now)
-                .min(),
-            _ => None,
-        };
-        match next {
-            Some(at) => {
-                sleep_until(at).await;
+        loop {
+            let (now, held) = (Instant::now(), self.items.len());
+            self.items.retain(|item| item.until > now);
+            if self.items.len() < held {
                 self.fresh = true;
+                return;
             }
-            None => std::future::pending().await,
+            let next = self.items.iter().map(|item| item.until).min();
+            let turns = async {
+                match next {
+                    Some(next) => sleep_until(next).await,
+                    None => pending().await,
+                }
+            };
+            let reads = async {
+                match &mut self.reads {
+                    Reads::UnderWay(reads, _) => Some(reads.await),
+                    Reads::Due(due) => {
+                        sleep_until(*due).await;
+                        None
+                    }
+                    Reads::Done => pending().await,
+                }
+            };
+            tokio::select! {
+                reads = reads => match reads {
+                    Some(reads) => return self.take(reads),
+                    None => self.read(true),
+                },
+                () = turns => {}
+            }
         }
     }
 
@@ -243,12 +324,14 @@ impl Recent {
     /// Folds what was read with `owners`' ReplicaSets, which say what each write made, and the
     /// start of each cause, by the uid of its workload.
     pub(super) fn fold(&mut self, owners: &Owners, started: &HashMap<Box<str>, Timestamp>) {
-        self.shown = match &self.writes {
-            Writes::Reading(_) => Changes::Reading,
-            Writes::Read(Err(error)) => Changes::Refused {
-                error: error.clone(),
-            },
-            Writes::Read(Ok(found)) => fold(found, owners, started, Instant::now()),
+        let mut came = self.came.iter().flatten();
+        let refused = came.clone().find_map(|came| came.as_ref().err()).cloned();
+        self.shown = match refused {
+            _ if came.any(Result::is_ok) => {
+                fold(&self.items, refused, owners, started, Instant::now())
+            }
+            Some(error) => Changes::Refused { error },
+            None => Changes::Reading,
         };
     }
 }
@@ -256,12 +339,13 @@ impl Recent {
 /// The newest [`MOST`] writes of the last hour and, for each cause, the latest write to its
 /// workload at or before its start, the newest first.
 fn fold(
-    found: &Found,
+    items: &[Item],
+    refused: Option<IpcError>,
     owners: &Owners,
     started: &HashMap<Box<str>, Timestamp>,
     now: Instant,
 ) -> Changes {
-    let items: Vec<&Item> = found.items.iter().filter(|item| item.until > now).collect();
+    let items: Vec<&Item> = items.iter().filter(|item| item.until > now).collect();
     let mut before = HashSet::new();
     let mut seen = HashSet::new();
     for (at, item) in items.iter().enumerate() {
@@ -288,7 +372,7 @@ fn fold(
     Changes::Read {
         total: u32::try_from(items.len()).unwrap_or(u32::MAX),
         writes,
-        refused: found.refused.clone(),
+        refused,
     }
 }
 
@@ -320,7 +404,7 @@ mod tests {
         let hours = Hours::default();
         *hours.slot("kind-a", "/deployments").lock().await = Some(Held {
             until: Instant::now() + EVERY,
-            read: Ok(Arc::from([])),
+            items: Arc::from([]),
         });
         let held = |hours: &Hours| hours.lists.lock().unwrap().len();
         hours.slot("kind-a", "/statefulsets");

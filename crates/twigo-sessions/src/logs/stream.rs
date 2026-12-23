@@ -649,7 +649,11 @@ impl Reader {
                 return refused(cause.into_error(), class);
             }
         };
-        self.read_over(&clients, kind, from, before, events).await
+        tokio::select! {
+            biased;
+            () = clients.connections().abandoned() => Outcome::Cut,
+            outcome = self.read_over(&clients, kind, from, before, events) => outcome,
+        }
     }
 
     async fn read_over(
@@ -708,19 +712,12 @@ impl Reader {
         let mut queue = std::pin::pin!(queue);
         let mut retired = clients.connections().retired();
         retired.borrow_and_update();
-        let mut abandoned = clients.connections().abandoned();
-        let mut abandoned = std::pin::pin!(async move {
-            if abandoned.wait_for(|abandoned| *abandoned).await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        });
         let opening = clients.api.request_stream(request);
         let mut opening = std::pin::pin!(opening);
         let opened = tokio::select! {
             opened = &mut opening => opened,
             () = &mut queue => unreachable!("it never ends"),
             _ = retired.changed() => return Outcome::Cut,
-            () = &mut abandoned => return Outcome::Cut,
         };
         let lines = match opened {
             Ok(lines) => lines,
@@ -735,7 +732,6 @@ impl Reader {
             let read = tokio::select! {
                 read = read_line(&mut lines, &mut buffer, &mut cut) => read,
                 _ = retired.changed() => return Outcome::Cut,
-                () = &mut abandoned => return Outcome::Cut,
             };
             match read {
                 Ok(0) => break,
@@ -881,6 +877,7 @@ mod tests {
 
     use serde_json::json;
     use tokio_util::task::AbortOnDropHandle;
+    use twigo_cache::hub::Connect;
     use twigo_ipc::ErrorKind;
 
     use super::resume::{SECOND, second};
@@ -906,7 +903,18 @@ mod tests {
         }
 
         fn since(fake: &Fake, pod: Value, since: Since, previous: bool) -> Self {
-            let (stream, clients) = over(fake, since, previous);
+            let (hub, clients) = fake.hub();
+            Self::through(hub, clients, pod, since, previous)
+        }
+
+        fn through(
+            hub: Hub,
+            clients: Arc<Clients>,
+            pod: Value,
+            since: Since,
+            previous: bool,
+        ) -> Self {
+            let stream = over(hub, since, previous);
             let (sender, receiver) = watch::channel(Arc::new(pod));
             let events = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&events);
@@ -992,9 +1000,8 @@ mod tests {
         }
     }
 
-    fn over(fake: &Fake, since: Since, previous: bool) -> (Stream, Arc<Clients>) {
-        let (hub, clients) = fake.hub();
-        let stream = Stream {
+    fn over(hub: Hub, since: Since, previous: bool) -> Stream {
+        Stream {
             hub,
             context: "kind-test".to_owned(),
             namespace: NAMESPACE.to_owned(),
@@ -1004,8 +1011,7 @@ mod tests {
             }),
             since,
             previous,
-        };
-        (stream, clients)
+        }
     }
 
     /// `web-1` with its container `web` in `state` as `web-a`, after `last`.
@@ -1205,6 +1211,32 @@ mod tests {
             ["web-a 1", "web-a 2", "web-a crash", "ended", "web-b 11"]
         );
         assert_eq!(followed.ends(), [LATE]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clients_abandoned_before_a_read_are_left_at_once() {
+        let (former, next) = (Fake::default(), Fake::default());
+        for (fake, text) in [(&former, "former"), (&next, "next")] {
+            fake.serve("web-1", "web", Some("web-a"), None);
+            fake.write("web-1", "web", "web-a", T0, text);
+        }
+        let abandoned = Arc::new(former.clients());
+        abandoned.connections().abandon();
+        let clients = Arc::new(next.clients());
+        let connect: Connect = {
+            let (abandoned, clients) = (Mutex::new(Some(abandoned)), Arc::clone(&clients));
+            Arc::new(move |_context| {
+                let first = abandoned.lock().unwrap().take();
+                let clients = first.unwrap_or_else(|| Arc::clone(&clients));
+                Box::pin(async move { Ok(clients) })
+            })
+        };
+        let pod = web(running(), json!({}));
+        let followed = Followed::through(Hub::new(connect), clients, pod, Since::Start, false);
+        followed
+            .until("a line", |followed| !followed.entries().is_empty())
+            .await;
+        assert_eq!(followed.entries(), ["next"]);
     }
 
     const OLD: [&str; 6] = [
@@ -1873,7 +1905,8 @@ mod tests {
         let fake = Fake::default();
         fake.serve("web-1", "web", Some("web-a"), None);
         numbered(&fake, "web-a", 1..=100);
-        let (stream, _clients) = over(&fake, Since::Start, false);
+        let (hub, _clients) = fake.hub();
+        let stream = over(hub, Since::Start, false);
         let (_pod, receiver) = watch::channel(Arc::new(web(running(), json!({}))));
         let (told, mut taken) = mpsc::channel(4);
         let task = tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
@@ -1884,21 +1917,62 @@ mod tests {
 
         let mut lines = Vec::new();
         while lines.len() < 100 {
-            let (_, event) = tokio::time::timeout(Duration::from_secs(60), taken.recv())
-                .await
-                .expect("the stream goes on")
-                .expect("the stream is open");
-            if let Event::Entry {
-                kind: Kind::Line { text, .. },
-                ..
-            } = event
-            {
-                lines.push(text.to_string());
-            }
+            lines.extend(line_of(&mut taken).await);
             assert!(taken.len() <= 4);
         }
         let expected: Vec<String> = (1..=100).map(|n| format!("web-a {n}")).collect();
         assert_eq!(lines, expected);
         task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clients_replaced_while_the_session_is_slow_lose_no_line_and_repeat_none() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let expected: Vec<String> = (1..=100).map(|n| n.to_string()).collect();
+        for (n, text) in (1..).zip(&expected) {
+            fake.write("web-1", "web", "web-a", T0 + n * SECOND / 7, text);
+        }
+        let last = Arc::new(Mutex::new(None));
+        let connect: Connect = {
+            let last = Arc::clone(&last);
+            Arc::new(move |_context| {
+                let clients = Arc::new(fake.clients());
+                *last.lock().unwrap() = Some(Arc::clone(&clients));
+                Box::pin(async move { Ok(clients) })
+            })
+        };
+        let stream = over(Hub::new(connect), Since::Start, false);
+        let (_pod, receiver) = watch::channel(Arc::new(web(running(), json!({}))));
+        let (told, mut taken) = mpsc::channel(4);
+        let task = tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
+
+        let mut lines = Vec::new();
+        while lines.len() < 100 {
+            let Some(line) = line_of(&mut taken).await else {
+                continue;
+            };
+            lines.push(line);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if let Some(clients) = last.lock().unwrap().take() {
+                clients.connections().abandon();
+            }
+        }
+        assert_eq!(lines, expected);
+        task.abort();
+    }
+
+    async fn line_of(taken: &mut mpsc::Receiver<(u64, Event)>) -> Option<String> {
+        let (_, event) = tokio::time::timeout(Duration::from_secs(60), taken.recv())
+            .await
+            .expect("the stream goes on")
+            .expect("the stream is open");
+        match event {
+            Event::Entry {
+                kind: Kind::Line { text, .. },
+                ..
+            } => Some(text.to_string()),
+            _ => None,
+        }
     }
 }

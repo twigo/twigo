@@ -9,7 +9,7 @@ use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
 use crate::helm::testing::Over;
-use crate::testing::TestCore;
+use crate::testing::{TestCore, until};
 use crate::windows::{Unfollow, WindowId};
 use twigo_ipc::{
     Ack, BlockReason, Environment, ErrorKind, FirstRows, Friction, ListedRows, Mode, ModeSource,
@@ -384,6 +384,7 @@ async fn twenty_five_plugins_that_never_answer_run_only_for_the_space_opened() {
     ) {
         shown = auth.recv().await.unwrap();
     }
+    until("the plugin of the space opened runs", || plugins.runs() > 0).await;
     settle().await;
     assert_eq!(plugins.runs(), 1);
     core.cancel_sign_in("kind-7").await.unwrap();

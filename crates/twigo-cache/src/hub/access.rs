@@ -21,7 +21,7 @@ use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
 use crate::rejected::Rejected;
 use crate::request::{Collection, Format, Selectors};
-use crate::upstream::{self, Failure, abandoned, backoff};
+use crate::upstream::{self, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
@@ -38,12 +38,16 @@ impl Hub {
         let mut backoff = backoff();
         let mut failed_at = None;
         loop {
-            let read = match self.clients(context).await {
-                Ok(clients) => self.read_namespaces(&clients).await,
-                Err(cause) => Err(ViewState::Error {
-                    error: cause.into_error(),
-                }),
-            };
+            let read = self
+                .over(context, |clients| async move {
+                    self.read_namespaces(&clients).await
+                })
+                .await
+                .unwrap_or_else(|cause| {
+                    Err(ViewState::Error {
+                        error: cause.into_error(),
+                    })
+                });
             let cause = match read {
                 Err(ViewState::Stale { cause }) => cause,
                 answered => return answered,
@@ -109,7 +113,7 @@ impl Hub {
                     };
                     let answered = tokio::select! {
                         biased;
-                        () = abandoned(&clients) => continue,
+                        () = clients.connections().abandoned() => continue,
                         answered = self.resolve(query, asks) => answered,
                     };
                     match answered {
@@ -294,21 +298,21 @@ impl Hub {
         namespace: Option<&str>,
         access: &Access,
     ) -> Option<bool> {
-        let clients = self.clients(context).await.ok()?;
-        let cluster = self.inner.cluster(&ContextName::new(context));
-        if access.name.is_some() {
-            let whole = Access {
-                name: None,
-                ..access.clone()
-            };
-            if matches!(
-                review(&clients, &cluster, namespace, &whole).await,
-                Ok(true)
-            ) {
-                return Some(true);
+        let cluster = &self.inner.cluster(&ContextName::new(context));
+        self.over(context, |clients| async move {
+            if access.name.is_some() {
+                let whole = Access {
+                    name: None,
+                    ..access.clone()
+                };
+                if matches!(review(&clients, cluster, namespace, &whole).await, Ok(true)) {
+                    return Some(true);
+                }
             }
-        }
-        review(&clients, &cluster, namespace, access).await.ok()
+            review(&clients, cluster, namespace, access).await.ok()
+        })
+        .await
+        .ok()?
     }
 }
 

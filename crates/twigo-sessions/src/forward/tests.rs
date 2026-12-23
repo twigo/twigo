@@ -246,11 +246,15 @@ impl Connect for Pods {
     }
 }
 
+/// Sixteen ports that no other test of this process takes, below those the
+/// system gives a socket that names none, from 32768 on Linux.
 fn region() -> u16 {
     static BASE: OnceLock<u16> = OnceLock::new();
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    *BASE.get_or_init(|| 20_000 + (std::process::id() % 20_000) as u16)
-        + 16 * NEXT.fetch_add(1, Ordering::Relaxed)
+    let base = *BASE.get_or_init(|| 20_000 + (std::process::id() % 10_000) as u16);
+    let region = base + 16 * NEXT.fetch_add(1, Ordering::Relaxed);
+    assert!(region < 32_752, "the tests' ports are used up");
+    region
 }
 
 async fn listeners() -> Listeners {

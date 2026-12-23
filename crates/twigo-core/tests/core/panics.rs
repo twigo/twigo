@@ -145,12 +145,16 @@ async fn a_kuberc_watch_that_panics_is_followed_again() {
     denied(&core, "the kuberc read again", false).await;
     until("the watch panicked", || inject::armed("kuberc watch") < 2).await;
 
-    kuberc(dir.path(), "DenyAll");
-    until(
-        "the supervisor starts the watch again, which sees the next change",
-        || inject::armed("kuberc watch") == 0,
-    )
-    .await;
+    let longer_than_the_debounce = Duration::from_secs(1);
+    let seen = async {
+        while inject::armed("kuberc watch") > 0 {
+            kuberc(dir.path(), "DenyAll");
+            tokio::time::sleep(longer_than_the_debounce).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), seen)
+        .await
+        .expect("the watch started again sees a change");
     denied(&core, "the change", true).await;
 }
 

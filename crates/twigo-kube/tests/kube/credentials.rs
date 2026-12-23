@@ -233,8 +233,9 @@ impl Plugin {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\necho run >> '{}'\ncat '{}'\n",
+                "#!/bin/sh\necho run >> '{}'\nwhile test -e '{}'; do sleep 0.02; done\ncat '{}'\n",
                 plugin.path("runs").display(),
+                plugin.path("holds").display(),
                 plugin.path("credential").display()
             ),
         )
@@ -254,6 +255,11 @@ impl Plugin {
             "status": status,
         });
         std::fs::write(self.path("credential"), credential.to_string()).unwrap();
+    }
+
+    /// Its runs print nothing from now on, and end with the test.
+    fn holds(&self) {
+        std::fs::write(self.path("holds"), "").unwrap();
     }
 
     fn runs(&self) -> usize {
@@ -488,6 +494,57 @@ async fn a_read_in_the_background_carries_only_the_kept_credential_and_runs_no_p
         twigo_ipc::ErrorCode::CredentialsNotKept
     );
     assert_eq!(plugin.runs(), 1, "an expired credential runs nothing");
+}
+
+#[tokio::test]
+async fn a_request_waits_for_its_plugin_only_until_other_clients_replace_its_own() {
+    let server = Server::start().await;
+    let plugin = Plugin::new();
+    plugin.prints(serde_json::json!({"token": "t"}));
+    plugin.holds();
+    server.accept_token("t");
+    let clients = clients(&server, plugin.exec());
+    let replaces = async {
+        while plugin.runs() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        clients.connections().abandon();
+    };
+    let waits = tokio::time::timeout(std::time::Duration::from_secs(5), get(&clients));
+    let (waited, ()) = tokio::join!(waits, replaces);
+    let replaced = waited.expect("it ends with its clients").unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&replaced).code,
+        twigo_ipc::ErrorCode::CredentialsReplaced
+    );
+    assert!(server.seen().is_empty());
+}
+
+#[tokio::test]
+async fn over_replaced_clients_a_request_takes_only_a_kept_credential() {
+    let server = Server::start().await;
+    let plugin = Plugin::new();
+    plugin.prints(serde_json::json!({"token": "t"}));
+    server.accept_token("t");
+    let unkept = clients(&server, plugin.exec());
+    unkept.connections().abandon();
+    let replaced = get(&unkept).await.unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&replaced).code,
+        twigo_ipc::ErrorCode::CredentialsReplaced
+    );
+    assert_eq!(plugin.runs(), 0);
+
+    let kept = clients(&server, plugin.exec());
+    assert_eq!(get(&kept).await.unwrap(), "ok");
+    kept.connections().abandon();
+    assert_eq!(get(&kept).await.unwrap(), "ok", "what began may end");
+    server.revoke_token("t");
+    let Err(kube::Error::Api(status)) = get(&kept).await else {
+        panic!("a kept token the server rejects fails");
+    };
+    assert_eq!(status.code, 401);
+    assert_eq!(plugin.runs(), 1, "no run after the 401");
 }
 
 #[tokio::test]

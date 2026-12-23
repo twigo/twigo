@@ -736,6 +736,25 @@ async fn an_edit_interrupts_a_request_that_hangs() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn other_clients_interrupt_a_request_that_hangs() {
+    let (x, y) = (fake(), fake());
+    x.state().discovery_hangs = true;
+    y.state().serve("example.com", "gadgets", "Gadget");
+    let current = Arc::new(Mutex::new(Ok(x.clients(Budgets::default()))));
+    let cache = tempfile::tempdir().unwrap();
+    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
+
+    let start = Instant::now();
+    let replaced = async {
+        sleep(Duration::from_secs(1)).await;
+        rebuild(&current, Ok(y.clients(Budgets::default())));
+    };
+    let (answer, ()) = tokio::join!(next(&mut follower), replaced);
+    assert_eq!(names(&answer), ["namespaces", "gadgets"]);
+    assert_eq!(start.elapsed(), Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_edit_that_drops_a_request_fetches_again_at_once() {
     let fake = fake();
     let (edit, entry) = watch::channel(Some(fingerprint("https://a.example:6443")));

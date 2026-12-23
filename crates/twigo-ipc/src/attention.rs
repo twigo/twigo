@@ -47,8 +47,7 @@ pub struct Cause {
 }
 
 /// The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
-/// from the last hour (ARCHITECTURE 4.1), read at most once a minute for an open item and not at
-/// all for a query.
+/// from the last hour (ARCHITECTURE 4.1), which an open item reads and a query does not.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Changes {
@@ -63,7 +62,7 @@ pub enum Changes {
         /// writes are not all of them.
         refused: Option<IpcError>,
     },
-    /// The cluster refused every list the writes are read from.
+    /// None of the lists that hold the writes was read, the first for this reason.
     Refused { error: IpcError },
 }
 
