@@ -54,16 +54,22 @@ impl<'a> Status<'a> {
         .find(|terminated| terminated["containerID"] == id)
     }
 
-    /// When the instance the kubelet reads began.
-    pub fn started(&self) -> Option<&'a str> {
+    /// When the first of the instances it names after `id` began; all of them
+    /// came after one that it names no more.
+    pub fn next(&self, id: &str) -> Option<&'a str> {
         let state = &self.0["state"];
-        [
-            &state["running"],
-            &state["terminated"],
+        let named = [
             &self.0["lastState"]["terminated"],
-        ]
-        .into_iter()
-        .find_map(|state| state["startedAt"].as_str())
+            &state["terminated"],
+            &state["running"],
+        ];
+        let later = named
+            .iter()
+            .position(|state| state["containerID"] == id)
+            .map_or(0, |at| at + 1);
+        named[later..]
+            .iter()
+            .find_map(|state| state["startedAt"].as_str())
     }
 
     pub fn waiting(&self) -> Option<String> {

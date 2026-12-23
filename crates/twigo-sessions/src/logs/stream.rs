@@ -22,7 +22,7 @@ use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 use twigo_cache::hub::{Hub, Refusal, backoff};
 use twigo_ipc::{ErrorCode, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
@@ -109,6 +109,11 @@ const UNREAD: Duration = Duration::from_secs(30);
 /// follow it after the lines it has.
 const UNSAID: Duration = Duration::from_secs(1);
 
+/// How long a stream that the kubelet gave the logs of later instances alone
+/// waits for the status to name them: a watch whose credential was refused
+/// with the log's is asked for again within a minute.
+const UNTOLD: Duration = Duration::from_secs(60);
+
 /// Where a stream reads.
 #[derive(Clone)]
 pub struct Stream {
@@ -146,9 +151,10 @@ enum Read {
     Follow { same: bool },
     /// The kubelet's previous instance, to its end.
     Previous,
-    /// The rest of the instance the resume's lines may have come from, as
-    /// the kubelet's previous one.
-    Rest,
+    /// What the kubelet's previous instance wrote after the latest line
+    /// read; `same` when that line is the old instance's own and the status
+    /// does not say yet that it is the previous one.
+    Rest { same: bool },
 }
 
 /// How a read ended.
@@ -189,6 +195,9 @@ enum Rest {
     /// None of them, as it ended before their latest: they were a later
     /// instance's.
     Lacked,
+    /// None of them, as it began after their latest: it is the log of
+    /// another, that came and went since, or its own rotated.
+    Later,
     /// It was not read, which says nothing of them.
     GaveUp,
 }
@@ -369,6 +378,18 @@ impl Reader {
                 }
                 return;
             }
+            // Another came and went since the one done last.
+            if reading.is_none()
+                && let Some(done) = &mut done
+                && let Some(status) = &status
+                && let Some(missed) = status.previous()
+                && missed != id
+                && missed != done.id
+            {
+                let missed = Reading::new(missed, self.resume.last_at());
+                *done = self.finish(missed, Some(status), from, pod, events).await;
+                continue;
+            }
             // Once a read of the instance was answered, a reread checks by
             // the latest lines, its own or the last one's before it, that the
             // kubelet still reads it, unless the last found it did not and the
@@ -382,7 +403,7 @@ impl Reader {
             let origin = Arc::clone(&self.stream.origin);
             let outcome = tokio::select! {
                 outcome = self.read(Read::Follow { same }, from, None, events) => outcome,
-                () = moved_off(pod, &origin.container, id) => Outcome::Cut,
+                true = moved_off(pod, &origin.container, id) => Outcome::Cut,
             };
             let mut unreadable = None;
             if let Outcome::Unreadable(error) = &outcome {
@@ -419,8 +440,16 @@ impl Reader {
                     self.pause(pod).await;
                 }
                 Outcome::Moved { at } => {
-                    let rest = self.rest(id, from, at, pod, events).await;
+                    let same = self.resume.last_at() != read.since;
+                    let rest = self.rest(same, id, from, at, pod, events).await;
                     read.got = Got::Cut;
+                    // Whose log that is, the status says once it names others.
+                    if let Rest::Later = rest {
+                        let told = moved_off(pod, &origin.container, id);
+                        if let Ok(true) = timeout(UNTOLD, told).await {
+                            continue;
+                        }
+                    }
                     // The kubelet's previous instance held what came of this
                     // one, so it reads a later one; else the log was rotated,
                     // or has its first line, and the previous instance is an
@@ -479,7 +508,7 @@ impl Reader {
                 && old.own_last.is_none()
                 && status.previous() == Some(old.id.as_str())
             {
-                Some(self.rest(&old.id, from, None, pod, events).await)
+                Some(self.rest(false, &old.id, from, None, pod, events).await)
             } else {
                 None
             };
@@ -509,6 +538,7 @@ impl Reader {
     /// the instance they came from.
     async fn rest(
         &mut self,
+        same: bool,
         old: &str,
         from: ReadFrom,
         before: Option<i64>,
@@ -519,9 +549,11 @@ impl Reader {
             if gone(pod) {
                 return Rest::GaveUp;
             }
-            match self.read(Read::Rest, from, before, events).await {
+            let kind = Read::Rest { same };
+            match self.read(kind, from, before, events).await {
                 Outcome::Ended { .. } => return Rest::Found,
-                Outcome::Moved { .. } => return Rest::Lacked,
+                Outcome::Moved { at: None } => return Rest::Lacked,
+                Outcome::Moved { at: Some(_) } => return Rest::Later,
                 Outcome::Cut => {}
                 Outcome::Broken => {
                     self.pause(pod).await;
@@ -839,19 +871,18 @@ impl Reader {
             id: id.to_owned(),
             given: Instant::now(),
         });
-        let time = match terminated {
-            Some(_) => finished,
-            None => status.started(),
-        };
+        let next = status.next(id);
+        let time = if terminated.is_some() { finished } else { next };
         let time = time.unwrap_or_default();
         let mut by = second_of(time);
-        // A line past the second a later one began in is not its.
-        let last = last.filter(|at| terminated.is_some() || Some(second(*at)) <= by);
-        if self.unread {
-            // Its lines may still come, any of that second's among them.
+        // A line past the second the next one began in is not its.
+        let next = next.and_then(second_of);
+        let own = last.filter(|at| next.is_none_or(|next| second(*at) <= next));
+        if self.unread || (terminated.is_some() && own != last) {
+            // Its last line may come yet, or be any of that second's.
             by = by.map(|at| at + SECOND - 1);
         }
-        let at = match (by, last) {
+        let at = match (by, own) {
             (Some(by), Some(last)) => by.max(last),
             (by, last) => by.or(last).unwrap_or_else(now),
         };
@@ -926,16 +957,15 @@ async fn left(pod: &mut watch::Receiver<Arc<Value>>) {
 }
 
 /// Waits until the status names another instance of the container than
-/// `id`, the one a read started for; never once the pod's channel has
-/// closed, so a read under way ends by itself.
-async fn moved_off(pod: &mut watch::Receiver<Arc<Value>>, container: &str, id: &str) {
-    while pod.changed().await.is_ok() {
-        let current = pod.borrow_and_update();
-        if Status::of(&current, container).is_some_and(|status| status.moved_from(id)) {
-            return;
+/// `id`; false once the pod's channel has closed.
+async fn moved_off(pod: &mut watch::Receiver<Arc<Value>>, container: &str, id: &str) -> bool {
+    loop {
+        let moved = Status::of(&pod.borrow_and_update(), container)
+            .is_some_and(|status| status.moved_from(id));
+        if moved || pod.changed().await.is_err() {
+            return moved;
         }
     }
-    std::future::pending().await
 }
 
 #[cfg(test)]
@@ -1121,13 +1151,31 @@ mod tests {
         json!({ "running": { "startedAt": "2026-11-03T10:00:00Z" } })
     }
 
+    /// When the instance began and crashed.
+    fn lived(instance: &str) -> [String; 2] {
+        let seconds = match instance {
+            "web-a" => [0, 5],
+            "web-b" => [5, 12],
+            _ => [20, 30],
+        };
+        seconds.map(|after| rfc3339(T0 + after * SECOND))
+    }
+
     fn crashed(instance: &str) -> Value {
-        json!({ "terminated": { "containerID": instance, "exitCode": 1, "reason": "Error", "finishedAt": "2026-11-03T10:00:05Z" } })
+        let [began, finished] = lived(instance);
+        json!({ "terminated": {
+            "containerID": instance, "exitCode": 1, "reason": "Error",
+            "startedAt": began, "finishedAt": finished,
+        } })
     }
 
     /// `web-1` with `instance` running after `previous` crashed.
     fn restarted(instance: &str, previous: &str) -> Value {
-        let mut pod = web(running(), crashed(previous));
+        let [began, _] = lived(instance);
+        let mut pod = web(
+            json!({ "running": { "startedAt": began } }),
+            crashed(previous),
+        );
         pod["status"]["containerStatuses"][0]["containerID"] = json!(instance);
         pod
     }
@@ -1257,7 +1305,10 @@ mod tests {
             assert!(since.elapsed() <= Duration::from_secs(60));
             assert_eq!(
                 followed.entries(),
-                ["web-a 1", "web-a 2", "web-a 3", "ended", "web-c 21"]
+                [
+                    "web-a 1", "web-a 2", "web-a 3", "ended", "web-b 11", "web-b 12", "ended",
+                    "web-c 21"
+                ]
             );
         }
     }
@@ -1296,9 +1347,16 @@ mod tests {
         followed.until("the latest instance", has("web-c 21")).await;
         assert_eq!(
             followed.entries(),
-            ["web-a 1", "web-a 2", "web-a crash", "ended", "web-c 21"]
+            [
+                "web-a 1",
+                "web-a 2",
+                "web-a crash",
+                "ended",
+                "ended",
+                "web-c 21"
+            ]
         );
-        assert_eq!(followed.ends(), [LATE]);
+        assert_eq!(followed.ends(), [LATE, T0 + 12 * SECOND]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1361,7 +1419,7 @@ mod tests {
         followed.tell(crashed_again("web-b", "web-a"));
         followed.until("the new instance's end", both_ended).await;
         assert_eq!(followed.entries()[..6], OLD);
-        assert_eq!(followed.ends(), [T0 + 5 * SECOND, T0 + 5 * SECOND]);
+        assert_eq!(followed.ends(), [T0 + 5 * SECOND, T0 + 12 * SECOND]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2010,7 +2068,7 @@ mod tests {
     }
 
     const THREE: [&str; 7] = [
-        "web-a 1", "web-a 2", "ended", "web-b 6", "web-b 7", "ended", "web-c 11",
+        "web-a 1", "web-a 2", "ended", "web-b 6", "web-b 7", "ended", "web-c 21",
     ];
 
     /// web-a wrote two lines and ended, and web-b, which has written none yet, is followed.
@@ -2036,8 +2094,8 @@ mod tests {
         numbered(&fake, "web-b", 6..=7);
         fake.stop("web-1", "web", "web-b");
         fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-c", 11..=11);
-        followed.until("the third instance", has("web-c 11")).await;
+        numbered(&fake, "web-c", 21..=21);
+        followed.until("the third instance", has("web-c 21")).await;
         followed.tell(restarted("web-c", "web-b"));
         followed.until("its end", both_ended).await;
         assert_eq!(followed.placed(), THREE);
@@ -2050,16 +2108,12 @@ mod tests {
         fake.strand("web-1", "web");
         numbered(&fake, "web-b", 6..=7);
         followed.cut();
-        followed
-            .until("the last is asked for", |_| {
-                fake.reads().last().unwrap().1.contains_key("previous")
-            })
-            .await;
+        asked_for_the_previous(&fake, &followed).await;
         fake.stop("web-1", "web", "web-b");
         fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-c", 11..=11);
+        numbered(&fake, "web-c", 21..=21);
         followed.tell(restarted("web-c", "web-b"));
-        followed.until("the third instance", has("web-c 11")).await;
+        followed.until("the third instance", has("web-c 21")).await;
         assert_eq!(followed.placed(), THREE);
     }
 
@@ -2181,23 +2235,19 @@ mod tests {
         );
     }
 
-    fn web_c_began() -> Value {
-        let mut pod = restarted("web-c", "web-b");
-        pod["status"]["containerStatuses"][0]["state"]["running"]["startedAt"] =
-            json!("2026-11-03T10:00:20Z");
-        pod
-    }
-
     #[tokio::test(start_paused = true)]
     async fn an_instance_the_status_names_no_more_ended_before_lines_read_on_a_stale_status() {
         let fake = Fake::default();
-        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
-        numbered(&fake, "web-c", 21..=21);
+        fake.serve("web-1", "web", Some("web-b"), None);
+        fake.write("web-1", "web", "web-b", LATE, "web-b 5");
+        numbered(&fake, "web-b", 6..=6);
         let followed = Followed::new(&fake, web(running(), json!({})), false);
-        followed.until("a later one's line", has("web-c 21")).await;
-        followed.tell(web_c_began());
-        followed.until("its end", has("ended")).await;
-        assert_eq!(followed.placed(), ["ended", "web-c 21"]);
+        followed.until("a later one's lines", has("web-b 6")).await;
+        fake.stop("web-1", "web", "web-b");
+        followed.tell(web_b_in_back_off());
+        followed.until("both ends", both_ended).await;
+        assert_eq!(followed.placed(), ["ended", "web-b 5", "web-b 6", "ended"]);
+        assert_eq!(followed.codes(), [None, Some(2)]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2217,12 +2267,11 @@ mod tests {
         assert_eq!(followed.placed()[..3], ["web-a 5", "ended", "web-b 5"]);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_instance_the_status_names_no_more_ended_before_the_one_that_runs_began() {
-        let fake = Fake::default();
+    /// web-a wrote two lines, and its log is refused.
+    async fn refused_after_two_lines(fake: &Fake) -> Followed {
         fake.serve("web-1", "web", Some("web-a"), None);
-        numbered(&fake, "web-a", 1..=2);
-        let followed = Followed::new(&fake, web(running(), json!({})), false);
+        numbered(fake, "web-a", 1..=2);
+        let followed = Followed::new(fake, web(running(), json!({})), false);
         followed.until("two lines", has("web-a 2")).await;
         fake.reject("web-1", "web");
         fake.strand("web-1", "web");
@@ -2230,31 +2279,119 @@ mod tests {
         followed
             .until("the refusal", failed(ErrorKind::Unauthorized))
             .await;
+        followed
+    }
 
+    async fn asked_for_the_previous(fake: &Fake, followed: &Followed) {
+        followed
+            .until("the previous instance is asked for", |_| {
+                fake.reads().last().unwrap().1.contains_key("previous")
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_instance_that_came_and_went_while_the_log_was_refused_stands_between_the_others() {
+        for told_late in [false, true] {
+            let fake = Fake::default();
+            let followed = refused_after_two_lines(&fake).await;
+            fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+            numbered(&fake, "web-b", 6..=7);
+            fake.stop("web-1", "web", "web-b");
+            numbered(&fake, "web-c", 21..=21);
+            if told_late {
+                asked_for_the_previous(&fake, &followed).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            followed.tell(restarted("web-c", "web-b"));
+            followed.until("the third instance", has("web-c 21")).await;
+            assert_eq!(followed.placed(), THREE);
+            assert_eq!(followed.codes(), [None, Some(1)]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_instance_whose_log_was_rotated_before_it_crashed_is_read_to_its_end() {
+        for fails in [false, true] {
+            let fake = Fake::default();
+            let followed = refused_after_two_lines(&fake).await;
+            fake.rotate("web-1", "web", "web-a");
+            numbered(&fake, "web-a", 4..=5);
+            fake.stop("web-1", "web", "web-a");
+            fake.serve("web-1", "web", Some("web-b"), Some("web-a"));
+            numbered(&fake, "web-b", 11..=11);
+            if fails {
+                fake.fail_previous("web-1", "web");
+            }
+            asked_for_the_previous(&fake, &followed).await;
+            let told = Instant::now();
+            followed.tell(restarted("web-b", "web-a"));
+            followed.until("the new instance", has("web-b 11")).await;
+            assert!(told.elapsed() < Duration::from_secs(10));
+            assert_eq!(
+                followed.entries(),
+                [
+                    "web-a 1", "web-a 2", "web-a 4", "web-a 5", "ended", "web-b 11"
+                ]
+            );
+            assert_eq!(followed.codes(), [Some(1)]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_instance_is_read_though_the_status_does_not_name_it() {
+        let fake = Fake::default();
+        let followed = refused_after_two_lines(&fake).await;
         fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+        numbered(&fake, "web-b", 6..=7);
+        fake.stop("web-1", "web", "web-b");
         numbered(&fake, "web-c", 21..=21);
-        followed.tell(web_c_began());
+        asked_for_the_previous(&fake, &followed).await;
+        let since = Instant::now();
         followed.until("the third instance", has("web-c 21")).await;
+        assert!((60..=65).contains(&since.elapsed().as_secs()));
+        followed.tell(restarted("web-c", "web-b"));
+        followed.until("both ends", both_ended).await;
         assert_eq!(
             followed.placed(),
-            ["web-a 1", "web-a 2", "ended", "web-c 21"]
+            ["web-a 1", "web-a 2", "ended", "ended", "web-c 21"]
         );
-        assert_eq!(followed.codes(), [None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_that_leaves_ends_a_stream_that_waits_for_its_status() {
+        let fake = Fake::default();
+        let mut followed = refused_after_two_lines(&fake).await;
+        fake.serve("web-1", "web", Some("web-c"), Some("web-b"));
+        numbered(&fake, "web-b", 6..=7);
+        fake.stop("web-1", "web", "web-b");
+        numbered(&fake, "web-c", 21..=21);
+        asked_for_the_previous(&fake, &followed).await;
+        let left = Instant::now();
+        followed.leave();
+        followed.until("its end", Followed::finished).await;
+        assert!(left.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_instances_lines_read_as_the_old_ones_stand_after_its_end() {
+        let fake = Fake::default();
+        let followed = cut_after_a_late_last_line(&fake).await;
+        fake.remove("web-1", "web", "web-a");
+        numbered(&fake, "web-b", 11..=11);
+        followed.until("the new instance", has("web-b 11")).await;
+        followed.tell(restarted("web-b", "web-a"));
+        followed.until("the old one's end", has("ended")).await;
+        assert_eq!(
+            followed.placed(),
+            ["web-a 1", "web-a 2", "web-a crash", "ended", "web-b 11"]
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_pod_that_leaves_ends_the_wait_of_its_refused_stream() {
         let fake = Fake::default();
-        fake.serve("web-1", "web", Some("web-a"), None);
-        numbered(&fake, "web-a", 1..=2);
-        let mut followed = Followed::new(&fake, web(running(), json!({})), false);
-        followed.until("two lines", has("web-a 2")).await;
-        fake.reject("web-1", "web");
-        fake.strand("web-1", "web");
-        followed.cut();
-        followed
-            .until("the refusal", failed(ErrorKind::Unauthorized))
-            .await;
+        let mut followed = refused_after_two_lines(&fake).await;
         followed.tell(web(crashed("web-a"), json!({})));
         let left = Instant::now();
         followed.leave();

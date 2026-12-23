@@ -1527,7 +1527,7 @@ styles: Array<TextStyle>,
 marks: Array<TextRange>, } | { "type": "ended", id: number, pod: string, container: string, 
 /**
  * RFC 3339; where the pod's status no longer says how it ended, the
- * start of the instance the kubelet reads.
+ * start of the first later instance that it names.
  */
 time: string, 
 /**
