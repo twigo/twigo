@@ -6,7 +6,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use twigo_ipc::Since;
 
 use super::Read;
-use crate::logs::now;
 
 /// Where a read starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,13 +21,13 @@ pub enum ReadFrom {
 
 impl ReadFrom {
     /// Where the source starts the first instance a stream reads: a
-    /// number of seconds from the time it is first asked, so a read
-    /// repeated before any line came reads the same lines.
-    pub fn source(since: Since) -> Self {
+    /// number of seconds back from `until`, taken once, so a read repeated
+    /// before any line came reads the same lines.
+    pub fn source(since: Since, until: i64) -> Self {
         match since {
             Since::Lines { lines } => ReadFrom::Lines(lines),
             Since::Seconds { seconds } => {
-                ReadFrom::Time(second(now() - i64::from(seconds) * SECOND))
+                ReadFrom::Time(second(until - i64::from(seconds) * SECOND))
             }
             Since::Start => ReadFrom::Start,
         }

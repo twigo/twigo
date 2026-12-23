@@ -16,8 +16,8 @@ use twigo_panic::contain;
 
 use super::{Key, Pod};
 use crate::logs::buffer::{Kind, LIMITS, Origin};
-use crate::logs::plan;
-use crate::logs::stream::{self, Event, Events, Stream};
+use crate::logs::stream::{self, Event, Events, ReadFrom, Stream};
+use crate::logs::{now, plan};
 
 /// The streams a tab follows at most, those stopped among them until their
 /// tasks have ended, so one workload cannot take the cluster's 32 followed
@@ -151,20 +151,33 @@ impl Streams {
     /// longer chooses. Streams under way keep their places, but one with
     /// nothing to read gives its place up to one that can be read, as many
     /// of them as the places the stopped streams will free leave short.
+    /// The source's seconds count back from the present while an instance it
+    /// chooses runs, else from the end of the one that ended last.
     /// Whether it started any.
     pub fn plan(&mut self, mut pods: Vec<&Pod>, source: &LogSource) -> bool {
         pods.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.name.cmp(&b.name)));
-        let mut wanted: Vec<(Key, &Pod, bool)> = pods
+        let chosen: Vec<(Key, &Pod)> = pods
             .into_iter()
             .flat_map(|pod| {
                 plan::chosen(&pod.json, &source.containers)
                     .into_iter()
-                    .map(move |container| {
-                        let readable = stream::readable(&pod.json, &container, source.previous);
-                        ((Arc::clone(&pod.uid), container.into()), pod, readable)
-                    })
+                    .map(move |container| ((Arc::clone(&pod.uid), container.into()), pod))
             })
-            .filter(|(key, ..)| !self.finished.contains_key(key))
+            .collect();
+        let until = chosen
+            .iter()
+            .filter_map(|((_, container), pod)| {
+                stream::until(&pod.json, container, source.previous)
+            })
+            .max();
+        let from = ReadFrom::source(source.since, until.unwrap_or_else(now));
+        let mut wanted: Vec<(Key, &Pod, bool)> = chosen
+            .into_iter()
+            .filter(|(key, _)| !self.finished.contains_key(key))
+            .map(|(key, pod)| {
+                let readable = stream::readable(&pod.json, &key.1, source.previous);
+                (key, pod, readable)
+            })
             .collect();
         wanted.sort_by_key(|(.., readable)| !readable);
         let unwanted: Vec<Key> = self
@@ -198,7 +211,7 @@ impl Streams {
             if self.running.contains_key(&key) {
                 continue;
             }
-            self.start(key, pod, source);
+            self.start(key, pod, from, source.previous);
             held += 1;
             started = true;
         }
@@ -215,7 +228,7 @@ impl Streams {
             .count()
     }
 
-    fn start(&mut self, key: Key, pod: &Pod, source: &LogSource) {
+    fn start(&mut self, key: Key, pod: &Pod, from: ReadFrom, previous: bool) {
         let (sender, receiver) = watch::channel(Arc::clone(&pod.json));
         let origin = Arc::new(Origin {
             pod: (*pod.name).into(),
@@ -226,7 +239,8 @@ impl Streams {
             &self.context,
             &self.namespace,
             Arc::clone(&origin),
-            source,
+            from,
+            previous,
         );
         self.started += 1;
         let id = self.started;

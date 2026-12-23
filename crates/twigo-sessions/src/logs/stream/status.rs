@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::logs::now;
+
 /// A container's status in the pod's: its instance now, the one before.
 pub struct Status<'a>(&'a Value);
 
@@ -116,6 +118,21 @@ pub fn readable(pod: &Value, container: &str, previous: bool) -> bool {
             status.current().is_some()
         }
     })
+}
+
+/// Until when the instance to read wrote, the `previous` one or the one the
+/// kubelet reads now: the present while it runs, else its end.
+pub fn until(pod: &Value, container: &str, previous: bool) -> Option<i64> {
+    let status = Status::of(pod, container)?;
+    let id = if previous {
+        status.previous()?
+    } else {
+        match status.current()? {
+            (_, true) => return Some(now()),
+            (id, false) => id,
+        }
+    };
+    second_of(status.termination(id)?["finishedAt"].as_str()?)
 }
 
 /// Whether the pod is done, so that none of its containers runs again.
