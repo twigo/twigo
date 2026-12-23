@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use tokio::sync::watch;
 use twigo_ipc::MetricsState;
+use twigo_kube::client::Connections;
 
 use super::{Api, Kind, Scope};
 
@@ -16,7 +17,7 @@ pub(super) struct Refusals {
     /// What the context serves of the Metrics API: the entries stand only until it changes.
     api: Option<watch::Receiver<Api>>,
     /// The clients the last failure came over: the entries stand only until they are replaced.
-    clients: Option<watch::Receiver<bool>>,
+    clients: Option<Connections>,
     failed: HashMap<(Kind, Scope), MetricsState>,
 }
 
@@ -53,7 +54,7 @@ impl Refusals {
         if self
             .clients
             .as_ref()
-            .is_some_and(|clients| *clients.borrow())
+            .is_some_and(Connections::are_abandoned)
         {
             self.clients = None;
             self.failed.clear();
@@ -66,7 +67,7 @@ impl Refusals {
         kind: Kind,
         scope: &Scope,
         state: MetricsState,
-        over: Option<&watch::Receiver<bool>>,
+        over: Option<&Connections>,
     ) {
         self.stand();
         let key = key(scope);

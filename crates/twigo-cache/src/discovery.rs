@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{Discovered, ErrorCode, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
-use twigo_kube::client::{Clients, Cluster};
+use twigo_kube::client::{Clients, Cluster, Connections};
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::errors::{Class, classify};
 use twigo_kube::kubeconfig::Fingerprint;
@@ -55,8 +55,8 @@ pub struct Follower {
     /// trust, as behind a load balancer, which only the server's ETags tell
     /// apart.
     confirmed: bool,
-    /// Whether the clients of the last fetch were replaced.
-    abandoned: Option<watch::Receiver<bool>>,
+    /// The connections of the last fetch's clients, abandoned once others replace those.
+    over: Option<Connections>,
     /// The fetches due after a change, soonest first.
     due: Vec<Instant>,
     /// When the first change since the last fetch came.
@@ -120,7 +120,7 @@ impl Follower {
             indexes,
             known: None,
             confirmed: false,
-            abandoned: None,
+            over: None,
             due: Vec::new(),
             burst: None,
             poll: Instant::now() + POLL,
@@ -217,7 +217,7 @@ impl Follower {
                 biased;
                 () = edited(&mut self.entry) => return self.restart().await,
                 _ = self.heard.changed(), if retry.is_some() => return self.restart().await,
-                () = replaced(&mut self.abandoned) => return,
+                () = replaced(self.over.as_ref()) => return,
                 () = sleep_until(due.unwrap_or(self.poll)), if due.is_some() => {
                     self.due.remove(0);
                     return;
@@ -271,13 +271,13 @@ impl Follower {
             Ok(clients) => clients,
             Err(error) => {
                 // Whatever server the context now reaches, it is not known.
-                self.abandoned = None;
+                self.over = None;
                 self.known = None;
                 self.named = None;
                 return Some(self.failure(error.into_error(), Failed::Retry));
             }
         };
-        self.abandoned = Some(clients.connections().abandoned());
+        self.over = Some(clients.connections().clone());
         let cluster = clients.cluster().to_owned();
         if self.named.as_ref() != Some(&cluster) {
             self.named = Some(cluster.clone());
@@ -463,12 +463,10 @@ async fn edited(entry: &mut watch::Receiver<Option<Fingerprint>>) {
     }
 }
 
-async fn replaced(abandoned: &mut Option<watch::Receiver<bool>>) {
-    let Some(abandoned) = abandoned else {
-        return std::future::pending().await;
-    };
-    if abandoned.wait_for(|abandoned| *abandoned).await.is_err() {
-        std::future::pending::<()>().await;
+async fn replaced(over: Option<&Connections>) {
+    match over {
+        Some(over) => over.abandoned().await,
+        None => std::future::pending().await,
     }
 }
 

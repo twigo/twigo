@@ -708,12 +708,7 @@ impl Reader {
         let mut queue = std::pin::pin!(queue);
         let mut retired = clients.connections().retired();
         retired.borrow_and_update();
-        let mut abandoned = clients.connections().abandoned();
-        let mut abandoned = std::pin::pin!(async move {
-            if abandoned.wait_for(|abandoned| *abandoned).await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        });
+        let mut abandoned = std::pin::pin!(clients.connections().abandoned());
         let opening = clients.api.request_stream(request);
         let mut opening = std::pin::pin!(opening);
         let opened = tokio::select! {

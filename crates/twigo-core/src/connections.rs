@@ -752,7 +752,7 @@ contexts:
             .unwrap()
             .0;
         assert!(
-            *stale.connections().abandoned().borrow(),
+            stale.connections().are_abandoned(),
             "abandoned, which whoever holds them sees however late"
         );
         let current = connections
@@ -760,7 +760,7 @@ contexts:
             .await
             .unwrap()
             .0;
-        assert!(!*current.connections().abandoned().borrow());
+        assert!(!current.connections().are_abandoned());
         let again = connections
             .clients(find(&after, "kind-a"), &env, None, Gate::unrestricted())
             .await
@@ -835,7 +835,7 @@ users: [{ name: u, user: { exec: { apiVersion: client.authentication.k8s.io/v1, 
             .unwrap();
         assert!(!stale.1);
         assert!(
-            *stale.0.connections().abandoned().borrow(),
+            stale.0.connections().are_abandoned(),
             "built for the program the shell found before"
         );
         let (current, kept) = connections
@@ -936,7 +936,7 @@ contexts:
 
         let orphaned = build.await.unwrap();
         assert!(
-            *orphaned.connections().abandoned().borrow(),
+            orphaned.connections().are_abandoned(),
             "nothing would reach it in a slot no longer kept"
         );
         let current = connections
@@ -945,7 +945,7 @@ contexts:
             .unwrap()
             .0;
         assert!(Arc::ptr_eq(&fresh, &current));
-        assert!(!*current.connections().abandoned().borrow());
+        assert!(!current.connections().are_abandoned());
     }
 
     #[tokio::test]

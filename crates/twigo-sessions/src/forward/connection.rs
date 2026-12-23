@@ -24,7 +24,6 @@ use super::{
     at,
 };
 use crate::refused;
-use crate::shell::abandoned;
 
 const CHUNK: usize = 16 * 1024;
 /// How much a client may send while its connection waits, before the wait
@@ -102,7 +101,6 @@ fn fault(error: IpcError, class: Class) -> Fault {
 struct Link {
     clients: Arc<Clients>,
     end: watch::Receiver<u64>,
-    abandoned: watch::Receiver<bool>,
     network: watch::Receiver<u64>,
 }
 
@@ -120,11 +118,9 @@ impl Link {
         };
         let mut network = clients.connections().network();
         network.borrow_and_update();
-        let abandoned = clients.connections().abandoned();
         Ok(Self {
             clients,
             end,
-            abandoned,
             network,
         })
     }
@@ -132,7 +128,7 @@ impl Link {
     async fn interrupted(&mut self) -> Over {
         tokio::select! {
             _ = self.end.changed() => Over::Ended,
-            () = abandoned(self.abandoned.clone()) => Over::Fault(Fault::Lost),
+            () = self.clients.connections().abandoned() => Over::Fault(Fault::Lost),
             _ = self.network.changed() => Over::Fault(Fault::Lost),
         }
     }

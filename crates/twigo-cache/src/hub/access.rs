@@ -21,7 +21,7 @@ use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
 use crate::rejected::Rejected;
 use crate::request::{Collection, Format, Selectors};
-use crate::upstream::{self, Failure, abandoned, backoff};
+use crate::upstream::{self, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
@@ -109,7 +109,7 @@ impl Hub {
                     };
                     let answered = tokio::select! {
                         biased;
-                        () = abandoned(&clients) => continue,
+                        () = clients.connections().abandoned() => continue,
                         answered = self.resolve(query, asks) => answered,
                     };
                     match answered {
