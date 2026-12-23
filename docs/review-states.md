@@ -13,6 +13,7 @@ Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium,
 The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
 Later that day the hovers of [A setting whose value does not fit](#a-setting-whose-value-does-not-fit), and the steps of [The two settings editors](#the-two-settings-editors) for `Preferences: Reveal File` and for a save on its way, were run once more on a new kind 1.37.0, with the page in the same Chromium.
 The recipes of [The side bar](#the-side-bar), [A server that does not answer yet](#a-server-that-does-not-answer-yet) and a forward to a Service with no ready pod were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
+On 2026-12-23, after the title bar went, the words that had stood in it were compared again where they stand now, on kind 1.37.0 in a cluster with other contexts than the base's, with the page in Chromium 160.0.8195.19 headless: a list of one namespace, the namespaces of the cluster's card, a cluster that stops answering, the sign-ins by a device code and by a browser and the one that failed, an agent's ask and its two drafts, and the forward to a Service with no ready pod.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -72,7 +73,7 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 
 Open the cluster `$base`, then quick access (`⌘P`) with `:pods`.
 The home shows Pods 5,033 (2026-12-04); CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
-`:pods bench` narrows it to the Deployment's 5,000: the title bar's scope crumb `bench`, marked with a pin, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`.
+`:pods bench` narrows it to the Deployment's 5,000: the tab `Pods · bench`, and beside the tabs `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`.
 
 ### A list still loading
 
@@ -184,13 +185,13 @@ Up to ten custom kinds show as one list, which this base never does, since kwok 
 for n in 01 02 03 04 05 06 07 08 09 10 11; do k create namespace review-scope-$n; done
 ```
 
-In the picker of the namespaces' crumb type `review-scope`, tick ten of them with Space and take them with Enter: `Config Maps 10`, and `Workloads` with `7 empty`.
+In the picker of the namespaces on the cluster's card type `review-scope`, tick ten of them with Space and take them with Enter: `Config Maps 10`, and `Workloads` with `7 empty`.
 Tick the eleventh too: every namespaced kind shows, with no number, and only what is not namespaced keeps its own, as `Nodes 11`.
 Undo: `All namespaces` in the picker, and `k get namespace -o name | grep review-scope | xargs kubectl --kubeconfig $kubeconfig delete`.
 
 ### Numbers of the scope before
 
-In the picker of the namespaces' crumb type `kube-system`, and once it is listed, `docker pause twigo-$name-control-plane` and take it with Enter.
+In the picker of the namespaces on the cluster's card type `kube-system`, and once it is listed, `docker pause twigo-$name-control-plane` and take it with Enter.
 `Pods`, `Deployments` and the other kinds the side bar watches say the numbers of `kube-system` at once, from the rows the core holds; the other namespaced kinds keep those of every namespace and dim after half a second.
 Undo: `docker unpause twigo-$name-control-plane`, and their own numbers come undimmed; then `All namespaces` in the picker.
 
@@ -282,7 +283,7 @@ The API server stops answering without closing its connections, so nothing break
 docker pause twigo-$name-control-plane
 ```
 
-The cluster's card says `reconnecting` in the mode's place, `Production · reconnecting`, over a dimmed bar of its pods, and with the side bar hidden the title bar's chip says it: first seen 39 s after the pause over a pod list, the home and a pod's page and 44 s after it over another cluster's list (polled every second, run once, 2026-12-22).
+The cluster's card says `reconnecting` in the mode's place, `Production · reconnecting`, over a dimmed bar of its pods, and with the side bar hidden the window's top row says it after the cluster's name: first seen 39 s after the pause over a pod list, the home and a pod's page and 44 s after it over another cluster's list (polled every second, run once, 2026-12-22).
 The card's tooltip says why, `Reconnecting: Error reading events stream: … · connect.lost`.
 The 5,033 rows stay, and CPU and Memory turn to dashes whose headers say `metrics-server does not answer, so there are no CPU or memory figures.`
 Undo: `docker unpause twigo-$name-control-plane`; the words were gone 1 s later (polled every 0.5 s, 2026-12-22; the dashes were not checked).
@@ -336,12 +337,12 @@ Stop the run and start it again, so that it is a first start.
   `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
 - **Device code.**
   `Trust all`, then open `kind-plugin-devicecode`.
-  The title bar says `Signing in…` at its right end and the sign-in panel opens under it: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`.
+  The side bar's foot says `Signing in…` and the sign-in panel opens above it: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`.
 - **Browser.**
-  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same words in the title bar.
+  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same words at the side bar's foot.
   A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the title bar says `Sign-in failed`, the cluster's card `Not marked · not signed in`, and each count of the home and the side bar under its places `exec: executable … failed with exit code 1` with `credentials.plugin-failed`.
+  `kind-plugin-failed`: the side bar's foot says `Sign-in failed`, the cluster's card `Not marked · not signed in`, and each count of the home and the side bar under its places `exec: executable … failed with exit code 1` with `credentials.plugin-failed`.
   The panel opens by itself where the window sees the sign-in fail, and stays closed where the cluster is opened again after it: click `Sign-in failed` (both 2026-12-22).
   It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
 
@@ -553,7 +554,7 @@ They bring `ticker` back as the fixtures make it, at its revision 1, with no env
 
 ## An agent's proposed change
 
-An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: words at the title bar's right end, a menu with `Open` and `Dismiss`, and an editor that previews the change.
+An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: words at the side bar's foot, a menu with `Open` and `Dismiss`, and an editor that previews the change.
 An agent does nothing here that a few lines on the shim's stdin do not, so this recipe is the agent.
 
 In the page, run `Connect an Agent…` from the command palette, keep `Claude Code` and press `Connect`.
@@ -571,10 +572,10 @@ EOF
 ```
 
 The sleep keeps the shim's stdin open while the dry runs answer.
-Nothing is granted yet, so both calls fail and the title bar says `Claude Code asks for kind-twigo-review` at its right end.
+Nothing is granted yet, so both calls fail and the side bar's foot says `Claude Code asks for kind-twigo-review`.
 Open it, choose `Grant…`, keep `Every namespace` and press `Grant`: the plan's confirm asks `Let Claude Code read kind-twigo-review?`, and `Grant` there gives it.
 Run the last command again.
-Each call now answers with its draft, and the title bar says `2 proposed changes`; its tooltip lists both.
+Each call now answers with its draft, and the foot says `2 proposed changes`; its tooltip lists both.
 A draft ends when the person applies or dismisses it, and a draft of an object the agent already proposed replaces the one before.
 A case that needs a draft the steps before have used up runs the shim's command again first, after the Undos of those steps: a patch over an object that already holds it changes nothing and keeps no draft, and a create of an object that exists is refused.
 
@@ -664,7 +665,7 @@ k -n twigo-smoke patch service web -p '{"spec":{"selector":{"app":"nobody"}}}'
 
 Open `:services twigo-smoke`, then `Forward` in the menu of `web` and the option `http 80`.
 The forward's tab says `Starting` and, 20 s later, `Failed`, `no pod behind Service web is ready` and `forward.no-ready-pod`, and the side bar's Port forwards row a red `1`.
-With the side bar hidden (`⌘B`) the title bar says `Port forward to web:http failed` at its right end, with why in the tooltip, and a click on it opens the Port forwards page.
+With the side bar hidden (`⌘B`) the window's top row says `Port forward to web:http failed` at its end, with why in the tooltip, and a click on it opens the Port forwards page.
 Undo: `k apply -f apps/desktop/smoke/fixtures.yaml`, and stopping the run closes the forward.
 
 ## Metrics
