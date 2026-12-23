@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 use twigo_cache::fake::Fake;
-use twigo_cache::hub::{Connect, ConnectError, Hub, LINGER};
+use twigo_cache::hub::{Connect, ConnectError, Hub, LINGER, RETRY_WITHIN};
 use twigo_ipc::{Cause, Change, ErrorCode, FindingLogs, ObjectRef, Span, Tone};
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::errors::Class;
@@ -2647,8 +2647,13 @@ async fn a_scope_whose_lists_all_refuse_says_so_and_one_whose_other_lists_answer
     assert_eq!(error.code, ErrorCode::ServerForbidden);
 }
 
+fn lists_of_writes() -> [String; 3] {
+    ["deployments", "statefulsets", "daemonsets"]
+        .map(|resource| format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}"))
+}
+
 #[tokio::test(start_paused = true)]
-async fn writes_whose_credential_failed_are_read_once_the_cluster_takes_it() {
+async fn the_writes_are_read_as_soon_as_the_cluster_answers_again() {
     let fake = cluster();
     written(
         &fake,
@@ -2657,19 +2662,72 @@ async fn writes_whose_credential_failed_are_read_once_the_cluster_takes_it() {
         "checkout-api",
         vec![managed("ci-deploy", "Apply", None, &minutes(10), true)],
     );
-    let path = |resource| format!("/apis/apps/v1/namespaces/{NAMESPACE}/{resource}");
-    let lists = ["deployments", "statefulsets", "daemonsets"].map(path);
-    fake.state().unauthorized.extend(lists);
+    fake.state().no_endpoints.extend(lists_of_writes());
     let mut attended = Attended::open(&fake).await;
-    let refused = |attention: &Attention| matches!(attention.changes, Changes::Refused { .. });
-    attended.until("the refusal", refused).await;
-    assert_eq!(metadata_reads(&fake, "statefulsets"), 0, "not tried again");
+    attended
+        .until("the refusal", |attention| {
+            matches!(attention.changes, Changes::Refused { .. })
+        })
+        .await;
 
-    fake.state().unauthorized.clear();
-    attended.said.clear();
+    fake.state().no_endpoints.clear();
+    let from = Instant::now();
     let attention = changes_of_open(&mut attended).await;
     assert_eq!(managers(read(&attention).1), ["ci-deploy"]);
-    assert!(!attended.said.iter().any(refused), "{:?}", attended.said);
+    assert!(from.elapsed() < 2 * RETRY_WITHIN, "{:?}", from.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credential_that_failed_for_one_list_of_writes_is_not_tried_for_the_rest() {
+    let fake = cluster();
+    fake.state().unauthorized.extend(lists_of_writes());
+    let mut attended = Attended::open(&fake).await;
+    attended
+        .until("the refusal", |attention| {
+            matches!(attention.changes, Changes::Refused { .. })
+        })
+        .await;
+    assert_eq!(metadata_reads(&fake, "statefulsets"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_list_of_writes_is_read_again_until_the_cluster_answers_it_while_its_other_lists_stand()
+ {
+    let fake = cluster();
+    for (resource, manager, age) in [("deployments", "helm", 10), ("statefulsets", "ci", 5)] {
+        let write = managed(manager, "Apply", None, &minutes(age), true);
+        written(&fake, "apps", resource, "web", vec![write]);
+    }
+    let [_, stateful_sets, daemon_sets] = lists_of_writes();
+    fake.state().no_endpoints.insert(stateful_sets);
+    fake.state().forbidden.insert(daemon_sets);
+    let mut attended = Attended::open(&fake).await;
+    let refused = |attention: &Attention| match &attention.changes {
+        Changes::Read { refused, .. } => refused.as_ref().map(|error| error.code),
+        _ => None,
+    };
+    let attention = attended
+        .until("a part of them", |attention| refused(attention).is_some())
+        .await;
+    assert_eq!(attention.status, ViewState::Ready);
+    assert_eq!(managers(read(&attention).1), ["helm"]);
+    assert_ne!(refused(&attention), Some(ErrorCode::ServerForbidden));
+
+    attended.said.clear();
+    for minute in 0..5 {
+        if minute == 4 {
+            fake.state().no_endpoints.clear();
+        }
+        attended.drain_for(Duration::from_secs(60)).await;
+        fake.bookmark();
+    }
+    let stood = |said: &Attention| said.status == ViewState::Ready;
+    assert!(attended.said.iter().all(stood), "{:?}", attended.said);
+    let last = attended.said.last().unwrap();
+    assert_eq!(managers(read(last).1), ["ci", "helm"]);
+    assert_eq!(refused(last), Some(ErrorCode::ServerForbidden));
+    assert_eq!(metadata_reads(&fake, "deployments"), 1);
+    assert_eq!(metadata_reads(&fake, "daemonsets"), 1, "RBAC's no stands");
 }
 
 #[tokio::test(start_paused = true)]
@@ -2823,16 +2881,13 @@ async fn a_context_that_waits_for_its_clients_holds_back_no_other_contexts_write
     });
     let hub = Hub::new(connect);
     let kept = Kept::default();
-    let namespaces = [NAMESPACE.to_owned()];
-    let waiting = kept.hours.of(&hub, "signing-in", &namespaces);
-    tokio::pin!(waiting);
+    let path = format!("/apis/apps/v1/namespaces/{NAMESPACE}/deployments");
+    let list = |context| kept.hours.list(&hub, context, &DEPLOYMENTS, &path, false);
+    let mut waiting = std::pin::pin!(list("signing-in"));
     assert!(timeout(Duration::from_secs(1), &mut waiting).await.is_err());
-    let read = timeout(
-        Duration::from_secs(5),
-        kept.hours.of(&hub, CONTEXT, &namespaces),
-    )
-    .await
-    .expect("another context's read does not wait");
+    let read = timeout(Duration::from_secs(5), list(CONTEXT))
+        .await
+        .expect("another context's read does not wait");
     assert!(read.is_ok());
 }
 

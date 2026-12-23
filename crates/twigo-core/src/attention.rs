@@ -160,7 +160,7 @@ impl Reading {
             && answers(&status)
             && !answers(&self.status)
         {
-            changes.answered();
+            changes.due();
         }
         self.status = status;
         self.joined = read.state;

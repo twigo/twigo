@@ -422,13 +422,19 @@ async fn tried(fake: &Fake, paths: &[&str], by: impl Future<Output = ()>) {
 async fn tried_unasked(fake: &Fake, paths: &[&str]) {
     let again = asked_again(fake, paths);
     for _ in 0..100 {
-        a_minute_passes().await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        a_minute_of_watches(fake).await;
         if again() {
             return;
         }
     }
     panic!("{paths:?} are not asked for again");
+}
+
+/// Lets a minute pass in which the server sends each watch its bookmark, so that none goes quiet.
+async fn a_minute_of_watches(fake: &Fake) {
+    a_minute_passes().await;
+    fake.bookmark();
+    tokio::time::sleep(Duration::from_millis(50)).await;
 }
 
 /// Ends each pause before a try that nobody asks for, and every timeout of whatever else runs in
@@ -549,6 +555,43 @@ async fn what_a_failed_sign_in_stopped_goes_on_by_itself_and_runs_no_plugin() {
     secrets.until(ViewState::Ready, None).await;
     everywhere.until(ViewState::Ready, None).await;
     serves(&mut resources, "gadgets").await;
+    assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
+}
+
+#[tokio::test]
+async fn the_home_reads_the_writes_a_failed_sign_in_left_out_by_itself_and_runs_no_plugin() {
+    let writes = "/apis/apps/v1/statefulsets";
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.print_pods();
+    fake.print_replica_sets();
+    fake.state().unauthorized.insert(writes.to_owned());
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut deployments = List::of_resource(&core, &main, deployments(), &[], None).await;
+    deployments.until(ViewState::Ready, None).await;
+
+    plugin.fail(true);
+    let mut home = opens_home(&core, &main).await;
+    let mut left_out = async || loop {
+        if let Changes::Read { refused, .. } = testing::next(&mut home).await.changes {
+            return refused.map(|error| error.code);
+        }
+    };
+    assert_eq!(left_out().await, Some(ErrorCode::CredentialsPluginFailed));
+    a_minute_of_watches(fake).await;
+    assert_eq!(plugin.runs(), 2, "the first, and one after the 401");
+
+    plugin.fail(false);
+    signs_in(&core, &main).await;
+    tried_unasked(fake, &[writes]).await;
+    tried_unasked(fake, &[writes]).await;
+    fake.state().unauthorized.clear();
+    tried_unasked(fake, &[writes]).await;
+    while let Some(code) = left_out().await {
+        assert_ne!(code, ErrorCode::CredentialsNotKept);
+    }
     assert_eq!(plugin.runs(), 3, "the person's, and none beside it");
 }
 
