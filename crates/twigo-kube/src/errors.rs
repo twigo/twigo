@@ -30,6 +30,7 @@ pub fn request(error: &kube::Error) -> IpcError {
                 CredentialError::Run(run) | CredentialError::SignInFailed(run) => plugin_code(run),
                 CredentialError::SignInNeeded => ErrorCode::CredentialsSignInNeeded,
                 CredentialError::NotKept => ErrorCode::CredentialsNotKept,
+                CredentialError::Replaced => ErrorCode::CredentialsReplaced,
             };
             (code, error.to_string())
         }
@@ -561,6 +562,11 @@ mod tests {
                     CredentialError::SignInFailed(RunError::Cancelled("aws".to_owned())).into(),
                 ),
                 credential(false),
+            ),
+            (
+                "a request whose clients others replaced",
+                service(CredentialError::Replaced.into()),
+                Class::Transient,
             ),
             (
                 "an oidc refresh that failed",

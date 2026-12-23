@@ -186,6 +186,9 @@ error_codes! {
     /// The context's provider keeps no credential that lasts, and a read in
     /// the background never gets one (ARCHITECTURE 6.2).
     CredentialsNotKept = "credentials.not-kept", Unauthorized;
+    /// Other clients replaced the context's while the request waited for its
+    /// credential, as an edit of the kubeconfig makes them (ARCHITECTURE 3.2).
+    CredentialsReplaced = "credentials.replaced", Unavailable;
 
     // kubectl's kuberc, whose policy says which plugins may run.
     /// The kuberc that kubectl in the login shell reads cannot be used, so

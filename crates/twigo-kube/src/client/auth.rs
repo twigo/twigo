@@ -5,6 +5,10 @@
 //! credential, which leaves the 401 to those that may get another.
 //! client-go only refreshes for the next request
 //! (`plugin/pkg/client/auth/exec/exec.go`, `RoundTrip`).
+//!
+//! Over clients that others replaced (3.2) a request takes only a kept
+//! credential, one that waited for another included: the kubeconfig may name
+//! their provider no more, and whoever asked may ask over the next ones.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -17,28 +21,54 @@ use kube::client::Body;
 use secrecy::ExposeSecret;
 use tower::{BoxError, Layer, Service, ServiceExt};
 
+use super::connections::Connections;
 use super::identity::Identity;
 use super::retry::copy;
-use crate::credentials::{Credential, Getting, Provider};
+use crate::credentials::{Credential, CredentialError, Getting, Provider};
 
 #[derive(Clone)]
 pub struct AuthLayer {
     provider: Provider,
     identity: Arc<Identity>,
+    connections: Connections,
     getting: Getting,
 }
 
 impl AuthLayer {
-    pub fn new(provider: Provider, identity: Arc<Identity>, getting: Getting) -> Self {
+    pub fn new(
+        provider: Provider,
+        identity: Arc<Identity>,
+        connections: Connections,
+        getting: Getting,
+    ) -> Self {
         Self {
             provider,
             identity,
+            connections,
             getting,
         }
     }
 
+    fn takes_only_kept(&self) -> bool {
+        self.getting == Getting::Kept || self.connections.are_abandoned()
+    }
+
+    async fn credential(&self) -> Result<Arc<Credential>, BoxError> {
+        if self.getting == Getting::Kept {
+            return self.provider.credential(Getting::Kept).await;
+        }
+        tokio::select! {
+            biased;
+            () = self.connections.abandoned() => {
+                let kept = self.provider.credential(Getting::Kept).await;
+                kept.map_err(|_| CredentialError::Replaced.into())
+            }
+            credential = self.provider.credential(self.getting) => credential,
+        }
+    }
+
     async fn authorize<B>(&self, request: &mut Request<B>) -> Result<Arc<Credential>, BoxError> {
-        let credential = self.provider.credential(self.getting).await?;
+        let credential = self.credential().await?;
         if let Some(token) = &credential.token {
             let mut value = HeaderValue::try_from(format!("Bearer {}", token.expose_secret()))?;
             value.set_sensitive(true);
@@ -90,7 +120,7 @@ where
             let again = copy(&request);
             let used = layer.authorize(&mut request).await?;
             let response = inner.clone().oneshot(request).await.map_err(Into::into)?;
-            if response.status() != StatusCode::UNAUTHORIZED || layer.getting == Getting::Kept {
+            if response.status() != StatusCode::UNAUTHORIZED || layer.takes_only_kept() {
                 return Ok(response);
             }
             layer.provider.reject(&used);

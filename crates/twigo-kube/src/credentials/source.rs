@@ -198,6 +198,10 @@ pub enum CredentialError {
     /// only a kept one.
     #[error("no credential kept: a read in the background never gets one")]
     NotKept,
+    /// Other clients replaced the request's before it got its credential,
+    /// and the provider kept none that lasts.
+    #[error("try again: the context changed before the request got its credential")]
+    Replaced,
     #[error(transparent)]
     Run(#[from] RunError),
 }

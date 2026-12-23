@@ -238,7 +238,8 @@ where
             .option_layer(self.auth.as_ref())
             .option_layer(self.provider.as_ref().map(|provider| {
                 let identity = Arc::clone(&self.identity);
-                AuthLayer::new(provider.clone(), identity, getting)
+                let connections = self.connections.clone();
+                AuthLayer::new(provider.clone(), identity, connections, getting)
             }))
             .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
