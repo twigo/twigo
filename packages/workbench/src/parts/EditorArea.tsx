@@ -8,6 +8,7 @@ import {
   type FunctionComponent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -537,6 +538,26 @@ export function EditorTab(props: IDockviewPanelHeaderProps) {
   );
 }
 
+/** What a session's tab says after its title; nothing of one that runs. */
+const SAID = {
+  connecting: "Connecting",
+  ended: "ended",
+  failed: "Failed",
+} as const;
+
+/** Names the tab that `inside` stands in by its title and `said`, since dockview names it by the title alone, anew with each one. */
+function useTabName(
+  inside: RefObject<HTMLElement | null>,
+  title: string,
+  said: string | undefined,
+): void {
+  useLayoutEffect(() => {
+    inside.current
+      ?.closest("[role=tab]")
+      ?.setAttribute("aria-label", said ? `${title} ${said}` : title);
+  }, [inside, title, said]);
+}
+
 function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const { editors } = useWorkbench();
   useChanges(editors.changes);
@@ -545,6 +566,10 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const dirty = params !== undefined && editors.isDirty(params.uri);
   useChanges(provider?.session?.changes ?? NEVER);
   const state = params && provider?.session?.state(params.uri);
+  const title = api.title ?? "";
+  const said = state && state !== "running" ? SAID[state] : undefined;
+  const body = useRef<HTMLDivElement>(null);
+  useTabName(body, title, said);
   if (params && provider?.icon && editors.isPermanent(params.uri)) {
     const Icon = provider.icon;
     const overflow = tabLocation === "headerOverflow";
@@ -556,22 +581,22 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
         <span
           {...(overflow
             ? { "aria-hidden": true }
-            : { role: "img", "aria-label": api.title ?? "" })}
+            : { role: "img", "aria-label": title })}
           className="flex"
         >
           <Icon uri={params.uri} className="size-4 shrink-0 text-support" />
         </span>
-        {overflow && <span>{api.title}</span>}
+        {overflow && <span>{title}</span>}
       </TabTooltip>
     );
   }
-  const title = api.title ?? "";
   const cutInTheMiddle =
     provider?.titleEndTells === true ||
     (params && provider?.scope?.(new URL(params.uri))) !== undefined;
   return (
     <TabTooltip
       tooltip={() => params && provider?.tooltip?.(new URL(params.uri))}
+      ref={body}
       data-session={state}
       className="flex h-full items-center gap-1.5 text-body"
       onDoubleClick={() => {
@@ -602,13 +627,14 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
           title
         )}
       </span>
+      {said !== undefined && " "}
       {state === "ended" && (
-        <span className="shrink-0 text-xs text-quiet">ended</span>
+        <span className="shrink-0 text-xs text-quiet">{SAID.ended}</span>
       )}
       {state === "connecting" && (
-        <StatusDot tone="idle" pulse label="Connecting" />
+        <StatusDot tone="idle" pulse label={SAID.connecting} />
       )}
-      {state === "failed" && <StatusDot tone="error" label="Failed" />}
+      {state === "failed" && <StatusDot tone="error" label={SAID.failed} />}
       {/* Not a <button>: an accessibility press on a role=tab element clicks
           the native control inside it, which would close the tab instead of
           selecting it:
