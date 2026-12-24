@@ -112,7 +112,7 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
             </Button>
           }
         >
-          A debug container brings one, with tools, and sees its files.
+          A debug container brings one, with tools, and can see its files.
         </Banner>
       )}
       {stopped && <InternalStop error={stopped} reopen={restart} />}

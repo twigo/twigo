@@ -1,8 +1,16 @@
 import type { DebugContainer, DebugSession, Friction } from "@twigo/protocol";
 import { plan, type FakeBackend } from "@twigo/protocol/testing";
 
-export const STEADY: DebugContainer = { name: "api", steady: true };
-export const CRASHING: DebugContainer = { name: "worker", steady: false };
+export const STEADY: DebugContainer = {
+  name: "api",
+  steady: true,
+  userKnown: true,
+};
+export const CRASHING: DebugContainer = {
+  name: "worker",
+  steady: false,
+  userKnown: false,
+};
 
 /**
  * The debug containers the core adds on `fake`: `debug_containers` answers

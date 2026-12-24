@@ -142,10 +142,10 @@ export class DebugTab extends ShellTerminal {
   }
 
   protected override running(): void {
-    const { container, image } = this.choice;
+    const { container, image, rights } = this.choice;
     this.#images.ran(this.input.space, image);
     if (this.#debug && container !== undefined) {
-      this.say([beside(container, this.#debug)]);
+      this.say([beside(container, this.#debug, rights)]);
     }
   }
 

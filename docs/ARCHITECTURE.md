@@ -651,7 +651,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     When nothing is idle, the new subscription waits in the state `queued` and its view says why, until an upstream of the context lingers and makes way at once, or a watch ends.
   - A watch ends after its `timeoutSeconds` and asks the counter again, behind the one that waits, since the counter's semaphore is fair (tokio's `Semaphore` hands permits out in the order they were asked for).
     So over the budget, once the watches end, the one that waits takes a watch and a part that had one waits in its place as `queued`, keeping its rows as `stale` (3.7), until the next watches end.
-  - When the log or session budget is full, a new log stream, exec session or port-forward connection waits in `queued` the same way.
+  - When the log or session budget is full, a new log stream, exec session or port-forward connection waits in `queued` the same way; a debug container, which would end by itself while its session waits, is not added (4.6).
     Its tab says why, and Go to Shell… and Close Shell… list the open ones, so the user can close some (4.6).
   - Nothing fails silently.
 - **Dead connections.**
@@ -2089,14 +2089,18 @@ Extensions add commands, not prefixes.
     One that names another cluster than its shells' clients were built for ends them as `ConnectionLost`, as their abandoned clients do.
   - **A debug container** ([decision](decisions/debug-container.md)) brings a shell to a container that has none.
     `Debug…`, ⇧D on a pod and the tab of a shell that ended as `NoShell` open a `debug` tab, whose form asks for the container, the image and the rights, and whose start plans `action: "debug"`, a patch of `pods/ephemeralcontainers` with a shell's friction (6.4).
-    `debug_containers` answers the pod's containers and which of them is `steady`, running and not restarted in the last ten minutes, after which the kubelet resets the back-off of a restart, or refuses in words a pod that takes none: a finished one, a static one, one on Windows or on no node yet.
+    `debug_containers` answers the pod's containers and which of them is `steady`, running and not restarted in the last ten minutes, after which the kubelet resets the back-off of a restart, or refuses in words a pod that takes none: a finished one, a static one, one on Windows, by its `os` or its `nodeSelector`, or on no node yet.
+    It says of each whether its user is known (`userKnown`).
+    - The run takes the session's place among the cluster's 64 before it adds the container, and adds nothing where none is free (`session.no-place`), since a container that waits for a place would end by itself meanwhile.
     - The container's main process only waits (`HELD`), held by an attach of the session's, and the shell is an exec beside it, so what the terminal shows stays out of the pod's log and the container ends with the session.
       The hold writes a line every 20 s, so that no proxy on the way takes it for idle, and the process keeps its stderr open, since containerd closes the stdin of an attach once one of its outputs ends ([`container_io.go`](https://github.com/containerd/containerd/blob/v2.3.4/internal/cri/io/container_io.go#L202-L217)).
     - `Same` rights are the container's security context with the user and the group of its status, without its read-only root filesystem, since the debug container's is its own; `Root` is user 0 with `SYS_PTRACE`.
-    - A steady container is its `targetContainerName`, whose files are then in `/proc/1/root`, unless the pod or the node shares its processes; any other gives its `env`, `envFrom` and the mounts an ephemeral container may have, all but those with a `subPath` ([`validation.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/core/validation/validation.go#L3886-L3893)).
+      A container that has not run yet, or whose runtime does not report its user, as containerd before 2.0, may name no user at all, and the debug container then runs as its own image's: the form and the plan say so.
+    - A steady container is its `targetContainerName`, whose files are then in `/proc/1/root` for a user that may open them, unless the pod or the node shares its processes; any other gives its `env`, `envFrom` and the mounts an ephemeral container may have, all but those with a `subPath` ([`validation.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/apis/core/validation/validation.go#L3886-L3893)).
+      `Root` takes a `Bidirectional` mount as `HostToContainer`, since only a privileged container may have the first.
     - The session waits for the container on the pod's own watch as `starting`, with the kubelet's reason and message as they change, so a pull that fails is said in the tab while the kubelet goes on trying, with `Change…` back to the form.
       An end before a shell ran goes back to the form too, with its words above it: the image has no shell, the container ended (`debug.container-ended`), the server refused.
-    - A shell that ended with 137, as every process of a container that is killed does, says that the container ends with the one whose processes it shares.
+    - Of a shell that ended with 137, the code of a killed process, the tab says when that happens: a container whose processes it shares ended, its pod was deleted, or it ran out of memory.
     - The space keeps the image of its last debug container that ran (`debug/image`), `busybox:1.37` before any.
   - **A tab and its terminal.**
     A shell is an `exec` editor of the panel, opened by `s` on a pod, by Shell in the row of actions of its details and of an object editor's header and in its context menu, and by Attach, which joins the container's main process.

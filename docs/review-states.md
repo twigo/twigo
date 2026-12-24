@@ -608,18 +608,18 @@ Take the grant back at the end: the Agents page's `Withdraw` and `Forget`.
   Open the Pod `web` (`:pods twigo-smoke`, its row, "Open in an editor") and press `Shell`.
   On an unmarked context it first asks what the context is: answer Development.
   The panel opens with a tab `web · dns` marked `ended`, the badge `No shell` and `This container has no shell.`, with the runtime's words `OCI runtime exec failed … exec: "sh": executable file not found in $PATH`.
-  Over the terminal stands `This container has no shell. A debug container brings one, with tools, and sees its files.` with `Debug…`.
+  Over the terminal stands `This container has no shell. A debug container brings one, with tools, and can see its files.` with `Debug…`.
   The answer marks the context for the run only.
 - **A debug container's form.**
   Press that `Debug…`, or ⇧D on the pod's row.
-  A tab `web · debug` asks for the container (`dns`), the image and the rights, with the focus on the image and `The shell sees its processes and its files.` under the container; nothing is added until `Start`.
+  A tab `web · debug` asks for the container (`dns`), the image and the rights, with the focus on the image and `The shell sees its processes, and its files where the rights allow.` under the container; nothing is added until `Start`.
 - **An image that cannot be pulled.**
   In the form give the image `docker.io/library/none:1` and press Enter.
   The tab says `Starting`, then `The node could not pull docker.io/library/none:1. The cluster goes on trying.` with the kubelet's words and `Change…`, which brings the form back.
 - **An image with no shell.**
   Give the form `registry.k8s.io/coredns/coredns:v1.14.6`, which the node holds: the form comes back under `registry.k8s.io/coredns/coredns:v1.14.6 has no shell.` and the runtime's words.
 - **Rights that do not open the files.**
-  Give the form `docker.io/kindest/local-path-helper:v20260131-7181c60a`, which the node holds too: the terminal opens under `The files of dns are in /proc/1/root. This container ends when its tab closes.`
+  Give the form `docker.io/kindest/local-path-helper:v20260131-7181c60a`, which the node holds too: the terminal opens under `The files of dns are in /proc/1/root. Where they are closed to this user, Root opens them. This container ends when its tab closes.`
   CoreDNS has a file capability, so with `Same as the container` `read l < /proc/1/root/etc/passwd` says `Permission denied`; ⇧D on `web` again and `Root` opens `web · debug (2)`, where it reads the file.
   Undo of these four: close the tabs, `k -n twigo-smoke delete pod web` and `k apply -f apps/desktop/smoke/fixtures.yaml`, since a pod lists the containers added to it until it is deleted.
 - **A pod that takes no debug container.**
@@ -644,6 +644,7 @@ EOF
 ```
 
 ⇧D on it: under the container the form says `It does not stay up, so the shell gets its variables and volumes, not its files.`
+Its user is named where the container has run, as here; one that has not, as while its image is pulled, says under the rights `The container's own limits. Its user is not known, so the image's own user runs.`
 Started with the image above, the terminal prints the variable: `echo $DATABASE_URL`.
 Undo: `k -n twigo-smoke delete pod crashing`.
 
@@ -654,7 +655,7 @@ Undo: `k -n twigo-smoke delete pod crashing`.
 docker exec twigo-review-control-plane sh -c 'crictl stop -t 0 $(crictl ps -q --name ticker)'
 ```
 
-The tab says `ended`, `Exit 137`, `The debug container was stopped.` and `It ends together with the container whose processes it shares, as on a restart.`
+The tab says `ended`, `Exit 137`, `Session ended with exit code 137.` and `It is the code of a killed process, as when the debug container ends with a container whose processes it shares, its pod is deleted or it runs out of memory.`
 Undo: `k -n twigo-smoke delete pod -l app=ticker`.
 
 - **A finished pod.**

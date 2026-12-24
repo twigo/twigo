@@ -1,6 +1,6 @@
 import { useId, type ReactNode, type RefCallback } from "react";
 import { ChevronDown } from "lucide-react";
-import type { DebugRights } from "@twigo/protocol";
+import type { DebugContainer, DebugRights } from "@twigo/protocol";
 import {
   ActionDropdown,
   Button,
@@ -16,9 +16,14 @@ const RIGHTS: readonly SegmentedItem<DebugRights>[] = [
   { value: "root", label: "Root" },
 ];
 
-function rightsHint(rights: DebugRights, steady: boolean): string {
+function rightsHint(
+  rights: DebugRights,
+  { steady, userKnown }: Pick<DebugContainer, "steady" | "userKnown">,
+): string {
   if (rights === "same") {
-    return `The container's own user and limits${steady ? ", usually enough to read its files" : ""}.`;
+    return userKnown
+      ? `The container's own user and limits${steady ? ", usually enough to read its files" : ""}.`
+      : `The container's own limits. Its user is not known, so the image's own user runs${steady ? ", which may not read its files" : ""}.`;
   }
   return `${steady ? "Reads the files of any user. " : ""}A namespace with the baseline or restricted level refuses it.`;
 }
@@ -63,7 +68,7 @@ export function DebugForm({
   const containers =
     tab.found?.state === "ready" ? tab.found.containers : undefined;
   const into = containers?.find(({ name }) => name === choice.container);
-  const steady = into?.steady !== false;
+  const { steady, userKnown } = into ?? { steady: true, userKnown: true };
   return (
     <form
       className="grid max-w-3xl gap-2.5 px-3.5 py-3"
@@ -88,7 +93,7 @@ export function DebugForm({
         label="Container"
         hint={
           steady
-            ? "The shell sees its processes and its files."
+            ? "The shell sees its processes, and its files where the rights allow."
             : "It does not stay up, so the shell gets its variables and volumes, not its files."
         }
       >
@@ -139,7 +144,10 @@ export function DebugForm({
           className="h-6.5 w-72 rounded-md bg-well px-2 font-mono text-xs outline-none hover:bg-well-hover focus:shadow-[inset_0_0_0_1px_var(--ring)]"
         />
       </Row>
-      <Row label="Rights" hint={rightsHint(choice.rights, steady)}>
+      <Row
+        label="Rights"
+        hint={rightsHint(choice.rights, { steady, userKnown })}
+      >
         <Segmented<DebugRights>
           label="Rights"
           items={RIGHTS}

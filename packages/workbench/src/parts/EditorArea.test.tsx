@@ -405,6 +405,14 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
   expect(tab("run").textContent).toBe("run ended");
   expect(named("connect")).toBe("connect");
   expect(named("run")).toBe("run ended");
+
+  await act(() =>
+    workbench.commands.execute(
+      "workbench.action.moveEditorToRightGroup",
+      workbench.keys.lookup(null),
+    ),
+  );
+  expect(named("fail")).toBe("fail Failed");
 });
 
 test("an empty editor area shows the first watermark whose when holds, else its key hints", async () => {
@@ -1270,7 +1278,12 @@ test("the permanent editor's row in the tab overflow list is named once, by its 
     render(
       <EditorTab
         {...({
-          api: { id: HOME, title: "Home" },
+          api: {
+            id: HOME,
+            title: "Home",
+            group: { id: "1" },
+            onDidGroupChange: () => ({ dispose: () => undefined }),
+          },
           params: { uri: HOME, preview: false },
           tabLocation,
         } as unknown as IDockviewPanelHeaderProps)}

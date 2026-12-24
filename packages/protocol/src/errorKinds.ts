@@ -146,6 +146,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "offer.unmoved": "internal",
   "session.started": "conflict",
   "session.busy": "timeout",
+  "session.no-place": "conflict",
   "shell.no-container": "notFound",
   "shell.pod-not-running": "conflict",
   "debug.unsupported-pod": "invalidInput",

@@ -21,7 +21,7 @@ And a container that was added stays: the API server refuses to remove or change
   It reads its stdin and prints nothing (`HELD` in `crates/twigo-sessions/src/shell/debug.rs`), the session holds it by an attach, and the terminal is an exec of the same container, so nothing typed or shown reaches the pod's log.
   With `stdinOnce` and no terminal its stdin closes with the attach, so the container ends with its tab, with Twigo or with the connection.
   One that nobody took hold of ends by itself 30 s after it started, as when the tab closed while the image was pulled.
-- **By default it has the rights of the container it looks into**: that container's security context, with the user and the group it really runs as, which its status says from 1.33 ([the gate](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/features/kube_features.go#L2216-L2220)).
+- **By default it has the rights of the container it looks into**: that container's security context, with the user and the group it really runs as, which its status says from 1.33 ([the gate](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/features/kube_features.go#L2216-L2220)) where the container runtime reports it, as containerd does from 2.0.
   A namespace that let that container in lets this one in, and the kernel opens `/proc/1/root` to the same user.
   Root with `SYS_PTRACE` is the other choice, for the files of any user.
 - **A container that stays up is looked into; one that does not lends what it starts with.**
@@ -43,7 +43,11 @@ The image a person last used is kept rather than set: it is a habit, not a polic
 
 ## Limits
 
-- The container ends together with the one whose processes it shares: within a second of that one's death it was killed, exit 137 (kind 1.37.0, 2026-12-24), and its tab says so.
+- The container ends together with the one whose processes it shares: within a second of that one's death it was killed, exit 137 (kind 1.37.0, 2026-12-24).
+  Its tab names this among the causes of the code, since a deleted pod and a lack of memory give the same one.
+- A container that has not run yet, or whose runtime does not report its user, may name no user at all: its image's is not in the pod.
+  The debug container then runs as its own image's, which may not open the container's files, and the form and the plan say so.
+  Where the pod asks for `runAsNonRoot`, an image that runs as root does not start, and the tab shows the kubelet's reason with `Change…`.
 - A container whose binary has file capabilities is not open to its own user, by the kernel's rule (ptrace(2), "Ptrace access mode checking"), so its files need Root: CoreDNS v1.14.6 answered `Permission denied` to its own user and opened to Root (kind 1.37.0, 2026-12-24).
 - `edit` and `admin` name `pods/exec` and not `pods/ephemeralcontainers` ([`editRules`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go#L162-L168)), so a person with either is refused, and the disabled command says it.
 - An image with no `sleep` is not ended by itself while nobody holds it.

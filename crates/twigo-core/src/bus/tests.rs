@@ -3045,6 +3045,40 @@ async fn a_pod_replaced_since_the_plan_gets_no_debug_container() {
 }
 
 #[tokio::test]
+async fn a_debug_container_is_added_only_with_a_place_for_its_session_which_goes_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pod_server(SCHEDULED, false);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::ReadWrite).await;
+    let clients = core.hub.clients("kind-a").await.unwrap();
+    let mut others: Vec<_> =
+        std::iter::from_fn(|| clients.try_admit(twigo_kube::client::Class::Session)).collect();
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, request, send).await.unwrap();
+    until("it fails", || {
+        told.lock().unwrap().iter().any(|event| {
+            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::SessionNoPlace)
+        })
+    })
+    .await;
+    assert_eq!(server.lines(), [GET_POD]);
+
+    others.pop();
+    let held = || clients.usage().borrow().sessions.held;
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
+    assert_eq!(held(), others.len() + 1);
+    window.shell_close(id).unwrap();
+    assert_eq!(held(), others.len());
+}
+
+#[tokio::test]
 async fn a_session_goes_with_its_window_and_with_shell_close() {
     let dir = tempfile::tempdir().unwrap();
     let _server = pod_server(POD, false);

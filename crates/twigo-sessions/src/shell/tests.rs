@@ -14,11 +14,13 @@ use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
 use twigo_cache::fake::Fake as Cluster;
+use twigo_cache::hub::{Hub, Subscription};
+use twigo_cache::object::Object;
 use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent, ShellMessage};
-use twigo_kube::client::{Budgets, Clients, Pipe};
+use twigo_kube::client::{Budgets, Class, Clients, Pipe};
 
 use super::connect::{Connect, Connected};
-use super::{Join, Session, Spec};
+use super::{Added, Join, Session, Spec};
 use crate::flow::{FRAME_MAX, GATHER};
 use crate::refused;
 
@@ -1181,11 +1183,12 @@ impl Connect for Both {
 }
 
 const DEBUGGER: &str = "debugger-x7k2p";
+const UID: &str = "6f1d";
 
 struct Debugging {
     harness: Harness,
     cluster: Cluster,
-    _hub: twigo_cache::hub::Hub,
+    _hub: Hub,
     asked: Arc<Mutex<Vec<Spec>>>,
     hold: Process,
     /// Ends once the hold's connection is dropped.
@@ -1194,6 +1197,10 @@ struct Debugging {
 }
 
 fn put(cluster: &Cluster, status: serde_json::Value) {
+    put_as(cluster, UID, status);
+}
+
+fn put_as(cluster: &Cluster, uid: &str, status: serde_json::Value) {
     cluster.put(
         "",
         "pods",
@@ -1201,7 +1208,7 @@ fn put(cluster: &Cluster, status: serde_json::Value) {
         serde_json::json!({
             "apiVersion": "v1",
             "kind": "Pod",
-            "metadata": { "name": "web-1", "namespace": "ns" },
+            "metadata": { "name": "web-1", "namespace": "ns", "uid": uid },
             "status": status,
         }),
     );
@@ -1217,16 +1224,19 @@ fn debugger(state: serde_json::Value) -> serde_json::Value {
     })
 }
 
+fn watched(hub: &Hub) -> Subscription<Object> {
+    let resource = twigo_kinds::PODS.resource();
+    hub.object("kind-a", resource, Some("ns".to_owned()), "web-1")
+        .unwrap()
+}
+
 fn debugging(cluster: Cluster) -> Debugging {
     let (hub, clients) = cluster.hub(Budgets::default());
-    let pod = hub
-        .object(
-            "kind-a",
-            twigo_kinds::PODS.resource(),
-            Some("ns".to_owned()),
-            "web-1",
-        )
-        .unwrap();
+    debugging_on(cluster, hub, clients)
+}
+
+fn debugging_on(cluster: Cluster, hub: Hub, clients: Arc<Clients>) -> Debugging {
+    let pod = watched(&hub);
     let (relock, relocked) = oneshot::channel();
     let (mut to_hold, hold) = connected(false);
     let (holds, held) = oneshot::channel::<()>();
@@ -1237,7 +1247,11 @@ fn debugging(cluster: Cluster) -> Debugging {
         Arc::clone(&clients),
         Spec::shell("ns".to_owned(), "web-1".to_owned(), DEBUGGER.to_owned()),
         relocked.map(|_| ShellEnd::Relocked).boxed(),
-        Some(pod),
+        Some(Added {
+            pod,
+            uid: UID.to_owned(),
+            place: clients.try_admit(Class::Session).unwrap(),
+        }),
         Box::new(Both {
             asked: Arc::clone(&asked),
             connections: Mutex::new(vec![to_hold, to_shell]),
@@ -1375,13 +1389,52 @@ async fn a_debug_container_that_will_never_run_ends_its_shell_with_why() {
         ErrorCode::ShellPodNotRunning
     );
 
+    for replaced in [false, true] {
+        let cluster = Cluster::default();
+        put(&cluster, serde_json::json!({ "phase": "Running" }));
+        let debugging = debugging(cluster);
+        told().await;
+        debugging.cluster.delete("pods", Some("ns"), "web-1");
+        if replaced {
+            put_as(
+                &debugging.cluster,
+                "8c2e",
+                serde_json::json!({ "phase": "Running" }),
+            );
+        }
+        told().await;
+        assert_eq!(code(debugging.harness.ended()), ErrorCode::TargetGone);
+        assert_eq!(debugging.harness.held(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_pod_of_the_name_is_waited_past_while_its_watch_lags() {
     let cluster = Cluster::default();
+    put_as(&cluster, "8c2e", serde_json::json!({ "phase": "Running" }));
+    let (hub, clients) = cluster.hub(Budgets::default());
+    let _details = watched(&hub);
+    told().await;
+    cluster.state().unavailable = usize::MAX;
+    cluster.end_watches();
+    told().await;
+    cluster.delete("pods", Some("ns"), "web-1");
     put(&cluster, serde_json::json!({ "phase": "Running" }));
-    let debugging = debugging(cluster);
+
+    let debugging = debugging_on(cluster, hub, clients);
     told().await;
-    debugging.cluster.delete("pods", Some("ns"), "web-1");
-    told().await;
-    assert_eq!(code(debugging.harness.ended()), ErrorCode::TargetGone);
+    assert_eq!(debugging.harness.events(), vec![starting(None, None)]);
+    debugging.cluster.state().unavailable = 0;
+    put(
+        &debugging.cluster,
+        debugger(serde_json::json!({ "running": {} })),
+    );
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    settle().await;
+    assert_eq!(
+        debugging.harness.events().last(),
+        Some(&ShellEvent::Running)
+    );
 }
 
 #[tokio::test(start_paused = true)]

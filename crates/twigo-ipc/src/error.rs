@@ -385,6 +385,7 @@ error_codes! {
     // Sessions: shells, terminals and logs.
     SessionStarted = "session.started", Conflict;
     SessionBusy = "session.busy", Timeout;
+    SessionNoPlace = "session.no-place", Conflict;
     ShellNoContainer = "shell.no-container", NotFound;
     ShellPodNotRunning = "shell.pod-not-running", Conflict;
     /// The kubelet never adds a container to such a pod: a static or a

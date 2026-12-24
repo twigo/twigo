@@ -13,14 +13,19 @@ use twigo_ipc::{Friction, PlanRequest, ShellKind, ShellTarget};
 use super::{Cluster, WAIT, core, kubectl, kubectl_fed, line, plan};
 
 pub(super) fn helper(node: &Node) -> String {
+    image(node, "docker.io/kindest/local-path-helper:")
+}
+
+/// The image of that name that kind's node holds, with its tag.
+pub(super) fn image(node: &Node, named: &str) -> String {
     node.status
         .as_ref()
         .and_then(|status| status.images.as_ref())
         .into_iter()
         .flatten()
         .flat_map(|image| image.names.iter().flatten())
-        .find(|name| name.starts_with("docker.io/kindest/local-path-helper:"))
-        .expect("kind's node holds the local-path helper")
+        .find(|name| name.starts_with(named))
+        .unwrap_or_else(|| panic!("kind's node holds no {named}"))
         .clone()
 }
 

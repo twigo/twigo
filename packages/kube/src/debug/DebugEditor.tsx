@@ -1,7 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, Hourglass, Loader } from "lucide-react";
-import { CLUSTER_SESSIONS, type ShellEvent } from "@twigo/protocol";
+import { CircleAlert, Loader } from "lucide-react";
+import type { ShellEvent } from "@twigo/protocol";
 import { Banner, Button, EmptyState } from "@twigo/ui";
 import {
   ErrorMessage,
@@ -134,30 +134,6 @@ function Waiting({
   status: ShellEvent | { readonly state: "restored" };
   tab: DebugTab;
 }) {
-  const change = (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      onClick={() => {
-        tab.stop();
-      }}
-    >
-      Change…
-    </Button>
-  );
-  if (status.state === "queued") {
-    return (
-      <Banner
-        tone="warn"
-        icon={Hourglass}
-        title={`Waiting for a place among the cluster's ${String(CLUSTER_SESSIONS)} sessions.`}
-        action={change}
-      >
-        Close a shell to free one.
-      </Banner>
-    );
-  }
   if (status.state !== "starting") return null;
   const { title, detail, stuck } = startingWords(status, tab.choice.image);
   return (
@@ -166,7 +142,18 @@ function Waiting({
       icon={stuck ? CircleAlert : Loader}
       title={title}
       {...(detail !== undefined && { detail })}
-      action={change}
+      action={
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            tab.stop();
+          }}
+        >
+          Change…
+        </Button>
+      }
     >
       {stuck ? "The cluster goes on trying." : undefined}
     </Banner>

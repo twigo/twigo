@@ -15,6 +15,7 @@ import {
   DockviewReact,
   themeLight,
   type DockviewApi,
+  type DockviewPanelApi,
   type DockviewReadyEvent,
   type DockviewTheme,
   type IDockviewHeaderActionsProps,
@@ -545,17 +546,28 @@ const SAID = {
   failed: "Failed",
 } as const;
 
-/** Names the tab that `inside` stands in by its title and `said`, since dockview names it by the title alone, anew with each one. */
+/** Names the tab that `inside` stands in by its title and `said`, since dockview names it by the title alone: anew with each title, and with each group, where it makes another tab. */
 function useTabName(
+  api: DockviewPanelApi,
   inside: RefObject<HTMLElement | null>,
   title: string,
   said: string | undefined,
 ): void {
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const listener = api.onDidGroupChange(changed);
+      return () => {
+        listener.dispose();
+      };
+    },
+    [api],
+  );
+  const group = useSyncExternalStore(subscribe, () => api.group.id);
   useLayoutEffect(() => {
     inside.current
       ?.closest("[role=tab]")
       ?.setAttribute("aria-label", said ? `${title} ${said}` : title);
-  }, [inside, title, said]);
+  }, [inside, title, said, group]);
 }
 
 function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
@@ -569,7 +581,7 @@ function TabBody({ api, params: raw, tabLocation }: IDockviewPanelHeaderProps) {
   const title = api.title ?? "";
   const said = state && state !== "running" ? SAID[state] : undefined;
   const body = useRef<HTMLDivElement>(null);
-  useTabName(body, title, said);
+  useTabName(api, body, title, said);
   if (params && provider?.icon && editors.isPermanent(params.uri)) {
     const Icon = provider.icon;
     const overflow = tabLocation === "headerOverflow";

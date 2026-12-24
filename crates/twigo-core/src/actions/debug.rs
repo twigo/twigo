@@ -18,9 +18,10 @@ use twigo_ipc::{
     ShellTarget,
 };
 use twigo_kinds::PODS;
+use twigo_kube::client::Class;
 use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
-use twigo_sessions::shell::{HELD, Session, Spec};
+use twigo_sessions::shell::{Added, HELD, Session, Spec};
 
 use super::shell::{DEFAULT_CONTAINER, finished, name, pods, relocked};
 use super::{
@@ -32,6 +33,9 @@ use crate::{Core, Window, errors, windows};
 
 const EPHEMERAL: &str = "ephemeralcontainers";
 
+/// The label of a node's operating system, which a pod may choose its node by.
+const OS: &str = "kubernetes.io/os";
+
 /// The annotation of a static pod's copy on the API server.
 const MIRROR: &str = "kubernetes.io/config.mirror";
 
@@ -41,6 +45,7 @@ const SETTLED: SignedDuration = SignedDuration::from_mins(10);
 
 /// What a pod's spec and status say of a container of it.
 struct Looked<'a> {
+    pod: &'a Value,
     spec: &'a Value,
     status: &'a Value,
 }
@@ -62,6 +67,20 @@ impl Looked<'_> {
         running.is_object()
             && !(restarted && started.is_some_and(|started| started + SETTLED > Timestamp::now()))
     }
+
+    /// Whether it is known which user it runs as. Its status says it once it
+    /// has run, from 1.33 and where the runtime reports it, as containerd
+    /// does from 2.0; else only a `runAsUser` does, since the user of its
+    /// image is not in the pod.
+    fn user_known(&self) -> bool {
+        [
+            &self.status["user"]["linux"]["uid"],
+            &self.spec["securityContext"]["runAsUser"],
+            &self.pod["spec"]["securityContext"]["runAsUser"],
+        ]
+        .into_iter()
+        .any(Value::is_number)
+    }
 }
 
 fn looked(pod: &Value) -> impl Iterator<Item = Looked<'_>> {
@@ -73,6 +92,7 @@ fn looked(pod: &Value) -> impl Iterator<Item = Looked<'_>> {
     .flat_map(move |(specs, statuses)| {
         let specs = pod["spec"][specs].as_array().into_iter().flatten();
         specs.map(move |spec| Looked {
+            pod,
             spec,
             status: pod["status"][statuses]
                 .as_array()
@@ -96,7 +116,7 @@ fn takes_one(pod: &Value) -> Result<(), IpcError> {
     if pod["metadata"]["annotations"][MIRROR].is_string() {
         return unsupported("is static: only a file on its node changes what runs in it");
     }
-    if pod["spec"]["os"]["name"] == "windows" {
+    if pod["spec"]["os"]["name"] == "windows" || pod["spec"]["nodeSelector"][OS] == "windows" {
         return unsupported("runs on Windows, where a debug container has no shell Twigo can open");
     }
     if pod["spec"]["nodeName"]
@@ -121,6 +141,7 @@ fn offered(pod: &Value) -> Result<DebugContainers, IpcError> {
         .map(|container| DebugContainer {
             name: container.name().to_owned(),
             steady: container.steady(),
+            user_known: container.user_known(),
         })
         .collect();
     let named = pod["metadata"]["annotations"][DEFAULT_CONTAINER].as_str();
@@ -157,8 +178,8 @@ pub(crate) async fn debug_containers(
 /// The security context of a debug container that looks into `container`.
 /// Its files are open to its own user and group alone, or to one that may
 /// trace processes (`ptrace(2)`, "Ptrace access mode checking"), so the copy
-/// takes the user and the group it really runs as, which its status says
-/// from 1.33. Its root filesystem is its own, so it need not be read-only.
+/// takes the user and the group it really runs as, where its status says
+/// them. Its root filesystem is its own, so it need not be read-only.
 fn security_context(container: &Looked<'_>, rights: DebugRights) -> Value {
     match rights {
         DebugRights::Root => json!({
@@ -188,7 +209,8 @@ fn security_context(container: &Looked<'_>, rights: DebugRights) -> Value {
 /// steady one. The kubelet finds no target in one that does not run, so for
 /// any other it gets what that one starts with, its variables and its
 /// volumes, without those mounted by a `subPath`, which an ephemeral
-/// container may not have.
+/// container may not have, and with no mount that only a privileged one may
+/// pass on to the node.
 fn debug_container(container: &Looked<'_>, name: &str, image: &str, rights: DebugRights) -> Value {
     let mut made = Map::from_iter([
         ("name".to_owned(), json!(name)),
@@ -210,11 +232,18 @@ fn debug_container(container: &Looked<'_>, name: &str, image: &str, rights: Debu
             made.insert(field.to_owned(), container.spec[field].clone());
         }
     }
-    let mounts: Vec<&Value> = container.spec["volumeMounts"]
+    let mounts: Vec<Value> = container.spec["volumeMounts"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|mount| mount["subPath"].is_null() && mount["subPathExpr"].is_null())
+        .cloned()
+        .map(|mut mount| {
+            if rights == DebugRights::Root && mount["mountPropagation"] == "Bidirectional" {
+                mount["mountPropagation"] = json!("HostToContainer");
+            }
+            mount
+        })
         .collect();
     made.insert("volumeMounts".to_owned(), json!(mounts));
     Value::Object(made)
@@ -258,14 +287,21 @@ fn kubectl_line(
 fn consequences(container: &Looked<'_>, image: &str, rights: DebugRights) -> Vec<String> {
     let name = container.name();
     let sees = if container.steady() {
-        format!("It runs {image} beside container {name} and sees its processes and its files.")
+        format!(
+            "It runs {image} beside container {name} and sees its processes, and its files where its rights allow."
+        )
     } else {
         format!(
             "It runs {image} with the variables and the volumes of container {name}, which does not stay up."
         )
     };
     let may = match rights {
-        DebugRights::Same => format!("It has the rights of container {name}, and no more."),
+        DebugRights::Same if container.user_known() => {
+            format!("It has the rights of container {name}, and no more.")
+        }
+        DebugRights::Same => format!(
+            "It has the limits of container {name}, whose user is not known, so it runs as the user of its own image."
+        ),
         DebugRights::Root => "It runs as root and may trace processes.".to_owned(),
     };
     vec![
@@ -360,6 +396,12 @@ impl Run {
     async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients("added nothing").await?;
         let core = self.this.upgrade().ok_or_else(errors::quitting)?;
+        let place = clients.try_admit(Class::Session).ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::SessionNoPlace,
+                "This cluster's sessions are all in use, so Twigo added nothing: close a shell to free one",
+            )
+        })?;
         let Target {
             context,
             namespace,
@@ -391,7 +433,12 @@ impl Run {
         let policy = Arc::clone(&core.policy);
         let ends = relocked(policy, context, clients.connection(), self.exec).boxed();
         let window = self.page.upgrade().ok_or_else(|| windows::gone("shell"))?;
-        let session = Session::debug(clients, self.spec, ends, pod);
+        let added = Added {
+            pod,
+            uid: self.uid,
+            place,
+        };
+        let session = Session::debug(clients, self.spec, ends, added);
         Ok(Finished::Session {
             id: window.keep(Shell::Pod(session))?,
             tty: true,
@@ -506,6 +553,49 @@ mod tests {
     }
 
     #[test]
+    fn root_asks_for_no_mount_that_only_a_privileged_container_may_have() {
+        let mut pod = pod();
+        pod["spec"]["containers"][1]["volumeMounts"] =
+            json!([{ "name": "run", "mountPath": "/run", "mountPropagation": "Bidirectional" }]);
+        let propagation = |rights: DebugRights| {
+            made(&pod, "worker", rights)["volumeMounts"][0]["mountPropagation"].clone()
+        };
+        assert_eq!(propagation(DebugRights::Root), json!("HostToContainer"));
+        assert_eq!(propagation(DebugRights::Same), json!("Bidirectional"));
+    }
+
+    #[test]
+    fn a_container_whose_user_nothing_names_is_not_said_to_share_it() {
+        let said = |pod: &Value| {
+            let known: Vec<_> = offered(pod)
+                .unwrap()
+                .containers
+                .iter()
+                .map(|container| container.user_known)
+                .collect();
+            let worker = looked(pod).find(|found| found.name() == "worker").unwrap();
+            let [_, may, _] = &consequences(&worker, "busybox:1.37", DebugRights::Same)[..] else {
+                unreachable!();
+            };
+            (known, may.clone())
+        };
+        assert_eq!(
+            said(&pod()),
+            (
+                vec![true, false, false],
+                "It has the limits of container worker, whose user is not known, so it runs as the user of its own image.".to_owned()
+            )
+        );
+        let named = "It has the rights of container worker, and no more.";
+        let mut own = pod();
+        own["spec"]["containers"][1]["securityContext"] = json!({ "runAsUser": 1000 });
+        assert_eq!(said(&own), (vec![true, true, false], named.to_owned()));
+        let mut shared = pod();
+        shared["spec"]["securityContext"] = json!({ "runAsUser": 1000 });
+        assert_eq!(said(&shared), (vec![true, true, true], named.to_owned()));
+    }
+
+    #[test]
     fn one_restarted_lately_is_no_target_and_one_that_has_settled_since_is() {
         let restarted = |minutes: i64| {
             let mut pod = pod();
@@ -573,6 +663,10 @@ mod tests {
         );
         assert_eq!(
             refused("/spec/os", json!({ "name": "windows" })),
+            ErrorCode::DebugUnsupportedPod
+        );
+        assert_eq!(
+            refused("/spec/nodeSelector", json!({ OS: "windows" })),
             ErrorCode::DebugUnsupportedPod
         );
         let mut pod = pod();

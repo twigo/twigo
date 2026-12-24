@@ -1,8 +1,13 @@
-import type { DebugSession, ShellEnd, ShellEvent } from "@twigo/protocol";
+import type {
+  DebugRights,
+  DebugSession,
+  ShellEnd,
+  ShellEvent,
+} from "@twigo/protocol";
 import { ending, type Ending } from "../xterm/words";
 import type { DebugInput } from "../uri";
 
-/** The code of a process the kernel killed, as every process of a container is once its first one ends. */
+/** The code of a process that was killed, which a shell passes on as its own when the person leaves it after one. */
 const KILLED = 137;
 
 export function debugTitle({ pod, n }: Pick<DebugInput, "pod" | "n">): string {
@@ -10,10 +15,18 @@ export function debugTitle({ pod, n }: Pick<DebugInput, "pod" | "n">): string {
 }
 
 /** What a debug tab says once its shell runs, in the scrollback before the shell's output. */
-export function beside(container: string, { files }: DebugSession): string {
-  return files === null
-    ? `This container ends when its tab closes.`
-    : `The files of ${container} are in ${files}. This container ends when its tab closes.`;
+export function beside(
+  container: string,
+  { files }: DebugSession,
+  rights: DebugRights,
+): string {
+  const ends = "This container ends when its tab closes.";
+  if (files === null) return ends;
+  const closed =
+    rights === "same"
+      ? " Where they are closed to this user, Root opens them."
+      : "";
+  return `The files of ${container} are in ${files}.${closed} ${ends}`;
 }
 
 export function debugEnding(end: ShellEnd): Ending {
@@ -21,9 +34,8 @@ export function debugEnding(end: ShellEnd): Ending {
   if (end.reason === "exited" && end.code === KILLED) {
     return {
       ...said,
-      title: "The debug container was stopped.",
       detail:
-        "It ends together with the container whose processes it shares, as on a restart.",
+        "It is the code of a killed process, as when the debug container ends with a container whose processes it shares, its pod is deleted or it runs out of memory.",
     };
   }
   return said;

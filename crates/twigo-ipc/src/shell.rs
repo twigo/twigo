@@ -56,12 +56,16 @@ pub struct DebugContainers {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct DebugContainer {
     pub name: String,
     /// Whether it runs, and not since a restart of the last ten minutes: a
     /// debug container sees the processes and the files of one that does,
     /// and gets the variables and the volumes of one that does not.
     pub steady: bool,
+    /// Whether the cluster says which user it runs as. A debug container
+    /// with its rights runs as the user of its own image where it does not.
+    pub user_known: bool,
 }
 
 /// What a debug container may do.

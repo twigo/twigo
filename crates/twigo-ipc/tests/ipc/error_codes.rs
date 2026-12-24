@@ -243,6 +243,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (OfferUnmoved, "offer.unmoved", Internal),
     (SessionStarted, "session.started", Conflict),
     (SessionBusy, "session.busy", Timeout),
+    (SessionNoPlace, "session.no-place", Conflict),
     (ShellNoContainer, "shell.no-container", NotFound),
     (ShellPodNotRunning, "shell.pod-not-running", Conflict),
     (DebugUnsupportedPod, "debug.unsupported-pod", InvalidInput),

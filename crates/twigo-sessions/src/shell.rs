@@ -1,8 +1,9 @@
 //! A shell in a container, or an attach to its main process (ARCHITECTURE
 //! 4.6). The core keeps a session parked for the plan that made it, and
 //! starting it holds one place of the cluster's sessions for its whole life
-//! (3.2). The session's output comes in frames, sized for the terminal by what
-//! it has acknowledged.
+//! (3.2), which a debug container's holds while parked too. The session's
+//! output comes in frames, sized for the terminal by what it has
+//! acknowledged.
 
 mod connect;
 mod debug;
@@ -18,8 +19,6 @@ use tokio::io::{AsyncWriteExt, SimplexStream, WriteHalf};
 use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::hub::Subscription;
-use twigo_cache::object::Object;
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::{Clients, Waiting};
 use twigo_panic::contain;
@@ -28,7 +27,7 @@ use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
 use crate::flow::FRAME_MAX;
 use crate::refused;
 use connect::{Connect, Connected, Kube};
-pub use debug::HELD;
+pub use debug::{Added, HELD};
 use ending::ending;
 
 /// `sh` exists wherever a shell can run at all; a person's `exit 1` can never
@@ -85,8 +84,7 @@ struct Parked {
     connect: Box<dyn Connect>,
     spec: Spec,
     ends: BoxFuture<'static, ShellEnd>,
-    /// The pod of a debug container that the session waits for and holds.
-    debug: Option<Subscription<Object>>,
+    debug: Option<Added>,
     commands: Commands,
 }
 
@@ -99,23 +97,23 @@ impl Session {
     }
 
     /// [`Session::park`] for a shell in a debug container that runs
-    /// [`HELD`]: it starts once the kubelet has started the container in
-    /// `pod`, and the container ends with it.
+    /// [`HELD`]: it starts once the kubelet has started the container, which
+    /// ends with it.
     pub fn debug(
         clients: Arc<Clients>,
         spec: Spec,
         ends: BoxFuture<'static, ShellEnd>,
-        pod: Subscription<Object>,
+        added: Added,
     ) -> Self {
         let connect = Box::new(Kube(clients.sessions.clone()));
-        Self::parked(clients, spec, ends, Some(pod), connect)
+        Self::parked(clients, spec, ends, Some(added), connect)
     }
 
     fn parked(
         clients: Arc<Clients>,
         spec: Spec,
         ends: BoxFuture<'static, ShellEnd>,
-        debug: Option<Subscription<Object>>,
+        debug: Option<Added>,
         connect: Box<dyn Connect>,
     ) -> Self {
         let (handle, commands) = Handle::new();
@@ -186,9 +184,9 @@ async fn serve(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send
     }
 }
 
-/// The session's life: in the queue, waiting for its debug container if it
-/// has one, connecting, then running; every step
-/// also ends as `ends` says or on the clients going, and once it connects, on a
+/// The session's life: in the queue, or waiting for its debug container if
+/// it has one, whose place was taken before the container was added; then
+/// connecting, then running; every step also ends as `ends` says or on the clients going, and once it connects, on a
 /// change of the network under them. Its socket is on the sessions client,
 /// whose connections are not tracked, so a retirement ends nothing: a new
 /// certificate or a failed probe retires connections it never used.
@@ -209,11 +207,29 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
             return;
         }};
     }
-    let (queued, mut waiting) = watch::channel(false);
-    let told = Waiting(Arc::new(move |is| {
-        queued.send_replace(is);
-    }));
-    let _permit = {
+    let holding = debug.is_some().then(|| debug::holding(&spec));
+    let _permit = if let Some(Added {
+        mut pod,
+        uid,
+        place,
+    }) = debug
+    {
+        let started = tokio::select! {
+            biased;
+            end = &mut ends => end!(end),
+            () = &mut abandoned => end!(ShellEnd::ConnectionLost),
+            started = debug::started(&mut pod, &uid, &spec, &mut send) => started,
+        };
+        match started {
+            Some(Ok(())) => place,
+            Some(Err(end)) => end!(end),
+            None => return,
+        }
+    } else {
+        let (queued, mut waiting) = watch::channel(false);
+        let told = Waiting(Arc::new(move |is| {
+            queued.send_replace(is);
+        }));
         let admit = clients.admit_session(Some(&told));
         let mut admit = std::pin::pin!(admit);
         loop {
@@ -232,20 +248,6 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
             }
         }
     };
-    let holding = debug.is_some().then(|| debug::holding(&spec));
-    if let Some(mut pod) = debug {
-        let started = tokio::select! {
-            biased;
-            end = &mut ends => end!(end),
-            () = &mut abandoned => end!(ShellEnd::ConnectionLost),
-            started = debug::started(&mut pod, &spec, &mut send) => started,
-        };
-        match started {
-            Some(Ok(())) => {}
-            Some(Err(end)) => end!(end),
-            None => return,
-        }
-    }
     if !send(ShellMessage::Event(ShellEvent::Connecting)) {
         return;
     }

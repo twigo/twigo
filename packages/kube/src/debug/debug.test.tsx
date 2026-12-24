@@ -143,18 +143,26 @@ test("the form is what is added, and the shell takes the form's place and its fo
   );
 });
 
-test("a container that does not stay up is said to lend its variables and volumes, and the shell promises no files", async () => {
+test("a container that does not stay up is said to lend its variables and volumes and not its user, and the shell promises no files", async () => {
   const { open, start, say, said } = await mounted({
     containers: [STEADY, CRASHING],
     debug: { container: "debugger-x7k2p", files: null },
   });
   await open();
-  screen.getByText("The shell sees its processes and its files.");
+  screen.getByText(
+    "The shell sees its processes, and its files where the rights allow.",
+  );
+  screen.getByText(
+    "The container's own user and limits, usually enough to read its files.",
+  );
   await open({ container: "worker" });
   expect(tabsIn("panel")).toEqual([URI]);
   screen.getByRole("button", { name: "Container: worker" });
   screen.getByText(
     "It does not stay up, so the shell gets its variables and volumes, not its files.",
+  );
+  screen.getByText(
+    "The container's own limits. Its user is not known, so the image's own user runs.",
   );
   await start();
   await say(RUNNING);
@@ -162,6 +170,23 @@ test("a container that does not stay up is said to lend its variables and volume
     squeezed("This container ends when its tab closes."),
   );
   expect(said()).not.toContain(squeezed("The files of"));
+});
+
+test("a container that stays up and whose user is not known promises its files to Root alone, and the terminal names Root", async () => {
+  const { open, start, say, said } = await mounted({
+    containers: [{ ...STEADY, userKnown: false }],
+  });
+  await open();
+  screen.getByText(
+    "The container's own limits. Its user is not known, so the image's own user runs, which may not read its files.",
+  );
+  await start();
+  await say(RUNNING);
+  expect(said()).toContain(
+    squeezed(
+      "The files of api are in /proc/1/root. Where they are closed to this user, Root opens them.",
+    ),
+  );
 });
 
 test.each<[ShellEnd, string]>([
@@ -240,7 +265,7 @@ test("a cluster's forms start with the image of its last debug container that ra
   expect(image().value).toBe(DEFAULT_IMAGE);
 });
 
-test("a debug container that its target took with it says so, and Restart adds another as the first was", async () => {
+test("a debug container whose shell ends with a killed process's code says when that happens, and Restart adds another as the first was", async () => {
   const { fake, open, start, say, said } = await mounted();
   await open();
   type("registry.example.com/tools:1");
@@ -248,7 +273,7 @@ test("a debug container that its target took with it says so, and Restart adds a
   await say(RUNNING, ended({ reason: "exited", code: 137 }));
   expect(said()).toContain(
     squeezed(
-      "The debug container was stopped. It ends together with the container whose processes it shares, as on a restart.",
+      "Session ended with exit code 137. It is the code of a killed process, as when the debug container ends with a container whose processes it shares, its pod is deleted or it runs out of memory.",
     ),
   );
   expect(screen.queryByRole("textbox", { name: "Image" })).toBeNull();

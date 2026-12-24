@@ -14,7 +14,7 @@ use twigo_ipc::{
     DebugRights, ErrorCode, OperationEvent, PlanRequest, ShellEnd, ShellEvent, ShellTarget,
 };
 
-use super::shell::helper;
+use super::shell::{helper, image};
 use super::streams::{opened, typed};
 use super::{Cluster, as_account, core, create, eventually, fed_in, plan, run};
 
@@ -30,6 +30,7 @@ struct Setting {
     cluster: Cluster,
     namespace: String,
     pods: Api<Pod>,
+    node: Node,
     image: String,
 }
 
@@ -48,7 +49,7 @@ async fn setting(name: &str) -> Setting {
         ))
         .await
         .unwrap();
-    let image = helper(&node);
+    let helper = helper(&node);
     let pods = Api::<Pod>::namespaced(cluster.admin.clone(), &namespace);
     create(
         &pods,
@@ -71,7 +72,7 @@ async fn setting(name: &str) -> Setting {
                     },
                     {
                         "name": "broken",
-                        "image": image,
+                        "image": helper,
                         "command": ["sh", "-c", "exit 1"],
                         "env": [{ "name": "MODE", "value": "slow" }],
                     },
@@ -92,7 +93,8 @@ async fn setting(name: &str) -> Setting {
         cluster,
         namespace,
         pods,
-        image,
+        node,
+        image: helper,
     }
 }
 
@@ -107,6 +109,10 @@ fn status<'a>(pod: &'a Value, list: &str, name: &str) -> &'a Value {
 
 impl Setting {
     fn request(&self, space: &str, container: &str) -> PlanRequest {
+        self.with(space, container, DebugRights::Same)
+    }
+
+    fn with(&self, space: &str, container: &str, rights: DebugRights) -> PlanRequest {
         PlanRequest::Debug {
             target: ShellTarget {
                 space: space.to_owned(),
@@ -115,7 +121,7 @@ impl Setting {
                 container: container.to_owned(),
             },
             image: self.image.clone(),
-            rights: DebugRights::Same,
+            rights,
         }
     }
 
@@ -157,11 +163,55 @@ async fn a_debug_container_reads_the_files_of_a_container_with_no_shell_and_ends
 
     window.shell_close(id).unwrap();
     setting.ends(&debug.container).await;
+
+    let request = setting.with(&setting.cluster.context, "app", DebugRights::Root);
+    let (root, _, told) = opened(&core, &window, request).await;
+    typed(&window, root, WHO).await;
+    eventually("root reads the container's files", || async {
+        told.lock().unwrap().printed("IT-IS-0-0")
+    })
+    .await;
+    window.shell_close(root).unwrap();
+
     let log = LogParams {
         container: Some(debug.container),
         ..LogParams::default()
     };
     assert_eq!(setting.pods.logs("web", &log).await.unwrap(), "");
+    setting.cluster.delete(&setting.namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_debug_container_nobody_took_hold_of_ends_by_itself() {
+    let mut setting = setting("debug-unheld").await;
+    setting.image = image(&setting.node, "docker.io/kindest/kindnetd:");
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &setting.cluster).await;
+    let window = windows.open("main");
+    let request = setting.request(&setting.cluster.context, "app");
+    let planned = plan(&core, &window, request).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
+    let Some(OperationEvent::Session {
+        id,
+        debug: Some(debug),
+        ..
+    }) = told.last()
+    else {
+        panic!("{told:?}");
+    };
+    window.shell_close(*id).unwrap();
+    eventually("the debug container runs", || async {
+        status(
+            &setting.pod().await,
+            "ephemeralContainerStatuses",
+            &debug.container,
+        )["state"]["running"]
+            .is_object()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    setting.ends(&debug.container).await;
     setting.cluster.delete(&setting.namespace).await;
 }
 

@@ -9,7 +9,8 @@ use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use twigo_cache::hub::Subscription;
 use twigo_cache::object::Object;
-use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage};
+use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage, ViewState};
+use twigo_kube::client::Permit;
 
 use super::connect::Connected;
 use super::ending::no_executable;
@@ -23,16 +24,26 @@ use super::{Join, Spec};
 /// image with no `sleep` leaves it waiting then.
 /// `$$$$` is the shell's `$$`: the kubelet reads `$$` as an escaped `$`. The
 /// shell keeps its own stderr open, since containerd closes the stdin of an
-/// attach once one of its outputs ends.
+/// attach once one of its outputs ends. The trap comes after the timer,
+/// which would take it over and might outlive its own `kill`.
 pub const HELD: [&str; 3] = [
     "sh",
     "-c",
-    "trap 'exit 0' TERM; (sleep 30 && kill $$$$) 2>/dev/null & w=$!; read -r _ || exit 0; kill $w 2>/dev/null; while read -r _; do :; done",
+    "(sleep 30 && kill $$$$) 2>/dev/null & w=$!; trap 'exit 0' TERM; read -r _ || exit 0; kill $w 2>/dev/null; while read -r _; do :; done",
 ];
 
 /// How often the hold writes a line, so that no proxy on the way takes its
 /// connection for an idle one.
 const BEAT: Duration = Duration::from_secs(20);
+
+/// A debug container that was added to a pod.
+pub struct Added {
+    pub pod: Subscription<Object>,
+    /// The pod's, so that another of its name is not waited on.
+    pub uid: String,
+    /// The session's place among the cluster's.
+    pub place: Permit,
+}
 
 /// The attach that holds the container of `spec`.
 pub(super) fn holding(spec: &Spec) -> Spec {
@@ -72,12 +83,13 @@ enum Stage {
 /// window has gone.
 pub(super) async fn started(
     pod: &mut Subscription<Object>,
+    uid: &str,
     spec: &Spec,
     send: &mut (impl FnMut(ShellMessage) -> bool + Send),
 ) -> Option<Result<(), ShellEnd>> {
     let mut told = None;
     loop {
-        match stage(pod, spec) {
+        match stage(pod, uid, spec) {
             Stage::Running => return Some(Ok(())),
             Stage::Over(end) => return Some(Err(end)),
             Stage::Waiting { reason, message } => {
@@ -94,13 +106,19 @@ pub(super) async fn started(
     }
 }
 
-fn stage(pod: &Subscription<Object>, spec: &Spec) -> Stage {
-    if let Some(error) = pod.state().refusal() {
+fn stage(pod: &Subscription<Object>, uid: &str, spec: &Spec) -> Stage {
+    let state = pod.state();
+    if let Some(error) = state.refusal() {
         return over(error);
     }
-    match pod.items().first() {
-        Some(object) => read(object.json.get(), spec),
-        None if pod.listed() => over(IpcError::new(
+    let ours = pod
+        .items()
+        .first()
+        .and_then(|object| serde_json::from_str::<Pod>(object.json.get()).ok())
+        .filter(|pod| pod.metadata.uid == uid);
+    match ours {
+        Some(pod) => read(pod.status, spec),
+        None if state == ViewState::Ready => over(IpcError::new(
             ErrorCode::TargetGone,
             format!("pod {} is gone", spec.pod),
         )),
@@ -117,8 +135,14 @@ fn over(error: IpcError) -> Stage {
 
 #[derive(Deserialize)]
 struct Pod {
+    metadata: Metadata,
     #[serde(default)]
     status: PodStatus,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    uid: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -149,9 +173,7 @@ struct Why {
     message: Option<String>,
 }
 
-fn read(pod: &str, spec: &Spec) -> Stage {
-    let status =
-        serde_json::from_str::<Pod>(pod).map_or_else(|_| PodStatus::default(), |pod| pod.status);
+fn read(status: PodStatus, spec: &Spec) -> Stage {
     let state = status
         .ephemeral_container_statuses
         .into_iter()
