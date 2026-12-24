@@ -25,11 +25,13 @@ import { serving } from "../test/cluster";
 import { serving as servingObjects } from "../test/edits";
 import { forward, forwarding, SERVICES } from "../test/forward";
 import { releaseList, releasing } from "../test/helm";
+import { debugging } from "../test/debug";
 import { shelling } from "../test/exec";
 import { terminals, withTerminalLayout } from "../test/terminal";
 import { TextStandIn, type StandInProps } from "../test/textStandIn";
 import { settle } from "../test/workbench";
 import {
+  debugUri,
   diffUri,
   draftUri,
   execUri,
@@ -83,6 +85,7 @@ afterEach(() => {
 const PODS = { group: "", version: "v1", resource: "pods" };
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
 const POD = "payments-api-7f9c8d6b5-h8lbx";
+const DEBUGGED = { space: "prod-eu", namespace: "payments", pod: POD };
 
 type Keys = Readonly<Record<string, boolean | number | string>>;
 
@@ -328,6 +331,49 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
           "A shell cannot be resumed; Start opens a new one.",
         ),
       keys: () => ({ "exec.ended": true }),
+    },
+  },
+  debug: {
+    script: (fake) => {
+      debugging(fake);
+    },
+    open: (workbench) => opening(workbench, debugUri(DEBUGGED)),
+    focused: () => ({ "debug.ended": true }),
+    press: {
+      on: (content) =>
+        within(content).getByText(
+          "Any image with a shell. The cluster pulls it.",
+        ),
+      keys: () => ({ "debug.ended": true }),
+    },
+  },
+  "debug, on a pod that takes none": {
+    kind: "debug",
+    script: (fake) => {
+      fake.refuse("debug_containers", "debug.unsupported-pod", "Static");
+    },
+    open: (workbench) => opening(workbench, debugUri(DEBUGGED)),
+    focused: () => ({ "debug.ended": true }),
+    press: {
+      on: (content) => within(content).getByText("Static"),
+      keys: () => ({ "debug.ended": true }),
+    },
+  },
+  "debug, started": {
+    kind: "debug",
+    script: (fake) => {
+      debugging(fake);
+    },
+    open: async (workbench) => {
+      const uri = await opening(workbench, debugUri(DEBUGGED));
+      click(within(contentOf(uri)).getByRole("button", { name: "Start" }));
+      await settle(10);
+      return uri;
+    },
+    focused: () => ({ "debug.ended": false }),
+    press: {
+      on: (content) => shellContainer(content),
+      keys: () => ({ "debug.ended": false }),
     },
   },
   terminal: {

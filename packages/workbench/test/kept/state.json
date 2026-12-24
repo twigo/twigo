@@ -63,6 +63,10 @@
     }
   },
   "spaces": {
+    "debug/image": {
+      "version": 1,
+      "value": "registry.example.com/tools:1.4"
+    },
     "editors": {
       "version": 1,
       "value": {

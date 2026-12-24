@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Environment, Gvr, HelmPart, IpcError, Mode, Namespaces, ObjectRef, PreviewId, ShellKind,
-    ShellTarget, SubscriptionId,
+    DebugRights, DebugSession, Environment, Gvr, HelmPart, IpcError, Mode, Namespaces, ObjectRef,
+    PreviewId, ShellKind, ShellTarget, SubscriptionId,
 };
 
 /// An object of a space, by its resource as discovery names it.
@@ -92,6 +92,13 @@ pub enum PlanRequest {
     Shell {
         target: ShellTarget,
         kind: ShellKind,
+    },
+    /// Adds a debug container of `image` to a pod and opens a shell in it,
+    /// as `kubectl debug` does. `target` names the container it looks into.
+    Debug {
+        target: ShellTarget,
+        image: String,
+        rights: DebugRights,
     },
     /// Sets the person's mode for a context, none for what its locks say
     /// (ARCHITECTURE 6.4). Refused under the admin's policy file.
@@ -231,6 +238,7 @@ pub enum OperationEvent {
         tty: bool,
         /// Whether what is typed reaches the process, as `tty` goes.
         stdin: bool,
+        debug: Option<DebugSession>,
     },
     Failed {
         error: IpcError,

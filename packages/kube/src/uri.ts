@@ -314,6 +314,18 @@ export function openedUri(space: string, opening: Opening): string {
   }
 }
 
+/** `?n=2`, which tells a second tab on one thing from the first, which has none. */
+function numberQuery(n: number | undefined): URLSearchParams {
+  const query = new URLSearchParams();
+  if (n !== undefined) query.set("n", String(n));
+  return query;
+}
+
+function readNumber(query: URLSearchParams): { n?: number } {
+  const n = query.get("n");
+  return n !== null && /^([2-9]|[1-9]\d+)$/.test(n) ? { n: Number(n) } : {};
+}
+
 export const EXEC_KIND = "exec";
 
 /**
@@ -336,8 +348,7 @@ const EXEC: Kind<Fields<ExecInput>> = {
   name: EXEC_KIND,
   shareable: false,
   format: ({ namespace, pod, container, n, attach }) => {
-    const query = new URLSearchParams();
-    if (n !== undefined) query.set("n", String(n));
+    const query = numberQuery(n);
     if (attach === true) query.set("attach", "1");
     return { path: [namespace, pod, container], query };
   },
@@ -345,12 +356,11 @@ const EXEC: Kind<Fields<ExecInput>> = {
     const [namespace = "", pod = "", container = ""] = parts;
     if (parts.length !== 3 || !namespace || !pod || !container)
       return undefined;
-    const n = query.get("n");
     return {
       namespace,
       pod,
       container,
-      ...(n !== null && /^([2-9]|[1-9]\d+)$/.test(n) && { n: Number(n) }),
+      ...readNumber(query),
       ...(query.get("attach") === "1" && { attach: true }),
     };
   },
@@ -362,6 +372,44 @@ export function execUri({ space, ...shell }: ExecInput): string {
 
 export function parseExecUri(uri: string): ExecInput | undefined {
   return readIn(EXEC, uri);
+}
+
+export const DEBUG_KIND = "debug";
+
+/**
+ * A debug container of a pod, a tab of the panel (ARCHITECTURE 4.3, 4.6):
+ * `twigo://<space>/debug/<namespace>/<pod>`, `?n=2` for a second one. What
+ * it runs and which container it looks into are chosen in the tab.
+ */
+export interface DebugInput {
+  readonly space: string;
+  readonly namespace: string;
+  readonly pod: string;
+  /** Which debug tab of the pod: absent for the first, 2 and up for the others. */
+  readonly n?: number;
+}
+
+const DEBUG: Kind<Fields<DebugInput>> = {
+  name: DEBUG_KIND,
+  shareable: false,
+  format: ({ namespace, pod, n }) => ({
+    path: [namespace, pod],
+    query: numberQuery(n),
+  }),
+  parse: ({ path: parts, query }) => {
+    const [namespace = "", pod = ""] = parts;
+    return parts.length === 2 && namespace && pod
+      ? { namespace, pod, ...readNumber(query) }
+      : undefined;
+  },
+};
+
+export function debugUri({ space, ...debug }: DebugInput): string {
+  return formatIn(DEBUG, space, debug);
+}
+
+export function parseDebugUri(uri: string): DebugInput | undefined {
+  return readIn(DEBUG, uri);
 }
 
 export const FORWARD_KIND = "forward";
@@ -700,6 +748,7 @@ export const KINDS: readonly {
   HELM_LIST,
   LOGS,
   EXEC,
+  DEBUG,
   TERMINAL,
   FORWARD,
   FORWARDS,

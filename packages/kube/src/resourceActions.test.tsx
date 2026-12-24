@@ -18,6 +18,7 @@ import { notify } from "@twigo/ui";
 import type { Lookup } from "@twigo/workbench";
 import { tabsIn, toastWords } from "@twigo/workbench/testing";
 import { serving } from "../test/cluster";
+import { debugging } from "../test/debug";
 import { mountKube, openList } from "../test/fake";
 import { hoverIcons, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -112,6 +113,70 @@ test("s on a pod's row opens its shell through k8s.shell.open, and means nothing
   expect(
     other.mock.calls.filter(([command]) => command.startsWith("k8s.shell.")),
   ).toEqual([]);
+});
+
+async function shiftD(uri: string, script?: (fake: FakeBackend) => void) {
+  const fake = cluster();
+  script?.(fake);
+  const workbench = await openInStaging(fake, uri);
+  const main = await selectFirst();
+  const execute = vi.spyOn(workbench.commands, "execute");
+  fireEvent.keyDown(main, { code: "KeyD", key: "D", shiftKey: true });
+  await settle(4);
+  return execute.mock.calls.map(([command]) => command);
+}
+
+test("⇧D opens a pod's debug form, drains a node, and means nothing on a deployment", async () => {
+  expect(await shiftD("twigo://staging/list/v1/pods", debugging)).toEqual([
+    "k8s.resource.debug",
+    "k8s.debug.open",
+  ]);
+  expect(tabsIn("panel")).toEqual([
+    expect.stringMatching(/^twigo:\/\/staging\/debug\/[^/]+\/[^/]+$/),
+  ]);
+  cleanup();
+  expect(
+    await shiftD("twigo://staging/list/v1/nodes", (fake) => {
+      fake.action(plan({ question: "Drain it?" }));
+    }),
+  ).toEqual(["k8s.node.drain"]);
+  cleanup();
+  expect(await shiftD("twigo://staging/list/apps/v1/deployments")).toEqual([]);
+});
+
+test("a debug container needs the patch, the attach and the shell RBAC refuses, in that order", async () => {
+  const workbench = await mountKube();
+  const pod = (refused: readonly string[]) =>
+    rowOf(
+      "pods",
+      "Pod",
+      Object.fromEntries(
+        refused.map((verb) => [`resource.capability.${verb}`, false]),
+      ),
+    );
+  const patch =
+    "You may not patch pods/ephemeralcontainers, which the edit and admin roles do not name";
+  for (const [refused, reason] of [
+    [[], undefined],
+    [["patch/ephemeralcontainers", "get/exec"], patch],
+    [["patch"], undefined],
+    [
+      ["get/attach", "get/exec"],
+      "You may not get pods/attach; Twigo needs get, kubectl's SPDY only create",
+    ],
+    [
+      ["create/exec"],
+      "From Kubernetes 1.35 a debug container also needs create on pods/exec",
+    ],
+  ] as const) {
+    const lookup = pod(refused);
+    const asks: Lookup = (key) =>
+      key === "cluster.streamNeedsCreate" ? true : lookup(key);
+    expect(workbench.commands.reason("k8s.resource.debug", asks)).toBe(reason);
+    expect(workbench.commands.enabled("k8s.resource.debug", asks)).toBe(
+      reason === undefined,
+    );
+  }
 });
 
 test("⌘⌫ on a row asks the bus to delete it, and its dialog names the cluster", async () => {

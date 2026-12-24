@@ -45,6 +45,49 @@ pub enum ShellKind {
     Attach,
 }
 
+/// The containers of a pod that a debug container may look into, its init
+/// containers after its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DebugContainers {
+    pub containers: Vec<DebugContainer>,
+    /// The one its `kubectl.kubernetes.io/default-container` annotation
+    /// names, else the first of `containers`.
+    pub default: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugContainer {
+    pub name: String,
+    /// Whether it runs, and not since a restart of the last ten minutes: a
+    /// debug container sees the processes and the files of one that does,
+    /// and gets the variables and the volumes of one that does not.
+    pub steady: bool,
+    /// Whether the cluster says which user it runs as. A debug container
+    /// with its rights runs as the user of its own image where it does not.
+    pub user_known: bool,
+}
+
+/// What a debug container may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DebugRights {
+    /// What the container it looks into may: its security context and its
+    /// user.
+    Same,
+    /// Root, with the capability to trace processes.
+    Root,
+}
+
+/// The debug container a session's shell runs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DebugSession {
+    pub container: String,
+    /// Where it finds the files of the container it looks into; none for one
+    /// that does not run, or whose first process is not the pod's own.
+    pub files: Option<String>,
+}
+
 /// Starts the session a plan's run answered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct OpenShell {
@@ -88,6 +131,12 @@ pub struct ShellAck {
 pub enum ShellEvent {
     /// Waits for a place among the cluster's sessions (ARCHITECTURE 3.2).
     Queued,
+    /// Waits for the kubelet to start its debug container, for `reason`, in
+    /// the kubelet's words; it says no reason at first.
+    Starting {
+        reason: Option<String>,
+        message: Option<String>,
+    },
     Connecting,
     Running,
     Ended {

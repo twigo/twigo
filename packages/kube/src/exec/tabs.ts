@@ -23,10 +23,10 @@ export class ExecTab extends ShellTerminal {
     super(options, changed, session);
   }
 
-  protected override runningWords(stdin: boolean): string | undefined {
-    return this.input.attach === true
-      ? attached(this.input.container, stdin)
-      : undefined;
+  protected override running(stdin: boolean): void {
+    if (this.input.attach === true) {
+      this.say([attached(this.input.container, stdin)]);
+    }
   }
 }
 

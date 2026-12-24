@@ -79,7 +79,13 @@ export function shelling(
     });
   });
   fake.reply("command_execute", (_request, stream) => {
-    stream.push({ state: "session", id: ++sessions, tty: true, stdin: true });
+    stream.push({
+      state: "session",
+      id: ++sessions,
+      tty: true,
+      stdin: true,
+      debug: null,
+    });
     return null;
   });
   fake.reply("shell_open", (_request, stream) => {

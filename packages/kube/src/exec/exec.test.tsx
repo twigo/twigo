@@ -503,6 +503,27 @@ test("an ending is worded in the tab's actions with Restart there", async () => 
   screen.getByRole("button", { name: "Restart Shell" });
 });
 
+test("a container with no shell is offered a debug container that looks into it, and one that ended otherwise is not", async () => {
+  const { workbench, open } = await mounted({ session: NO_SHELL });
+  await open("qa", ONE);
+  await settle(10);
+  const execute = vi.spyOn(workbench.commands, "execute");
+  fireEvent.click(screen.getByRole("button", { name: "Debug…" }));
+  expect(execute).toHaveBeenCalledWith("k8s.debug.open", expect.any(Function), {
+    space: "qa",
+    gvr: PODS,
+    namespace: NAMESPACE,
+    name: POD,
+    container: "api",
+  });
+  cleanup();
+
+  const failed = await mounted({ session: FORBIDDEN });
+  await failed.open("qa", ONE);
+  await settle(10);
+  expect(screen.queryByRole("button", { name: "Debug…" })).toBeNull();
+});
+
 test("Restart asks again and starts a new session in the same tab", async () => {
   const { workbench, tabs, open } = await mounted({ session: NO_SHELL });
   await open("qa", ONE);

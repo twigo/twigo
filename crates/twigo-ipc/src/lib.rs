@@ -103,8 +103,9 @@ pub use settings::{
     Placed, SaveUserFile, Settings, UserFile, UserFileSaved, UserFileText, UserRule,
 };
 pub use shell::{
-    OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,
-    ShellMessage, ShellPod, ShellResize, ShellTarget,
+    DebugContainer, DebugContainers, DebugRights, DebugSession, OpenShell, ShellAck,
+    ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind, ShellMessage, ShellPod,
+    ShellResize, ShellTarget,
 };
 pub use space::{
     Catalog, CatalogFailure, Context, ContextColor, Space, SpaceScope, SpaceTrouble, Trouble,

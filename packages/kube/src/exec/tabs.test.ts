@@ -3,7 +3,12 @@ import type { CommandName, ShellEnd, ShellMessage } from "@twigo/protocol";
 import { srgbHex } from "@twigo/ui";
 import { execUri, type ExecInput } from "../uri";
 import { fakeShells } from "../../test/fake";
-import { enter, sized, withTerminalLayout } from "../../test/terminal";
+import {
+  enter,
+  scrollback,
+  sized,
+  withTerminalLayout,
+} from "../../test/terminal";
 import { ExecTabs, type ExecSession, type WebglRenderer } from "./tabs";
 import { attached } from "./words";
 
@@ -102,26 +107,6 @@ function setup(
   };
 }
 
-const text = (tab: {
-  term: {
-    buffer: {
-      active: {
-        length: number;
-        getLine: (
-          i: number,
-        ) => { translateToString: (t: boolean) => string } | undefined;
-      };
-    };
-  };
-}) => {
-  const lines: string[] = [];
-  const { active } = tab.term.buffer;
-  for (let i = 0; i < active.length; i++) {
-    lines.push(active.getLine(i)?.translateToString(true) ?? "");
-  }
-  return lines.join("\n");
-};
-
 const bytes = (output: string) => new TextEncoder().encode(output).buffer;
 
 test("the session opens once the terminal is mounted and fitted, with its size", async () => {
@@ -203,7 +188,7 @@ test("the terminal survives a remount: its element moves and nothing restarts", 
   expect(tab.host).toBe(element);
   expect(tab.host.parentElement).toBe(second);
   expect(tab.term).toBe(term);
-  expect(text(tab)).toContain("hello");
+  expect(scrollback(tab)).toContain("hello");
   expect(opens()).toHaveLength(1);
   expect(calls.filter(({ command }) => command === "shell_close")).toEqual([]);
 });
@@ -289,7 +274,7 @@ test("a hidden tab goes on parsing and acknowledging what its session writes", a
   opens()[0]?.push({ state: "running" });
   opens()[0]?.push(bytes("while hidden\r\n"));
   await vi.advanceTimersByTimeAsync(50);
-  expect(text(tab)).toContain("while hidden");
+  expect(scrollback(tab)).toContain("while hidden");
   expect(sent("shell_ack")).toEqual([{ id: 7, bytes: 14 }]);
 });
 
@@ -327,10 +312,10 @@ test("an attach to a process with no terminal and no stdin draws its lines from 
   opens()[0]?.push({ state: "running" });
   opens()[0]?.push(bytes("first\nsecond\n"));
   await vi.advanceTimersByTimeAsync(10);
-  const lines = text(tab).split("\n");
+  const lines = scrollback(tab).split("\n");
   expect(lines).toContain("first");
   expect(lines).toContain("second");
-  expect(squeezed(text(tab))).toContain(squeezed(attached("api", false)));
+  expect(squeezed(scrollback(tab))).toContain(squeezed(attached("api", false)));
   expect(tab.term.modes.showCursor).toBe(false);
   const textarea = tab.term.textarea;
   if (!textarea) throw new Error("no textarea");
@@ -362,8 +347,8 @@ test("an attach to a process with a terminal and stdin says that what is typed r
   opens()[0]?.push({ state: "running" });
   opens()[0]?.push(bytes("first\nsecond"));
   await vi.advanceTimersByTimeAsync(10);
-  expect(squeezed(text(tab))).toContain(squeezed(attached("api", true)));
-  expect(text(tab).split("\n")).toContain("     second");
+  expect(squeezed(scrollback(tab))).toContain(squeezed(attached("api", true)));
+  expect(scrollback(tab).split("\n")).toContain("     second");
   const textarea = tab.term.textarea;
   if (!textarea) throw new Error("no textarea");
   textarea.dispatchEvent(enter());
@@ -376,7 +361,7 @@ test("a shell says nothing of an attach", async () => {
   const tab = await mounted();
   opens()[0]?.push({ state: "running" });
   await vi.advanceTimersByTimeAsync(10);
-  expect(text(tab)).not.toContain("Attached");
+  expect(scrollback(tab)).not.toContain("Attached");
 });
 
 test("typed keys and pastes go to the session in bytes, and the keys of a bound chord stay with the workbench", async () => {
@@ -486,9 +471,9 @@ test.each<[ShellEnd, string]>([
     opens()[0]?.push(bytes("output\r\n"));
     opens()[0]?.push({ state: "ended", end });
     await vi.advanceTimersByTimeAsync(50);
-    const scrollback = text(tab);
-    expect(scrollback).toContain(`output\n\n${words}`);
-    expect(scrollback.split(words).length).toBe(2);
+    const said = scrollback(tab);
+    expect(said).toContain(`output\n\n${words}`);
+    expect(said.split(words).length).toBe(2);
     expect(tab.getStatus()).toEqual({ state: "ended", end });
     expect(tab.term.options.disableStdin).toBe(true);
     expect(tab.live).toBe(false);
@@ -502,7 +487,7 @@ test("a session that ends in the alternate screen leaves it for the words, and o
   opens()[0]?.push(bytes("plain\r\n"));
   opens()[0]?.push({ state: "ended", end: { reason: "exited", code: 0 } });
   await vi.advanceTimersByTimeAsync(50);
-  expect(text(tab).split("\n").slice(0, 3)).toEqual([
+  expect(scrollback(tab).split("\n").slice(0, 3)).toEqual([
     "plain",
     "",
     "Session ended.",
@@ -536,7 +521,7 @@ test("a restart closes what ended, opens a new session at the terminal's size an
   ]);
   expect(tab.getStatus()).toEqual({ state: "connecting" });
   expect(tab.term.options.disableStdin).toBe(false);
-  expect(text(tab)).toContain("first");
+  expect(scrollback(tab)).toContain("first");
   expect(tab.live).toBe(true);
 });
 

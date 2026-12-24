@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use twigo_ipc::{
-    BlockReason, Discovered, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
-    IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
-    ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
+    BlockReason, DebugRights, Discovered, DraftId, Environment, ErrorCode, ErrorKind, Execute,
+    Friction, IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest,
+    RequestClass, ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
@@ -2034,7 +2034,7 @@ async fn answered(
     let mut session = None;
     until("the run answers a session", || {
         session = told.lock().unwrap().iter().find_map(|event| match event {
-            OperationEvent::Session { id, tty, stdin } => Some((*id, *tty, *stdin)),
+            OperationEvent::Session { id, tty, stdin, .. } => Some((*id, *tty, *stdin)),
             _ => None,
         });
         session.is_some()
@@ -2935,6 +2935,147 @@ async fn a_relock_ends_a_session_whose_upgrade_is_under_way() {
         .unwrap();
     until("it ends visibly", || ended(&told).is_some()).await;
     assert_eq!(ended(&told), Some(ShellEnd::Relocked));
+}
+
+const SCHEDULED: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1","uid":"u-1","resourceVersion":"7"},"spec":{"nodeName":"node-1","containers":[{"name":"app"}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","state":{"running":{}}}]}}"#;
+const REPLACED: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1","uid":"u-2","resourceVersion":"9"},"spec":{"nodeName":"node-1","containers":[{"name":"app"}]},"status":{"phase":"Running"}}"#;
+
+fn debug_of(container: &str) -> PlanRequest {
+    let PlanRequest::Shell { mut target, .. } = shell_of(ShellKind::Shell) else {
+        unreachable!();
+    };
+    target.container = container.to_owned();
+    PlanRequest::Debug {
+        target,
+        image: "busybox:1.37".to_owned(),
+        rights: DebugRights::Same,
+    }
+}
+
+const GET_POD: &str = "GET /api/v1/namespaces/shop/pods/web-1";
+const ADD: &str = "PATCH /api/v1/namespaces/shop/pods/web-1/ephemeralcontainers";
+
+#[tokio::test]
+async fn a_debug_container_is_added_only_as_its_plan_runs_and_its_shell_is_parked() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pod_server(SCHEDULED, false);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::Guarded).await;
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    assert_eq!(plan.friction, Friction::Confirm);
+    assert_eq!(server.lines(), [GET_POD]);
+
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, request, send).await.unwrap();
+    let mut debug = None;
+    until("the run answers a session", || {
+        debug = told.lock().unwrap().iter().find_map(|event| match event {
+            OperationEvent::Session { debug, .. } => debug.clone(),
+            _ => None,
+        });
+        debug.is_some()
+    })
+    .await;
+    let debug = debug.unwrap();
+    assert!(debug.container.starts_with("debugger-"), "{debug:?}");
+    assert_eq!(debug.files.as_deref(), Some("/proc/1/root"));
+    let sent = server.lines();
+    assert_eq!(sent[..3], [GET_POD, GET_POD, ADD]);
+    assert_eq!(sessions(&server), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn read_only_refuses_a_debug_container_before_anything_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pod_server(SCHEDULED, false);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::ReadOnly).await;
+    let refused = core
+        .command_plan(&window, debug_of("app"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Permissions);
+    assert_eq!(server.lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_debug_container_for_a_container_the_pod_lacks_is_no_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pod_server(SCHEDULED, false);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::ReadWrite).await;
+    let refused = core
+        .command_plan(&window, debug_of("gone"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ShellNoContainer);
+}
+
+#[tokio::test]
+async fn a_pod_replaced_since_the_plan_gets_no_debug_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = scripted(|line, before| match (line, before) {
+        (GET_POD, 0) => (200, SCHEDULED),
+        _ => (200, REPLACED),
+    });
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::ReadWrite).await;
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, request, send).await.unwrap();
+    until("it fails", || {
+        told.lock().unwrap().iter().any(|event| {
+            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::ActionObjectChanged)
+        })
+    })
+    .await;
+    assert_eq!(server.lines(), [GET_POD, GET_POD]);
+}
+
+#[tokio::test]
+async fn a_debug_container_is_added_only_with_a_place_for_its_session_which_goes_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pod_server(SCHEDULED, false);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
+    in_mode(&core, Mode::ReadWrite).await;
+    let clients = core.hub.clients("kind-a").await.unwrap();
+    let mut others: Vec<_> =
+        std::iter::from_fn(|| clients.try_admit(twigo_kube::client::Class::Session)).collect();
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, request, send).await.unwrap();
+    until("it fails", || {
+        told.lock().unwrap().iter().any(|event| {
+            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::SessionNoPlace)
+        })
+    })
+    .await;
+    assert_eq!(server.lines(), [GET_POD]);
+
+    others.pop();
+    let held = || clients.usage().borrow().sessions.held;
+    let plan = core.command_plan(&window, debug_of("app")).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
+    assert_eq!(held(), others.len() + 1);
+    window.shell_close(id).unwrap();
+    assert_eq!(held(), others.len());
 }
 
 #[tokio::test]

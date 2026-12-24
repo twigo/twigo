@@ -56,7 +56,7 @@ fn exit_code(status: &Status) -> Option<i32> {
 /// What a runtime says of a shell the container does not have: runc's words
 /// and crun's. A bare `no such file or directory` is not among them, since the
 /// API server's own leg to a node says it too.
-fn no_executable(message: &str) -> bool {
+pub(super) fn no_executable(message: &str) -> bool {
     message.contains("executable file") && message.contains("not found")
 }
 

@@ -332,7 +332,7 @@ test("a tab says the namespaces its editor owns after its title, in its name too
   expect(shows(undefined)).toEqual({ name: "pods", cut: [] });
 });
 
-test("a session's tab says how the session stands: nothing while it runs, a pulse while it connects, ended after its title, an error dot once it failed, and it follows the session", async () => {
+test("a session's tab says how the session stands: nothing while it runs, a pulse while it connects, ended after its title, an error dot once it failed, each in its name too, and it follows the session", async () => {
   const workbench = await testWorkbench(createFake());
   const states = new Map<string, SessionState>([
     ["run", "running"],
@@ -364,6 +364,8 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
   const stated = (host: string) =>
     tab(host).querySelector<HTMLElement>("[data-session]")?.dataset.session;
 
+  const named = (host: string) => tab(host).getAttribute("aria-label");
+
   expect(stated("run")).toBe("running");
   expect(tab("run").textContent).toBe("run");
   expect(dot("run")).toBeNull();
@@ -371,14 +373,21 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
   expect(dot("connect")?.getAttribute("aria-label")).toBe("Connecting");
   expect(dot("connect")?.className).toContain("animate-pulse");
 
-  expect(tab("end").textContent).toBe("endended");
+  expect(tab("end").textContent).toBe("end ended");
   expect(dot("end")).toBeNull();
   expect(stated("end")).toBe("ended");
 
   expect(dot("fail")?.getAttribute("aria-label")).toBe("Failed");
   expect(dot("fail")?.className).toContain("bg-error");
   expect(dot("fail")?.className).not.toContain("animate-pulse");
-  expect(tab("fail").textContent).toBe("fail");
+  expect(tab("fail").textContent.trim()).toBe("fail");
+
+  expect(["run", "connect", "end", "fail"].map(named)).toEqual([
+    "run",
+    "connect Connecting",
+    "end ended",
+    "fail Failed",
+  ]);
 
   const after = (host: string) =>
     tab(host).querySelector("[data-preview]")?.nextElementSibling;
@@ -393,7 +402,17 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
     changes.emit();
   });
   expect(dot("connect")).toBeNull();
-  expect(tab("run").textContent).toBe("runended");
+  expect(tab("run").textContent).toBe("run ended");
+  expect(named("connect")).toBe("connect");
+  expect(named("run")).toBe("run ended");
+
+  await act(() =>
+    workbench.commands.execute(
+      "workbench.action.moveEditorToRightGroup",
+      workbench.keys.lookup(null),
+    ),
+  );
+  expect(named("fail")).toBe("fail Failed");
 });
 
 test("an empty editor area shows the first watermark whose when holds, else its key hints", async () => {
@@ -1259,7 +1278,12 @@ test("the permanent editor's row in the tab overflow list is named once, by its 
     render(
       <EditorTab
         {...({
-          api: { id: HOME, title: "Home" },
+          api: {
+            id: HOME,
+            title: "Home",
+            group: { id: "1" },
+            onDidGroupChange: () => ({ dispose: () => undefined }),
+          },
           params: { uri: HOME, preview: false },
           tabLocation,
         } as unknown as IDockviewPanelHeaderProps)}

@@ -26,12 +26,13 @@ import {
   terminals as scriptTerminals,
   withTerminalLayout,
 } from "../test/terminal";
+import { createDebugTabs } from "./debug/register";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerLogs } from "./logs/register";
 import { LogsTabs } from "./logs/state";
 import { createTerminalTabs, registerTerminals } from "./terminal/register";
 import { registerSessions } from "./sessions";
-import { execUri, logsUri, terminalUri } from "./uri";
+import { debugUri, execUri, logsUri, terminalUri } from "./uri";
 
 withScreenSize(1400);
 withTerminalLayout();
@@ -64,12 +65,13 @@ async function mounted(script: Parameters<typeof shelling>[1] = {}) {
   const workbench = await testWorkbench(fake);
   const logs = new LogsTabs(fake, workbench.frames);
   const shells = createExecTabs(workbench);
+  const debugs = createDebugTabs(workbench);
   const terminals = createTerminalTabs(workbench);
   const paths = bareTabPaths(workbench);
   registerLogs(workbench, logs, paths);
   registerExec(workbench, shells, paths);
   registerTerminals(workbench, terminals, paths);
-  registerSessions(workbench, { logs, shells, terminals });
+  registerSessions(workbench, { logs, shells, debugs, terminals });
   await act(() => workbench.spaces.open(SPACE));
   act(() => {
     workbench.spaces.select(SPACE);
@@ -93,7 +95,17 @@ async function mounted(script: Parameters<typeof shelling>[1] = {}) {
           (command) => command === "shell_close" || command === "logs_close",
         );
   };
-  return { workbench, logs, shells, terminals, run, panel, closed, fake };
+  return {
+    workbench,
+    logs,
+    shells,
+    debugs,
+    terminals,
+    run,
+    panel,
+    closed,
+    fake,
+  };
 }
 
 const inPanel = () => {
@@ -137,8 +149,8 @@ test("hiding the panel ends no session, and its tabs and sessions are there when
   expect(workbench.editors.activeIn("panel")).toBeDefined();
 });
 
-test("closing a cluster ends its logs, shells and terminals, one still on its way among them, and another cluster's run on", async () => {
-  const { workbench, logs, shells, terminals, run, closed, fake } =
+test("closing a cluster ends its logs, shells, debug containers and terminals, one still on its way among them, and another cluster's run on", async () => {
+  const { workbench, logs, shells, debugs, terminals, run, closed, fake } =
     await mounted();
   const show = async (space: string) => {
     act(() => {
@@ -152,6 +164,15 @@ test("closing a cluster ends its logs, shells and terminals, one still on its wa
   await run("k8s.terminal.new");
   await run("k8s.shell.open", { ...TARGET, container: "api" });
   await run("k8s.logs.open", TARGET);
+  const pod = { space: SPACE, namespace: "auth", pod: TARGET.name };
+  act(() => {
+    debugs.start(debugUri(pod), pod, {
+      id: 5,
+      tty: true,
+      stdin: true,
+      debug: { container: "debugger-x7k2p", files: null },
+    });
+  });
   const late = fake.hold("terminal_create");
   act(() => {
     void workbench.commands.execute(
@@ -177,7 +198,9 @@ test("closing a cluster ends its logs, shells and terminals, one still on its wa
     "shell_close",
     "shell_close",
     "shell_close",
+    "shell_close",
   ]);
+  expect(debugs.list()).toEqual([]);
   expect(
     terminals.list().map(([, tab]) => [tab.input.space, tab.live]),
   ).toEqual([["prod-eu", true]]);

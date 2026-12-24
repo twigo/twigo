@@ -14,11 +14,13 @@ use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
 use twigo_cache::fake::Fake as Cluster;
+use twigo_cache::hub::{Hub, Subscription};
+use twigo_cache::object::Object;
 use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent, ShellMessage};
-use twigo_kube::client::{Budgets, Clients, Pipe};
+use twigo_kube::client::{Budgets, Class, Clients, Pipe};
 
 use super::connect::{Connect, Connected};
-use super::{Join, Session, Spec};
+use super::{Added, Join, Session, Spec};
 use crate::flow::{FRAME_MAX, GATHER};
 use crate::refused;
 
@@ -98,6 +100,7 @@ fn harness(spec: Spec, clients: Arc<Clients>, connect: Box<dyn Connect>) -> Harn
         Arc::clone(&clients),
         spec,
         relocked.map(|_| ShellEnd::Relocked).boxed(),
+        None,
         connect,
     );
     Harness {
@@ -715,6 +718,7 @@ async fn dropping_a_session_still_connecting_releases_its_permit_at_once() {
         clients,
         spec(true, true),
         futures::future::pending().boxed(),
+        None,
         Box::new(NeverConnects),
     );
     session.open(80, 24, |_| true).unwrap();
@@ -754,6 +758,7 @@ async fn over_the_budget_it_says_queued_then_connecting_once_a_place_frees() {
         first_clients,
         spec(true, true),
         relocked.map(|_| ShellEnd::Relocked).boxed(),
+        None,
         Box::new(Fake(Mutex::new(Some(Ok(second_to))))),
     );
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -1161,4 +1166,286 @@ async fn a_window_gone_ends_the_session() {
         .unwrap();
     settle().await;
     assert_eq!(harness.held(), 0);
+}
+
+/// Hands out the hold's connection, then the shell's, and keeps what each
+/// was asked for.
+struct Both {
+    asked: Arc<Mutex<Vec<Spec>>>,
+    connections: Mutex<Vec<Connected>>,
+}
+
+impl Connect for Both {
+    fn connect(&self, spec: &Spec) -> BoxFuture<'static, Result<Connected, kube::Error>> {
+        self.asked.lock().unwrap().push(spec.clone());
+        ready(Ok(self.connections.lock().unwrap().remove(0))).boxed()
+    }
+}
+
+const DEBUGGER: &str = "debugger-x7k2p";
+const UID: &str = "6f1d";
+
+struct Debugging {
+    harness: Harness,
+    cluster: Cluster,
+    _hub: Hub,
+    asked: Arc<Mutex<Vec<Spec>>>,
+    hold: Process,
+    /// Ends once the hold's connection is dropped.
+    held: oneshot::Receiver<()>,
+    shell: Process,
+}
+
+fn put(cluster: &Cluster, status: serde_json::Value) {
+    put_as(cluster, UID, status);
+}
+
+fn put_as(cluster: &Cluster, uid: &str, status: serde_json::Value) {
+    cluster.put(
+        "",
+        "pods",
+        Some("ns"),
+        serde_json::json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "web-1", "namespace": "ns", "uid": uid },
+            "status": status,
+        }),
+    );
+}
+
+fn debugger(state: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "phase": "Running",
+        "ephemeralContainerStatuses": [
+            { "name": "debugger-older", "state": { "running": {} } },
+            { "name": DEBUGGER, "state": state },
+        ],
+    })
+}
+
+fn watched(hub: &Hub) -> Subscription<Object> {
+    let resource = twigo_kinds::PODS.resource();
+    hub.object("kind-a", resource, Some("ns".to_owned()), "web-1")
+        .unwrap()
+}
+
+fn debugging(cluster: Cluster) -> Debugging {
+    let (hub, clients) = cluster.hub(Budgets::default());
+    debugging_on(cluster, hub, clients)
+}
+
+fn debugging_on(cluster: Cluster, hub: Hub, clients: Arc<Clients>) -> Debugging {
+    let pod = watched(&hub);
+    let (relock, relocked) = oneshot::channel();
+    let (mut to_hold, hold) = connected(false);
+    let (holds, held) = oneshot::channel::<()>();
+    to_hold.held = Box::new(holds);
+    let (to_shell, shell) = connected(true);
+    let asked = Arc::default();
+    let session = Session::parked(
+        Arc::clone(&clients),
+        Spec::shell("ns".to_owned(), "web-1".to_owned(), DEBUGGER.to_owned()),
+        relocked.map(|_| ShellEnd::Relocked).boxed(),
+        Some(Added {
+            pod,
+            uid: UID.to_owned(),
+            place: clients.try_admit(Class::Session).unwrap(),
+        }),
+        Box::new(Both {
+            asked: Arc::clone(&asked),
+            connections: Mutex::new(vec![to_hold, to_shell]),
+        }),
+    );
+    let harness = Harness {
+        session,
+        clients,
+        frames: Arc::default(),
+        relock: Some(relock),
+    };
+    harness.open(80, 24);
+    Debugging {
+        harness,
+        cluster,
+        _hub: hub,
+        asked,
+        hold,
+        held,
+        shell,
+    }
+}
+
+/// Lets the cluster's changes reach the session.
+async fn told() {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    settle().await;
+}
+
+fn starting(reason: Option<&str>, message: Option<&str>) -> ShellEvent {
+    ShellEvent::Starting {
+        reason: reason.map(str::to_owned),
+        message: message.map(str::to_owned),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_debug_container_s_shell_says_what_it_waits_for_and_opens_once_it_is_held() {
+    let cluster = Cluster::default();
+    put(&cluster, serde_json::json!({ "phase": "Running" }));
+    let mut debugging = debugging(cluster);
+    told().await;
+    let pulling =
+        serde_json::json!({ "waiting": { "reason": "ErrImagePull", "message": "no such host" } });
+    put(&debugging.cluster, debugger(pulling.clone()));
+    told().await;
+    put(&debugging.cluster, debugger(pulling));
+    told().await;
+    assert_eq!(*debugging.asked.lock().unwrap(), Vec::new());
+
+    put(
+        &debugging.cluster,
+        debugger(serde_json::json!({ "running": {} })),
+    );
+    told().await;
+    assert_eq!(
+        debugging.harness.events(),
+        vec![
+            starting(None, None),
+            starting(Some("ErrImagePull"), Some("no such host")),
+            ShellEvent::Connecting,
+            ShellEvent::Running,
+        ]
+    );
+    let asked = debugging.asked.lock().unwrap().clone();
+    let shell = Spec::shell("ns".to_owned(), "web-1".to_owned(), DEBUGGER.to_owned());
+    let hold = Spec {
+        join: Join::Attach,
+        tty: false,
+        ..shell.clone()
+    };
+    assert_eq!(asked, vec![hold, shell]);
+
+    write(&mut debugging.shell, b"/ # ").await;
+    assert_eq!(debugging.harness.outputs(), vec![b"/ # ".to_vec()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_debug_container_is_held_by_a_line_now_and_then_for_as_long_as_its_shell_lasts() {
+    let cluster = Cluster::default();
+    put(&cluster, debugger(serde_json::json!({ "running": {} })));
+    let mut debugging = debugging(cluster);
+    told().await;
+    let mut lines = [0; 8];
+    assert_eq!(debugging.hold.stdin.read(&mut lines).await.unwrap(), 1);
+    assert_eq!(&lines[..1], b"\n");
+    tokio::time::sleep(Duration::from_secs(45)).await;
+    settle().await;
+    assert_eq!(debugging.hold.stdin.read(&mut lines).await.unwrap(), 2);
+
+    assert_eq!(debugging.held.try_recv(), Ok(None));
+
+    debugging.shell.status.send(status(SUCCESS)).unwrap();
+    debugging.shell.stdout.shutdown().await.unwrap();
+    settle().await;
+    assert_eq!(
+        debugging.harness.ended(),
+        Some(ShellEnd::Exited { code: 0 })
+    );
+    assert_eq!(debugging.held.try_recv(), Err(oneshot::Canceled));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_debug_container_that_will_never_run_ends_its_shell_with_why() {
+    let code = |end: Option<ShellEnd>| match end {
+        Some(ShellEnd::Failed { error }) => error.code,
+        other => panic!("{other:?}"),
+    };
+    let ending = async |status: serde_json::Value| {
+        let cluster = Cluster::default();
+        put(&cluster, status);
+        let debugging = debugging(cluster);
+        told().await;
+        assert_eq!(*debugging.asked.lock().unwrap(), Vec::new());
+        debugging.harness.ended()
+    };
+    let missing = r#"exec: "sh": executable file not found in $PATH"#;
+    for state in ["terminated", "waiting"] {
+        let no_shell = serde_json::json!({ state: { "message": missing } });
+        assert_eq!(
+            ending(debugger(no_shell)).await,
+            Some(ShellEnd::NoShell {
+                message: missing.to_owned()
+            }),
+            "{state}"
+        );
+    }
+    let left = serde_json::json!({ "terminated": { "exitCode": 0, "reason": "Completed" } });
+    assert_eq!(
+        code(ending(debugger(left)).await),
+        ErrorCode::DebugContainerEnded
+    );
+    assert_eq!(
+        code(ending(serde_json::json!({ "phase": "Failed" })).await),
+        ErrorCode::ShellPodNotRunning
+    );
+
+    for replaced in [false, true] {
+        let cluster = Cluster::default();
+        put(&cluster, serde_json::json!({ "phase": "Running" }));
+        let debugging = debugging(cluster);
+        told().await;
+        debugging.cluster.delete("pods", Some("ns"), "web-1");
+        if replaced {
+            put_as(
+                &debugging.cluster,
+                "8c2e",
+                serde_json::json!({ "phase": "Running" }),
+            );
+        }
+        told().await;
+        assert_eq!(code(debugging.harness.ended()), ErrorCode::TargetGone);
+        assert_eq!(debugging.harness.held(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_pod_of_the_name_is_waited_past_while_its_watch_lags() {
+    let cluster = Cluster::default();
+    put_as(&cluster, "8c2e", serde_json::json!({ "phase": "Running" }));
+    let (hub, clients) = cluster.hub(Budgets::default());
+    let _details = watched(&hub);
+    told().await;
+    cluster.state().unavailable = usize::MAX;
+    cluster.end_watches();
+    told().await;
+    cluster.delete("pods", Some("ns"), "web-1");
+    put(&cluster, serde_json::json!({ "phase": "Running" }));
+
+    let debugging = debugging_on(cluster, hub, clients);
+    told().await;
+    assert_eq!(debugging.harness.events(), vec![starting(None, None)]);
+    debugging.cluster.state().unavailable = 0;
+    put(
+        &debugging.cluster,
+        debugger(serde_json::json!({ "running": {} })),
+    );
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    settle().await;
+    assert_eq!(
+        debugging.harness.events().last(),
+        Some(&ShellEvent::Running)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relock_ends_the_wait_for_a_debug_container() {
+    let cluster = Cluster::default();
+    put(&cluster, serde_json::json!({ "phase": "Running" }));
+    let mut debugging = debugging(cluster);
+    told().await;
+    debugging.harness.relock();
+    settle().await;
+    assert_eq!(debugging.harness.ended(), Some(ShellEnd::Relocked));
+    assert_eq!(*debugging.asked.lock().unwrap(), Vec::new());
+    assert_eq!(debugging.harness.held(), 0);
 }

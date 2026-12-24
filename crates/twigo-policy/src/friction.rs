@@ -33,8 +33,8 @@ pub enum Risk {
     /// rollback's undo, whose diff is the rollback's read the other way,
     /// while it leaves the annotations that preview read.
     Reviewed,
-    /// A shell or an attach, which a person opens often, so `guarded` asks
-    /// in a dialog rather than for a typed name (6.4).
+    /// A shell, an attach or a debug container, which a person opens often,
+    /// so `guarded` asks in a dialog rather than for a typed name (6.4).
     Shell,
     /// A lasting change of the context's own protection: the context's
     /// access before and after it, as it is first, then under each set of

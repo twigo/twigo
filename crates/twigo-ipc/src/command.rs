@@ -11,8 +11,8 @@ use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
     CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
-    CountKinds, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview,
-    Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
+    CountKinds, DebugContainers, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened,
+    ExecReview, Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
     ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KindCount,
     KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
     MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
@@ -105,6 +105,7 @@ macro_rules! commands {
             $crate::command::HelmCompare,
             $crate::command::SchemaGet,
             $crate::command::ShellContainersGet,
+            $crate::command::DebugContainersGet,
             $crate::command::ShellOpen,
             $crate::command::ShellSendInput,
             $crate::command::ShellSetSize,
@@ -953,6 +954,17 @@ impl Command for ShellContainersGet {
     const NAME: &'static str = "shell_containers";
     type Request = ShellPod;
     type Response = ShellContainers;
+    type Message = NoChannel;
+}
+
+/// The containers of a pod a debug container may look into; refused, in
+/// words, for a pod that can take none.
+pub struct DebugContainersGet;
+
+impl Command for DebugContainersGet {
+    const NAME: &'static str = "debug_containers";
+    type Request = ShellPod;
+    type Response = DebugContainers;
     type Message = NoChannel;
 }
 

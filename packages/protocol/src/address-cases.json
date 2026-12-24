@@ -175,6 +175,20 @@
       }
     },
     {
+      "name": "the first debug container of a pod",
+      "address": "twigo://prod-eu/debug/auth/api-0",
+      "space": "prod-eu",
+      "kind": "debug",
+      "fields": { "namespace": "auth", "pod": "api-0" }
+    },
+    {
+      "name": "a second debug container of a pod",
+      "address": "twigo://prod-eu/debug/auth/api-0?n=2",
+      "space": "prod-eu",
+      "kind": "debug",
+      "fields": { "namespace": "auth", "pod": "api-0", "n": 2 }
+    },
+    {
       "name": "a terminal, numbered within its space",
       "address": "twigo://prod-eu/terminal/3",
       "space": "prod-eu",
@@ -430,6 +444,10 @@
       "name": "a shell with no container",
       "address": "twigo://prod-eu/exec/auth/api-0"
     },
+    {
+      "name": "a debug container with no pod",
+      "address": "twigo://prod-eu/debug/auth"
+    },
     { "name": "terminal 0", "address": "twigo://prod-eu/terminal/0" },
     {
       "name": "a forward id with a leading zero",
@@ -490,6 +508,10 @@
     {
       "name": "a shared link to a shell",
       "address": "twigo:///share/exec/auth/api-0/api?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a debug container",
+      "address": "twigo:///share/debug/auth/api-0?cluster=https%3A%2F%2F10.0.0.1%3A6443"
     },
     {
       "name": "a shared link to a new manifest",

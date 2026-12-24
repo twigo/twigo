@@ -157,7 +157,8 @@ fn pull_policy(image: &str) -> &'static str {
 
 /// The state as one line: a container that serves, a regular one or a
 /// sidecar, is not ready while it runs unready; an init or ephemeral one
-/// that runs is simply running.
+/// that runs is simply running. However an ephemeral one stands, the pod is
+/// none the worse, and what it once was stays until the pod is deleted.
 fn state(status: &Value, role: ContainerRole) -> ContainerState {
     let state = &status["state"];
     let ready = status["ready"].as_bool() == Some(true);
@@ -202,7 +203,11 @@ fn state(status: &Value, role: ContainerRole) -> ContainerState {
     };
     ContainerState {
         text,
-        tone,
+        tone: if role == ContainerRole::Ephemeral {
+            Tone::Neutral
+        } else {
+            tone
+        },
         ready,
         running: state["running"].is_object(),
         restarts: status["restartCount"]
@@ -678,6 +683,33 @@ mod tests {
                 rows(&card),
                 [("Last exit", format!("code 1 (Error) · <{FIRST}>"))]
             );
+        }
+    }
+
+    #[test]
+    fn an_ephemeral_container_says_how_it_stands_in_no_tone_of_trouble() {
+        let spec =
+            json!({ "ephemeralContainers": [{ "name": "debug-1", "image": "busybox:1.37" }] });
+        for (state, text) in [
+            (json!({ "running": {} }), "Running"),
+            (
+                json!({ "waiting": { "reason": "ImagePullBackOff" } }),
+                "Waiting · ImagePullBackOff",
+            ),
+            (
+                json!({ "terminated": terminated(137, "Error", FIRST) }),
+                "Terminated · Error",
+            ),
+        ] {
+            let pod = json!({
+                "metadata": { "namespace": "default" },
+                "status": { "ephemeralContainerStatuses": [{ "name": "debug-1", "state": state }] },
+            });
+            let Some(Block::Containers { containers }) = block(&spec, Some(&pod)) else {
+                panic!("a container");
+            };
+            let said = containers[0].state.as_ref().expect("a state");
+            assert_eq!((said.text.as_str(), said.tone), (text, Tone::Neutral));
         }
     }
 
