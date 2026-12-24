@@ -6,6 +6,7 @@
 
 mod actions;
 pub(crate) mod apply;
+mod debug;
 mod deletes;
 mod helm;
 mod rollback;
@@ -246,7 +247,12 @@ pub fn kubectl(plan: &Plan, kubeconfig: &Path) -> String {
 }
 
 pub fn kubectl_fed(plan: &Plan, kubeconfig: &Path, input: &str) -> String {
-    let mut child = Command::new("sh")
+    fed_in("sh", plan, kubeconfig, input)
+}
+
+/// [`kubectl_fed`] in `shell`.
+pub fn fed_in(shell: &str, plan: &Plan, kubeconfig: &Path, input: &str) -> String {
+    let mut child = Command::new(shell)
         .arg("-c")
         .arg(line(plan))
         .env("KUBECONFIG", kubeconfig)

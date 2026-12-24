@@ -4,6 +4,7 @@
 
 mod apply;
 mod cordon;
+mod debug;
 mod delete;
 mod dependents;
 mod drain;
@@ -27,6 +28,7 @@ pub(crate) use apply::{
     previewing, send, sides, unsure_server,
 };
 pub(crate) use cordon::cordon;
+pub(crate) use debug::{debug, debug_containers};
 pub(crate) use delete::delete;
 pub(crate) use drain::drain;
 pub(crate) use grant::grant;
@@ -379,6 +381,15 @@ pub(crate) fn sentence(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
+}
+
+/// Five characters that make a generated name its own, as apimachinery's
+/// `rand.String` picks them: no vowels, nor what reads as one.
+pub(crate) fn suffix() -> String {
+    const PICKED: &[u8] = b"bcdfghjklmnpqrstvwxz2456789";
+    (0..5)
+        .map(|_| char::from(PICKED[fastrand::usize(..PICKED.len())]))
+        .collect()
 }
 
 /// A command line, each word quoted as a POSIX shell reads it.

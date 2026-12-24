@@ -61,11 +61,11 @@ use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
     Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
-    ComparedRevisions, ComparedTemplates, CountKinds, ErrorCode, Execute, FirstRows, History,
-    IpcError, KindCount, ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs,
-    OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch,
-    ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery, ShellContainers, ShellPod,
-    SpaceScope, SubscriptionId, ViewState, WorkloadRef,
+    ComparedRevisions, ComparedTemplates, CountKinds, DebugContainers, ErrorCode, Execute,
+    FirstRows, History, IpcError, KindCount, ListBatch, ListQuery, ListedRows, LogBatch,
+    ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest,
+    ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery,
+    ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -622,6 +622,11 @@ impl Core {
             PlanRequest::Shell { target, kind } => {
                 actions::shell(self, &mut cx, target, kind).await?
             }
+            PlanRequest::Debug {
+                target,
+                image,
+                rights,
+            } => actions::debug(self, &mut cx, target, image, rights).await?,
             PlanRequest::SetMode { context, mode } => {
                 actions::protection(self, context, Change::Mode { mode }).await?
             }
@@ -976,6 +981,12 @@ impl Core {
     /// in words for a pod that runs none.
     pub async fn shell_containers(&self, request: ShellPod) -> Result<ShellContainers, IpcError> {
         actions::containers(self, request).await
+    }
+
+    /// The containers of a pod a debug container may look into (ARCHITECTURE
+    /// 4.6), refused in words for a pod that can take none.
+    pub async fn debug_containers(&self, request: ShellPod) -> Result<DebugContainers, IpcError> {
+        actions::debug_containers(self, request).await
     }
 
     /// The asks of the processes whose page is `window` (ARCHITECTURE

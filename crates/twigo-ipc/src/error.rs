@@ -387,6 +387,10 @@ error_codes! {
     SessionBusy = "session.busy", Timeout;
     ShellNoContainer = "shell.no-container", NotFound;
     ShellPodNotRunning = "shell.pod-not-running", Conflict;
+    /// The kubelet never adds a container to such a pod: a static or a
+    /// Windows one.
+    DebugUnsupportedPod = "debug.unsupported-pod", InvalidInput;
+    DebugContainerEnded = "debug.container-ended", Unavailable;
     /// The API server refused the WebSocket upgrade of an exec, an attach or
     /// a port-forward, and an access review says the person may not `get` the
     /// subresource, which every release asks of it.

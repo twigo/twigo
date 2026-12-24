@@ -148,6 +148,8 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "session.busy": "timeout",
   "shell.no-container": "notFound",
   "shell.pod-not-running": "conflict",
+  "debug.unsupported-pod": "invalidInput",
+  "debug.container-ended": "unavailable",
   "stream.get-refused": "forbidden",
   "stream.create-refused": "forbidden",
   "terminal.start-failed": "unavailable",

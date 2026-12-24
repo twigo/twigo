@@ -10,16 +10,12 @@ use twigo_kinds::{CRON_JOBS, JOBS, Scope};
 use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 
-use super::{Target, get, write};
+use super::{Target, get, suffix, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 /// What a Job's name may hold: a label carries it, so 63 characters.
 const NAME_LENGTH: usize = 63;
-
-/// The characters of a generated name's suffix, as apimachinery's
-/// `rand.String` picks them: no vowels, nor what reads as one.
-const SUFFIX: &[u8] = b"bcdfghjklmnpqrstvwxz2456789";
 
 pub(crate) async fn trigger(
     core: &Core,
@@ -81,10 +77,7 @@ pub(crate) async fn trigger(
 
 /// `backup-manual-x7k2p`, the CronJob's name cut to leave room.
 fn job_name(cronjob: &str) -> String {
-    let suffix: String = (0..5)
-        .map(|_| char::from(SUFFIX[fastrand::usize(..SUFFIX.len())]))
-        .collect();
-    let tail = format!("-manual-{suffix}");
+    let tail = format!("-manual-{}", suffix());
     let room = NAME_LENGTH - tail.len();
     let head = cronjob
         .get(..room.min(cronjob.len()))

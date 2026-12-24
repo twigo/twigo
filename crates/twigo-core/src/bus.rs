@@ -18,8 +18,8 @@ use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Affected, ContextAccess, ErrorCode, Execute, Friction, IpcError, Namespaces, OperationEvent,
-    Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
+    Affected, ContextAccess, DebugSession, ErrorCode, Execute, Friction, IpcError, Namespaces,
+    OperationEvent, Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
@@ -223,6 +223,7 @@ pub(crate) enum Finished {
         id: SubscriptionId,
         tty: bool,
         stdin: bool,
+        debug: Option<DebugSession>,
     },
 }
 
@@ -282,8 +283,18 @@ impl Finished {
                 "revealed".to_owned(),
                 Vec::new(),
             ),
-            Finished::Session { id, tty, stdin } => (
-                OperationEvent::Session { id, tty, stdin },
+            Finished::Session {
+                id,
+                tty,
+                stdin,
+                debug,
+            } => (
+                OperationEvent::Session {
+                    id,
+                    tty,
+                    stdin,
+                    debug,
+                },
                 "done",
                 "opened".to_owned(),
                 Vec::new(),

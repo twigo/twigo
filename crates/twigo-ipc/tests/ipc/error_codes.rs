@@ -245,6 +245,8 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (SessionBusy, "session.busy", Timeout),
     (ShellNoContainer, "shell.no-container", NotFound),
     (ShellPodNotRunning, "shell.pod-not-running", Conflict),
+    (DebugUnsupportedPod, "debug.unsupported-pod", InvalidInput),
+    (DebugContainerEnded, "debug.container-ended", Unavailable),
     (StreamGetRefused, "stream.get-refused", Forbidden),
     (StreamCreateRefused, "stream.create-refused", Forbidden),
     (TerminalStartFailed, "terminal.start-failed", Unavailable),

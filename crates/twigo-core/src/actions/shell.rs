@@ -20,9 +20,9 @@ use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned};
 use crate::terminal::Shell;
 use crate::{Core, errors, windows};
 
-const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
+pub(super) const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
-fn pods(context: String, namespace: String, name: String) -> Result<Target, IpcError> {
+pub(super) fn pods(context: String, namespace: String, name: String) -> Result<Target, IpcError> {
     Target::in_context(context, PODS.resource(), Some(namespace), name)
 }
 
@@ -82,15 +82,17 @@ fn attach_settings(pod: &Value, container: &str) -> Result<(bool, bool), IpcErro
                 found["tty"].as_bool().unwrap_or(false),
             )
         })
-        .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::ShellNoContainer,
-                format!("Pod {} has no container {container}", name(pod)),
-            )
-        })
+        .ok_or_else(|| no_container(pod, container))
 }
 
-fn name(pod: &Value) -> &str {
+pub(super) fn no_container(pod: &Value, container: &str) -> IpcError {
+    IpcError::new(
+        ErrorCode::ShellNoContainer,
+        format!("Pod {} has no container {container}", name(pod)),
+    )
+}
+
+pub(super) fn name(pod: &Value) -> &str {
     pod["metadata"]["name"].as_str().unwrap_or_default()
 }
 
@@ -99,7 +101,7 @@ fn name(pod: &Value) -> &str {
 /// an unlock running out leaves it, or nobody has said what it is any more;
 /// its connection lost once `context` names another connection than the
 /// session's clients were built for, as their abandonment says too.
-async fn relocked(
+pub(super) async fn relocked(
     policy: Arc<Policy>,
     context: String,
     connection: Option<Connection>,
@@ -165,7 +167,12 @@ pub(crate) async fn shell(
                         relocked(policy, run_context, clients.connection(), exec).boxed();
                     let window = page.upgrade().ok_or_else(|| windows::gone("shell"))?;
                     let id = window.keep(Shell::Pod(Session::park(clients, spec, relocked)))?;
-                    Ok(Finished::Session { id, tty, stdin })
+                    Ok(Finished::Session {
+                        id,
+                        tty,
+                        stdin,
+                        debug: None,
+                    })
                 })
             })),
         })),
@@ -219,8 +226,8 @@ fn running(pod: &Value, list: &str) -> Vec<String> {
         .collect()
 }
 
-/// The containers of `pod` that run, and which of them a shell defaults to.
-fn offered(pod: &Value) -> Result<ShellContainers, IpcError> {
+/// Refuses, in words, a pod that has finished.
+pub(super) fn finished(pod: &Value) -> Result<(), IpcError> {
     let phase = pod["status"]["phase"].as_str().unwrap_or_default();
     if matches!(phase, "Succeeded" | "Failed") {
         return Err(IpcError::new(
@@ -228,6 +235,12 @@ fn offered(pod: &Value) -> Result<ShellContainers, IpcError> {
             format!("Pod {} has finished", name(pod)),
         ));
     }
+    Ok(())
+}
+
+/// The containers of `pod` that run, and which of them a shell defaults to.
+fn offered(pod: &Value) -> Result<ShellContainers, IpcError> {
+    finished(pod)?;
     let containers: Vec<String> = [
         "containerStatuses",
         "initContainerStatuses",

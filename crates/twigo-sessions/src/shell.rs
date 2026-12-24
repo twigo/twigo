@@ -5,6 +5,7 @@
 //! it has acknowledged.
 
 mod connect;
+mod debug;
 mod ending;
 
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,8 @@ use tokio::io::{AsyncWriteExt, SimplexStream, WriteHalf};
 use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 use tokio_util::task::AbortOnDropHandle;
+use twigo_cache::hub::Subscription;
+use twigo_cache::object::Object;
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::{Clients, Waiting};
 use twigo_panic::contain;
@@ -25,6 +28,7 @@ use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
 use crate::flow::FRAME_MAX;
 use crate::refused;
 use connect::{Connect, Connected, Kube};
+pub use debug::HELD;
 use ending::ending;
 
 /// `sh` exists wherever a shell can run at all; a person's `exit 1` can never
@@ -81,6 +85,8 @@ struct Parked {
     connect: Box<dyn Connect>,
     spec: Spec,
     ends: BoxFuture<'static, ShellEnd>,
+    /// The pod of a debug container that the session waits for and holds.
+    debug: Option<Subscription<Object>>,
     commands: Commands,
 }
 
@@ -89,13 +95,27 @@ impl Session {
     /// its context no longer lets it run.
     pub fn park(clients: Arc<Clients>, spec: Spec, ends: BoxFuture<'static, ShellEnd>) -> Self {
         let connect = Box::new(Kube(clients.sessions.clone()));
-        Self::parked(clients, spec, ends, connect)
+        Self::parked(clients, spec, ends, None, connect)
+    }
+
+    /// [`Session::park`] for a shell in a debug container that runs
+    /// [`HELD`]: it starts once the kubelet has started the container in
+    /// `pod`, and the container ends with it.
+    pub fn debug(
+        clients: Arc<Clients>,
+        spec: Spec,
+        ends: BoxFuture<'static, ShellEnd>,
+        pod: Subscription<Object>,
+    ) -> Self {
+        let connect = Box::new(Kube(clients.sessions.clone()));
+        Self::parked(clients, spec, ends, Some(pod), connect)
     }
 
     fn parked(
         clients: Arc<Clients>,
         spec: Spec,
         ends: BoxFuture<'static, ShellEnd>,
+        debug: Option<Subscription<Object>>,
         connect: Box<dyn Connect>,
     ) -> Self {
         let (handle, commands) = Handle::new();
@@ -105,6 +125,7 @@ impl Session {
                 connect,
                 spec,
                 ends,
+                debug,
                 commands,
             })),
             _task: Mutex::default(),
@@ -165,7 +186,8 @@ async fn serve(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send
     }
 }
 
-/// The session's life: in the queue, connecting, then running; every step
+/// The session's life: in the queue, waiting for its debug container if it
+/// has one, connecting, then running; every step
 /// also ends as `ends` says or on the clients going, and once it connects, on a
 /// change of the network under them. Its socket is on the sessions client,
 /// whose connections are not tracked, so a retirement ends nothing: a new
@@ -176,6 +198,7 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
         connect,
         spec,
         mut ends,
+        debug,
         commands,
     } = parked;
     let mut abandoned = std::pin::pin!(clients.connections().abandoned());
@@ -209,6 +232,20 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
             }
         }
     };
+    let holding = debug.is_some().then(|| debug::holding(&spec));
+    if let Some(mut pod) = debug {
+        let started = tokio::select! {
+            biased;
+            end = &mut ends => end!(end),
+            () = &mut abandoned => end!(ShellEnd::ConnectionLost),
+            started = debug::started(&mut pod, &spec, &mut send) => started,
+        };
+        match started {
+            Some(Ok(())) => {}
+            Some(Err(end)) => end!(end),
+            None => return,
+        }
+    }
     if !send(ShellMessage::Event(ShellEvent::Connecting)) {
         return;
     }
@@ -218,9 +255,15 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
         end = &mut ends => end!(end),
         () = &mut abandoned => end!(ShellEnd::ConnectionLost),
         _ = network.changed() => end!(ShellEnd::ConnectionLost),
-        connected = open(connect.as_ref(), &clients, &spec) => connected,
+        connected = async {
+            let hold = match &holding {
+                Some(main) => debug::hold(open(connect.as_ref(), &clients, main).await?).boxed(),
+                None => std::future::pending().boxed(),
+            };
+            Ok((hold, open(connect.as_ref(), &clients, &spec).await?))
+        } => connected,
     };
-    let connected = match connected {
+    let (hold, connected) = match connected {
         Ok(connected) => connected,
         Err(error) => end!(ShellEnd::Failed { error }),
     };
@@ -233,6 +276,7 @@ async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) 
             _ = network.changed() => ShellEnd::ConnectionLost,
             () = &mut abandoned => ShellEnd::ConnectionLost,
             end = &mut ends => end,
+            never = hold => match never {},
         }
     };
     pump(source, commands, cut, send).await;

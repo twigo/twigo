@@ -14,9 +14,9 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    Access, AccessQuery, ErrorCode, ForwardStarted, ForwardState, ForwardTarget, Gvr, OpenShell,
-    OperationEvent, PlanRequest, ShellEnd, ShellEvent, ShellInput, ShellKind, ShellMessage,
-    ShellTarget, StartForward,
+    Access, AccessQuery, DebugSession, ErrorCode, ForwardStarted, ForwardState, ForwardTarget, Gvr,
+    OpenShell, OperationEvent, PlanRequest, ShellEnd, ShellEvent, ShellInput, ShellKind,
+    ShellMessage, ShellTarget, StartForward, SubscriptionId,
 };
 
 use super::shell::{helper, running};
@@ -71,13 +71,13 @@ async fn account(
 }
 
 #[derive(Default)]
-struct Told {
-    events: Vec<ShellEvent>,
+pub(super) struct Told {
+    pub(super) events: Vec<ShellEvent>,
     output: Vec<u8>,
 }
 
 impl Told {
-    fn ended(&self) -> Option<ShellEnd> {
+    pub(super) fn ended(&self) -> Option<ShellEnd> {
         self.events.iter().find_map(|event| match event {
             ShellEvent::Ended { end } => Some(end.clone()),
             _ => None,
@@ -87,25 +87,30 @@ impl Told {
     fn running(&self) -> bool {
         self.events.contains(&ShellEvent::Running)
     }
+
+    pub(super) fn printed(&self, wanted: &str) -> bool {
+        String::from_utf8_lossy(&self.output).contains(wanted)
+    }
 }
 
-async fn opened(
+pub(super) async fn typed(window: &Window, id: SubscriptionId, line: &str) {
+    let data = line.as_bytes().to_vec();
+    window.shell_input(ShellInput { id, data }).await.unwrap();
+}
+
+/// A session that runs or has ended, and the debug container it runs in.
+pub(super) async fn opened(
     core: &Core,
     window: &Window,
-    target: &ShellTarget,
-    kind: ShellKind,
-) -> (twigo_ipc::SubscriptionId, Arc<Mutex<Told>>) {
-    let request = PlanRequest::Shell {
-        target: target.clone(),
-        kind,
-    };
+    request: PlanRequest,
+) -> (SubscriptionId, Option<DebugSession>, Arc<Mutex<Told>>) {
     let planned = plan(core, window, request).await.unwrap();
-    let id = run(core, window, &planned, None)
+    let (id, debug) = run(core, window, &planned, None)
         .await
         .unwrap()
         .into_iter()
         .find_map(|event| match event {
-            OperationEvent::Session { id, .. } => Some(id),
+            OperationEvent::Session { id, debug, .. } => Some((id, debug)),
             _ => None,
         })
         .expect("the run parks a session");
@@ -134,7 +139,7 @@ async fn opened(
         told.running() || told.ended().is_some()
     })
     .await;
-    (id, told)
+    (id, debug, told)
 }
 
 #[tokio::test]
@@ -205,7 +210,11 @@ async fn a_shell_and_an_attach_say_which_verb_a_role_lacks_where_the_server_refu
         };
         let refused = refusal(granted, needs_create);
         for kind in [ShellKind::Shell, ShellKind::Attach] {
-            let (id, told) = opened(&core, &window, &target, kind).await;
+            let request = PlanRequest::Shell {
+                target: target.clone(),
+                kind,
+            };
+            let (id, _, told) = opened(&core, &window, request).await;
             let ended = told.lock().unwrap().ended();
             match refused {
                 Some(code) => {
@@ -221,24 +230,14 @@ async fn a_shell_and_an_attach_say_which_verb_a_role_lacks_where_the_server_refu
                 }
                 None => {
                     assert_eq!(ended, None, "{granted:?} {kind:?}");
-                    let wanted: &[u8] = if kind == ShellKind::Shell {
-                        window
-                            .shell_input(ShellInput {
-                                id,
-                                data: b"echo PICKED-$0\n".to_vec(),
-                            })
-                            .await
-                            .unwrap();
-                        b"PICKED-bash"
+                    let wanted = if kind == ShellKind::Shell {
+                        typed(&window, id, "echo PICKED-$0\n").await;
+                        "PICKED-bash"
                     } else {
-                        b"tick"
+                        "tick"
                     };
                     eventually("the process answers", || async {
-                        told.lock()
-                            .unwrap()
-                            .output
-                            .windows(wanted.len())
-                            .any(|seen| seen == wanted)
+                        told.lock().unwrap().printed(wanted)
                     })
                     .await;
                     window.shell_close(id).unwrap();
