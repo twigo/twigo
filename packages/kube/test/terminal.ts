@@ -30,6 +30,14 @@ export function sized(
   tab.host.style.height = `${String(height)}px`;
 }
 
+export function scrollback({ term }: Pick<ShellTerminal, "term">): string {
+  const { active } = term.buffer;
+  return Array.from(
+    { length: active.length },
+    (_, at) => active.getLine(at)?.translateToString(true) ?? "",
+  ).join("\n");
+}
+
 export function enter(init: KeyboardEventInit = {}): KeyboardEvent {
   const event = new KeyboardEvent("keydown", {
     key: "Enter",

@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   ArrowLeftRight,
+  Bug,
   Cable,
   CircleCheck,
   CirclePause,
@@ -215,6 +216,16 @@ export function registerResourceActions(
         place,
       );
   };
+  /** Opens the form of a debug container for the subject pod. */
+  const debug = async (subject: Subject | undefined) => {
+    const place = placeOf(subject);
+    if (place)
+      await commands.execute(
+        "k8s.debug.open",
+        workbench.keys.lookup(null),
+        place,
+      );
+  };
   /** Opens a shell, or an attach, in a container of the subject pod. */
   const shell = async (subject: Subject | undefined, kind: ShellKind) => {
     const place = placeOf(subject);
@@ -313,6 +324,34 @@ export function registerResourceActions(
         ["resource/details", "navigation"],
       ],
       run: (lookup, args) => shell(subjectOf(lookup, args), "attach"),
+    },
+    {
+      id: "k8s.resource.debug",
+      title: "Debug…",
+      icon: Bug,
+      key: "shift+d",
+      keyWhen: POD,
+      when: "resource.shell",
+      requires: [
+        {
+          when: "resource.capability.patch/ephemeralcontainers",
+          reason:
+            "You may not patch pods/ephemeralcontainers, which the edit and admin roles do not name",
+        },
+        ...["attach", "exec"].flatMap((subresource) =>
+          streamRequires(
+            (verb) => `resource.capability.${verb}/${subresource}`,
+            subresource,
+            "a debug container",
+          ),
+        ),
+      ],
+      sends: "write",
+      menus: [
+        ["resource/context", "navigation"],
+        ["resource/details", "navigation"],
+      ],
+      run: (lookup, args) => debug(subjectOf(lookup, args)),
     },
     {
       id: "k8s.resource.forward",
@@ -548,6 +587,7 @@ export function registerResourceActions(
       title: "Drain",
       icon: ArrowDownToLine,
       key: "shift+d",
+      keyWhen: NODE,
       when: NODE,
       requires: [
         PATCH("You may not cordon it"),

@@ -745,6 +745,7 @@ test("a shell's session ends its run as the outcome, with no toast, and leaves t
     id: 41,
     tty: false,
     stdin: false,
+    debug: null,
   });
   const opened = workbench.operations.run(SHELL, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
@@ -753,6 +754,7 @@ test("a shell's session ends its run as the outcome, with no toast, and leaves t
     id: 41,
     tty: false,
     stdin: false,
+    debug: null,
   });
   expect(commands(fake).slice(-2)).toEqual(["command_plan", "command_execute"]);
   expect(fake.requests("command_plan")).toEqual([REQUEST, SHELL]);
@@ -762,7 +764,7 @@ test("a shell's session ends its run as the outcome, with no toast, and leaves t
 
 test("a cancelled shell opens no session", async () => {
   const fake = bus(plan({ kind: "confirm" }), [
-    { state: "session", id: 41, tty: false, stdin: false },
+    { state: "session", id: 41, tty: false, stdin: false, debug: null },
   ]);
   const workbench = await testWorkbench(fake);
   const cancelled = workbench.operations.run(SHELL, LOOK);

@@ -5,6 +5,7 @@ import type { DraftEdits } from "./edit/drafts";
 import { portWords } from "./forward/words";
 import { PODS } from "./kinds";
 import {
+  parseDebugUri,
   parseDiffUri,
   parseDraftUri,
   parseHelmUri,
@@ -124,6 +125,13 @@ export function tabPaths(
           input.pod,
           input.container,
         )
+      );
+    },
+    debug: (uri: string) => {
+      const input = parseDebugUri(uri);
+      return (
+        input &&
+        objectPath(input.space, PODS, input.namespace, input.pod, "debug")
       );
     },
     terminal: (uri: string) => {

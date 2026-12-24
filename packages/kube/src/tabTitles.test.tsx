@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mountKube } from "../test/fake";
 import { PODS } from "./kinds";
 import {
+  debugUri,
   diffUri,
   execUri,
   listUri,
@@ -41,6 +42,9 @@ test("a tab's title is cut in the middle where its end is a name or a port, and 
         container: "app",
       }),
     ),
+  ).toBe(true);
+  expect(
+    endTells(debugUri({ space, namespace: "payments", pod: "auth-api-1" })),
   ).toBe(true);
   expect(endTells(forwardUri({ space, id: 1 }))).toBe(true);
   expect(endTells(diffUri({ kind: "server", editor: objectUri(pod) }))).toBe(

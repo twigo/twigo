@@ -80,6 +80,8 @@ export function stateOf(status: SessionStatus): {
       return { label: "Connecting", tone: "idle", pulse: true };
     case "queued":
       return { label: "Queued", tone: "warn", pulse: true };
+    case "starting":
+      return { label: "Starting", tone: "idle", pulse: true };
     case "running":
       return { label: "Running", tone: "ok" };
     case "ended": {
@@ -93,6 +95,7 @@ export function stateOf(status: SessionStatus): {
 export function sessionState(status: SessionStatus): SessionState {
   switch (status.state) {
     case "queued":
+    case "starting":
     case "connecting":
       return "connecting";
     case "running":

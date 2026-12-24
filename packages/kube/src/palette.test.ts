@@ -19,6 +19,8 @@ async function withEveryEnablement() {
   workbench.keys.set("resource.shell", true);
   workbench.keys.set("exec.ended", true);
   workbench.keys.set("exec.open", true);
+  workbench.keys.set("debug.ended", true);
+  workbench.keys.set("debug.open", true);
   workbench.keys.set("terminal.restartable", true);
   workbench.keys.set("terminal.open", true);
   workbench.keys.set("logsFocus", true);
@@ -80,6 +82,7 @@ async function withEveryEnablement() {
     "resource.capability.create/exec",
     "resource.capability.get/attach",
     "resource.capability.create/attach",
+    "resource.capability.patch/ephemeralcontainers",
     "capability.get.pods/portforward",
     "capability.create.pods/portforward",
   ])

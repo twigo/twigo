@@ -7,6 +7,7 @@ import { mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
 import { PODS } from "./kinds";
 import {
+  debugUri,
   diffUri,
   draftUri,
   execUri,
@@ -92,6 +93,12 @@ test("each kind of tab says where it is in one order: context, namespace, kind, 
       }),
     ),
   ).toBe("prod-eu › payments › Pod › auth-api-1 › app");
+  expect(
+    tooltip(
+      workbench,
+      debugUri({ space: "prod-eu", namespace: "payments", pod: "auth-api-1" }),
+    ),
+  ).toBe("prod-eu › payments › Pod › auth-api-1 › debug");
   expect(tooltip(workbench, terminalUri({ space: "prod-eu", n: 1 }))).toBe(
     "prod-eu",
   );

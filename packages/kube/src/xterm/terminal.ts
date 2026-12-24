@@ -5,12 +5,13 @@ import { Terminal, type IDisposable, type ITerminalAddon } from "@xterm/xterm";
 import {
   ShellSession,
   type Backend,
+  type ShellEnd,
   type ShellEvent,
   type SubscriptionId,
 } from "@twigo/protocol";
 import type { Platform } from "@twigo/workbench";
 import { terminalFont, terminalTheme } from "./theme";
-import { ending } from "./words";
+import { ending, type Ending } from "./words";
 
 /** The lines a terminal keeps (ARCHITECTURE 4.6). */
 const SCROLLBACK = 5000;
@@ -47,7 +48,7 @@ const PLAIN = "\x1b[0m";
 
 const encoder = new TextEncoder();
 
-/** None for a tab restored from the saved layout. */
+/** `restored` where nothing was started: a tab from the saved layout, and one that asks first. */
 export type SessionStatus = ShellEvent | { readonly state: "restored" };
 
 /** A session a plan's run or `terminal_create` answered with, and how it joins its process. */
@@ -92,6 +93,8 @@ export class ShellTerminal {
   #pending: SubscriptionId | undefined;
   #session: ShellSession | undefined;
   #stdin = true;
+  /** Whether the session has run, so that its ending has a screen to stand on. */
+  #ran = false;
   #unsubscribe: (() => void) | undefined;
   #opened = false;
   #shown = false;
@@ -217,6 +220,7 @@ export class ShellTerminal {
   start(session: SessionStart): void {
     this.#release();
     this.#pending = session.id;
+    this.#ran = false;
     this.#status = { state: "connecting" };
     this.#join(session);
     this.#starting++;
@@ -235,6 +239,13 @@ export class ShellTerminal {
         this.#starting--;
       }
     });
+    this.#changed();
+  }
+
+  /** Closes the session, and leaves the tab with nothing started. */
+  stop(): void {
+    this.#release();
+    this.#status = { state: "restored" };
     this.#changed();
   }
 
@@ -353,30 +364,42 @@ export class ShellTerminal {
     });
   }
 
-  /** What the scrollback says once the session runs, before the process's output. */
-  protected runningWords(_stdin: boolean): string | undefined {
-    return undefined;
+  /** The session runs, and none of the process's output is drawn yet. */
+  protected running?(stdin: boolean): void;
+
+  /** The session ended, `ran` where it had run. */
+  protected ended(end: ShellEnd, _ran: boolean): void {
+    this.sayEnding(ending(end));
+  }
+
+  /** Writes words of Twigo's own into the scrollback. */
+  protected say(lines: readonly string[]): void {
+    this.term.write(`${QUIET}${lines.join("\r\n")}${PLAIN}\r\n`);
+  }
+
+  /** Writes how the session ended under what the process left, and takes no more input. */
+  protected sayEnding({ title, detail }: Ending): void {
+    const lines = [title, ...(detail?.split(/\r?\n/) ?? [])];
+    this.term.options.disableStdin = true;
+    this.#enqueue(async () => {
+      await this.#parsed();
+      const leave =
+        this.term.buffer.active.type === "alternate" ? LEAVE_ALTERNATE : "";
+      await this.#parsed(
+        `${leave}${MODES_OFF}\r\n${QUIET}${lines.join("\r\n")}${PLAIN}\r\n`,
+      );
+    });
   }
 
   #sync(next: ShellEvent): void {
     const was = this.#status.state;
     this.#status = next;
     if (next.state === "running" && was !== "running") {
-      const words = this.runningWords(this.#stdin);
-      if (words !== undefined) this.term.write(`${QUIET}${words}${PLAIN}\r\n`);
+      this.#ran = true;
+      this.running?.(this.#stdin);
     }
     if (next.state === "ended" && was !== "ended") {
-      const { title, detail } = ending(next.end);
-      const lines = [title, ...(detail?.split(/\r?\n/) ?? [])];
-      this.term.options.disableStdin = true;
-      this.#enqueue(async () => {
-        await this.#parsed();
-        const leave =
-          this.term.buffer.active.type === "alternate" ? LEAVE_ALTERNATE : "";
-        await this.#parsed(
-          `${leave}${MODES_OFF}\r\n${QUIET}${lines.join("\r\n")}${PLAIN}\r\n`,
-        );
-      });
+      this.ended(next.end, this.#ran);
     }
     this.#changed();
   }

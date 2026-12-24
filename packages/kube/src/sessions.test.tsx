@@ -26,6 +26,7 @@ import {
   terminals as scriptTerminals,
   withTerminalLayout,
 } from "../test/terminal";
+import { createDebugTabs } from "./debug/register";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerLogs } from "./logs/register";
 import { LogsTabs } from "./logs/state";
@@ -64,12 +65,13 @@ async function mounted(script: Parameters<typeof shelling>[1] = {}) {
   const workbench = await testWorkbench(fake);
   const logs = new LogsTabs(fake, workbench.frames);
   const shells = createExecTabs(workbench);
+  const debugs = createDebugTabs(workbench);
   const terminals = createTerminalTabs(workbench);
   const paths = bareTabPaths(workbench);
   registerLogs(workbench, logs, paths);
   registerExec(workbench, shells, paths);
   registerTerminals(workbench, terminals, paths);
-  registerSessions(workbench, { logs, shells, terminals });
+  registerSessions(workbench, { logs, shells, debugs, terminals });
   await act(() => workbench.spaces.open(SPACE));
   act(() => {
     workbench.spaces.select(SPACE);

@@ -1,14 +1,15 @@
 import "@xterm/xterm/css/xterm.css";
 import { useMemo, useState } from "react";
-import { Hourglass, SquareTerminal } from "lucide-react";
+import { Bug, Hourglass, SquareTerminal } from "lucide-react";
 import { CLUSTER_SESSIONS } from "@twigo/protocol";
-import { Banner, EmptyState } from "@twigo/ui";
+import { Banner, Button, EmptyState } from "@twigo/ui";
 import {
   useChanges,
   useScopeKeys,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
+import { PODS } from "../kinds";
 import { parseExecUri } from "../uri";
 import { InternalStop } from "../InternalStop";
 import { useTerminalHost } from "../xterm/useTerminalHost";
@@ -53,6 +54,17 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
     void commands.execute(RESTART_SHELL, lookup, { uri });
   };
 
+  const debug = () => {
+    const { space, namespace, pod, container } = input;
+    void commands.execute("k8s.debug.open", keys.lookup(root), {
+      space,
+      gvr: PODS,
+      namespace,
+      name: pod,
+      container,
+    });
+  };
+
   if (status.state === "restored") {
     return (
       <div
@@ -87,6 +99,20 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
           title={`Waiting for a place among the cluster's ${String(CLUSTER_SESSIONS)} sessions.`}
         >
           Close a shell to free one.
+        </Banner>
+      )}
+      {status.state === "ended" && status.end.reason === "noShell" && (
+        <Banner
+          tone="info"
+          icon={Bug}
+          title="This container has no shell."
+          action={
+            <Button type="button" size="sm" variant="outline" onClick={debug}>
+              Debug…
+            </Button>
+          }
+        >
+          A debug container brings one, with tools, and sees its files.
         </Banner>
       )}
       {stopped && <InternalStop error={stopped} reopen={restart} />}

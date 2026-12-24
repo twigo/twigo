@@ -43,20 +43,20 @@ export function useTerminalHost(
   }, [tab, container, shown]);
 
   const opened = tab?.opened === true;
-  // Registered again as the terminal opens, which serves a request that waited for it.
+  // Registered again as the terminal opens and as it comes onto the page, which serves a request that waited for it.
   useEffect(() => {
     if (!tab || !root) return;
     const restored = () => tab.getStatus().state === "restored";
     return editors.focus.register(uri, {
       get ready() {
-        return restored() || tab.opened;
+        return restored() || (tab.opened && tab.host.isConnected);
       },
       focus: () => {
         if (restored()) root.focus();
         else tab.focus();
       },
     });
-  }, [editors, uri, tab, root, opened]);
+  }, [editors, uri, tab, root, opened, container]);
 
   const wasVisible = useRef(panelVisible);
   useEffect(() => {

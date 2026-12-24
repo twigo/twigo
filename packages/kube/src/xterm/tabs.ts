@@ -59,7 +59,7 @@ export class ShellTabs<
   }
 
   /** How a tab says the session of `uri` stands. A URI with no tab here was restored from the saved layout, and its session has ended. */
-  state(uri: string): SessionState {
+  state(uri: string): SessionState | undefined {
     return sessionState(this.#tabs.get(uri)?.getStatus() ?? RESTORED);
   }
 

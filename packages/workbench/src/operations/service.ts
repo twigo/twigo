@@ -7,6 +7,7 @@ import type {
   Plan,
   PlanId,
   PlanRequest,
+  DebugSession,
   SubscriptionId,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
@@ -100,6 +101,7 @@ export type Outcome =
       readonly id: SubscriptionId;
       readonly tty: boolean;
       readonly stdin: boolean;
+      readonly debug: DebugSession | null;
     };
 
 /**
@@ -489,6 +491,7 @@ export class Operations {
               id: event.id,
               tty: event.tty,
               stdin: event.stdin,
+              debug: event.debug,
             });
             return;
           case "failed":

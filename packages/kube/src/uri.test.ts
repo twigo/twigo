@@ -11,6 +11,7 @@ import {
 } from "@twigo/workbench";
 import CASES from "../../protocol/src/address-cases.json";
 import {
+  debugUri,
   diffUri,
   draftUri,
   execUri,
@@ -22,6 +23,7 @@ import {
   objectUri,
   forwardUri,
   KINDS,
+  parseDebugUri,
   parseExecUri,
   parseListUri,
   parseObjectUri,
@@ -187,6 +189,29 @@ test("a shell's number is 2 or more, and anything else is the first", () => {
 });
 
 test.each([
+  [
+    { space: "dev+qa", namespace: "auth", pod: "api-0" },
+    "twigo://dev%2Bqa/debug/auth/api-0",
+  ],
+  [
+    { space: "prod-eu", namespace: "auth", pod: "api-0", n: 2 },
+    "twigo://prod-eu/debug/auth/api-0?n=2",
+  ],
+])("%o round-trips through %s", (input, uri) => {
+  expect(debugUri(input)).toBe(uri);
+  expect(parseDebugUri(uri)).toEqual(input);
+});
+
+test.each([
+  "twigo://prod-eu/debug/auth",
+  "twigo://prod-eu/debug/auth/api-0/api",
+  "twigo://prod-eu/debug//api-0",
+  "twigo://prod-eu/exec/auth/api-0",
+])("%s is no debug container", (uri) => {
+  expect(parseDebugUri(uri)).toBeUndefined();
+});
+
+test.each([
   [{ space: "dev", n: 1 }, "twigo://dev/terminal/1"],
   [{ space: "dev+qa", n: 12 }, "twigo://dev%2Bqa/terminal/12"],
 ])("%o round-trips through %s", (input, uri) => {
@@ -276,6 +301,7 @@ test("a Helm list and a release are their own URIs, which read back as written",
 
 test("the kinds are the table's rows, none named as the workbench's own, and only what the cluster holds can be shared", () => {
   expect(KINDS.map(({ name }) => name).sort()).toEqual([
+    "debug",
     "diff",
     "draft",
     "exec",
@@ -318,6 +344,7 @@ test("a shared link is read through its kind's row, and only where the kind can 
     "forward/7",
     "forwards",
     "exec/auth/api-0/api",
+    "debug/auth/api-0",
     "manifest/1",
     `draft/${DRAFT}`,
     "diff/apply?editor=twigo%3A%2F%2Fdev%2Fmanifest%2F1",
