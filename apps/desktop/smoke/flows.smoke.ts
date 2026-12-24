@@ -10,6 +10,8 @@ import {
 
 const MODE = /^What is kind-/;
 
+const SHELL_IMAGE = "docker.io/kindest/local-path-helper:v20260131-7181c60a";
+
 test("the first start opens the cluster's space on its home", async ({
   page,
 }) => {
@@ -230,6 +232,42 @@ test("a shell runs what is typed", async ({ page }) => {
   const input = page.getByRole("textbox", { name: "Terminal input" });
   const screen = page.locator(".xterm-rows");
   await expect(screen).toContainText(/bash-[\d.]+#/);
+  await input.pressSequentially("echo hello-$((6*7))");
+  await input.press("Enter");
+  await expect(screen).toContainText("hello-42");
+  await accessible(page);
+});
+
+test("a container with no shell gets one beside it", async ({ page }) => {
+  await setType(page, "Staging");
+  await openList(page, "pods");
+  await page.getByRole("row", { name: /^Mark row web / }).click();
+  await page.getByRole("button", { name: "Shell" }).click();
+  await page
+    .getByRole("dialog", { name: /^Open a shell in container dns of pod web/ })
+    .getByRole("button", { name: "Open shell" })
+    .click();
+  const offer = page.getByRole("button", { name: "Debug…" });
+  await expect(offer).toBeVisible();
+  await accessible(page);
+
+  await offer.click();
+  const image = page.getByRole("textbox", { name: "Image" });
+  await expect(image).toBeFocused();
+  await accessible(page);
+  await image.fill(SHELL_IMAGE);
+  await image.press("Enter");
+  const confirm = page.getByRole("dialog", {
+    name: /^Add a debug container to pod web/,
+  });
+  await expect(confirm).toBeVisible();
+  await accessible(page);
+  await confirm.getByRole("button", { name: "Add debug container" }).click();
+
+  const screen = page.locator(".xterm-rows").last();
+  await expect(screen).toContainText(/bash-[\d.]+\$/);
+  const input = page.getByRole("textbox", { name: "Terminal input" });
+  await expect(input).toBeFocused();
   await input.pressSequentially("echo hello-$((6*7))");
   await input.press("Enter");
   await expect(screen).toContainText("hello-42");
