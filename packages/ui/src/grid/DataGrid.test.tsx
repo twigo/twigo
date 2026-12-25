@@ -11,7 +11,12 @@ import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
 import { DataGrid } from "./DataGrid";
-import { CAPTION_HEIGHT, PARENT_ROW_HEIGHT, ROW_HEIGHT } from "./runs";
+import {
+  CAPTION_HEIGHT,
+  LINE_HEIGHT,
+  PARENT_ROW_HEIGHT,
+  ROW_HEIGHT,
+} from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -72,7 +77,10 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
 function sizeOf(item: GridItem<Pod, string> | undefined): number {
   if (item?.type === "caption") return CAPTION_HEIGHT;
   if (item?.type !== "row") return ROW_HEIGHT;
-  return item.open === undefined ? ROW_HEIGHT : PARENT_ROW_HEIGHT;
+  return (
+    (item.open === undefined ? ROW_HEIGHT : PARENT_ROW_HEIGHT) +
+    (item.lined ? LINE_HEIGHT : 0)
+  );
 }
 
 function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
@@ -1274,6 +1282,7 @@ const TREE: readonly GridItem<Pod, string>[] = [
     data: { name: "web" },
     tone: "error",
     open: true,
+    lined: true,
   },
   { type: "row", id: "web-1", data: { name: "web-1" }, child: true },
   {
@@ -1281,13 +1290,17 @@ const TREE: readonly GridItem<Pod, string>[] = [
     id: "web-2",
     data: { name: "web-2" },
     child: true,
+    lined: true,
   },
   { type: "caption", id: "c:running", text: "Running" },
   { type: "row", id: "db", data: { name: "db" }, open: false },
   { type: "row", id: "solo", data: { name: "solo" } },
 ];
+
+const why = (row: Pod) => <span>why {row.name}</span>;
+
 function tree(overrides: Props = {}) {
-  return grid({ ...list(TREE), tree: true, ...overrides });
+  return grid({ ...list(TREE), tree: true, line: why, ...overrides });
 }
 
 const places = () =>
@@ -1300,6 +1313,22 @@ const at = (height: number, top: number) => [
   `${String(height)}px`,
   `translateY(${String(top)}px)`,
 ];
+
+test("every item takes the height its run gives it, a parent, a child, a second line and a caption each their own", () => {
+  tree();
+  expect(places()).toEqual([
+    at(28, 0),
+    at(50, 28),
+    at(24, 78),
+    at(46, 102),
+    at(28, 148),
+    at(28, 176),
+    at(24, 204),
+  ]);
+  expect(screen.getAllByRole("row")[1]?.parentElement?.style.height).toBe(
+    "228px",
+  );
+});
 
 test("an item yet to load takes the height of its run", () => {
   grid({
@@ -1478,4 +1507,110 @@ test("a parent has no box and takes no mark, from X or from a marking move", () 
     controller()?.move(-1, true);
   });
   expect(handlers.onMark).toHaveBeenLastCalledWith(["web-1"], true);
+});
+
+test("a lined row holds its second line in a cell under all of its columns, drawn only for lined rows", () => {
+  const line = vi.fn(why);
+  tree({
+    line,
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 200, lead: 20 },
+      { id: "Age", title: "Age", width: 60 },
+    ],
+  });
+  expect(line.mock.calls.map(([row]) => row.name)).toEqual(["web", "web-2"]);
+  const row = rowNamed("web");
+  const second = screen.getByText("why web").closest('[role="gridcell"]');
+  expect(second).toBe(row.lastElementChild);
+  expect(row.style.gridTemplateRows).toBe("28px 22px");
+  expect(rowNamed("web-2").style.gridTemplateRows).toBe("24px 22px");
+  expect(rowNamed("web-1").style.gridTemplateRows).toBe("");
+  const { paddingLeft, width } = (second as HTMLElement).style;
+  expect([paddingLeft, width]).toEqual(["78px", ""]);
+});
+
+test("while the first column is held, a second line stays in the room the grid shows and carries the row's edge", () => {
+  tree({
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 900 },
+      { id: "Age", title: "Age", width: 100 },
+    ],
+  });
+  act(() => {
+    resize();
+  });
+  const second = screen
+    .getByText("why web")
+    .closest<HTMLElement>('[role="gridcell"]');
+  expect([second?.style.paddingLeft, second?.style.width]).toEqual([
+    "58px",
+    "1000px",
+  ]);
+  const edge = "shadow-[inset_3px_0_0_var(--edge)]";
+  expect(second?.className.split(" ")).toEqual(
+    expect.arrayContaining(["sticky", "left-0", edge]),
+  );
+  for (const cell of [
+    rowNamed("web").querySelector("[data-mark]"),
+    rowNamed("web").querySelector('[data-column="Name"]'),
+  ])
+    expect(cell?.className.split(" ")).toContain("self-stretch");
+});
+
+test("a scroll through parents and lined rows draws none of those already drawn", () => {
+  const items: readonly GridItem<Pod, string>[] = Array.from(
+    { length: 120 },
+    (_, index) => ({
+      type: "row",
+      id: `r${String(index)}`,
+      data: { name: `row-${String(index)}` },
+      ...(index % 3 === 0 ? { open: true } : { child: true as const }),
+      lined: index % 2 === 0,
+    }),
+  );
+  const cell = vi.fn((row: Pod) => row.name);
+  const line = vi.fn(why);
+  grid({ ...list(items), tree: true, columns: NAME_ONLY, cell, line });
+  const before = drawn(cell);
+  expect(before.length).toBeGreaterThan(8);
+  cell.mockClear();
+  line.mockClear();
+  scroll(scrollable(items.length, 2000), 200);
+  const after = drawn(cell);
+  expect(after.length).toBeGreaterThan(0);
+  expect(after.filter((name) => before.includes(name))).toEqual([]);
+  expect(drawn(line).filter((name) => before.includes(name))).toEqual([]);
+});
+
+test("a parent or a lined row draws again only when what it shows changes", () => {
+  const cell = vi.fn((row: Pod) => row.name);
+  const { rerender } = tree({
+    columns: NAME_ONLY,
+    cell,
+    selected: "solo",
+  });
+  let now: Props = {};
+  const changes = (more: Props) => {
+    cell.mockClear();
+    now = { ...now, ...more };
+    rerender(now);
+    return drawn(cell);
+  };
+  const changed = (id: string, to: Partial<{ open: boolean; data: Pod }>) =>
+    list(
+      TREE.map((item) =>
+        item.type === "row" && item.id === id ? { ...item, ...to } : item,
+      ),
+    );
+
+  expect(changes(list(TREE))).toEqual([]);
+  expect(changes(changed("db", { open: true }))).toEqual(["db"]);
+  expect(changes(changed("web", { data: { name: "web" } }))).toEqual([
+    "web",
+    "db",
+  ]);
+  expect(changes({ selected: "web" })).toEqual(["web", "solo"]);
+  expect(changes({ onSelect: vi.fn(), onToggle: vi.fn() })).toEqual([]);
 });

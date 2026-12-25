@@ -9,7 +9,7 @@ export interface GridColumn {
   readonly grow?: boolean;
   /**
    * A first column's: the px its cell draws before its text, such as an icon,
-   * which a child's indent starts after.
+   * which a child's indent and a second line start after.
    */
   readonly lead?: number;
   readonly align?: "start" | "end";
@@ -46,6 +46,8 @@ export type GridItem<R, G> =
       readonly open?: boolean;
       /** A child of the parent row before it. */
       readonly child?: true;
+      /** It has a second line, which the grid's `line` fills and its height counts. */
+      readonly lined?: boolean;
     }
   | {
       readonly type: "group";

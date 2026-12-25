@@ -30,7 +30,7 @@ import { EmptyState } from "../components/empty-state";
 import { Skeleton } from "../components/skeleton";
 import { fitWidth } from "./fit";
 import { HeaderCell, MarkBox } from "./header";
-import { ROW_HEIGHT, useSizes, type GridRun } from "./runs";
+import { LINE_HEIGHT, ROW_HEIGHT, useSizes, type GridRun } from "./runs";
 import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 
 const HEADER_HEIGHT = 28;
@@ -49,6 +49,8 @@ export const GUTTERS_WIDTH = MARK_WIDTH + ACTIONS_WIDTH;
  */
 const HELD =
   "sticky z-[1] isolate bg-editor before:pointer-events-none before:absolute before:inset-0 before:-z-10";
+/** A held cell of a row is as tall as its line, so that its edge and its fill are too. */
+const HELD_CELL = `${HELD} self-stretch content-center`;
 /**
  * A problem row's edge and band, which its tone sets through `--edge` and
  * `--band` (index.css). The pointer's hover lies over the band; the cursor and
@@ -60,7 +62,7 @@ const BAND = "bg-(--band) hover:bg-(image:--row-hover-layer)";
 const BAND_HELD =
   "before:bg-(--band) group-hover/row:before:bg-(image:--row-hover-layer)";
 const BAND_ENDS = "bg-(--band) bg-(image:--row-hover-layer)";
-const MARK_CELL = "flex justify-center";
+const MARK_CELL = "flex items-center justify-center";
 const MARK_CELL_REVEALING = `${MARK_CELL} [&>button]:opacity-0 group-hover/row:[&>button]:opacity-100 focus-within:[&>button]:opacity-100`;
 const MARK_HEADER_HELD = `${MARK_CELL} sticky left-0 z-20 bg-inherit`;
 /** How long the pointer rests on a row before its icons show, so that a pass over the rows shows none. */
@@ -86,7 +88,7 @@ export interface DataGridProps<R, G> {
   /**
    * The items of the sequence in order, as runs of items of one height: a row
    * or a group's header is `ROW_HEIGHT`, a parent `PARENT_ROW_HEIGHT`, a
-   * caption `CAPTION_HEIGHT`.
+   * caption `CAPTION_HEIGHT`, and a second line adds `LINE_HEIGHT`.
    */
   readonly runs: readonly GridRun[];
   /**
@@ -109,6 +111,11 @@ export interface DataGridProps<R, G> {
    * change the same between renders.
    */
   readonly cell: (row: R, column: GridColumn) => ReactNode;
+  /**
+   * The second line of a lined row: inline text, which the grid cuts at the
+   * row's end. Kept the same between renders, as `cell` is.
+   */
+  readonly line?: (row: R) => ReactNode;
   readonly group?: (group: G) => ReactNode;
   /** Opens or closes a group or a parent row. */
   readonly onToggle?: (id: string) => void;
@@ -215,6 +222,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     indexOf,
     onRange,
     cell,
+    line,
     group,
     onToggle,
     tree = false,
@@ -678,6 +686,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       );
       continue;
     }
+    const lined = target.lined === true;
     rows.push(
       <GridRow
         key={target.id}
@@ -690,7 +699,10 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         tone={target.tone}
         level={tree ? (target.child ? 2 : 1) : undefined}
         open={target.open}
+        lined={lined}
+        line={line}
         textStart={textStart}
+        heldWidth={lined && holding ? shown : undefined}
         cursor={isCursor}
         marked={marked?.has(target.id) === true}
         anyMarked={anyMarked}
@@ -861,8 +873,12 @@ interface GridRowProps<R> {
   /** 1 or 2 in a tree; none where the grid is not one. */
   readonly level: 1 | 2 | undefined;
   readonly open: boolean | undefined;
+  readonly lined: boolean;
+  readonly line: ((row: R) => ReactNode) | undefined;
   /** Where the first cell's text starts, from the cell's edge. */
   readonly textStart: number;
+  /** The width a second line is held to while the first cell is held. */
+  readonly heldWidth: number | undefined;
   readonly cursor: boolean;
   readonly marked: boolean;
   readonly anyMarked: boolean;
@@ -893,7 +909,10 @@ const GridRow = memo(function GridRow<R>({
   tone,
   level,
   open,
+  lined,
+  line,
   textStart,
+  heldWidth,
   cursor,
   marked,
   anyMarked,
@@ -915,7 +934,7 @@ const GridRow = memo(function GridRow<R>({
       : undefined;
   const held = holding
     ? cn(
-        HELD,
+        HELD_CELL,
         marked
           ? "before:bg-selected"
           : cursor
@@ -949,7 +968,21 @@ const GridRow = memo(function GridRow<R>({
       data-cursor={cursor || undefined}
       keepActions={cursor}
       actions={<RowMenu id={id} data={data} cursor={cursor} />}
-      icons={<RowInline id={id} data={data} tint={ends} />}
+      icons={<RowInline id={id} data={data} tint={ends} lined={lined} />}
+      line={
+        lined && (
+          <div
+            role="gridcell"
+            className={cn(
+              "col-span-full row-start-2 min-w-0 self-stretch truncate pr-4 text-xs text-support",
+              heldWidth !== undefined && cn("sticky left-0", edge),
+            )}
+            style={{ paddingLeft: markLeft + textStart, width: heldWidth }}
+          >
+            {line?.(data)}
+          </div>
+        )
+      }
       onClick={(event) => {
         // A click in a menu the row opened reaches it through the portal.
         if (!event.currentTarget.contains(event.target as Node)) return;
@@ -991,6 +1024,9 @@ const GridRow = memo(function GridRow<R>({
         transform: `translateY(${String(top)}px)`,
         height,
         gridTemplateColumns: template,
+        ...(lined && {
+          gridTemplateRows: `${String(height - LINE_HEIGHT)}px ${String(LINE_HEIGHT)}px`,
+        }),
       }}
     >
       {marking && (
@@ -1116,10 +1152,12 @@ function RowInline({
   id,
   data,
   tint,
+  lined,
 }: {
   id: string;
   data: unknown;
   tint: string | undefined;
+  lined: boolean;
 }) {
   const { inline, onRest, room, select } = useLive();
   const actions = inline?.(data) ?? [];
@@ -1127,6 +1165,7 @@ function RowInline({
   return (
     <RowIcons
       tint={tint}
+      lined={lined}
       actions={actions.map(({ keys: _, ...action }) => ({
         ...action,
         run: () => {
@@ -1149,12 +1188,15 @@ function DataRow({
   keepActions,
   actions,
   icons,
+  line,
   children,
   ...row
 }: ComponentProps<"div"> & {
   keepActions: boolean;
   actions: ReactNode;
   icons: ReactNode;
+  /** A second line, after the cells so that they stay under their titles. */
+  line: ReactNode;
 }) {
   const [pointed, setPointed] = useState(false);
   const [rested, setRested] = useState(false);
@@ -1192,6 +1234,7 @@ function DataRow({
         {shown && actions}
         {rested && icons}
       </div>
+      {line}
     </div>
   );
 }
@@ -1199,10 +1242,13 @@ function DataRow({
 /** A row's icons over its end; `onShow` runs once they show, and what it returns once they go. */
 function RowIcons({
   tint,
+  lined,
   actions,
   onShow,
 }: {
   tint: string | undefined;
+  /** The icons lie over the row's cells, not over its second line. */
+  lined: boolean;
   actions: readonly Action[];
   onShow: (() => () => void) | undefined;
 }) {
@@ -1210,8 +1256,11 @@ function RowIcons({
   useEffect(() => show(), []);
   return (
     <div
-      className="absolute inset-y-0 z-[2] flex items-center bg-editor"
-      style={{ right: ACTIONS_WIDTH - ICONS_REACH }}
+      className="absolute top-0 z-[2] flex items-center bg-editor"
+      style={{
+        right: ACTIONS_WIDTH - ICONS_REACH,
+        bottom: lined ? LINE_HEIGHT : 0,
+      }}
     >
       <div className={cn("flex h-full items-center bg-row-hover pl-2", tint)}>
         <InlineActions actions={actions} />
