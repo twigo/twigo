@@ -1,10 +1,11 @@
 //! Why pods fail or wait (ARCHITECTURE 3.4, 4.1), under a cause of the home and under the lined
 //! items of a list: one read of a failing pod finds what its status says and the container that
 //! waits, and one read of that container's log takes its line, each again only when the pod's
-//! restart count moves or the cluster did not answer for now. A waiting pod is read for what the scheduler says of it, else
-//! for its newest Warning event, again when the pod changes, and what an event said after
-//! [`AGAIN`]. The reads are futures of the items, which poll them in their own tasks, so a panic in
-//! one ends the items that poll it as any does and nothing runs on its own.
+//! restart count moves or the cluster did not answer for now. A waiting pod is read for what the
+//! scheduler says of it, else for its newest Warning event, else for why it is not ready, again
+//! when the pod changes, and what an event said or that none did after [`AGAIN`]. The reads are
+//! futures of the items, which poll them in their own tasks, so a panic in one ends the items that
+//! poll it as any does and nothing runs on its own.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -434,7 +435,8 @@ async fn failing(
 }
 
 /// What the scheduler says of a pod it has not placed, else the pod's newest Warning event, else
-/// that it has none yet; nothing where the cluster refuses.
+/// why a pod that runs is not ready, else that it has no warning yet; where the cluster refuses
+/// the events, what the pod alone says.
 async fn waiting(hub: &Hub, context: &str, pod: &Ailing) -> Result<Answer, Unanswered> {
     let answer = |said, again| {
         Ok(Answer {
@@ -457,22 +459,53 @@ async fn waiting(hub: &Hub, context: &str, pod: &Ailing) -> Result<Answer, Unans
     }
     match warning(hub, context, pod, &object).await {
         Ok(warning) => answer(
-            Some(warning.unwrap_or_else(|| "No warnings yet".to_owned())),
+            Some(
+                warning
+                    .or_else(|| not_ready(&object))
+                    .unwrap_or_else(|| "No warnings yet".to_owned()),
+            ),
             Some(Instant::now() + AGAIN),
         ),
-        Err(class) => failed(class),
+        Err(class) if passes(class) => failed(class),
+        Err(_) => answer(not_ready(&object), None),
     }
 }
 
-/// The message of the pod's `PodScheduled` condition where it is `False`, without what the
-/// scheduler adds of what it tried next: the preemption, or the claims it freed.
-fn unscheduled(pod: &Value) -> Option<String> {
-    let condition = pod["status"]["conditions"]
+fn condition<'a>(pod: &'a Value, kind: &str) -> Option<&'a Value> {
+    pod["status"]["conditions"]
         .as_array()?
         .iter()
-        .find(|condition| condition["type"] == "PodScheduled" && condition["status"] == "False")?;
-    let message = condition["message"].as_str()?;
-    let end = [". preemption:", ". no new claims"]
+        .find(|condition| condition["type"] == kind)
+}
+
+/// Of a pod that runs, why its `Ready` condition is `False`: containers that are not ready, or a
+/// readiness gate.
+fn not_ready(pod: &Value) -> Option<String> {
+    let ready = condition(pod, "Ready").filter(|ready| ready["status"] == "False")?;
+    let runs = pod["status"]["phase"] == "Running";
+    filled(&ready["message"])
+        .filter(|_| runs)
+        .map(str::to_owned)
+}
+
+/// What the scheduler's `PostFilter` plugins put after the reasons of a `FitError`: what the
+/// preemption and the freeing of resource claims came to (kubernetes v1.34.0 to v1.37.0,
+/// `pkg/scheduler/framework/types.go` and the plugins).
+const TRIED: [&str; 6] = [
+    ". preemption:",
+    ". no new claims to deallocate",
+    ". still not schedulable",
+    ". deallocation of ResourceClaim completed",
+    ". deletion of ResourceClaim completed",
+    ". deallocation of PodGroup ResourceClaim completed",
+];
+
+/// The message of the pod's `PodScheduled` condition where it is `False`, without what the
+/// scheduler adds of what it tried next.
+fn unscheduled(pod: &Value) -> Option<String> {
+    let scheduled = condition(pod, "PodScheduled").filter(|one| one["status"] == "False")?;
+    let message = filled(&scheduled["message"])?;
+    let end = TRIED
         .iter()
         .filter_map(|tried| message.find(tried))
         .min()
@@ -480,7 +513,8 @@ fn unscheduled(pod: &Value) -> Option<String> {
     Some(message[..end].to_owned()).filter(|message| !message.is_empty())
 }
 
-/// The message of the pod's newest Warning event, none where it has none.
+/// The message of the pod's newest Warning event, none where it has none. Once the pod is placed,
+/// what the scheduler warned of before is left out.
 async fn warning(
     hub: &Hub,
     context: &str,
@@ -511,11 +545,13 @@ async fn warning(
         .await
         .map_err(|error| error.class())?
         .map_err(|error| errors::class(error.code))?;
+    let placed = condition(object, "PodScheduled").is_some_and(|one| one["status"] == "True");
     let mut events: Vec<ObjectEvent> = read
         .items
         .iter()
         .filter_map(|read| serde_json::from_str::<Value>(read.json.get()).ok())
         .map(|object| event(&object))
+        .filter(|event| !(placed && event.reason == "FailedScheduling"))
         .collect();
     newest_first(&mut events);
     Ok(events
@@ -898,6 +934,96 @@ mod tests {
         assert_eq!(
             read.said(&[failing_pod("oom")]).await,
             [text("Killed for running out of memory (exit code 137)")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_scheduler_tried_after_the_reasons_is_cut_off() {
+        let mut read = Read::new();
+        let tried = [
+            "no new claims to deallocate",
+            "still not schedulable",
+            "deallocation of ResourceClaim completed",
+            "deletion of ResourceClaim completed",
+            "deallocation of PodGroup ResourceClaim completed",
+        ];
+        let pods: Vec<Ailing> = (0..tried.len())
+            .map(|at| {
+                let name = format!("claims-{at}");
+                let message = format!(
+                    "0/3 nodes are available: 3 cannot allocate all claims. {}, preemption: 0/3 \
+                     nodes are available: 3 Preemption is not helpful for scheduling.",
+                    tried[at]
+                );
+                read.pod(&name, unscheduled_status(&message));
+                waiting_pod(&name)
+            })
+            .collect();
+        let cut = text("0/3 nodes are available: 3 cannot allocate all claims");
+        assert_eq!(read.said(&pods).await, vec![cut; tried.len()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_the_scheduler_placed_does_not_say_what_it_said_before() {
+        let mut read = Read::new();
+        read.pod(
+            "placed",
+            json!({
+                "phase": "Pending",
+                "conditions": [{ "type": "PodScheduled", "status": "True" }],
+            }),
+        );
+        let event = json!({
+            "kind": "Event",
+            "apiVersion": "events.k8s.io/v1",
+            "metadata": { "name": "placed.1", "namespace": "shop" },
+            "regarding": { "uid": "placed" },
+            "type": "Warning",
+            "reason": "FailedScheduling",
+            "note": "0/3 nodes are available: 3 Insufficient cpu.",
+            "deprecatedLastTimestamp": "2026-12-04T10:01:00Z",
+        });
+        read.fake
+            .put("events.k8s.io", "events", Some("shop"), event);
+        let said = read.said(&[waiting_pod("placed")]).await;
+        assert_eq!(said, [text("No warnings yet")]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_that_runs_and_is_not_ready_says_why_where_nothing_warned() {
+        let mut read = Read::new();
+        let unready = |phase: &str, message: &str| {
+            json!({
+                "phase": phase,
+                "conditions": [{ "type": "Ready", "status": "False", "message": message }],
+            })
+        };
+        let containers = "containers with unready status: [api]";
+        read.pod("api", unready("Running", containers));
+        read.pod("warned", unready("Running", containers));
+        read.pod("starting", unready("Pending", containers));
+        read.event("warned", "Warning", "01", "Readiness probe failed: 503");
+        let pods = ["api", "warned", "starting"].map(waiting_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text(containers),
+                text("Readiness probe failed: 503"),
+                text("No warnings yet"),
+            ]
+        );
+
+        read.pod(
+            "gated",
+            unready("Running", "the status of pod readiness gate is not True"),
+        );
+        read.fake
+            .state()
+            .forbidden
+            .insert("/apis/events.k8s.io/v1/namespaces/shop/events".to_owned());
+        assert_eq!(
+            read.said(&[waiting_pod("gated")]).await,
+            [text("the status of pod readiness gate is not True")]
         );
     }
 
