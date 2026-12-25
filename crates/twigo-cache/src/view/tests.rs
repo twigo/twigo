@@ -768,8 +768,8 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     assert_eq!(
         ids(&batch),
         [
-            "kind-test/a/web-1",
             "kind-test/a/web-2",
+            "kind-test/a/web-1",
             "kind-test/c/web-1",
             "kind-test/c/web-2",
         ]
@@ -798,7 +798,7 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     assert_eq!(window.start, 1);
     assert_eq!(
         ids(&batch),
-        ["kind-test/a/web-2", "kind-test/c/web-1"],
+        ["kind-test/a/web-1", "kind-test/c/web-1"],
         "across the collapsed group"
     );
     assert!(batch.groups.is_empty(), "unchanged");

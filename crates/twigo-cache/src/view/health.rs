@@ -19,13 +19,24 @@ pub(super) const READY: &str = "Ready";
 pub(super) const STATUS: &str = "Status";
 const TYPE: &str = "Type";
 
-/// What says the health of a list's rows, for a resource whose rows' own cells say it.
+/// What the rows of a resource say of their health.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Rule {
-    /// A pod's Status and Ready.
+    /// A pod's Status and Ready say it.
     Pod,
-    /// The row's cell of one column.
+    /// The row's cell of one column says it.
     Cell(&'static str, fn(&str) -> RowHealth),
+    /// The pods the list joins say it, and the row how many it wants.
+    Wants(Wanted),
+}
+
+/// Where a row says how many pods it wants and how many of them are ready.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Wanted {
+    /// Ready, as `ready/wanted`.
+    Ratio,
+    /// The numbers of Desired and Ready.
+    Desired,
 }
 
 const RULES: &[(&str, &str, Rule)] = &[
@@ -34,6 +45,10 @@ const RULES: &[(&str, &str, Rule)] = &[
     ("helm.sh", "releases", Rule::Cell(STATUS, release)),
     ("", "events", Rule::Cell(TYPE, event)),
     ("events.k8s.io", "events", Rule::Cell(TYPE, event)),
+    ("apps", "deployments", Rule::Wants(Wanted::Ratio)),
+    ("apps", "statefulsets", Rule::Wants(Wanted::Ratio)),
+    ("apps", "daemonsets", Rule::Wants(Wanted::Desired)),
+    ("apps", "replicasets", Rule::Wants(Wanted::Desired)),
 ];
 
 pub(super) fn rule(group: &str, resource: &str) -> Option<Rule> {
@@ -107,7 +122,7 @@ impl HealthFrom {
                 at: text(column)?,
                 health,
             }),
-            None => match joins? {
+            Some(Rule::Wants(_)) | None => match joins? {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
@@ -132,6 +147,11 @@ impl HealthFrom {
             HealthFrom::Joined => None,
         }
     }
+}
+
+/// Where a row's health stands in the order of the worst first: one not known comes last.
+pub(super) fn rank(health: Option<RowHealth>) -> u8 {
+    health.map_or(4, |health| health as u8)
 }
 
 /// What the Health cell says.

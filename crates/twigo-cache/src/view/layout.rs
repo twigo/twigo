@@ -12,7 +12,7 @@ use twigo_ipc::{
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
-use super::health::{self, HealthFrom, READY, Rule, STATUS};
+use super::health::{self, HealthFrom, READY, Rule, STATUS, Wanted};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
@@ -33,6 +33,8 @@ const HEALTH: &str = "Health";
 /// v1.37.3).
 const COMPLETE: &str = "Complete";
 const FAILED: &str = "Failed";
+/// The column that holds how many replicas a DaemonSet or a ReplicaSet wants.
+const DESIRED: &str = "Desired";
 
 /// What a query asks of its rows, checked once.
 #[derive(Debug, Clone)]
@@ -194,11 +196,16 @@ pub(super) struct Layout {
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,
     status: Option<usize>,
+    /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
+    /// how many it wants.
+    wanted: Option<(usize, Option<usize>)>,
     pub(super) wire: Vec<ipc::Column>,
     sources: Vec<Source>,
     /// What the text filter reads.
     pub(super) text: Vec<usize>,
     sort: Option<usize>,
+    /// The worst first, then by Name: the order of a list with a health and no sort of its own.
+    pub(super) worst: bool,
     pub(super) descending: bool,
     pub(super) sort_metric: bool,
     pub(super) count: Option<usize>,
@@ -225,6 +232,16 @@ impl Layout {
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
         let health = HealthFrom::of(spec.health, &server, joins);
+        let number = |name: &str| {
+            server
+                .iter()
+                .position(|column| &*column.name == name && column.kind == ColumnKind::Integer)
+        };
+        let wanted = match spec.health {
+            Some(Rule::Wants(Wanted::Ratio)) => ratio.map(|ready| (ready, None)),
+            Some(Rule::Wants(Wanted::Desired)) => number(READY).zip(number(DESIRED).map(Some)),
+            _ => None,
+        };
         let mut wire = Vec::with_capacity(server.len() + 4);
         let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
@@ -296,6 +313,7 @@ impl Layout {
             Some((at, descending)) => (Some(at), descending),
             None => (find(NAME), false),
         };
+        let worst = chosen.is_none() && health.is_some();
         let sort_metric = sort.is_some_and(|at| matches!(sources[at], Source::Metric(_)));
         let count = shape.count_by.as_deref().and_then(find_text);
         let group = shape.group_by.as_ref().and_then(|grouping| {
@@ -315,10 +333,12 @@ impl Layout {
             health,
             ratio,
             status,
+            wanted,
             wire,
             sources,
             text,
             sort,
+            worst,
             descending,
             sort_metric,
             count,
@@ -337,6 +357,7 @@ impl Layout {
 
     pub(super) fn orders_as(&self, other: &Self) -> bool {
         self.sort == other.sort
+            && self.worst == other.worst
             && self.descending == other.descending
             && self.sort_metric == other.sort_metric
     }
@@ -349,6 +370,23 @@ impl Layout {
             Some(Cell::Text(text)) => ratio(text).is_some_and(|(ready, wanted)| ready != wanted),
             _ => false,
         })
+    }
+
+    /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
+    pub(super) fn wanted(&self, row: &Row) -> Option<(u64, u64)> {
+        let (ready, wanted) = self.wanted?;
+        match wanted {
+            None => match row.cells.get(ready)? {
+                Cell::Text(text) => ratio(text),
+                _ => None,
+            },
+            Some(wanted) => match (row.cells.get(ready)?, row.cells.get(wanted)?) {
+                (Cell::Int(ready), Cell::Int(wanted)) => {
+                    Some((u64::try_from(*ready).ok()?, u64::try_from(*wanted).ok()?))
+                }
+                _ => None,
+            },
+        }
     }
 
     /// The health the row's Status says its object ended in, whatever pods of its tries are
@@ -431,7 +469,26 @@ impl Layout {
         }
     }
 
+    /// Of a troubled row of a kind with pods, the share of them that are ready, else 1.
+    fn share(&self, row: &Row, health: Option<RowHealth>) -> f64 {
+        match (health, self.wanted(row)) {
+            (Some(RowHealth::Failing | RowHealth::Pending), Some((ready, wanted)))
+                if wanted > 0 =>
+            {
+                ready.min(wanted) as f64 / wanted as f64
+            }
+            _ => 1.0,
+        }
+    }
+
     pub(super) fn sort_key(&self, row: &Row, joins: Joins<'_>) -> SortKey {
+        if self.worst {
+            return SortKey::Worst {
+                rank: health::rank(joins.health),
+                share: self.share(row, joins.health),
+                name: row.meta.name.clone(),
+            };
+        }
         let Some(at) = self.sort else {
             return SortKey::Null;
         };
