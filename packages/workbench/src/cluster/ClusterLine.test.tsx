@@ -68,10 +68,12 @@ async function lined({
   auth,
   connection = { tone: "ok", label: "Connected" },
   read = false,
+  opens = true,
 }: {
   auth?: ContextAuth;
   connection?: SpaceConnection;
   read?: boolean;
+  opens?: boolean;
 } = {}) {
   const fake = threeSpaces();
   const push = credentialed(fake, {
@@ -92,6 +94,7 @@ async function lined({
     </ClusterLine>,
     { wrapper: inWorkbench(workbench) },
   );
+  if (opens) await wait(150);
   const reaches = (next: SpaceConnection) => {
     now = next;
     act(() => {
@@ -167,6 +170,19 @@ test("a failed plugin's line is a region named by why, with its fix, which Copy 
   expect(button("Copied")).toBeTruthy();
   fireEvent.click(button("Try again"));
   expect(fake.requests("context_sign_in")).toEqual(["prod-eu"]);
+});
+
+test("a view that opens says what it holds before the line says that it holds nothing", async () => {
+  const connection = lost(REFUSED);
+  const { workbench, rereads } = await lined({ connection, opens: false });
+  await wait(149);
+  expect(line()).toBeNull();
+  expect(screen.getByText("said above")).toBeTruthy();
+  expect(workbench.spaceStatus.line).toBeDefined();
+  rereads(true);
+  expect(
+    named("Not signed in. Nothing here is newer than 21:58."),
+  ).toBeTruthy();
 });
 
 test("a plugin asked again leaves the line as it was until its run ends", async () => {

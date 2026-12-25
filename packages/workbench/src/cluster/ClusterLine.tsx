@@ -29,6 +29,8 @@ import { useClusterTrouble } from "./useClusterTrouble";
 
 /** How long a connection that failed is not said over rows that stay, since it may come back by itself. */
 const PASSES_MS = 5_000;
+/** How long a view that opens may take to say what it holds, before the line says that it holds nothing. */
+const OPENS_MS = 150;
 /** How long Try again shows that it asks, however soon the cluster answers. */
 const TRY_MS = 400;
 /** What of a kubeconfig's path is never cut, its file's name among it. */
@@ -64,6 +66,15 @@ export function ClusterLine({
     });
   }, []);
   const rows = [...reads.values()].some(Boolean);
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setOpened(true);
+    }, OPENS_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
   const due =
     found?.passes && rows && since !== undefined
       ? since + PASSES_MS
@@ -87,11 +98,17 @@ export function ClusterLine({
       credentials.auth.status.state === "running",
   );
   const says = trouble !== undefined;
+  const title = shown && reads.size > 0 ? trouble?.title : undefined;
+  // From before it opens, so that the foot does not say it for that moment.
+  useEffect(
+    () => (title === undefined ? undefined : spaceStatus.lineShown(title)),
+    [spaceStatus, title],
+  );
   const line = useMemo(() => ({ says, read }), [says, read]);
   return (
     <LineContext.Provider value={line}>
       <div className="flex h-full min-h-0 flex-col">
-        {shown && trouble && reads.size > 0 && (
+        {title !== undefined && trouble && (rows || opened) && (
           <Said
             trouble={trouble}
             rows={rows}
@@ -163,13 +180,9 @@ function Said({
   onTry: (ask: () => Promise<boolean>) => void;
 }) {
   const workbench = useWorkbench();
-  const { backend, spaces, spaceStatus, credentials } = workbench;
+  const { backend, spaces, credentials } = workbench;
   const ref = useHandOnFocus<HTMLElement>();
   const id = useId();
-  useEffect(
-    () => spaceStatus.lineShown(trouble.title),
-    [spaceStatus, trouble.title],
-  );
   const title =
     rows && since !== undefined
       ? `${trouble.brief} Nothing here is newer than ${clock(since)}.`
