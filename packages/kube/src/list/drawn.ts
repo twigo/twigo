@@ -1,4 +1,5 @@
 import type { Column, Gvr } from "@twigo/protocol";
+import { CHEVRON_WIDTH } from "@twigo/ui";
 import { columnRule, READY_COLUMN, STATUS_COLUMN } from "../columns";
 import { PODS } from "../kinds";
 import type { ShownColumn } from "./cells";
@@ -11,6 +12,8 @@ import type { ShownColumn } from "./cells";
  */
 export const PODS_COLUMN = "Pods";
 
+/** An icon before a name and the gap after it. */
+export const KIND_LEAD = 20;
 /** A measure's figure and the track before it. */
 const MEASURED_WIDTH = 104;
 /** As wide as the shares of twelve pods and a ratio of up to `1000/1000`. */
@@ -22,9 +25,9 @@ export const isPods = ({ group, resource }: Gvr): boolean =>
   group === PODS.group && resource === PODS.resource;
 
 /**
- * A column as the list draws it: a measure with room for its track, and how
- * the rows' pods stand as Pods, which in pods grouped by workload is a pod's
- * Status on the pod's own row.
+ * A column as the list draws it: a name with room for what stands before it,
+ * a measure with room for its track, and how the rows' pods stand as Pods,
+ * which in pods grouped by workload is a pod's Status on the pod's own row.
  */
 export function drawn(
   gvr: Gvr,
@@ -38,6 +41,10 @@ export function drawn(
   const rule = columnRule(gvr, column);
   if (rule.times !== undefined) return { name, rule, times: at(rule.times) };
   if (rule.metric) return { name, rule: { ...rule, width: MEASURED_WIDTH } };
+  if (rule.primary && (tree || wanted(gvr))) {
+    const lead = KIND_LEAD + (tree ? CHEVRON_WIDTH : 0);
+    return { name, rule: { ...rule, width: rule.width + lead } };
+  }
   if (tree && name === STATUS_COLUMN)
     return {
       name: PODS_COLUMN,

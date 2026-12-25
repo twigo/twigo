@@ -68,7 +68,7 @@ import { ViewStatus } from "../ViewStatus";
 import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
-import { drawn, isPods, PODS_COLUMN } from "./drawn";
+import { drawn, isPods, KIND_LEAD, PODS_COLUMN } from "./drawn";
 import { fitGrid } from "./fit";
 import { useMosts } from "./mosts";
 import {
@@ -93,9 +93,6 @@ import { KindName, SiblingName, WorkloadName } from "./workload";
 type Listed = Row | Workload;
 
 const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
-
-/** An icon before a name and the gap after it. */
-const KIND_LEAD = 20;
 
 /** Whether a column shows until the person says otherwise. */
 const startsShown = ({

@@ -66,7 +66,11 @@ export {
   GridSkeleton,
   type DataGridProps,
 } from "./grid/DataGrid";
-export { columnWidth, MIN_WIDTH as COLUMN_MIN_WIDTH } from "./grid/fit";
+export {
+  CHEVRON_WIDTH,
+  columnWidth,
+  MIN_WIDTH as COLUMN_MIN_WIDTH,
+} from "./grid/fit";
 export { emWidth, fontOf, type Font } from "./lib/textWidth";
 export {
   CAPTION_HEIGHT,
