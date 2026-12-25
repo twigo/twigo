@@ -224,7 +224,9 @@ function Grid({
   const preset = useSyncExternalStore(presets.changes.subscribe, () =>
     presets.get(gvr),
   );
-  const text = states.text(uri) ?? input.text ?? "";
+  const typed = states.text(uri) ?? input.text ?? "";
+  // A text Rust refused leaves the rows as the one before left them.
+  const text = states.refusal(uri, typed)?.kept ?? typed;
   const health = states.health(uri);
   const picked = health === null ? undefined : (health ?? input.health);
   const toggled = states.toggled(uri);
@@ -269,6 +271,10 @@ function Grid({
     setMetrics,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useLost(connections, input.space, lostIn(snapshot, gvr));
+  const refused = snapshot.textRefused;
+  useEffect(() => {
+    if (refused) states.refuseText(uri, refused);
+  }, [states, uri, refused]);
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);

@@ -64,13 +64,12 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   await expect(web).toBeHidden();
 
   await filter.fill("/(?=a)/");
-  await expect(page.getByText("Could not load pods")).toBeVisible();
-  await expect(
-    page.getByText(
-      /look-around, including look-ahead and look-behind, is not supported/,
-    ),
-  ).toBeVisible();
-  await expect(page.getByText("filter.invalid-regex")).toBeVisible();
+  await expect(filter).toHaveAttribute("aria-invalid", "true");
+  await expect(filter).toHaveAccessibleDescription(
+    /look-around, including look-ahead and look-behind, is not supported/,
+  );
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeHidden();
 
   await page.getByRole("button", { name: "Clear filter rows" }).click();
   await web.click();

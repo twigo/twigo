@@ -346,31 +346,46 @@ test("the query the rows answer is the one of the view the latest batch names, a
   expect(list.queryOf(2)).toBeUndefined();
 });
 
-test("a view Rust refuses keeps the list in error until another is asked, and a refusal of an older view is ignored", async () => {
+test("a text Rust refuses is said with the one the rows answer, the list as it was; any other refusal is the list's, and one of an older view is ignored", async () => {
   const fake = createFake();
   const refusing = new Set(["/(/"]);
   fake.reply("list_set_view", ({ text }) => {
     if (text && refusing.has(text)) {
       throw new IpcError("filter.invalid-regex", "no regex");
     }
+    if (text === "gone") {
+      throw new IpcError("subscription.not-found", "no list");
+    }
     return null;
   });
   const list = new ListView(fake, drivenFrames().frames, QUERY);
   await vi.runAllTimersAsync();
   const stream = fake.stream("list_subscribe");
+  stream.push(batch());
   list.setView(view("/(/"));
   await vi.runAllTimersAsync();
-  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
+  const refused = {
+    text: "/(/",
+    kept: "",
+    error: { code: "filter.invalid-regex" },
+  };
+  expect(list.getSnapshot()).toMatchObject({
+    status: { state: "ready" },
+    textRefused: refused,
+  });
   stream.push(batch());
-  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
+  expect(list.getSnapshot().textRefused).toMatchObject(refused);
   list.setView(view("a"));
   stream.push(batch());
-  expect(list.getSnapshot().status).toEqual({ state: "ready" });
+  expect(list.getSnapshot().textRefused).toBeNull();
 
   refusing.add("b");
   list.setView(view("b"));
   list.setView(view("c"));
   await vi.runAllTimersAsync();
   stream.push(batch({ view: 4 }));
-  expect(list.getSnapshot().status).toEqual({ state: "ready" });
+  expect(list.getSnapshot().textRefused).toBeNull();
+  list.setView(view("gone"));
+  await vi.runAllTimersAsync();
+  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
 });

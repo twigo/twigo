@@ -16,7 +16,8 @@ export function pinOf(
 ): PinnedList | undefined {
   const input = parseListUri(uri);
   if (!input) return undefined;
-  const text = states.text(uri) ?? input.text;
+  const typed = states.text(uri) ?? input.text ?? "";
+  const text = states.refusal(uri, typed)?.kept ?? typed;
   const picked = states.health(uri);
   const health = picked === null ? undefined : (picked ?? input.health);
   const namespaces = namespacesOf(spaces, input);

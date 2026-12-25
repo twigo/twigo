@@ -51,6 +51,15 @@ export interface ListSnapshot {
   readonly metrics: ServedMetrics | null;
   /** For a list of a kind that owns pods, whether it reads their pods, once it has said. */
   readonly joined: PodsJoin | null;
+  /** The filter text asked last, where Rust refused it. */
+  readonly textRefused: TextRefusal | null;
+}
+
+/** A filter text Rust refused, why, and the one the rows still answer. */
+export interface TextRefusal {
+  readonly text: string;
+  readonly kept: string;
+  readonly error: IpcError;
 }
 
 /** What a list says of its parts until a batch names them, and once it has failed. */
@@ -75,6 +84,7 @@ export const INITIAL_SNAPSHOT: ListSnapshot = {
   changedGroups: new Map(),
   metrics: null,
   joined: null,
+  textRefused: null,
 };
 
 /** Where a query reads, and any of the rest it sets. */
@@ -137,6 +147,7 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
   #asked = 0;
   /** Why Rust refused the latest view, until another is asked: the status batches cannot clear. */
   #refused: IpcError | undefined;
+  #textRefused: TextRefusal | undefined;
   readonly #views: Ask<{ view: number; query: ViewQuery }>;
   readonly #windows: Ask<WindowAsk>;
 
@@ -194,8 +205,9 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
 
   /**
    * Changes the view part of the query on the subscription it has: the rows
-   * on screen stay until the first batch that names the change, and a text
-   * Rust refuses leaves the list in error until the next change.
+   * on screen stay until the first batch that names the change. A text Rust
+   * refuses leaves them as they are, and any other refusal leaves the list in
+   * error until the next change.
    */
   setView(view: ViewQuery): void {
     const asked = this.#queries.get(this.#asked);
@@ -205,6 +217,7 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
     this.#asked++;
     this.#queries.set(this.#asked, next);
     this.#refused = undefined;
+    this.#textRefused = undefined;
     this.#views.set({ view: this.#asked, query: viewOf(next) });
   }
 
@@ -289,6 +302,7 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
       changedGroups,
       metrics: batch.metrics ?? previous.metrics,
       joined: batch.joined ?? previous.joined,
+      textRefused: this.#textRefused ?? null,
     };
   }
 
@@ -298,11 +312,18 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
 
   #refuse(view: number, error: IpcError): void {
     if (view !== this.#asked) return;
+    const snapshot = this.getSnapshot();
+    if (error.code === "filter.invalid-regex") {
+      this.#textRefused = {
+        error,
+        text: this.#queries.get(view)?.text ?? "",
+        kept: this.#queries.get(snapshot.view)?.text ?? "",
+      };
+      this.publish({ ...snapshot, textRefused: this.#textRefused });
+      return;
+    }
     this.#refused = error;
-    this.publish({
-      ...this.getSnapshot(),
-      status: { state: "error", error },
-    });
+    this.publish({ ...snapshot, status: { state: "error", error } });
   }
 }
 

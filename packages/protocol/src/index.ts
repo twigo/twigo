@@ -248,6 +248,7 @@ export {
   listQuery,
   viewOf,
   type ListSnapshot,
+  type TextRefusal,
   type ViewQuery,
 } from "./list";
 export {

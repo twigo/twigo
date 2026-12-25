@@ -1,4 +1,4 @@
-import type { Sort } from "@twigo/protocol";
+import type { Sort, TextRefusal } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 import type { Health } from "./columns";
 import type { ObjectTab } from "./object/tabs";
@@ -6,6 +6,8 @@ import type { ObjectTab } from "./object/tabs";
 interface State {
   readonly sort?: Sort | undefined;
   readonly text?: string;
+  /** What Rust refused of the text: while the field holds it, the list asks with the text it kept. */
+  readonly refusal?: TextRefusal | undefined;
   /** Null when the user showed every row over the health in the URI. */
   readonly health?: Health | null;
   /** The groups the person opened or closed, the other way round from how they start. */
@@ -74,7 +76,17 @@ export class ListStates {
   }
 
   setText(uri: string, text: string): void {
-    this.#update(uri, { text });
+    this.#update(uri, { text, refusal: undefined });
+  }
+
+  refuseText(uri: string, refusal: TextRefusal): void {
+    this.#update(uri, { refusal });
+  }
+
+  /** Why the text in the field does nothing, while it is the refused one. */
+  refusal(uri: string, typed: string): TextRefusal | undefined {
+    const { refusal } = this.#get(uri);
+    return refusal?.text === typed ? refusal : undefined;
   }
 
   /** Undefined until the user picked; then null for every row. */
@@ -147,7 +159,7 @@ export class ListStates {
   closed(uri: string): void {
     const state = this.#lists.get(uri);
     if (!state) return;
-    const { text, health, ...kept } = state;
+    const { text, health, refusal: _, ...kept } = state;
     if (text === undefined && health === undefined) return;
     this.#lists.set(uri, kept);
     this.changes.emit();

@@ -17,6 +17,7 @@ import {
   type FakeBackend,
   rowRun,
 } from "@twigo/protocol/testing";
+import { IpcError } from "@twigo/protocol";
 import type { QuickAccessContext, Workbench } from "@twigo/workbench";
 import {
   listed,
@@ -1030,6 +1031,55 @@ test("a list opens with the text and health of its URI, and keeps what is picked
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(filterField()).toHaveProperty("value", "api");
   expect(pinButton("Unpin from the side bar")).toBeTruthy();
+});
+
+test("a mistyped regex says what is wrong under the field, the rows stay as the last text left them, a sort still sorts them, and a pin keeps that text", async () => {
+  const fake = viewing(createFake());
+  fake.reply("list_set_view", ({ id, view, text }) => {
+    if (text === "/(/")
+      throw new IpcError(
+        "filter.invalid-regex",
+        "the filter /(/ is no regex: regex parse error:\nerror: unclosed group",
+      );
+    queueMicrotask(() => {
+      fake
+        .streams("list_subscribe")
+        .find((each) => each.id === id)
+        ?.push(listBatch({ view, total: rows().length }));
+    });
+    return null;
+  });
+  const workbench = await openList(fake);
+  fireEvent.change(filterField(), { target: { value: "/(" } });
+  await settle();
+  const before = rows().map(nameOf);
+  fireEvent.change(filterField(), { target: { value: "/(/" } });
+  await settle();
+  expect(filterField().getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(
+      filterField().getAttribute("aria-describedby") ?? "",
+    )?.textContent,
+  ).toContain("unclosed group");
+  expect(rows().map(nameOf)).toEqual(before);
+  fireEvent.click(
+    within(screen.getByRole("columnheader", { name: "Age" })).getByRole(
+      "button",
+    ),
+  );
+  await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    text: "/(",
+    sort: { column: "Age" },
+  });
+  expect(filterField().getAttribute("aria-invalid")).toBe("true");
+  fireEvent.click(pinButton("Pin to the side bar"));
+  await settle();
+  expect(pins(workbench)[0]?.uri).toContain("q=%2F%28");
+  expect(pins(workbench)[0]?.uri).not.toContain("q=%2F%28%2F");
+  fireEvent.change(filterField(), { target: { value: "" } });
+  await settle();
+  expect(filterField().getAttribute("aria-invalid")).toBeNull();
 });
 
 test("under StrictMode a list keeps what is picked in it as its space comes back, and takes its URI's once closed", async () => {

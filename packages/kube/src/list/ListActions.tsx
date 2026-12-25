@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ListFilter, ListTree, Pin, PinOff } from "lucide-react";
-import { showsRows, type Column } from "@twigo/protocol";
+import { showsRows, type Column, type IpcError } from "@twigo/protocol";
 import {
   ActionDropdown,
   cn,
@@ -45,6 +45,12 @@ import { pinOf } from "./pin";
 import { asideOf, stageFor } from "./stages";
 
 const ORDER: readonly Health[] = ["error", "warn", "ok"];
+
+/** Why the text is no regex, in a line: the parser's own last words. */
+function textProblem({ message }: IpcError): string {
+  const said = /\nerror: (.+)$/.exec(message)?.[1];
+  return said === undefined ? message : `Not a regex: ${said}`;
+}
 
 /**
  * What the actions give up as their room narrows, one more at each stage:
@@ -188,6 +194,7 @@ function Actions({
   };
   const text = states.text(uri) ?? input.text ?? "";
   const current = items.find((item) => item.value === (picked ?? "all"));
+  const refusal = states.refusal(uri, text);
   // The text changes the counts: each keeps the room it took while the text
   // was empty. A list opened with a text has seen none, so its stage is held
   // while the field has the focus, below.
@@ -301,6 +308,7 @@ function Actions({
         label="Filter rows"
         placeholder="Filter, !not, /regex/"
         value={text}
+        error={refusal && textProblem(refusal.error)}
         onChange={(next) => {
           states.setText(uri, next);
         }}
