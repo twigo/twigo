@@ -322,7 +322,6 @@ impl Lines {
             Asked::Unanswered(retry) => wanted.contains(key) || retry.is_some_and(|at| now < at),
             Asked::Answered(_) => wanted.contains(key),
         });
-        self.start();
     }
 
     fn start(&mut self) {
@@ -1358,6 +1357,7 @@ mod tests {
         }
         let pods = names.map(waiting_pod);
         read.lines.want(&pods);
+        let _ = read.lines.arrive().now_or_never();
         assert_eq!(read.lines.pending.len(), 4);
         let stayed: Vec<Ailing> = pods
             .iter()

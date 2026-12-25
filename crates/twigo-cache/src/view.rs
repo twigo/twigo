@@ -143,12 +143,10 @@ impl QueryView {
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {
-        match &delta {
-            Delta::Changed { upserted, removed } if upserted.is_empty() && removed.is_empty() => {
-                return;
-            }
-            _ => self.dirty = true,
+        if delta.is_empty() {
+            return;
         }
+        self.dirty = true;
         match delta {
             Delta::Reset { rows, columns } => {
                 let columns = columns.unwrap_or_default();

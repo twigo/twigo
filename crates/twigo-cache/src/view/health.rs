@@ -10,7 +10,7 @@ use twigo_ipc::{PodCounts, PodsJoin, RowHealth};
 
 use super::QueryView;
 use crate::hub::{Delta, JoinRead};
-use crate::owners::{Changed, Owners, PodCells, READY, STATUS, Standing, controller};
+use crate::owners::{Changed, Owners, PodCells, STATUS, Standing, controller};
 use crate::store::RowKey;
 use crate::table::{Cell, Column, ColumnKind, Row};
 
@@ -127,7 +127,7 @@ impl HealthFrom {
     /// None where the list has no Health column: a list with a `rule` of its own has one where
     /// the server has the rule's column; any other one where it reads the pods it joins, or
     /// without them where its rows say how many are ready of how many are wanted, as `counted`
-    /// says of the kinds with pods.
+    /// says.
     pub(super) fn of(
         rule: Option<Rule>,
         server: &[Column],
@@ -157,7 +157,7 @@ impl HealthFrom {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
-                    (counted || text(READY).is_some()).then_some(HealthFrom::Joined)
+                    counted.then_some(HealthFrom::Joined)
                 }
             },
         }
@@ -338,8 +338,7 @@ impl QueryView {
         if let Some(delta) = &read.replica_sets {
             changed.extend(pods.owners.replica_sets(delta));
             // Which ReplicaSet is a Deployment's newest says whose events say why it is short.
-            self.dirty |= !matches!(delta, Delta::Changed { upserted, removed }
-                if upserted.is_empty() && removed.is_empty());
+            self.dirty |= !delta.is_empty();
         }
         if let Some(delta) = &read.pods {
             changed.extend(pods.owners.pods(delta));

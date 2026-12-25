@@ -269,7 +269,7 @@ impl RawMeta {
 const GENERATED_LENGTH: usize = 5;
 const KEPT_BASE: usize = 58;
 
-const POD_TEMPLATE_HASH: &str = "pod-template-hash";
+pub(crate) const POD_TEMPLATE_HASH: &str = "pod-template-hash";
 /// The StatefulSet controller sets it to the name it gives the pod
 /// (`updateIdentity` in kubernetes v1.37.1,
 /// pkg/controller/statefulset/stateful_set_utils.go).

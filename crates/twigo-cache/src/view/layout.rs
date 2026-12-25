@@ -222,8 +222,6 @@ pub(super) struct Layout {
     pub(super) metrics: bool,
     /// Where the health of the rows comes from, none without a Health column.
     pub(super) health: Option<HealthFrom>,
-    /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
-    ratio: Option<usize>,
     status: Option<usize>,
     /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
     /// how many it wants.
@@ -260,20 +258,16 @@ impl Layout {
     ) -> Self {
         // The metric columns come with the server's, in one batch.
         let metrics = metrics && !server.is_empty();
-        let ratio = server
-            .iter()
-            .position(|column| &*column.name == READY && column.kind == ColumnKind::String);
-        let status = server
-            .iter()
-            .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
-        let number = |name: &str| {
+        let of_kind = |name: &str, kind| {
             server
                 .iter()
-                .position(|column| &*column.name == name && column.kind == ColumnKind::Integer)
+                .position(|column| &*column.name == name && column.kind == kind)
         };
+        let status = of_kind(STATUS, ColumnKind::String);
+        let number = |name| of_kind(name, ColumnKind::Integer);
         let wanted = match spec.health {
             Some(Rule::Wants { wanted, .. }) => match wanted {
-                Wanted::Ratio => ratio.map(|ready| (ready, None)),
+                Wanted::Ratio => of_kind(READY, ColumnKind::String).map(|ready| (ready, None)),
                 Wanted::Desired => number(READY).zip(number(DESIRED).map(Some)),
             },
             _ => None,
@@ -381,7 +375,6 @@ impl Layout {
             server,
             metrics,
             health,
-            ratio,
             status,
             wanted,
             counts_stopping: matches!(spec.health, Some(Rule::Wants { stopping: true, .. })),
@@ -415,21 +408,14 @@ impl Layout {
             && self.sort_metric == other.sort_metric
     }
 
-    /// Whether the row says that pods are short, none where the list's rows say nothing of it:
-    /// of a kind with pods, that fewer are ready than it wants; of any other, that its Ready,
-    /// where it is a ratio, is not full.
+    /// Whether the row says that fewer pods are ready than it wants, none where the list's rows
+    /// do not say how many they want.
     pub(super) fn short(&self, row: &Row) -> Option<bool> {
-        if self.wanted.is_some() {
-            return Some(
-                self.wanted(row)
-                    .is_some_and(|(ready, wanted)| ready < wanted),
-            );
-        }
-        let at = self.ratio?;
-        Some(match row.cells.get(at) {
-            Some(Cell::Text(text)) => ratio(text).is_some_and(|(ready, wanted)| ready != wanted),
-            _ => false,
-        })
+        self.wanted?;
+        let short = self
+            .wanted(row)
+            .is_some_and(|(ready, wanted)| ready < wanted);
+        Some(short)
     }
 
     pub(super) fn status<'a>(&self, row: &'a Row) -> Option<&'a str> {

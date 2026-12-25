@@ -2550,6 +2550,7 @@
     },
     {
       "name": "statefulsets",
+      "group": "apps",
       "namespaced": true,
       "columns": [
         {
@@ -2763,6 +2764,7 @@
     },
     {
       "name": "daemonsets",
+      "group": "apps",
       "namespaced": true,
       "columns": [
         {
@@ -2867,7 +2869,7 @@
           }
         },
         {
-          "name": "in a namespace whose pods were refused such a row says no Health and is counted under none",
+          "name": "in a namespace whose pods were refused a row's Health is its Desired and Ready's alone",
           "query": {
             "namespaces": ["alpha", "beta"],
             "countBy": "Health"
@@ -2878,81 +2880,22 @@
             "total": 4,
             "ids": [
               "kind-test/alpha/collector",
+              "kind-test/beta/shipper",
               "kind-test/alpha/agent",
-              "kind-test/beta/proxy",
-              "kind-test/beta/shipper"
+              "kind-test/beta/proxy"
             ],
             "counts": [
+              {
+                "value": "healthy",
+                "count": 2
+              },
               {
                 "value": "failing",
                 "count": 1
               },
               {
-                "value": "healthy",
+                "value": "pending",
                 "count": 1
-              }
-            ]
-          }
-        },
-        {
-          "name": "and no value of Health keeps it",
-          "query": {
-            "namespaces": ["alpha", "beta"],
-            "countBy": "Health",
-            "values": {
-              "column": "Health",
-              "values": ["failing", "healthy", "pending"]
-            }
-          },
-          "refusedIn": ["beta"],
-          "window": [0, 50],
-          "expect": {
-            "total": 2,
-            "ids": ["kind-test/alpha/collector", "kind-test/alpha/agent"],
-            "counts": [
-              {
-                "value": "failing",
-                "count": 1
-              },
-              {
-                "value": "healthy",
-                "count": 1
-              }
-            ]
-          }
-        },
-        {
-          "name": "no health takes a caption while one row's is not known",
-          "query": {
-            "namespaces": ["alpha", "beta"],
-            "annotated": true
-          },
-          "refusedIn": ["beta"],
-          "window": [0, 50],
-          "expect": {
-            "total": 4,
-            "ids": [
-              "kind-test/alpha/collector",
-              "kind-test/alpha/agent",
-              "kind-test/beta/proxy",
-              "kind-test/beta/shipper"
-            ],
-            "items": [
-              "kind-test/alpha/collector",
-              "kind-test/alpha/agent",
-              "kind-test/beta/proxy",
-              "kind-test/beta/shipper"
-            ],
-            "runs": [
-              {
-                "of": "row",
-                "lined": true,
-                "count": 1
-              },
-              {
-                "of": "row",
-                "lined": false,
-                "count": 3
               }
             ]
           }
@@ -3058,6 +3001,53 @@
               { "value": "failing", "count": 1 },
               { "value": "finished", "count": 1 }
             ]
+          }
+        },
+        {
+          "name": "and no value of Health keeps it",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Health",
+            "values": {
+              "column": "Health",
+              "values": ["failing", "pending", "healthy", "finished"]
+            }
+          },
+          "refusedIn": ["alpha"],
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/load", "kind-test/alpha/migrate"],
+            "counts": [
+              {
+                "value": "failing",
+                "count": 1
+              },
+              {
+                "value": "finished",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "no health takes a caption while one row's is not known",
+          "query": { "namespaces": ["alpha"], "annotated": true },
+          "refusedIn": ["alpha"],
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/load",
+              "kind-test/alpha/migrate",
+              "kind-test/alpha/seed"
+            ],
+            "items": [
+              "kind-test/alpha/load",
+              "kind-test/alpha/migrate",
+              "kind-test/alpha/seed"
+            ],
+            "runs": [{ "of": "row", "lined": false, "count": 3 }]
           }
         }
       ]

@@ -15,7 +15,6 @@ use super::QueryView;
 use super::index::Entry;
 use super::layout::Joins;
 use super::sequence::Shown;
-use super::workload::Workload;
 use crate::table::Row;
 
 /// What the webview holds: the last batches' window, rows, groups and counts.
@@ -45,8 +44,8 @@ struct SentRow {
     health: Option<RowHealth>,
     pods: Option<PodCounts>,
     why: Option<Why>,
-    /// The workload of a pod grouped by it, which its ReplicaSet's row can change.
-    workload: Option<Arc<str>>,
+    /// What the Workload column of a pod said, which its ReplicaSet's row can change.
+    workload: Option<String>,
 }
 
 impl QueryView {
@@ -203,17 +202,14 @@ impl QueryView {
             let why = self
                 .said_by_row(tracked, &speakers)
                 .map(|said| self.why(said, &mut ailing));
-            let workload = tracked.group.as_ref().filter(|_| self.layout.by_workload);
+            let workload = self.workload_of(&tracked.row);
             let same = self.sent.rows.get(&entry.id).is_some_and(|sent| {
                 unchanged(&sent.row, &tracked.row)
                     && sent.usage == usage
                     && sent.health == tracked.health
                     && sent.pods == pods
                     && sent.why == why
-                    && sent.workload.as_ref() == workload
-                    && (!self.spec.is_pods()
-                        || Workload::of(&sent.row.meta, &self.replica_sets)
-                            == Workload::of(&tracked.row.meta, &self.replica_sets))
+                    && sent.workload == workload
             });
             if !same {
                 upserts.push(self.wire(entry, why.clone()));
@@ -224,7 +220,7 @@ impl QueryView {
                 health: tracked.health,
                 pods,
                 why,
-                workload: workload.cloned(),
+                workload,
             };
             rows.insert(Arc::clone(&entry.id), sent);
         }
