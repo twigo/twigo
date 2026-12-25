@@ -29,7 +29,7 @@ const COLUMNS: readonly GridColumn[] = [
   { id: "status", title: "Status", width: 160, coverable: false },
   { id: "chart", title: "Chart", width: 180 },
   { id: "appVersion", title: "App Version", width: 112 },
-  { id: "description", title: "Description", width: 360, grow: true },
+  { id: "description", title: "Description", width: 360, fill: true },
 ];
 
 /**

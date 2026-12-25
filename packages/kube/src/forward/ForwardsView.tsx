@@ -28,7 +28,7 @@ import type { Forwards } from "./service";
 import { addressOf, portWords, stateOf } from "./words";
 
 const COLUMNS: readonly GridColumn[] = [
-  { id: "name", title: "Name", width: 240, grow: true },
+  { id: "name", title: "Name", width: 240, fill: true },
   { id: "namespace", title: "Namespace", width: 140 },
   { id: "port", title: "Port", width: 130 },
   { id: "address", title: "On this machine", width: 160 },

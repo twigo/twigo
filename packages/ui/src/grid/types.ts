@@ -3,10 +3,16 @@ import type { Tone } from "../lib/tone";
 export interface GridColumn {
   readonly id: string;
   readonly title: string;
-  /** The starting width in px, until the user drags or fits it. */
+  /** The least width in px, and the starting one, until the user drags or fits it. */
   readonly width: number;
-  /** Takes the free width while the user has not sized it: a name column. */
-  readonly grow?: boolean;
+  /**
+   * The widest it grows to from `width` while the grid has the room: what its
+   * content asks, which its owner works out. What no column takes stays free at
+   * the rows' end.
+   */
+  readonly most?: number;
+  /** Takes what is left while the user has not sized it: a message. */
+  readonly fill?: boolean;
   /**
    * A first column's: the px its cell draws before its text, such as an icon,
    * which a child's indent and a second line start after.

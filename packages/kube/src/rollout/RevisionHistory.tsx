@@ -29,7 +29,7 @@ import { revisionsOf } from "./workload";
 const COLUMNS: readonly GridColumn[] = [
   { id: "revision", title: "Revision", width: 200, numeric: true },
   { id: "images", title: "Images", width: 280 },
-  { id: "cause", title: "Change Cause", width: 280, grow: true },
+  { id: "cause", title: "Change Cause", width: 280, fill: true },
   { id: "pods", title: "Pods", width: 72, align: "end", numeric: true },
   { id: "created", title: "Created", width: 72, align: "end", coverable: true },
 ];

@@ -544,16 +544,19 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
 
   const marking = marked !== undefined && onMark !== undefined;
   const widthOf = (column: GridColumn) => widths[column.id] ?? column.width;
-  const grows = (column: GridColumn) =>
-    column.grow === true && widths[column.id] === undefined;
-  const filler = !columns.some(grows);
+  const fills = (column: GridColumn) =>
+    column.fill === true && widths[column.id] === undefined;
+  const filler = !columns.some(fills);
+  const track = (column: GridColumn) => {
+    const least = `${String(widthOf(column))}px`;
+    if (fills(column)) return `minmax(${least}, 1fr)`;
+    if (column.most === undefined || widths[column.id] !== undefined)
+      return least;
+    return `minmax(${least}, ${String(column.most)}px)`;
+  };
   const template = [
     ...(marking ? [`${String(MARK_WIDTH)}px`] : []),
-    ...columns.map((column) =>
-      grows(column)
-        ? `minmax(${String(widthOf(column))}px, 1fr)`
-        : `${String(widthOf(column))}px`,
-    ),
+    ...columns.map(track),
     ...(filler ? ["minmax(0, 1fr)"] : []),
     `${String(ACTIONS_WIDTH)}px`,
   ].join(" ");

@@ -109,7 +109,7 @@ function scrollable(rows: number, beyond = 0): HTMLElement {
 
 test("a column that descends first sorts descending on a first click and ascending on the next, and others ascend first", () => {
   const columns = [
-    { id: "Name", title: "Name", width: 200, grow: true },
+    { id: "Name", title: "Name", width: 200, fill: true },
     { id: "CPU", title: "CPU", width: 80, descendFirst: true },
   ];
   const sorter = (name: string) =>
@@ -165,7 +165,7 @@ function grid(overrides: Props = {}) {
   const element = (props: Props) => (
     <DataGrid<Pod, string>
       label="Pods"
-      columns={[{ id: "Name", title: "Name", width: 200, grow: true }]}
+      columns={[{ id: "Name", title: "Name", width: 200, fill: true }]}
       widths={{}}
       sort={null}
       query=""
@@ -540,7 +540,7 @@ test("a move down scrolls the cursor's row clear of the bottom, a move up clear 
 });
 
 const WITH_AGE = [
-  { id: "Name", title: "Name", width: 200, grow: true },
+  { id: "Name", title: "Name", width: 200, fill: true },
   { id: "Status", title: "Status", width: 120 },
   { id: "Age", title: "Age", width: 64, coverable: true },
 ];
@@ -847,7 +847,7 @@ test("the titles of a grid that is neither sorted nor sized are words, with no b
   render(
     <DataGrid<Pod, string>
       label="Pods"
-      columns={[{ id: "Name", title: "Name", width: 200, grow: true }]}
+      columns={[{ id: "Name", title: "Name", width: 200, fill: true }]}
       query=""
       {...list(ITEMS)}
       onRange={() => undefined}
@@ -1032,7 +1032,7 @@ test("a failing row's band and edge reach what covers its cells: the held first 
 test("a column's note is a quiet mark on its header, said in words to a screen reader, and its click still sorts", () => {
   const { handlers } = grid({
     columns: [
-      { id: "Name", title: "Name", width: 200, grow: true },
+      { id: "Name", title: "Name", width: 200, fill: true },
       { id: "CPU", title: "CPU", width: 80, note: "metrics-server is down" },
     ],
   });
@@ -1056,7 +1056,7 @@ test("a column's note is a quiet mark on its header, said in words to a screen r
 
 test("a header's sort button is the same element with and without a note, so its focus stays", () => {
   const columns = (note?: string) => [
-    { id: "Name", title: "Name", width: 200, grow: true },
+    { id: "Name", title: "Name", width: 200, fill: true },
     { id: "CPU", title: "CPU", width: 80, ...(note && { note }) },
   ];
   const { rerender } = grid({ columns: columns("metrics-server is down") });
@@ -1091,7 +1091,7 @@ test("a header's sort button is the same element with and without a note, so its
 const drawn = (cell: { mock: { calls: readonly [Pod, ...unknown[]][] } }) =>
   cell.mock.calls.map(([row]) => row.name);
 
-const NAME_ONLY = [{ id: "Name", title: "Name", width: 200, grow: true }];
+const NAME_ONLY = [{ id: "Name", title: "Name", width: 200, fill: true }];
 
 test("a scroll that keeps rows in the window draws none of them again, only the rows that enter", () => {
   const cell = vi.fn((row: Pod) => row.name);
@@ -1557,6 +1557,36 @@ test("while the first column is held, a second line stays in the room the grid s
     rowNamed("web").querySelector('[data-column="Name"]'),
   ])
     expect(cell?.className.split(" ")).toContain("self-stretch");
+});
+
+test("a column grows from its width to its most, one that fills takes what is left, and a dragged width is fixed", () => {
+  const columns = [
+    { id: "Name", title: "Name", width: 200, most: 340 },
+    { id: "Status", title: "Status", width: 120 },
+  ];
+  const tracks = () => rowNamed("gateway-1").style.gridTemplateColumns;
+  const { rerender } = grid({ columns, cell: nameOnly });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px minmax(0px, 1fr) 32px",
+  );
+  rerender({ widths: { Name: 250 } });
+  expect(tracks()).toBe("28px 250px 120px minmax(0px, 1fr) 32px");
+  cleanup();
+
+  const filled = grid({
+    cell: nameOnly,
+    columns: [
+      ...columns,
+      { id: "Message", title: "Message", width: 300, fill: true },
+    ],
+  });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px minmax(300px, 1fr) 32px",
+  );
+  filled.rerender({ widths: { Message: 400 } });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px 400px minmax(0px, 1fr) 32px",
+  );
 });
 
 test("a scroll through parents and lined rows draws none of those already drawn", () => {

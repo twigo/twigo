@@ -100,7 +100,7 @@ export function fitGrid<C extends ShownColumn>({
       id: column.name,
       title: column.name,
       width: widthOf(column) + mergedRoom(column.name),
-      grow: column.rule.grow,
+      fill: column.rule.grow,
       align: column.rule.align,
       numeric: column.rule.figures,
       descendFirst: column.rule.descendFirst,
