@@ -36,7 +36,7 @@ export function Shares({
   return (
     <span
       aria-hidden
-      className={cn("flex gap-0.5", !each && "w-[142px]", className)}
+      className={cn("flex shrink-0 gap-0.5", !each && "w-[142px]", className)}
     >
       {kept.map(({ tone, count }) =>
         each ? (

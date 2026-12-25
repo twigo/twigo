@@ -342,6 +342,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       from.index >= length ||
       item(from.index) !== undefined);
   const latest = useRef({
+    element,
     cursor,
     length,
     item,
@@ -361,6 +362,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const firstPress = useRef<string>(undefined);
   useEffect(() => {
     latest.current = {
+      element,
       cursor,
       length,
       item,
@@ -402,6 +404,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       setWanted(next < 0 ? undefined : { ...wanted, index: next });
       return;
     }
+    // The heights may have changed since the move began.
+    show(wanted.index);
     if (left === undefined) {
       latest.current.land(wantedItem);
     } else {
@@ -435,14 +439,13 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     const before = view.current;
     view.current = height;
     if (before === undefined || height >= before) return;
-    const row = virtualizer.measurementsCache[cursorAt()];
+    const row =
+      cursor === undefined
+        ? undefined
+        : virtualizer.measurementsCache[indexOf(cursor)];
     if (!row) return;
     const top = element.scrollTop;
-    if (
-      row.end > top + HEADER_HEIGHT &&
-      row.start < top + before &&
-      row.end > top + height
-    )
+    if (row.start < top + before && row.end > top + height)
       virtualizer.scrollToOffset(
         Math.min(row.end - height, row.start - HEADER_HEIGHT),
       );
@@ -481,14 +484,25 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       },
       toggle(id) {
         setWanted(undefined);
-        latest.current.onToggle?.(id);
+        const { item: at, element: grid, onToggle: toggle } = latest.current;
+        const index = cursorAt();
+        const from = index < 0 ? undefined : at(index);
+        const parent =
+          from?.type === "row" && from.child
+            ? at(Math.max(reach(latest.current, index, -1, true), 0))
+            : undefined;
+        // As its children go, the cursor's row among them.
+        if (parent?.id === id) setCursor(id);
+        // The button took the focus, and goes with its row as the window moves on.
+        grid?.focus({ preventScroll: true });
+        toggle?.(id);
       },
       press(id) {
         firstPress.current = id;
       },
       pressed: (id) => firstPress.current === id,
     }),
-    [],
+    [cursorAt],
   );
 
   const controller = useMemo<ListController>(() => {
