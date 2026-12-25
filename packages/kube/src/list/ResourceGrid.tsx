@@ -171,6 +171,7 @@ function Grid({
   services,
   resources,
   details,
+  endRoom,
   onActivate,
   onRetry,
 }: {
@@ -187,6 +188,8 @@ function Grid({
    * actions, or over the list's right side, rows' ends included.
    */
   details: "beside" | "over" | undefined;
+  /** Free room after the last row, for what floats over the list's foot. */
+  endRoom: number;
   onActivate: () => void;
   onRetry: () => void;
 }) {
@@ -740,6 +743,7 @@ function Grid({
     <DataGrid<Listed, RowGroup>
       label={title}
       tree={tree}
+      endRoom={endRoom}
       columns={gridColumns}
       widths={{ ...preset.widths, ...widened }}
       onResize={(column, width) => {

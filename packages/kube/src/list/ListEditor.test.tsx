@@ -818,6 +818,22 @@ test("a press on the bar of marked rows keeps the list's keys, since nothing the
   );
 });
 
+test("the list keeps free room after its last row while the marks bar floats over its foot", async () => {
+  await openList();
+  const body = () => rows()[0]?.parentElement?.style.height ?? "";
+  const bare = Number.parseInt(body(), 10);
+  const box = () =>
+    within(rows()[0] ?? document.body).getByRole("checkbox", {
+      name: /^(Mark|Unmark) row$/,
+    });
+  fireEvent.click(box());
+  await settle(1);
+  expect(body()).toBe(`${String(bare + 52)}px`);
+  fireEvent.click(box());
+  await settle(1);
+  expect(body()).toBe(`${String(bare)}px`);
+});
+
 test("a row's box marks it, x marks the cursor's row, shift+down marks while moving, and Copy Names copies their names sorted", async () => {
   const writeText = clipboard();
   await openList();

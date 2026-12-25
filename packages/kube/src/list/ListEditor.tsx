@@ -35,6 +35,8 @@ import { ResourceGrid } from "./ResourceGrid";
 
 /** Below this width the details slide over the list instead of beside it. */
 const DOCK_WIDTH = 960;
+/** The room the marks bar takes over the list's foot, with the space under it. */
+const MARKS_ROOM = 52;
 
 /**
  * A `list` editor (ARCHITECTURE 4.3, 4.4). Without `ns` in its URI
@@ -239,6 +241,7 @@ function Loaded({
           title={title}
           services={services}
           details={details}
+          endRoom={marks.size > 0 ? MARKS_ROOM : 0}
           onActivate={() => {
             setOpen(true);
           }}
