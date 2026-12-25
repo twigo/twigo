@@ -212,7 +212,7 @@ function podStatus(text: string): Tone | undefined {
 }
 
 /** The tone of a word of the core's Health column, a `RowHealth`. */
-function healthTone(text: string): Tone | undefined {
+function healthTone(text: string): "error" | "warn" | undefined {
   if (text === "failing") return "error";
   return text === "pending" ? "warn" : undefined;
 }
@@ -492,7 +492,7 @@ function healthCell(columns: readonly Column[], row: Row): Cell | undefined {
 export function rowTone(
   columns: readonly Column[],
   row: Row,
-): Tone | undefined {
+): "error" | "warn" | undefined {
   return healthTone(String(healthCell(columns, row)));
 }
 

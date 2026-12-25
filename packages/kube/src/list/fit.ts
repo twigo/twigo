@@ -146,6 +146,11 @@ export function fitGrid<C extends ShownColumn>({
       align: column.rule.align,
       numeric: column.rule.figures,
       descendFirst: column.rule.descendFirst,
+      coverable: column.rule.coverable,
+      // A second line starts under a Name's text, and at the row's edge
+      // under an event's Object.
+      ...(column.name === "Name" &&
+        column.lead !== undefined && { lead: column.lead }),
       ...(note !== undefined && { note }),
     };
   });

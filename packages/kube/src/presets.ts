@@ -7,7 +7,7 @@ import {
   type StateStore,
 } from "@twigo/workbench";
 import { WORKLOAD_COLUMN } from "./columns";
-import { PODS } from "./kinds";
+import { isPods } from "./kinds";
 
 /** Columns the user showed or hid, by name; the rest follow their priority. */
 export type ColumnChoices = Readonly<Record<string, boolean>>;
@@ -41,12 +41,8 @@ export function presetKey(gvr: Gvr): AppKey<ListPreset> {
 }
 
 /** The column a kind's rows are grouped by: the person's choice, else the kind's own, which pods have. */
-export function groupedBy(
-  { group, resource }: Gvr,
-  preset: ListPreset,
-): string | undefined {
-  const own =
-    group === PODS.group && resource === PODS.resource ? WORKLOAD_COLUMN : "";
+export function groupedBy(gvr: Gvr, preset: ListPreset): string | undefined {
+  const own = isPods(gvr) ? WORKLOAD_COLUMN : "";
   return (preset.group ?? own) || undefined;
 }
 

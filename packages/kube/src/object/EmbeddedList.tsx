@@ -29,13 +29,7 @@ import {
   useListRegistration,
   useWorkbench,
 } from "@twigo/workbench";
-import {
-  cellTone,
-  columnRule,
-  rowFinished,
-  rowTone,
-  summaryColumn,
-} from "../columns";
+import { cellTone, columnRule, summaryColumn } from "../columns";
 import { kindIcon } from "../kinds";
 import { decideRows } from "../list/alarm";
 import { CellView } from "../list/cells";
@@ -157,13 +151,7 @@ function Embedded({
   const mosts = useMosts(
     boxRef,
     JSON.stringify([shown?.namespaces, shown?.fieldSelector, shown?.owners]),
-    {
-      columns,
-      rows: snapshot.rows,
-      groups: snapshot.groups,
-      tree: false,
-      lead: 0,
-    },
+    { columns, rows: snapshot.rows, groups: snapshot.groups, tree: false },
   );
   const metrics = readsMetrics({
     measures:
@@ -177,11 +165,7 @@ function Embedded({
   useEffect(() => {
     setReads({ metrics, seen: visible });
   }, [setReads, metrics, visible]);
-  const decide = decideRows(
-    (row) => rowTone(snapshot.columns, row),
-    (row) => rowFinished(snapshot.columns, row),
-    columns,
-  );
+  const decide = decideRows(snapshot.columns, columns);
   // Neither annotated nor grouped, so every item is a row without a second line.
   const item = (index: number): GridItem<Row, never> | undefined => {
     const id = snapshot.items[index - snapshot.start];
@@ -192,7 +176,7 @@ function Embedded({
       type: "row",
       id: row.id,
       data: row,
-      ...((tone === "error" || tone === "warn") && { tone }),
+      ...(tone && { tone }),
     };
   };
   const onRange = useCallback(
@@ -260,16 +244,13 @@ function Embedded({
       <Frame style={{ height: HEADER + rows * ROW_HEIGHT + 2 }}>
         <DataGrid<Row, never>
           label={gvr.resource}
-          columns={gridColumns.map((column) => ({
-            ...column,
-            ...(mosts[column.id] !== undefined && { most: mosts[column.id] }),
-          }))}
+          columns={gridColumns}
           widths={widths}
+          mosts={mosts}
           onResize={(column, width) => {
             states.resize(kind, id, column, width);
           }}
           sort={sort}
-          ownOrder
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}
@@ -284,17 +265,7 @@ function Embedded({
           cell={(row, column) => {
             const shown = byName.get(column.id);
             if (!shown) return undefined;
-            const { tone, alarmed, finished, statusToned } = decide(row);
-            return (
-              <CellView
-                row={row}
-                column={shown}
-                tone={tone}
-                alarmed={alarmed}
-                finished={finished}
-                statusToned={statusToned}
-              />
-            );
+            return <CellView row={row} column={shown} {...decide(row)} />;
           }}
           selected={selected}
           onSelect={(id) => {

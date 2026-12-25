@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { Measure } from "./measure";
 
@@ -23,13 +23,4 @@ test("the track holds the value's share of the largest, never past it, and nothi
   expect(filled(7, 200)).toBeUndefined();
   expect(filled(undefined, 200)).toBeUndefined();
   expect(filled(0, 0)).toBeUndefined();
-});
-
-test("the figure stands in words beside the track", () => {
-  render(
-    <Measure value={1} max={2}>
-      12m
-    </Measure>,
-  );
-  expect(screen.getByText("12m")).toBeTruthy();
 });

@@ -22,7 +22,7 @@ import type {
   Run,
 } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
-import { METERED_POD_COLUMNS, serving } from "../../test/cluster";
+import { answering, METERED_POD_COLUMNS, serving } from "../../test/cluster";
 import { mountKube, openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { DWELL_MS } from "../Details";
@@ -187,12 +187,7 @@ function sequence(
 
 function grouped(groups: readonly RowGroup[] = GROUPS): FakeBackend {
   const fake = serving(createFake());
-  fake.reply("list_subscribe", (query, stream) => {
-    queueMicrotask(() => {
-      stream.push(sequence(query.groupBy, groups));
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(fake, (query) => sequence(query.groupBy, groups));
   fake.reply("list_set_view", ({ id, groupBy }) => {
     const list = fake.streams("list_subscribe").find((each) => each.id === id);
     queueMicrotask(() => {
@@ -504,20 +499,16 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
     { pods: { failing: 0, pending: 1, healthy: 2, finished: 0 } },
   );
   const fake = serving(createFake());
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(
-        listBatch({
-          total: 1,
-          columns: [...columns],
-          window: { start: 0, items: [agent.id] },
-          upserts: [agent],
-          runs: [{ of: "row", lined: false, count: 1 }],
-        }),
-      );
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(
+    fake,
+    listBatch({
+      total: 1,
+      columns: [...columns],
+      window: { start: 0, items: [agent.id] },
+      upserts: [agent],
+      runs: [{ of: "row", lined: false, count: 1 }],
+    }),
+  );
   await openList(fake, "twigo://prod-eu/list/apps/v1/daemonsets?q=agent");
   expect(fake.stream("list_subscribe").request.columns).toEqual({
     Desired: false,
@@ -761,30 +752,23 @@ test("a pod that runs and is not ready says so under its workload, where its rea
   };
   const pods = [of("aaaaa", "0/1", "pending"), of("bbbbb", "1/1", "healthy")];
   const fake = serving(createFake());
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(
-        listBatch({
-          total: 2,
-          columns: [...COLUMNS],
-          window: {
-            start: 0,
-            items: [
-              { group: GATEWAY, open: true },
-              ...pods.map(({ id }) => id),
-            ],
-          },
-          upserts: pods,
-          groups: [...GROUPS],
-          runs: [
-            { of: "group", lined: true, count: 1 },
-            { of: "row", lined: false, count: 2 },
-          ],
-        }),
-      );
-    });
-    return 1;
-  });
+  answering(
+    fake,
+    listBatch({
+      total: 2,
+      columns: [...COLUMNS],
+      window: {
+        start: 0,
+        items: [{ group: GATEWAY, open: true }, ...pods.map(({ id }) => id)],
+      },
+      upserts: pods,
+      groups: [...GROUPS],
+      runs: [
+        { of: "group", lined: true, count: 1 },
+        { of: "row", lined: false, count: 2 },
+      ],
+    }),
+  );
   fake.reply("list_set_window", () => null);
   await openList(fake);
   expect(textOf(named("7cc94bdd97-aaaaa"), "Pods")).toBe("0/1 Running");

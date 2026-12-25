@@ -23,8 +23,8 @@ import {
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
+import { isPods } from "../kinds";
 import { objectUri, parseForwardUri } from "../uri";
-import { isPod } from "./kinds";
 import { forwardKeys } from "./keys";
 import type { Forwards } from "./service";
 import {
@@ -96,7 +96,7 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;
-  const onPod = isPod(target.gvr);
+  const onPod = isPods(target.gvr);
   const open = (name: string, pods: boolean) => {
     editors.pin(uri);
     editors.open(

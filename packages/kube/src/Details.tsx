@@ -11,7 +11,7 @@ import { Copy, SquareArrowOutUpRight, X } from "lucide-react";
 import type { ObjectQuery, ObjectRef } from "@twigo/protocol";
 import { ActionRow, cn, IconButton, PropertyList } from "@twigo/ui";
 import { useChanges, useScopeKeys, useWorkbench } from "@twigo/workbench";
-import { columnRule, rowFinished, rowTone } from "./columns";
+import { columnRule, rowTone } from "./columns";
 import { useResources } from "./discovery";
 import { decideRows } from "./list/alarm";
 import { CellView, type ShownColumn } from "./list/cells";
@@ -419,11 +419,7 @@ function Cells({
     rule: columnRule(gvr, column),
   }));
   const shown = every.filter((column) => !column.rule.internal);
-  const { tone, alarmed, finished, statusToned } = decideRows(
-    (each) => rowTone(columns, each),
-    (each) => rowFinished(columns, each),
-    shown,
-  )(row);
+  const decision = decideRows(columns, shown)(row);
   return (
     <PropertyList
       className={cn("p-3 text-body", LABEL_COLUMN)}
@@ -433,16 +429,7 @@ function Cells({
         numeric:
           column.rule.figures ||
           isTabular(String(row.cells[column.index] ?? "")),
-        value: (
-          <CellView
-            row={row}
-            column={column}
-            tone={tone}
-            alarmed={alarmed}
-            finished={finished}
-            statusToned={statusToned}
-          />
-        ),
+        value: <CellView row={row} column={column} {...decision} />,
       }))}
     />
   );

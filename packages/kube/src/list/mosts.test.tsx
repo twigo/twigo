@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Item } from "@twigo/protocol";
 import { createFake, listBatch, podRow } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
-import { METERED_POD_COLUMNS, serving } from "../../test/cluster";
+import { answering, METERED_POD_COLUMNS, serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 
@@ -55,12 +55,7 @@ const nameTrack = () =>
 
 test("the name column is as wide as the names seen ask, up to its most, and shrinks only as the query changes", async () => {
   const fake = serving(createFake());
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(named(30));
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(fake, named(30));
   fake.reply("list_set_view", () => null);
   fake.reply("list_set_window", () => null);
   await openList(fake);
@@ -106,12 +101,7 @@ test("a column of texts is measured in the font of its cells, not of the caption
       })),
     });
   let items: readonly Item[] = [{ caption: "failing" }, row.id];
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(list(items));
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(fake, () => list(items));
   fake.reply("list_set_view", () => null);
   fake.reply("list_set_window", () => null);
   const tracks = () => screen.getAllByRole("row")[0]?.style.gridTemplateColumns;
@@ -128,20 +118,16 @@ test("a column of texts is measured in the font of its cells, not of the caption
 test("a column of texts grows to its longest within its most, a short one not at all", async () => {
   const fake = serving(createFake());
   const row = podRow("api", { namespace: "n".repeat(40) });
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(
-        listBatch({
-          total: 1,
-          columns: [...METERED_POD_COLUMNS],
-          window: { start: 0, items: [row.id] },
-          upserts: [row],
-          runs: [{ of: "row", lined: false, count: 1 }],
-        }),
-      );
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(
+    fake,
+    listBatch({
+      total: 1,
+      columns: [...METERED_POD_COLUMNS],
+      window: { start: 0, items: [row.id] },
+      upserts: [row],
+      runs: [{ of: "row", lined: false, count: 1 }],
+    }),
+  );
   fake.reply("list_set_view", () => null);
   fake.reply("list_set_window", () => null);
   await openList(fake);

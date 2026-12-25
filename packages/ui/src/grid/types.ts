@@ -7,12 +7,6 @@ export interface GridColumn {
   readonly width: number;
   /** What a double click on its edge leaves it at the least, whatever its cells show. */
   readonly fits?: number;
-  /**
-   * The widest it grows to from `width` while the grid has the room: what its
-   * content asks, which its owner works out. What no column takes stays free at
-   * the rows' end.
-   */
-  readonly most?: number;
   /** Takes what is left while the user has not sized it: a message. */
   readonly fill?: boolean;
   /** A lined row's cell of it takes the second line too and wraps over both, in place of the grid's `line`. */
@@ -27,8 +21,6 @@ export interface GridColumn {
   readonly numeric?: boolean;
   /** A first click on its header sorts it descending, and the second ascending. */
   readonly descendFirst?: boolean;
-  /** `false` where no click on its header sorts by it. */
-  readonly sorts?: boolean;
   /** A quiet mark beside the title, whose tooltip says this. */
   readonly note?: string;
   /** A hovered row's icons may lie over its cells, as over an age or a measure, when it is among the last columns. */
@@ -58,8 +50,6 @@ export type GridItem<R, G> =
       readonly open?: boolean;
       /** A child of the parent row before it. */
       readonly child?: true;
-      /** It has a second line, which the grid's `line` fills and its height counts. */
-      readonly lined?: boolean;
       /** Without a menu where false, as a row that stands for nothing to act on. */
       readonly menu?: boolean;
     }

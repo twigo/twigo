@@ -43,25 +43,6 @@ export function gridRuns(
   return runs.map((run) => ({
     count: run.count,
     size: height[run.of] + (run.lined ? LINE_HEIGHT : 0),
+    lined: run.lined,
   }));
-}
-
-/** Whether the item at an index of the sequence has a second line. */
-export function linedIn(runs: readonly Run[]): (index: number) => boolean {
-  const ends: number[] = [];
-  let length = 0;
-  for (const { count } of runs) {
-    length += count;
-    ends.push(length);
-  }
-  return (index) => {
-    let low = 0;
-    let high = ends.length - 1;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if ((ends[middle] ?? 0) > index) high = middle;
-      else low = middle + 1;
-    }
-    return runs[low]?.lined === true;
-  };
 }

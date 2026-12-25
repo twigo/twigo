@@ -18,6 +18,7 @@ import { ObjectName } from "../ObjectName";
 import { Quantity } from "../Quantity";
 import { isTabular } from "../tabular";
 import { useNowAs } from "../useNow";
+import type { RowDecision } from "./alarm";
 import { measureText } from "./metrics";
 
 /** A column as the grid draws it: where its cells are and how they read. */
@@ -26,6 +27,8 @@ export interface ShownColumn {
   /** Where the column's cells are in a row. */
   readonly index: number;
   readonly rule: ColumnRule;
+  /** The px its cells draw before their text: an icon. */
+  readonly lead?: number;
   /** A column that left for this one, whose value reads before this one's. */
   readonly merged?: ShownColumn;
   /** Where the cell is of how many times the column's text has been said. */
@@ -92,31 +95,24 @@ function Since({ text, received }: { text: string; received: string }) {
 /**
  * A cell by its column's rule (ARCHITECTURE 4.4): data stays near-monochrome.
  * `tone` is the row's, from its health. A row has one alarm: a ratio beside a
- * toned status word (`statusToned`) is plain, and `alarmed` says that the row
- * has its alarm already (`raisesAlarm`). `finished` says that the row's object
- * ran to completion, so its ratio is not short. With `max`, the largest of
- * its list, a measure draws its share of it.
+ * toned status word (`statusToned`) is plain. `finished` says that the row's
+ * object ran to completion, so its ratio is not short. With `max`, the largest
+ * of its list, a measure draws its share of it.
  */
 export function CellView({
   row,
   column,
-  tone: rowTone,
-  alarmed,
-  finished,
-  statusToned,
   problem,
   max,
-}: {
+  ...decision
+}: RowDecision & {
   row: Row;
   column: ShownColumn;
-  tone: Tone | undefined;
-  alarmed: boolean;
-  finished: boolean;
-  statusToned: boolean;
   /** The code in the row's Problem column: why its object cannot be read, which its status says in place of its word, or why a request for it failed, which a mark beside the word says. */
   problem?: string | undefined;
   max?: number | undefined;
 }) {
+  const { tone: rowTone, finished, statusToned } = decision;
   const { rule, pods, bare = false } = column;
   // Alone, a ratio of none says less than the word its rule draws.
   if (pods && row.pods && !(bare && live(row.pods) === 0))
@@ -168,14 +164,7 @@ export function CellView({
       const merged = column.merged && (
         <>
           <span className={cn(column.merged.rule.figures && "tabular-nums")}>
-            <CellView
-              row={row}
-              column={column.merged}
-              tone={rowTone}
-              alarmed={alarmed}
-              finished={finished}
-              statusToned={statusToned}
-            />
+            <CellView row={row} column={column.merged} {...decision} />
           </span>{" "}
         </>
       );
@@ -237,7 +226,7 @@ export function CellView({
           text={text}
           received={row.received}
           ticks={rule.ticks}
-          alarmed={alarmed || finished}
+          alarmed={rowTone !== undefined || finished}
         />
       );
     case "since":

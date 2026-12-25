@@ -169,8 +169,9 @@ export function podRow(
 }
 
 /** The health the core says of a pod of the Statuses the fixtures print. */
-function podHealth(status: string, ready: string): RowHealth {
-  if (status === "Completed" || status === "Succeeded") return "finished";
+export function podHealth(status: string, ready: string): RowHealth {
+  if (["Completed", "Succeeded", "ExitCode:0"].includes(status))
+    return "finished";
   if (status === "Pending" || status === "ContainerCreating") return "pending";
   if (status !== "Running") return "failing";
   const [up, all] = ready.split("/");

@@ -74,7 +74,9 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
   }),
 );
 
-function sizeOf(item: GridItem<Pod, string> | undefined): number {
+type Listed = GridItem<Pod, string> & { readonly lined?: boolean };
+
+function sizeOf(item: Listed | undefined): number {
   if (item?.type === "caption") return CAPTION_HEIGHT;
   if (item?.type !== "row") return ROW_HEIGHT;
   return (
@@ -83,9 +85,13 @@ function sizeOf(item: GridItem<Pod, string> | undefined): number {
   );
 }
 
-function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
+function list(items: readonly (Listed | undefined)[]) {
   return {
-    runs: items.map((item) => ({ count: 1, size: sizeOf(item) })),
+    runs: items.map((item) => ({
+      count: 1,
+      size: sizeOf(item),
+      lined: item?.lined === true,
+    })),
     item: (index: number) => items[index],
     indexOf: (id: string) => items.findIndex((item) => item?.id === id),
   };
@@ -107,42 +113,6 @@ function scrollable(rows: number, beyond = 0): HTMLElement {
   return element;
 }
 
-test("a column that descends first sorts descending on a first click and ascending on the next, and others ascend first", () => {
-  const columns = [
-    { id: "Name", title: "Name", width: 200, fill: true },
-    { id: "CPU", title: "CPU", width: 80, descendFirst: true },
-  ];
-  const sorter = (name: string) =>
-    within(screen.getByRole("columnheader", { name })).getByRole("button");
-  const { handlers, rerender } = grid({
-    columns,
-    sort: { column: "Name", descending: false },
-  });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: true,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: true } });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: false,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: false } });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: true,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: true } });
-  fireEvent.click(sorter("Name"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "Name",
-    descending: false,
-  });
-});
-
 function scroll(element: HTMLElement, top: number) {
   act(() => {
     element.scrollTop = top;
@@ -150,9 +120,7 @@ function scroll(element: HTMLElement, top: number) {
   });
 }
 
-type Props = Partial<
-  Omit<DataGridProps<Pod, string>, "ownOrder" | "onSort">
-> & { readonly ownOrder?: true };
+type Props = Partial<Omit<DataGridProps<Pod, string>, "onSort">>;
 
 function grid(overrides: Props = {}) {
   const handlers = {
@@ -664,9 +632,10 @@ test("a hovered row's icons lie over the free room at the rows' end, which the c
   const hover = async (most: number) => {
     grid({
       columns: [
-        { id: "Name", title: "Name", width: 200, most },
+        { id: "Name", title: "Name", width: 200 },
         { id: "Status", title: "Status", width: 120 },
       ],
+      mosts: { Name: most },
       cell: nameOnly,
       inline: two,
     });
@@ -1311,7 +1280,7 @@ test("a row draws again when the cell renderer, its tone or the grid's template 
   expect(changes({ widths: { Name: 300 } }), "a new template").toEqual(shown);
 });
 
-const TREE: readonly GridItem<Pod, string>[] = [
+const TREE: readonly Listed[] = [
   { type: "caption", id: "c:failing", text: "Failing" },
   {
     type: "row",
@@ -1769,11 +1738,12 @@ test("while the first column is held, a second line stays in the room the grid s
 
 test("a column grows from its width to its most, one that fills takes what is left, and a dragged width is fixed", () => {
   const columns = [
-    { id: "Name", title: "Name", width: 200, most: 340 },
+    { id: "Name", title: "Name", width: 200 },
     { id: "Status", title: "Status", width: 120 },
   ];
+  const mosts = { Name: 340 };
   const tracks = () => rowNamed("gateway-1").style.gridTemplateColumns;
-  const { rerender } = grid({ columns, cell: nameOnly });
+  const { rerender } = grid({ columns, mosts, cell: nameOnly });
   expect(tracks()).toBe(
     "28px minmax(200px, 340px) 120px minmax(0px, 1fr) 32px",
   );
@@ -1782,6 +1752,7 @@ test("a column grows from its width to its most, one that fills takes what is le
   cleanup();
 
   const filled = grid({
+    mosts,
     cell: nameOnly,
     columns: [
       ...columns,
@@ -1804,7 +1775,7 @@ test("in a list with an order of its own a third click on a title gives it back,
   ];
   const sorter = (name: string) =>
     within(screen.getByRole("columnheader", { name })).getByRole("button");
-  const { handlers, rerender } = grid({ columns, ownOrder: true });
+  const { handlers, rerender } = grid({ columns });
   for (const [column, directions] of [
     ["Name", [false, true]],
     ["CPU", [true, false]],
@@ -1816,23 +1787,6 @@ test("in a list with an order of its own a third click on a title gives it back,
       rerender({ sort });
     }
   }
-});
-
-test("a column that does not sort is its title alone", () => {
-  grid({
-    columns: [
-      { id: "Name", title: "Name", width: 200 },
-      { id: "Status", title: "Status", width: 120, sorts: false },
-    ],
-  });
-  const header = screen.getByRole("columnheader", { name: "Status" });
-  expect(within(header).queryByRole("button")).toBeNull();
-  expect(header.hasAttribute("aria-sort")).toBe(false);
-  expect(
-    within(screen.getByRole("columnheader", { name: "Name" })).getByRole(
-      "button",
-    ),
-  ).toBeTruthy();
 });
 
 function shrinking(overrides: Props) {
@@ -1913,16 +1867,13 @@ test("room that comes at the end keeps the cursor's row above it", () => {
 });
 
 test("a scroll through parents and lined rows draws none of those already drawn", () => {
-  const items: readonly GridItem<Pod, string>[] = Array.from(
-    { length: 120 },
-    (_, index) => ({
-      type: "row",
-      id: `r${String(index)}`,
-      data: { name: `row-${String(index)}` },
-      ...(index % 3 === 0 ? { open: true } : { child: true as const }),
-      lined: index % 2 === 0,
-    }),
-  );
+  const items: readonly Listed[] = Array.from({ length: 120 }, (_, index) => ({
+    type: "row",
+    id: `r${String(index)}`,
+    data: { name: `row-${String(index)}` },
+    ...(index % 3 === 0 ? { open: true } : { child: true as const }),
+    lined: index % 2 === 0,
+  }));
   const cell = vi.fn((row: Pod) => row.name);
   const line = vi.fn(why);
   grid({ ...list(items), tree: true, columns: NAME_ONLY, cell, line });

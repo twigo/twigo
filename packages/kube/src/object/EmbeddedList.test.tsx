@@ -326,8 +326,8 @@ test("a Metrics API that does not answer is said in the header's mark", async ()
 test("a node's pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
   const fake = createFake();
   await shown(NODE_PODS, vi.fn(), new OverviewStates(), fake);
-  const pod = (id: string, ready: string) =>
-    row(id, [id, ready, "Running", "1 (46m ago)"], {
+  const pod = (id: string, ready: string, health: string) =>
+    row(id, [id, ready, "Running", "1 (46m ago)", health], {
       received: new Date().toISOString(),
     });
   act(() => {
@@ -343,8 +343,9 @@ test("a node's pod that is not ready and restarted within the hour warns in Read
             priority: 0,
             printsDuration: true,
           },
+          { name: "Health", kind: "health", priority: 1 },
         ],
-        [pod("a", "0/1"), pod("b", "1/1")],
+        [pod("a", "0/1", "pending"), pod("b", "1/1", "healthy")],
       ),
     );
   });
