@@ -270,6 +270,8 @@ test("a row's tone is the abnormal value of its resource's health column", () =>
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells: ["api", "0/1", status],
   });
   expect(rowTone(PODS, "Status", columns, row("ContainerCreating"))).toBe(
@@ -285,6 +287,8 @@ test("a pod is finished by the words kubectl prints for one that ran to completi
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells: ["job-x7k2p", "0/1", status],
   });
   const finished = (statuses: readonly string[]) =>
@@ -328,6 +332,8 @@ test("only a pod's Status can finish a row: a Deployment's, a node's and a Job's
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells,
   });
   expect(
@@ -395,6 +401,8 @@ test("a resource's Problem column is where its columns say, and a row has a prob
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells: ["alpha", "unreadable", cell],
   });
   const at = problemColumn(HELM_RELEASES, columns);

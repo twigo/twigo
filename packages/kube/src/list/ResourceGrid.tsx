@@ -25,7 +25,6 @@ import {
   DataGrid,
   EmptyState,
   GUTTERS_WIDTH,
-  ROW_HEIGHT,
   StatusDot,
   useWidth,
   type GridColumn,
@@ -62,13 +61,18 @@ import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
 import { fitGrid } from "./fit";
+import {
+  CAPTIONS,
+  gridRuns,
+  groupItemId,
+  groupOf,
+  itemId,
+  linedIn,
+} from "./items";
 import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
 import { mayListWords, namespacesOf, whereWords } from "./scope";
-import { sequence } from "./sequence";
 import { useListView } from "./useListView";
-
-const GROUP = "group:";
 
 /**
  * A list editor's rows (ARCHITECTURE 4.4): the editor's state and its
@@ -156,7 +160,7 @@ function Grid({
     sort: states.sort(uri),
     countBy,
     groupBy: preset.group
-      ? { column: preset.group, collapsed: [...collapsed].sort() }
+      ? { column: preset.group, closed: false, toggled: [...collapsed].sort() }
       : null,
     values:
       countBy && health?.values
@@ -196,9 +200,12 @@ function Grid({
   const [grid, setGrid] = useState<HTMLElement | null>(null);
   const width = useWidth(grid);
   // Rust groups nothing by a column the list lacks, such as Namespace in
-  // a list of one namespace, and then sends no groups.
+  // a list of one namespace.
   const grouping =
-    shown?.groupBy && snapshot.groups.length > 0 ? shown.groupBy : undefined;
+    shown?.groupBy &&
+    snapshot.columns.some(({ name }) => name === shown.groupBy?.column)
+      ? shown.groupBy
+      : undefined;
 
   const every = useMemo(
     () =>
@@ -269,15 +276,8 @@ function Grid({
     setMetrics(reads);
   }, [setMetrics, reads]);
 
-  const items = useMemo(
-    () =>
-      sequence(
-        grouping ? snapshot.groups : undefined,
-        new Set(grouping?.collapsed),
-        snapshot.total,
-      ),
-    [grouping, snapshot.groups, snapshot.total],
-  );
+  const lined = useMemo(() => linedIn(snapshot.runs), [snapshot.runs]);
+  const runs = useMemo(() => gridRuns(snapshot.runs, false), [snapshot.runs]);
   const decide = useMemo(
     () =>
       decideRows(
@@ -312,38 +312,45 @@ function Grid({
     [byName, decide, problemAt],
   );
   const item = (index: number): GridItem<Row, RowGroup> | undefined => {
-    const slot = items.at(index);
-    if (!slot) return undefined;
-    if (slot.type === "group")
+    const slot = snapshot.items[index - snapshot.start];
+    if (slot === undefined) return undefined;
+    if (typeof slot === "string") {
+      const row = snapshot.rows.get(slot);
+      if (!row) return undefined;
+      const { tone } = decide(row);
       return {
-        type: "group",
-        id: `${GROUP}${slot.group.value}`,
-        data: slot.group,
-        open: slot.open,
+        type: "row",
+        id: row.id,
+        data: row,
+        ...((tone === "error" || tone === "warn") && { tone }),
+        ...(lined(index) && { lined: true }),
       };
-    const id = snapshot.ids[slot.row - snapshot.start];
-    const row = id === undefined ? undefined : snapshot.rows.get(id);
-    if (!row) return undefined;
-    const { tone } = decide(row);
+    }
+    if ("caption" in slot)
+      return {
+        type: "caption",
+        id: itemId(slot),
+        text: CAPTIONS[slot.caption],
+      };
+    const group = snapshot.groups.get(slot.group);
+    if (!group) return undefined;
     return {
-      type: "row",
-      id: row.id,
-      data: row,
-      ...((tone === "error" || tone === "warn") && { tone }),
+      type: "group",
+      id: groupItemId(slot.group),
+      data: group,
+      open: slot.open,
     };
   };
   const indexOf = (id: string) => {
-    if (id.startsWith(GROUP)) return items.headerOf(id.slice(GROUP.length));
-    const at = snapshot.ids.indexOf(id);
-    return at < 0 ? -1 : items.itemOf(snapshot.start + at);
+    const at = snapshot.items.findIndex((slot) => itemId(slot) === id);
+    return at < 0 ? -1 : snapshot.start + at;
   };
   const onRange = useCallback(
     (start: number, end: number) => {
-      const [from, to] = items.rows(start, end);
-      const screen = Math.max(to - from, 40);
-      setWindow(Math.max(0, from - screen), to + screen);
+      const screen = Math.max(end - start, 40);
+      setWindow(Math.max(0, start - screen), end + screen);
     },
-    [items, setWindow],
+    [setWindow],
   );
 
   useEffect(() => {
@@ -509,7 +516,7 @@ function Grid({
       onSort={(sort: Sort) => {
         states.setSort(uri, sort);
       }}
-      runs={[{ count: items.length, size: ROW_HEIGHT }]}
+      runs={runs}
       query={showing}
       item={item}
       indexOf={indexOf}
@@ -524,7 +531,8 @@ function Grid({
         />
       )}
       onToggle={(id) => {
-        states.toggleGroup(uri, id.slice(GROUP.length));
+        const group = groupOf(id);
+        if (group !== undefined) states.toggleGroup(uri, group);
       }}
       selected={current?.row.id}
       onSelect={(_, row) => {
@@ -660,7 +668,7 @@ function GroupHeader({
   return (
     <>
       <span className="truncate font-semibold text-content">
-        {group.value === "" ? "None" : group.value}
+        {group.id === "" ? "None" : group.id}
       </span>
       <span className="text-support">
         <Count value={group.rows} /> {inText(gvrTitle)}

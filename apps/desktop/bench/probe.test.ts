@@ -22,6 +22,8 @@ function row(id: string, cells: Cell[]): Row {
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells,
   };
 }
@@ -36,7 +38,9 @@ function batch(rest: Partial<ListBatch>): ListBatch {
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
     ...rest,
   };
@@ -56,7 +60,7 @@ function opened(): ListProbe {
     10,
     batch({
       columns: COLUMNS,
-      window: { start: 0, ids: ["a", "b", "c"] },
+      window: { start: 0, items: ["a", "b", "c"] },
       upserts: [
         row("a", ["a", "Running", 0]),
         row("b", ["b", "Pending", 1]),
@@ -71,13 +75,13 @@ test("the first batch sets the columns, total, window and cells, and changes not
   const probe = new ListProbe();
   const first = batch({
     columns: COLUMNS,
-    window: { start: 0, ids: ["a", "b"] },
+    window: { start: 0, items: ["a", "b"] },
     upserts: [row("a", ["a", "Running", 0]), row("b", ["b", "Pending", 1])],
   });
   expect(recorded(probe, 10, first)).toEqual([[10, first, []]]);
   expect(probe.columns).toEqual(COLUMNS);
   expect(probe.total).toBe(3);
-  expect(probe.ids).toEqual(["a", "b"]);
+  expect(probe.items).toEqual(["a", "b"]);
   expect(probe.cells("b")).toEqual(["b", "Pending", 1]);
 });
 
@@ -129,12 +133,12 @@ test("a batch without columns or window keeps the previous ones", () => {
   const probe = opened();
   probe.record(20, batch({ upserts: [row("a", ["a", "Error", 0])] }));
   expect(probe.columns).toEqual(COLUMNS);
-  expect(probe.ids).toEqual(["a", "b", "c"]);
+  expect(probe.items).toEqual(["a", "b", "c"]);
 });
 
 test("indexOf counts from the window's start, and is -1 outside the window", () => {
   const probe = opened();
-  probe.record(20, batch({ window: { start: 40, ids: ["c", "a"] } }));
+  probe.record(20, batch({ window: { start: 40, items: ["c", "a"] } }));
   expect(probe.indexOf("c")).toBe(40);
   expect(probe.indexOf("a")).toBe(41);
   expect(probe.indexOf("b")).toBe(-1);

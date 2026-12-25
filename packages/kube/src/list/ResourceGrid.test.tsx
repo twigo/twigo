@@ -20,6 +20,7 @@ import {
   type FakeBackend,
   type Pushed,
   wire,
+  rowRun,
 } from "@twigo/protocol/testing";
 import {
   answering,
@@ -76,7 +77,8 @@ const emptied = () =>
     createFake(),
     listBatch({
       columns: [...POD_COLUMNS],
-      window: { start: 0, ids: [] },
+      window: { start: 0, items: [] },
+      runs: [],
     }),
   );
 
@@ -140,7 +142,7 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
     pods.push(
       listBatch({
         total: first.length,
-        window: { start: 0, ids: ordered(direction).map((r) => r.id) },
+        window: { start: 0, items: ordered(direction).map((r) => r.id) },
         upserts: first,
       }),
     );
@@ -233,7 +235,8 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
       createFake(),
       listBatch({
         columns: [...POD_COLUMNS],
-        window: { start: 0, ids: [] },
+        window: { start: 0, items: [] },
+        runs: [],
         parts: {
           count: 5,
           omitted: 0,
@@ -279,7 +282,8 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
       createFake(),
       listBatch({
         columns: [...POD_COLUMNS],
-        window: { start: 0, ids: [] },
+        window: { start: 0, items: [] },
+        runs: [],
         parts: { count: 1, omitted: 11, unready: [] },
       }),
     ),
@@ -443,7 +447,8 @@ function batch(restarts: Record<string, string>, first = false) {
           },
         ]
       : null,
-    window: first ? { start: 0, ids: IDS } : null,
+    window: first ? { start: 0, items: IDS } : null,
+    runs: first ? [rowRun(IDS.length)] : null,
     upserts: Object.entries(restarts).map(([id, value]) =>
       row(id, [id, value]),
     ),
@@ -977,6 +982,7 @@ function warnBatch(ids: readonly string[], creating: number) {
     ids.map((id) => row(id, [id, "Pending"])),
     {
       total: IDS.length,
+      runs: [rowRun(IDS.length)],
       counts: [
         { value: "Pending", count: IDS.length },
         ...(creating > 0
@@ -1248,21 +1254,27 @@ function byNamespace(
       .map(([value, count]) => ({ value, count }))
       .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
   };
+  const open = (name: string) => !collapsed.includes(name);
   return listBatch({
     total: held.length,
     counts: counts(held),
     upserts: held,
     window: {
       start: 0,
-      ids: names
-        .filter((name) => !collapsed.includes(name))
-        .flatMap(of)
-        .map(({ id }) => id),
+      items: names.flatMap((name) => [
+        { group: name, open: open(name) },
+        ...(open(name) ? of(name).map(({ id }) => id) : []),
+      ]),
     },
+    runs: names.flatMap((name) => [
+      { of: "group", lined: false, count: 1 },
+      ...(open(name) ? [rowRun(of(name).length)] : []),
+    ]),
     groups: names.map((value) => ({
-      value,
+      id: value,
       rows: of(value).length,
       counts: counts(of(value)),
+      workload: null,
     })),
   });
 }
@@ -1272,7 +1284,7 @@ test("grouping by Namespace puts each group's rows under a header with its count
   await openList(fake);
   await groupBy("Namespace");
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: [] },
+    groupBy: { column: "Namespace", closed: false, toggled: [] },
   });
   fake.stream("list_subscribe").push(byNamespace());
   await settle();
@@ -1321,7 +1333,7 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   fireEvent.click(auth);
   await settle();
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: ["auth"] },
+    groupBy: { column: "Namespace", closed: false, toggled: ["auth"] },
   });
   pods.push(byNamespace(["auth"]));
   await settle();
@@ -1348,7 +1360,11 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   key("ArrowLeft");
   await settle();
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: ["auth", "checkout"] },
+    groupBy: {
+      column: "Namespace",
+      closed: false,
+      toggled: ["auth", "checkout"],
+    },
   });
   pods.push(byNamespace(["auth", "checkout"]));
   await settle();

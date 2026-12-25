@@ -9,6 +9,7 @@ import type {
   KeybindingsFile,
   Plan,
   Row,
+  Run,
   Settings,
   Space,
   UserFileText,
@@ -124,6 +125,8 @@ export function row(
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
     cells: [...cells],
+    pods: null,
+    why: null,
     ...rest,
   };
 }
@@ -172,10 +175,17 @@ export function listBatch(
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
     ...rest,
   };
+}
+
+/** A run of `count` rows without a second line. */
+export function rowRun(count: number): Run {
+  return { of: "row", lined: false, count };
 }
 
 export function firstBatch(
@@ -186,8 +196,9 @@ export function firstBatch(
   return listBatch({
     total: rows.length,
     columns: [...columns],
-    window: { start: 0, ids: rows.map(({ id }) => id) },
+    window: { start: 0, items: rows.map(({ id }) => id) },
     upserts: [...rows],
+    runs: rows.length > 0 ? [rowRun(rows.length)] : [],
     ...rest,
   });
 }

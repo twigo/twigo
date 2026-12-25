@@ -148,13 +148,15 @@ test("the list's first rows are named as the screen's are, once its window start
       { name: "Name", kind: "string", priority: 0 },
       { name: "Namespace", kind: "string", priority: 0 },
     ],
-    window: { start: 0, ids: ["b", "a"] },
+    window: { start: 0, items: ["b", "a"] },
     upserts: [
       {
         id: "a",
         created: null,
         received: "2026-11-16T12:00:00.000Z",
         generated: null,
+        pods: null,
+        why: null,
         cells: ["api-1", "payments"],
       },
       {
@@ -162,12 +164,16 @@ test("the list's first rows are named as the screen's are, once its window start
         created: null,
         received: "2026-11-16T12:00:00.000Z",
         generated: null,
+        pods: null,
+        why: null,
         cells: ["api-2", "payments"],
       },
     ],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
   });
   expect(topRows(list)).toEqual(["payments/api-2", "payments/api-1"]);
@@ -176,11 +182,13 @@ test("the list's first rows are named as the screen's are, once its window start
     view: 0,
     total: 2,
     columns: null,
-    window: { start: 1, ids: ["a", "b"] },
+    window: { start: 1, items: ["a", "b"] },
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
   });
   expect(topRows(list)).toBeUndefined();
@@ -209,7 +217,7 @@ test("a key is painted once the cursor's row is on screen with its data, whichev
   expect(cursorRow(grid), "a row below the screen").toBeUndefined();
 });
 
-function listed(view: number, ids: string[]): ListBatch {
+function listed(view: number, items: string[]): ListBatch {
   return {
     seq: view + 1,
     view,
@@ -218,17 +226,21 @@ function listed(view: number, ids: string[]): ListBatch {
       { name: "Name", kind: "string", priority: 0 },
       { name: "Namespace", kind: "string", priority: 0 },
     ],
-    window: { start: 0, ids },
+    window: { start: 0, items },
     upserts: ["a", "b"].map((id) => ({
       id,
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: [`api-${id}`, "payments"],
     })),
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
   };
 }

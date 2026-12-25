@@ -34,6 +34,7 @@ import { kindIcon } from "../kinds";
 import { decideRows } from "../list/alarm";
 import { CellView } from "../list/cells";
 import { fitGrid } from "../list/fit";
+import { gridRuns } from "../list/items";
 import { readsMetrics } from "../list/metrics";
 import { whereWords } from "../list/scope";
 import { useListView } from "../list/useListView";
@@ -152,9 +153,10 @@ function Embedded({
     (row) => rowFinished(gvr, countBy, snapshot.columns, row),
     columns,
   );
+  // Neither annotated nor grouped, so every item is a row without a second line.
   const item = (index: number): GridItem<Row, never> | undefined => {
-    const id = snapshot.ids[index - snapshot.start];
-    const row = id === undefined ? undefined : snapshot.rows.get(id);
+    const id = snapshot.items[index - snapshot.start];
+    const row = typeof id === "string" ? snapshot.rows.get(id) : undefined;
     if (!row) return undefined;
     const { tone } = decide(row);
     return {
@@ -238,11 +240,11 @@ function Embedded({
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}
-          runs={[{ count: snapshot.total, size: ROW_HEIGHT }]}
+          runs={gridRuns(snapshot.runs, false)}
           query={JSON.stringify(query)}
           item={item}
           indexOf={(id) => {
-            const at = snapshot.ids.indexOf(id);
+            const at = snapshot.items.indexOf(id);
             return at < 0 ? -1 : snapshot.start + at;
           }}
           onRange={onRange}

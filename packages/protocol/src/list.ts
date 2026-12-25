@@ -3,8 +3,9 @@ import { IpcError } from "./error";
 import type { Frames } from "./frames";
 import { isHelmList, releaseListQuery } from "./helm";
 import type {
-  Cell,
   Column,
+  Item,
+  Largest,
   ListBatch,
   ListQuery,
   Parts,
@@ -12,6 +13,7 @@ import type {
   Row,
   RowGroup,
   RowId,
+  Run,
   ValueCount,
   ViewState,
 } from "./generated";
@@ -24,19 +26,27 @@ export interface ListSnapshot {
   readonly view: number;
   readonly total: number;
   readonly columns: readonly Column[];
-  /** Index of `ids[0]` in the whole sorted list. */
+  /** Index of `items[0]` in the whole sequence of items. */
   readonly start: number;
-  readonly ids: readonly RowId[];
+  /** The window's items: captions, groups and rows. */
+  readonly items: readonly Item[];
+  /** The rows the items name. */
   readonly rows: ReadonlyMap<RowId, Row>;
+  /** The groups the items name, by id. */
+  readonly groups: ReadonlyMap<string, RowGroup>;
+  /** The whole sequence, as runs of alike items. */
+  readonly runs: readonly Run[];
+  /** The largest CPU and Memory a measure compares with, once the list has metric columns. */
+  readonly largest: Largest | null;
   readonly status: ViewState;
   /** The upstreams the list reads and those not ready, as the latest batch that said so has them. */
   readonly parts: Parts;
   /** The matching rows per value of the query's `countBy` column. */
   readonly counts: readonly ValueCount[];
-  /** The query's `groupBy` groups, in group order. */
-  readonly groups: readonly RowGroup[];
   /** Column indexes of the cells the latest batch changed, by row. */
   readonly changed: ReadonlyMap<RowId, readonly number[]>;
+  /** The same for a workload's row, by its group's id. */
+  readonly changedGroups: ReadonlyMap<string, readonly number[]>;
   /** Whether the Metrics API answers, once the list has metric columns. */
   readonly metrics: ServedMetrics | null;
   /** For a list of a kind that owns pods, whether it reads their pods, once it has said. */
@@ -53,13 +63,16 @@ export const INITIAL_SNAPSHOT: ListSnapshot = {
   total: 0,
   columns: [],
   start: 0,
-  ids: [],
+  items: [],
   rows: new Map(),
+  groups: new Map(),
+  runs: [],
+  largest: null,
   status: { state: "connecting" },
   parts: ONE_PART,
   counts: [],
-  groups: [],
   changed: new Map(),
+  changedGroups: new Map(),
   metrics: null,
   joined: null,
 };
@@ -87,6 +100,7 @@ export function listQuery(init: ListQueryInit): ListQuery {
     countBy: init.countBy ?? null,
     groupBy: init.groupBy ?? null,
     values: init.values ?? null,
+    annotated: init.annotated ?? false,
   };
 }
 
@@ -221,24 +235,36 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
   ): ListSnapshot | IpcError {
     if (batch.metrics === "absent")
       return new IpcError("internal.ipc", "a list was told metrics are absent");
-    const ids = batch.window?.ids ?? previous.ids;
-    const rows = new Map<RowId, Row>();
+    const items = batch.window?.items ?? previous.items;
+    const rows = batch.window ? new Map<RowId, Row>() : new Map(previous.rows);
+    const groups = batch.window
+      ? new Map<string, RowGroup>()
+      : new Map(previous.groups);
     if (batch.window) {
-      for (const id of ids) {
-        const row = previous.rows.get(id);
-        if (row) rows.set(id, row);
+      for (const item of items) {
+        if (typeof item === "string") {
+          const row = previous.rows.get(item);
+          if (row) rows.set(item, row);
+        } else if ("group" in item) {
+          const group = previous.groups.get(item.group);
+          if (group) groups.set(item.group, group);
+        }
       }
-    } else {
-      for (const [id, row] of previous.rows) rows.set(id, row);
     }
     const changed = new Map<RowId, number[]>();
     for (const row of batch.upserts) {
-      const before = rows.get(row.id);
-      if (before) {
-        const cells = changedCells(before.cells, row.cells);
-        if (cells.length > 0) changed.set(row.id, cells);
-      }
+      noteChanges(changed, row.id, rows.get(row.id), row);
       rows.set(row.id, row);
+    }
+    const changedGroups = new Map<string, number[]>();
+    for (const group of batch.groups) {
+      noteChanges(
+        changedGroups,
+        group.id,
+        groups.get(group.id)?.workload?.row,
+        group.workload?.row,
+      );
+      groups.set(group.id, group);
     }
     for (const view of this.#queries.keys()) {
       if (view < batch.view) this.#queries.delete(view);
@@ -249,15 +275,18 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
       total: batch.total,
       columns: batch.columns ?? previous.columns,
       start: batch.window?.start ?? previous.start,
-      ids,
+      items,
       rows,
+      groups,
+      runs: batch.runs ?? previous.runs,
+      largest: batch.largest ?? previous.largest,
       status: this.#refused
         ? { state: "error", error: this.#refused }
         : batch.status,
       parts: batch.parts ?? previous.parts,
       counts: batch.counts ?? previous.counts,
-      groups: batch.groups ?? previous.groups,
       changed,
+      changedGroups,
       metrics: batch.metrics ?? previous.metrics,
       joined: batch.joined ?? previous.joined,
     };
@@ -277,13 +306,16 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
   }
 }
 
-function changedCells(
-  before: readonly Cell[],
-  after: readonly Cell[],
-): number[] {
-  const changed: number[] = [];
-  for (let i = 0; i < after.length; i++) {
-    if (before[i] !== after[i]) changed.push(i);
+function noteChanges(
+  changed: Map<string, number[]>,
+  id: string,
+  before: Row | undefined,
+  after: Row | undefined,
+): void {
+  if (!before || !after) return;
+  const cells: number[] = [];
+  for (let i = 0; i < after.cells.length; i++) {
+    if (before.cells[i] !== after.cells[i]) cells.push(i);
   }
-  return changed;
+  if (cells.length > 0) changed.set(id, cells);
 }

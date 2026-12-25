@@ -15,6 +15,7 @@ import {
   RESOURCES,
   wire,
   type FakeBackend,
+  rowRun,
 } from "@twigo/protocol/testing";
 import type { QuickAccessContext, Workbench } from "@twigo/workbench";
 import {
@@ -194,7 +195,8 @@ function narrowedTo(statuses: readonly string[]) {
   const found = pods(12, { statuses });
   return listBatch({
     total: found.length,
-    window: { start: 0, ids: found.map(({ id }) => id) },
+    window: { start: 0, items: found.map(({ id }) => id) },
+    runs: [rowRun(found.length)],
     upserts: found,
     counts: [...POD_COUNTS],
   });
@@ -1073,7 +1075,8 @@ const podsBatch = (crashing: number, first = false) =>
   listBatch({
     total: 3 + crashing,
     columns: first ? [...NAME_AND_STATUS] : null,
-    window: first ? { start: 0, ids: ["a", "b", "c"] } : null,
+    window: first ? { start: 0, items: ["a", "b", "c"] } : null,
+    runs: first ? [rowRun(3)] : null,
     upserts: first ? ["a", "b", "c"].map((id) => row(id, [id, "Running"])) : [],
     counts: [
       { value: "Running", count: 3 },

@@ -31,11 +31,13 @@ function batch(metrics: ListBatch["metrics"], view = 0, seq = 1): ListBatch {
     view,
     total: 0,
     columns: [{ name: "Name", kind: "string", priority: 0 }],
-    window: { start: 0, ids: [] },
+    window: { start: 0, items: [] },
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics,
   };
 }

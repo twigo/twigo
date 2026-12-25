@@ -56,6 +56,8 @@ const cellOf = (
     created: null,
     received,
     generated: null,
+    pods: null,
+    why: null,
     cells: [cell],
   };
   const shown = {
@@ -227,6 +229,8 @@ function podRow(
     created: null,
     received: RECEIVED,
     generated: null,
+    pods: null,
+    why: null,
     cells: [ready, status, restartsText],
   };
   const shown = POD_COLUMNS.flatMap((column, index) =>
@@ -392,6 +396,8 @@ test("a row printed again with the age that follows from the first print shows t
     created: null,
     received,
     generated: null,
+    pods: null,
+    why: null,
     cells: [text],
   });
   const shown = {
@@ -576,6 +582,8 @@ test("an Age draws again only as its text or its role changes", async () => {
       created: new Date(Date.parse(RECEIVED) - ago).toISOString(),
       received: RECEIVED,
       generated: null,
+      pods: null,
+      why: null,
       cells: [null],
     };
     const { container } = render(

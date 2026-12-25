@@ -38,7 +38,8 @@ const openList = (fake: FakeBackend = serving(createFake()), uri?: string) =>
 const NOTHING = listBatch({
   total: 0,
   columns: [...POD_COLUMNS],
-  window: { start: 0, ids: [] },
+  window: { start: 0, items: [] },
+  runs: [],
   counts: [],
 });
 

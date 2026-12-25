@@ -16,6 +16,7 @@ import {
   POD_COLUMNS,
   podRow,
   row,
+  rowRun,
   type FakeBackend,
   type Pushed,
 } from "@twigo/protocol/testing";
@@ -270,6 +271,7 @@ export function listed(query: ListQuery): Pushed<"list_subscribe"> {
   if (!first) return firstBatch(NAME_COLUMNS, []);
   return firstBatch(first.kind.columns, first.rows, {
     total: first.total,
+    runs: [rowRun(first.total)],
     counts: first.kind.counts ? [...first.kind.counts] : null,
   });
 }
@@ -393,7 +395,8 @@ export function viewing(fake: FakeBackend): FakeBackend {
         listBatch({
           total: held.total,
           counts: held.kind.counts ? [...held.kind.counts] : null,
-          window: { start, ids: held.rows.map((each) => each.id) },
+          window: { start, items: held.rows.map((each) => each.id) },
+          runs: [rowRun(held.total)],
           upserts: held.rows,
         }),
       );

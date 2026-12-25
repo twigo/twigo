@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError } from "./error";
-import type { ListQuery } from "./generated";
+import type { Item, ListQuery, RowGroup, Workload } from "./generated";
 import { ListView, listQuery } from "./list";
 import {
   createFake,
   drivenFrames,
   listBatch,
   row,
+  rowRun,
   type FakeBackend,
   type Pushed,
 } from "./testing";
@@ -49,6 +50,7 @@ test("a query names what it sets, and the rest is none", () => {
     countBy: null,
     groupBy: null,
     values: null,
+    annotated: false,
   });
   expect(
     listQuery({
@@ -84,7 +86,7 @@ test("a batch replaces the window and reports the cells it changed", async () =>
   stream.push(
     batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
-      window: { start: 4, ids: ["a", "b"] },
+      window: { start: 4, items: ["a", "b"] },
       upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
@@ -92,12 +94,12 @@ test("a batch replaces the window and reports the cells it changed", async () =>
 
   const snapshot = list.getSnapshot();
   expect(snapshot.start).toBe(4);
-  expect(snapshot.ids).toEqual(["a", "b"]);
+  expect(snapshot.items).toEqual(["a", "b"]);
   expect(snapshot.columns.map((c) => c.name)).toEqual(["Name"]);
   expect(snapshot.rows.get("b")?.cells).toEqual(["b", 2]);
   expect([...snapshot.changed]).toEqual([["b", [1]]]);
 
-  stream.push(batch({ window: { start: 5, ids: ["b"] } }));
+  stream.push(batch({ window: { start: 5, items: ["b"] } }));
   expect([...list.getSnapshot().rows.keys()]).toEqual(["b"]);
   expect(list.getSnapshot().changed.size).toBe(0);
 });
@@ -108,7 +110,7 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
   stream.push(
     batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
-      window: { start: 0, ids: ["a", "b"] },
+      window: { start: 0, items: ["a", "b"] },
       upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
@@ -121,7 +123,7 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
 
   stream.push(
     batch({
-      window: { start: 1, ids: ["b", "c"] },
+      window: { start: 1, items: ["b", "c"] },
       upserts: [row("c", ["c", 1])],
     }),
   );
@@ -131,20 +133,75 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
 test("a batch without counts keeps the previous ones", async () => {
   const { list, stream } = await listing();
   const counts = [{ value: "Running", count: 2 }];
-  stream.push(batch({ window: { start: 0, ids: [] }, counts }));
+  stream.push(batch({ window: { start: 0, items: [] }, counts }));
   stream.push(batch({ total: 3 }));
   expect(list.getSnapshot().total).toBe(3);
   expect(list.getSnapshot().counts).toEqual(counts);
 });
 
-test("a batch without groups keeps the previous ones", async () => {
+const workload = (ready: string): Workload => ({
+  row: row("Deployment.apps/payments/api", ["api", ready]),
+  object: null,
+});
+
+const group = (ready: string, rest: Partial<RowGroup> = {}): RowGroup => ({
+  id: "Deployment.apps/payments/api",
+  rows: 2,
+  counts: [],
+  workload: workload(ready),
+  ...rest,
+});
+
+test("the window keeps the rows and groups its items name, and a group that a batch leaves alone", async () => {
   const { list, stream } = await listing();
-  const groups = [{ value: "alpha", rows: 2, counts: [] }];
-  stream.push(batch({ window: { start: 0, ids: [] }, groups }));
+  const items: Item[] = [
+    { caption: "failing" },
+    { group: "Deployment.apps/payments/api", open: true },
+    "a",
+    "b",
+  ];
+  stream.push(
+    batch({
+      window: { start: 0, items },
+      upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
+      groups: [group("0/2")],
+    }),
+  );
+  expect(list.getSnapshot().groups.get(group("0/2").id)).toEqual(group("0/2"));
+  stream.push(batch({ upserts: [] }));
+  expect([...list.getSnapshot().groups.keys()]).toHaveLength(1);
+  expect([...list.getSnapshot().rows.keys()]).toEqual(["a", "b"]);
+
+  stream.push(batch({ window: { start: 2, items: ["b"] } }));
+  expect([...list.getSnapshot().rows.keys()]).toEqual(["b"]);
+  expect(list.getSnapshot().groups.size).toBe(0);
+});
+
+test("a workload's row reports the cells it changed, by its group's id", async () => {
+  const { list, stream } = await listing();
+  const { id } = group("0/2");
+  stream.push(
+    batch({
+      window: { start: 0, items: [{ group: id, open: false }] },
+      groups: [group("0/2")],
+    }),
+  );
+  expect(list.getSnapshot().changedGroups.size).toBe(0);
+  stream.push(batch({ groups: [group("1/2")] }));
+  expect([...list.getSnapshot().changedGroups]).toEqual([[id, [1]]]);
+  expect(list.getSnapshot().changed.size).toBe(0);
+});
+
+test("a batch without runs or largest keeps the previous ones", async () => {
+  const { list, stream } = await listing();
+  const runs = [rowRun(2)];
+  const largest = { cpu: 4, memory: 8 };
+  stream.push(batch({ window: { start: 0, items: [] }, runs, largest }));
   stream.push(batch({ total: 3 }));
-  expect(list.getSnapshot().groups).toEqual(groups);
-  stream.push(batch({ groups: [] }));
-  expect(list.getSnapshot().groups).toEqual([]);
+  expect(list.getSnapshot().runs).toEqual(runs);
+  expect(list.getSnapshot().largest).toEqual(largest);
+  stream.push(batch({ runs: [] }));
+  expect(list.getSnapshot().runs).toEqual([]);
 });
 
 test("a batch without joined keeps what the list said of reading its pods, until another says", async () => {
@@ -170,7 +227,7 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
       },
     ],
   };
-  stream.push(batch({ window: { start: 0, ids: [] }, parts }));
+  stream.push(batch({ window: { start: 0, items: [] }, parts }));
   stream.push(batch({ total: 3 }));
   expect(list.getSnapshot().parts).toEqual(parts);
   stream.push(batch({ parts: { count: 3, unready: [], omitted: 0 } }));

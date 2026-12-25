@@ -820,6 +820,8 @@ test("once the object has come, the measures a poll brings to the selected row d
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: [name],
     },
   };
@@ -879,6 +881,8 @@ test("while the object has not come, the stand-in draws what a poll brings to th
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: [name, "Running"],
     },
   };
@@ -931,6 +935,8 @@ test("while the object has not come, the stand-in leaves out the column the core
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: ["checkout-api", "3/5", "failing"],
     },
   };
@@ -984,6 +990,8 @@ test("once the object has come with no finding yet, the pill keeps the tone of t
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: ["checkout-api", "3/5", "failing"],
     },
   };
@@ -1032,6 +1040,8 @@ const STOPPED_POD: Selected = {
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells: ["payments-api-7f9c8d6b5-h8lbx"],
   },
 };

@@ -5,6 +5,7 @@ import type {
   Forward,
   ForwardEvent,
   ForwardStarted,
+  Item,
   ListBatch,
   Parts,
   RequestOf,
@@ -33,7 +34,8 @@ export class ListProbe {
   columns: readonly Column[] = [];
   total = 0;
   start = 0;
-  ids: readonly RowId[] = [];
+  /** The window's items: a row by its id, or a group or a caption between rows. */
+  items: readonly Item[] = [];
   /** The view the latest batch reflects. */
   view = 0;
   /** The parts as the latest batch that named them said. */
@@ -69,9 +71,9 @@ export class ListProbe {
     for (const sent of [...this.#views]) sent(view);
   }
 
-  /** The row's index in the whole sorted list, or -1 outside the window. */
+  /** The row's index in the whole list as drawn, or -1 outside the window. */
   indexOf(id: RowId): number {
-    const at = this.ids.indexOf(id);
+    const at = this.items.indexOf(id);
     return at < 0 ? -1 : this.start + at;
   }
 
@@ -95,7 +97,7 @@ export class ListProbe {
     }
     if (batch.window) {
       this.start = batch.window.start;
-      this.ids = batch.window.ids;
+      this.items = batch.window.items;
     }
     const changed: CellChange[] = [];
     for (const row of batch.upserts) {

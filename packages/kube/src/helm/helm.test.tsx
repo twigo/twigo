@@ -14,6 +14,7 @@ import {
   listBatch,
   releaseBatch,
   type FakeBackend,
+  rowRun,
 } from "@twigo/protocol/testing";
 import { mountKube, openList } from "../../test/fake";
 import {
@@ -172,7 +173,8 @@ test("a release that cannot be read counts as failing in the health filter, whic
     fake.stream("helm_list_subscribe").push(
       listBatch({
         total: failing.length,
-        window: { start: 0, ids: failing },
+        window: { start: 0, items: failing },
+        runs: [rowRun(failing.length)],
       }),
     );
   });
