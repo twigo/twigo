@@ -216,6 +216,7 @@ const click = async (each: HTMLElement) => {
 test("pods group by workload, a workload over its pods, whose names tell them apart", async () => {
   const fake = grouped();
   await openList(fake);
+  expect(fake.stream("list_subscribe").request.annotated).toBe(true);
   expect(fake.stream("list_subscribe").request.groupBy).toEqual({
     column: "Workload",
     closed: true,

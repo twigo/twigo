@@ -257,6 +257,7 @@ function Grid({
     values: picked
       ? { column: HEALTH_COLUMN, values: [...HEALTH[picked].values] }
       : null,
+    annotated: true,
   });
   const {
     snapshot,
