@@ -49,13 +49,11 @@ import {
   HEALTH_COLUMN,
   problemColumn,
   problemOf,
-  rowFinished,
-  rowTone,
   WORKLOAD_COLUMN,
   type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
-import { inText, kindIcon, singularTitle } from "../kinds";
+import { inText, isPods, kindIcon, singularTitle } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
@@ -68,17 +66,10 @@ import { ViewStatus } from "../ViewStatus";
 import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
-import { drawn, isPods, KIND_LEAD, PODS_COLUMN } from "./drawn";
+import { drawn, PODS_COLUMN } from "./drawn";
 import { fitGrid } from "./fit";
 import { useMosts } from "./mosts";
-import {
-  CAPTIONS,
-  gridRuns,
-  groupItemId,
-  groupOf,
-  itemId,
-  linedIn,
-} from "./items";
+import { CAPTIONS, gridRuns, groupItemId, groupOf, itemId } from "./items";
 import { kindKeys } from "./kindKeys";
 import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
@@ -185,11 +176,7 @@ function Grid({
   const preset = useSyncExternalStore(presets.changes.subscribe, () =>
     presets.get(gvr),
   );
-  const typed = states.text(uri) ?? input.text ?? "";
-  // A text Rust refused leaves the rows as the one before left them.
-  const text = states.refusal(uri, typed)?.kept ?? typed;
-  const health = states.health(uri);
-  const picked = health === null ? undefined : (health ?? input.health);
+  const { typed, text, health: picked } = states.asked(uri, input);
   const toggled = states.toggled(uri);
   const groupColumn = groupedBy(gvr, preset);
   const byWorkload = isPods(gvr) && groupColumn === WORKLOAD_COLUMN;
@@ -213,13 +200,7 @@ function Grid({
     namespaces: [...namespacesOf(spaces, input)],
     labelSelector: input.labels,
     text: text === "" ? null : text,
-    columns: readColumns(
-      gvr,
-      preset.columns,
-      measures.get(input.space, gvr),
-      text,
-      byWorkload,
-    ),
+    columns: readColumns(gvr, preset, measures.get(input.space, gvr), text),
     sort: sortOf() ?? ownSort(gvr),
     countBy: HEALTH_COLUMN,
     groupBy:
@@ -283,20 +264,36 @@ function Grid({
   // A kind that wants a number of pods, whose names follow its icon.
   const owning = every.some((column) => column.rule.pods !== undefined);
   const { columns: chosenByName, widths: savedWidths } = preset;
+  // What the column chooser offers, the grouped column among them.
+  const offered = useMemo(
+    () =>
+      every.filter(
+        ({ name, rule }) =>
+          !rule.primary &&
+          !(tree && name === READY_COLUMN) &&
+          !rule.problem &&
+          !rule.internal,
+      ),
+    [every, tree],
+  );
+  const isShown = useCallback(
+    (column: (typeof every)[number]) =>
+      chosenByName[column.name] ?? startsShown(column),
+    [chosenByName],
+  );
   const chosen = useMemo(
     () =>
       every.filter(
         (column) =>
           column.rule.primary === true ||
           (column.name !== grouped &&
-            !(tree && column.name === READY_COLUMN) &&
-            !column.rule.problem &&
-            (chosenByName[column.name] ?? startsShown(column))),
+            offered.includes(column) &&
+            isShown(column)),
       ),
-    [every, grouped, tree, chosenByName],
+    [every, offered, grouped, isShown],
   );
-  // A feed's own order is noted nowhere when its column leaves.
   const podsDrawn = every.some(({ pods }) => pods !== undefined);
+  // A feed's own order is noted nowhere when its column leaves.
   const sort = sortOf();
   const sorted = useMemo(
     () =>
@@ -317,10 +314,6 @@ function Grid({
     [chosen, savedWidths, width, snapshot.metrics, sorted],
   );
   const { columns, byName, mergedRoom, widths } = fitted;
-  const icon =
-    tree ||
-    owning ||
-    columns.some(({ rule }) => rule.primary && rule.cell === "object");
   const mosts = useMosts(
     gridRef,
     JSON.stringify([
@@ -329,23 +322,7 @@ function Grid({
       shown?.namespaces,
       shown?.groupBy?.column,
     ]),
-    {
-      columns,
-      rows: snapshot.rows,
-      groups: snapshot.groups,
-      tree,
-      lead: icon ? KIND_LEAD : 0,
-    },
-  );
-  const gridColumns = useMemo(
-    () =>
-      fitted.gridColumns.map((column) => ({
-        ...column,
-        coverable: byName.get(column.id)?.rule.coverable,
-        ...(mosts[column.id] !== undefined && { most: mosts[column.id] }),
-        ...((tree || owning) && column.id === "Name" && { lead: KIND_LEAD }),
-      })),
-    [fitted, byName, tree, owning, mosts],
+    { columns, rows: snapshot.rows, groups: snapshot.groups, tree },
   );
   // While a new subscription has no columns yet, what was drawn stays drawn.
   const [drawnBefore, setDrawnBefore] = useState<readonly string[]>();
@@ -372,18 +349,12 @@ function Grid({
     setReads({ metrics, seen: visible });
   }, [setReads, metrics, visible]);
 
-  const lined = useMemo(() => linedIn(snapshot.runs), [snapshot.runs]);
   const runs = useMemo(
     () => gridRuns(snapshot.runs, { tree, owning }),
     [snapshot.runs, tree, owning],
   );
   const decide = useMemo(
-    () =>
-      decideRows(
-        (row) => rowTone(snapshot.columns, row),
-        (row) => rowFinished(snapshot.columns, row),
-        columns,
-      ),
+    () => decideRows(snapshot.columns, columns),
     [snapshot.columns, columns],
   );
   const problemAt = useMemo(
@@ -423,16 +394,12 @@ function Grid({
           />
         );
       }
-      const { tone, alarmed, finished, statusToned } = decide(row);
       const { cell } = shownColumn.rule;
       return (
         <CellView
           row={row}
           column={shownColumn}
-          tone={tone}
-          alarmed={alarmed}
-          finished={finished}
-          statusToned={statusToned}
+          {...decide(row)}
           problem={
             shownColumn.rule.word ? problemOf(problemAt, row) : undefined
           }
@@ -473,10 +440,7 @@ function Grid({
         id: row.id,
         data: row,
         // A pod under its workload has no band, which its workload's row has.
-        ...(tree
-          ? { child: true }
-          : (tone === "error" || tone === "warn") && { tone }),
-        ...(lined(index) && { lined: true }),
+        ...(tree ? { child: true } : tone && { tone }),
       };
     }
     if ("caption" in slot)
@@ -495,8 +459,7 @@ function Grid({
         data: group.workload,
         open: slot.open,
         ...(!subjectOf(group.workload) && { menu: false }),
-        ...((tone === "error" || tone === "warn") && { tone }),
-        ...(lined(index) && { lined: true }),
+        ...(tone && { tone }),
       };
     }
     return {
@@ -756,8 +719,9 @@ function Grid({
       label={title}
       tree={tree}
       endRoom={endRoom}
-      columns={gridColumns}
+      columns={fitted.gridColumns}
       widths={widths}
+      mosts={mosts}
       onResize={(column, width) => {
         presets.resize(
           gvr,
@@ -766,7 +730,6 @@ function Grid({
         );
       }}
       sort={sorted ?? null}
-      ownOrder
       onSort={(sort) => {
         states.setSort(
           uri,
@@ -863,26 +826,14 @@ function Grid({
           title="Columns"
           keepOpen
           actions={[
-            every
-              .filter(
-                ({ name, rule }) =>
-                  !rule.primary &&
-                  !(tree && name === READY_COLUMN) &&
-                  !rule.problem &&
-                  !rule.internal,
-              )
-              .map((column) => ({
-                id: column.name,
-                label: column.rule.title ?? column.name,
-                checked: preset.columns[column.name] ?? startsShown(column),
-                run: () => {
-                  presets.showColumn(
-                    gvr,
-                    column.name,
-                    !(preset.columns[column.name] ?? startsShown(column)),
-                  );
-                },
-              })),
+            offered.map((column) => ({
+              id: column.name,
+              label: column.rule.title ?? column.name,
+              checked: isShown(column),
+              run: () => {
+                presets.showColumn(gvr, column.name, !isShown(column));
+              },
+            })),
           ]}
         >
           <button

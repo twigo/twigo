@@ -35,7 +35,6 @@ import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 
 const HEADER_HEIGHT = 28;
 const CELL_PADDING = 8;
-/** What a chevron takes before a cell's content: its 20 px button, 4 of them in the padding, and 6 px after it. */
 const MARK_WIDTH = 28;
 export const ACTIONS_WIDTH = 32;
 /** What a grid with marks takes beside its columns. */
@@ -74,14 +73,26 @@ const ICONS_REACH = 2;
 const iconsWidth = (count: number) =>
   8 + count * 24 + (count - 1) * 2 - ICONS_REACH;
 
-interface GridProps<R, G> {
+export interface DataGridProps<R, G> {
   readonly label: string;
   readonly columns: readonly GridColumn[];
   /** Widths the user dragged or fitted, by column id. */
   readonly widths?: Readonly<Record<string, number>>;
+  /**
+   * The widest each column grows to from its width while the grid has the
+   * room, by column id: what its content asks, which its owner works out. What
+   * no column takes stays free at the rows' end.
+   */
+  readonly mosts?: Readonly<Record<string, number>>;
   /** Without it the columns have no edges to drag. */
   readonly onResize?: (column: string, width: number) => void;
   readonly sort?: GridSort | null;
+  /**
+   * A click on a column's title sorts by it. A third one on the sorted title,
+   * after its first direction and the reverse, gives the list its own order
+   * back. Without it the titles are no buttons.
+   */
+  readonly onSort?: (sort: GridSort | null) => void;
   /**
    * The items of the sequence in order, as runs of items of one height: a row
    * or a group's header is `ROW_HEIGHT`, a parent `PARENT_ROW_HEIGHT`, a
@@ -169,23 +180,6 @@ interface GridProps<R, G> {
   ) => () => void;
 }
 
-/** What a click on a column's title does. Without `onSort` the titles are no buttons. */
-type Sorting =
-  | {
-      /**
-       * The list has an order of its own: a third click on the sorted title,
-       * after its first direction and the reverse, gives it back.
-       */
-      readonly ownOrder: true;
-      readonly onSort?: (sort: GridSort | null) => void;
-    }
-  | {
-      readonly ownOrder?: false;
-      readonly onSort?: (sort: GridSort) => void;
-    };
-
-export type DataGridProps<R, G> = GridProps<R, G> & Sorting;
-
 /** Whether a move passes `item` by: a caption takes no cursor, and a move to a child's parent passes its siblings. */
 function passes<R, G>(item: GridItem<R, G>, toParent: boolean): boolean {
   return (
@@ -228,42 +222,43 @@ function same(
  * domain-free: its owner says what each item is and how a cell reads, and
  * keeps the selection, the marks, the sort and the widths.
  */
-export function DataGrid<R, G>(props: DataGridProps<R, G>) {
-  const {
-    label,
-    columns,
-    widths = {},
-    onResize,
-    sort = null,
-    runs,
-    query,
-    item,
-    indexOf,
-    onRange,
-    cell,
-    line,
-    group,
-    onToggle,
-    tree = false,
-    endRoom = 0,
-    selected,
-    selectedParent,
-    onSelect,
-    onActivate,
-    onEnter,
-    onOpen,
-    marked,
-    onMark,
-    menu = [],
-    inline,
-    onRest,
-    headerEnd,
-    loading,
-    waiting,
-    empty,
-    flash,
-    register,
-  } = props;
+export function DataGrid<R, G>({
+  label,
+  columns,
+  widths = {},
+  mosts = {},
+  onResize,
+  sort = null,
+  onSort,
+  runs,
+  query,
+  item,
+  indexOf,
+  onRange,
+  cell,
+  line,
+  group,
+  onToggle,
+  tree = false,
+  endRoom = 0,
+  selected,
+  selectedParent,
+  onSelect,
+  onActivate,
+  onEnter,
+  onOpen,
+  marked,
+  onMark,
+  menu = [],
+  inline,
+  onRest,
+  headerEnd,
+  loading,
+  waiting,
+  empty,
+  flash,
+  register,
+}: DataGridProps<R, G>) {
   const ids = useId();
   const rowId = (index: number) => `${ids}-${String(index)}`;
   const [element, setElement] = useState<HTMLDivElement | null>(null);
@@ -347,7 +342,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       from.index < 0 ||
       from.index >= length ||
       item(from.index) !== undefined);
-  const latest = useRef({
+  const now = {
     element,
     cursor,
     selectedParent,
@@ -363,29 +358,14 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     query,
     onMark,
     land,
-  });
+  };
+  const latest = useRef(now);
   // Where the cursor was last seen, to move on from once it leaves the
   // window.
   const seen = useRef<{ id: string; index: number }>(undefined);
   const firstPress = useRef<string>(undefined);
   useEffect(() => {
-    latest.current = {
-      element,
-      cursor,
-      selectedParent,
-      length,
-      item,
-      indexOf,
-      onSelect,
-      onActivate,
-      onEnter,
-      onOpen,
-      onToggle,
-      marked,
-      query,
-      onMark,
-      land,
-    };
+    latest.current = now;
     const at = cursor === undefined ? -1 : indexOf(cursor);
     if (cursor !== undefined && at >= 0)
       seen.current = { id: cursor, index: at };
@@ -632,9 +612,9 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const track = (column: GridColumn) => {
     const least = `${String(widthOf(column))}px`;
     if (fills(column)) return `minmax(${least}, 1fr)`;
-    if (column.most === undefined || widths[column.id] !== undefined)
-      return least;
-    return `minmax(${least}, ${String(column.most)}px)`;
+    const most = mosts[column.id];
+    if (most === undefined || widths[column.id] !== undefined) return least;
+    return `minmax(${least}, ${String(most)}px)`;
   };
   const template = [
     ...(marking ? [`${String(MARK_WIDTH)}px`] : []),
@@ -647,10 +627,9 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const sortBy = (column: GridColumn) => {
     const first = column.descendFirst === true;
     const sorted = sort?.column === column.id;
-    if (props.ownOrder && sorted && sort.descending !== first)
-      props.onSort?.(null);
+    if (sorted && sort.descending !== first) onSort?.(null);
     else
-      props.onSort?.({
+      onSort?.({
         column: column.id,
         descending: sorted ? !sort.descending : first,
       });
@@ -684,8 +663,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   if (filler && shown > 0) {
     const growth = columns.reduce(
       (sum, column) =>
-        widths[column.id] === undefined && column.most !== undefined
-          ? sum + Math.max(0, column.most - column.width)
+        widths[column.id] === undefined
+          ? sum + Math.max(0, (mosts[column.id] ?? column.width) - column.width)
           : sum,
       0,
     );
@@ -795,7 +774,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       );
       continue;
     }
-    const lined = target.lined === true;
+    const lined = sizes.linedAt(at.index);
     rows.push(
       <GridRow
         key={target.id}
@@ -891,11 +870,10 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
             {...(order === 0 && holding && { held: marking ? MARK_WIDTH : 0 })}
             sort={sort}
             onSort={
-              props.onSort && column.sorts !== false
-                ? () => {
-                    sortBy(column);
-                  }
-                : undefined
+              onSort &&
+              (() => {
+                sortBy(column);
+              })
             }
             onResize={
               onResize &&

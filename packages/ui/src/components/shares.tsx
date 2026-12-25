@@ -21,10 +21,8 @@ const FILL: Readonly<Record<Tone, string>> = {
  */
 export function Shares({
   counts,
-  className,
 }: {
   counts: Readonly<Partial<Record<Tone, number>>>;
-  className?: string;
 }) {
   const kept = ORDER.flatMap((tone) => {
     const count = counts[tone] ?? 0;
@@ -36,7 +34,7 @@ export function Shares({
   return (
     <span
       aria-hidden
-      className={cn("flex shrink-0 gap-0.5", !each && "w-[142px]", className)}
+      className={cn("flex shrink-0 gap-0.5", !each && "w-[142px]")}
     >
       {kept.map(({ tone, count }) =>
         each ? (

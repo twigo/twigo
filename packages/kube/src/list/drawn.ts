@@ -1,7 +1,7 @@
 import type { Column, Gvr } from "@twigo/protocol";
 import { CHEVRON_WIDTH } from "@twigo/ui";
 import { columnRule, DROP, READY_COLUMN, STATUS_COLUMN } from "../columns";
-import { PODS } from "../kinds";
+import { isPods } from "../kinds";
 import type { ShownColumn } from "./cells";
 
 /**
@@ -13,7 +13,7 @@ import type { ShownColumn } from "./cells";
 export const PODS_COLUMN = "Pods";
 
 /** An icon before a name and the gap after it. */
-export const KIND_LEAD = 20;
+const KIND_LEAD = 20;
 /** A measure's track and the gap after it. */
 const TRACK = 44;
 const SHARES = { title: PODS_COLUMN, width: 240 } as const;
@@ -23,9 +23,6 @@ const besideRatio = (narrow = 88) => ({
   narrow,
   drop: DROP.shares,
 });
-
-export const isPods = ({ group, resource }: Gvr): boolean =>
-  group === PODS.group && resource === PODS.resource;
 
 /**
  * A column as the list draws it: a name with room for what stands before it,
@@ -38,7 +35,7 @@ export function drawn(
   column: Column,
   index: number,
   tree: boolean,
-): Pick<ShownColumn, "name" | "rule" | "pods" | "beside" | "times"> {
+): Pick<ShownColumn, "name" | "rule" | "lead" | "pods" | "beside" | "times"> {
   const at = (name: string) => columns.findIndex((each) => each.name === name);
   const { name } = column;
   const rule = columnRule(gvr, column);
@@ -49,9 +46,10 @@ export function drawn(
     return { name, rule: { ...rule, width }, beside };
   }
   if (rule.primary && (tree || wanted(gvr))) {
-    const lead = KIND_LEAD + (tree ? CHEVRON_WIDTH : 0);
-    return { name, rule: { ...rule, width: rule.width + lead } };
+    const width = rule.width + KIND_LEAD + (tree ? CHEVRON_WIDTH : 0);
+    return { name, rule: { ...rule, width }, lead: KIND_LEAD };
   }
+  if (rule.cell === "object") return { name, rule, lead: KIND_LEAD };
   if (tree && name === STATUS_COLUMN)
     return {
       name: PODS_COLUMN,

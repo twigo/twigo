@@ -2,6 +2,7 @@ import type { Sort, TextRefusal } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 import type { Health } from "./columns";
 import type { ObjectTab } from "./object/tabs";
+import type { ListInput } from "./uri";
 
 interface State {
   readonly sort?: Sort | undefined;
@@ -71,10 +72,6 @@ export class ListStates {
     this.#update(uri, { sort });
   }
 
-  text(uri: string): string | undefined {
-    return this.#get(uri).text;
-  }
-
   setText(uri: string, text: string): void {
     this.#update(uri, { text, refusal: undefined });
   }
@@ -83,15 +80,18 @@ export class ListStates {
     this.#update(uri, { refusal });
   }
 
-  /** Why the text in the field does nothing, while it is the refused one. */
-  refusal(uri: string, typed: string): TextRefusal | undefined {
-    const { refusal } = this.#get(uri);
-    return refusal?.text === typed ? refusal : undefined;
-  }
-
-  /** Undefined until the user picked; then null for every row. */
-  health(uri: string): Health | null | undefined {
-    return this.#get(uri).health;
+  /**
+   * What the list of `input` is filtered by: the text in its field and, while
+   * Rust refuses that one, why; the text its rows answer, which a refused one
+   * leaves as it was; and the health it keeps to, none for every row.
+   */
+  asked(uri: string, input: ListInput) {
+    const state = this.#get(uri);
+    const typed = state.text ?? input.text ?? "";
+    const refusal = state.refusal?.text === typed ? state.refusal : undefined;
+    const health =
+      state.health === null ? undefined : (state.health ?? input.health);
+    return { typed, text: refusal?.kept ?? typed, health, refusal };
   }
 
   /** Null shows every row, whatever health the list's URI names. */

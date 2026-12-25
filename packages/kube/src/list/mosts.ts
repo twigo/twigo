@@ -28,8 +28,6 @@ interface Drawn {
   readonly groups: ReadonlyMap<string, RowGroup>;
   /** Rows stand under their parents, the workloads of `groups`. */
   readonly tree: boolean;
-  /** The px drawn before a name. */
-  readonly lead: number;
 }
 
 /**
@@ -37,8 +35,8 @@ interface Drawn {
  * parent is named by what tells it from its siblings; an event by its object.
  */
 function asking(
-  { name, index, rule, pods }: ShownColumn,
-  { rows, groups, tree, lead }: Drawn,
+  { name, index, rule, lead = 0, pods }: ShownColumn,
+  { rows, groups, tree }: Drawn,
 ): Asking | undefined {
   const named = rule.primary === true;
   const text =
@@ -56,12 +54,7 @@ function asking(
   if (tree)
     for (const { workload } of groups.values())
       if (workload) add(workload.row, null);
-  return {
-    column: name,
-    face: named ? "name" : "text",
-    texts,
-    before: named ? lead : 0,
-  };
+  return { column: name, face: named ? "name" : "text", texts, before: lead };
 }
 
 /**
@@ -72,7 +65,7 @@ function asking(
 export function useMosts(
   boxRef: RefObject<HTMLElement | null>,
   key: string,
-  { columns, rows, groups, tree, lead }: Drawn,
+  { columns, rows, groups, tree }: Drawn,
 ): Readonly<Record<string, number>> {
   const [fonts, setFonts] = useState<Fonts>({});
   useLayoutEffect(() => {
@@ -87,7 +80,7 @@ export function useMosts(
   const asked = useMemo(
     () =>
       columns.flatMap((column) => {
-        const asks = asking(column, { columns, rows, groups, tree, lead });
+        const asks = asking(column, { columns, rows, groups, tree });
         const font = asks && fonts[asks.face];
         if (!font) return [];
         let widest = 0;
@@ -99,7 +92,7 @@ export function useMosts(
         const most = Math.min(Math.max(width, least), MOST);
         return most > column.rule.width ? [{ column: column.name, most }] : [];
       }),
-    [columns, rows, groups, tree, lead, fonts],
+    [columns, rows, groups, tree, fonts],
   );
   const [seen, setSeen] = useState<{
     readonly key: string;

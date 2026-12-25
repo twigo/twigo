@@ -89,6 +89,9 @@ export function iconKey(gvr: Gvr): string {
 }
 
 export const PODS: Gvr = { group: "", version: "v1", resource: "pods" };
+/** Whether a resource is the pods one, whichever version of it is meant. */
+export const isPods = ({ group, resource }: Gvr): boolean =>
+  group === PODS.group && resource === PODS.resource;
 export const NODES: Gvr = { group: "", version: "v1", resource: "nodes" };
 export const DEPLOYMENTS: Gvr = {
   group: "apps",

@@ -1,6 +1,7 @@
 import type { Column, Gvr } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
-import { columnRule, startHidden } from "../columns";
+import { columnRule, startHidden, WORKLOAD_COLUMN } from "../columns";
+import { groupedBy, type ListPreset } from "../presets";
 import { drawnAsPods, PODS_COLUMN } from "./drawn";
 
 const NONE: ReadonlySet<string> = new Set();
@@ -54,12 +55,12 @@ function key(space: string, { group, resource }: Gvr): string {
  */
 export function readColumns(
   gvr: Gvr,
-  columns: Readonly<Record<string, boolean>>,
+  preset: ListPreset,
   measured: ReadonlySet<string>,
   text: string,
-  byWorkload: boolean,
 ): Record<string, boolean> | null {
-  const pods = drawnAsPods(gvr, byWorkload);
+  const { columns } = preset;
+  const pods = drawnAsPods(gvr, groupedBy(gvr, preset) === WORKLOAD_COLUMN);
   const choices = Object.entries({
     ...Object.fromEntries(startHidden(gvr).map((name) => [name, false])),
     ...columns,

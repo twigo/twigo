@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Run } from "@twigo/protocol";
-import { groupItemId, groupOf, gridRuns, itemId, linedIn } from "./items";
+import { groupItemId, groupOf, gridRuns, itemId } from "./items";
 
 const RUNS: readonly Run[] = [
   { of: "caption", lined: false, count: 1 },
@@ -17,14 +17,9 @@ test("each run takes the height of its kind, and a second line adds to it", () =
   expect(sizes({})).toEqual([28, 46, 24, 46, 24]);
   expect(sizes({ owning: true })).toEqual([28, 46, 24, 50, 28]);
   expect(gridRuns(RUNS).map(({ count }) => count)).toEqual([1, 2, 1, 2, 3]);
-});
-
-test("an item has a second line as its run says", () => {
-  const lined = linedIn(RUNS);
-  expect(
-    Array.from({ length: 9 }, (_, index) => (lined(index) ? 1 : 0)).join(""),
-  ).toBe("011011000");
-  expect(linedIn([])(0)).toBe(false);
+  expect(gridRuns(RUNS).map(({ lined }) => lined)).toEqual(
+    RUNS.map(({ lined }) => lined),
+  );
 });
 
 test("a group's item never has a row's id", () => {

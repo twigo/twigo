@@ -290,8 +290,10 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
       columns: batch.columns ?? previous.columns,
       start: batch.window?.start ?? previous.start,
       items,
-      rows,
-      groups,
+      // A map the batch brings nothing for stays, and so does what is worked out from it.
+      rows: batch.window || batch.upserts.length > 0 ? rows : previous.rows,
+      groups:
+        batch.window || batch.groups.length > 0 ? groups : previous.groups,
       runs: batch.runs ?? previous.runs,
       largest: batch.largest ?? previous.largest,
       status: this.#refused

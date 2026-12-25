@@ -18,6 +18,8 @@ export class FlashTracker {
   #seq = 0;
   #columns: readonly Column[] | undefined;
   #still: ReadonlySet<number> = new Set();
+  #rowPods: ReadonlySet<number> = new Set();
+  #workloadPods: ReadonlySet<number> = new Set();
 
   constructor(private readonly gvr: Gvr) {}
 
@@ -61,18 +63,19 @@ export class FlashTracker {
   ): string[] {
     if (columns !== this.#columns) {
       this.#columns = columns;
-      this.#still = new Set(
-        columns.flatMap((column, at) =>
-          columnRule(this.gvr, column).flash ? [] : [at],
-        ),
+      const where = (holds: (column: Column) => boolean) =>
+        new Set(columns.flatMap((column, at) => (holds(column) ? [at] : [])));
+      this.#still = where((column) => !columnRule(this.gvr, column).flash);
+      this.#rowPods = where(({ name }) => changesPods(this.gvr, name, false));
+      this.#workloadPods = where(({ name }) =>
+        changesPods(this.gvr, name, true),
       );
     }
+    const pods = workload ? this.#workloadPods : this.#rowPods;
     return cells.flatMap((cell) => {
       const column = columns[cell];
       if (!column || this.#still.has(cell)) return [];
-      return changesPods(this.gvr, column.name, workload)
-        ? [column.name, PODS_COLUMN]
-        : [column.name];
+      return pods.has(cell) ? [column.name, PODS_COLUMN] : [column.name];
     });
   }
 

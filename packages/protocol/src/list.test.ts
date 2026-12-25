@@ -177,6 +177,32 @@ test("the window keeps the rows and groups its items name, and a group that a ba
   expect(list.getSnapshot().groups.size).toBe(0);
 });
 
+test("a batch keeps the map of rows or of groups it brings nothing for, so nothing is worked out from it again", async () => {
+  const { list, stream } = await listing();
+  const items: Item[] = [{ group: group("0/2").id, open: true }, "a"];
+  stream.push(
+    batch({
+      window: { start: 0, items },
+      upserts: [row("a", ["a", 1])],
+      groups: [group("0/2")],
+    }),
+  );
+  const { rows, groups } = list.getSnapshot();
+
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().rows).toBe(rows);
+  expect(list.getSnapshot().groups).toBe(groups);
+
+  stream.push(batch({ upserts: [row("a", ["a", 2])] }));
+  expect(list.getSnapshot().rows).not.toBe(rows);
+  expect(list.getSnapshot().groups).toBe(groups);
+
+  const moved = list.getSnapshot().rows;
+  stream.push(batch({ groups: [group("1/2")] }));
+  expect(list.getSnapshot().rows).toBe(moved);
+  expect(list.getSnapshot().groups).not.toBe(groups);
+});
+
 test("a workload's row reports the cells it changed, by its group's id", async () => {
   const { list, stream } = await listing();
   const { id } = group("0/2");

@@ -135,8 +135,7 @@ function Actions({
   const shows = list !== undefined && showsRows(list.status);
   const counts =
     list && hasHealth(list.columns) ? byHealth(list.counts) : undefined;
-  const health = states.health(uri);
-  const picked = health === null ? undefined : (health ?? input.health);
+  const { typed, health: picked, refusal } = states.asked(uri, input);
   const grouped = groupedBy(gvr, presets.get(gvr));
   const groupable = (list?.columns ?? []).filter(
     (candidate) => columnRule(gvr, candidate).groups,
@@ -192,15 +191,13 @@ function Actions({
   const choose = (value: Health | "all") => {
     states.setHealth(uri, value === "all" ? null : value);
   };
-  const text = states.text(uri) ?? input.text ?? "";
   const current = items.find((item) => item.value === (picked ?? "all"));
-  const refusal = states.refusal(uri, text);
   const problem = refusal && textProblem(refusal.error);
   // The text changes the counts: each keeps the room it took while the text
   // was empty. A list opened with a text has seen none, so its stage is held
   // while the field has the focus, below.
   useLayoutEffect(() => {
-    if (text !== "" || items.length === 0) return;
+    if (typed !== "" || items.length === 0) return;
     states.seeCountDigits(
       uri,
       Object.fromEntries(
@@ -308,7 +305,7 @@ function Actions({
       <SearchField
         label="Filter rows"
         placeholder="Filter, !not, /regex/"
-        value={text}
+        value={typed}
         error={problem}
         onChange={(next) => {
           states.setText(uri, next);
@@ -409,7 +406,7 @@ function Actions({
               aria-label="Filter rows"
               className={cn(
                 ICON_BUTTON,
-                text !== "" && "bg-row-active text-content",
+                typed !== "" && "bg-row-active text-content",
               )}
             >
               <ListFilter aria-hidden className="size-3.5" />
@@ -419,7 +416,7 @@ function Actions({
             align="end"
             className="w-64 p-1.5"
             onEscapeKeyDown={(event) => {
-              if (text !== "") event.preventDefault();
+              if (typed !== "") event.preventDefault();
             }}
           >
             {filter(true)}
