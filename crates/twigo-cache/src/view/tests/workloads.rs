@@ -252,7 +252,7 @@ fn a_pod_that_a_controller_adopts_is_sent_again_with_its_workload() {
 }
 
 #[test]
-fn a_replica_set_s_row_places_again_the_pods_it_concerns_and_no_others() {
+fn a_replica_set_s_row_places_again_the_pods_it_gives_another_workload_and_no_others() {
     let mut rig = Rig::new(&by_workload(false, &[]));
     rig.store
         .upsert(of_replica_set("api-7f9-a", "api-7f9", "Running"));
@@ -272,7 +272,7 @@ fn a_replica_set_s_row_places_again_the_pods_it_concerns_and_no_others() {
         1,
     )]));
     let batch = flushed(&mut rig).unwrap();
-    assert_eq!(take_inserts(), 2);
+    assert_eq!(take_inserts(), 0, "their hash named it");
     let replaced = batch.groups.iter().find(|group| group.id == api).unwrap();
     assert_eq!(health_of(replaced), &text("healthy"));
     assert_eq!(

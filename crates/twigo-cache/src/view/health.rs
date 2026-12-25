@@ -387,7 +387,7 @@ impl QueryView {
 
     /// Takes in what changed in the ReplicaSets of a pods list grouped by workload: the pods of
     /// those that came, went, or changed their controller, their revision or whether they replace
-    /// are placed again.
+    /// are placed again where that names them another workload, and their workloads' rows made anew.
     fn follow(&mut self, delta: &Delta<Row>) {
         let named: Vec<Box<str>> = match delta {
             Delta::Reset { .. } => self.made.keys().cloned().collect(),
@@ -415,7 +415,15 @@ impl QueryView {
             if said(self, uid) != before {
                 let keys: Vec<RowKey> = self.made[uid].iter().cloned().collect();
                 for key in keys {
-                    self.place_one(&key);
+                    let tracked = &self.rows[&key];
+                    let workload = self.workload_of(&tracked.row);
+                    match &tracked.group {
+                        Some(group) if workload.as_deref() == Some(&**group) => {
+                            self.groups.touch(group);
+                            self.dirty = true;
+                        }
+                        _ => self.place_one(&key),
+                    }
                 }
             }
         }
