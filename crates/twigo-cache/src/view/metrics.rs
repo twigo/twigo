@@ -7,6 +7,7 @@ use std::sync::Arc;
 use twigo_ipc::MetricsState;
 
 use super::QueryView;
+use super::sequence::Shown;
 use crate::metrics::{self, Api, Kind, Sample, Scope};
 use crate::store::RowKey;
 
@@ -58,7 +59,8 @@ impl QueryView {
     /// The namespaces of the window's rows, or every one of the list when it is sorted by a
     /// metric, which for a list of all namespaces adds the cluster: one request, with the
     /// namespaces to fall back on when it is refused (ARCHITECTURE 3.6).
-    pub fn wants(&self, reading: bool) -> HashSet<Scope> {
+    pub fn wants(&mut self, reading: bool) -> HashSet<Scope> {
+        self.settle();
         let Some(metrics) = self.metrics.as_ref().filter(|_| reading) else {
             return HashSet::new();
         };
@@ -71,9 +73,12 @@ impl QueryView {
         let namespaces: HashSet<&str> = if self.layout.sort_metric {
             metrics.names.keys().map(|name| &**name).collect()
         } else {
-            self.shown()
-                .iter()
-                .filter_map(|entry| self.rows[&entry.row].row.meta.namespace.as_deref())
+            self.windowed(&self.sequence())
+                .into_iter()
+                .filter_map(|shown| match shown {
+                    Shown::Row(entry) => self.rows[&entry.row].row.meta.namespace.as_deref(),
+                    Shown::Caption(_) | Shown::Group { .. } => None,
+                })
                 .collect()
         };
         let cluster = self.layout.sort_metric && self.spec.cluster_wide;
@@ -178,8 +183,14 @@ impl QueryView {
             && moved != entry.key
         {
             index.remove(&**entry);
+            if tracked.lined {
+                self.lined.remove(&**entry);
+            }
             entry.key = moved;
             index.insert((**entry).clone());
+            if tracked.lined {
+                self.lined.insert((**entry).clone());
+            }
         }
     }
 

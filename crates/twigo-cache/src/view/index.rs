@@ -10,37 +10,19 @@ use twigo_ipc::RowHealth;
 #[cfg(test)]
 use super::INSERTS;
 use super::QueryView;
+use super::groups::Place;
+use super::health;
 use super::layout::{Joins, Layout};
 use super::sort::{SortKey, natural};
 use crate::metrics::Sample;
 use crate::store::RowKey;
 use crate::table::Row;
 
-/// A group column's text, ordered as groups are: naturally, the empty
-/// value last.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct GroupKey(pub(super) Arc<str>);
-
-impl Ord for GroupKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0
-            .is_empty()
-            .cmp(&other.0.is_empty())
-            .then_with(|| natural(&self.0, &other.0))
-    }
-}
-
-impl PartialOrd for GroupKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// A row's place in the index: by its group, then by its sort key in the
+/// A row's place in the index: by its group's id, byte by byte, then by its sort key in the
 /// query's direction, then by its id, ascending either way.
 #[derive(Debug, Clone)]
 pub(super) struct Entry {
-    group: Option<GroupKey>,
+    group: Option<Arc<str>>,
     pub(super) key: SortKey,
     pub(super) id: Arc<str>,
     pub(super) row: RowKey,
@@ -74,17 +56,22 @@ fn id(context: &str, row: &Row) -> Arc<str> {
     }
 }
 
+/// Sort keys in the query's direction, but an empty one last where `empty_last` says so.
+pub(super) fn by_key(a: &SortKey, b: &SortKey, descending: bool, empty_last: bool) -> Ordering {
+    match (a, b) {
+        (SortKey::Null, SortKey::Null) => Ordering::Equal,
+        (SortKey::Null, _) if empty_last => Ordering::Greater,
+        (_, SortKey::Null) if empty_last => Ordering::Less,
+        (a, b) if descending => b.cmp(a),
+        (a, b) => a.cmp(b),
+    }
+}
+
 impl Ord for Entry {
     fn cmp(&self, other: &Self) -> Ordering {
         self.group.cmp(&other.group).then_with(|| {
-            let order = match (&self.key, &other.key) {
-                (SortKey::Null, SortKey::Null) => Ordering::Equal,
-                (SortKey::Null, _) if self.empty_last => Ordering::Greater,
-                (_, SortKey::Null) if self.empty_last => Ordering::Less,
-                (a, b) if self.descending => b.cmp(a),
-                (a, b) => a.cmp(b),
-            };
-            order.then_with(|| natural(&self.id, &other.id))
+            by_key(&self.key, &other.key, self.descending, self.empty_last)
+                .then_with(|| natural(&self.id, &other.id))
         })
     }
 }
@@ -111,7 +98,9 @@ pub(super) struct Tracked {
     pub(super) health: Option<RowHealth>,
     /// What it is counted under, one text for every row counted so.
     count: Option<Arc<str>>,
-    group: Option<GroupKey>,
+    group: Option<Arc<str>>,
+    /// It has a second line: an annotated list's row that fails or waits and speaks of it.
+    pub(super) lined: bool,
     kept: bool,
     /// Its place in the index, of a kept row in a view that has one.
     pub(super) entry: Option<Box<Entry>>,
@@ -126,16 +115,6 @@ impl Tracked {
     }
 }
 
-/// The rows of one value of the group column that the labels and the text
-/// keep, which its counts count.
-#[derive(Default)]
-pub(super) struct Group {
-    tracked: u32,
-    /// Those the values keep.
-    pub(super) rows: u32,
-    pub(super) counts: HashMap<Arc<str>, u32>,
-}
-
 impl QueryView {
     fn clear(&mut self) {
         self.kept = 0;
@@ -144,6 +123,8 @@ impl QueryView {
         }
         self.counts.clear();
         self.groups.clear();
+        self.healths = Default::default();
+        self.lined.clear();
     }
 
     /// From here on the view keeps its rows in order, and what a window reads of them.
@@ -189,10 +170,14 @@ impl QueryView {
             return;
         };
         index.clear();
+        self.lined.clear();
         let mut entries = Vec::with_capacity(self.kept as usize);
         for (key, tracked) in self.rows.iter_mut().filter(|(_, tracked)| tracked.kept) {
             let entry = Entry::of(&self.layout, &self.spec.context, key, tracked);
             entries.push(entry.clone());
+            if tracked.lined {
+                self.lined.insert(entry.clone());
+            }
             tracked.entry = Some(Box::new(entry));
         }
         entries.sort_unstable();
@@ -205,6 +190,7 @@ impl QueryView {
         #[cfg(test)]
         INSERTS.with(|inserts| inserts.set(inserts.get() + 1));
         let health = self.health_of(&row);
+        let lined = self.spec.annotated && self.second_line(&row, health);
         let layout = &self.layout;
         if let Some(labels) = &self.spec.labels
             && !labels.matches(&row.meta.labels)
@@ -245,16 +231,14 @@ impl QueryView {
         let group = layout
             .group
             .as_ref()
-            .map(|(at, ..)| GroupKey(layout.text(&row, health, *at).into()));
+            .map(|(at, ..)| self.groups.id(&layout.text(&row, health, *at)));
         if let Some(group) = &group {
-            let tally = self.groups.entry(group.clone()).or_default();
-            tally.tracked += 1;
-            tally.rows += u32::from(kept);
-            if let Some(count) = &count {
-                *tally.counts.entry(Arc::clone(count)).or_default() += 1;
-            }
+            self.groups.add(group, kept, count.as_ref());
         }
         self.kept += u32::from(kept);
+        if kept {
+            self.healths[usize::from(health::rank(health))] += 1;
+        }
         let key = RowKey::of(&row.meta);
         let mut tracked = Tracked {
             row,
@@ -262,6 +246,7 @@ impl QueryView {
             health,
             count,
             group,
+            lined,
             kept,
             entry: None,
         };
@@ -269,6 +254,9 @@ impl QueryView {
             if kept {
                 let entry = Entry::of(layout, &self.spec.context, &key, &tracked);
                 index.insert(entry.clone());
+                if lined {
+                    self.lined.insert(entry.clone());
+                }
                 tracked.entry = Some(Box::new(entry));
             }
             if let Some(metrics) = &mut self.metrics {
@@ -301,29 +289,32 @@ impl QueryView {
             }
         }
         self.kept -= u32::from(tracked.kept);
+        if tracked.kept {
+            self.healths[usize::from(health::rank(tracked.health))] -= 1;
+        }
         if let Some(value) = &tracked.count {
             uncount(&mut self.counts, value);
         }
-        if let Some(group) = &tracked.group
-            && let Some(tally) = self.groups.get_mut(group)
-        {
-            tally.tracked -= 1;
-            tally.rows -= u32::from(tracked.kept);
-            if let Some(value) = &tracked.count {
-                uncount(&mut tally.counts, value);
-            }
-            if tally.tracked == 0 {
-                self.groups.remove(group);
-            }
+        if let Some(group) = &tracked.group {
+            self.groups
+                .remove(group, tracked.kept, tracked.count.as_ref());
         }
         if let (Some(index), Some(entry)) = (&mut self.index, &tracked.entry) {
             index.remove(&**entry);
+            if tracked.lined {
+                self.lined.remove(&**entry);
+            }
         }
         tracked.sample
     }
+
+    /// Takes the groups whose rows changed to their places among those shown.
+    pub(super) fn settle(&mut self) {
+        self.groups.settle(Place::of_value);
+    }
 }
 
-fn uncount(counts: &mut HashMap<Arc<str>, u32>, value: &str) {
+pub(super) fn uncount(counts: &mut HashMap<Arc<str>, u32>, value: &str) {
     if let Some(count) = counts.get_mut(value) {
         *count -= 1;
         if *count == 0 {

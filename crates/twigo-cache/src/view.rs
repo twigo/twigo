@@ -9,16 +9,18 @@
 
 mod batch;
 mod filter;
+mod groups;
 mod health;
 mod index;
 pub(crate) mod labels;
 mod layout;
 mod metrics;
+mod sequence;
 mod sort;
 
 #[cfg(test)]
 use std::cell::Cell as Counter;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use indexset::BTreeSet;
@@ -29,8 +31,9 @@ use crate::store::RowKey;
 use crate::table::Row;
 
 use batch::Sent;
+use groups::Groups;
 use health::Pods;
-use index::{Entry, Group, GroupKey, Tracked};
+use index::{Entry, Tracked};
 use layout::Layout;
 use metrics::Metrics;
 
@@ -69,8 +72,11 @@ pub struct QueryView {
     /// The order of those, from the first window that reads rows: a view that only counts has none.
     index: Option<BTreeSet<Entry>>,
     counts: HashMap<Arc<str>, u32>,
-    /// In the index's order, so the groups' rows add up to their place in it.
-    groups: BTreeMap<GroupKey, Group>,
+    groups: Groups,
+    /// The kept rows of each health, those of an unknown one last.
+    healths: [u32; 5],
+    /// The entries of the index that have a second line.
+    lined: std::collections::BTreeSet<Entry>,
     window: (u32, u32),
     sent: Sent,
     /// The view the batches reflect, as the webview numbered it.
@@ -98,7 +104,9 @@ impl QueryView {
             kept: 0,
             index: None,
             counts: HashMap::new(),
-            groups: BTreeMap::new(),
+            groups: Groups::default(),
+            healths: Default::default(),
+            lined: Default::default(),
             window: (0, 0),
             sent: Sent::default(),
             view: 0,

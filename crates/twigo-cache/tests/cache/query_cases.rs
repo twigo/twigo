@@ -14,7 +14,7 @@ use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
     ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, Item, ListQuery, Parts, PodsJoin,
-    RowGroup, Sort, ValueCount, ViewState,
+    RowGroup, Run, Sort, ValueCount, ViewState,
 };
 
 const CASES: &str = include_str!("../cases/query-cases.json");
@@ -87,6 +87,7 @@ struct CaseQuery {
     count_by: Option<String>,
     group_by: Option<Grouping>,
     values: Option<ColumnValues>,
+    annotated: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -99,6 +100,8 @@ struct Expect {
     ids: Vec<String>,
     counts: Option<Vec<ValueCount>>,
     groups: Option<Vec<RowGroup>>,
+    items: Option<Vec<Item>>,
+    runs: Option<Vec<Run>>,
 }
 
 fn is_metric(column: &twigo_ipc::Column) -> bool {
@@ -269,7 +272,7 @@ fn the_query_cases_pass() {
                 count_by: case.query.count_by.clone(),
                 group_by: case.query.group_by.clone(),
                 values: case.query.values.clone(),
-                annotated: false,
+                annotated: case.query.annotated,
             };
             // The hub's upstreams serve only the query's namespaces.
             let rows = list
@@ -377,11 +380,8 @@ fn the_query_cases_pass() {
                 unready: Vec::new(),
             };
             let batch = view.batch(1, ViewState::Ready, whole).unwrap();
-            let ids: Vec<&str> = batch
-                .window
-                .as_ref()
-                .unwrap()
-                .items
+            let items = &batch.window.as_ref().unwrap().items;
+            let ids: Vec<&str> = items
                 .iter()
                 .filter_map(|item| match item {
                     Item::Row(id) => Some(id.0.as_str()),
@@ -404,11 +404,13 @@ fn the_query_cases_pass() {
                     .is_some_and(|columns| *columns != names)
                 || expect.counts.is_some() && batch.counts != expect.counts
                 || query.group_by.is_some()
-                    && batch.groups != expect.groups.clone().unwrap_or_default();
+                    && batch.groups != expect.groups.clone().unwrap_or_default()
+                || expect.items.as_ref().is_some_and(|wanted| wanted != items)
+                || expect.runs.is_some() && batch.runs != expect.runs;
             if wrong {
                 failed.push(format!(
-                    "{}: {}: total {}, ids {ids:?}, columns {names:?}, counts {:?}, groups {:?}",
-                    list.name, case.name, batch.total, batch.counts, batch.groups
+                    "{}: {}: total {}, ids {ids:?}, columns {names:?}, counts {:?}, groups {:?}, items {items:?}, runs {:?}",
+                    list.name, case.name, batch.total, batch.counts, batch.groups, batch.runs
                 ));
             }
         }

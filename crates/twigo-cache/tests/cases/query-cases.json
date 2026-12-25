@@ -804,7 +804,7 @@
           }
         },
         {
-          "name": "a collapsed group counts in the total, the counts and its rows, but not in the window",
+          "name": "a closed group counts in the total, the counts and its rows, but not in the window",
           "query": {
             "groupBy": {
               "column": "Namespace",
@@ -885,7 +885,7 @@
           }
         },
         {
-          "name": "the window indexes the rows of the groups not collapsed",
+          "name": "the window indexes the headers of the groups and the rows of the open ones",
           "query": {
             "groupBy": {
               "column": "Status",
@@ -893,20 +893,11 @@
               "toggled": ["CrashLoopBackOff"]
             }
           },
-          "window": [1, 4],
+          "window": [1, 6],
           "expect": {
             "total": 8,
-            "ids": [
-              "kind-test/beta/api-1",
-              "kind-test/beta/web-09",
-              "kind-test/alpha/web-10"
-            ],
+            "ids": ["kind-test/beta/api-2", "kind-test/beta/api-1"],
             "groups": [
-              {
-                "id": "Completed",
-                "rows": 1,
-                "counts": []
-              },
               {
                 "id": "CrashLoopBackOff",
                 "rows": 1,
@@ -921,11 +912,22 @@
                 "id": "Pending",
                 "rows": 1,
                 "counts": []
+              }
+            ],
+            "items": [
+              "kind-test/beta/api-2",
+              {
+                "group": "CrashLoopBackOff",
+                "open": false
               },
               {
-                "id": "Running",
-                "rows": 4,
-                "counts": []
+                "group": "Error",
+                "open": true
+              },
+              "kind-test/beta/api-1",
+              {
+                "group": "Pending",
+                "open": true
               }
             ]
           }
@@ -1282,6 +1284,291 @@
               { "value": "finished", "count": 1 }
             ]
           }
+        },
+        {
+          "name": "an annotated list captions the rows of each health and lines those that fail or wait",
+          "query": {
+            "annotated": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2"
+            ],
+            "items": [
+              {
+                "caption": "failing"
+              },
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-2",
+              {
+                "caption": "pending"
+              },
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10",
+              {
+                "caption": "healthy"
+              },
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/Web-3",
+              {
+                "caption": "finished"
+              },
+              "kind-test/beta/api-2"
+            ],
+            "runs": [
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 3
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "a window of an annotated list counts its captions",
+          "query": {
+            "annotated": true
+          },
+          "window": [2, 6],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10"
+            ],
+            "items": [
+              "kind-test/alpha/web-2",
+              {
+                "caption": "pending"
+              },
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "an annotated list sorted by a column has no captions and lines its rows where they stand",
+          "query": {
+            "annotated": true,
+            "sort": {
+              "column": "Name",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10"
+            ],
+            "runs": [
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 3
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              }
+            ]
+          }
+        },
+        {
+          "name": "values on Health keep the failing, and one health takes no caption",
+          "query": {
+            "annotated": true,
+            "values": {
+              "column": "Health",
+              "values": ["failing"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/beta/api-1", "kind-test/alpha/web-2"],
+            "items": ["kind-test/beta/api-1", "kind-test/alpha/web-2"],
+            "runs": [
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              }
+            ]
+          }
+        },
+        {
+          "name": "groups that start closed open the toggled ones, and have no captions",
+          "query": {
+            "annotated": true,
+            "groupBy": {
+              "column": "Namespace",
+              "closed": true,
+              "toggled": ["beta"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2"
+            ],
+            "groups": [
+              {
+                "id": "alpha",
+                "rows": 4,
+                "counts": []
+              },
+              {
+                "id": "beta",
+                "rows": 4,
+                "counts": []
+              }
+            ],
+            "items": [
+              {
+                "group": "alpha",
+                "open": false
+              },
+              {
+                "group": "beta",
+                "open": true
+              },
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2"
+            ],
+            "runs": [
+              {
+                "of": "group",
+                "lined": false,
+                "count": 2
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 2
+              }
+            ]
+          }
+        },
+        {
+          "name": "a sort by Name orders the rows within each group and leaves the groups",
+          "query": {
+            "groupBy": {
+              "column": "Namespace",
+              "closed": false,
+              "toggled": []
+            },
+            "sort": {
+              "column": "Name",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/db-1",
+              "kind-test/beta/web-09",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2",
+              "kind-test/beta/api-1"
+            ],
+            "groups": [
+              {
+                "id": "alpha",
+                "rows": 4,
+                "counts": []
+              },
+              {
+                "id": "beta",
+                "rows": 4,
+                "counts": []
+              }
+            ]
+          }
         }
       ]
     },
@@ -1582,6 +1869,50 @@
             "counts": [
               { "value": "healthy", "count": 2 },
               { "value": "failing", "count": 1 }
+            ]
+          }
+        },
+        {
+          "name": "an annotated list of nodes has captions and no second lines",
+          "query": {
+            "annotated": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/node-b", "kind-test/node-a", "kind-test/node-c"],
+            "items": [
+              {
+                "caption": "failing"
+              },
+              "kind-test/node-b",
+              {
+                "caption": "healthy"
+              },
+              "kind-test/node-a",
+              "kind-test/node-c"
+            ],
+            "runs": [
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 2
+              }
             ]
           }
         }
@@ -2583,6 +2914,42 @@
               }
             ]
           }
+        },
+        {
+          "name": "no health takes a caption while one row's is not known",
+          "query": {
+            "namespaces": ["alpha", "beta"],
+            "annotated": true
+          },
+          "refusedIn": ["beta"],
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/collector",
+              "kind-test/alpha/agent",
+              "kind-test/beta/proxy",
+              "kind-test/beta/shipper"
+            ],
+            "items": [
+              "kind-test/alpha/collector",
+              "kind-test/alpha/agent",
+              "kind-test/beta/proxy",
+              "kind-test/beta/shipper"
+            ],
+            "runs": [
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 3
+              }
+            ]
+          }
         }
       ]
     },
@@ -2837,6 +3204,54 @@
               { "value": "healthy", "count": 1 }
             ]
           }
+        },
+        {
+          "name": "an annotated list of events lines its warnings",
+          "query": {
+            "annotated": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/e-2",
+              "kind-test/alpha/e-3",
+              "kind-test/alpha/e-1"
+            ],
+            "items": [
+              {
+                "caption": "pending"
+              },
+              "kind-test/alpha/e-2",
+              "kind-test/alpha/e-3",
+              {
+                "caption": "healthy"
+              },
+              "kind-test/alpha/e-1"
+            ],
+            "runs": [
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              }
+            ]
+          }
         }
       ]
     },
@@ -2931,6 +3346,78 @@
               "kind-test/alpha/c",
               "kind-test/alpha/b",
               "kind-test/alpha/a"
+            ]
+          }
+        },
+        {
+          "name": "an annotated list of workloads lines those with a pod that fails or waits",
+          "query": {
+            "annotated": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 6,
+            "ids": [
+              "kind-test/alpha/b",
+              "kind-test/alpha/a",
+              "kind-test/alpha/d",
+              "kind-test/alpha/c",
+              "kind-test/alpha/e",
+              "kind-test/alpha/f"
+            ],
+            "items": [
+              {
+                "caption": "failing"
+              },
+              "kind-test/alpha/b",
+              "kind-test/alpha/a",
+              {
+                "caption": "pending"
+              },
+              "kind-test/alpha/d",
+              "kind-test/alpha/c",
+              {
+                "caption": "healthy"
+              },
+              "kind-test/alpha/e",
+              "kind-test/alpha/f"
+            ],
+            "runs": [
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 2
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 2
+              }
             ]
           }
         }

@@ -47,6 +47,8 @@ pub struct Spec {
     pub(super) shape: Shape,
     pub(super) metrics: Option<Kind>,
     health: Option<Rule>,
+    /// Rows that fail or wait have a second line, and each health a caption.
+    pub(super) annotated: bool,
     /// The list reads all namespaces from the cluster-wide upstream, so the
     /// cluster's metrics may be asked for them too.
     pub(super) cluster_wide: bool,
@@ -79,6 +81,7 @@ impl Spec {
             )?,
             metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
             health: health::rule(&query.gvr.group, &query.gvr.resource),
+            annotated: query.annotated,
             cluster_wide: query.namespaced && query.namespaces.is_empty(),
         })
     }
@@ -206,6 +209,8 @@ pub(super) struct Layout {
     sort: Option<usize>,
     /// The worst first, then by Name: the order of a list with a health and no sort of its own.
     pub(super) worst: bool,
+    /// The sequence says where the rows of each health start.
+    pub(super) captions: bool,
     pub(super) descending: bool,
     pub(super) sort_metric: bool,
     pub(super) count: Option<usize>,
@@ -327,6 +332,7 @@ impl Layout {
             .values
             .as_ref()
             .and_then(|(column, values)| Some((find_text(column)?, values.clone())));
+        let captions = spec.annotated && worst && group.is_none();
         Self {
             server,
             metrics,
@@ -339,6 +345,7 @@ impl Layout {
             text,
             sort,
             worst,
+            captions,
             descending,
             sort_metric,
             count,

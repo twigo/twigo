@@ -25,7 +25,12 @@ pub(super) enum Rule {
     /// A pod's Status and Ready say it.
     Pod,
     /// The row's cell of one column says it.
-    Cell(&'static str, fn(&str) -> RowHealth),
+    Cell {
+        column: &'static str,
+        health: fn(&str) -> RowHealth,
+        /// An annotated list says a second line under a row that fails or waits.
+        second_line: bool,
+    },
     /// The pods the list joins say it, and the row how many it wants.
     Wants(Wanted),
 }
@@ -39,12 +44,28 @@ pub(super) enum Wanted {
     Desired,
 }
 
+const NODE: Rule = Rule::Cell {
+    column: STATUS,
+    health: node,
+    second_line: false,
+};
+const RELEASE: Rule = Rule::Cell {
+    column: STATUS,
+    health: release,
+    second_line: false,
+};
+const EVENT: Rule = Rule::Cell {
+    column: TYPE,
+    health: event,
+    second_line: true,
+};
+
 const RULES: &[(&str, &str, Rule)] = &[
     ("", "pods", Rule::Pod),
-    ("", "nodes", Rule::Cell(STATUS, node)),
-    ("helm.sh", "releases", Rule::Cell(STATUS, release)),
-    ("", "events", Rule::Cell(TYPE, event)),
-    ("events.k8s.io", "events", Rule::Cell(TYPE, event)),
+    ("", "nodes", NODE),
+    ("helm.sh", "releases", RELEASE),
+    ("", "events", EVENT),
+    ("events.k8s.io", "events", EVENT),
     ("apps", "deployments", Rule::Wants(Wanted::Ratio)),
     ("apps", "statefulsets", Rule::Wants(Wanted::Ratio)),
     ("apps", "daemonsets", Rule::Wants(Wanted::Desired)),
@@ -95,6 +116,7 @@ pub(super) enum HealthFrom {
     Cell {
         at: usize,
         health: fn(&str) -> RowHealth,
+        second_line: bool,
     },
     Joined,
 }
@@ -118,9 +140,14 @@ impl HealthFrom {
                 status: text(STATUS)?,
                 ready: text(READY),
             }),
-            Some(Rule::Cell(column, health)) => Some(HealthFrom::Cell {
+            Some(Rule::Cell {
+                column,
+                health,
+                second_line,
+            }) => Some(HealthFrom::Cell {
                 at: text(column)?,
                 health,
+                second_line,
             }),
             Some(Rule::Wants(_)) | None => match joins? {
                 _ if server.is_empty() => None,
@@ -143,7 +170,7 @@ impl HealthFrom {
                 text(status)?,
                 ready.and_then(text).and_then(ratio),
             )),
-            HealthFrom::Cell { at, health } => text(at).map(health),
+            HealthFrom::Cell { at, health, .. } => text(at).map(health),
             HealthFrom::Joined => None,
         }
     }
@@ -193,16 +220,31 @@ impl QueryView {
         if let Some(ended) = self.layout.ended(row) {
             return Some(ended);
         }
-        let standing = row
-            .meta
-            .uid
-            .as_deref()
-            .and_then(|uid| pods.owners.standing(uid));
-        match (standing, self.layout.short(row)) {
+        match (self.standing(row), self.layout.short(row)) {
             (Some(Standing::Failing), _) => Some(RowHealth::Failing),
             (Some(Standing::Waiting), _) | (None, Some(true)) => Some(RowHealth::Pending),
             (None, None) if refused_in(&pods.state, row) => None,
             (None, _) => Some(RowHealth::Healthy),
+        }
+    }
+
+    /// What the worst of the pods of a row's workload does, where the list joins them.
+    fn standing(&self, row: &Row) -> Option<Standing> {
+        let uid = row.meta.uid.as_deref()?;
+        self.pods.as_ref()?.owners.standing(uid)
+    }
+
+    /// Whether a row of this health fails or waits and has something to say under its name: of
+    /// itself, or of a pod of its workload.
+    pub(super) fn second_line(&self, row: &Row, health: Option<RowHealth>) -> bool {
+        if !matches!(health, Some(RowHealth::Failing | RowHealth::Pending)) {
+            return false;
+        }
+        match self.layout.health {
+            Some(HealthFrom::Pod { .. }) => true,
+            Some(HealthFrom::Cell { second_line, .. }) => second_line,
+            Some(HealthFrom::Joined) => self.standing(row).is_some(),
+            None => false,
         }
     }
 
@@ -231,7 +273,9 @@ impl QueryView {
             let Some(tracked) = self.rows.get(&key) else {
                 continue;
             };
-            if tracked.health == self.health_of(&tracked.row) {
+            let health = self.health_of(&tracked.row);
+            let lined = self.spec.annotated && self.second_line(&tracked.row, health);
+            if tracked.health == health && tracked.lined == lined {
                 continue;
             }
             let row = Arc::clone(&tracked.row);
