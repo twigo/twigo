@@ -1018,7 +1018,7 @@ test("a hovered row is never asked about where the list leaves its icons no room
     screen.getByRole("complementary", { name: "Deployment details" }).className,
   ).not.toContain("absolute");
   const list = screen.getByRole("grid", { name: "Deployments" });
-  screenSize.resize(list, 300);
+  screenSize.resize(list, 330);
   await settle(2);
   expect(
     within(list)

@@ -442,7 +442,7 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
   expect(only?.querySelectorAll("[data-fill]")).toHaveLength(3);
   expect(within(list).queryByRole("img")).toBeNull();
 
-  screenSize.resize(list, 300);
+  screenSize.resize(list, 330);
   await settle(2);
   const [narrow] = within(list).getAllByRole("row").slice(1);
   expect(textOf(narrow, "Ready")).toBe("2/3");

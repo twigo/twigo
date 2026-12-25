@@ -97,8 +97,8 @@ const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
 const MEASURED_WIDTH = 104;
 /** As wide as the shares of twelve pods and a ratio of up to `1000/1000`. */
 const PODS_COLUMN = { title: "Pods", width: 240 } as const;
-/** A ratio alone, such as `12/12`. */
-const RATIO_WIDTH = 64;
+/** As wide as a ratio of up to `1000/1000` alone. */
+const RATIO_WIDTH = 88;
 /** An icon before a name and the gap after it. */
 const KIND_LEAD = 20;
 
