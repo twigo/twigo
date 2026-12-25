@@ -196,12 +196,13 @@ function Grid({
   const sought =
     byWorkload && current?.sought === true && typed === (input.text ?? "");
   // A sort by a column that the grouping leaves out waits for it to be back.
-  const kept = states.sort(uri);
-  const leftOut =
-    kept !== undefined &&
-    (kept.column === groupColumn ||
-      (byWorkload && kept.column === STATUS_COLUMN));
-  const sort = leftOut ? undefined : kept;
+  const sortOf = () => {
+    const sort = states.sort(uri);
+    const leftOut =
+      sort?.column === groupColumn ||
+      (byWorkload && sort?.column === STATUS_COLUMN);
+    return leftOut ? undefined : sort;
+  };
   const query = listQuery({
     space: input.space,
     gvr,
@@ -216,7 +217,7 @@ function Grid({
       text,
       byWorkload,
     ),
-    sort: sort ?? ownSort(gvr),
+    sort: sortOf() ?? ownSort(gvr),
     countBy: HEALTH_COLUMN,
     groupBy:
       groupColumn === undefined
@@ -293,6 +294,7 @@ function Grid({
   );
   // A feed's own order is noted nowhere when its column leaves.
   const podsDrawn = every.some(({ name }) => name === PODS_COLUMN);
+  const sort = sortOf();
   const sorted = useMemo(
     () =>
       sort && podsDrawn && sort.column === READY_COLUMN

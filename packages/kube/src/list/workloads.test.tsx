@@ -616,9 +616,7 @@ test("Pods sorts by Ready, and a sort by the Status it stands for waits for the 
   const marks = () =>
     screen
       .getAllByRole("columnheader")
-      .filter((header) =>
-        /ending$/.test(header.getAttribute("aria-sort") ?? ""),
-      )
+      .filter((header) => header.getAttribute("aria-sort")?.endsWith("ending"))
       .map(({ textContent }) => textContent);
   await sortBy(/^Pods/);
   expect(sorted()).toEqual({ column: "Ready", descending: false });
