@@ -1,10 +1,9 @@
 //! kubectl's kuberc, as far as it says which exec credential plugins may
 //! run: where kubectl in the login shell finds it, and its policy, read as
-//! kubectl 1.37 reads it (`k8s.io/kubectl/pkg/kuberc`) and validated as
+//! kubectl 1.38 reads it (`k8s.io/kubectl/pkg/kuberc`) and validated as
 //! client-go validates it (`ValidatePluginPolicy`), except that a file that
 //! cannot be used denies every plugin (ARCHITECTURE 6.2).
 
-use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,8 +27,7 @@ const MISSING: Duration = Duration::from_secs(2);
 /// Where kubectl in the login shell reads its kuberc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
-    /// `KUBECTL_KUBERC=false` or `KUBERC=off`, or no `HOME` to find the
-    /// file in.
+    /// `KUBERC=off`, or no `HOME` to find the file in.
     Off,
     /// `$HOME/.kube/kuberc`, which need not exist.
     Default(PathBuf),
@@ -38,15 +36,10 @@ pub enum Location {
 }
 
 impl Location {
-    /// kubectl's order: `KUBECTL_KUBERC=false` turns kuberc off, as
-    /// `KUBERC=off` does, a `KUBERC` that is set names the file, and else it
-    /// is the one in `HOME`. A relative path is taken from the current
-    /// directory, as kubectl takes it.
+    /// kubectl's order: `KUBERC=off` turns kuberc off, a `KUBERC` that is
+    /// set names the file, and else it is the one in `HOME`. A relative path
+    /// is taken from the current directory, as kubectl takes it.
     pub fn of(shell: &ShellEnv) -> Self {
-        let gate = shell.get("KUBECTL_KUBERC").and_then(OsStr::to_str);
-        if gate.is_some_and(|gate| gate.to_lowercase() == "false") {
-            return Self::Off;
-        }
         match shell.get("KUBERC").filter(|named| !named.is_empty()) {
             Some(named) if named == "off" => Self::Off,
             Some(named) => {
@@ -104,7 +97,8 @@ pub enum Unusable {
     Separator {
         line: usize,
     },
-    /// No document is a Preference of `v1alpha1` or `v1beta1` that decodes.
+    /// No document is a Preference of `v1`, `v1beta1` or `v1alpha1` that
+    /// decodes.
     NoPreference,
     /// The Preference's policy, in client-go's words.
     Invalid(String),
@@ -123,7 +117,7 @@ impl fmt::Display for Unusable {
             }
             Self::NoPreference => write!(
                 f,
-                "no document is a valid Preference of {GROUP}/v1alpha1 or {GROUP}/v1beta1"
+                "no document is a valid Preference of {GROUP}/v1, {GROUP}/v1beta1 or {GROUP}/v1alpha1"
             ),
             Self::Invalid(error) => f.write_str(error),
         }
@@ -250,9 +244,14 @@ fn decode(document: &[u8]) -> Option<Found> {
             Some(Found::default())
         }
         "/v1beta1" => {
-            let preference: v1beta1::Preference =
+            let preference: v1::Preference<v1beta1::AllowlistEntry> =
                 serde_saphyr::from_slice_with_options(document, options).ok()?;
-            preference.found()
+            preference.found(v1beta1::AllowlistEntry::command)
+        }
+        "/v1" => {
+            let preference: v1::Preference<v1::AllowlistEntry> =
+                serde_saphyr::from_slice_with_options(document, options).ok()?;
+            preference.found(v1::AllowlistEntry::command)
         }
         _ => None,
     }
@@ -320,15 +319,16 @@ impl Found {
     }
 }
 
-/// The fields of a `v1beta1` Preference: those other than the policy's only
-/// for their types, which decide whether the document is one.
-mod v1beta1 {
+/// The fields of a `v1` Preference, which are those of a `v1beta1` one but
+/// for an allowlist's entries: those other than the policy's only for their
+/// types, which decide whether the document is one.
+mod v1 {
     use serde::Deserialize;
 
     use super::Found;
 
     #[derive(Deserialize)]
-    pub(super) struct Preference {
+    pub(super) struct Preference<Entry> {
         #[serde(rename = "defaults")]
         _defaults: Option<Vec<Option<CommandDefaults>>>,
         #[serde(rename = "aliases")]
@@ -336,7 +336,7 @@ mod v1beta1 {
         #[serde(rename = "credentialPluginPolicy")]
         policy: Option<String>,
         #[serde(rename = "credentialPluginAllowlist")]
-        allowlist: Option<Vec<Option<AllowlistEntry>>>,
+        allowlist: Option<Vec<Option<Entry>>>,
     }
 
     #[derive(Deserialize)]
@@ -370,30 +370,25 @@ mod v1beta1 {
     }
 
     #[derive(Deserialize, Default)]
-    struct AllowlistEntry {
-        name: Option<String>,
+    pub(super) struct AllowlistEntry {
         command: Option<String>,
     }
 
-    impl Preference {
+    impl AllowlistEntry {
+        pub(super) fn command(self) -> Option<String> {
+            Some(self.command.unwrap_or_default())
+        }
+    }
+
+    impl<Entry: Default> Preference<Entry> {
         /// The conversion to kubectl's internal Preference, which fails
-        /// for an entry whose deprecated `name` differs from its `command`
-        /// (`Convert_v1beta1_AllowlistEntry_To_config_AllowlistEntry`).
-        pub(super) fn found(self) -> Option<Found> {
+        /// where `command` finds none in an entry.
+        pub(super) fn found(self, command: impl Fn(Entry) -> Option<String>) -> Option<Found> {
             let allowlist = match self.allowlist {
                 Some(entries) => Some(
                     entries
                         .into_iter()
-                        .map(|entry| {
-                            let entry = entry.unwrap_or_default();
-                            let name = entry.name.unwrap_or_default();
-                            let command = entry.command.unwrap_or_default();
-                            match (name.is_empty(), command.is_empty()) {
-                                (false, false) if name != command => None,
-                                (_, false) => Some(command),
-                                _ => Some(name),
-                            }
-                        })
+                        .map(|entry| command(entry.unwrap_or_default()))
                         .collect::<Option<Vec<_>>>()?,
                 ),
                 None => None,
@@ -402,6 +397,30 @@ mod v1beta1 {
                 policy: self.policy.unwrap_or_default(),
                 allowlist,
             })
+        }
+    }
+}
+
+mod v1beta1 {
+    use serde::Deserialize;
+
+    #[derive(Deserialize, Default)]
+    pub(super) struct AllowlistEntry {
+        name: Option<String>,
+        command: Option<String>,
+    }
+
+    impl AllowlistEntry {
+        /// None where its deprecated `name` differs from its `command`
+        /// (`Convert_v1beta1_AllowlistEntry_To_config_AllowlistEntry`).
+        pub(super) fn command(self) -> Option<String> {
+            let name = self.name.unwrap_or_default();
+            let command = self.command.unwrap_or_default();
+            match (name.is_empty(), command.is_empty()) {
+                (false, false) if name != command => None,
+                (_, false) => Some(command),
+                _ => Some(name),
+            }
         }
     }
 }

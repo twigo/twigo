@@ -41,13 +41,16 @@ const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 
 /// The annotations a Deployment keeps through kubectl's rollback, which
 /// copies the rest from the ReplicaSet (`annotationsToSkip`).
-const KEPT: [&str; 6] = [
+const KEPT: [&str; 9] = [
     LAST_APPLIED,
     REVISION,
     "deployment.kubernetes.io/revision-history",
     "deployment.kubernetes.io/desired-replicas",
     "deployment.kubernetes.io/max-replicas",
     "deprecated.deployment.rollback.to",
+    "scheduling.k8s.io/workload-name",
+    "scheduling.k8s.io/group-template-name",
+    "scheduling.k8s.io/parent-compositepodgroup",
 ];
 
 /// What a rollback's preview prepared, sent by the plan of its id.
@@ -1078,6 +1081,29 @@ mod tests {
         assert_eq!(
             told(walked(&[], &[unlisted]), refused()),
             (owned(&[IN_TURN, unlisted]), Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_rollback_leaves_a_deployment_the_workload_it_is_scheduled_with() {
+        let live = json!({ "metadata": { "annotations": {
+            "scheduling.k8s.io/workload-name": "now",
+            "scheduling.k8s.io/group-template-name": "web",
+            "example.com/added": "yes",
+        } } });
+        let read = Read {
+            name: "api-1".to_owned(),
+            number: 1,
+            template: json!({ "spec": {} }),
+            object: json!({ "metadata": { "annotations": {
+                "scheduling.k8s.io/workload-name": "then",
+                "scheduling.k8s.io/parent-compositepodgroup": "then",
+                "example.com/cause": "first",
+            } } }),
+        };
+        assert_eq!(
+            patch(Workload::Deployment, &live, &read)["metadata"]["annotations"],
+            json!({ "example.com/cause": "first", "example.com/added": null })
         );
     }
 
