@@ -1,5 +1,4 @@
 import type { Column, Gvr } from "@twigo/protocol";
-import { CHEVRON_WIDTH } from "@twigo/ui";
 import { columnRule, DROP, READY_COLUMN, STATUS_COLUMN } from "../columns";
 import { isPods } from "../kinds";
 import type { ShownColumn } from "./cells";
@@ -45,8 +44,8 @@ export function drawn(
     const beside = { least: width, narrow: rule.width, drop: DROP.tracks };
     return { name, rule: { ...rule, width }, beside };
   }
-  if (rule.primary && (tree || wanted(gvr))) {
-    const width = rule.width + KIND_LEAD + (tree ? CHEVRON_WIDTH : 0);
+  if (rule.primary && (isPods(gvr) || wanted(gvr))) {
+    const width = rule.width + KIND_LEAD;
     return { name, rule: { ...rule, width }, lead: KIND_LEAD };
   }
   if (rule.cell === "object") return { name, rule, lead: KIND_LEAD };

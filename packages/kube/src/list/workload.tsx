@@ -1,4 +1,5 @@
 import type { Gvr, Resource, Row, Workload } from "@twigo/protocol";
+import { cn } from "@twigo/ui";
 import { PODS } from "../kinds";
 import { KindIcon } from "../KindIcon";
 import { ObjectName } from "../ObjectName";
@@ -37,14 +38,21 @@ export function KindName({
   kind,
   row: { generated },
   name,
+  strong = true,
 }: {
   gvr: Gvr;
   kind?: string | undefined;
   row: Row;
   name: string;
+  strong?: boolean;
 }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+    <span
+      className={cn(
+        "flex min-w-0 items-center gap-1.5",
+        strong && "font-semibold",
+      )}
+    >
       <KindMark gvr={gvr} kind={kind} />
       {kind !== undefined && " "}
       <ObjectName name={name} generated={generated} />

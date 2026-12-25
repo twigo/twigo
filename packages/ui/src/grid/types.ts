@@ -13,7 +13,7 @@ export interface GridColumn {
   readonly wraps?: boolean;
   /**
    * A first column's: the px its cell draws before its text, such as an icon,
-   * which a child's indent and a second line start after.
+   * which a child's text and a second line start after.
    */
   readonly lead?: number;
   readonly align?: "start" | "end";

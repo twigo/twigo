@@ -1601,14 +1601,20 @@ test("a hovered lined row's icons lie over its first line", async () => {
   expect(await over("solo")).toBe("0px");
 });
 
-test("a child's first cell starts under its parent's name, and a row without children keeps the chevron's room", () => {
+test("a child's first cell starts under its parent's name, and the chevrons stand in the marks' column", () => {
   tree({ columns: [{ id: "Name", title: "Name", width: 200, lead: 20 }] });
   const padding = (name: string) =>
     rowNamed(name).querySelector<HTMLElement>('[data-column="Name"]')?.style
       .paddingLeft;
   expect(padding("web")).toBe("");
-  expect(padding("web-1")).toBe("50px");
-  expect(padding("solo")).toBe("30px");
+  expect(padding("web-1")).toBe("28px");
+  expect(padding("solo")).toBe("");
+  const inMarks = (name: string) =>
+    [...rowNamed(name).querySelectorAll("[data-mark] button")].map((button) =>
+      button.getAttribute("aria-label"),
+    );
+  expect(inMarks("web")).toEqual(["Collapse"]);
+  expect(inMarks("web-1")).toEqual(["Mark row"]);
 });
 
 test("Right opens a closed parent, Left closes an open one, and Left on a child goes to its parent", () => {
@@ -1676,7 +1682,7 @@ test("a lined row holds its second line in a cell under all of its columns, draw
   expect(rowNamed("web-2").style.gridTemplateRows).toBe("24px 22px");
   expect(rowNamed("web-1").style.gridTemplateRows).toBe("");
   const { paddingLeft, width } = (second as HTMLElement).style;
-  expect([paddingLeft, width]).toEqual(["78px", ""]);
+  expect([paddingLeft, width]).toEqual(["56px", ""]);
 });
 
 test("a column that wraps takes a lined row's second line, in place of the line under the row", () => {
@@ -1722,7 +1728,7 @@ test("while the first column is held, a second line stays in the room the grid s
     .getByText("why web")
     .closest<HTMLElement>('[role="gridcell"]');
   expect([second?.style.paddingLeft, second?.style.width]).toEqual([
-    "58px",
+    "36px",
     "1000px",
   ]);
   const edge = "shadow-[inset_3px_0_0_var(--edge)]";

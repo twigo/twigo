@@ -14,7 +14,6 @@ import {
   InlineActions,
   type Action,
 } from "../components/actions";
-import { CHEVRON_WIDTH } from "./fit";
 import { MarkBox } from "./header";
 import { useLive } from "./live";
 import { LINE_HEIGHT } from "./runs";
@@ -81,8 +80,8 @@ interface GridRowProps<R> {
   readonly open: boolean | undefined;
   readonly lined: boolean;
   readonly line: ((row: R) => ReactNode) | undefined;
-  /** Where the first cell's text starts, from the cell's edge. */
-  readonly textStart: number;
+  /** The px the first cell draws before its text. */
+  readonly lead: number;
   /** The width a second line is held to while the first cell is held. */
   readonly heldWidth: number | undefined;
   readonly hasMenu: boolean;
@@ -90,6 +89,8 @@ interface GridRowProps<R> {
   readonly marked: boolean;
   readonly anyMarked: boolean;
   readonly marking: boolean;
+  /** The width of the column before the first, which holds a row's mark or its chevron. */
+  readonly gutter: number;
   readonly holding: boolean;
   readonly filler: boolean;
   readonly canOpen: boolean;
@@ -118,13 +119,14 @@ export const GridRow = memo(function GridRow<R>({
   open,
   lined,
   line,
-  textStart,
+  lead,
   heldWidth,
   hasMenu,
   cursor,
   marked,
   anyMarked,
   marking,
+  gutter,
   holding,
   filler,
   canOpen,
@@ -152,19 +154,11 @@ export const GridRow = memo(function GridRow<R>({
               : "group-hover/row:before:bg-row-hover",
       )
     : undefined;
-  const markCell = anyMarked ? MARK_CELL : MARK_CELL_REVEALING;
+  const parent = open !== undefined;
+  const markCell = anyMarked || parent ? MARK_CELL : MARK_CELL_REVEALING;
   const edge = held !== undefined && tone ? EDGE : undefined;
   const ends = tint ?? (tone ? BAND_ENDS : undefined);
-  const parent = open !== undefined;
-  // What a tree's first cell leaves before its content, beyond its padding: a
-  // row without a chevron its room, and a child the parent's lead as well.
-  const indent =
-    level === 2
-      ? textStart - CELL_PADDING
-      : level === 1 && !parent
-        ? CHEVRON_WIDTH
-        : 0;
-  const markLeft = marking ? MARK_WIDTH : 0;
+  const indent = level === 2 ? lead : 0;
   const wraps = lined && columns.some((column) => column.wraps);
   return (
     <DataRow
@@ -187,7 +181,10 @@ export const GridRow = memo(function GridRow<R>({
               "col-span-full row-start-2 min-w-0 self-stretch truncate pr-4 text-xs text-support",
               heldWidth !== undefined && cn("sticky left-0", edge),
             )}
-            style={{ paddingLeft: markLeft + textStart, width: heldWidth }}
+            style={{
+              paddingLeft: gutter + CELL_PADDING + lead,
+              width: heldWidth,
+            }}
           >
             {line?.(data)}
           </div>
@@ -241,27 +238,47 @@ export const GridRow = memo(function GridRow<R>({
         }),
       }}
     >
-      {marking && (
+      {gutter > 0 && (
         <div
           role="gridcell"
           data-mark=""
           className={held ? cn(markCell, held, edge, "left-0") : markCell}
         >
-          {!parent && (
-            <MarkBox
-              checked={marked}
-              label={marked ? "Unmark row" : "Mark row"}
-              onToggle={() => {
-                act.mark([id], !marked);
+          {parent ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={open ? "Collapse" : "Expand"}
+              onClick={(event) => {
+                event.stopPropagation();
+                act.toggle(id);
               }}
-            />
+              className="flex size-5 items-center justify-center rounded-sm text-support hover:bg-row-active hover:text-content"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "size-3.5 transition-transform duration-100",
+                  open && "rotate-90",
+                )}
+              />
+            </button>
+          ) : (
+            marking && (
+              <MarkBox
+                checked={marked}
+                label={marked ? "Unmark row" : "Mark row"}
+                onToggle={() => {
+                  act.mark([id], !marked);
+                }}
+              />
+            )
           )}
         </div>
       )}
       {columns.map((column, order) => {
         const since = flashes?.get(column.id);
         const first = order === 0;
-        const nested = first && level !== undefined;
         return (
           <div
             key={column.id}
@@ -270,7 +287,7 @@ export const GridRow = memo(function GridRow<R>({
             style={
               first
                 ? {
-                    ...(held && { left: markLeft }),
+                    ...(held && { left: gutter }),
                     ...(indent > 0 && { paddingLeft: CELL_PADDING + indent }),
                   }
                 : undefined
@@ -281,40 +298,16 @@ export const GridRow = memo(function GridRow<R>({
                 (lined
                   ? "row-span-2 mt-0.75 line-clamp-2 self-start"
                   : "truncate"),
-              nested && "flex items-center",
               first && held,
-              first && !marking && edge,
+              first && gutter === 0 && edge,
             )}
           >
-            {first && parent && (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={open ? "Collapse" : "Expand"}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  act.toggle(id);
-                }}
-                className="mr-1.5 -ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm text-support hover:bg-row-active hover:text-content"
-              >
-                <ChevronRight
-                  aria-hidden
-                  className={cn(
-                    "size-3.5 transition-transform duration-100",
-                    open && "rotate-90",
-                  )}
-                />
-              </button>
-            )}
             <span
               key={since ?? "steady"}
               data-fit={column.id}
-              data-inset={
-                nested ? (parent ? CHEVRON_WIDTH : indent) : undefined
-              }
+              data-inset={first && indent > 0 ? indent : undefined}
               className={cn(
                 "-mx-1 rounded-sm px-1",
-                nested && "min-w-0 truncate",
                 since !== undefined &&
                   "relative isolate before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:bg-(--flash) before:opacity-0 before:animate-flash",
               )}

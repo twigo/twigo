@@ -59,18 +59,18 @@ test("the name column is as wide as the names seen ask, up to its most, and shri
   fake.reply("list_set_view", () => null);
   fake.reply("list_set_window", () => null);
   await openList(fake);
-  expect(nameTrack()).toBe("minmax(160px, 257px)");
+  expect(nameTrack()).toBe("minmax(180px, 277px)");
   const list = fake.stream("list_subscribe");
   act(() => {
     list.push(named(60));
   });
   await settle(2);
-  expect(nameTrack()).toBe("minmax(160px, 340px)");
+  expect(nameTrack()).toBe("minmax(180px, 340px)");
   act(() => {
     list.push(named(3));
   });
   await settle(2);
-  expect(nameTrack()).toBe("minmax(160px, 340px)");
+  expect(nameTrack()).toBe("minmax(180px, 340px)");
   fireEvent.change(screen.getByRole("textbox", { name: "Filter rows" }), {
     target: { value: "aaa" },
   });
@@ -79,7 +79,7 @@ test("the name column is as wide as the names seen ask, up to its most, and shri
     list.push(named(3));
   });
   await settle(2);
-  expect(nameTrack()).toBe("minmax(160px, 200px)");
+  expect(nameTrack()).toBe("minmax(180px, 200px)");
 });
 
 test("a column of texts is measured in the font of its cells, not of the caption over them", async () => {

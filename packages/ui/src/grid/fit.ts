@@ -8,12 +8,9 @@ export const MIN_WIDTH = 48;
 const CELL_PADDING = 16;
 const HEADER_PADDING = 33;
 
-/** What a tree's first cell draws before its content: the chevron and its room. */
-export const CHEVRON_WIDTH = 22;
-
-/** The width of a column that shows `content` px whole, in a tree's first one too. */
-export function columnWidth(content: number, tree = false): number {
-  return Math.ceil(content + CELL_PADDING + (tree ? CHEVRON_WIDTH : 0));
+/** The width of a column that shows `content` px whole. */
+export function columnWidth(content: number): number {
+  return Math.ceil(content + CELL_PADDING);
 }
 
 /**
@@ -28,7 +25,7 @@ export function fitWidth(grid: HTMLElement, column: string): number {
     ...[...grid.querySelectorAll<HTMLElement>(`[data-fit="${id}"]`)].map(
       (content) => ({
         copy: natural(content),
-        // What a tree's first cell draws before its content.
+        // What a child's first cell leaves before its content.
         padding: CELL_PADDING + Number(content.dataset.inset ?? 0),
       }),
     ),

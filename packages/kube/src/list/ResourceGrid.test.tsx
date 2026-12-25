@@ -653,14 +653,14 @@ test("the name grows as far as its names ask until an edge's drag sizes it, and 
   const fake = viewing(createFake());
   await openList(fake);
   expect(template()).toBe(
-    "28px minmax(160px, 200px) 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
+    "28px minmax(180px, 200px) 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   const edge = screen.getByRole("separator", { name: "Resize Name" });
   fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerUp(edge, { pointerId: 1 });
   expect(template()).toBe(
-    "28px 260px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
+    "28px 280px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   fireEvent.pointerDown(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: -1000, pointerId: 1 });
@@ -767,7 +767,7 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
 test("the last column to give way is Status, and Ready joins it first", async () => {
   await openList(only("CrashLoopBackOff"));
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
-  expect(shownAt(420)).toEqual(["", "Name", "Status", "", ""]);
+  expect(shownAt(440)).toEqual(["", "Name", "Status", "", ""]);
   const merged = textOf(rows()[0], "Status");
   expect(merged).toMatch(/^\d+\/\d+ ?CrashLoopBackOff$/);
   expect(merged.startsWith("0/")).toBe(true);
@@ -793,14 +793,14 @@ test("Status keeps the room that Ready's value takes when the person sized it, a
   };
   await drag(40);
   expect(trackOf("Status")).toBe("208px");
-  shownAt(470);
+  shownAt(490);
   expect(trackOf("Status")).toBe("232px");
   await drag(10);
   expect(trackOf("Status")).toBe("242px");
   shownAt(1280);
   expect(trackOf("Status")).toBe("218px");
 
-  shownAt(470);
+  shownAt(490);
   await drag(-1000);
   expect(trackOf("Ready")).toBe("56px");
   expect(trackOf("Status")).toBe("48px");
@@ -867,11 +867,11 @@ test("a double click on a header's edge fits the column to its widest text or it
     fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
     fireEvent.pointerMove(edge, { clientX: 700, pointerId: 1 });
     fireEvent.pointerUp(edge, { pointerId: 1 });
-    expect(template().startsWith("28px 560px ")).toBe(true);
+    expect(template().startsWith("28px 580px ")).toBe(true);
     const name = Math.max(
       ...rows().map((row) => textOf(row, "Name").length * 10 + 16),
     );
-    expect(name).toBeLessThan(560);
+    expect(name).toBeLessThan(580);
     fireEvent.doubleClick(edge);
     await settle(1);
     expect(template()).toBe(
@@ -1305,6 +1305,20 @@ test("grouping by Namespace puts each group's rows under a header with its count
   expect(sum("pending")).toBe(stripCount("Pending"));
   expect(sum("failing")).toBeGreaterThan(0);
   expect(sum("pending")).toBeGreaterThan(0);
+});
+
+test("a pod's name follows its icon in a flat list and in a group, as a workload's does", async () => {
+  const icons = () =>
+    rows()
+      .filter((row) => !row.hasAttribute("aria-expanded"))
+      .map((row) => row.querySelectorAll('[data-column="Name"] svg').length);
+  const fake = serving(createFake());
+  await openList(fake);
+  expect(new Set(icons())).toEqual(new Set([1]));
+  await groupBy("Namespace");
+  fake.stream("list_subscribe").push(byNamespace());
+  await settle();
+  expect(new Set(icons())).toEqual(new Set([1]));
 });
 
 test("a header's click folds its group, Left goes from a row to its header, and the kind keeps the grouping", async () => {

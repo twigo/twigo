@@ -384,12 +384,13 @@ function Grid({
             <SiblingName row={listed} at={shownColumn.index} />
           );
         if (column.id === "Namespace" && !("row" in listed)) return null;
-      } else if (owning && column.id === "Name") {
+      } else if (shownColumn.lead !== undefined) {
         return (
           <KindName
             gvr={gvr}
             row={row}
             name={String(row.cells[shownColumn.index])}
+            strong={owning}
           />
         );
       }

@@ -87,7 +87,7 @@ export function useMosts(
         for (const text of asks.texts)
           widest = Math.max(widest, emWidth(text, font) * font.size);
         const named = asks.face === "name";
-        const width = columnWidth(asks.before + widest + SPARE, named && tree);
+        const width = columnWidth(asks.before + widest + SPARE);
         const least = named ? NAME_LEAST : column.rule.width;
         const most = Math.min(Math.max(width, least), MOST);
         return most > column.rule.width ? [{ column: column.name, most }] : [];

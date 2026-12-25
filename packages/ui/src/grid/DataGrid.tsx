@@ -21,7 +21,7 @@ import {
 } from "../components/actions";
 import { EmptyState } from "../components/empty-state";
 import { Skeleton } from "../components/skeleton";
-import { CHEVRON_WIDTH, fitWidth } from "./fit";
+import { fitWidth } from "./fit";
 import { HeaderCell, MarkBox } from "./header";
 import { Live, type GridLive } from "./live";
 import {
@@ -571,6 +571,8 @@ export function DataGrid<R, G>({
   }, [element, register, controller]);
 
   const marking = marked !== undefined && onMark !== undefined;
+  // Marks and chevrons share a column of their own, so that names start at one place.
+  const gutter = marking || tree ? MARK_WIDTH : 0;
   const widthOf = (column: GridColumn) => widths[column.id] ?? column.width;
   const fills = (column: GridColumn) =>
     column.fill === true && widths[column.id] === undefined;
@@ -583,13 +585,12 @@ export function DataGrid<R, G>({
     return `minmax(${least}, ${String(most)}px)`;
   };
   const template = [
-    ...(marking ? [`${String(MARK_WIDTH)}px`] : []),
+    ...(gutter > 0 ? [`${String(gutter)}px`] : []),
     ...columns.map(track),
     ...(filler ? ["minmax(0, 1fr)"] : []),
     `${String(ACTIONS_WIDTH)}px`,
   ].join(" ");
-  const textStart =
-    CELL_PADDING + (tree ? CHEVRON_WIDTH : 0) + (columns[0]?.lead ?? 0);
+  const lead = columns[0]?.lead ?? 0;
   const sortBy = (column: GridColumn) => {
     const first = column.descendFirst === true;
     const sorted = sort?.column === column.id;
@@ -601,7 +602,7 @@ export function DataGrid<R, G>({
       });
   };
   const minWidth =
-    (marking ? MARK_WIDTH : 0) +
+    gutter +
     columns.reduce((sum, column) => sum + widthOf(column), 0) +
     ACTIONS_WIDTH;
   // A held first column that reaches the actions column would lie over the
@@ -609,10 +610,7 @@ export function DataGrid<R, G>({
   const holding =
     shown > 0 &&
     minWidth > shown &&
-    (marking ? MARK_WIDTH : 0) +
-      (columns[0] ? widthOf(columns[0]) : 0) +
-      ACTIONS_WIDTH <=
-      shown;
+    gutter + (columns[0] ? widthOf(columns[0]) : 0) + ACTIONS_WIDTH <= shown;
   // The menu's trigger wraps every row, and opens the selected row's menu
   // unless a row prevents the event's default.
   const withoutMenu = (event: SyntheticEvent) => {
@@ -668,7 +666,7 @@ export function DataGrid<R, G>({
           className="absolute inset-x-0 top-0 grid items-center"
           style={{ ...place, gridTemplateColumns: template }}
         >
-          {marking && <div role="gridcell" />}
+          {gutter > 0 && <div role="gridcell" />}
           {columns.map((column) => (
             <div key={column.id} role="gridcell" className="px-2">
               <Skeleton className="h-2.5 w-3/5" />
@@ -694,8 +692,8 @@ export function DataGrid<R, G>({
             role="gridcell"
             className="sticky truncate"
             style={{
-              left: (marking ? MARK_WIDTH : 0) + CELL_PADDING,
-              marginLeft: (marking ? MARK_WIDTH : 0) + CELL_PADDING,
+              left: gutter + CELL_PADDING,
+              marginLeft: gutter + CELL_PADDING,
             }}
           >
             {target.text}
@@ -731,9 +729,12 @@ export function DataGrid<R, G>({
         >
           <div
             role="gridcell"
-            className="flex min-w-0 flex-1 items-center gap-2 px-2"
+            className="flex min-w-0 flex-1 items-center gap-2 pr-2"
           >
-            <Chevron aria-hidden className="size-3.5 shrink-0 text-support" />
+            <Chevron
+              aria-hidden
+              className="mx-1.75 size-3.5 shrink-0 text-support"
+            />
             {group?.(target.data)}
           </div>
         </div>,
@@ -755,13 +756,14 @@ export function DataGrid<R, G>({
         open={target.open}
         lined={lined}
         line={line}
-        textStart={textStart}
+        lead={lead}
         heldWidth={lined && holding ? shown : undefined}
         hasMenu={target.menu !== false}
         cursor={isCursor}
         marked={marked?.has(target.id) === true}
         anyMarked={anyMarked}
         marking={marking}
+        gutter={gutter}
         holding={holding}
         filler={filler}
         canOpen={onOpen !== undefined}
@@ -811,12 +813,12 @@ export function DataGrid<R, G>({
           height: HEADER_HEIGHT,
         }}
       >
-        {marking && (
+        {gutter > 0 && (
           <div
             role="columnheader"
             className={holding ? MARK_HEADER_HELD : MARK_CELL}
           >
-            {marked.size > 0 && (
+            {marking && marked.size > 0 && (
               <MarkBox
                 checked={false}
                 partial
@@ -833,7 +835,7 @@ export function DataGrid<R, G>({
             key={column.id}
             column={column}
             width={widthOf(column)}
-            {...(order === 0 && holding && { held: marking ? MARK_WIDTH : 0 })}
+            {...(order === 0 && holding && { held: gutter })}
             sort={sort}
             onSort={
               onSort &&
@@ -864,7 +866,7 @@ export function DataGrid<R, G>({
       {loading ? (
         <>
           {waiting && (
-            <div style={{ paddingLeft: marking ? MARK_WIDTH : 0 }}>
+            <div style={{ paddingLeft: gutter }}>
               <EmptyState density="inline" role="status">
                 {waiting}
               </EmptyState>
@@ -873,7 +875,7 @@ export function DataGrid<R, G>({
           <SkeletonRows
             template={template}
             columns={columns.length}
-            marking={marking}
+            gutter={gutter > 0}
           />
         </>
       ) : length === 0 ? (
@@ -898,7 +900,7 @@ export function GridSkeleton() {
     <SkeletonRows
       template="minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)"
       columns={4}
-      marking={false}
+      gutter={false}
     />
   );
 }
@@ -906,11 +908,11 @@ export function GridSkeleton() {
 function SkeletonRows({
   template,
   columns,
-  marking,
+  gutter,
 }: {
   template: string;
   columns: number;
-  marking: boolean;
+  gutter: boolean;
 }) {
   return (
     <div aria-busy>
@@ -920,7 +922,7 @@ function SkeletonRows({
           className="grid items-center"
           style={{ height: ROW_HEIGHT, gridTemplateColumns: template }}
         >
-          {marking && <div />}
+          {gutter && <div />}
           {Array.from({ length: columns }, (_, column) => (
             <div key={column} className="px-2">
               <Skeleton

@@ -20,5 +20,6 @@ paths:
   A new reason is a case of `twigo_cache::reasons`, read by the home's reader for rows in sight, and never while nobody sees the list.
 - A workload's row stands for its object: what acts on a selected row takes its object from `objectOf`, never from the row's ID or the list's resource.
   A row that stands for no object has no menu and takes no key, and the row drawn as chosen is always the one the keys act on.
+- Names start at one place whichever way a list is grouped: what opens or marks a row stands in the column before the first, never in the name's cell.
 - How pods stand is drawn by `Pods` (`list/cells.tsx`) with its number beside the shares, in every list that has it.
 - A change to the order, the groups, the captions or the filter adds a case to `crates/twigo-cache/tests/cases/query-cases.json`.
