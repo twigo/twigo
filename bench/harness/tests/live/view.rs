@@ -26,7 +26,8 @@ use twigo_cache::hub::{Connect, Delta, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{QueryView, Shape, Spec};
 use twigo_ipc::{
-    Cell, Gvr, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
+    Cell, Gvr, Item, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId,
+    ViewState,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
@@ -59,6 +60,7 @@ fn query(context: &str) -> ListQuery {
         count_by: Some("Status".to_owned()),
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -95,7 +97,14 @@ impl Mirror {
         }
         if let Some(window) = batch.window {
             self.start = window.start;
-            self.ids = window.ids;
+            self.ids = window
+                .items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Item::Row(id) => Some(id),
+                    Item::Group { .. } | Item::Caption { .. } => None,
+                })
+                .collect();
             let shown: HashSet<&RowId> = self.ids.iter().collect();
             self.rows.retain(|id, _| shown.contains(id));
         }

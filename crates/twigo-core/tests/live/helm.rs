@@ -34,9 +34,10 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    Ack, Block, Cell, Column, Execute, HelmPart, ListBatch, Mode, OpenRelease, OperationEvent,
-    Overview, Part, Parts, PlanRequest, ReleaseBatch, ReleaseListQuery, ReleaseManifest,
-    ReleaseParts, ReleaseRef, RevisionLine, SetReleaseView, SetWindow, SubscriptionId, ViewState,
+    Ack, Block, Cell, Column, Execute, HelmPart, Item, ListBatch, Mode, OpenRelease,
+    OperationEvent, Overview, Part, Parts, PlanRequest, ReleaseBatch, ReleaseListQuery,
+    ReleaseManifest, ReleaseParts, ReleaseRef, RevisionLine, SetReleaseView, SetWindow,
+    SubscriptionId, ViewState,
 };
 use twigo_kube::testing::unique;
 
@@ -270,7 +271,14 @@ impl Releases {
                     self.columns = columns;
                 }
                 if let Some(window) = batch.window {
-                    self.ids = window.ids.into_iter().map(|id| id.0).collect();
+                    self.ids = window
+                        .items
+                        .into_iter()
+                        .filter_map(|item| match item {
+                            Item::Row(id) => Some(id.0),
+                            Item::Group { .. } | Item::Caption { .. } => None,
+                        })
+                        .collect();
                 }
                 for row in batch.upserts {
                     self.created.insert(row.id.0.clone(), row.created);

@@ -100,7 +100,7 @@ pub struct Shape {
     pub(super) choices: Option<BTreeMap<String, bool>>,
     sort: Option<ipc::Sort>,
     pub(super) count_by: Option<String>,
-    group_by: Option<(String, HashSet<String>)>,
+    group_by: Option<Grouping>,
     values: Option<(String, HashSet<String>)>,
 }
 
@@ -133,12 +133,7 @@ impl Shape {
             choices: choices.cloned(),
             sort: sort.cloned(),
             count_by: count_by.map(str::to_owned),
-            group_by: group_by.map(|grouping| {
-                (
-                    grouping.column.clone(),
-                    grouping.collapsed.iter().cloned().collect(),
-                )
-            }),
+            group_by: group_by.cloned(),
             values: values.map(|values| {
                 (
                     values.column.clone(),
@@ -207,8 +202,9 @@ pub(super) struct Layout {
     pub(super) descending: bool,
     pub(super) sort_metric: bool,
     pub(super) count: Option<usize>,
-    /// The group column and the collapsed values.
-    pub(super) group: Option<(usize, HashSet<String>)>,
+    /// The group column, whether groups start closed and the groups that are the other way
+    /// round.
+    pub(super) group: Option<(usize, bool, HashSet<String>)>,
     pub(super) values: Option<(usize, HashSet<String>)>,
 }
 
@@ -308,10 +304,13 @@ impl Layout {
         };
         let sort_metric = sort.is_some_and(|at| matches!(sources[at], Source::Metric(_)));
         let count = shape.count_by.as_deref().and_then(find_text);
-        let group = shape
-            .group_by
-            .as_ref()
-            .and_then(|(column, collapsed)| Some((find_text(column)?, collapsed.clone())));
+        let group = shape.group_by.as_ref().and_then(|grouping| {
+            Some((
+                find_text(&grouping.column)?,
+                grouping.closed,
+                grouping.toggled.iter().cloned().collect(),
+            ))
+        });
         let values = shape
             .values
             .as_ref()
@@ -334,12 +333,12 @@ impl Layout {
         }
     }
 
-    /// Whether the same rows pass, count and group, a collapsed group aside.
+    /// Whether the same rows pass, count and group, which groups are closed aside.
     pub(super) fn keeps_rows_of(&self, other: &Self) -> bool {
         self.text == other.text
             && self.count == other.count
             && self.values == other.values
-            && self.group.as_ref().map(|(at, _)| at) == other.group.as_ref().map(|(at, _)| at)
+            && self.group.as_ref().map(|(at, ..)| at) == other.group.as_ref().map(|(at, ..)| at)
     }
 
     pub(super) fn orders_as(&self, other: &Self) -> bool {
@@ -457,6 +456,8 @@ impl Layout {
             ),
             generated: row.meta.generated,
             cells,
+            pods: None,
+            why: None,
         }
     }
 }

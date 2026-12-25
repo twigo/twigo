@@ -663,6 +663,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     };
     let (sender, mut batches) = mpsc::unbounded_channel();
     let id = core
@@ -684,13 +685,19 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
             if batch.status == ViewState::Ready
                 && let Some(window) = batch.window
             {
-                return window.ids;
+                return window.items;
             }
         }
     })
     .await
     .expect("the list is ready within 30 s");
-    let ids: Vec<String> = ids.into_iter().map(|id| id.0).collect();
+    let ids: Vec<String> = ids
+        .into_iter()
+        .filter_map(|item| match item {
+            twigo_ipc::Item::Row(id) => Some(id.0),
+            twigo_ipc::Item::Group { .. } | twigo_ipc::Item::Caption { .. } => None,
+        })
+        .collect();
     let mine: Vec<&String> = ids
         .iter()
         .filter(|id| id.contains(&format!("/{namespace}/")))

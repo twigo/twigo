@@ -245,7 +245,7 @@ impl QueryView {
         let group = layout
             .group
             .as_ref()
-            .map(|(at, _)| GroupKey(layout.text(&row, health, *at).into()));
+            .map(|(at, ..)| GroupKey(layout.text(&row, health, *at).into()));
         if let Some(group) = &group {
             let tally = self.groups.entry(group.clone()).or_default();
             tally.tracked += 1;

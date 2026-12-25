@@ -750,7 +750,8 @@
           "query": {
             "groupBy": {
               "column": "Restarts",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
@@ -768,32 +769,32 @@
             ],
             "groups": [
               {
-                "value": "0",
+                "id": "0",
                 "rows": 3,
                 "counts": []
               },
               {
-                "value": "1 (45s ago)",
+                "id": "1 (45s ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "2",
+                "id": "2",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "3 (1h ago)",
+                "id": "3 (1h ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "3 (5m ago)",
+                "id": "3 (5m ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "12 (5m ago)",
+                "id": "12 (5m ago)",
                 "rows": 1,
                 "counts": []
               }
@@ -805,7 +806,8 @@
           "query": {
             "groupBy": {
               "column": "Namespace",
-              "collapsed": ["alpha", "gamma"]
+              "closed": false,
+              "toggled": ["alpha", "gamma"]
             },
             "countBy": "Status"
           },
@@ -842,7 +844,7 @@
             ],
             "groups": [
               {
-                "value": "alpha",
+                "id": "alpha",
                 "rows": 4,
                 "counts": [
                   {
@@ -856,7 +858,7 @@
                 ]
               },
               {
-                "value": "beta",
+                "id": "beta",
                 "rows": 4,
                 "counts": [
                   {
@@ -885,7 +887,8 @@
           "query": {
             "groupBy": {
               "column": "Status",
-              "collapsed": ["CrashLoopBackOff"]
+              "closed": false,
+              "toggled": ["CrashLoopBackOff"]
             }
           },
           "window": [1, 4],
@@ -898,27 +901,27 @@
             ],
             "groups": [
               {
-                "value": "Completed",
+                "id": "Completed",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "CrashLoopBackOff",
+                "id": "CrashLoopBackOff",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Error",
+                "id": "Error",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Pending",
+                "id": "Pending",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Running",
+                "id": "Running",
                 "rows": 4,
                 "counts": []
               }
@@ -930,7 +933,8 @@
           "query": {
             "groupBy": {
               "column": "Namespace",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             },
             "countBy": "Status",
             "values": {
@@ -966,7 +970,7 @@
             ],
             "groups": [
               {
-                "value": "beta",
+                "id": "beta",
                 "rows": 1,
                 "counts": [
                   {
@@ -995,7 +999,8 @@
           "query": {
             "groupBy": {
               "column": "Phase",
-              "collapsed": [""]
+              "closed": false,
+              "toggled": [""]
             }
           },
           "window": [0, 2],
@@ -1010,7 +1015,8 @@
             "namespaces": ["alpha"],
             "groupBy": {
               "column": "Namespace",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
@@ -1241,7 +1247,8 @@
             "countBy": "CPU",
             "groupBy": {
               "column": "Memory",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             },
             "values": {
               "column": "CPU",
@@ -1780,7 +1787,8 @@
           "query": {
             "groupBy": {
               "column": "Claim",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
@@ -1795,22 +1803,22 @@
             ],
             "groups": [
               {
-                "value": "alpha/data",
+                "id": "alpha/data",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "alpha/old",
+                "id": "alpha/old",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "beta/logs",
+                "id": "beta/logs",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "",
+                "id": "",
                 "rows": 2,
                 "counts": []
               }
@@ -1822,7 +1830,8 @@
           "query": {
             "groupBy": {
               "column": "StorageClass",
-              "collapsed": [""]
+              "closed": false,
+              "toggled": [""]
             },
             "sort": {
               "column": "Name",
@@ -1835,17 +1844,17 @@
             "ids": ["kind-test/pv-10", "kind-test/pv-2", "kind-test/pv-1"],
             "groups": [
               {
-                "value": "fast",
+                "id": "fast",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "standard",
+                "id": "standard",
                 "rows": 2,
                 "counts": []
               },
               {
-                "value": "",
+                "id": "",
                 "rows": 2,
                 "counts": []
               }

@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use twigo_ipc::{
     BlockReason, Blocked, Cell, ColumnValues, ContextAccess, Environment, ErrorCode, ErrorKind,
-    Frame, Grouping, Gvr, IpcError, ListQuery, Lock, LockSource, Message, Mode, ModeSource, Part,
-    PartState, Parts, RequestClass, RowId, ServerCause, ServerStatus, ShellEvent, ShellMessage,
-    Sort, SubscriptionId, ViewState,
+    Frame, Grouping, Gvr, IpcError, Item, ItemKind, Largest, ListQuery, Lock, LockSource, Message,
+    Mode, ModeSource, ObjectRef, Part, PartState, Parts, PodCounts, RequestClass, Row, RowGroup,
+    RowHealth, RowId, Run, ServerCause, ServerStatus, ShellEvent, ShellMessage, Sort,
+    SubscriptionId, ViewState, Why, Window, Workload,
 };
 
 fn wire<T: serde::Serialize>(value: &T) -> Value {
@@ -121,12 +122,14 @@ fn queries_use_camel_case_and_newtypes_are_bare() {
         count_by: Some("Status".into()),
         group_by: Some(Grouping {
             column: "Namespace".into(),
-            collapsed: vec!["kube-system".into()],
+            closed: false,
+            toggled: vec!["kube-system".into()],
         }),
         values: Some(ColumnValues {
             column: "Status".into(),
             values: vec!["Error".into()],
         }),
+        annotated: true,
     };
     assert_eq!(wire(&query)["namespaced"], json!(true));
     assert_eq!(wire(&query)["labelSelector"], json!("app=api"));
@@ -136,8 +139,9 @@ fn queries_use_camel_case_and_newtypes_are_bare() {
     assert_eq!(wire(&query)["countBy"], json!("Status"));
     assert_eq!(
         wire(&query)["groupBy"],
-        json!({ "column": "Namespace", "collapsed": ["kube-system"] })
+        json!({ "column": "Namespace", "closed": false, "toggled": ["kube-system"] })
     );
+    assert_eq!(wire(&query)["annotated"], json!(true));
     assert_eq!(
         wire(&query)["columns"],
         json!({ "IP": true, "Namespace": false })
@@ -150,6 +154,98 @@ fn queries_use_camel_case_and_newtypes_are_bare() {
     assert_eq!(
         wire(&RowId("prod/default/api".into())),
         json!("prod/default/api")
+    );
+}
+
+#[test]
+fn an_item_is_a_row_id_a_group_or_a_caption() {
+    let window = Window {
+        start: 2,
+        items: vec![
+            Item::Caption {
+                caption: RowHealth::Failing,
+            },
+            Item::Group {
+                group: "Deployment.apps/payments/api".into(),
+                open: true,
+            },
+            Item::Row(RowId("prod/payments/api-1".into())),
+        ],
+    };
+    let json = wire(&window);
+    assert_eq!(
+        json,
+        json!({"start": 2, "items": [
+            {"caption": "failing"},
+            {"group": "Deployment.apps/payments/api", "open": true},
+            "prod/payments/api-1",
+        ]})
+    );
+    assert_eq!(
+        serde_json::from_value::<Window>(json).expect("deserialize"),
+        window
+    );
+}
+
+#[test]
+fn a_run_a_group_and_a_workload_s_row_read_as_the_webview_reads_them() {
+    assert_eq!(
+        wire(&Run {
+            of: ItemKind::Group,
+            lined: true,
+            count: 3
+        }),
+        json!({"of": "group", "lined": true, "count": 3})
+    );
+    assert_eq!(
+        wire(&Largest {
+            cpu: 250_000_000,
+            memory: 1 << 30
+        }),
+        json!({"cpu": 250_000_000, "memory": 1_073_741_824})
+    );
+    let group = RowGroup {
+        id: "Pod./kube-system/etcd".into(),
+        rows: 1,
+        counts: Vec::new(),
+        workload: Some(Workload {
+            row: Row {
+                id: RowId("Pod./kube-system/etcd".into()),
+                created: None,
+                received: "2026-11-03T10:00:00.000Z".into(),
+                generated: None,
+                cells: vec![Cell::Text("etcd".into())],
+                pods: Some(PodCounts {
+                    failing: 1,
+                    pending: 0,
+                    healthy: 2,
+                    finished: 0,
+                }),
+                why: Some(Why {
+                    status: Some("CrashLoopBackOff".into()),
+                    said: None,
+                }),
+            },
+            object: Some(ObjectRef {
+                group: String::new(),
+                version: "v1".into(),
+                kind: "Pod".into(),
+                namespace: Some("kube-system".into()),
+                name: "etcd-cp1".into(),
+            }),
+        }),
+    };
+    assert_eq!(
+        wire(&group)["workload"]["row"]["pods"],
+        json!({"failing": 1, "pending": 0, "healthy": 2, "finished": 0})
+    );
+    assert_eq!(
+        wire(&group)["workload"]["row"]["why"],
+        json!({"status": "CrashLoopBackOff", "said": null})
+    );
+    assert_eq!(
+        wire(&group)["workload"]["object"]["name"],
+        json!("etcd-cp1")
     );
 }
 

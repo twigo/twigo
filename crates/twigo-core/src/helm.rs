@@ -79,6 +79,7 @@ pub(crate) async fn list(
             count_by: query.count_by,
             group_by: query.group_by,
             values: query.values,
+            annotated: false,
         },
     )?;
     let secrets = hub.rows(secrets(context.clone(), query.namespaces)).await?;

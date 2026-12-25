@@ -200,6 +200,7 @@ fn query(group: &str, resource: &str, namespaces: &[&str]) -> ListQuery {
         count_by: Some("Health".to_owned()),
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 

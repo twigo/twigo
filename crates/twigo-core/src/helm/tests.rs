@@ -12,7 +12,7 @@ use twigo_cache::fake::Fake;
 use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_cache::view::Shape;
 use twigo_ipc::{
-    Cell, Column, ColumnKind, ErrorCode, IpcError, ListBatch, Part, PartState, Parts,
+    Cell, Column, ColumnKind, ErrorCode, IpcError, Item, ListBatch, Part, PartState, Parts,
     ReleaseListQuery, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
 };
 use twigo_kube::client::{Budgets, Clients};
@@ -61,7 +61,14 @@ impl Seen {
             self.columns = columns;
         }
         if let Some(window) = batch.window {
-            self.ids = window.ids;
+            self.ids = window
+                .items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Item::Row(id) => Some(id),
+                    Item::Group { .. } | Item::Caption { .. } => None,
+                })
+                .collect();
         }
         self.rows
             .extend(batch.upserts.into_iter().map(|row| (row.id.clone(), row)));

@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, ListBatch, ListedRows, MetricsState, Parts, PodsJoin, RowGroup, RowId, ValueCount,
-    ViewState,
+    self as ipc, Item, ListBatch, ListedRows, MetricsState, Parts, PodsJoin, RowGroup, RowId,
+    ValueCount, ViewState,
 };
 
 #[cfg(test)]
@@ -66,9 +66,10 @@ impl QueryView {
                 .iter()
                 .filter(|(_, group)| group.rows > 0)
                 .map(|(value, group)| RowGroup {
-                    value: value.0.to_string(),
+                    id: value.0.to_string(),
                     rows: group.rows,
                     counts: sorted(&group.counts),
+                    workload: None,
                 })
                 .collect(),
         )
@@ -77,14 +78,14 @@ impl QueryView {
     /// The ranges of the index that the window reads, in order: all of it,
     /// or with a group column those of the groups not collapsed.
     fn readable(&self) -> Vec<Range<usize>> {
-        let Some((_, collapsed)) = &self.layout.group else {
+        let Some((_, closed, toggled)) = &self.layout.group else {
             return std::iter::once(0..self.kept as usize).collect();
         };
         let mut ranges: Vec<Range<usize>> = Vec::new();
         let mut at = 0;
         for (value, group) in &self.groups {
             let next = at + group.rows as usize;
-            if at < next && !collapsed.contains(&*value.0) {
+            if at < next && *closed == toggled.contains(&*value.0) {
                 match ranges.last_mut() {
                     Some(last) if last.end == at => last.end = next,
                     _ => ranges.push(at..next),
@@ -235,13 +236,21 @@ impl QueryView {
             columns: columns_changed.then(|| self.layout.wire.clone()),
             window: window_changed.then(|| ipc::Window {
                 start: self.window.0,
-                ids: ids.iter().map(|id| RowId(id.to_string())).collect(),
+                items: ids
+                    .iter()
+                    .map(|id| Item::Row(RowId(id.to_string())))
+                    .collect(),
             }),
             upserts,
             status: status.clone(),
             parts: parts_changed.then(|| parts.clone()),
             counts: if counts_changed { counts.clone() } else { None },
-            groups: groups_changed.then(|| groups.clone().unwrap_or_default()),
+            groups: groups
+                .clone()
+                .filter(|_| groups_changed)
+                .unwrap_or_default(),
+            runs: None,
+            largest: None,
             metrics: metrics.filter(|_| metrics_changed),
             joined: joined.clone().filter(|_| joined_changed),
         };
@@ -275,7 +284,9 @@ impl QueryView {
             status,
             parts: None,
             counts: None,
-            groups: None,
+            groups: Vec::new(),
+            runs: None,
+            largest: None,
             metrics: None,
             joined: None,
         }

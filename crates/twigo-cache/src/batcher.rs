@@ -309,6 +309,7 @@ mod tests {
     use crate::fake::Fake;
     use crate::hub::{Hub, Query, RowFormat};
     use crate::request::Selectors;
+    use crate::view::window_rows;
     use twigo_kinds::PODS;
 
     struct Rig {
@@ -374,6 +375,7 @@ mod tests {
             count_by: None,
             group_by: None,
             values: None,
+            annotated: false,
         };
         let spec = Spec::new("kind-test", &query).unwrap();
         (fake, (hub, clients), subscription, spec)
@@ -477,7 +479,7 @@ mod tests {
         assert_eq!(first.status, ViewState::Ready, "listed while it waited");
         assert_eq!(first.joined, None, "a list of pods joins none");
         assert_eq!(first.total, 1);
-        assert_eq!(first.window.unwrap().ids.len(), 1, "with its rows");
+        assert_eq!(first.window.unwrap().items.len(), 1, "with its rows");
     }
 
     #[tokio::test(start_paused = true)]
@@ -526,13 +528,9 @@ mod tests {
     }
 
     fn names(batch: &ListBatch) -> Vec<&str> {
-        batch
-            .window
-            .as_ref()
-            .expect("a window")
-            .ids
-            .iter()
-            .map(|id| id.0.rsplit('/').next().unwrap())
+        window_rows(batch.window.as_ref().expect("a window"))
+            .into_iter()
+            .map(|id| id.rsplit('/').next().unwrap())
             .collect()
     }
 

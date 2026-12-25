@@ -81,6 +81,7 @@ impl List {
             count_by: None,
             group_by: None,
             values: None,
+            annotated: false,
         };
         let (sender, batches) = mpsc::unbounded_channel();
         let id = core
