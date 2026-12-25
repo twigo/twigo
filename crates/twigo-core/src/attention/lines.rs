@@ -1,7 +1,7 @@
 //! Why pods fail or wait (ARCHITECTURE 3.4, 4.1), under a cause of the home and under the lined
-//! items of a list: one read of a failing pod finds the container that waits, and one read of that
-//! container's log takes its line, each again only when the pod's restart count moves or the
-//! cluster did not answer for now. A waiting pod is read for what the scheduler says of it, else
+//! items of a list: one read of a failing pod finds what its status says and the container that
+//! waits, and one read of that container's log takes its line, each again only when the pod's
+//! restart count moves or the cluster did not answer for now. A waiting pod is read for what the scheduler says of it, else
 //! for its newest Warning event, again when the pod changes, and what an event said after
 //! [`AGAIN`]. The reads are futures of the items, which poll them in their own tasks, so a panic in
 //! one ends the items that poll it as any does and nothing runs on its own.
@@ -21,7 +21,7 @@ use twigo_cache::once::{self, Here};
 use twigo_cache::owners::Failing;
 use twigo_cache::reasons::{Ailing, At, Reasons};
 use twigo_cache::request::{Collection, Format, Selectors};
-use twigo_describe::{event, newest_first};
+use twigo_describe::{event, exited, newest_first};
 use twigo_ipc::{FindingLogs, ObjectEvent};
 use twigo_kinds::{EVENTS, PODS, Scope};
 use twigo_kube::errors::{self, Class};
@@ -365,6 +365,8 @@ impl Reasons for Lines {
 
 /// What the read of the pod and the read of its container's log came to, a refusal of either
 /// being an answer: of the pod's, with no container, of the log's, with the container and no line.
+/// What the status says better than the log stands though the log did not answer, and is read
+/// again after [`AGAIN`] for the line.
 async fn failing(
     hub: &Hub,
     last_lines: &Arc<Cache>,
@@ -375,14 +377,21 @@ async fn failing(
     let crashed = match found {
         Some(crashed) => crashed,
         None => match object(hub, context, pod).await {
-            Ok(object) => match object.as_ref().and_then(crashed) {
+            Ok(Some(object)) => match crashed(&object) {
                 Some(crashed) => crashed,
-                None => return Ok(Answer::default()),
+                None => {
+                    return Ok(Answer {
+                        said: told_of_pod(&object),
+                        ..Answer::default()
+                    });
+                }
             },
+            Ok(None) => return Ok(Answer::default()),
             Err(class) if passes(class) => return Err(Unanswered { found: None }),
             Err(_) => return Ok(Answer::default()),
         },
     };
+    let mut again = None;
     let last_line = if crashed.ended {
         let instance = Instance {
             context: context.to_owned(),
@@ -397,9 +406,13 @@ async fn failing(
         {
             Ok(line) => line,
             Err(class) if passes(class) => {
-                return Err(Unanswered {
-                    found: Some(crashed),
-                });
+                if crashed.told.is_none() {
+                    return Err(Unanswered {
+                        found: Some(crashed),
+                    });
+                }
+                again = Some(Instant::now() + AGAIN);
+                None
             }
             Err(_) => None,
         }
@@ -407,13 +420,16 @@ async fn failing(
         None
     };
     Ok(Answer {
-        said: last_line.clone().or(crashed.said),
+        said: crashed
+            .told
+            .or_else(|| last_line.clone())
+            .or(crashed.otherwise),
         logs: Some(FindingLogs {
             container: crashed.container,
             previous: crashed.previous,
             last_line,
         }),
-        again: None,
+        again,
     })
 }
 
@@ -541,8 +557,20 @@ struct Crashed {
     ended: bool,
     /// As a finding of the pod's page says: it has a previous instance.
     previous: bool,
-    /// What its status says of it, for where its log gives no line.
-    said: Option<String>,
+    /// What the status says of why it fails, which a log line does not say better.
+    told: Option<String>,
+    /// What the status says where the log gives no line.
+    otherwise: Option<String>,
+}
+
+/// What a pod that was evicted, lost or refused says of itself.
+fn told_of_pod(pod: &Value) -> Option<String> {
+    filled(&pod["status"]["reason"])?;
+    filled(&pod["status"]["message"]).map(str::to_owned)
+}
+
+fn filled(text: &Value) -> Option<&str> {
+    text.as_str().filter(|text| !text.is_empty())
 }
 
 /// The first container, init containers first, that waits for a reason other than being made, or
@@ -567,31 +595,41 @@ fn crashed(pod: &Value) -> Option<Crashed> {
         .find(waits)
         .or_else(|| statuses.iter().find(failed))?;
     let previous = status["lastState"]["terminated"].is_object();
-    let waiting = status["state"]["waiting"]["message"]
-        .as_str()
-        .filter(|message| !message.is_empty());
-    Some(Crashed {
-        container: status["name"].as_str()?.to_owned(),
-        restarts: status["restartCount"].as_u64().unwrap_or_default(),
-        ended: previous || status["state"]["terminated"].is_object(),
-        previous,
-        said: waiting.map(str::to_owned).or_else(|| exit(status)),
-    })
-}
-
-/// How the container ended last.
-fn exit(status: &Value) -> Option<String> {
+    let waiting = &status["state"]["waiting"];
+    let message = filled(&waiting["message"]);
     let ended = [
         &status["state"]["terminated"],
         &status["lastState"]["terminated"],
     ]
     .into_iter()
-    .find(|ended| ended.is_object())?;
-    let code = ended["exitCode"].as_i64()?;
-    Some(match ended["reason"].as_str() {
-        Some(reason) if !reason.is_empty() => format!("Exit code {code}, {reason}"),
-        _ => format!("Exit code {code}"),
+    .find(|ended| ended.is_object());
+    let killed = ended.filter(|ended| ended["reason"] == "OOMKilled");
+    let told = told_of_pod(pod)
+        .or_else(|| killed.map(exited))
+        // The kubelet's back-off says when it starts again, not why it fails.
+        .or_else(|| {
+            message
+                .filter(|_| waiting["reason"] != "CrashLoopBackOff")
+                .map(str::to_owned)
+        });
+    let otherwise = ended
+        .map(|ended| last_words(ended).unwrap_or_else(|| exited(ended)))
+        .or_else(|| message.map(str::to_owned));
+    Some(Crashed {
+        container: status["name"].as_str()?.to_owned(),
+        restarts: status["restartCount"].as_u64().unwrap_or_default(),
+        ended: previous || status["state"]["terminated"].is_object(),
+        previous,
+        told,
+        otherwise,
     })
+}
+
+/// The last line of what the container left as it ended.
+fn last_words(ended: &Value) -> Option<String> {
+    let message = ended["message"].as_str()?;
+    let line = message.lines().rev().find(|line| !line.trim().is_empty())?;
+    Some(line.to_owned())
 }
 
 #[cfg(test)]
@@ -748,41 +786,118 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_failing_pod_says_its_last_line_else_why_it_waits_else_how_it_ended() {
-        let status = |state: Value, last: Value| {
-            json!({ "containerStatuses": [
-                { "name": "api", "restartCount": 3, "state": state, "lastState": last },
-            ] })
-        };
-        let killed = json!({ "terminated": { "exitCode": 137, "reason": "OOMKilled" } });
-        let back_off = json!({ "waiting": {
-            "reason": "CrashLoopBackOff",
-            "message": "back-off 40s restarting failed container",
-        } });
-        let pull = json!({ "waiting": {
-            "reason": "ImagePullBackOff",
-            "message": "Back-off pulling image \"shop/api:2\"",
-        } });
+    fn container(state: Value, last: Value) -> Value {
+        json!({ "containerStatuses": [
+            { "name": "api", "restartCount": 3, "state": state, "lastState": last },
+        ] })
+    }
 
+    fn waits(reason: &str, message: &str) -> Value {
+        json!({ "waiting": { "reason": reason, "message": message } })
+    }
+
+    fn back_off() -> Value {
+        waits(
+            "CrashLoopBackOff",
+            "back-off 5m0s restarting failed container=api",
+        )
+    }
+
+    fn ended(code: i64, reason: &str) -> Value {
+        json!({ "terminated": { "exitCode": code, "reason": reason } })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_pod_says_its_last_line_else_how_its_container_ended() {
         let mut read = Read::new();
-        read.pod("silent", status(killed.clone(), json!({})));
-        read.pod("pulling", status(pull, json!({})));
-        let pods = ["silent", "pulling"].map(failing_pod);
+        read.pod("silent", container(back_off(), ended(1, "Error")));
+        let mut start = ended(128, "StartError");
+        start["terminated"]["message"] =
+            json!("runc create failed:\nexec: \"serve\": executable file not found in $PATH\n\n");
+        read.pod("start", container(back_off(), start));
+        read.pod("never", container(back_off(), json!({})));
+        let pods = ["silent", "start", "never"].map(failing_pod);
         assert_eq!(
             read.said(&pods).await,
             [
-                text("Exit code 137, OOMKilled"),
-                text("Back-off pulling image \"shop/api:2\""),
+                text("Exited with code 1"),
+                text("exec: \"serve\": executable file not found in $PATH"),
+                text("back-off 5m0s restarting failed container=api"),
             ]
         );
 
         read.fake
             .log("2026-12-04T10:00:00Z panic: PAYMENTS_DB_URL is not set\n");
-        read.pod("panicked", status(back_off, killed));
+        read.pod("panicked", container(back_off(), ended(2, "Error")));
         assert_eq!(
             read.said(&[failing_pod("panicked")]).await,
             [text("panic: PAYMENTS_DB_URL is not set")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_status_says_of_why_it_fails_comes_before_what_it_logged() {
+        let mut read = Read::new();
+        read.fake
+            .log("2026-12-04T10:00:00Z GET /healthz 200 0.4ms\n");
+        read.pod("oom", container(back_off(), ended(137, "OOMKilled")));
+        let pull = waits("ImagePullBackOff", "Back-off pulling image \"shop/api:2\"");
+        read.pod("pulling", container(pull, ended(2, "Error")));
+        let pods = ["oom", "pulling"].map(failing_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text("Killed for running out of memory (exit code 137)"),
+                text("Back-off pulling image \"shop/api:2\""),
+            ]
+        );
+        let kept = &read.lines.kept.lines;
+        let shown = kept.of("kind-test", &slot(&pods[0].uid, &pods[0].at));
+        assert_eq!(
+            shown.and_then(|answer| answer.logs?.last_line),
+            text("GET /healthz 200 0.4ms"),
+            "the home shows the log line all the same"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_whose_status_has_a_message_says_it() {
+        let mut read = Read::new();
+        let low = "The node was low on resource: memory. ";
+        read.pod(
+            "evicted",
+            json!({ "phase": "Failed", "reason": "Evicted", "message": low }),
+        );
+        let mut ended = container(ended(137, "ContainerStatusUnknown"), json!({}));
+        ended["reason"] = json!("Evicted");
+        ended["message"] = json!(low);
+        read.pod("evicted-later", ended);
+        let mut running = container(json!({ "running": {} }), json!({}));
+        running["reason"] = json!("NodeLost");
+        running["message"] = json!("Node n1 which was running pod lost is unresponsive");
+        read.pod("lost", running);
+        let pods = ["evicted", "evicted-later", "lost"].map(failing_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text(low),
+                text(low),
+                text("Node n1 which was running pod lost is unresponsive"),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_log_that_did_not_answer_does_not_keep_back_what_the_status_says() {
+        let mut read = Read::new();
+        read.pod("oom", container(back_off(), ended(137, "OOMKilled")));
+        read.fake
+            .state()
+            .no_endpoints
+            .insert("/api/v1/namespaces/shop/pods/oom/log".to_owned());
+        assert_eq!(
+            read.said(&[failing_pod("oom")]).await,
+            [text("Killed for running out of memory (exit code 137)")]
         );
     }
 
