@@ -250,10 +250,11 @@ export function CellView({
     case "object":
     case "text": {
       const tabular = !rule.figures && isTabular(text);
-      return rule.secondary || rule.identifier || tabular ? (
+      const support = rule.secondary || (rule.recedes && rowTone === undefined);
+      return support || rule.identifier || tabular ? (
         <span
           className={cn(
-            rule.secondary && "text-support",
+            support && "text-support",
             rule.identifier && "ident",
             tabular && "tabular-nums",
           )}

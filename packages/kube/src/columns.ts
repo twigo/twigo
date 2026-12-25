@@ -300,6 +300,7 @@ const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
     width: 240,
     grow: true,
     wraps: true,
+    recedes: true,
     place: 5,
     drop: DROP.message,
   },

@@ -167,6 +167,14 @@ test("a feed reads newest first: when, of what, where, why as many times as it w
   ).toEqual(["All", "Warnings", "Normal"]);
 });
 
+test("what a warning says stands out from what the rest say", async () => {
+  await openEvents();
+  const quiet = (at: number) =>
+    cellOf(at, "Message")?.querySelector(".text-support") ?? null;
+  expect(quiet(0)).toBeNull();
+  expect(quiet(1)).not.toBeNull();
+});
+
 test("Enter and a double click open the object an event speaks of, and a click the event", async () => {
   const { workbench } = await openEvents();
   await click(1);
