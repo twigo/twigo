@@ -30,6 +30,7 @@ export function ObjectName({
   if (last === "") {
     return (
       <span
+        data-name=""
         title={title}
         className={cn("ident min-w-0 truncate text-content", IN_ROW, className)}
       >
@@ -39,6 +40,7 @@ export function ObjectName({
   }
   return (
     <span
+      data-name=""
       title={title}
       className={cn(
         "ident inline-flex max-w-full min-w-0 align-bottom text-content",

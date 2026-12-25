@@ -8,6 +8,14 @@ export const MIN_WIDTH = 48;
 const CELL_PADDING = 16;
 const HEADER_PADDING = 33;
 
+/** What a tree's first cell draws before its content: the chevron and its room. */
+export const CHEVRON_WIDTH = 22;
+
+/** The width of a column that shows `content` px whole, in a tree's first one too. */
+export function columnWidth(content: number, tree = false): number {
+  return Math.ceil(content + CELL_PADDING + (tree ? CHEVRON_WIDTH : 0));
+}
+
 /**
  * The width that shows a column's header and every rendered cell whole.
  * It measures a copy of each cell's content and of the header's title laid

@@ -91,6 +91,7 @@ const EVERY_COLUMN = [
   "Memory",
   "Age",
   "",
+  "",
 ];
 
 type Edit = (
@@ -149,7 +150,7 @@ describe("in a wide editor", () => {
     expect(shown().className).not.toContain("absolute");
     expect(shown().style.minWidth).toBe("320px");
     layout.resize(grid(), 530);
-    expect(headers()).toEqual(["", "Name", "Ready", "Status", ""]);
+    expect(headers()).toEqual(["", "Name", "Ready", "Status", "", ""]);
     fireEvent.click(
       within(shown()).getByRole("button", { name: "Close details" }),
     );
@@ -682,6 +683,7 @@ describe("in a narrow editor", () => {
       "Status",
       "Restarts",
       "Age",
+      "",
       "",
     ];
     expect(headers()).toEqual(own);

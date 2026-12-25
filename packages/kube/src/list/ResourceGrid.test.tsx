@@ -127,6 +127,7 @@ test("rows from the window render with the server's priority-0 columns", async (
     "Memory",
     "Age",
     "",
+    "",
   ]);
   expect(rows().length).toBeGreaterThan(10);
 });
@@ -648,11 +649,11 @@ test("a restart's age and the end of its warning come in its cell, not in the gr
   expect(gridRenders.count).toBe(renders);
 });
 
-test("the name takes the free width until an edge's drag sizes it, and the kind keeps the width", async () => {
+test("the name grows as far as its names ask until an edge's drag sizes it, and the kind keeps the width", async () => {
   const fake = viewing(createFake());
   await openList(fake);
   expect(template()).toBe(
-    "28px minmax(160px, 1fr) 120px 56px 168px 132px 104px 104px 64px 32px",
+    "28px minmax(160px, 200px) 120px 56px 168px 132px 104px 104px 64px minmax(0px, 1fr) 32px",
   );
   const edge = screen.getByRole("separator", { name: "Resize Name" });
   fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
@@ -765,11 +766,11 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
 test("the last column to give way is Status, and Ready joins it first", async () => {
   await openList(only("CrashLoopBackOff"));
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
-  expect(shownAt(420)).toEqual(["", "Name", "Status", ""]);
+  expect(shownAt(420)).toEqual(["", "Name", "Status", "", ""]);
   const merged = textOf(rows()[0], "Status");
   expect(merged).toMatch(/^\d+\/\d+ ?CrashLoopBackOff$/);
   expect(merged.startsWith("0/")).toBe(true);
-  expect(shownAt(300)).toEqual(["", "Name", ""]);
+  expect(shownAt(300)).toEqual(["", "Name", "", ""]);
 });
 
 const trackOf = (name: string) => {
@@ -815,7 +816,15 @@ test("a sort by a column the width has dropped stays, and the Name header says s
   expect(header("Memory").getAttribute("aria-sort")).toBe("descending");
   expect(screen.queryByText(/^Sorted by /)).toBeNull();
 
-  expect(shownAt(600)).toEqual(["", "Name", "Ready", "Status", "Restarts", ""]);
+  expect(shownAt(600)).toEqual([
+    "",
+    "Name",
+    "Ready",
+    "Status",
+    "Restarts",
+    "",
+    "",
+  ]);
   await settle();
   expect(sorted()).toEqual(order);
   expect(

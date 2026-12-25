@@ -43,7 +43,7 @@ test("a column's rule comes from its kind, then its name, then its resource", ()
   });
   expect(columnRule(PODS, column("Name"))).toMatchObject({
     cell: "name",
-    grow: true,
+    primary: true,
   });
   expect(columnRule(PODS, column("Namespace"))).toMatchObject({
     secondary: true,

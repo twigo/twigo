@@ -28,7 +28,7 @@ import {
 } from "../components/actions";
 import { EmptyState } from "../components/empty-state";
 import { Skeleton } from "../components/skeleton";
-import { fitWidth } from "./fit";
+import { CHEVRON_WIDTH, fitWidth } from "./fit";
 import { HeaderCell, MarkBox } from "./header";
 import { LINE_HEIGHT, ROW_HEIGHT, useSizes, type GridRun } from "./runs";
 import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
@@ -36,7 +36,6 @@ import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 const HEADER_HEIGHT = 28;
 const CELL_PADDING = 8;
 /** What a chevron takes before a cell's content: its 20 px button, 4 of them in the padding, and 6 px after it. */
-const CHEVRON_WIDTH = 22;
 const MARK_WIDTH = 28;
 export const ACTIONS_WIDTH = 32;
 /** What a grid with marks takes beside its columns. */

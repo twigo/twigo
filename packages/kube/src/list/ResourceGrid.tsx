@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -68,6 +69,7 @@ import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView, type ShownColumn } from "./cells";
 import { fitGrid } from "./fit";
+import { namesOf, useNameMost } from "./nameWidth";
 import {
   CAPTIONS,
   gridRuns,
@@ -272,6 +274,7 @@ function Grid({
   }, [measures, input.space, gvr, snapshot.columns]);
   const visible = useVisible();
   const [grid, setGrid] = useState<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLElement | null>(null);
   const width = useWidth(grid);
   // Rust groups nothing by a column the list lacks, such as Namespace in
   // a list of one namespace.
@@ -329,14 +332,34 @@ function Grid({
     [chosen, savedWidths, width, snapshot.metrics, sorted],
   );
   const { columns, byName, mergedRoom, widened } = fitted;
+  const primary = every.find(({ rule }) => rule.primary);
+  const names = useMemo(
+    () =>
+      primary
+        ? namesOf(primary, {
+            rows: snapshot.rows.values(),
+            groups: tree ? snapshot.groups.values() : [],
+            tree,
+          })
+        : [],
+    [primary, snapshot.rows, snapshot.groups, tree],
+  );
+  const icon = tree || owning || primary?.rule.cell === "object";
+  const nameMost = useNameMost(
+    gridRef,
+    names,
+    JSON.stringify([shown?.text, shown?.values, shown?.namespaces]),
+    { before: icon ? KIND_LEAD : 0, tree },
+  );
   const gridColumns = useMemo(
     () =>
       fitted.gridColumns.map((column) => ({
         ...column,
         coverable: byName.get(column.id)?.rule.coverable,
+        ...(byName.get(column.id)?.rule.primary && { most: nameMost }),
         ...((tree || owning) && column.id === "Name" && { lead: KIND_LEAD }),
       })),
-    [fitted, byName, tree, owning],
+    [fitted, byName, tree, owning, nameMost],
   );
   // While a new subscription has no columns yet, what was drawn stays drawn.
   const [drawnBefore, setDrawnBefore] = useState<readonly string[]>();
@@ -621,6 +644,7 @@ function Grid({
   const register = useListRegistration();
   const registerGrid = useCallback(
     (element: HTMLElement, controller: Parameters<typeof register>[1]) => {
+      gridRef.current = element;
       setGrid(element);
       const unregister = register(element, controller);
       const forget = editors.focus.register(uri, element);

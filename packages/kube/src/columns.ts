@@ -234,13 +234,7 @@ export const IN_FLIGHT = new RegExp(
 
 /** Rules for a column of any kind, by name. */
 const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
-  Name: {
-    cell: "name",
-    width: 160,
-    grow: true,
-    coverable: false,
-    primary: true,
-  },
+  Name: { cell: "name", width: 160, coverable: false, primary: true },
   Ready: { coverable: false },
   Status: { coverable: false },
   Namespace: {
@@ -310,7 +304,7 @@ const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
     drop: DROP.message,
   },
   Type: { startHidden: true },
-  Name: { primary: false, startHidden: true, grow: false, width: 240 },
+  Name: { primary: false, startHidden: true, width: 240 },
 };
 
 const isEvents = ({ group, resource }: Gvr) =>

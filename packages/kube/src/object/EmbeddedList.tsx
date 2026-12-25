@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import {
   isRefused,
   listQuery,
@@ -35,6 +42,7 @@ import { decideRows } from "../list/alarm";
 import { CellView } from "../list/cells";
 import { fitGrid } from "../list/fit";
 import { gridRuns } from "../list/items";
+import { useNameMost } from "../list/nameWidth";
 import { readsMetrics } from "../list/metrics";
 import { whereWords } from "../list/scope";
 import { useListView } from "../list/useListView";
@@ -111,7 +119,13 @@ function Embedded({
     countBy,
   });
   const visible = useVisible();
-  const { snapshot, flash, setWindow, setMetrics } = useListView(
+  const {
+    snapshot,
+    flash,
+    query: shown,
+    setWindow,
+    setMetrics,
+  } = useListView(
     backend,
     frames,
     query,
@@ -119,6 +133,11 @@ function Embedded({
     settings.values["list.flash"],
   );
   const [element, setElement] = useState<HTMLElement | null>(null);
+  const boxRef = useRef<HTMLElement | null>(null);
+  const attach = useCallback((box: HTMLElement | null) => {
+    boxRef.current = box;
+    setElement(box);
+  }, []);
   // 0 until the first measure, which comes after the first window.
   const width = useWidth(element);
   const every = snapshot.columns.map((column, index) => ({
@@ -136,6 +155,20 @@ function Embedded({
     metrics: snapshot.metrics,
     sort,
   });
+  const names = useMemo(() => {
+    const at = snapshot.columns.findIndex(
+      (column) => columnRule(gvr, column).primary,
+    );
+    return Array.from(snapshot.rows.values(), ({ cells }) =>
+      String(cells[at] ?? ""),
+    );
+  }, [gvr, snapshot.columns, snapshot.rows]);
+  const most = useNameMost(
+    boxRef,
+    names,
+    JSON.stringify([shown?.namespaces, shown?.fieldSelector, shown?.owners]),
+    { before: 0, tree: false },
+  );
   const reads = readsMetrics({
     measures:
       every.length > 0
@@ -208,7 +241,7 @@ function Embedded({
     );
   const rows = Math.min(Math.max(snapshot.total, loading ? 3 : 1), VISIBLE);
   return (
-    <div ref={setElement} className="flex flex-col gap-1.5">
+    <div ref={attach} className="flex flex-col gap-1.5">
       {snapshot.counts.length > 0 && (
         <p className="flex flex-wrap gap-x-3 text-xs text-support">
           {snapshot.counts.map((count) => {
@@ -231,7 +264,10 @@ function Embedded({
       <Frame style={{ height: HEADER + rows * ROW_HEIGHT + 2 }}>
         <DataGrid<Row, never>
           label={gvr.resource}
-          columns={gridColumns}
+          columns={gridColumns.map((column) => ({
+            ...column,
+            ...(byName.get(column.id)?.rule.primary && { most }),
+          }))}
           widths={{ ...widths, ...widened }}
           onResize={(column, width) => {
             states.resize(kind, id, column, width);

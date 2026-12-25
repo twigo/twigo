@@ -1024,7 +1024,7 @@ test("a hovered row is never asked about where the list leaves its icons no room
     within(list)
       .getAllByRole("columnheader")
       .map((header) => header.textContent),
-  ).toEqual(["", "Name", "Pods", ""]);
+  ).toEqual(["", "Name", "Pods", "", ""]);
   const before = asked.length;
   for (const row of rows().slice(1, 9)) {
     fireEvent.pointerEnter(row);
