@@ -14,6 +14,7 @@ import type {
   RowGroup,
   RowId,
   Run,
+  SetWindow,
   ValueCount,
   ViewState,
 } from "./generated";
@@ -125,11 +126,12 @@ export function viewOf(query: ListQuery): ViewQuery {
   return { text, columns, sort, countBy, groupBy, values };
 }
 
-interface WindowAsk {
-  readonly start: number;
-  readonly end: number;
-  readonly metrics: boolean;
-}
+/** What a list reads beyond its rows, as its window says. */
+export type ListReads = Readonly<Pick<SetWindow, "metrics" | "seen">>;
+
+export const READS_NOTHING: ListReads = { metrics: false, seen: false };
+
+type WindowAsk = Readonly<Omit<SetWindow, "id">>;
 
 /**
  * One list subscription (ARCHITECTURE 3.4, 3.5), over the stream every
@@ -141,7 +143,7 @@ interface WindowAsk {
  */
 export class ListView extends Stream<ListBatch, ListSnapshot> {
   #window: [number, number] | undefined;
-  #metrics = false;
+  #reads = READS_NOTHING;
   /** The queries asked, by view number, from the one the rows on screen answer. */
   readonly #queries = new Map<number, ListQuery>();
   #asked = 0;
@@ -192,7 +194,10 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
     this.#windows = this.ask<WindowAsk>({
       sent: undefined,
       same: (a, b) =>
-        a.start === b.start && a.end === b.end && a.metrics === b.metrics,
+        a.start === b.start &&
+        a.end === b.end &&
+        a.metrics === b.metrics &&
+        a.seen === b.seen,
       send: (id, window) =>
         backend.invoke("list_set_window", { id, ...window }),
     });
@@ -224,22 +229,18 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
   /** The rows from `start` up to `end` (exclusive), overscan included. */
   setWindow(start: number, end: number): void {
     this.#window = [start, end];
-    this.#windows.set({ start, end, metrics: this.#metrics });
+    this.#windows.set({ start, end, ...this.#reads });
   }
 
   /**
-   * Whether the list reads its metric columns now (ARCHITECTURE 3.6). It
-   * rides with the window, so a change sends the window again and never
-   * opens a new subscription.
+   * Whether the list reads its metric columns now (ARCHITECTURE 3.6), and
+   * whether anybody sees it, without which it reads no reasons (3.4). They
+   * ride with the window, so a change sends the window again and never opens
+   * a new subscription.
    */
-  setMetrics(metrics: boolean): void {
-    this.#metrics = metrics;
-    if (this.#window)
-      this.#windows.set({
-        start: this.#window[0],
-        end: this.#window[1],
-        metrics,
-      });
+  setReads(reads: ListReads): void {
+    this.#reads = reads;
+    if (this.#window) this.setWindow(...this.#window);
   }
 
   protected next(

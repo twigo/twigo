@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError } from "./error";
 import type { Item, ListQuery, RowGroup, Workload } from "./generated";
-import { ListView, listQuery } from "./list";
+import { ListView, listQuery, READS_NOTHING } from "./list";
 import {
   createFake,
   drivenFrames,
@@ -243,31 +243,40 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
   });
 });
 
-test("a window says whether the list reads its metrics, and a change of that alone sends the window again", async () => {
+test("a window says whether the list reads its metrics and is seen, and a change of that alone sends the window again", async () => {
   const fake = createFake();
   const list = new ListView(fake, drivenFrames().frames, QUERY);
-  list.setMetrics(true);
+  list.setReads({ metrics: true, seen: true });
   list.setWindow(0, 40);
   await vi.runAllTimersAsync();
-  list.setMetrics(true);
-  list.setMetrics(false);
+  list.setReads({ metrics: true, seen: true });
+  list.setReads({ metrics: false, seen: true });
+  list.setReads({ metrics: false, seen: false });
   list.setWindow(0, 40);
   list.setWindow(10, 50);
+  const said = (start: number, metrics: boolean, seen: boolean) => [
+    "list_set_window",
+    { id: 1, start, end: start + 40, metrics, seen },
+  ];
   expect(sent(fake)).toEqual([
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: false }],
-    ["list_set_window", { id: 1, start: 10, end: 50, metrics: false }],
+    said(0, true, true),
+    said(0, false, true),
+    said(0, false, false),
+    said(10, false, false),
   ]);
   expect(fake.streams("list_subscribe")).toHaveLength(1);
 });
 
 test("metrics asked for before any window wait for it", async () => {
   const { fake, list } = await listing();
-  list.setMetrics(true);
+  list.setReads({ metrics: true, seen: true });
   expect(sent(fake)).toEqual([]);
   list.setWindow(0, 40);
   expect(sent(fake)).toEqual([
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
+    [
+      "list_set_window",
+      { id: 1, start: 0, end: 40, metrics: true, seen: true },
+    ],
   ]);
 });
 
@@ -312,7 +321,7 @@ test("a view change is numbered and sent once the id is known, before the window
   await vi.runAllTimersAsync();
   expect(sent(fake)).toEqual([
     ["list_set_view", { id: 7, view: 2, ...view("ab") }],
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
+    ["list_set_window", { id: 7, start: 0, end: 40, ...READS_NOTHING }],
   ]);
   list.setView(view("ab", { column: "Name", descending: true }));
   list.setView(view("ab", { column: "Name", descending: true }));

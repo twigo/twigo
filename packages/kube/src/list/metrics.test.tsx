@@ -391,6 +391,30 @@ describe("the main list", () => {
     expect(sent.reading()).toBe(true);
   });
 
+  test("of two lists open, the one on screen alone says it is seen", async () => {
+    const fake = viewing(createFake());
+    const workbench = await openList(fake);
+    const seen = () => {
+      const said = new Map<number, boolean>();
+      for (const { id, seen } of fake.requests("list_set_window"))
+        said.set(id, seen);
+      return [...said.keys()].filter((id) => said.get(id));
+    };
+    const [pods, ...others] = seen();
+    expect(others).toEqual([]);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
+    });
+    await settle();
+    expect(seen()).toHaveLength(1);
+    expect(seen()).not.toEqual([pods]);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    expect(seen()).toEqual([pods]);
+  });
+
   test("a list that goes behind another tab and returns keeps the header's mark when the context refuses metrics", async () => {
     const fake = refused();
     const sent = spied(fake);

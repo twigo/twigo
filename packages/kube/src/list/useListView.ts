@@ -8,10 +8,12 @@ import {
 import {
   INITIAL_SNAPSHOT,
   ListView,
+  READS_NOTHING,
   viewOf,
   type Backend,
   type Frames,
   type ListQuery,
+  type ListReads,
   type ViewQuery,
 } from "@twigo/protocol";
 import { FlashTracker } from "./flash";
@@ -72,7 +74,7 @@ export function useListView(
   const [live, setLive] = useState<Live>();
   const shownOnce = useRef(false);
   const window = useRef<readonly [number, number]>([0, 40]);
-  const reads = useRef(false);
+  const reads = useRef(READS_NOTHING);
   const showing = useRef(shown);
   const flashing = useRef(flashes);
   const newest = useRef<ListView>(undefined);
@@ -104,7 +106,7 @@ export function useListView(
     );
     const flash = new FlashTracker(query.gvr);
     newest.current = view;
-    view.setMetrics(reads.current);
+    view.setReads(reads.current);
     view.setWindow(...window.current);
     view.setShown(showing.current);
     let shown = false;
@@ -156,9 +158,9 @@ export function useListView(
     newest.current?.setWindow(start, end);
   }, []);
 
-  const setMetrics = useCallback((metrics: boolean) => {
-    reads.current = metrics;
-    newest.current?.setMetrics(metrics);
+  const setReads = useCallback(({ metrics, seen }: ListReads) => {
+    reads.current = { metrics, seen };
+    newest.current?.setReads(reads.current);
   }, []);
 
   const snapshot = useSyncExternalStore(
@@ -171,6 +173,6 @@ export function useListView(
     flash: live?.flash,
     query: live?.view.queryOf(snapshot.view),
     setWindow,
-    setMetrics,
+    setReads,
   };
 }

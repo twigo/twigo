@@ -52,6 +52,15 @@ const NODE_PODS: Spec = {
   owners: null,
 };
 
+const EVENTS: Spec = {
+  gvr: { group: "", version: "v1", resource: "events" },
+  kind: "Event",
+  namespaced: true,
+  namespace: "payments",
+  fieldSelector: null,
+  owners: null,
+};
+
 async function shown(
   list: Spec,
   onOpen: (target: ObjectRef) => void,
@@ -202,6 +211,22 @@ test("a node's pods show CPU and Memory and read them while the document is visi
     document.dispatchEvent(new Event("visibilitychange"));
   });
   expect(reads(fake)).toBe(false);
+  hidden.mockRestore();
+});
+
+test("a list with no measures says whether it is seen as the document is hidden and shown", async () => {
+  const fake = viewing(createFake());
+  await shown(EVENTS, vi.fn(), new OverviewStates(), fake);
+  const seen = () => {
+    const said = fake.requests("list_set_window");
+    return said[said.length - 1]?.seen;
+  };
+  expect(seen()).toBe(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(seen()).toBe(false);
   hidden.mockRestore();
 });
 

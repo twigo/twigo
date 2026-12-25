@@ -123,7 +123,7 @@ function Embedded({
     flash,
     query: shown,
     setWindow,
-    setMetrics,
+    setReads,
   } = useListView(
     backend,
     frames,
@@ -165,7 +165,7 @@ function Embedded({
       lead: 0,
     },
   );
-  const reads = readsMetrics({
+  const metrics = readsMetrics({
     measures:
       every.length > 0
         ? every.filter((column) => column.rule.metric).map(({ name }) => name)
@@ -175,8 +175,8 @@ function Embedded({
     visible,
   });
   useEffect(() => {
-    setMetrics(reads);
-  }, [setMetrics, reads]);
+    setReads({ metrics, seen: visible });
+  }, [setReads, metrics, visible]);
   const decide = decideRows(
     (row) => rowTone(snapshot.columns, row),
     (row) => rowFinished(snapshot.columns, row),

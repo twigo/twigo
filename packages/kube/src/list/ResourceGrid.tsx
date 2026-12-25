@@ -234,7 +234,7 @@ function Grid({
     flash,
     query: shown,
     setWindow,
-    setMetrics,
+    setReads,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useLost(connections, input.space, lostIn(snapshot, gvr));
   const refused = snapshot.textRefused;
@@ -346,7 +346,7 @@ function Grid({
   const drawnNow = every.length > 0 ? [...byName.keys()] : undefined;
   if (drawnNow && drawnNow.join("\n") !== drawnBefore?.join("\n"))
     setDrawnBefore(drawnNow);
-  const reads = readsMetrics({
+  const metrics = readsMetrics({
     measures:
       every.length > 0
         ? every.filter((column) => column.rule.metric).map(({ name }) => name)
@@ -363,8 +363,8 @@ function Grid({
     visible,
   });
   useEffect(() => {
-    setMetrics(reads);
-  }, [setMetrics, reads]);
+    setReads({ metrics, seen: visible });
+  }, [setReads, metrics, visible]);
 
   const lined = useMemo(() => linedIn(snapshot.runs), [snapshot.runs]);
   const runs = useMemo(
