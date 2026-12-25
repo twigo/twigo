@@ -7,6 +7,11 @@ export interface GridColumn {
   readonly width: number;
   /** Takes the free width while the user has not sized it: a name column. */
   readonly grow?: boolean;
+  /**
+   * A first column's: the px its cell draws before its text, such as an icon,
+   * which a child's indent starts after.
+   */
+  readonly lead?: number;
   readonly align?: "start" | "end";
   /** Its cells are figures, which line up in tabular numerals. */
   readonly numeric?: boolean;
@@ -37,6 +42,10 @@ export type GridItem<R, G> =
       readonly data: R;
       /** An abnormal row is drawn as a band in its tone. */
       readonly tone?: Tone;
+      /** It has children, and whether they show; without it, it has none. */
+      readonly open?: boolean;
+      /** A child of the parent row before it. */
+      readonly child?: true;
     }
   | {
       readonly type: "group";

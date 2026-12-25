@@ -18,7 +18,11 @@ export function fitWidth(grid: HTMLElement, column: string): number {
   const id = CSS.escape(column);
   const measured = [
     ...[...grid.querySelectorAll<HTMLElement>(`[data-fit="${id}"]`)].map(
-      (content) => ({ copy: natural(content), padding: CELL_PADDING }),
+      (content) => ({
+        copy: natural(content),
+        // What a tree's first cell draws before its content.
+        padding: CELL_PADDING + Number(content.dataset.inset ?? 0),
+      }),
     ),
     ...[...grid.querySelectorAll<HTMLElement>(`[data-fit-header="${id}"]`)].map(
       (title) => ({ copy: natural(title), padding: HEADER_PADDING }),

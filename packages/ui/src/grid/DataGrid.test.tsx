@@ -11,7 +11,7 @@ import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
 import { DataGrid } from "./DataGrid";
-import { CAPTION_HEIGHT, ROW_HEIGHT } from "./runs";
+import { CAPTION_HEIGHT, PARENT_ROW_HEIGHT, ROW_HEIGHT } from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -71,7 +71,8 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
 
 function sizeOf(item: GridItem<Pod, string> | undefined): number {
   if (item?.type === "caption") return CAPTION_HEIGHT;
-  return ROW_HEIGHT;
+  if (item?.type !== "row") return ROW_HEIGHT;
+  return item.open === undefined ? ROW_HEIGHT : PARENT_ROW_HEIGHT;
 }
 
 function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
@@ -83,7 +84,7 @@ function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
 }
 
 function scrollable(rows: number, beyond = 0): HTMLElement {
-  const element = screen.getByRole("grid");
+  const element = screen.queryByRole("treegrid") ?? screen.getByRole("grid");
   Object.defineProperty(element, "scrollHeight", {
     configurable: true,
     value: 28 + rows * 24 + beyond,
@@ -148,7 +149,7 @@ function grid(overrides: Props = {}) {
     onSelect: vi.fn(),
     onActivate: vi.fn(),
     onMark: vi.fn(),
-    onToggleGroup: vi.fn(),
+    onToggle: vi.fn(),
     onResize: vi.fn(),
     onSort: vi.fn(),
   };
@@ -199,7 +200,7 @@ test("group headers come before their rows, a failing row is a band in its tone,
   expect(rows[2]?.className).toContain("bg-(--band)");
   expect(rows[1]?.hasAttribute("data-tone")).toBe(false);
   fireEvent.click(screen.getByText("edge"));
-  expect(handlers.onToggleGroup).toHaveBeenCalledWith("g:edge");
+  expect(handlers.onToggle).toHaveBeenCalledWith("g:edge");
 });
 
 test("a click selects and opens a row, its box marks it", () => {
@@ -230,7 +231,7 @@ test("the controller moves the cursor, marks as it moves, folds back to the head
   act(() => {
     controller()?.activate();
   });
-  expect(handlers.onToggleGroup).toHaveBeenLastCalledWith("g:auth");
+  expect(handlers.onToggle).toHaveBeenLastCalledWith("g:auth");
 });
 
 test("a marking move from a group header marks the row it lands on, never the header", () => {
@@ -1272,19 +1273,21 @@ const TREE: readonly GridItem<Pod, string>[] = [
     id: "web",
     data: { name: "web" },
     tone: "error",
+    open: true,
   },
-  { type: "row", id: "web-1", data: { name: "web-1" } },
+  { type: "row", id: "web-1", data: { name: "web-1" }, child: true },
   {
     type: "row",
     id: "web-2",
     data: { name: "web-2" },
+    child: true,
   },
   { type: "caption", id: "c:running", text: "Running" },
-  { type: "row", id: "db", data: { name: "db" } },
+  { type: "row", id: "db", data: { name: "db" }, open: false },
   { type: "row", id: "solo", data: { name: "solo" } },
 ];
 function tree(overrides: Props = {}) {
-  return grid({ ...list(TREE), ...overrides });
+  return grid({ ...list(TREE), tree: true, ...overrides });
 }
 
 const places = () =>
@@ -1381,4 +1384,98 @@ test("a move up to the first row under a caption brings the caption back under t
     controller()?.move(-1);
   });
   expect(element.scrollTop).toBe(0);
+});
+
+test("a tree's rows say their level, and its parents whether they are open", () => {
+  tree();
+  expect(screen.getByRole("treegrid")).toBeTruthy();
+  const says = (name: string) => [
+    rowNamed(name).getAttribute("aria-level"),
+    rowNamed(name).getAttribute("aria-expanded"),
+  ];
+  expect(says("web")).toEqual(["1", "true"]);
+  expect(says("web-1")).toEqual(["2", null]);
+  expect(says("db")).toEqual(["1", "false"]);
+  expect(says("solo")).toEqual(["1", null]);
+  cleanup();
+  grid();
+  expect(screen.queryByRole("treegrid")).toBeNull();
+  expect(says("api-1")).toEqual([null, null]);
+});
+
+test("a parent's chevron only opens or closes it, and a click on its row selects and activates it", () => {
+  const onOpen = vi.fn();
+  const { handlers } = tree({ onOpen });
+  const chevron = within(rowNamed("db")).getByRole("button", {
+    name: "Expand",
+  });
+  fireEvent.click(chevron);
+  fireEvent.doubleClick(chevron);
+  expect(handlers.onToggle).toHaveBeenCalledExactlyOnceWith("db");
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(
+    within(rowNamed("web")).getByRole("button", { name: "Collapse" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByText("db"));
+  expect(handlers.onSelect).toHaveBeenCalledWith("db", { name: "db" });
+  expect(handlers.onActivate).toHaveBeenCalledWith("db", { name: "db" });
+});
+
+test("a child's first cell starts under its parent's name, and a row without children keeps the chevron's room", () => {
+  tree({ columns: [{ id: "Name", title: "Name", width: 200, lead: 20 }] });
+  const padding = (name: string) =>
+    rowNamed(name).querySelector<HTMLElement>('[data-column="Name"]')?.style
+      .paddingLeft;
+  expect(padding("web")).toBe("");
+  expect(padding("web-1")).toBe("50px");
+  expect(padding("solo")).toBe("30px");
+});
+
+test("Right opens a closed parent, Left closes an open one, and Left on a child goes to its parent", () => {
+  const { handlers, controller } = tree({ selected: "db" });
+  act(() => {
+    controller()?.collapse?.();
+  });
+  expect(handlers.onToggle).not.toHaveBeenCalled();
+  act(() => {
+    controller()?.expand?.();
+  });
+  expect(handlers.onToggle).toHaveBeenLastCalledWith("db");
+  cleanup();
+
+  const open = tree({ selected: "web-2" });
+  act(() => {
+    open.controller()?.expand?.();
+  });
+  act(() => {
+    open.controller()?.collapse?.();
+  });
+  expect(open.handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
+  expect(open.handlers.onToggle).not.toHaveBeenCalled();
+  act(() => {
+    open.controller()?.collapse?.();
+  });
+  expect(open.handlers.onToggle).toHaveBeenCalledExactlyOnceWith("web");
+});
+
+test("a parent has no box and takes no mark, from X or from a marking move", () => {
+  const { handlers, controller } = tree({ selected: "web" });
+  expect(within(rowNamed("web")).queryByRole("checkbox")).toBeNull();
+  expect(within(rowNamed("web-1")).getByRole("checkbox")).toBeTruthy();
+  act(() => {
+    controller()?.toggleMark?.();
+  });
+  expect(handlers.onMark).not.toHaveBeenCalled();
+  act(() => {
+    controller()?.move(1, true);
+  });
+  expect(handlers.onMark).toHaveBeenLastCalledWith(["web-1"], true);
+  act(() => {
+    controller()?.move(-1, true);
+  });
+  expect(handlers.onMark).toHaveBeenLastCalledWith(["web-1"], true);
 });

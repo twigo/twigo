@@ -35,6 +35,8 @@ import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 
 const HEADER_HEIGHT = 28;
 const CELL_PADDING = 8;
+/** What a chevron takes before a cell's content: its 20 px button, 4 of them in the padding, and 6 px after it. */
+const CHEVRON_WIDTH = 22;
 const MARK_WIDTH = 28;
 export const ACTIONS_WIDTH = 32;
 /** What a grid with marks takes beside its columns. */
@@ -83,7 +85,8 @@ export interface DataGridProps<R, G> {
   readonly onSort?: (sort: GridSort) => void;
   /**
    * The items of the sequence in order, as runs of items of one height: a row
-   * or a group's header is `ROW_HEIGHT`, a caption `CAPTION_HEIGHT`.
+   * or a group's header is `ROW_HEIGHT`, a parent `PARENT_ROW_HEIGHT`, a
+   * caption `CAPTION_HEIGHT`.
    */
   readonly runs: readonly GridRun[];
   /**
@@ -107,7 +110,10 @@ export interface DataGridProps<R, G> {
    */
   readonly cell: (row: R, column: GridColumn) => ReactNode;
   readonly group?: (group: G) => ReactNode;
-  readonly onToggleGroup?: (id: string) => void;
+  /** Opens or closes a group or a parent row. */
+  readonly onToggle?: (id: string) => void;
+  /** Its rows are parents and their children. */
+  readonly tree?: boolean;
   /** The selected row; the cursor follows it when it changes. */
   readonly selected: string | undefined;
   readonly onSelect: (id: string, row: R) => void;
@@ -153,9 +159,12 @@ export interface DataGridProps<R, G> {
   ) => () => void;
 }
 
-/** Whether a move passes `item` by: a caption takes no cursor. */
-function passes<R, G>(item: GridItem<R, G>): boolean {
-  return item.type === "caption";
+/** Whether a move passes `item` by: a caption takes no cursor, and a move to a child's parent passes its siblings. */
+function passes<R, G>(item: GridItem<R, G>, toParent: boolean): boolean {
+  return (
+    item.type === "caption" ||
+    (toParent && item.type === "row" && item.child === true)
+  );
 }
 
 /** Where a move comes to from `from` by `step`: the first item that it does not pass or that has yet to load, or -1 past an end. */
@@ -169,10 +178,11 @@ function reach<R, G>(
   },
   from: number,
   step: 1 | -1,
+  toParent: boolean,
 ): number {
   for (let at = from; at >= 0 && at < length; at += step) {
     const target = item(at);
-    if (!target || !passes(target)) return at;
+    if (!target || !passes(target, toParent)) return at;
   }
   return -1;
 }
@@ -206,7 +216,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     onRange,
     cell,
     group,
-    onToggleGroup,
+    onToggle,
+    tree = false,
     selected,
     onSelect,
     onActivate,
@@ -261,8 +272,14 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       return;
     }
     onSelect(target.id, target.data);
-    if (marks && onMark)
-      onMark(marks.includes(target.id) ? marks : [...marks, target.id], true);
+    if (marks && onMark) {
+      // A parent takes no mark.
+      const all =
+        target.open !== undefined || marks.includes(target.id)
+          ? marks
+          : [...marks, target.id];
+      if (all.length > 0) onMark(all, true);
+    }
   };
 
   // A keyboard move can land outside the loaded window; the cursor lands
@@ -279,6 +296,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     query: string;
     from?: { id: string; index: number };
     step: 1 | -1;
+    toParent: boolean;
   }>();
   if (
     wanted !== undefined &&
@@ -304,7 +322,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     onSelect,
     onActivate,
     onOpen,
-    onToggleGroup,
+    onToggle,
     marked,
     query,
     onMark,
@@ -323,7 +341,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       onSelect,
       onActivate,
       onOpen,
-      onToggleGroup,
+      onToggle,
       marked,
       query,
       onMark,
@@ -350,9 +368,9 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   );
   useEffect(() => {
     if (!wanted || !wantedItem || !ready) return;
-    const { from: left, step } = wanted;
-    if (passes(wantedItem)) {
-      const next = reach(latest.current, wanted.index + step, step);
+    const { from: left, step, toParent } = wanted;
+    if (passes(wantedItem, toParent)) {
+      const next = reach(latest.current, wanted.index + step, step, toParent);
       if (next >= 0) show(next);
       setWanted(next < 0 ? undefined : { ...wanted, index: next });
       return;
@@ -363,7 +381,10 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       const { indexOf: find, item: at } = latest.current;
       const index = find(left.id);
       const origin = index < 0 ? undefined : at(index);
-      latest.current.land(wantedItem, origin?.type === "row" ? [left.id] : []);
+      latest.current.land(
+        wantedItem,
+        origin?.type === "row" && origin.open === undefined ? [left.id] : [],
+      );
     }
     setWanted(undefined);
   }, [wanted, wantedItem, ready, show]);
@@ -384,6 +405,10 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       },
       mark(ids, on) {
         latest.current.onMark?.(ids, on);
+      },
+      toggle(id) {
+        setWanted(undefined);
+        latest.current.onToggle?.(id);
       },
       press(id) {
         firstPress.current = id;
@@ -407,7 +432,12 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       const target = index < 0 ? undefined : latest.current.item(index);
       return target?.id === latest.current.cursor ? target : undefined;
     };
-    const go = (index: number, step: 1 | -1, extend = false) => {
+    const go = (
+      index: number,
+      step: 1 | -1,
+      extend = false,
+      toParent = false,
+    ) => {
       const {
         length: count,
         cursor: id,
@@ -416,7 +446,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       } = latest.current;
       if (count === 0) return;
       const target = Math.min(Math.max(index, 0), count - 1);
-      const landing = reach(latest.current, target, step);
+      const landing = reach(latest.current, target, step, toParent);
       // Past it to the end there are captions alone, which the scroll still shows.
       if (landing < 0) {
         virtualizer.scrollToIndex(target);
@@ -430,6 +460,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         query: source,
         ...(extend && id !== undefined && { from: { id, index: at() } }),
         step,
+        toParent,
       });
     };
     return {
@@ -451,7 +482,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       activate() {
         setWanted(undefined);
         const target = current();
-        if (target?.type === "group") latest.current.onToggleGroup?.(target.id);
+        if (target?.type === "group") latest.current.onToggle?.(target.id);
         else if (target?.type === "row")
           latest.current.onActivate(target.id, target.data);
       },
@@ -459,15 +490,25 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         setWanted(undefined);
         const target = current();
         const { marked: marks, onMark: mark } = latest.current;
-        if (target?.type === "row" && marks && mark)
+        if (
+          target?.type === "row" &&
+          target.open === undefined &&
+          marks &&
+          mark
+        )
           mark([target.id], !marks.has(target.id));
       },
       collapse() {
         setWanted(undefined);
         const index = at();
         const target = current();
-        if (target?.type === "group") {
-          if (target.open) latest.current.onToggleGroup?.(target.id);
+        if (target && target.type !== "caption" && target.open === true) {
+          latest.current.onToggle?.(target.id);
+          return;
+        }
+        if (target?.type === "group") return;
+        if (target?.type === "row" && target.child) {
+          go(index - 1, -1, false, true);
           return;
         }
         for (let up = index - 1; up >= 0; up--) {
@@ -482,8 +523,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       expand() {
         setWanted(undefined);
         const target = current();
-        if (target?.type === "group" && !target.open)
-          latest.current.onToggleGroup?.(target.id);
+        if (target && target.type !== "caption" && target.open === false)
+          latest.current.onToggle?.(target.id);
       },
     };
   }, [virtualizer, show]);
@@ -508,6 +549,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     ...(filler ? ["minmax(0, 1fr)"] : []),
     `${String(ACTIONS_WIDTH)}px`,
   ].join(" ");
+  const textStart =
+    CELL_PADDING + (tree ? CHEVRON_WIDTH : 0) + (columns[0]?.lead ?? 0);
   const minWidth =
     (marking ? MARK_WIDTH : 0) +
     columns.reduce((sum, column) => sum + widthOf(column), 0) +
@@ -614,7 +657,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           data-cursor={isCursor || undefined}
           onClick={() => {
             setCursor(target.id);
-            onToggleGroup?.(target.id);
+            onToggle?.(target.id);
           }}
           onContextMenu={withoutMenu}
           className={cn(
@@ -645,6 +688,9 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         id={target.id}
         data={target.data}
         tone={target.tone}
+        level={tree ? (target.child ? 2 : 1) : undefined}
+        open={target.open}
+        textStart={textStart}
         cursor={isCursor}
         marked={marked?.has(target.id) === true}
         anyMarked={anyMarked}
@@ -674,7 +720,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   return (
     <div
       ref={setElement}
-      role="grid"
+      role={tree ? "treegrid" : "grid"}
       tabIndex={0}
       aria-label={label}
       onPointerDown={() => {
@@ -797,6 +843,7 @@ interface RowActs<R> {
   readonly activate: (id: string, data: R) => void;
   readonly open: (id: string, data: R) => void;
   readonly mark: (ids: readonly string[], on: boolean) => void;
+  readonly toggle: (id: string) => void;
   /** The first press of a double click lands on a row. */
   readonly press: (id: string) => void;
   /** Whether the first press of a double click landed on that row. */
@@ -811,6 +858,11 @@ interface GridRowProps<R> {
   readonly id: string;
   readonly data: R;
   readonly tone: Tone | undefined;
+  /** 1 or 2 in a tree; none where the grid is not one. */
+  readonly level: 1 | 2 | undefined;
+  readonly open: boolean | undefined;
+  /** Where the first cell's text starts, from the cell's edge. */
+  readonly textStart: number;
   readonly cursor: boolean;
   readonly marked: boolean;
   readonly anyMarked: boolean;
@@ -839,6 +891,9 @@ const GridRow = memo(function GridRow<R>({
   id,
   data,
   tone,
+  level,
+  open,
+  textStart,
   cursor,
   marked,
   anyMarked,
@@ -873,12 +928,24 @@ const GridRow = memo(function GridRow<R>({
   const markCell = anyMarked ? MARK_CELL : MARK_CELL_REVEALING;
   const edge = held !== undefined && tone ? EDGE : undefined;
   const ends = tint ?? (tone ? BAND_ENDS : undefined);
+  const parent = open !== undefined;
+  // What a tree's first cell leaves before its content, beyond its padding: a
+  // row without a chevron its room, and a child the parent's lead as well.
+  const indent =
+    level === 2
+      ? textStart - CELL_PADDING
+      : level === 1 && !parent
+        ? CHEVRON_WIDTH
+        : 0;
+  const markLeft = marking ? MARK_WIDTH : 0;
   return (
     <DataRow
       id={domId}
       role="row"
       aria-rowindex={rowIndex}
       aria-selected={anyMarked ? marked : cursor}
+      aria-level={level}
+      aria-expanded={level === undefined ? undefined : open}
       data-cursor={cursor || undefined}
       keepActions={cursor}
       actions={<RowMenu id={id} data={data} cursor={cursor} />}
@@ -932,37 +999,70 @@ const GridRow = memo(function GridRow<R>({
           data-mark=""
           className={held ? cn(markCell, held, edge, "left-0") : markCell}
         >
-          <MarkBox
-            checked={marked}
-            label={marked ? "Unmark row" : "Mark row"}
-            onToggle={() => {
-              act.mark([id], !marked);
-            }}
-          />
+          {!parent && (
+            <MarkBox
+              checked={marked}
+              label={marked ? "Unmark row" : "Mark row"}
+              onToggle={() => {
+                act.mark([id], !marked);
+              }}
+            />
+          )}
         </div>
       )}
       {columns.map((column, order) => {
         const since = flashes?.get(column.id);
         const first = order === 0;
+        const nested = first && level !== undefined;
         return (
           <div
             key={column.id}
             role="gridcell"
             data-column={column.id}
             style={
-              first && held ? { left: marking ? MARK_WIDTH : 0 } : undefined
+              first
+                ? {
+                    ...(held && { left: markLeft }),
+                    ...(indent > 0 && { paddingLeft: CELL_PADDING + indent }),
+                  }
+                : undefined
             }
-            className={
-              first && held
-                ? cn(classes[order], held, !marking && edge)
-                : classes[order]
-            }
+            className={cn(
+              classes[order],
+              nested && "flex items-center",
+              first && held,
+              first && !marking && edge,
+            )}
           >
+            {first && parent && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={open ? "Collapse" : "Expand"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  act.toggle(id);
+                }}
+                className="mr-1.5 -ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm text-support hover:bg-row-active hover:text-content"
+              >
+                <ChevronRight
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 transition-transform duration-100",
+                    open && "rotate-90",
+                  )}
+                />
+              </button>
+            )}
             <span
               key={since ?? "steady"}
               data-fit={column.id}
+              data-inset={
+                nested ? (parent ? CHEVRON_WIDTH : indent) : undefined
+              }
               className={cn(
                 "-mx-1 rounded-sm px-1",
+                nested && "min-w-0 truncate",
                 since !== undefined &&
                   "relative isolate before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:bg-(--flash) before:opacity-0 before:animate-flash",
               )}

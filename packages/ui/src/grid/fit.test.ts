@@ -65,6 +65,13 @@ test("a fit counts a cut cell whole, and without its content's negative margins"
   ).toBe(76);
 });
 
+test("a fit counts what a tree's first cell draws before its content", () => {
+  const element = grid(40, [{ natural: 100 }, { natural: 90 }]);
+  const [, , child] = element.children;
+  (child as HTMLElement).dataset.inset = "42";
+  expect(fitWidth(element, "Name")).toBe(148);
+});
+
 test("a fit leaves the grid as it found it", () => {
   const element = grid(40, [60, 70]);
   fitWidth(element, "Name");

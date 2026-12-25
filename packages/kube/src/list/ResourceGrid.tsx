@@ -523,7 +523,7 @@ function Grid({
           input={input}
         />
       )}
-      onToggleGroup={(id) => {
+      onToggle={(id) => {
         states.toggleGroup(uri, id.slice(GROUP.length));
       }}
       selected={current?.row.id}
