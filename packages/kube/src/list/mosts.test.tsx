@@ -64,7 +64,7 @@ test("the name column is as wide as the names seen ask, up to its most, and shri
   fake.reply("list_set_view", () => null);
   fake.reply("list_set_window", () => null);
   await openList(fake);
-  expect(nameTrack()).toBe("minmax(160px, 256px)");
+  expect(nameTrack()).toBe("minmax(160px, 257px)");
   const list = fake.stream("list_subscribe");
   act(() => {
     list.push(named(60));
@@ -146,5 +146,5 @@ test("a column of texts grows to its longest within its most, a short one not at
   fake.reply("list_set_window", () => null);
   await openList(fake);
   const tracks = screen.getAllByRole("row")[0]?.style.gridTemplateColumns;
-  expect(tracks).toContain("minmax(120px, 336px) 56px 168px");
+  expect(tracks).toContain("minmax(120px, 337px) 56px 168px");
 });

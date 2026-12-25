@@ -6,6 +6,8 @@ import type { ShownColumn } from "./cells";
 /** The least of the most a name's column grows to. */
 const NAME_LEAST = 200;
 const MOST = 340;
+/** The page sets a text up to half a px wider than a canvas measures it. */
+const SPARE = 1;
 
 /** Where the font of the names and that of the other texts is read. */
 const DRAWN = { name: "[data-name]", text: "[data-fit]" } as const;
@@ -92,7 +94,7 @@ export function useMosts(
         for (const text of asks.texts)
           widest = Math.max(widest, emWidth(text, font) * font.size);
         const named = asks.face === "name";
-        const width = columnWidth(asks.before + widest, named && tree);
+        const width = columnWidth(asks.before + widest + SPARE, named && tree);
         const least = named ? NAME_LEAST : column.rule.width;
         const most = Math.min(Math.max(width, least), MOST);
         return most > column.rule.width ? [{ column: column.name, most }] : [];
