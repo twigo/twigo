@@ -1417,6 +1417,41 @@ test("a move up to the first row under a caption brings the caption back under t
   expect(element.scrollTop).toBe(0);
 });
 
+test("a move past the first row brings back the caption above it", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "caption", id: "c:all", text: "Running" },
+    ...PODS,
+  ];
+  const { handlers, controller } = grid({ ...list(items), selected: "p0" });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 28);
+  act(() => {
+    controller()?.move(-1);
+  });
+  expect(element.scrollTop).toBe(0);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+});
+
+test("a move that waited for its row brings it into sight at the heights it lands with", () => {
+  const waiting = PODS.map((pod, index) => (index < 30 ? pod : undefined));
+  const { handlers, controller, rerender } = grid(list(waiting));
+  const element = scrollable(PODS.length);
+  act(() => {
+    controller()?.moveToEdge("last");
+  });
+  expect(element.scrollTop).toBe(1828);
+  scrollable(PODS.length, 220);
+  rerender({
+    ...list(PODS),
+    runs: [
+      { count: 10, size: ROW_HEIGHT + LINE_HEIGHT },
+      { count: 90, size: ROW_HEIGHT },
+    ],
+  });
+  expect(handlers.onSelect).toHaveBeenLastCalledWith("p99", { name: "pod-99" });
+  expect(element.scrollTop).toBe(2048);
+});
+
 test("a tree's rows say their level, and its parents whether they are open", () => {
   tree();
   expect(screen.getByRole("treegrid")).toBeTruthy();
@@ -1452,6 +1487,103 @@ test("a parent's chevron only opens or closes it, and a click on its row selects
   fireEvent.click(screen.getByText("db"));
   expect(handlers.onSelect).toHaveBeenCalledWith("db", { name: "db" });
   expect(handlers.onActivate).toHaveBeenCalledWith("db", { name: "db" });
+});
+
+test("a click on a chevron gives the grid the focus, so that the keys go on once the row leaves the window", () => {
+  tree();
+  const chevron = within(rowNamed("db")).getByRole("button", {
+    name: "Expand",
+  });
+  chevron.focus();
+  fireEvent.click(chevron);
+  expect(document.activeElement).toBe(screen.getByRole("treegrid"));
+});
+
+test("closing the parent of the cursor's row moves the cursor to the parent, and closing another leaves it", () => {
+  const closed = TREE.filter(
+    (item) => item.type !== "row" || item.child !== true,
+  ).map((item) => (item.id === "web" ? { ...item, open: false } : item));
+  const { handlers, controller, rerender } = tree({ selected: "web-2" });
+  const close = (name: string, label: string) => {
+    fireEvent.click(
+      within(rowNamed(name)).getByRole("button", { name: label }),
+    );
+  };
+  close("db", "Expand");
+  expect(rowNamed("web-2").dataset.cursor).toBe("true");
+  close("web", "Collapse");
+  rerender(list(closed));
+  expect(rowNamed("web").dataset.cursor).toBe("true");
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("db", {
+    name: "db",
+  });
+});
+
+test("Left on a child goes to its parent through the siblings yet to load", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "row", id: "web", data: { name: "web" }, open: true },
+    ...PODS.map((pod) => ({ ...pod, child: true as const })),
+  ];
+  const loaded = (from: number) => ({
+    runs: list(items).runs,
+    item: (index: number) => (index >= from ? items[index] : undefined),
+    indexOf: (id: string) => {
+      const index = items.findIndex((item) => item.id === id);
+      return index >= from ? index : -1;
+    },
+  });
+  const { handlers, controller, rerender } = grid({
+    ...loaded(60),
+    tree: true,
+    selected: "p80",
+  });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 1500);
+  act(() => {
+    controller()?.collapse?.();
+  });
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  const once = element.scrollTop;
+  expect(once).toBeLessThan(1500);
+  rerender(loaded(30));
+  expect(element.scrollTop).toBeLessThan(once);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  rerender(loaded(0));
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
+  expect(element.scrollTop).toBe(0);
+});
+
+test("a right click on a caption opens no menu", () => {
+  const menu = [[{ id: "delete", label: "Delete", run: vi.fn() }]];
+  tree({ selected: "web", menu });
+  fireEvent.contextMenu(screen.getByText("Failing"));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("a hovered lined row's icons lie over its first line", async () => {
+  vi.useFakeTimers();
+  tree({
+    columns: WITH_AGE,
+    cell: nameOnly,
+    inline: () => [{ id: "logs", label: "Logs", icon: Copy, run: vi.fn() }],
+  });
+  const over = async (name: string) => {
+    fireEvent.pointerEnter(rowNamed(name));
+    await act(() => vi.advanceTimersByTimeAsync(70));
+    const icons = within(rowNamed(name))
+      .getByRole("button", { name: "Logs" })
+      .closest<HTMLElement>("[style]");
+    fireEvent.pointerLeave(rowNamed(name));
+    return icons?.style.bottom;
+  };
+  expect(await over("web")).toBe("22px");
+  expect(await over("solo")).toBe("0px");
 });
 
 test("a child's first cell starts under its parent's name, and a row without children keeps the chevron's room", () => {
@@ -1697,6 +1829,23 @@ test("a grid that grows shorter keeps the cursor's row that was in sight, moving
 
   const hidden = shrinking({ selected: "p20" });
   expect(hidden.to(0)).toBe(0);
+  cleanup();
+
+  const steps = shrinking({ selected: "p20" });
+  expect(steps.to(560)).toBe(0);
+  expect(steps.to(500)).toBe(32);
+  expect(steps.to(20)).toBe(480);
+  cleanup();
+
+  const above = shrinking({ selected: "p2" });
+  scroll(above.element, 960);
+  expect(above.to(300)).toBe(960);
+});
+
+test("a grid that grows shorter stays where it is once the cursor's row is gone", () => {
+  const gone = shrinking({ selected: "p20" });
+  gone.rerender(list(PODS.filter(({ id }) => id !== "p20")));
+  expect(gone.to(300)).toBe(0);
 });
 
 test("room asked for at the end is free after the last item, which a move to it keeps clear", () => {
