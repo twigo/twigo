@@ -3164,7 +3164,8 @@ export type ViewState = { "state": "queued" } | { "state": "connecting",
  */
 cause?: IpcError, } | { "state": "syncing", loaded: number, } | { "state": "ready" } | { "state": "relisting" } | { "state": "stale", 
 /**
- * The last failure that may pass, which each retry meets.
+ * The last failure that may pass, which each retry meets:
+ * `server.unauthorized` for rejected credentials.
  */
 cause?: IpcError, } | { "state": "forbidden", verb: string, resource: string, } | { "state": "unauthorized" } | { "state": "error", error: IpcError, };
 

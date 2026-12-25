@@ -432,7 +432,7 @@ impl Batches for Open {
     }
 
     async fn batch(&mut self, seq: u32) -> Option<ObjectBatch> {
-        let state = self.object.state();
+        let state = self.object.shown_state();
         let changed = match self.object.drain() {
             Delta::Reset {
                 rows,
@@ -508,7 +508,7 @@ impl Batches for Open {
                 held.owned = None;
             }
             if let Some(subscription) = &held.events {
-                let unavailable = subscription.state().refusal();
+                let unavailable = subscription.shown_state().refusal();
                 let whole = subscription.listed();
                 if drained(subscription)
                     || unavailable != self.events.unavailable
@@ -573,7 +573,7 @@ impl Batches for Open {
             }
             let owned_unavailable = owned
                 .iter()
-                .find_map(|(_, subscription)| subscription.state().refusal());
+                .find_map(|(_, subscription)| subscription.shown_state().refusal());
             if owned_changed || changed || owned_unavailable != self.related.unavailable {
                 self.related = Related {
                     owners: owners(json, self.target.namespace.as_deref()),
@@ -1176,7 +1176,7 @@ fn found(needs: &mut [Held]) -> bool {
             continue;
         };
         let moved = drained(objects);
-        let found = if let Some(message) = objects.state().refusal() {
+        let found = if let Some(message) = objects.shown_state().refusal() {
             Some(Found::Unavailable {
                 message: message.message,
             })
@@ -1209,7 +1209,7 @@ fn found(needs: &mut [Held]) -> bool {
 fn history(workload: &Value, source: &[Held]) -> Option<History> {
     let held = source.first()?;
     let refused = match &held.objects {
-        Ok(objects) => objects.state().refusal(),
+        Ok(objects) => objects.shown_state().refusal(),
         Err(error) => Some(error.clone()),
     };
     match (refused, &held.found) {

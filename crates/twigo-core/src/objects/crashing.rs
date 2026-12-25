@@ -313,13 +313,20 @@ impl Page {
             .unwrap_or_else(|_| panic!("the page said {:?}, not {wanted:?}", self.sentence))
     }
 
-    async fn overviews_until_it_rests(&mut self) -> Vec<Overview> {
+    async fn batches_until_it_rests(&mut self) -> Vec<ObjectBatch> {
         let mut said = Vec::new();
-        while let Ok(Some(batch)) = timeout(Duration::from_secs(30), self.batches.recv()).await {
+        while let Ok(Some(batch)) = timeout(Duration::from_secs(90), self.batches.recv()).await {
             self.opened.ack(batch.seq);
-            said.extend(batch.overview);
+            said.push(batch);
         }
         said
+    }
+
+    async fn overviews_until_it_rests(&mut self) -> Vec<Overview> {
+        let said = self.batches_until_it_rests().await;
+        said.into_iter()
+            .filter_map(|batch| batch.overview)
+            .collect()
     }
 
     async fn sentences_until_it_rests(&mut self) -> Vec<String> {
@@ -521,6 +528,52 @@ async fn a_page_says_its_pods_were_not_read_once_the_cluster_stops_letting_it_re
     page.fake.compact();
     page.fake.end_watches();
     page.until_unread("not read: You may not watch pods.").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_whose_credentials_are_rejected_keeps_what_it_shows_and_says_only_that_it_is_old() {
+    let fake = cluster();
+    back_off(&fake, "checkout-api-4-0", 7, "2026-12-01T10:12:00.000000Z");
+    let mut page = Page::open(fake);
+    page.opened.set_parts(ObjectParts {
+        overview: true,
+        manifest: true,
+        events: true,
+        related: true,
+        usage: false,
+        history: true,
+    });
+    let shown = page.batches_until_it_rests().await;
+    assert_eq!(shown.last().unwrap().status, ViewState::Ready);
+
+    page.fake.state().unauthorized.extend([
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/deployments"),
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"),
+        format!("/apis/events.k8s.io/v1/namespaces/{NAMESPACE}/events"),
+        format!("/api/v1/namespaces/{NAMESPACE}/pods"),
+    ]);
+    page.fake.end_watches();
+    let refused = page.batches_until_it_rests().await;
+    assert_eq!(
+        refused.last().unwrap().status,
+        ViewState::Stale {
+            cause: ViewState::Unauthorized.refusal()
+        }
+    );
+    page.fake.state().unauthorized.clear();
+    let taken = page.batches_until_it_rests().await;
+    assert_eq!(taken.last().unwrap().status, ViewState::Ready);
+    for batch in refused.iter().chain(&taken) {
+        assert!(batch.exists);
+        assert!(
+            batch.overview.is_none()
+                && batch.manifest.is_none()
+                && batch.events.is_none()
+                && batch.related.is_none()
+                && batch.history.is_none(),
+            "{batch:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

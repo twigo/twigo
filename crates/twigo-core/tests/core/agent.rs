@@ -33,8 +33,9 @@ use twigo_ipc::mcp::{
     TIME, Truncated,
 };
 use twigo_ipc::{
-    Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
-    OpenObject,
+    Ack, AgentEvent, BlockReason, Environment, ErrorCode, FirstRows, Gvr, IpcError, ListQuery,
+    Namespaces, ObjectParts, ObjectQuery, OpenObject, PlanRequest, ResourceRef, SetWindow,
+    ViewState,
 };
 use twigo_policy::{ClientId, ClusterDigest, Steward};
 
@@ -2434,6 +2435,119 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
     }
     assert_eq!(cluster.plugin.runs(), 0, "no plugin ran");
     assert!(cluster.sent().is_empty());
+}
+
+#[tokio::test]
+async fn rows_kept_for_a_person_over_rejected_credentials_answer_no_agent_and_make_no_plan() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    core.space_open("kind-a").await.unwrap();
+    core.policy()
+        .set_environment("kind-a", Some(Environment::Local))
+        .unwrap();
+    let main = windows.open("main");
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let pods = Gvr {
+        group: String::new(),
+        version: "v1".to_owned(),
+        resource: "pods".to_owned(),
+    };
+    let query = ListQuery {
+        space: "kind-a".to_owned(),
+        gvr: pods.clone(),
+        namespaced: true,
+        namespaces: vec!["a".to_owned()],
+        label_selector: None,
+        field_selector: None,
+        owners: None,
+        text: None,
+        name_only: false,
+        columns: None,
+        sort: None,
+        count_by: None,
+        group_by: None,
+        values: None,
+        annotated: false,
+    };
+    let (send, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = core
+        .list_subscribe(&main, query.clone(), move |batch| send.send(batch).is_ok())
+        .await
+        .unwrap();
+    let window = SetWindow {
+        id,
+        start: 0,
+        end: 10,
+        metrics: false,
+        seen: true,
+    };
+    main.list_set_window(window).unwrap();
+    let mut says = async |status: ViewState| {
+        let reached = async {
+            loop {
+                let batch = batches.recv().await.unwrap();
+                main.list_ack(Ack { id, seq: batch.seq }).unwrap();
+                if batch.status == status {
+                    return batch.total;
+                }
+            }
+        };
+        tokio::time::timeout(WAIT, reached).await.unwrap()
+    };
+    let asks = async || {
+        agent(&core, mine, 1)
+            .list(list("kind-a", "pods", &["a"]))
+            .await
+            .map(|listed| listed.rows.len())
+    };
+    let plans = async || {
+        let target = ResourceRef {
+            gvr: pods.clone(),
+            namespaced: true,
+            namespace: Some("a".to_owned()),
+            name: "p".to_owned(),
+        };
+        let request = PlanRequest::Delete {
+            space: "kind-a".to_owned(),
+            targets: vec![target],
+        };
+        core.command_plan(&main, request).await.map(drop)
+    };
+    assert_eq!(says(ViewState::Ready).await, 1);
+    assert_eq!(asks().await, Ok(1));
+    plans().await.unwrap();
+
+    cluster.fake.state().unauthorized.extend([
+        "/api/v1/namespaces/a/pods".to_owned(),
+        "/api/v1/namespaces/a/pods/p".to_owned(),
+    ]);
+    cluster.fake.end_watches();
+    let rejected = ViewState::Stale {
+        cause: ViewState::Unauthorized.refusal(),
+    };
+    assert_eq!(says(rejected).await, 1);
+    assert_eq!(
+        asks().await.unwrap_err().code,
+        ErrorCode::ServerUnauthorized
+    );
+    assert_eq!(
+        plans().await.unwrap_err().code,
+        ErrorCode::ServerUnauthorized
+    );
+
+    let quick = core
+        .list_query(FirstRows { query, rows: 10 })
+        .await
+        .unwrap();
+    assert!(matches!(quick.status, ViewState::Stale { .. }), "{quick:?}");
+    assert_eq!(quick.total, 1);
 }
 
 #[tokio::test]

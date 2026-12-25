@@ -131,9 +131,10 @@ impl QueryView {
     /// holds the rows of the parts that show, so what it sends is theirs.
     /// `seq` numbers the batch, which the caller counts.
     pub fn batch(&mut self, seq: u32, status: ViewState, parts: Parts) -> Option<ListBatch> {
+        let reads = self.seen && !status.rejected();
         let batch = self.changes(seq, status, parts);
         if let Some(reader) = &mut self.reasons {
-            reader.want(if self.seen { &self.ailing } else { &[] });
+            reader.want(if reads { &self.ailing } else { &[] });
         }
         batch
     }

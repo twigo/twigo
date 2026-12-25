@@ -285,7 +285,7 @@ impl Batches for Open {
         reason = "one function that holds the editor's state, as an open object's does"
     )]
     async fn batch(&mut self, seq: u32) -> Option<ReleaseBatch> {
-        let status = self.secrets.state();
+        let status = self.secrets.shown_state();
         let (upserted, removed, reset) = match self.secrets.drain() {
             Delta::Reset { rows, .. } => (rows, Vec::new(), true),
             Delta::Changed { upserted, removed } => (upserted, removed, false),

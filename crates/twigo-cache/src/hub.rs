@@ -27,6 +27,9 @@
 //!   whatever the others are ([`Subscription::drain_shown`]); what needs
 //!   every part, such as an object's page, reads their least ready state
 //!   ([`combine`]).
+//! - Rejected credentials refuse what acts or answers for a person
+//!   ([`Subscription::state`], [`Subscription::whole`]) and leave in place
+//!   what they look at, `stale` ([`Subscription::shown_state`]).
 
 mod access;
 mod join;

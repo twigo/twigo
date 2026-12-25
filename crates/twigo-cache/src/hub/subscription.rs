@@ -175,13 +175,24 @@ impl<T: Item> Subscription<T> {
 
     /// The state of the subscription: its least ready part's, or what it
     /// waits on while it has none, as all namespaces have until what they read
-    /// is settled.
+    /// is settled. It says that the credentials were rejected whatever was
+    /// listed before.
     pub fn state(&self) -> ViewState {
+        self.combined(|upstream| upstream.current())
+    }
+
+    /// [`Subscription::state`] for a person who looks at the rows: each part
+    /// as [`Subscription::drain_shown`] says it.
+    pub fn shown_state(&self) -> ViewState {
+        self.combined(|upstream| look(upstream).0)
+    }
+
+    fn combined(&self, state: impl Fn(&Upstream<T>) -> ViewState) -> ViewState {
         let parts = self.inner.parts();
         if parts.is_empty() {
             return self.inner.waiting();
         }
-        combine(parts.iter().map(|part| part.upstream.current()))
+        combine(parts.iter().map(|part| state(&part.upstream)))
     }
 
     /// Every part has held a whole list of the cluster it reaches since it
@@ -253,18 +264,12 @@ impl<T: Item> Subscription<T> {
     /// show, and the state and parts that say which these are. It looks at
     /// each part once, so what it returns agrees: a part's rows show once
     /// it has listed and while it is not refused, whatever the others are,
-    /// and a part that starts or stops showing resets the drain. With `all`,
-    /// every row of the parts that show comes, as after a relist.
+    /// and a part that starts or stops showing resets the drain. A part that
+    /// has listed keeps its rows over rejected credentials, `stale` for that.
+    /// With `all`, every row of the parts that show comes, as after a relist.
     pub fn drain_shown(&self, all: bool) -> Shown<T> {
         let mut parts = self.inner.parts();
-        let looks: Vec<(ViewState, bool)> = parts
-            .iter()
-            .map(|part| {
-                let (state, listed) = part.upstream.standing();
-                let shown = listed && !failed(&state);
-                (state, shown)
-            })
-            .collect();
+        let looks: Vec<(ViewState, bool)> = parts.iter().map(|part| look(&part.upstream)).collect();
         let mut flipped = all;
         for (part, (_, shown)) in parts.iter_mut().zip(&looks) {
             flipped |= part.showing != *shown;
@@ -393,6 +398,22 @@ impl<T> SubscriptionInner<T> {
     }
 }
 
+/// The state a person reads of a part, and whether its rows show.
+fn look<T: Item>(upstream: &Upstream<T>) -> (ViewState, bool) {
+    match upstream.standing() {
+        (state @ ViewState::Unauthorized, true) => (
+            ViewState::Stale {
+                cause: state.refusal(),
+            },
+            true,
+        ),
+        (state, listed) => {
+            let shown = listed && !failed(&state);
+            (state, shown)
+        }
+    }
+}
+
 /// What changed in the rows of the parts that show, or every one of their
 /// rows if one was reset or `reset` says the parts changed.
 fn drain_parts<T: Item>(parts: &[Part<T>], reset: bool) -> Delta<T> {
@@ -457,12 +478,16 @@ where
     let listed = async {
         for part in &parts {
             // A refusal moves it too: the cluster-wide upstream would show
-            // what these may not list. `listed` takes the upstream's lock,
-            // which its updates hold while they send: never read it while
-            // the state is borrowed.
+            // what these may not list. Rejected credentials say nothing of
+            // that, and a move would lose the rows. `listed` takes the
+            // upstream's lock, which its updates hold while they send: never
+            // read it while the state is borrowed.
             let mut state = part.upstream.state();
             loop {
-                let refused = failed(&state.borrow_and_update());
+                let refused = {
+                    let state = state.borrow_and_update();
+                    failed(&state) && *state != ViewState::Unauthorized
+                };
                 if refused || part.upstream.listed() {
                     break;
                 }

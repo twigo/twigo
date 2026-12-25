@@ -739,6 +739,52 @@ async fn a_list_that_shows_rows_says_its_pods_are_not_read_until_the_cluster_tak
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_keeps_the_health_of_its_rows_while_the_cluster_rejects_the_credentials() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+
+    list.fake.state().unauthorized.extend([
+        format!("/api/v1/namespaces/{NAMESPACE}/pods"),
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"),
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/deployments"),
+    ]);
+    list.fake.end_watches();
+    list.until(|list| {
+        list.status
+            == Some(ViewState::Stale {
+                cause: ViewState::Unauthorized.refusal(),
+            })
+    })
+    .await;
+    sleep(Duration::from_secs(5)).await;
+    let more = list.batches.try_recv();
+    assert!(more.is_err(), "it says nothing more: {more:?}");
+    assert_eq!(list.counted(), [("failing", 1), ("healthy", 1)]);
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+    assert_eq!(list.total, 2);
+
+    for at in 0..2 {
+        pod(
+            &list.fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "Running",
+        );
+    }
+    list.fake.state().unauthorized.clear();
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_whose_pods_answer_is_kept_is_still_past_its_share_by_its_replica_sets() {
     let budgets = Budgets {
         watches: 12,

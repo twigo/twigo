@@ -168,6 +168,8 @@ impl Reading {
         {
             changes.answered();
         }
+        let rejected = status.rejected();
+        let turned = self.status.rejected() != rejected;
         self.status = status;
         self.joined = read.state;
         self.pods_read = pods_read;
@@ -188,11 +190,17 @@ impl Reading {
             );
             started = folded.started != self.folded.started;
             self.folded = folded;
-            if let Some(lines) = &mut self.lines {
-                let chosen: Vec<_> = self.folded.chosen.iter().flatten().cloned().collect();
-                lines.want(&chosen);
-                lines.fill(&mut self.folded);
-            }
+        }
+        if let Some(lines) = &mut self.lines
+            && (fold || turned)
+        {
+            let chosen: Vec<_> = if rejected {
+                Vec::new()
+            } else {
+                self.folded.chosen.iter().flatten().cloned().collect()
+            };
+            lines.want(&chosen);
+            lines.fill(&mut self.folded);
         }
         if let Some(changes) = &mut self.changes
             && (changes.take_fresh() || started || replica_sets)

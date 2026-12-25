@@ -184,6 +184,12 @@ impl List {
     }
 }
 
+fn rejected() -> ViewState {
+    ViewState::Stale {
+        cause: ViewState::Unauthorized.refusal(),
+    }
+}
+
 fn core_resource(resource: &str) -> Gvr {
     Gvr {
         group: String::new(),
@@ -1642,7 +1648,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     secrets.until(ViewState::Ready, None).await;
     fake.state().unauthorized.insert(path.clone());
     fake.end_watches();
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     let runs = plugin.runs();
 
     let asked = fake.count(&path);
@@ -1656,14 +1662,17 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
         state.no_endpoints.insert(path.clone());
     }
     testing::wake(&core);
-    let breaks = |list: &List| matches!(list.status, Some(ViewState::Stale { cause: Some(_) }));
+    let breaks = |list: &List| {
+        matches!(&list.status, Some(ViewState::Stale { cause: Some(cause) })
+            if cause.code == ErrorCode::ServerUnavailable)
+    };
     secrets.says(breaks).await;
     {
         let mut state = fake.state();
         state.no_endpoints.clear();
         state.unauthorized.insert(path.clone());
     }
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     assert_eq!(plugin.runs(), runs + 1, "the person's");
 
     fake.state().unauthorized.clear();
@@ -1671,7 +1680,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     secrets.until(ViewState::Ready, None).await;
     fake.state().unauthorized.insert(path);
     fake.end_watches();
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     assert_eq!(plugin.runs(), runs + 3, "the person's two, and one more");
 }
 
@@ -1765,7 +1774,12 @@ async fn what_takes_a_credential_for_one_request_and_not_for_another_runs_the_pl
             pods.until(ViewState::Ready, None).await;
             (case.refuse)(&cluster.fake);
         }
-        pods.until(ViewState::Unauthorized, None).await;
+        let refused = if case.listed_first {
+            rejected()
+        } else {
+            ViewState::Unauthorized
+        };
+        pods.until(refused, None).await;
 
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(

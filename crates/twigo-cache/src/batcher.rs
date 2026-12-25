@@ -423,8 +423,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_answer_wakes_its_list_and_one_left_unacknowledged_asks_about_no_pod() {
+    async fn annotated() -> (Rig, Told) {
         let fake = Fake::default();
         fake.print_pods();
         fake.put(
@@ -455,12 +454,18 @@ mod tests {
             Some(Box::new(told.clone())),
             move |batch| sender.send((Instant::now(), batch)).is_ok(),
         );
-        let mut rig = Rig {
+        let rig = Rig {
             fake,
             _hub: hub,
             batcher,
             batches,
         };
+        (rig, told)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_wakes_its_list_and_one_left_unacknowledged_asks_about_no_pod() {
+        let (mut rig, told) = annotated().await;
         rig.batcher.set_window(0, 10, false);
         rig.until_total(1).await;
         let at = At::Failing {
@@ -482,6 +487,34 @@ mod tests {
 
         rig.batcher.ack(answered.seq);
         sleep(FLUSH * 2).await;
+        assert_eq!(told.wanted(), asked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_over_rejected_credentials_keeps_what_it_says_of_a_pod_and_asks_about_none() {
+        let (mut rig, told) = annotated().await;
+        rig.batcher.set_window(0, 10, false);
+        rig.until_total(1).await;
+        told.say("p1", "panic: boom");
+        let (_, answered) = rig.next().await;
+        rig.batcher.ack(answered.seq);
+        let asked = told.wanted();
+        assert_eq!(asked.len(), 1);
+
+        rig.fake.state().unauthorized_watches = true;
+        rig.fake.end_watches();
+        loop {
+            let (_, batch) = rig.next().await;
+            rig.batcher.ack(batch.seq);
+            assert_eq!((batch.total, batch.upserts.len()), (1, 0), "{batch:?}");
+            if matches!(batch.status, ViewState::Stale { cause: Some(_) }) {
+                break;
+            }
+        }
+        assert_eq!(told.wanted(), []);
+
+        rig.fake.state().unauthorized_watches = false;
+        rig.until_total(1).await;
         assert_eq!(told.wanted(), asked);
     }
 
@@ -585,6 +618,43 @@ mod tests {
         assert_eq!(first.joined, None, "a list of pods joins none");
         assert_eq!(first.total, 1);
         assert_eq!(first.window.unwrap().items.len(), 1, "with its rows");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_the_cluster_rejects_the_credentials_of_goes_on_in_one_batch_once_it_takes_them()
+    {
+        for relists in [false, true] {
+            let mut rig = rig().await;
+            rig.until_total(1).await;
+            rig.fake.state().unauthorized_watches = true;
+            rig.fake.end_watches();
+            loop {
+                let (_, batch) = rig.next().await;
+                rig.batcher.ack(batch.seq);
+                assert_eq!((batch.total, &batch.window), (1, &None), "{batch:?}");
+                if batch.status != (ViewState::Stale { cause: None }) {
+                    assert_eq!(
+                        batch.status,
+                        ViewState::Stale {
+                            cause: ViewState::Unauthorized.refusal()
+                        }
+                    );
+                    break;
+                }
+            }
+            sleep(Duration::from_secs(300)).await;
+            let more = rig.batches.try_recv();
+            assert!(more.is_err(), "its tries say nothing else: {more:?}");
+
+            rig.fake.add("pods", Some("a"), "p2");
+            if relists {
+                rig.fake.compact();
+            }
+            rig.fake.state().unauthorized_watches = false;
+            let (_, batch) = rig.next().await;
+            assert_eq!((&batch.status, batch.total), (&ViewState::Ready, 2));
+            assert_eq!(batch.upserts.len(), 1, "only the row that came: {batch:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

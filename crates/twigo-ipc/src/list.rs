@@ -565,9 +565,11 @@ pub enum ViewState {
     Ready,
     /// The cluster answers, and what it has is listed again.
     Relisting,
-    /// No event or bookmark in time, or the stream broke; reconnecting.
+    /// No event or bookmark in time, the stream broke, or the credentials were
+    /// rejected after a whole list; reconnecting.
     Stale {
-        /// The last failure that may pass, which each retry meets.
+        /// The last failure that may pass, which each retry meets:
+        /// `server.unauthorized` for rejected credentials.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         cause: Option<IpcError>,
@@ -576,7 +578,8 @@ pub enum ViewState {
         verb: String,
         resource: String,
     },
-    /// The credentials were rejected; the view offers to sign in.
+    /// The credentials were rejected before a whole list, so there is nothing
+    /// to show; the view offers to sign in.
     Unauthorized,
     Error {
         error: IpcError,
@@ -599,5 +602,13 @@ impl ViewState {
             ViewState::Error { error } => Some(error.clone()),
             _ => None,
         }
+    }
+
+    /// The rows are kept over rejected credentials, so what nobody asked for is
+    /// not read for them: it would be rejected too, and may run the credential
+    /// plugin.
+    pub fn rejected(&self) -> bool {
+        matches!(self, ViewState::Stale { cause: Some(cause) }
+            if cause.code == ErrorCode::ServerUnauthorized)
     }
 }
