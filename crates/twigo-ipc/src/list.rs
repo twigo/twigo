@@ -603,12 +603,4 @@ impl ViewState {
             _ => None,
         }
     }
-
-    /// The rows are kept over rejected credentials, so what nobody asked for is
-    /// not read for them: it would be rejected too, and may run the credential
-    /// plugin.
-    pub fn rejected(&self) -> bool {
-        matches!(self, ViewState::Stale { cause: Some(cause) }
-            if cause.code == ErrorCode::ServerUnauthorized)
-    }
 }

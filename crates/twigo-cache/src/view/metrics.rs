@@ -122,7 +122,7 @@ impl QueryView {
     /// sorted by a metric, which for a list of all namespaces adds the cluster: one request, with the
     /// namespaces to fall back on when it is refused (ARCHITECTURE 3.6).
     pub fn wants(&mut self, reading: bool) -> HashSet<Scope> {
-        if !reading {
+        if !reading || self.rejected {
             return HashSet::new();
         }
         let sequence = self.sequence();

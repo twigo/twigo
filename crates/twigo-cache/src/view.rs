@@ -97,6 +97,8 @@ pub struct QueryView {
     ailing: Vec<Ailing>,
     /// Somebody looks at the list.
     seen: bool,
+    /// The cluster rejected the credentials, so nothing beside the rows is read.
+    rejected: bool,
     /// The ReplicaSets a pods list grouped by workload joins, empty otherwise.
     replica_sets: Owners,
     /// By the uid of their ReplicaSet, the rows of a list grouped by workload that have one.
@@ -133,6 +135,7 @@ impl QueryView {
             reasons: None,
             ailing: Vec::new(),
             seen: true,
+            rejected: false,
             replica_sets: Owners::default(),
             made: HashMap::new(),
             used: Used::default(),
@@ -140,6 +143,10 @@ impl QueryView {
             awaiting: None,
             dirty: true,
         }
+    }
+
+    pub fn set_rejected(&mut self, rejected: bool) {
+        self.rejected = rejected;
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {

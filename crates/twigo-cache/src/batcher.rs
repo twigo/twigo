@@ -280,7 +280,9 @@ impl<S: Source> Batches for Run<S> {
             delta,
             status,
             parts,
+            rejected,
         } = self.source.drain_shown(all);
+        self.view.set_rejected(rejected);
         self.view.apply(delta);
         if let Some(join) = &mut self.join {
             if self.view.reads_join() {

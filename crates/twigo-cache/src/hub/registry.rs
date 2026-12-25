@@ -21,7 +21,7 @@ use crate::object::{Object, ObjectDecoder};
 use crate::request::Format;
 use crate::store::Item;
 use crate::table::{Row, TableDecoder};
-use crate::upstream::{self, Env, Upstream, Wait};
+use crate::upstream::{self, Env, Look, Upstream, Wait};
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -163,19 +163,20 @@ impl Hub {
         }
     }
 
-    /// What a person reads of the cluster-wide upstream of `query`, if it holds a whole list of
-    /// `cluster`.
+    /// What a person sees of the cluster-wide upstream of `query`, if it shows them a whole list
+    /// of `cluster`.
     pub(super) fn held(
         &self,
         query: &Query,
         cluster: &twigo_kube::client::Cluster,
-    ) -> Option<ViewState> {
+    ) -> Option<Look> {
         let registry = self.inner.registry();
         let upstream = registry
             .entries
             .get(&Key::cluster_wide(query))?
             .upstream::<Row>();
-        upstream.listed_in(cluster).then(|| upstream.look().0)
+        let look = upstream.listed_in(cluster).then(|| upstream.look())?;
+        look.shown.then_some(look)
     }
 
     pub(super) fn per_namespace<T: Item>(&self, key: &Key, namespaces: &[String]) -> Vec<Part<T>>

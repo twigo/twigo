@@ -136,13 +136,24 @@ impl Follower {
     /// are built, then its resources, then each time they change or what
     /// they say of the Metrics API does, which a stale version and an absent
     /// group both leave out of the resources, with the cluster named first
-    /// again whenever an edit moves the context to another, or its clients are
-    /// had after they could not be.
+    /// again whenever an edit moves the context to another, its clients are
+    /// had after they could not be, or its plugin gave another credential
+    /// after the cluster rejected one.
     pub async fn next(&mut self) -> Discovered {
         let mut wait = !matches!(self.last, None | Some(Discovered::Pending { .. }));
         loop {
             if wait {
                 self.wait().await;
+                if let (Some(cluster), Some(Discovered::Failed { error })) =
+                    (&self.named, &self.last)
+                    && self.refusal.lapsed(error)
+                {
+                    let pending = Discovered::Pending {
+                        cluster: cluster.as_str().to_owned(),
+                    };
+                    self.last = Some(pending.clone());
+                    return pending;
+                }
             }
             wait = true;
             self.burst = None;
@@ -150,6 +161,12 @@ impl Follower {
                 wait = false;
                 continue;
             };
+            // The try under way at once says what the credential that came meanwhile is worth.
+            if let Discovered::Failed { error } = &discovered
+                && self.refusal.lapsed(error)
+            {
+                continue;
+            }
             self.poll = Instant::now() + POLL;
             let served = match discovered {
                 Discovered::Ready { .. } => self.confirmed().map_or(Api::Absent, Api::of),

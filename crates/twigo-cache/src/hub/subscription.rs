@@ -12,11 +12,12 @@ use twigo_ipc::{self as ipc, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::Scope;
 use twigo_kube::client::Cluster;
 
+use super::access::Unsettled;
 use super::registry::{Guard, Spawn};
 use super::{Hub, Key, Query, STALE_FOR, failed};
 use crate::store::{Drained, Feed, Item, RowKey};
 use crate::table::{Column, Row};
-use crate::upstream::Upstream;
+use crate::upstream::{Look, Upstream};
 
 pub(super) struct Part<T> {
     pub(super) upstream: Arc<Upstream<T>>,
@@ -91,6 +92,8 @@ pub struct Shown<T> {
     /// As [`ListBatch::status`](ipc::ListBatch::status) says.
     pub status: ViewState,
     pub parts: Parts,
+    /// As [`Look::rejected`] says, of any part.
+    pub rejected: bool,
 }
 
 impl<T> Shown<T> {
@@ -184,7 +187,7 @@ impl<T: Item> Subscription<T> {
     /// [`Subscription::state`] for a person who looks at the rows: each part
     /// as [`Subscription::drain_shown`] says it.
     pub fn shown_state(&self) -> ViewState {
-        self.combined(|upstream| upstream.look().0)
+        self.combined(|upstream| upstream.look().state)
     }
 
     fn combined(&self, state: impl Fn(&Upstream<T>) -> ViewState) -> ViewState {
@@ -269,12 +272,13 @@ impl<T: Item> Subscription<T> {
     /// With `all`, every row of the parts that show comes, as after a relist.
     pub fn drain_shown(&self, all: bool) -> Shown<T> {
         let mut parts = self.inner.parts();
-        let looks: Vec<(ViewState, bool)> = parts.iter().map(|part| part.upstream.look()).collect();
+        let looks: Vec<Look> = parts.iter().map(|part| part.upstream.look()).collect();
         let mut flipped = all;
-        for (part, (_, shown)) in parts.iter_mut().zip(&looks) {
+        for (part, Look { shown, .. }) in parts.iter_mut().zip(&looks) {
             flipped |= part.showing != *shown;
             part.showing = *shown;
         }
+        let rejected = looks.iter().any(|look| look.rejected);
         let delta = drain_parts(&parts, flipped);
         let (status, count) = if parts.is_empty() {
             (self.inner.waiting(), 1)
@@ -287,8 +291,8 @@ impl<T: Item> Subscription<T> {
         let unready = parts
             .iter()
             .zip(looks)
-            .filter(|(_, (state, _))| *state != ViewState::Ready)
-            .map(|(part, (state, shown))| PartState {
+            .filter(|(_, look)| look.state != ViewState::Ready)
+            .map(|(part, Look { state, shown, .. })| PartState {
                 part: part.scope(),
                 state,
                 shown,
@@ -302,6 +306,7 @@ impl<T: Item> Subscription<T> {
                 unready,
                 omitted: self.inner.omitted().unwrap_or(0),
             },
+            rejected,
         }
     }
 
@@ -547,7 +552,20 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
     };
     let ended = async { while swapped.changed().await.is_ok() {} };
     let mut told = None;
-    let resolved = hub.resolved(&query, |waiting| {
+    let hold = || (vec![hub.hold(&key, None)], None);
+    let mut reads_held = false;
+    let resolved = hub.resolved(&query, |unsettled| {
+        let waiting = match unsettled {
+            Unsettled::Waits(waiting) => waiting,
+            Unsettled::Held => {
+                if !std::mem::replace(&mut reads_held, true)
+                    && let Some(subscription) = subscription.upgrade()
+                {
+                    subscription.set_parts(hold().0);
+                }
+                return;
+            }
+        };
         if let ViewState::Error { error } = &waiting
             && told.as_ref() != Some(error)
         {
@@ -566,7 +584,10 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
         return;
     };
     let (parts, omitted) = if resolved.allowed.is_empty() {
-        (vec![hub.hold(&key, None)], None)
+        if reads_held {
+            return;
+        }
+        hold()
     } else {
         (
             hub.per_namespace(&key, &resolved.allowed),
@@ -579,17 +600,17 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
 
 /// The state of a list from its parts' states and whether each one's rows
 /// show, as [`ListBatch::status`](ipc::ListBatch::status) says.
-pub(super) fn status(looks: &[(ViewState, bool)]) -> ViewState {
-    let (shown, unshown): (Vec<_>, Vec<_>) = looks.iter().partition(|(_, shown)| *shown);
+pub(super) fn status(looks: &[Look]) -> ViewState {
+    let (shown, unshown): (Vec<_>, Vec<_>) = looks.iter().partition(|look| look.shown);
     if !shown.is_empty() {
-        return combine(shown.into_iter().map(|(state, _)| match state {
+        return combine(shown.into_iter().map(|look| match &look.state {
             ViewState::Queued => ViewState::Stale { cause: None },
             state => state.clone(),
         }));
     }
     let (refused, on_their_way): (Vec<_>, Vec<_>) = unshown
         .into_iter()
-        .map(|(state, _)| state.clone())
+        .map(|look| look.state.clone())
         .partition(failed);
     if on_their_way.is_empty() {
         return combine(refused.into_iter());

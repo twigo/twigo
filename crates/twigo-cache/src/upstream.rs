@@ -169,9 +169,8 @@ struct Status {
     /// The cluster took none of the context's credentials, and has answered
     /// no try since. A failure that may pass says nothing of a credential.
     rejected: Option<Rejected>,
-    /// The credentials rejected before the tries since, which the person reads
-    /// until the cluster answers or others are tried: what tells them so over
-    /// the rows would else blink.
+    /// The credentials rejected before the tries somebody asked for since,
+    /// until the cluster answers.
     told: Option<Rejected>,
 }
 
@@ -209,6 +208,20 @@ impl Status {
     }
 }
 
+/// What a person sees of an upstream, which outlives credentials the cluster
+/// rejects: its rows stay, and until the cluster answers or the context has
+/// another credential they go on reading the refusal, through each try, since
+/// what tells them so would else blink.
+pub struct Look {
+    pub state: ViewState,
+    /// Whether its rows show.
+    pub shown: bool,
+    /// The cluster rejected the credentials and has answered no try since, so
+    /// a reader sends nothing that nobody asked for: it would be rejected too,
+    /// and may run the credential plugin.
+    pub rejected: bool,
+}
+
 impl<T: Item> Upstream<T> {
     pub fn new() -> Self {
         Self {
@@ -244,22 +257,27 @@ impl<T: Item> Upstream<T> {
         (self.current(), status.listed)
     }
 
-    /// The state a person reads of it, and whether its rows show: they stay
-    /// over rejected credentials, `stale` for that.
-    pub fn look(&self) -> (ViewState, bool) {
+    pub fn look(&self) -> Look {
         let status = self.status();
-        let state = self.current();
-        let rejected = match &state {
-            ViewState::Unauthorized => status.listed,
-            ViewState::Stale { .. } => status.told.is_some(),
-            _ => false,
+        let rejected = status.rejected.as_ref().or(status.told.as_ref());
+        let refused = rejected.is_some_and(|it| !it.replaced());
+        let state = match self.current() {
+            ViewState::Unauthorized if status.listed => ViewState::Stale {
+                cause: refused.then(|| ViewState::Unauthorized.refusal()).flatten(),
+            },
+            ViewState::Unauthorized if !refused => ViewState::Connecting { cause: None },
+            ViewState::Stale { .. } | ViewState::Queued if refused && status.told.is_some() => {
+                ViewState::Stale {
+                    cause: ViewState::Unauthorized.refusal(),
+                }
+            }
+            state => state,
         };
-        if rejected {
-            let cause = ViewState::Unauthorized.refusal();
-            return (ViewState::Stale { cause }, true);
+        Look {
+            shown: status.listed && state.refusal().is_none(),
+            state,
+            rejected: rejected.is_some(),
         }
-        let shown = status.listed && state.refusal().is_none();
-        (state, shown)
     }
 
     /// The store has held a whole list of the cluster it reaches since the
@@ -593,7 +611,10 @@ where
             if before.is_some_and(|before| before != clients.build()) {
                 // Rebuilt clients may reach another server.
                 next = Next::List;
-                self.upstream.update(Status::again);
+                self.upstream.update(|status| {
+                    status.again();
+                    status.told = None;
+                });
             }
             let tried = Rejected::new(&clients);
             // Before the mark is read, so none who asks falls between.
@@ -614,17 +635,17 @@ where
                     if quiet {
                         // A server or proxy that ends watches at once must
                         // not have them reopened at once.
-                        self.interrupted(&clients, None);
+                        self.interrupted(None);
                         self.pause(&clients).await;
                     }
                     next
                 }
                 Outcome::Retired(next) => {
-                    self.interrupted(&clients, None);
+                    self.interrupted(None);
                     next
                 }
                 Outcome::Idle { next, connection } => {
-                    self.interrupted(&clients, None);
+                    self.interrupted(None);
                     tokio::select! {
                         () = clients.connections().abandoned() => {}
                         _ = answers(&clients, &connection) => {}
@@ -633,7 +654,7 @@ where
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
                 Outcome::NoColumns(next) => {
-                    self.interrupted(&clients, None);
+                    self.interrupted(None);
                     self.pause(&clients).await;
                     next
                 }
@@ -661,7 +682,7 @@ where
                             Next::List
                         }
                         Failure::Transient(cause) => {
-                            self.interrupted(&clients, Some(cause));
+                            self.interrupted(Some(cause));
                             self.pause(&clients).await;
                             next
                         }
@@ -974,14 +995,13 @@ where
     /// but the one refused.
     /// `cause` is the failure that broke it, when one did; it replaces the
     /// last one, which stays till then.
-    fn interrupted(&self, clients: &Clients, cause: Option<IpcError>) {
+    fn interrupted(&self, cause: Option<IpcError>) {
         self.upstream.update(|status| {
             if status.rejected.as_ref().is_some_and(|it| !it.replaced()) {
                 return;
             }
             status.phase = Phase::Stale;
             status.cause = cause.or(status.cause.take());
-            status.told.take_if(|it| !it.of(clients) || it.replaced());
         });
     }
 

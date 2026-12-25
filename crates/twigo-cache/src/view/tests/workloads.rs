@@ -72,6 +72,7 @@ pub(super) fn read(pods: Option<Delta<Row>>, replica_sets: Option<Delta<Row>>) -
         state: PodsJoin::Read,
         status: ViewState::Ready,
         settled: true,
+        rejected: false,
     }
 }
 

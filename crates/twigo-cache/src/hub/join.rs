@@ -11,11 +11,12 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use futures::FutureExt;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, Part, Parts, PodsJoin, ViewState};
 use twigo_kinds::{PODS, REPLICA_SETS, Reach};
 
+use super::access::Unsettled;
 use super::{Delta, Hub, Query, RowFormat, Shown, Subscription, combine};
 use crate::request::Selectors;
 use crate::table::Row;
@@ -91,6 +92,8 @@ pub struct Read {
     /// What it reads has listed or been refused, so nothing more is on its way; true where it
     /// reads none.
     pub settled: bool,
+    /// As [`Shown::rejected`] says, of what it reads.
+    pub rejected: bool,
 }
 
 pub struct Join {
@@ -131,6 +134,7 @@ impl Join {
                     ViewState::Ready
                 },
                 settled: !opening,
+                rejected: false,
             };
         };
         let replica_sets = held
@@ -153,12 +157,14 @@ impl Join {
         };
         let status = combine(read().map(|shown| shown.status.clone()));
         let settled = read().all(Shown::settled);
+        let rejected = read().any(|shown| shown.rejected);
         Read {
             pods: pods.map(|shown| without(shown.delta, &self.unowned)),
             replica_sets: replica_sets.map(|shown| shown.delta),
             state: self.state.clone(),
             status,
             settled,
+            rejected,
         }
     }
 
@@ -409,9 +415,16 @@ impl Hub {
         share: usize,
         refuse: &watch::Sender<Option<IpcError>>,
     ) -> bool {
-        let waits = |waiting: ViewState| {
-            refuse.send_replace(waiting.refusal());
-        };
-        self.resolved(query, waits).await.allowed.len() > share
+        let held = Notify::new();
+        let resolved = self.resolved(query, |unsettled| match unsettled {
+            Unsettled::Waits(waiting) => {
+                refuse.send_replace(waiting.refusal());
+            }
+            Unsettled::Held => held.notify_one(),
+        });
+        tokio::select! {
+            resolved = resolved => resolved.allowed.len() > share,
+            () = held.notified() => false,
+        }
     }
 }

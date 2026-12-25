@@ -92,6 +92,8 @@ pub(crate) struct Reading {
     /// The pods and the ReplicaSets have listed, in every namespace or in those the cluster did
     /// not refuse, so a pod's workload is known.
     pods_read: bool,
+    /// As [`Shown::rejected`] says, of what it reads.
+    rejected: bool,
     settled: bool,
     folded: Folded,
     /// The reads of the lines under the causes, which only an open attention makes.
@@ -131,6 +133,7 @@ impl Reading {
             status: ViewState::Connecting { cause: None },
             joined: PodsJoin::Read,
             pods_read: false,
+            rejected: false,
             settled: false,
             folded: Folded::default(),
             lines,
@@ -168,8 +171,8 @@ impl Reading {
         {
             changes.answered();
         }
-        let rejected = status.rejected();
-        let turned = self.status.rejected() != rejected;
+        let rejected = deployments.rejected || read.rejected;
+        let turned = std::mem::replace(&mut self.rejected, rejected) != rejected;
         self.status = status;
         self.joined = read.state;
         self.pods_read = pods_read;

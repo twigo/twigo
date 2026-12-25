@@ -120,6 +120,14 @@ impl Refusal {
         why
     }
 
+    /// Whether what the reader `said` last is this refusal and the plugin has given another
+    /// credential since.
+    pub fn lapsed(&self, said: &IpcError) -> bool {
+        self.stands
+            .as_ref()
+            .is_some_and(|(refused, why)| why == said && refused.rejected.replaced())
+    }
+
     /// Whether the last try was refused, so that the next waits as [`Refusal::wait`] does.
     pub fn waits(&self) -> bool {
         self.waits
