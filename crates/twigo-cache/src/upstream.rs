@@ -132,6 +132,8 @@ pub(crate) struct Upstream<T> {
     watching: AtomicBool,
     /// A new subscription cuts short the wait of a part that RBAC refused.
     retry: Notify,
+    /// The person cuts short the pause after any failure.
+    now: Notify,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +169,9 @@ struct Status {
     /// The cluster took none of the context's credentials, and has answered
     /// no try since. A failure that may pass says nothing of a credential.
     rejected: Option<Rejected>,
+    /// The try under way follows rejected credentials, which the person reads
+    /// until it ends: what tells them so over the rows would else blink.
+    after_rejected: bool,
 }
 
 impl Status {
@@ -175,12 +180,22 @@ impl Status {
     /// is stale until the cluster answers it.
     fn again(&mut self) {
         self.cause = None;
+        self.after_rejected |= self.phase == Phase::Unconnected(ViewState::Unauthorized);
         self.rejected = None;
         self.phase = if self.listed {
             Phase::Stale
         } else {
             Phase::Connecting
         };
+    }
+
+    /// Somebody asks for what waits for its clients, or for credentials the
+    /// cluster takes.
+    fn asked(&mut self) {
+        if matches!(self.phase, Phase::Unconnected(_)) {
+            self.again();
+        }
+        self.rejected = None;
     }
 
     /// The cluster answers, and what it has is still to be listed again.
@@ -202,10 +217,12 @@ impl<T: Item> Upstream<T> {
                 reached: None,
                 cause: None,
                 rejected: None,
+                after_rejected: false,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
             retry: Notify::new(),
+            now: Notify::new(),
         }
     }
 
@@ -222,6 +239,24 @@ impl<T: Item> Upstream<T> {
     pub fn standing(&self) -> (ViewState, bool) {
         let status = self.status();
         (self.current(), status.listed)
+    }
+
+    /// The state a person reads of it, and whether its rows show: they stay
+    /// over rejected credentials, `stale` for that.
+    pub fn look(&self) -> (ViewState, bool) {
+        let status = self.status();
+        let state = self.current();
+        let rejected = match &state {
+            ViewState::Unauthorized => status.listed,
+            ViewState::Stale { .. } => status.after_rejected,
+            _ => false,
+        };
+        if rejected {
+            let cause = ViewState::Unauthorized.refusal();
+            return (ViewState::Stale { cause }, true);
+        }
+        let shown = status.listed && state.refusal().is_none();
+        (state, shown)
     }
 
     /// The store has held a whole list of the cluster it reaches since the
@@ -257,13 +292,15 @@ impl<T: Item> Upstream<T> {
     /// about to make, as [`Upstream::restart`] does, and makes it now, so a
     /// plugin trusted since is not read as untrusted again.
     pub fn retry(&self) {
-        self.update(|status| {
-            if matches!(status.phase, Phase::Unconnected(_)) {
-                status.again();
-            }
-            status.rejected = None;
-        });
+        self.update(Status::asked);
         self.retry.notify_waiters();
+    }
+
+    /// [`Upstream::retry`] for a person who does not wait: it ends the pause
+    /// after a failure that may pass too, which new subscriptions leave be.
+    pub fn retry_now(&self) {
+        self.retry();
+        self.now.notify_waiters();
     }
 
     /// The state of a run about to start, set before it does, so nobody
@@ -309,6 +346,9 @@ impl<T: Item> Upstream<T> {
         change(&mut status);
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
+        }
+        if status.phase != Phase::Stale || status.cause.is_some() {
+            status.after_rejected = false;
         }
         if matches!(
             status.phase,
@@ -994,7 +1034,7 @@ where
         });
         tokio::select! {
             biased;
-            () = asked => self.upstream.update(Status::again),
+            () = asked => self.upstream.update(Status::asked),
             () = rejected.wait(clients) => {}
         }
     }
@@ -1008,7 +1048,11 @@ where
     }
 
     async fn pause(&mut self, clients: &Clients) {
-        rest(clients, self.delay()).await;
+        let upstream = Arc::clone(&self.upstream);
+        tokio::select! {
+            () = rest(clients, self.delay()) => {}
+            () = upstream.now.notified() => {}
+        }
     }
 
     fn delay(&mut self) -> Duration {

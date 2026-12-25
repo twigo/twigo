@@ -1712,6 +1712,37 @@ async fn resources_say_why_the_sign_in_failed_until_one_succeeds() {
 }
 
 #[tokio::test]
+async fn a_cluster_asked_again_answers_whatever_waited_and_says_whether_it_takes_requests() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.state().serve("", "pods", "Pod");
+    fake.add("pods", Some("a"), "p1");
+    let paths = [RESOURCES, SECRETS, "/api/v1/namespaces/a/pods", "/version"];
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut listed = List::open(&core, &main, "secrets", &["a"]).await;
+    listed.until(ViewState::Ready, None).await;
+    answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    listed.until(rejected(), None).await;
+    let mut resources = follow(&core, &main).await;
+    assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
+    let mut unlisted = List::open(&core, &main, "pods", &["a"]).await;
+    unlisted.until(ViewState::Unauthorized, None).await;
+
+    let refused = core.retry("kind-p").await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ServerUnauthorized);
+    unlisted.until(ViewState::Unauthorized, None).await;
+
+    answer(fake, &paths, None);
+    core.retry("kind-p").await.unwrap();
+    listed.until(ViewState::Ready, None).await;
+    unlisted.until(ViewState::Ready, None).await;
+    serves(&mut resources, "pods").await;
+}
+
+#[tokio::test]
 async fn resources_say_why_they_were_refused_where_the_next_credential_has_run_out() {
     let plugin = Plugin::new(r#"{"token":"t","expirationTimestamp":"2020-01-01T00:00:00Z"}"#);
     let cluster = refusing(RESOURCES);

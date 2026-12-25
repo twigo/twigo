@@ -8,7 +8,7 @@ use twigo_core::Window;
 use twigo_ipc::command::{
     AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, AttentionAck,
     AttentionClose, AttentionOpen, AttentionQueryOnce, ClusterVersionGet, CommandCancel,
-    CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
+    CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextRetry, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DebugContainersGet, DiagnosticsLog, DraftDismiss,
     DraftOpen, ExecReviewGet, ExecTrust, ForwardPortsGet, ForwardRemove, ForwardResume,
     ForwardStart, ForwardStop, ForwardsWatch, HelmCompare, HelmListSubscribe, HelmReleaseAck,
@@ -136,6 +136,7 @@ of_a_context! {
     SpaceClose => space_close,
     ClusterVersionGet => cluster_version,
     NamespacesList => namespaces,
+    ContextRetry => retry,
     ContextSignIn => sign_in,
     ContextSignInCancel => cancel_sign_in,
 }

@@ -94,6 +94,21 @@ impl Followers {
         *held = Arc::downgrade(&followed);
         followed
     }
+
+    /// Has the context's follower, if it has one, fetch again at once if its last fetch failed.
+    pub fn retry_now(&self, context: &str) {
+        let slot = self
+            .contexts
+            .lock()
+            .expect("followers lock")
+            .get(&ContextName::new(context))
+            .cloned();
+        if let Some(followed) =
+            slot.and_then(|slot| live(&slot.followed.lock().expect("followed lock")))
+        {
+            followed.retry.ask();
+        }
+    }
 }
 
 /// The follower `held` names, unless it is gone or ended.

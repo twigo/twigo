@@ -119,6 +119,20 @@ struct Key {
 }
 
 impl Key {
+    /// The upstream that reads `query` in every namespace.
+    fn cluster_wide(query: &Query) -> Self {
+        Key {
+            context: ContextName::new(&query.context),
+            resource: query.resource.clone(),
+            format: match query.format {
+                RowFormat::Table => Format::Table,
+                RowFormat::Metadata => Format::Metadata,
+            },
+            scope: Scope::Cluster,
+            selectors: query.selectors.clone(),
+        }
+    }
+
     fn with_scope(&self, scope: Scope) -> Self {
         Key {
             scope,
@@ -215,17 +229,7 @@ impl Hub {
         for namespace in &query.namespaces {
             segment(namespace)?;
         }
-        let format = match query.format {
-            RowFormat::Table => Format::Table,
-            RowFormat::Metadata => Format::Metadata,
-        };
-        let key = Key {
-            context: ContextName::new(&query.context),
-            resource: query.resource.clone(),
-            format,
-            scope: Scope::Cluster,
-            selectors: query.selectors.clone(),
-        };
+        let key = Key::cluster_wide(&query);
         // A cluster-scoped resource has no namespaces to filter by, and a
         // namespace named twice gets one part.
         let mut namespaces = if query.resource.namespaced {

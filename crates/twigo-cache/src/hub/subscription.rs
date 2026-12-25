@@ -184,7 +184,7 @@ impl<T: Item> Subscription<T> {
     /// [`Subscription::state`] for a person who looks at the rows: each part
     /// as [`Subscription::drain_shown`] says it.
     pub fn shown_state(&self) -> ViewState {
-        self.combined(|upstream| look(upstream).0)
+        self.combined(|upstream| upstream.look().0)
     }
 
     fn combined(&self, state: impl Fn(&Upstream<T>) -> ViewState) -> ViewState {
@@ -269,7 +269,7 @@ impl<T: Item> Subscription<T> {
     /// With `all`, every row of the parts that show comes, as after a relist.
     pub fn drain_shown(&self, all: bool) -> Shown<T> {
         let mut parts = self.inner.parts();
-        let looks: Vec<(ViewState, bool)> = parts.iter().map(|part| look(&part.upstream)).collect();
+        let looks: Vec<(ViewState, bool)> = parts.iter().map(|part| part.upstream.look()).collect();
         let mut flipped = all;
         for (part, (_, shown)) in parts.iter_mut().zip(&looks) {
             flipped |= part.showing != *shown;
@@ -394,22 +394,6 @@ impl<T> SubscriptionInner<T> {
         };
         if changed {
             self.swapped.send_modify(|swaps| *swaps += 1);
-        }
-    }
-}
-
-/// The state a person reads of a part, and whether its rows show.
-fn look<T: Item>(upstream: &Upstream<T>) -> (ViewState, bool) {
-    match upstream.standing() {
-        (state @ ViewState::Unauthorized, true) => (
-            ViewState::Stale {
-                cause: state.refusal(),
-            },
-            true,
-        ),
-        (state, listed) => {
-            let shown = listed && !failed(&state);
-            (state, shown)
         }
     }
 }

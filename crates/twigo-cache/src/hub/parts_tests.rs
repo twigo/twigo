@@ -459,6 +459,103 @@ async fn a_list_that_borrows_its_rows_keeps_them_while_the_credentials_are_rejec
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_asked_again_says_its_credentials_are_rejected_until_the_cluster_answers() {
+    let fake = Fake::default();
+    pods_in(&fake, &["a"]);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut list = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut list).await;
+    fake.state().unauthorized.insert(PODS_A.to_owned());
+    fake.end_watches();
+    until(&mut list, |state| *state == ViewState::Unauthorized).await;
+
+    fake.state().unauthorized_takes = Duration::from_secs(5);
+    let mut mirror = Mirror::default();
+    for asked in ["a new list", "the person", "both"] {
+        let tries = fake.count(PODS_A);
+        let _held = match asked {
+            "the person" => None,
+            _ => Some(hub.rows(query(&["a"])).await.unwrap()),
+        };
+        if asked != "a new list" {
+            hub.retry_now("kind-test");
+        }
+        for second in 0..8 {
+            mirror.read(&list);
+            assert_eq!(mirror.status, Some(rejected()), "{asked}, {second} s");
+            assert_eq!(mirror.names(), ["p-a"]);
+            assert!(!list.state().rejected(), "what acts hears no old refusal");
+            sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(fake.count(PODS_A) - tries, 1, "{asked}");
+    }
+
+    fake.state().unauthorized.clear();
+    hub.retry_now("kind-test");
+    ready(&mut list).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_person_waits_out_no_pause_of_a_list() {
+    for namespaces in [&["a"][..], &[]] {
+        let fake = Fake::default();
+        fake.allow(None, "list", "pods");
+        pods_in(&fake, &["a"]);
+        fake.state().refused = true;
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let mut list = hub.rows(query(namespaces)).await.unwrap();
+        sleep(Duration::from_secs(60)).await;
+        fake.state().refused = false;
+        let start = Instant::now();
+        hub.retry_now("another");
+        settle().await;
+        assert!(
+            !list.listed(),
+            "{namespaces:?}: it asks for its own context"
+        );
+        hub.retry_now("kind-test");
+        ready(&mut list).await;
+        assert!(
+            start.elapsed() < Duration::from_millis(100),
+            "{namespaces:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_namespaces_show_the_rows_held_while_new_credentials_are_rejected_too() {
+    for (cluster, shows) in [("one", vec!["p-a"]), ("another", vec![])] {
+        let fake = Fake::default();
+        fake.allow(None, "list", "pods");
+        pods_in(&fake, &["a"]);
+        let first = fake.clients_reaching(Budgets::default(), "one");
+        let (hub, switch) = switching(&first, fake.clients_reaching(Budgets::default(), cluster));
+        let mut held = hub.rows(query(&[])).await.unwrap();
+        ready(&mut held).await;
+        fake.state().unauthorized.insert("/api/v1/pods".to_owned());
+        fake.state()
+            .reviews_fail
+            .insert(None, StatusCode::UNAUTHORIZED);
+        switch();
+        until(&mut held, |state| *state == ViewState::Unauthorized).await;
+
+        let mut list = hub.rows(query(&[])).await.unwrap();
+        until(&mut list, |state| *state == ViewState::Unauthorized).await;
+        let mut mirror = Mirror::default();
+        mirror.read(&list);
+        assert_eq!(mirror.names(), shows, "{cluster}");
+
+        fake.state().unauthorized.clear();
+        fake.state().reviews_fail.clear();
+        hub.retry_now("kind-test");
+        until_shown(&mut list, &mut mirror, |m| {
+            m.names() == ["p-a"] && m.status == Some(ViewState::Ready)
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_has_the_columns_of_a_part_that_has_not_listed_yet() {
     let fake = Fake::default();
     pods_in(&fake, &["a"]);

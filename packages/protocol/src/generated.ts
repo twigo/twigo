@@ -3299,6 +3299,7 @@ export type Commands = {
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };
+  context_retry: { request: string; response: null; message: null };
   context_sign_in: { request: string; response: null; message: null };
   context_sign_in_cancel: { request: string; response: null; message: null };
   exec_review: { request: null; response: ExecReview; message: null };
