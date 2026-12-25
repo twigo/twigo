@@ -385,6 +385,16 @@ pub struct Window {
     pub items: Vec<Item>,
 }
 
+impl Window {
+    /// The rows among its items, in their order.
+    pub fn rows(&self) -> impl Iterator<Item = &RowId> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Row(id) => Some(id),
+            Item::Group { .. } | Item::Caption { .. } => None,
+        })
+    }
+}
+
 /// One item of a list's sequence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged)]

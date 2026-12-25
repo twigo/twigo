@@ -458,14 +458,9 @@ fn the_query_cases_pass() {
                 unready: Vec::new(),
             };
             let batch = view.batch(1, ViewState::Ready, whole).unwrap();
-            let items = &batch.window.as_ref().unwrap().items;
-            let ids: Vec<&str> = items
-                .iter()
-                .filter_map(|item| match item {
-                    Item::Row(id) => Some(id.0.as_str()),
-                    Item::Group { .. } | Item::Caption { .. } => None,
-                })
-                .collect();
+            let window = batch.window.as_ref().unwrap();
+            let items = &window.items;
+            let ids: Vec<&str> = window.rows().map(|id| id.0.as_str()).collect();
             let names: Vec<&str> = batch
                 .columns
                 .as_ref()
