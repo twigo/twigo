@@ -112,7 +112,7 @@ Findings that belong to no step yet.
     - A Linux desktop: the sampler has no branch for WebKitGTK, whose processes are the app's children, and Xvfb in Docker says nothing about a desktop ([bench](docs/bench.md#what-is-left)).
     - A slower machine: every run so far is on an Apple M4 Max, and no other machine was at hand.
     - A 120 Hz display: every run so far was on a display whose frame the report read as 16 to 17 ms.
-- The grid's row actions (`packages/ui/src/grid/DataGrid.tsx`):
+- The grid's row actions (`row.tsx` and `DataGrid.tsx` in `packages/ui/src/grid`):
   - Shift+Tab no longer stops on the menu button of a row without the cursor, which mounts once the focus is on that row.
   - WebView2 may fire `focusout` when the window deactivates, which would unmount a focused menu button of a row without the cursor; not verified, matters once Windows ships (D2).
   - The menu key and Shift+F10 on the focused grid open no row menu: the context-menu trigger wraps only the rows' container inside the grid (`ActionContextMenu` in `DataGrid.tsx`), and the key's `contextmenu` event is aimed at the focused element, the grid.
