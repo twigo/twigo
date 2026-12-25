@@ -26,8 +26,7 @@ import {
   byHealth,
   columnRule,
   HEALTH,
-  healthValues,
-  statusColumn,
+  hasHealth,
   type Health,
 } from "../columns";
 import { servedAs } from "../discovery";
@@ -126,11 +125,11 @@ function Actions({
     Math.max(0, states.stripMin(uri) - kept),
   );
   const { gvr } = input;
-  const column = statusColumn(gvr);
   const shows = list !== undefined && showsRows(list.status);
-  const counts = column && list && byHealth(gvr, column, list.counts);
+  const counts =
+    list && hasHealth(list.columns) ? byHealth(list.counts) : undefined;
   const health = states.health(uri);
-  const picked = health === null ? undefined : (health?.health ?? input.health);
+  const picked = health === null ? undefined : (health ?? input.health);
   const preset = presets.get(gvr);
   const groupable = (list?.columns ?? []).filter(
     (candidate) => columnRule(gvr, candidate).groups,
@@ -143,7 +142,7 @@ function Actions({
   const kind =
     found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
   const notes = list ? listNotes(list, gvr) : [];
-  const rows = list && rowsOf(list, gvr, kind);
+  const rows = list && rowsOf(list, kind);
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
 
@@ -154,26 +153,20 @@ function Actions({
           value: "all",
           label: "All",
           // Counts come before the health filter, so they sum to every row.
-          count: counts.ok.count + counts.warn.count + counts.error.count,
+          count: list?.counts.reduce((sum, { count }) => sum + count, 0),
           digits: digits.all,
         },
         ...ORDER.map((health) => ({
           value: health,
           label: HEALTH[health].title,
-          count: counts[health].count,
+          count: counts[health],
           digits: digits[health],
           ...(health !== "ok" && { tone: health }),
         })),
       ]
     : [];
   const choose = (value: Health | "all") => {
-    if (!counts) return;
-    states.setHealth(
-      uri,
-      value === "all"
-        ? null
-        : { health: value, values: healthValues(counts[value]) },
-    );
+    states.setHealth(uri, value === "all" ? null : value);
   };
   const text = states.text(uri) ?? input.text ?? "";
   const current = items.find((item) => item.value === (picked ?? "all"));

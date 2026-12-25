@@ -51,9 +51,9 @@ function Since({ text, received }: { text: string; received: string }) {
 
 /**
  * A cell by its column's rule (ARCHITECTURE 4.4): data stays near-monochrome.
- * `tone` is the row's, from its health column: a row has one alarm, so a
- * ratio beside a toned status is plain, and `alarmed` says that the row has
- * its alarm already (`raisesAlarm`). `finished` says that the row's object
+ * `tone` is the row's, from its health. A row has one alarm: a ratio beside a
+ * toned status word (`statusToned`) is plain, and `alarmed` says that the row
+ * has its alarm already (`raisesAlarm`). `finished` says that the row's object
  * ran to completion, so its ratio is not short.
  */
 export function CellView({
@@ -62,6 +62,7 @@ export function CellView({
   tone: rowTone,
   alarmed,
   finished,
+  statusToned,
   problem,
 }: {
   row: Row;
@@ -69,7 +70,8 @@ export function CellView({
   tone: Tone | undefined;
   alarmed: boolean;
   finished: boolean;
-  /** The code in the row's Problem column: why its object cannot be read, which its health column says in place of its word, or why a request for it failed, which a mark beside the word says. */
+  statusToned: boolean;
+  /** The code in the row's Problem column: why its object cannot be read, which its status says in place of its word, or why a request for it failed, which a mark beside the word says. */
   problem?: string | undefined;
 }) {
   const { rule } = column;
@@ -95,7 +97,7 @@ export function CellView({
     case "name":
       return <ObjectName name={text} generated={row.generated} />;
     case "status": {
-      if (rule.health && problem !== undefined && text === UNREADABLE)
+      if (rule.word && problem !== undefined && text === UNREADABLE)
         return <ProblemWord code={problem} />;
       const tone = rule.tone?.(text);
       const merged = column.merged && (
@@ -107,6 +109,7 @@ export function CellView({
               tone={rowTone}
               alarmed={alarmed}
               finished={finished}
+              statusToned={statusToned}
             />
           </span>{" "}
         </>
@@ -134,7 +137,7 @@ export function CellView({
           )}
         </StatusLabel>
       );
-      return rule.health && problem !== undefined ? (
+      return rule.word && problem !== undefined ? (
         <RequestFailed code={problem} what="this release's latest revision">
           {shown}
         </RequestFailed>
@@ -149,7 +152,7 @@ export function CellView({
             {text}
           </TonedText>
         );
-      if (!finished && rule.tone?.(text) && rowTone === undefined)
+      if (!finished && !statusToned && rule.tone?.(text))
         return <TonedText tone="warn">{text}</TonedText>;
       return rule.recedes && rowTone === undefined ? (
         <span className="text-support">{text}</span>

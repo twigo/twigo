@@ -41,12 +41,11 @@ import {
   byHealth,
   columnRule,
   HEALTH,
-  healthValues,
+  HEALTH_COLUMN,
   problemColumn,
   problemOf,
   rowFinished,
   rowTone,
-  statusColumn,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
 import { inText, kindIcon } from "../kinds";
@@ -144,10 +143,9 @@ function Grid({
   const preset = useSyncExternalStore(presets.changes.subscribe, () =>
     presets.get(gvr),
   );
-  const countBy = useMemo(() => statusColumn(gvr), [gvr]);
   const text = states.text(uri) ?? input.text ?? "";
   const health = states.health(uri);
-  const picked = health === null ? undefined : (health?.health ?? input.health);
+  const picked = health === null ? undefined : (health ?? input.health);
   const collapsed = states.collapsed(uri);
   const query = listQuery({
     space: input.space,
@@ -158,14 +156,13 @@ function Grid({
     text: text === "" ? null : text,
     columns: readColumns(preset.columns, measures.get(input.space, gvr), text),
     sort: states.sort(uri),
-    countBy,
+    countBy: HEALTH_COLUMN,
     groupBy: preset.group
       ? { column: preset.group, closed: false, toggled: [...collapsed].sort() }
       : null,
-    values:
-      countBy && health?.values
-        ? { column: countBy, values: [...health.values] }
-        : null,
+    values: picked
+      ? { column: HEALTH_COLUMN, values: [...HEALTH[picked].values] }
+      : null,
   });
   const {
     snapshot,
@@ -179,24 +176,6 @@ function Grid({
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);
   const visible = useVisible();
-  // The rows on screen as one string: churn refreshes a picked health's
-  // values without reordering anything, so they stand as their healths.
-  const showing = JSON.stringify(
-    shown && {
-      ...shown,
-      values:
-        shown.values &&
-        Object.values(
-          byHealth(
-            gvr,
-            shown.values.column,
-            shown.values.values.map((value) => ({ value, count: 1 })),
-          ),
-        )
-          .filter((health) => health.count > 0)
-          .map((health) => health.health),
-    },
-  );
   const [grid, setGrid] = useState<HTMLElement | null>(null);
   const width = useWidth(grid);
   // Rust groups nothing by a column the list lacks, such as Namespace in
@@ -281,11 +260,11 @@ function Grid({
   const decide = useMemo(
     () =>
       decideRows(
-        (row) => rowTone(gvr, countBy, snapshot.columns, row),
-        (row) => rowFinished(gvr, countBy, snapshot.columns, row),
+        (row) => rowTone(snapshot.columns, row),
+        (row) => rowFinished(snapshot.columns, row),
         columns,
       ),
-    [gvr, countBy, snapshot.columns, columns],
+    [snapshot.columns, columns],
   );
   const problemAt = useMemo(
     () => problemColumn(gvr, snapshot.columns),
@@ -295,7 +274,7 @@ function Grid({
     (row: Row, column: GridColumn) => {
       const shownColumn = byName.get(column.id);
       if (!shownColumn) return undefined;
-      const { tone, alarmed, finished } = decide(row);
+      const { tone, alarmed, finished, statusToned } = decide(row);
       return (
         <CellView
           row={row}
@@ -303,8 +282,9 @@ function Grid({
           tone={tone}
           alarmed={alarmed}
           finished={finished}
+          statusToned={statusToned}
           problem={
-            shownColumn.rule.health ? problemOf(problemAt, row) : undefined
+            shownColumn.rule.word ? problemOf(problemAt, row) : undefined
           }
         />
       );
@@ -364,16 +344,7 @@ function Grid({
       counts: snapshot.counts,
       joined: snapshot.joined,
     });
-    // A picked health stands for the status values it had when the counts
-    // last came, so new values of that health join it.
-    if (countBy && picked && showsRows(snapshot.status)) {
-      const counts = byHealth(gvr, countBy, snapshot.counts);
-      states.setHealth(uri, {
-        health: picked,
-        values: healthValues(counts[picked]),
-      });
-    }
-  }, [statuses, states, uri, title, shown, gvr, countBy, snapshot, picked]);
+  }, [statuses, uri, title, shown, snapshot]);
   useEffect(
     () => () => {
       statuses.set(uri, undefined);
@@ -517,19 +488,12 @@ function Grid({
         states.setSort(uri, sort);
       }}
       runs={runs}
-      query={showing}
+      query={JSON.stringify(shown)}
       item={item}
       indexOf={indexOf}
       onRange={onRange}
       cell={cell}
-      group={(group) => (
-        <GroupHeader
-          group={group}
-          gvrTitle={title}
-          countBy={countBy}
-          input={input}
-        />
-      )}
+      group={(group) => <GroupHeader group={group} gvrTitle={title} />}
       onToggle={(id) => {
         const group = groupOf(id);
         if (group !== undefined) states.toggleGroup(uri, group);
@@ -584,7 +548,9 @@ function Grid({
             snapshot.columns
               .filter((column) => {
                 const rule = columnRule(gvr, column);
-                return column.name !== "Name" && !rule.problem && !rule.joined;
+                return (
+                  column.name !== "Name" && !rule.problem && !rule.internal
+                );
               })
               .map((column) => ({
                 id: column.name,
@@ -654,17 +620,11 @@ function Grid({
 function GroupHeader({
   group,
   gvrTitle,
-  countBy,
-  input,
 }: {
   group: RowGroup;
   gvrTitle: string;
-  countBy: string | undefined;
-  input: ListInput;
 }) {
-  const counts = countBy
-    ? byHealth(input.gvr, countBy, group.counts)
-    : undefined;
+  const counts = byHealth(group.counts);
   return (
     <>
       <span className="truncate font-semibold text-content">
@@ -673,16 +633,14 @@ function GroupHeader({
       <span className="text-support">
         <Count value={group.rows} /> {inText(gvrTitle)}
       </span>
-      {counts &&
-        (["error", "warn"] as const)
-          .filter((health) => counts[health].count > 0)
-          .map((health) => (
-            <span key={health} className="inline-flex items-center gap-1.5">
-              <StatusDot tone={health} />
-              <Count value={counts[health].count} tone={health} />{" "}
-              {HEALTH[health].name}
-            </span>
-          ))}
+      {(["error", "warn"] as const)
+        .filter((health) => counts[health] > 0)
+        .map((health) => (
+          <span key={health} className="inline-flex items-center gap-1.5">
+            <StatusDot tone={health} />
+            <Count value={counts[health]} tone={health} /> {HEALTH[health].name}
+          </span>
+        ))}
     </>
   );
 }

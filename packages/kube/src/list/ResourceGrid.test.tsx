@@ -15,6 +15,7 @@ import {
   firstBatch,
   listBatch,
   POD_COLUMNS,
+  podRow,
   row,
   settings,
   type FakeBackend,
@@ -973,78 +974,30 @@ test("a health picked while j waits for its row drops the move", async () => {
   expect(selected.filter((name) => name !== first)).toEqual([]);
 });
 
-function warnBatch(ids: readonly string[], creating: number) {
-  return firstBatch(
-    [
-      { name: "Name", kind: "string", priority: 0 },
-      { name: "Status", kind: "string", priority: 0 },
-    ],
-    ids.map((id) => row(id, [id, "Pending"])),
-    {
-      total: IDS.length,
-      runs: [rowRun(IDS.length)],
-      counts: [
-        { value: "Pending", count: IDS.length },
-        ...(creating > 0
-          ? [{ value: "ContainerCreating", count: creating }]
-          : []),
-      ],
-    },
-  );
-}
-
 const selectedNames = () =>
   rows()
     .filter((row) => row.getAttribute("aria-selected") === "true")
     .map((row) => textOf(row, "Name"));
 
-async function waitOnE() {
-  fireEvent.click(screen.getByText("e"));
-  await settle(1);
-  focusGrid();
-  key("KeyJ");
-  await settle(1);
-  expect(selectedNames()).toEqual(["e"]);
-}
-
-test("j waiting for its row lands though the picked health's values refresh meanwhile", async () => {
+test("a health in the URI asks for its words from the start, and counts that change ask nothing again", async () => {
   const fake = createFake();
   await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
   const list = fake.stream("list_subscribe");
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
+  expect(list.request.values).toEqual({
+    column: "Health",
+    values: ["pending"],
   });
-  await settle(2);
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
-  });
-  await settle(2);
-  await waitOnE();
-  act(() => {
-    list.push({ ...warnBatch([], 0), columns: null, window: null });
-  });
-  await settle(2);
-  act(() => {
-    list.push(warnBatch(IDS, 0));
-  });
-  await settle(2);
-  expect(selectedNames()).toEqual(["f"]);
-});
-
-test("j pressed while a URI's health still shows every row is dropped once its rows arrive", async () => {
-  const fake = createFake();
-  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
-  const list = fake.stream("list_subscribe");
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
-  });
-  await settle(2);
-  await waitOnE();
-  act(() => {
-    list.push(warnBatch(IDS, 1));
-  });
-  await settle(2);
-  expect(selectedNames().filter((name) => name !== "e")).toEqual([]);
+  for (const pending of [3, 4]) {
+    act(() => {
+      list.push(
+        firstBatch([...POD_COLUMNS], [podRow("web-1", { status: "Pending" })], {
+          counts: [{ value: "pending", count: pending }],
+        }),
+      );
+    });
+    await settle(2);
+  }
+  expect(fake.requests("list_set_view")).toEqual([]);
 });
 
 test("j pressed after a health is picked, before its rows arrive, is dropped with the rows it was for", async () => {
@@ -1247,8 +1200,8 @@ function byNamespace(
   const counts = (members: readonly Row[]) => {
     const tally = new Map<string, number>();
     for (const row of members) {
-      const status = String(row.cells[3]);
-      tally.set(status, (tally.get(status) ?? 0) + 1);
+      const health = String(row.cells[row.cells.length - 1]);
+      tally.set(health, (tally.get(health) ?? 0) + 1);
     }
     return [...tally]
       .map(([value, count]) => ({ value, count }))

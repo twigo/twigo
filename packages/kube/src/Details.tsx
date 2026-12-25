@@ -11,7 +11,7 @@ import { Copy, SquareArrowOutUpRight, X } from "lucide-react";
 import type { ObjectQuery, ObjectRef } from "@twigo/protocol";
 import { ActionRow, cn, IconButton, PropertyList } from "@twigo/ui";
 import { useChanges, useScopeKeys, useWorkbench } from "@twigo/workbench";
-import { columnRule, rowFinished, rowTone, statusColumn } from "./columns";
+import { columnRule, rowFinished, rowTone } from "./columns";
 import { useResources } from "./discovery";
 import { decideRows } from "./list/alarm";
 import { CellView, type ShownColumn } from "./list/cells";
@@ -168,7 +168,7 @@ function Panel({
     header,
     found: worse(
       foundTone(snapshot.overview),
-      rowTone(gvr, statusColumn(gvr), selected.columns, selected.row),
+      rowTone(selected.columns, selected.row),
     ),
     usage: snapshot.usage,
     row: cellOf,
@@ -412,11 +412,10 @@ function Cells({
     index,
     rule: columnRule(gvr, column),
   }));
-  const shown = every.filter((column) => !column.rule.joined);
-  const health = statusColumn(gvr);
-  const { tone, alarmed, finished } = decideRows(
-    (each) => rowTone(gvr, health, columns, each),
-    (each) => rowFinished(gvr, health, columns, each),
+  const shown = every.filter((column) => !column.rule.internal);
+  const { tone, alarmed, finished, statusToned } = decideRows(
+    (each) => rowTone(columns, each),
+    (each) => rowFinished(columns, each),
     shown,
   )(row);
   return (
@@ -435,6 +434,7 @@ function Cells({
             tone={tone}
             alarmed={alarmed}
             finished={finished}
+            statusToned={statusToned}
           />
         ),
       }))}

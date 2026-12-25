@@ -2,9 +2,9 @@ import { Profiler } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Column, Gvr, Row } from "@twigo/protocol";
-import { columnRule, rowFinished, rowTone, statusColumn } from "../columns";
+import { cellTone, columnRule, rowFinished, rowTone } from "../columns";
 import { PODS } from "../kinds";
-import { raisesAlarm } from "./alarm";
+import { raisesAlarm, statusToned } from "./alarm";
 import { CellView, type ShownColumn } from "./cells";
 
 const RECEIVED = "2026-11-16T12:00:00.000Z";
@@ -42,12 +42,14 @@ const cellOf = (
     printsDuration = false,
     alarmed = false,
     finished = false,
+    statusToned = false,
     received = RECEIVED,
   }: {
     kind?: Column["kind"];
     printsDuration?: boolean;
     alarmed?: boolean;
     finished?: boolean;
+    statusToned?: boolean;
     received?: string;
   } = {},
 ) => {
@@ -72,6 +74,7 @@ const cellOf = (
       tone={tone}
       alarmed={alarmed}
       finished={finished}
+      statusToned={statusToned}
     />,
   ).container;
 };
@@ -82,10 +85,14 @@ const warns = (container: HTMLElement) =>
 test("a pod's ready ratio short of its total is a warning, unless its status already carries the row's tone", () => {
   expect(warns(cellOf(PODS, "Ready", "0/1", undefined))).toBe(true);
   cleanup();
-  expect(warns(cellOf(PODS, "Ready", "0/1", "error"))).toBe(false);
+  expect(warns(cellOf(PODS, "Ready", "0/1", "warn"))).toBe(true);
   cleanup();
-  expect(warns(cellOf(PODS, "Ready", "0/1", "warn"))).toBe(false);
-  cleanup();
+  for (const tone of ["error", "warn"] as const) {
+    expect(
+      warns(cellOf(PODS, "Ready", "0/1", tone, { statusToned: true })),
+    ).toBe(false);
+    cleanup();
+  }
   expect(warns(cellOf(PODS, "Ready", "1/1", undefined))).toBe(false);
 });
 
@@ -216,7 +223,16 @@ const POD_COLUMNS: Column[] = [
   { name: "Ready", kind: "string", priority: 0 },
   { name: "Status", kind: "string", priority: 0 },
   { name: "Restarts", kind: "string", priority: 0, printsDuration: true },
+  { name: "Health", kind: "health", priority: 1 },
 ];
+
+function podHealth(status: string, ready: string) {
+  const tone = cellTone(PODS, "Status", status);
+  if (tone) return tone === "error" ? "failing" : "pending";
+  if (status !== "Running") return "finished";
+  const [up, all] = ready.split("/");
+  return up === all ? "healthy" : "pending";
+}
 
 function podRow(
   ready: string,
@@ -231,15 +247,15 @@ function podRow(
     generated: null,
     pods: null,
     why: null,
-    cells: [ready, status, restartsText],
+    cells: [ready, status, restartsText, podHealth(status, ready)],
   };
   const shown = POD_COLUMNS.flatMap((column, index) =>
-    column.name === hidden
+    column.name === hidden || column.kind === "health"
       ? []
       : [{ name: column.name, index, rule: columnRule(PODS, column) }],
   );
-  const tone = rowTone(PODS, statusColumn(PODS), POD_COLUMNS, row);
-  const finished = rowFinished(PODS, statusColumn(PODS), POD_COLUMNS, row);
+  const tone = rowTone(POD_COLUMNS, row);
+  const finished = rowFinished(POD_COLUMNS, row);
   const alarmed = raisesAlarm(row, shown, tone, finished);
   const toned = (column: ShownColumn) =>
     render(
@@ -249,6 +265,7 @@ function podRow(
         tone={tone}
         alarmed={alarmed}
         finished={finished}
+        statusToned={statusToned(row, shown)}
       />,
     ).container.querySelector(".text-warn-foreground, .text-error") !== null;
   return {
@@ -417,6 +434,7 @@ test("a row printed again with the age that follows from the first print shows t
       tone={undefined}
       alarmed={false}
       finished={false}
+      statusToned={false}
     />
   );
   const ago = (container: HTMLElement) =>
@@ -603,6 +621,7 @@ test("an Age draws again only as its text or its role changes", async () => {
           tone={undefined}
           alarmed={false}
           finished={false}
+          statusToned={false}
         />
       </Profiler>,
     );

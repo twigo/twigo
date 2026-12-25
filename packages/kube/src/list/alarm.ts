@@ -32,10 +32,29 @@ export function raisesAlarm(
   );
 }
 
+/**
+ * Whether a status word drawn in the row is toned, which then says why the row
+ * fails or waits, so a short ratio beside it stays plain.
+ */
+export function statusToned(
+  row: Row,
+  columns: readonly ShownColumn[],
+): boolean {
+  return columns.some((column) => {
+    const cell = row.cells[column.index];
+    return (
+      column.rule.cell === "status" &&
+      typeof cell === "string" &&
+      column.rule.tone?.(cell) !== undefined
+    );
+  });
+}
+
 interface RowDecision {
   readonly tone: Tone | undefined;
   readonly finished: boolean;
   readonly alarmed: boolean;
+  readonly statusToned: boolean;
 }
 
 /**
@@ -58,6 +77,7 @@ export function decideRows(
         tone,
         finished,
         alarmed: raisesAlarm(row, columns, tone, finished),
+        statusToned: statusToned(row, columns),
       };
       decided.set(row, decision);
     }

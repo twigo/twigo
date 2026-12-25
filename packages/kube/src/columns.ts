@@ -1,4 +1,11 @@
-import type { Cell, Column, Gvr, Row, ValueCount } from "@twigo/protocol";
+import type {
+  Cell,
+  Column,
+  Gvr,
+  Row,
+  RowHealth,
+  ValueCount,
+} from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
 import { IN_FLIGHT_RELEASE, statusTone } from "./helm/status";
 
@@ -42,11 +49,9 @@ export interface ColumnRule {
   readonly identifier: boolean;
   /** The table can group its rows by the column's values. */
   readonly groups: boolean;
-  /** Rows take their health from this column: the list counts and filters by it. */
-  readonly health: boolean;
   /** The tone of an abnormal value; healthy values have none. */
   readonly tone?: (text: string) => Tone | undefined;
-  /** Whether a value of this health column says the object ran to completion, so its row's ratios are not short. */
+  /** Whether a status word says the object ran to completion, so that its ratios are not short. */
   readonly finished?: (text: string) => boolean;
   /** In a row with no tone its value reads in support, so that only an abnormal one stands out. */
   readonly recedes: boolean;
@@ -75,21 +80,20 @@ export interface ColumnRule {
   readonly coverable: boolean;
   /**
    * Its text is why the row's object cannot be read, as a wire name: the row
-   * says it in place of its health column's word and in its tone, and the
-   * column is drawn nowhere.
+   * says it in place of its status word and in its tone, and the column is
+   * drawn nowhere.
    */
   readonly problem: boolean;
   /** Its words narrow at their last `-`, so that the tail that tells them apart stays and the tooltip has the whole word. */
   readonly cutInMiddle: boolean;
   /**
-   * The core joins it to the rows from the pods of their workloads, outside the
-   * server's columns: its words say each row's health, as the list counts and
-   * filters by, and the column is drawn nowhere.
+   * The core's own column, outside the server's, such as a row's health: drawn
+   * nowhere, nor offered by the column chooser.
    */
-  readonly joined: boolean;
+  readonly internal: boolean;
   /** Its ratio draws in the tone of its row's health, which another column says, in place of its own. */
   readonly followsRow: boolean;
-  /** Its cell is the word the object's page names its health by, where the kind's health column is not printed. */
+  /** Its cell is the word an object's page names its health by. */
   readonly word: boolean;
 }
 
@@ -126,13 +130,8 @@ const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
       flash: false,
       drop: DROP.memory,
     },
-    health: {
-      cell: "text",
-      health: true,
-      joined: true,
-      tone: joinedHealth,
-      drop: DROP.health,
-    },
+    health: { internal: true, tone: healthTone },
+    workload: { internal: true },
   };
 
 /**
@@ -182,10 +181,10 @@ function podStatus(text: string): Tone | undefined {
   return POD_WAITING.has(state) ? "warn" : "error";
 }
 
-/** What a list that joins the pods of its rows says of one: `failing`, `pending`, else `healthy`. */
-function joinedHealth(text: string): Tone | undefined {
-  if (text === HEALTH.error.name) return "error";
-  return text === HEALTH.warn.name ? "warn" : undefined;
+/** The tone of a word of the core's Health column, a `RowHealth`. */
+function healthTone(text: string): Tone | undefined {
+  if (text === "failing") return "error";
+  return text === "pending" ? "warn" : undefined;
 }
 
 /** A ratio such as Ready's `1/2` is pending until both sides match. */
@@ -222,8 +221,8 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
   Node: { width: 200, identifier: true, groups: true, drop: DROP.node },
 };
 
-/** The column the core joins to the list of a kind that owns pods. */
-const JOINED_COLUMN = "Health";
+/** The column the core gives the list of a kind with a health, which the list counts and filters by. */
+export const HEALTH_COLUMN = "Health";
 
 /** The kinds whose lists the core joins to their rows' pods, by `group/resource`, as `joined-kinds-cases.json` says. */
 export const JOINING: ReadonlySet<string> = new Set([
@@ -253,7 +252,7 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
     cell: "status",
     width: 168,
     groups: true,
-    health: true,
+    word: true,
     tone: podStatus,
     finished: (text) => POD_ENDED.has(text),
     recedes: true,
@@ -264,7 +263,7 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
     cell: "status",
     width: 160,
     groups: true,
-    health: true,
+    word: true,
     tone: nodeStatus,
     recedes: true,
     drop: DROP.health,
@@ -279,7 +278,7 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
     width: 160,
     cutInMiddle: true,
     groups: true,
-    health: true,
+    word: true,
     tone: statusTone,
     recedes: true,
     drop: DROP.health,
@@ -325,7 +324,6 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
     secondary: age,
     identifier: false,
     groups: false,
-    health: false,
     recedes: false,
     metric: false,
     flash: true,
@@ -334,7 +332,7 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
     coverable: true,
     problem: false,
     cutInMiddle: false,
-    joined: false,
+    internal: false,
     followsRow: false,
     word: false,
     ...BY_KIND[column.kind],
@@ -344,30 +342,18 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
   return { ...rule, figures: numeric || FIGURE_CELLS.has(rule.cell) };
 }
 
-function ruleColumn(
-  gvr: Gvr,
-  is: (rule: Partial<ColumnRule>) => boolean,
-): string | undefined {
+/** The column whose printed cell is the word an object's page names its health by: a status column the server prints, or a Deployment's ratio; none for a kind that prints none. */
+export function wordColumn(gvr: Gvr): string | undefined {
   const prefix = `${gvr.group}/${gvr.resource}/`;
   const found = Object.entries(BY_RESOURCE).find(
-    ([id, rule]) => id.startsWith(prefix) && is(rule),
+    ([id, rule]) => id.startsWith(prefix) && rule.word === true,
   );
   return found?.[0].slice(prefix.length);
 }
 
-/** The column that carries a resource's health, which its list counts and filters by. */
-export function statusColumn(gvr: Gvr): string | undefined {
-  return joins(gvr)
-    ? JOINED_COLUMN
-    : ruleColumn(gvr, (rule) => rule.health === true);
-}
-
-/** The column whose printed cell is the word an object's page names its health by: a status column the server prints, or the ratio a Deployment's rule names; none for a kind whose health is joined and prints none. */
-export function wordColumn(gvr: Gvr): string | undefined {
-  return (
-    ruleColumn(gvr, (rule) => rule.word === true) ??
-    ruleColumn(gvr, (rule) => rule.health === true)
-  );
+/** The column an embedded list counts its rows by: the health of a kind that owns pods, else its status word. */
+export function summaryColumn(gvr: Gvr): string | undefined {
+  return joins(gvr) ? HEALTH_COLUMN : wordColumn(gvr);
 }
 
 /** The tone of a value in a column, if it is abnormal. */
@@ -376,31 +362,30 @@ export function cellTone(
   column: string,
   text: string,
 ): Tone | undefined {
-  return column === JOINED_COLUMN && joins(gvr)
-    ? joinedHealth(text)
+  return column === HEALTH_COLUMN
+    ? healthTone(text)
     : BY_RESOURCE[key(gvr, column)]?.tone?.(text);
 }
 
-function healthText(
-  health: string,
-  columns: readonly Column[],
-  row: Row,
-): string | undefined {
-  const status: Cell | undefined =
-    row.cells[columns.findIndex((column) => column.name === health)];
-  return typeof status === "string" ? status : undefined;
+export function hasHealth(columns: readonly Column[]): boolean {
+  return columns.some((column) => column.kind === "health");
 }
 
-/** The tone of a row's value in its resource's health column, if it is abnormal. */
+function healthCell(columns: readonly Column[], row: Row): Cell | undefined {
+  return row.cells[columns.findIndex((column) => column.kind === "health")];
+}
+
+/** The tone of a row that fails or waits. */
 export function rowTone(
-  gvr: Gvr,
-  health: string | undefined,
   columns: readonly Column[],
   row: Row,
 ): Tone | undefined {
-  if (health === undefined) return undefined;
-  const status = healthText(health, columns, row);
-  return status === undefined ? undefined : cellTone(gvr, health, status);
+  return healthTone(String(healthCell(columns, row)));
+}
+
+/** Whether a row's object ran to completion, so its ratios are not short. */
+export function rowFinished(columns: readonly Column[], row: Row): boolean {
+  return healthCell(columns, row) === "finished";
 }
 
 /** Where a resource's column that says why an object cannot be read, or why a request for it failed, sits among its columns; -1 where it has none. */
@@ -416,65 +401,39 @@ export function problemOf(at: number, row: Row): string | undefined {
   return typeof cell === "string" && cell !== "" ? cell : undefined;
 }
 
-/** Whether a value of a resource's health column says the object ran to completion. */
+/** Whether a status word says the object ran to completion. */
 export function cellFinished(gvr: Gvr, column: string, text: string): boolean {
   return BY_RESOURCE[key(gvr, column)]?.finished?.(text) === true;
 }
 
-/** Whether a row's value in its resource's health column says the object ran to completion. */
-export function rowFinished(
-  gvr: Gvr,
-  health: string | undefined,
-  columns: readonly Column[],
-  row: Row,
-): boolean {
-  if (health === undefined) return false;
-  const status = healthText(health, columns, row);
-  return status !== undefined && cellFinished(gvr, health, status);
-}
-
-/** A row's health by its status column: healthy, or the tone of an abnormal state. */
+/** A health as a list filters by it and a list's URI names it. */
 export type Health = "ok" | "warn" | "error";
 
 export const HEALTH: Readonly<
-  Record<Health, { readonly name: string; readonly title: string }>
+  Record<
+    Health,
+    {
+      readonly name: string;
+      readonly title: string;
+      /** The words of the Health column it takes in. */
+      readonly values: readonly RowHealth[];
+    }
+  >
 > = {
-  ok: { name: "healthy", title: "Healthy" },
-  warn: { name: "pending", title: "Pending" },
-  error: { name: "failing", title: "Failing" },
+  ok: { name: "healthy", title: "Healthy", values: ["healthy", "finished"] },
+  warn: { name: "pending", title: "Pending", values: ["pending"] },
+  error: { name: "failing", title: "Failing", values: ["failing"] },
 };
 
-export interface HealthCount {
-  readonly health: Health;
-  readonly count: number;
-  readonly values: readonly ValueCount[];
-}
-
-/** The status column's values by health, each with its rows. */
+/** The rows of each health, from counts by the Health column; a row whose health is not known is in none. */
 export function byHealth(
-  gvr: Gvr,
-  column: string,
   counts: readonly ValueCount[],
-): Readonly<Record<Health, HealthCount>> {
-  const result: Record<Health, HealthCount> = {
-    ok: { health: "ok", count: 0, values: [] },
-    warn: { health: "warn", count: 0, values: [] },
-    error: { health: "error", count: 0, values: [] },
-  };
-  for (const value of counts) {
-    const tone = cellTone(gvr, column, value.value);
-    const health: Health = tone === "error" || tone === "warn" ? tone : "ok";
-    const current = result[health];
-    result[health] = {
-      health,
-      count: current.count + value.count,
-      values: [...current.values, value],
-    };
-  }
-  return result;
-}
-
-/** A health's values, sorted, so counts that swap keep the list's query. */
-export function healthValues(count: HealthCount): string[] {
-  return count.values.map((value) => value.value).sort();
+): Readonly<Record<Health, number>> {
+  const of = (health: Health) =>
+    counts
+      .filter(({ value }) =>
+        (HEALTH[health].values as readonly string[]).includes(value),
+      )
+      .reduce((sum, { count }) => sum + count, 0);
+  return { ok: of("ok"), warn: of("warn"), error: of("error") };
 }

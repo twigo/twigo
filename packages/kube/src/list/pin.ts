@@ -18,7 +18,7 @@ export function pinOf(
   if (!input) return undefined;
   const text = states.text(uri) ?? input.text;
   const picked = states.health(uri);
-  const health = picked === null ? undefined : (picked?.health ?? input.health);
+  const health = picked === null ? undefined : (picked ?? input.health);
   const namespaces = namespacesOf(spaces, input);
   return {
     uri: listUri({

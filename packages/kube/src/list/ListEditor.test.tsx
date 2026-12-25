@@ -216,8 +216,8 @@ test("a health asks for its values and shows the rows the core answers with, eve
   await settle();
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: FAILING,
+    column: "Health",
+    values: ["failing"],
   });
   act(() => {
     list.push(narrowedTo(FAILING));
@@ -242,9 +242,9 @@ test("All on a list whose URI picks a health asks for every row", async () => {
   await openList(fake, "twigo://prod-eu/list/v1/pods?h=warn");
   const list = fake.stream("list_subscribe");
   expect(health("Pending").getAttribute("aria-pressed")).toBe("true");
-  expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: ["ContainerCreating", "Pending"],
+  expect(list.request.values).toEqual({
+    column: "Health",
+    values: ["pending"],
   });
   fireEvent.click(health("All"));
   await settle();
@@ -445,7 +445,7 @@ test("a list whose space comes back keeps its health and subscribes with that he
       .streams("list_subscribe")
       .slice(before)
       .map(({ request }) => request.values?.values),
-  ).toEqual([["CrashLoopBackOff", "Error", "ImagePullBackOff"]]);
+  ).toEqual([["failing"]]);
   expect(rows().length).toBeGreaterThan(0);
 });
 
@@ -988,8 +988,8 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
     text: "api",
   });
   expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: FAILING,
+    column: "Health",
+    values: ["failing"],
   });
 
   fireEvent.click(pinButton("Unpin from the side bar"));
@@ -1070,6 +1070,7 @@ const PODS_URI = "twigo://prod-eu/list/v1/pods";
 const NAME_AND_STATUS = [
   { name: "Name", kind: "string", priority: 0 },
   { name: "Status", kind: "string", priority: 0 },
+  { name: "Health", kind: "health", priority: 1 },
 ] as const;
 const podsBatch = (crashing: number, first = false) =>
   listBatch({
@@ -1077,10 +1078,12 @@ const podsBatch = (crashing: number, first = false) =>
     columns: first ? [...NAME_AND_STATUS] : null,
     window: first ? { start: 0, items: ["a", "b", "c"] } : null,
     runs: first ? [rowRun(3)] : null,
-    upserts: first ? ["a", "b", "c"].map((id) => row(id, [id, "Running"])) : [],
+    upserts: first
+      ? ["a", "b", "c"].map((id) => row(id, [id, "Running", "healthy"]))
+      : [],
     counts: [
-      { value: "Running", count: 3 },
-      ...(crashing > 0 ? [{ value: "CrashLoopBackOff", count: crashing }] : []),
+      { value: "healthy", count: 3 },
+      ...(crashing > 0 ? [{ value: "failing", count: crashing }] : []),
     ],
   });
 

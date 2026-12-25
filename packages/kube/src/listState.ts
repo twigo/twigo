@@ -3,18 +3,11 @@ import { Changes } from "@twigo/workbench";
 import type { Health } from "./columns";
 import type { ObjectTab } from "./object/tabs";
 
-/** A picked health and the status column's values it stands for. */
-export interface HealthChoice {
-  readonly health: Health;
-  /** As derived from the list's counts once it had them; none until then. */
-  readonly values: readonly string[] | undefined;
-}
-
 interface State {
   readonly sort?: Sort;
   readonly text?: string;
   /** Null when the user showed every row over the health in the URI. */
-  readonly health?: HealthChoice | null;
+  readonly health?: Health | null;
   readonly collapsed: ReadonlySet<string>;
   /** The filter field was asked to take the focus and has not yet. */
   readonly focus: boolean;
@@ -84,19 +77,13 @@ export class ListStates {
   }
 
   /** Undefined until the user picked; then null for every row. */
-  health(uri: string): HealthChoice | null | undefined {
+  health(uri: string): Health | null | undefined {
     return this.#get(uri).health;
   }
 
   /** Null shows every row, whatever health the list's URI names. */
-  setHealth(uri: string, choice: HealthChoice | null): void {
-    const current = this.#get(uri).health;
-    if (
-      current?.health === choice?.health &&
-      current?.values?.join("\n") === choice?.values?.join("\n")
-    )
-      return;
-    this.#update(uri, { health: choice });
+  setHealth(uri: string, health: Health | null): void {
+    if (this.#get(uri).health !== health) this.#update(uri, { health });
   }
 
   collapsed(uri: string): ReadonlySet<string> {

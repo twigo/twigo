@@ -2,16 +2,17 @@ import { expect, test } from "vitest";
 import { HELM_RELEASES, type Column } from "@twigo/protocol";
 import {
   byHealth,
+  cellFinished,
   cellTone,
   columnRule,
-  healthValues,
+  hasHealth,
   IN_FLIGHT,
   JOINING,
   problemColumn,
   problemOf,
   rowFinished,
   rowTone,
-  statusColumn,
+  summaryColumn,
   wordColumn,
 } from "./columns";
 import JOINED from "../../protocol/src/joined-kinds-cases.json";
@@ -85,8 +86,8 @@ test("CPU and Memory are numbers of their own kind: end-aligned, sorted largest 
 });
 
 test("a pod's status column is Status, and its abnormal values have tones", () => {
-  expect(statusColumn(PODS)).toBe("Status");
-  expect(statusColumn({ ...PODS, resource: "services" })).toBeUndefined();
+  expect(wordColumn(PODS)).toBe("Status");
+  expect(wordColumn({ ...PODS, resource: "services" })).toBeUndefined();
   expect(cellTone(PODS, "Status", "CrashLoopBackOff")).toBe("error");
   expect(cellTone(PODS, "Status", "ContainerCreating")).toBe("warn");
   expect(cellTone(PODS, "Status", "Running")).toBeUndefined();
@@ -185,10 +186,10 @@ test("every status the pod printer writes has its tone, and a reason it does not
   ]);
 });
 
-test("a node's health is its Status, and a deployment's the Health the core joins to it", () => {
+test("a node's Status takes its tones, and a Deployment's Ready, which its page names it by", () => {
   const nodes = { ...PODS, resource: "nodes" };
   const deployments = { group: "apps", version: "v1", resource: "deployments" };
-  expect(statusColumn(nodes)).toBe("Status");
+  expect(wordColumn(nodes)).toBe("Status");
   expect(cellTone(nodes, "Status", "NotReady")).toBe("error");
   expect(cellTone(nodes, "Status", "NotReady,SchedulingDisabled")).toBe(
     "error",
@@ -196,23 +197,23 @@ test("a node's health is its Status, and a deployment's the Health the core join
   expect(cellTone(nodes, "Status", "Unknown")).toBe("error");
   expect(cellTone(nodes, "Status", "Ready")).toBeUndefined();
   expect(cellTone(nodes, "Status", "Ready,SchedulingDisabled")).toBeUndefined();
-  expect(statusColumn(deployments)).toBe("Health");
-  expect(cellTone(deployments, "Health", "failing")).toBe("error");
-  expect(cellTone(deployments, "Health", "pending")).toBe("warn");
-  expect(cellTone(deployments, "Health", "healthy")).toBeUndefined();
   expect(wordColumn(deployments)).toBe("Ready");
   expect(cellTone(deployments, "Ready", "0/1")).toBe("warn");
   expect(cellTone(deployments, "Ready", "2/2")).toBeUndefined();
 });
 
-test("a list counts by the Health the core joins to it where the shared cases say it joins its rows' pods", () => {
+test("an embedded list counts by the Health column where the shared cases say a list joins its rows' pods, else by the status word", () => {
   expect(
     JOINED.cases.filter(
       ({ group, resource, joins }) =>
-        (statusColumn({ group, version: "v1", resource }) === "Health") !==
+        (summaryColumn({ group, version: "v1", resource }) === "Health") !==
         joins,
     ),
   ).toEqual([]);
+  expect(summaryColumn(PODS)).toBe("Status");
+  expect(
+    summaryColumn({ group: "batch", version: "v1", resource: "cronjobs" }),
+  ).toBeUndefined();
 });
 
 test("the kinds the webview counts by Health are exactly the ones the shared cases say a list joins", () => {
@@ -224,78 +225,64 @@ test("the kinds the webview counts by Health are exactly the ones the shared cas
   );
 });
 
-test("every kind that owns pods takes its health from a column the core joins, drawn nowhere", () => {
-  for (const { group, resource, joins } of JOINED.cases) {
-    if (!joins) continue;
-    const gvr = { group, version: "v1", resource };
-    expect([resource, wordColumn(gvr)]).toEqual([
-      resource,
-      resource === "deployments" ? "Ready" : undefined,
-    ]);
-    expect(columnRule(gvr, column("Health", "health"))).toMatchObject({
-      health: true,
-      joined: true,
-    });
-    expect(cellTone(gvr, "Health", "failing")).toBe("error");
-  }
-  const pods = { group: "", version: "v1", resource: "pods" };
-  expect(columnRule(pods, column("Status")).joined).toBe(false);
-  expect(wordColumn(pods)).toBe("Status");
+test("the core's Health and Workload columns are drawn nowhere, and Health's words take their tones", () => {
+  for (const [name, kind] of [
+    ["Health", "health"],
+    ["Workload", "workload"],
+  ] as const)
+    expect(columnRule(PODS, column(name, kind)).internal).toBe(true);
+  expect(columnRule(PODS, column("Status")).internal).toBe(false);
   expect(
-    statusColumn({ group: "batch", version: "v1", resource: "cronjobs" }),
-  ).toBeUndefined();
+    ["failing", "pending", "healthy", "finished", ""].map((word) =>
+      cellTone(PODS, "Health", word),
+    ),
+  ).toEqual(["error", "warn", undefined, undefined, undefined]);
 });
 
-test("a health's values stay the same when their counts swap", () => {
-  const values = (crash: number, error: number) =>
-    healthValues(
-      byHealth(
-        PODS,
-        "Status",
-        [
-          { value: "Running", count: 10 },
-          { value: "CrashLoopBackOff", count: crash },
-          { value: "Error", count: error },
-        ].sort((a, b) => b.count - a.count),
-      ).error,
-    );
-  expect(values(5, 3)).toEqual(["CrashLoopBackOff", "Error"]);
-  expect(values(3, 5)).toEqual(values(5, 3));
+test("a health takes in its words of the Health column, and a row with none is in none", () => {
+  expect(
+    byHealth(
+      ["healthy", "finished", "pending", "failing", ""].map((value, at) => ({
+        value,
+        count: at + 1,
+      })),
+    ),
+  ).toEqual({ ok: 3, warn: 3, error: 4 });
 });
 
-test("a row's tone is the abnormal value of its resource's health column", () => {
-  const columns = [column("Name"), column("Ready"), column("Status")];
-  const row = (status: string) => ({
+test("a row's tone and end are its Health's, whatever its Status says", () => {
+  const columns = [
+    column("Name"),
+    column("Status"),
+    column("Health", "health"),
+  ];
+  const row = (status: string, health: string) => ({
     id: "r",
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
     pods: null,
     why: null,
-    cells: ["api", "0/1", status],
+    cells: ["api", status, health],
   });
-  expect(rowTone(PODS, "Status", columns, row("ContainerCreating"))).toBe(
-    "warn",
-  );
-  expect(rowTone(PODS, undefined, columns, row("Error"))).toBeUndefined();
+  expect(
+    [
+      row("Error", "healthy"),
+      row("Running", "failing"),
+      row("Running", "pending"),
+      row("Running", ""),
+    ].map((each) => rowTone(columns, each)),
+  ).toEqual([undefined, "error", "warn", undefined]);
+  expect(rowFinished(columns, row("Running", "finished"))).toBe(true);
+  expect(rowFinished(columns, row("Completed", "healthy"))).toBe(false);
+  expect(hasHealth(columns)).toBe(true);
+  expect(hasHealth([column("Health")])).toBe(false);
+  expect(rowTone([column("Health")], row("Error", "failing"))).toBeUndefined();
 });
 
-test("a pod is finished by the words kubectl prints for one that ran to completion, and by no other status", () => {
-  const columns = [column("Name"), column("Ready"), column("Status")];
-  const row = (status: string) => ({
-    id: "r",
-    created: null,
-    received: "2026-11-16T12:00:00.000Z",
-    generated: null,
-    pods: null,
-    why: null,
-    cells: ["job-x7k2p", "0/1", status],
-  });
+test("an object is finished by the words kubectl prints for a pod that ran to completion, and by no other status", () => {
   const finished = (statuses: readonly string[]) =>
-    statuses.map((status) => [
-      status,
-      rowFinished(PODS, "Status", columns, row(status)),
-    ]);
+    statuses.map((status) => [status, cellFinished(PODS, "Status", status)]);
   const ended = ["Completed", "Succeeded", "ExitCode:0"];
   const other = [
     "Running",
@@ -320,36 +307,15 @@ test("a pod is finished by the words kubectl prints for one that ran to completi
   ];
   expect(finished(ended)).toEqual(ended.map((status) => [status, true]));
   expect(finished(other)).toEqual(other.map((status) => [status, false]));
-  expect(rowFinished(PODS, undefined, columns, row("Completed"))).toBe(false);
 });
 
-test("only a pod's Status can finish a row: a Deployment's, a node's and a Job's values never do", () => {
+test("only a pod's Status can finish an object: a node's and a Deployment's words never do", () => {
   const nodes = { ...PODS, resource: "nodes" };
   const deployments = { group: "apps", version: "v1", resource: "deployments" };
   const jobs = { group: "batch", version: "v1", resource: "jobs" };
-  const row = (...cells: string[]) => ({
-    id: "r",
-    created: null,
-    received: "2026-11-16T12:00:00.000Z",
-    generated: null,
-    pods: null,
-    why: null,
-    cells,
-  });
-  expect(
-    rowFinished(nodes, "Status", [column("Status")], row("Completed")),
-  ).toBe(false);
-  expect(rowFinished(deployments, "Ready", [column("Ready")], row("0/1"))).toBe(
-    false,
-  );
-  expect(
-    rowFinished(
-      jobs,
-      "Status",
-      [column("Status"), column("Completions")],
-      row("Complete", "1/1"),
-    ),
-  ).toBe(false);
+  expect(cellFinished(nodes, "Status", "Completed")).toBe(false);
+  expect(cellFinished(deployments, "Ready", "0/1")).toBe(false);
+  expect(cellFinished(jobs, "Status", "Complete")).toBe(false);
   expect(columnRule(deployments, column("Ready")).tone?.("0/1")).toBe("warn");
   expect(
     columnRule({ ...deployments, resource: "statefulsets" }, column("Ready"))

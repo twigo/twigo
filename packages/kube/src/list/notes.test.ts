@@ -12,7 +12,6 @@ import type { ListStatus } from "./listStatus";
 import { listNotes, rowsOf, unreadPods } from "./notes";
 
 const CUSTOM = { group: "example.com", version: "v1", resource: "widgets" };
-const CONFIG_MAPS = { group: "", version: "v1", resource: "configmaps" };
 
 const list = (rest: Partial<ListStatus> = {}): ListStatus => ({
   title: "Pods",
@@ -196,12 +195,17 @@ test("pods the cluster refused are named by its words", () => {
 
 test("the rows are counted in the kind's words, one by what discovery calls it, and not where the list's health counts them", () => {
   const maps = (rest: Partial<ListStatus>) =>
-    rowsOf(list({ title: "Config Maps", ...rest }), CONFIG_MAPS, "ConfigMap");
+    rowsOf(list({ title: "Config Maps", ...rest }), "ConfigMap");
   expect(maps({ total: 5000 })).toEqual({
     total: "5,000",
     things: "config maps",
   });
   expect(maps({ total: 1 })).toEqual({ total: "1", things: "config map" });
   expect(maps({ status: { state: "syncing", loaded: 3 } })).toBeUndefined();
-  expect(rowsOf(list(), PODS, "Pod")).toBeUndefined();
+  expect(
+    rowsOf(
+      list({ columns: [{ name: "Health", kind: "health", priority: 1 }] }),
+      "Pod",
+    ),
+  ).toBeUndefined();
 });

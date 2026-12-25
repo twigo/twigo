@@ -31,7 +31,7 @@ import {
   type RecentEditor,
   type Workbench,
 } from "@twigo/workbench";
-import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
+import { cellTone, IN_FLIGHT, wordColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import {
   NOT_LISTED_YET,
@@ -635,7 +635,7 @@ export function resourceProvider(
         snapshot.columns.findIndex((candidate) => candidate.name === column);
       const name = at("Name");
       const namespace = at("Namespace");
-      const status = statusColumn(PODS);
+      const status = wordColumn(PODS);
       const statusAt = at(status);
       const pods = snapshot.rows.map((row) => {
         const { id } = row;

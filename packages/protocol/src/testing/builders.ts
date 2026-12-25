@@ -9,6 +9,7 @@ import type {
   KeybindingsFile,
   Plan,
   Row,
+  RowHealth,
   Run,
   Settings,
   Space,
@@ -112,6 +113,7 @@ export const POD_COLUMNS: readonly Column[] = [
   { name: "Node", kind: "string", priority: 1 },
   { name: "Nominated Node", kind: "string", priority: 1 },
   { name: "Readiness Gates", kind: "string", priority: 1 },
+  { name: "Health", kind: "health", priority: 1 },
 ];
 
 export function row(
@@ -162,7 +164,17 @@ export function podRow(
     node,
     "<none>",
     "<none>",
+    podHealth(status, ready),
   ]);
+}
+
+/** The health the core says of a pod of the Statuses the fixtures print. */
+function podHealth(status: string, ready: string): RowHealth {
+  if (status === "Completed" || status === "Succeeded") return "finished";
+  if (status === "Pending" || status === "ContainerCreating") return "pending";
+  if (status !== "Running") return "failing";
+  const [up, all] = ready.split("/");
+  return up === all ? "healthy" : "pending";
 }
 
 export function listBatch(

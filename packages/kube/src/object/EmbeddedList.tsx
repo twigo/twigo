@@ -28,7 +28,7 @@ import {
   columnRule,
   rowFinished,
   rowTone,
-  statusColumn,
+  summaryColumn,
 } from "../columns";
 import { kindIcon } from "../kinds";
 import { decideRows } from "../list/alarm";
@@ -94,7 +94,7 @@ function Embedded({
   const { backend, frames, spaces, settings } = useWorkbench();
   const register = useListRegistration(EMBEDDED_KEYS, ["peek", "filter"]);
   const { gvr } = list;
-  const countBy = statusColumn(gvr);
+  const countBy = summaryColumn(gvr);
   useChanges(states.changes);
   useChanges(settings.changes);
   const sort = states.sort(kind, id);
@@ -149,8 +149,8 @@ function Embedded({
     setMetrics(reads);
   }, [setMetrics, reads]);
   const decide = decideRows(
-    (row) => rowTone(gvr, countBy, snapshot.columns, row),
-    (row) => rowFinished(gvr, countBy, snapshot.columns, row),
+    (row) => rowTone(snapshot.columns, row),
+    (row) => rowFinished(snapshot.columns, row),
     columns,
   );
   // Neither annotated nor grouped, so every item is a row without a second line.
@@ -251,7 +251,7 @@ function Embedded({
           cell={(row, column) => {
             const shown = byName.get(column.id);
             if (!shown) return undefined;
-            const { tone, alarmed, finished } = decide(row);
+            const { tone, alarmed, finished, statusToned } = decide(row);
             return (
               <CellView
                 row={row}
@@ -259,6 +259,7 @@ function Embedded({
                 tone={tone}
                 alarmed={alarmed}
                 finished={finished}
+                statusToned={statusToned}
               />
             );
           }}

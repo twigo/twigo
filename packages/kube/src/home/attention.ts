@@ -28,11 +28,6 @@ export function statusesOf(statuses: readonly ValueCount[]): string {
     : (last ?? "");
 }
 
-/** A regex text filter that keeps the cells that read exactly `text`, in any case. */
-export function exactly(text: string): string {
-  return `/^${text.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&")}$/`;
-}
-
 /** What the home and quick access say where the causes leave something out. */
 const PODS_NOT_LISTED = "Failing pods are not listed: ";
 const PAST_SHARE =

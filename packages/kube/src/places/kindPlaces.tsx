@@ -13,7 +13,7 @@ import {
   type PlaceNumbers,
   type Places,
 } from "@twigo/workbench";
-import { statusColumn } from "../columns";
+import { HEALTH_COLUMN } from "../columns";
 import { useResources } from "../discovery";
 import {
   iconKey,
@@ -96,7 +96,7 @@ export function kindPlaces(services: ListServices) {
           gvr,
           namespaced,
           namespaces: namespaced ? [...namespaces] : [],
-          countBy: statusColumn(gvr),
+          countBy: HEALTH_COLUMN,
         }),
       }));
     const others: CountedKind[] = open
@@ -133,7 +133,7 @@ export function kindPlaces(services: ListServices) {
       const tally =
         openTally(statuses, listUri({ space, gvr }), namespaces) ??
         (list && live.get(space, list));
-      return tally && tallyNumbers(gvr, tally);
+      return tally && tallyNumbers(tally);
     };
     const numbersOf = (resource: Resource) =>
       tallyOf(resource.gvr) ??
