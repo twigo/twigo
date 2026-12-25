@@ -75,7 +75,7 @@ const ICONS_REACH = 2;
 const iconsWidth = (count: number) =>
   8 + count * 24 + (count - 1) * 2 - ICONS_REACH;
 
-export interface DataGridProps<R, G> {
+interface GridProps<R, G> {
   readonly label: string;
   readonly columns: readonly GridColumn[];
   /** Widths the user dragged or fitted, by column id. */
@@ -83,8 +83,6 @@ export interface DataGridProps<R, G> {
   /** Without it the columns have no edges to drag. */
   readonly onResize?: (column: string, width: number) => void;
   readonly sort?: GridSort | null;
-  /** Without it the column titles are no buttons. */
-  readonly onSort?: (sort: GridSort) => void;
   /**
    * The items of the sequence in order, as runs of items of one height: a row
    * or a group's header is `ROW_HEIGHT`, a parent `PARENT_ROW_HEIGHT`, a
@@ -166,6 +164,23 @@ export interface DataGridProps<R, G> {
   ) => () => void;
 }
 
+/** What a click on a column's title does. Without `onSort` the titles are no buttons. */
+type Sorting =
+  | {
+      /**
+       * The list has an order of its own: a third click on the sorted title,
+       * after its first direction and the reverse, gives it back.
+       */
+      readonly ownOrder: true;
+      readonly onSort?: (sort: GridSort | null) => void;
+    }
+  | {
+      readonly ownOrder?: false;
+      readonly onSort?: (sort: GridSort) => void;
+    };
+
+export type DataGridProps<R, G> = GridProps<R, G> & Sorting;
+
 /** Whether a move passes `item` by: a caption takes no cursor, and a move to a child's parent passes its siblings. */
 function passes<R, G>(item: GridItem<R, G>, toParent: boolean): boolean {
   return (
@@ -215,7 +230,6 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     widths = {},
     onResize,
     sort = null,
-    onSort,
     runs,
     query,
     item,
@@ -562,6 +576,17 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   ].join(" ");
   const textStart =
     CELL_PADDING + (tree ? CHEVRON_WIDTH : 0) + (columns[0]?.lead ?? 0);
+  const sortBy = (column: GridColumn) => {
+    const first = column.descendFirst === true;
+    const sorted = sort?.column === column.id;
+    if (props.ownOrder && sorted && sort.descending !== first)
+      props.onSort?.(null);
+    else
+      props.onSort?.({
+        column: column.id,
+        descending: sorted ? !sort.descending : first,
+      });
+  };
   const minWidth =
     (marking ? MARK_WIDTH : 0) +
     columns.reduce((sum, column) => sum + widthOf(column), 0) +
@@ -783,7 +808,13 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
             width={widthOf(column)}
             {...(order === 0 && holding && { held: marking ? MARK_WIDTH : 0 })}
             sort={sort}
-            onSort={onSort}
+            onSort={
+              props.onSort && column.sorts !== false
+                ? () => {
+                    sortBy(column);
+                  }
+                : undefined
+            }
             onResize={
               onResize &&
               ((width) => {

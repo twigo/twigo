@@ -12,10 +12,10 @@ const CELL_FREE = `${CELL} relative`;
 const CELL_HELD = `${CELL} sticky z-20 bg-inherit`;
 
 /**
- * A column's header: a click sorts by it, a second click reverses; its
- * right edge drags to resize, and a double click there fits the column
- * to what it shows. Where the owner does not sort it is its title alone, and
- * where the owner keeps no widths it has no edge to drag.
+ * A column's header: a click sorts by it; its right edge drags to resize,
+ * and a double click there fits the column to what it shows. Where it cannot
+ * be sorted it is its title alone, and where the owner keeps no widths it has
+ * no edge to drag.
  */
 export function HeaderCell({
   column,
@@ -29,7 +29,7 @@ export function HeaderCell({
   column: GridColumn;
   width: number;
   sort: GridSort | null;
-  onSort: ((sort: GridSort) => void) | undefined;
+  onSort: (() => void) | undefined;
   onResize: ((width: number) => void) | undefined;
   onFit: () => void;
   /**
@@ -62,12 +62,7 @@ export function HeaderCell({
   const head = onSort ? (
     <button
       type="button"
-      onClick={() => {
-        onSort({
-          column: column.id,
-          descending: active ? !sort.descending : column.descendFirst === true,
-        });
-      }}
+      onClick={onSort}
       className={cn(
         box,
         "outline-none hover:text-content focus-visible:shadow-[inset_var(--focus-ring)]",
@@ -111,7 +106,7 @@ export function HeaderCell({
             event.preventDefault();
             const start = event.clientX;
             const target = event.currentTarget;
-            // A growing column is wider on screen than its width.
+            // A column that grows or fills is wider on screen than its width.
             const from = Math.max(
               width,
               target.parentElement?.getBoundingClientRect().width ?? 0,

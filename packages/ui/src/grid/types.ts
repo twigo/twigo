@@ -23,6 +23,8 @@ export interface GridColumn {
   readonly numeric?: boolean;
   /** A first click on its header sorts it descending, and the second ascending. */
   readonly descendFirst?: boolean;
+  /** `false` where no click on its header sorts by it. */
+  readonly sorts?: boolean;
   /** A quiet mark beside the title, whose tooltip says this. */
   readonly note?: string;
   /** A hovered row's icons may lie over its cells, as over an age or a measure, when it is among the last columns. */

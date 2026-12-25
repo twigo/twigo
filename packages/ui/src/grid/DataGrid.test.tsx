@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
-import { DataGrid } from "./DataGrid";
+import { DataGrid, type DataGridProps } from "./DataGrid";
 import {
   CAPTION_HEIGHT,
   LINE_HEIGHT,
@@ -150,7 +150,9 @@ function scroll(element: HTMLElement, top: number) {
   });
 }
 
-type Props = Partial<Parameters<typeof DataGrid<Pod, string>>[0]>;
+type Props = Partial<
+  Omit<DataGridProps<Pod, string>, "ownOrder" | "onSort">
+> & { readonly ownOrder?: true };
 
 function grid(overrides: Props = {}) {
   const handlers = {
@@ -1587,6 +1589,44 @@ test("a column grows from its width to its most, one that fills takes what is le
   expect(tracks()).toBe(
     "28px minmax(200px, 340px) 120px 400px minmax(0px, 1fr) 32px",
   );
+});
+
+test("in a list with an order of its own a third click on a title gives it back, whichever way the column starts", () => {
+  const columns = [
+    { id: "Name", title: "Name", width: 200 },
+    { id: "CPU", title: "CPU", width: 80, descendFirst: true },
+  ];
+  const sorter = (name: string) =>
+    within(screen.getByRole("columnheader", { name })).getByRole("button");
+  const { handlers, rerender } = grid({ columns, ownOrder: true });
+  for (const [column, directions] of [
+    ["Name", [false, true]],
+    ["CPU", [true, false]],
+  ] as const) {
+    for (const descending of [...directions, undefined]) {
+      fireEvent.click(sorter(column));
+      const sort = descending === undefined ? null : { column, descending };
+      expect(handlers.onSort).toHaveBeenLastCalledWith(sort);
+      rerender({ sort });
+    }
+  }
+});
+
+test("a column that does not sort is its title alone", () => {
+  grid({
+    columns: [
+      { id: "Name", title: "Name", width: 200 },
+      { id: "Status", title: "Status", width: 120, sorts: false },
+    ],
+  });
+  const header = screen.getByRole("columnheader", { name: "Status" });
+  expect(within(header).queryByRole("button")).toBeNull();
+  expect(header.hasAttribute("aria-sort")).toBe(false);
+  expect(
+    within(screen.getByRole("columnheader", { name: "Name" })).getByRole(
+      "button",
+    ),
+  ).toBeTruthy();
 });
 
 test("a scroll through parents and lined rows draws none of those already drawn", () => {
