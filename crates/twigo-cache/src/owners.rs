@@ -780,25 +780,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pod_that_runs_with_a_readiness_gate_shut_waits() {
-        let mut owners = Owners::default();
-        let gated = |uid: &str, gates: &str| {
-            let mut pod = (*pod(uid, Some("api"), "Running")).clone();
-            let mut cells = pod.cells.to_vec();
-            cells.push(Cell::Text(gates.into()));
-            pod.cells = cells.into();
-            Arc::new(pod)
-        };
-        owners.pods(&reset(vec![
-            gated("open", "1/1"),
-            gated("shut", "0/1"),
-            gated("none", "<none>"),
-        ]));
-        let tally = owners.tally("api").unwrap();
-        assert_eq!((tally.failing, tally.waiting), (0, 1));
-    }
-
-    #[test]
     fn a_troubled_pod_whose_version_alone_moved_changes_its_workloads() {
         let mut owners = Owners::default();
         owners.replica_sets(&reset(vec![set("api-1", Some("api"))]));
@@ -879,26 +860,6 @@ mod tests {
         assert_eq!(owners.standing("api"), Some(Standing::Failing));
         let tally = owners.tally("api").unwrap();
         assert_eq!((tally.failing, tally.waiting), (1, 1));
-    }
-
-    #[test]
-    fn a_pod_that_runs_with_a_container_not_ready_waits() {
-        let mut owners = owners(vec![set("rs-4", Some("api"))]);
-        let half = row(
-            "p1",
-            Some("rs-4"),
-            vec![
-                Cell::Text("p1".into()),
-                Cell::Text("1/2".into()),
-                Cell::Text("Running".into()),
-                Cell::Text("0".into()),
-            ],
-        );
-        owners.pods(&changed(vec![half], &[]));
-        assert_eq!(owners.standing("api"), Some(Standing::Waiting));
-        assert_eq!(owners.tally("api").unwrap().failing_status(), None);
-        owners.pods(&changed(vec![pod("p1", Some("rs-4"), "Running")], &[]));
-        assert_eq!(owners.standing("api"), None);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::*;
 use crate::hub::{Delta, JoinRead};
 use crate::meta::Owner;
 
-fn by_workload(closed: bool, toggled: &[&str]) -> ListQuery {
+pub(super) fn by_workload(closed: bool, toggled: &[&str]) -> ListQuery {
     let mut query = query();
     query.annotated = true;
     query.group_by = Some(Grouping {
@@ -65,10 +65,10 @@ pub(super) fn replica_set(name: &str, of: Option<&str>, desired: i64, ready: i64
     Arc::new(row)
 }
 
-fn read(replica_sets: Delta<Row>) -> JoinRead {
+pub(super) fn read(pods: Option<Delta<Row>>, replica_sets: Option<Delta<Row>>) -> JoinRead {
     JoinRead {
-        pods: None,
-        replica_sets: Some(replica_sets),
+        pods,
+        replica_sets,
         state: PodsJoin::Read,
         status: ViewState::Ready,
         settled: true,
@@ -81,10 +81,11 @@ fn every_replica_set(rows: Vec<Arc<Row>>) -> JoinRead {
         column("Desired", ColumnKind::Integer, 0),
         column("Ready", ColumnKind::Integer, 0),
     ]);
-    read(Delta::Reset {
+    let reset = Delta::Reset {
         rows,
         columns: Some(columns),
-    })
+    };
+    read(None, Some(reset))
 }
 
 #[test]
@@ -129,32 +130,20 @@ fn a_row_is_sent_again_as_the_pods_it_wants_change_though_its_health_stays() {
     let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(counts(batch), said(2, 0));
 
-    view.join(read_pods(pods(&["Running", "Error", "Pending"])));
+    let moved = changed(pods(&["Running", "Error", "Pending"]), &[]);
+    view.join(read(Some(moved), None));
     let batch = view.batch(2, ViewState::Ready, ready()).unwrap();
     assert_eq!(counts(batch), said(1, 1));
 }
 
-fn read_pods(rows: Vec<Arc<Row>>) -> JoinRead {
-    JoinRead {
-        pods: Some(Delta::Changed {
-            upserted: rows,
-            removed: Vec::new(),
-        }),
-        replica_sets: None,
-        state: PodsJoin::Read,
-        status: ViewState::Ready,
-        settled: true,
-    }
-}
-
-fn changed_replica_sets(upserted: Vec<Arc<Row>>, removed: &[&str]) -> JoinRead {
-    read(Delta::Changed {
+pub(super) fn changed(upserted: Vec<Arc<Row>>, removed: &[&str]) -> Delta<Row> {
+    Delta::Changed {
         upserted,
         removed: removed
             .iter()
             .map(|uid| RowKey::Uid((*uid).into()))
             .collect(),
-    })
+    }
 }
 
 fn flushed(rig: &mut Rig) -> Option<ListBatch> {
@@ -285,18 +274,18 @@ fn a_replica_set_s_row_places_again_the_pods_it_gives_another_workload_and_no_ot
     );
 
     let same = replica_set("api-7f9", Some("api"), 2, 2);
-    rig.view.join(changed_replica_sets(vec![same], &[]));
+    rig.view.join(read(None, Some(changed(vec![same], &[]))));
     assert_eq!(flushed(&mut rig), None);
     assert_eq!(take_inserts(), 0, "it replaces as it did");
 
     let moved = replica_set("api-7f9", Some("web"), 2, 2);
-    rig.view.join(changed_replica_sets(vec![moved], &[]));
+    rig.view.join(read(None, Some(changed(vec![moved], &[]))));
     let batch = flushed(&mut rig).unwrap();
     assert_eq!(take_inserts(), 2);
     assert_eq!(groups(&batch), [("Deployment.apps/a/web", 2)]);
 
     rig.view
-        .join(changed_replica_sets(Vec::new(), &["api-7f9"]));
+        .join(read(None, Some(changed(Vec::new(), &["api-7f9"]))));
     let batch = flushed(&mut rig).unwrap();
     assert_eq!(take_inserts(), 2);
     assert_eq!(groups(&batch), [(api, 2)]);
@@ -578,7 +567,7 @@ fn a_view_grouped_by_workload_says_what_one_built_anew_says_after_random_changes
             if rig.view.reads_join() {
                 let delta = if joined {
                     let removed: Vec<&str> = removed.iter().map(String::as_str).collect();
-                    changed_replica_sets(upserted, &removed)
+                    read(None, Some(changed(upserted, &removed)))
                 } else {
                     every_replica_set(replica_sets.values().cloned().collect())
                 };
