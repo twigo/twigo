@@ -236,11 +236,11 @@ test("a list that cannot connect says why over its skeleton, once it knows, and 
   await connecting(fake, {
     state: "connecting",
     cause: {
-      code: "connect.refused",
+      code: "server.unavailable",
       kind: "unavailable",
-      message: "The cluster refused the connection",
+      message: "The server is shutting down",
     },
   });
-  expect(line()?.textContent).toBe("Connecting · connection refused");
+  expect(line()?.textContent).toBe("Connecting · server.unavailable");
   expect(notes()).toBeUndefined();
 });

@@ -76,7 +76,7 @@ test("an untrusted plugin asks when its space opens, and connects once trusted",
   expect(fake.requests("exec_trust")).toEqual([[AZURE.digest]]);
   expect(fake.requests("context_sign_in")).toEqual(["prod-eu"]);
   expect(credentials.prompt).toBeUndefined();
-  expect(credentials.panelOpen).toBe(true);
+  expect(credentials.asking).toBe(true);
   act(() => {
     push("prod-eu", using(AZURE, running(DEVICE_CODE)));
     push("prod-eu", using(AZURE, ready()));
@@ -85,7 +85,7 @@ test("an untrusted plugin asks when its space opens, and connects once trusted",
     state: "plugin",
     status: { state: "ready" },
   });
-  expect(credentials.panelOpen).toBe(false);
+  expect(credentials.asking).toBe(false);
   expect(credentials.ready).toBe(before + 1);
 });
 
@@ -139,21 +139,21 @@ test("a review of the plugins kuberc denies asks instead of the prompt too", asy
   expect(credentials.denied).toEqual([]);
 });
 
-test("a sign-in that prints a code shows the panel at once, a silent one after a moment", async () => {
+test("a sign-in that prints a code waits for the person at once, a silent one after a moment", async () => {
   const printing = await started(
     scripted({ "prod-eu": using(AZURE, running(DEVICE_CODE)) }).fake,
   );
-  expect(printing.credentials.panelOpen).toBe(true);
+  expect(printing.credentials.asking).toBe(true);
 
   const silent = await started(
     scripted({ "prod-eu": using(OIDC, running()) }).fake,
   );
-  expect(silent.credentials.panelOpen).toBe(false);
+  expect(silent.credentials.asking).toBe(false);
   await vi.advanceTimersByTimeAsync(2100);
-  expect(silent.credentials.panelOpen).toBe(true);
+  expect(silent.credentials.asking).toBe(true);
 });
 
-test("a silent sign-in found past its moment shows the panel at once", async () => {
+test("a silent sign-in found past its moment waits for the person at once", async () => {
   const { fake, push } = scripted({});
   const { credentials } = await started(fake);
   act(() => {
@@ -166,7 +166,7 @@ test("a silent sign-in found past its moment shows the panel at once", async () 
     );
   });
   await vi.advanceTimersByTimeAsync(1);
-  expect(credentials.panelOpen).toBe(true);
+  expect(credentials.asking).toBe(true);
 });
 
 test("a watch waits for the one before it to answer, since Rust keeps the follower that took its turn last", async () => {
@@ -277,7 +277,7 @@ test("what the watch of a context left sends, before its answer or with it, is n
   expect(workbench.credentials.auth).toEqual({ state: "none" });
 });
 
-test("a cancelled sign-in stays on screen with its failure", async () => {
+test("a cancelled sign-in keeps its failure and waits for nothing", async () => {
   const { fake, push } = scripted({
     "prod-eu": using(AZURE, running(DEVICE_CODE)),
   });
@@ -299,7 +299,7 @@ test("a cancelled sign-in stays on screen with its failure", async () => {
       },
     },
   });
-  expect(credentials.panelOpen).toBe(true);
+  expect(credentials.asking).toBe(false);
 });
 
 test("a prompt whose plugin changed since trusts nothing", async () => {
@@ -331,22 +331,22 @@ test("trusting the active space's plugin in the review signs in with it", async 
     state: "plugin",
     status: { state: "running" },
   });
-  expect(credentials.panelOpen).toBe(true);
+  expect(credentials.asking).toBe(true);
   act(() => {
     push("prod-eu", using(AZURE, ready()));
   });
   expect(credentials.ready).toBe(1);
 });
 
-test("switching spaces drops the old space's messages and its panel", async () => {
+test("switching spaces drops the old space's messages and what it waited for", async () => {
   const { fake, push } = scripted({
     "prod-eu": using(AZURE, running(DEVICE_CODE)),
   });
   const workbench = await started(fake);
   const { credentials } = workbench;
-  expect(credentials.panelOpen).toBe(true);
+  expect(credentials.asking).toBe(true);
   await select(workbench, "staging");
-  expect(credentials.panelOpen).toBe(false);
+  expect(credentials.asking).toBe(false);
   act(() => {
     push("prod-eu", using(AZURE, cancelled(AZURE)));
   });
@@ -355,7 +355,7 @@ test("switching spaces drops the old space's messages and its panel", async () =
     plugin: { digest: "oidc-staging" },
     status: { state: "ready" },
   });
-  expect(credentials.panelOpen).toBe(false);
+  expect(credentials.asking).toBe(false);
 });
 
 test("the trust prompt opens again when its space opens again", async () => {
@@ -367,61 +367,12 @@ test("the trust prompt opens again when its space opens again", async () => {
   expect(workbench.credentials.prompt).toBeDefined();
 });
 
-test("a panel the person closed stays closed for that run, and a failure shows anyway", async () => {
-  const { fake } = scripted({ "prod-eu": using(OIDC, running()) });
-  const { credentials } = await started(fake);
-  credentials.setPanelOpen(false);
-  await vi.advanceTimersByTimeAsync(2100);
-  expect(credentials.panelOpen).toBe(false);
-
-  const quiet = scripted({ "prod-eu": using(OIDC, running()) });
-  quiet.fake.reply("context_sign_in_cancel", (context) => {
-    quiet.push(context, using(OIDC, cancelled(OIDC)));
-    return null;
-  });
-  const workbench = await started(quiet.fake);
-  expect(workbench.credentials.panelOpen).toBe(false);
-  await workbench.credentials.cancel();
-  await vi.advanceTimersByTimeAsync(10);
-  expect(workbench.credentials.panelOpen).toBe(true);
-});
-
-test("a failure seen live opens the panel once; one found on a space's return does not", async () => {
-  const { fake, push } = scripted({ "prod-eu": using(OIDC, running()) });
-  fake.reply("context_sign_in_cancel", (context) => {
-    push(context, using(OIDC, cancelled(OIDC)));
-    return null;
-  });
-  const workbench = await started(fake);
-  const { credentials } = workbench;
-  await credentials.cancel();
-  await vi.advanceTimersByTimeAsync(10);
-  expect(credentials.panelOpen).toBe(true);
-  credentials.setPanelOpen(false);
-  await select(workbench, "staging");
-  await select(workbench, "prod-eu");
-  expect(credentials.auth).toMatchObject({ status: { state: "failed" } });
-  expect(credentials.panelOpen).toBe(false);
-});
-
-test("a panel closed for a run stays closed when its space comes back", async () => {
-  const { fake } = scripted({ "prod-eu": using(AZURE, running(DEVICE_CODE)) });
-  const workbench = await started(fake);
-  workbench.credentials.setPanelOpen(false);
-  await select(workbench, "staging");
-  await select(workbench, "prod-eu");
-  expect(workbench.credentials.auth).toMatchObject({
-    status: { state: "running" },
-  });
-  expect(workbench.credentials.panelOpen).toBe(false);
-});
-
-test("the panel's timer belongs to the space it started in", async () => {
+test("the timer of a silent run belongs to the space it started in", async () => {
   const { fake } = scripted({ "prod-eu": using(OIDC, running()) });
   const workbench = await started(fake);
   await select(workbench, "staging");
   await vi.advanceTimersByTimeAsync(2100);
-  expect(workbench.credentials.panelOpen).toBe(false);
+  expect(workbench.credentials.asking).toBe(false);
 });
 
 test("a prompt whose plugin the kubeconfig changes closes", async () => {
@@ -470,13 +421,13 @@ test("trusting signs in for the space the prompt was shown in", async () => {
   expect(fake.requests("context_sign_in")).toEqual(["prod-eu"]);
 });
 
-test("a sign-in that cannot start closes its panel and is reported", async () => {
+test("a sign-in that cannot start waits for nothing and is reported", async () => {
   const { fake } = scripted({ "prod-eu": using(AWS, exited) });
   fake.reject("context_sign_in", new Error("no plugin"));
   const workbench = await started(fake);
   const report = vi.spyOn(workbench, "report");
   await workbench.credentials.signIn();
-  expect(workbench.credentials.panelOpen).toBe(false);
+  expect(workbench.credentials.asking).toBe(false);
   expect(report).toHaveBeenCalledWith(new Error("no plugin"));
 });
 
@@ -492,66 +443,7 @@ test("a link Rust refuses to open is reported", async () => {
   expect(fake.requests("url_open")).toEqual(["http://example.com/login"]);
 });
 
-test("a panel closed for a run stays closed in another space that shares the plugin", async () => {
-  const { fake, push } = scripted({});
-  const workbench = await started(fake);
-  const run: ContextAuth = {
-    state: "plugin",
-    plugin: {
-      command: "kubelogin",
-      program: "/opt/homebrew/bin/kubelogin",
-      args: [],
-      env: [],
-      digest: "shared",
-      signsIn: true,
-    },
-    status: {
-      state: "running",
-      since: "2026-11-02T00:00:00Z",
-      output: "enter the code ABC\n",
-    },
-  };
-  act(() => {
-    push("prod-eu", run);
-  });
-  expect(workbench.credentials.panelOpen).toBe(true);
-  workbench.credentials.setPanelOpen(false);
-  await select(workbench, "staging");
-  act(() => {
-    push("staging", run);
-  });
-  expect(workbench.credentials.panelOpen).toBe(false);
-});
-
-test("the next run of a plugin opens its panel again, and reopening one clears its dismissal", async () => {
-  const { fake, push } = scripted({
-    "prod-eu": using(AZURE, running(DEVICE_CODE)),
-  });
-  fake.reply("context_sign_in_cancel", (context) => {
-    push(context, using(AZURE, cancelled(AZURE, DEVICE_CODE)));
-    return null;
-  });
-  const workbench = await started(fake);
-  const { credentials } = workbench;
-  credentials.setPanelOpen(false);
-  credentials.setPanelOpen(true);
-  await select(workbench, "staging");
-  await select(workbench, "prod-eu");
-  expect(credentials.panelOpen).toBe(true);
-
-  credentials.setPanelOpen(false);
-  await credentials.cancel();
-  await vi.advanceTimersByTimeAsync(10);
-  credentials.setPanelOpen(false);
-  await vi.advanceTimersByTimeAsync(400);
-  act(() => {
-    push("prod-eu", using(AZURE, running(DEVICE_CODE)));
-  });
-  expect(credentials.auth).toMatchObject({ status: { state: "running" } });
-  expect(credentials.panelOpen).toBe(true);
-});
-
-test("a timer armed in one space never opens the panel of another's run", async () => {
+test("a timer armed in one space never speaks for another's run", async () => {
   const { fake } = scripted({
     "prod-eu": using(OIDC, running()),
     dev: using(AWS, running()),
@@ -563,7 +455,7 @@ test("a timer armed in one space never opens the panel of another's run", async 
   expect(workbench.credentials.auth).toMatchObject({
     status: { state: "running" },
   });
-  expect(workbench.credentials.panelOpen).toBe(false);
+  expect(workbench.credentials.asking).toBe(false);
 });
 
 test("a failed review or cancel is reported", async () => {

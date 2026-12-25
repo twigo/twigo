@@ -534,14 +534,14 @@ test("a failed discovery shows its error instead of a list", async () => {
   fake.reply("resources_watch", (_space, stream) => {
     stream.push({
       state: "failed",
-      error: wire("connect.other", "no route to the cluster"),
+      error: wire("server.unavailable", "discovery is not served"),
     });
     return null;
   });
   await openList(fake);
   const title = screen.getByText("Could not load pods");
   const state = title.parentElement ?? title;
-  expect(within(state).getByText("no route to the cluster")).toBeDefined();
+  expect(within(state).getByText("discovery is not served")).toBeDefined();
   expect(screen.queryByRole("grid", { name: "Pods" })).toBeNull();
 });
 

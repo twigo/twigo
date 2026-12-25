@@ -1,24 +1,43 @@
 import { KeyRound, Loader2, ShieldAlert, TriangleAlert } from "lucide-react";
-import type { ErrorLike } from "../../errors";
-import { ErrorMessage } from "../../ErrorMessage";
+import { programName } from "../../cluster/trouble";
 import type { Workbench } from "../../services";
 import type { Wait } from "../../waits/service";
 
 /**
  * The active context's credentials, when they need the person: a plugin to
- * install or to trust, one kuberc denies, a run under way, or one that failed,
- * whose panel its action shows and hides ({@link SignInPanel}).
+ * install or to trust, one kuberc denies, a run under way, or one that failed.
+ * The line over the cluster's views says it, so this waits only while no line
+ * is on screen, and its action opens the cluster's home, which has one.
  */
 export function registerCredentialWaits({
   waits,
   credentials,
+  spaceStatus,
+  spaces,
+  editors,
 }: Workbench): void {
   waits.register({
     order: 100,
-    changes: [credentials.changes],
+    changes: [credentials.changes, spaceStatus.changes],
     waits: () => {
-      const wait = waitOf(credentials);
-      return wait ? [{ id: "credentials", ...wait }] : [];
+      const wait =
+        spaceStatus.line === undefined ? waitOf(credentials) : undefined;
+      if (!wait) return [];
+      const home = spaces.active && editors.permanentOf(spaces.active.id);
+      return [
+        {
+          id: "credentials",
+          ...wait,
+          ...(home !== undefined && {
+            action: {
+              label: "Show",
+              run: () => {
+                editors.open(home);
+              },
+            },
+          }),
+        },
+      ];
     },
   });
 }
@@ -26,27 +45,21 @@ export function registerCredentialWaits({
 function waitOf(
   credentials: Workbench["credentials"],
 ): Omit<Wait, "id"> | undefined {
-  const { auth, panelOpen } = credentials;
+  const { auth } = credentials;
   switch (auth.state) {
     case "invalid":
-      return refused("Kubeconfig entry unusable", auth.error);
+      return refused("Kubeconfig entry unusable");
     case "missing":
-      return refused(`${auth.command} not found`, auth.error, auth.installHint);
+      return refused(`${auth.command} not found`);
     case "denied":
       return {
-        ...refused(`${base(auth.command)} denied by kuberc`, auth.error),
+        ...refused(`${programName(auth.command)} denied by kuberc`),
         icon: ShieldAlert,
       };
     case "untrusted":
       return {
-        text: `Trust ${base(auth.plugin.command)}?`,
+        text: `Trust ${programName(auth.plugin.command)}?`,
         icon: ShieldAlert,
-        action: {
-          label: "Review…",
-          run: () => {
-            credentials.setTrustOpen(true);
-          },
-        },
       };
     case "plugin": {
       const { plugin, status } = auth;
@@ -64,16 +77,9 @@ function waitOf(
             : "No credentials"
           : plugin.signsIn
             ? "Signing in…"
-            : `Running ${base(plugin.command)}…`,
+            : `Running ${programName(plugin.command)}…`,
         icon: failed ? TriangleAlert : Loader2,
         spin: !failed,
-        action: {
-          label: panelOpen ? "Hide" : "Show",
-          expanded: panelOpen,
-          run: () => {
-            credentials.setPanelOpen(!credentials.panelOpen);
-          },
-        },
       };
     }
     case "none":
@@ -81,26 +87,7 @@ function waitOf(
   }
 }
 
-function refused(
-  text: string,
-  error: ErrorLike,
-  hint?: string | null,
-): Omit<Wait, "id"> {
-  return {
-    text,
-    icon: TriangleAlert,
-    content: (
-      <div className="grid gap-1 wrap-anywhere">
-        <p className="text-body font-semibold text-content">{text}</p>
-        <div className="text-support">
-          <ErrorMessage error={error} />
-        </div>
-        {hint && <p className="whitespace-pre-line text-support">{hint}</p>}
-      </div>
-    ),
-  };
-}
-
-function base(command: string): string {
-  return command.split("/").pop() ?? command;
-}
+const refused = (text: string): Omit<Wait, "id"> => ({
+  text,
+  icon: TriangleAlert,
+});

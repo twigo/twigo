@@ -6,6 +6,7 @@ import {
   type Resource,
 } from "@twigo/protocol";
 import {
+  isClusterFailure,
   useChanges,
   useWorkbench,
   type Folds,
@@ -159,7 +160,9 @@ export function kindPlaces(services: ListServices) {
         : undefined;
     };
 
-    if (resources.state === "failed")
+    if (resources.state === "failed") {
+      // The line over the cluster's views says what keeps every request from it.
+      if (isClusterFailure(resources.error.code)) return { groups: [] };
       return {
         groups: [],
         notice: (
@@ -170,6 +173,7 @@ export function kindPlaces(services: ListServices) {
           />
         ),
       };
+    }
     if (resources.state === "loading" || !rows)
       return { groups: [], loading: true };
     const placesOf = (id: string, open: boolean, kinds: readonly Resource[]) =>

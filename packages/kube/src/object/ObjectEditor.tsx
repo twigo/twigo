@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
-import type { ObjectRef } from "@twigo/protocol";
+import { showsRows, type ObjectRef } from "@twigo/protocol";
 import {
   ActionRow,
   EmptyState,
@@ -10,6 +10,7 @@ import {
 } from "@twigo/ui";
 import {
   useChanges,
+  useClusterLine,
   useScopeKeys,
   useWorkbench,
   type EditorProps,
@@ -167,6 +168,7 @@ function ObjectPage({
     input?.space ?? "",
     visible && input ? lostBy(snapshot.status, input.gvr) : undefined,
   );
+  useClusterLine(showsRows(snapshot.status));
   const reveal = useSecretReveal(id);
   const page = tab === "overview";
   const filtered = useFiltered(pages, uri) && page;

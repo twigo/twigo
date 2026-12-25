@@ -27,6 +27,7 @@ import { formatBytes } from "@twigo/utils";
 import { Containers } from "./Containers";
 import { DefaultsLink, Fields } from "./defaults";
 import { Diagnostics, type FindingLogsChoice } from "./Diagnostics";
+import { useSaidAbove } from "../useSaidAbove";
 import { EmbeddedList } from "./EmbeddedList";
 import { Properties } from "./Properties";
 import { usePropertyColumns } from "./propertyColumns";
@@ -649,6 +650,8 @@ function NewestEvents({
 /** An object's events, newest first, or why they cannot be listed. */
 export function Events({ list }: { list: EventList }) {
   const { events, unavailable } = list;
+  const saidAbove = useSaidAbove(unavailable);
+  if (saidAbove) return <p className="text-support">Not read yet.</p>;
   if (unavailable !== null) {
     return (
       <p className="text-error">

@@ -83,12 +83,13 @@ test("the active space is followed again once a credential comes, whatever it an
       message: "no credentials",
     },
   });
-  await expect(discovery.resources("prod-eu")).rejects.toMatchObject({
-    kind: "unauthorized",
+  expect(discovery.get("prod-eu")).toMatchObject({
+    state: "ready",
+    failure: { code: "server.unauthorized" },
   });
   signedIn();
   await vi.waitFor(() => {
-    expect(discovery.get("prod-eu").state).toBe("ready");
+    expect(discovery.get("prod-eu")).not.toHaveProperty("failure");
   });
   expect(watched()).toEqual(["prod-eu", "prod-eu", "prod-eu"]);
 });

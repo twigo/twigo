@@ -31,6 +31,7 @@ import {
 } from "@twigo/ui";
 import {
   useChanges,
+  useClusterLine,
   useListRegistration,
   useWorkbench,
   type Lookup,
@@ -59,7 +60,7 @@ import type { ListServices } from "../services";
 import { objectUri, type ListInput } from "../uri";
 import { useVisible } from "../useVisible";
 import { useReopen } from "../useReopen";
-import { ViewStatus } from "../ViewStatus";
+import { NotRead, ViewStatus } from "../ViewStatus";
 import { waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
@@ -223,6 +224,7 @@ function Grid({
     setReads,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useLost(connections, input.space, lostIn(snapshot, gvr));
+  const lined = useClusterLine(showsRows(snapshot.status));
   const refused = snapshot.textRefused;
   useEffect(() => {
     if (refused) states.refuseText(uri, refused);
@@ -622,12 +624,14 @@ function Grid({
     },
     [register, editors, uri, setGrid],
   );
-  const problem = isRefused(snapshot.status);
-  // The problem takes the grid's place, and with it the focus it held, which
+  const failed = isRefused(snapshot.status);
+  const unread = lined && !showsRows(snapshot.status);
+  // Either takes the grid's place, and with it the focus it held, which
   // falls to the page.
+  const gone = failed || unread;
   useLayoutEffect(() => {
-    if (problem) editors.keepFocus("editor");
-  }, [problem, editors]);
+    if (gone) editors.keepFocus("editor");
+  }, [gone, editors]);
   const lookup = keys.lookup(grid);
   const referenced = CAPABILITY_PREFIXES.flatMap((prefix) =>
     commands.referenced(prefix),
@@ -665,7 +669,7 @@ function Grid({
     });
   };
 
-  if (problem)
+  if (failed)
     return (
       <ViewStatus
         status={snapshot.status}
@@ -687,6 +691,7 @@ function Grid({
         })}
       />
     );
+  if (unread) return <NotRead />;
 
   const parent = tree && current ? workloadOver(current) : undefined;
   const toggle = (group: string) => {

@@ -96,7 +96,7 @@ export function WaitsButton({
               type="button"
               {...(!menu && {
                 "aria-haspopup": undefined,
-                "aria-expanded": action?.expanded,
+                "aria-expanded": undefined,
               })}
               className={cn(box, live, "text-content")}
             >
@@ -118,9 +118,8 @@ export function WaitsButton({
   );
 }
 
-/** What the tooltip adds to the words: nothing while what they opened stands right by them, where it would cover it. */
+/** What the tooltip adds to the words. */
 function tooltipOf(list: readonly Wait[], folded: boolean): readonly string[] {
-  if (list.some(({ action }) => action?.expanded)) return [];
   const [first, second] = list;
   if (second) return list.map(({ text }) => text);
   if (first?.tooltip !== undefined) return [first.tooltip];

@@ -109,8 +109,9 @@ function Actions({
   input: ListInput;
   services: ListServices;
 }) {
-  const { editors, keybindings, spaces } = useWorkbench();
+  const { editors, keybindings, spaces, spaceStatus } = useWorkbench();
   const { states, statuses, presets, pinned, discovery } = services;
+  useChanges(spaceStatus.changes);
   useChanges(states.changes);
   useChanges(states.strip);
   useChanges(statuses.changes);
@@ -147,7 +148,9 @@ function Actions({
   const found = discovery.last(input.space);
   const kind =
     found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
-  const notes = list ? listNotes(list, gvr) : [];
+  const notes = list
+    ? listNotes(list, gvr, spaceStatus.line !== undefined)
+    : [];
   const groupBy = (column: Column) => ({
     id: column.name,
     label: column.name,

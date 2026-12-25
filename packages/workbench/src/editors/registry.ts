@@ -280,6 +280,16 @@ export class Editors {
     };
   }
 
+  /** The permanent editor of the editor area that `space` has, if it has one. */
+  permanentOf(space: string): string | undefined {
+    for (const provider of this.#providers) {
+      if ((provider.area ?? "editor") !== "editor") continue;
+      const uri = provider.permanent?.(space);
+      if (uri !== undefined) return uri;
+    }
+    return undefined;
+  }
+
   /** Whether the editor is its space's permanent one (see {@link EditorProvider.permanent}). */
   isPermanent(uri: string): boolean {
     const space = parseAddress(uri)?.space;

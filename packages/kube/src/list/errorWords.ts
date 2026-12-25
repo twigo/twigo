@@ -14,6 +14,7 @@ const CAUSES: Partial<Record<ErrorCode, string>> = {
   "connect.proxy": "proxy failed",
   "connect.lost": "connection lost",
   "connect.other": "unreachable",
+  "server.unauthorized": "not signed in",
 };
 
 function reasonOf(server: ServerStatus | undefined): string | undefined {

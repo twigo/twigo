@@ -10,8 +10,8 @@ import { Changes } from "./changes";
 import type { Spaces } from "./spaces/store";
 import { newest, Watch } from "./watch";
 
-/** How long a silent sign-in runs before the panel shows that it waits. */
-const SHOW_AFTER_MS = 2000;
+/** How long a silent sign-in runs before it is said to wait for the person. */
+const ASKS_AFTER_MS = 2000;
 
 /**
  * How the active space's context gets its credentials (ARCHITECTURE 6.2), as
@@ -21,6 +21,7 @@ export class Credentials {
   readonly changes = new Changes();
   #context: string | undefined;
   #auth: ContextAuth = { state: "none" };
+  #answered = false;
   /**
    * Counts the times a credential came after none or after a failed run, so
    * views that failed ask again. A run that a rejected credential set off by
@@ -36,9 +37,7 @@ export class Credentials {
   #prompted: string | undefined;
   /** The plugin the open trust prompt shows; it closes if the kubeconfig changes it. */
   #prompt: ExecPlugin | undefined;
-  #panelOpen = false;
-  /** The runs whose panel the person closed, by plugin and start, so it opens again only for the next, in any space that shares the plugin. */
-  readonly #dismissed = new Set<string>();
+  #asking = false;
   #arming: ReturnType<typeof setTimeout> | undefined;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
@@ -65,6 +64,19 @@ export class Credentials {
     return this.#auth;
   }
 
+  /** Whether Rust has told the credentials of {@link context}. */
+  get answered(): boolean {
+    return this.#answered;
+  }
+
+  /**
+   * Whether the run of a plugin that signs in needs the person: it printed
+   * something, has run for a moment, or was asked for.
+   */
+  get asking(): boolean {
+    return this.#asking;
+  }
+
   get ready(): number {
     return this.#ready;
   }
@@ -84,21 +96,9 @@ export class Credentials {
     return this.#prompt;
   }
 
-  get panelOpen(): boolean {
-    return this.#panelOpen;
-  }
-
   setTrustOpen(open: boolean): void {
     this.#prompt =
       open && this.#auth.state === "untrusted" ? this.#auth.plugin : undefined;
-    this.changes.emit();
-  }
-
-  setPanelOpen(open: boolean): void {
-    this.#panelOpen = open;
-    const run = this.#run();
-    if (run && open) this.#dismissed.delete(run);
-    else if (run) this.#dismissed.add(run);
     this.changes.emit();
   }
 
@@ -184,45 +184,29 @@ export class Credentials {
     }
   }
 
-  /** Runs `context`'s plugin, its panel open while `context` is active. */
+  /** Runs `context`'s plugin, which the person asked for. */
   async #signIn(context: string): Promise<void> {
-    if (context === this.#context) {
-      this.#panelOpen = true;
-      this.changes.emit();
-    }
+    if (context === this.#context) this.#setAsking(true);
     try {
       await this.backend.invoke("context_sign_in", context);
     } catch (error) {
-      if (context === this.#context) this.setPanelOpen(false);
+      if (context === this.#context) this.#setAsking(false);
       throw error;
     }
   }
 
-  /** The run under way, as a key of `#dismissed`. */
-  #run(): string | undefined {
-    const auth = this.#auth;
-    if (auth.state !== "plugin" || auth.status.state !== "running") {
-      return undefined;
-    }
-    return `${auth.plugin.digest}\n${auth.status.since}`;
+  #setAsking(asking: boolean): void {
+    this.#asking = asking;
+    this.changes.emit();
   }
 
-  #show(): void {
-    const run = this.#run();
-    if (!run || !this.#dismissed.has(run)) this.#panelOpen = true;
-  }
-
-  /** Shows the panel once the run has gone on for a moment; a switch of space clears it. */
+  /** Says that the run needs the person once it has gone on for a moment; a switch of space clears it. */
   #arm(since: string): void {
     clearTimeout(this.#arming);
-    const left = Date.parse(since) + SHOW_AFTER_MS - Date.now();
+    const left = Date.parse(since) + ASKS_AFTER_MS - Date.now();
     this.#arming = setTimeout(
       () => {
-        const { auth } = this;
-        if (auth.state === "plugin" && auth.status.state === "running") {
-          this.#show();
-          this.changes.emit();
-        }
+        this.#setAsking(true);
       },
       Math.max(0, left),
     );
@@ -236,8 +220,9 @@ export class Credentials {
     this.#following?.close();
     this.#following = undefined;
     this.#auth = { state: "none" };
+    this.#answered = false;
     this.#settled = undefined;
-    this.#panelOpen = false;
+    this.#asking = false;
     this.#prompt = undefined;
     clearTimeout(this.#arming);
     this.#prompted = undefined;
@@ -267,28 +252,22 @@ export class Credentials {
   #set(context: string, next: ContextAuth): void {
     const was = this.#auth;
     this.#auth = next;
+    this.#answered = true;
     const status = next.state === "plugin" ? next.status : undefined;
     const signsIn = next.state === "plugin" && next.plugin.signsIn;
     const previous = was.state === "plugin" ? was.status.state : undefined;
     if (status?.state === "running") {
-      // A plugin that may ask shows the panel once it prints, or after a
+      // A plugin that may ask needs the person once it prints, or after a
       // moment without a credential: a browser flow often prints nothing.
       if (signsIn) {
-        if (status.output.trim() !== "") this.#show();
+        if (status.output.trim() !== "") this.#asking = true;
         else if (previous !== "running") this.#arm(status.since);
       }
     } else {
       clearTimeout(this.#arming);
     }
-    // A sign-in seen to fail in this activation shows why, however fast it
-    // failed; one that failed before only waits.
-    if (
-      status?.state === "failed" &&
-      signsIn &&
-      previous !== undefined &&
-      previous !== "failed"
-    ) {
-      this.#panelOpen = true;
+    if (status?.state === "ready" || status?.state === "failed") {
+      this.#asking = false;
     }
     // Another plugin, or none, has had no run yet.
     if (
@@ -298,7 +277,6 @@ export class Credentials {
       this.#settled = undefined;
     }
     if (status?.state === "ready") {
-      this.#panelOpen = false;
       if (this.#settled !== "ready") this.#ready++;
       this.#settled = "ready";
     }

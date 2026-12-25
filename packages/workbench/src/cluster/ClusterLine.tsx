@@ -1,0 +1,338 @@
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { KeyRound, TriangleAlert } from "lucide-react";
+import type { ExecPlugin } from "@twigo/protocol";
+import {
+  Banner,
+  Button,
+  CutInTheMiddle,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  useCopy,
+} from "@twigo/ui";
+import { parseAddress } from "../editors/address";
+import { ErrorCode } from "../ErrorMessage";
+import { CopyIcon, SignInBody } from "../parts/credentials/SignIn";
+import { useHandOnFocus } from "../parts/useHandOnFocus";
+import { useChanges, useEditorShown, useWorkbench } from "../react";
+import { LineContext } from "./line";
+import { SIGN_IN, type ClusterTrouble, type Fix, type Word } from "./trouble";
+import { useClusterTrouble } from "./useClusterTrouble";
+
+/** How long a connection that failed is not said over rows that stay, since it may come back by itself. */
+const PASSES_MS = 5_000;
+/** How long Try again shows that it asks, however soon the cluster answers. */
+const TRY_MS = 400;
+/** What of a kubeconfig's path is never cut, its file's name among it. */
+const PATH_FLOOR = 24;
+
+/**
+ * A view of a cluster, with a line along its top that says why no request
+ * reaches the cluster and what to do, while that lasts (ARCHITECTURE 6.2).
+ * The view keeps its place in the tree as the line comes and goes.
+ */
+export function ClusterLine({
+  uri,
+  children,
+}: {
+  uri: string;
+  children: ReactNode;
+}) {
+  const space = parseAddress(uri)?.space;
+  const { spaceStatus, credentials } = useWorkbench();
+  const found = useClusterTrouble(space);
+  const since = space === undefined ? undefined : spaceStatus.get(space)?.since;
+  const shown = useEditorShown();
+  const [reads, setReads] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
+  const read = useCallback((view: string, value: boolean | undefined) => {
+    setReads((current) => {
+      if (current.get(view) === value) return current;
+      const next = new Map(current);
+      if (value === undefined) next.delete(view);
+      else next.set(view, value);
+      return next;
+    });
+  }, []);
+  const rows = [...reads.values()].some(Boolean);
+  const due =
+    found?.passes && rows && since !== undefined
+      ? since + PASSES_MS
+      : undefined;
+  const [passed, setPassed] = useState<number>();
+  useEffect(() => {
+    if (due === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setPassed(due);
+      },
+      Math.max(0, due - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [due]);
+  const { trouble, busy, note, start } = useTry(
+    due === undefined || passed === due ? found : undefined,
+    credentials.auth.state === "plugin" &&
+      credentials.auth.status.state === "running",
+  );
+  const says = trouble !== undefined;
+  const line = useMemo(() => ({ says, read }), [says, read]);
+  return (
+    <LineContext.Provider value={line}>
+      <div className="flex h-full min-h-0 flex-col">
+        {shown && trouble && reads.size > 0 && (
+          <Said
+            trouble={trouble}
+            rows={rows}
+            since={since}
+            busy={busy}
+            note={note}
+            onTry={start}
+          />
+        )}
+        <div className="min-h-0 flex-1">{children}</div>
+      </div>
+    </LineContext.Provider>
+  );
+}
+
+/**
+ * A try of what failed: it shows that it asks until it is answered, and the
+ * plugin's `running` it set off ends, and then, where nothing changed, when it tried.
+ */
+function useTry(found: ClusterTrouble | undefined, running: boolean) {
+  const [tried, setTried] = useState<{
+    readonly trouble: ClusterTrouble;
+    readonly at?: string;
+  }>();
+  const busy = tried !== undefined && (tried.at === undefined || running);
+  // A cluster that was reached since owes nothing to the try.
+  if (tried && !busy && !found) setTried(undefined);
+  const unchanged =
+    found !== undefined &&
+    found.title === tried?.trouble.title &&
+    found.error?.code === tried.trouble.error?.code;
+  return {
+    // While it asks, a run that has yet to fail leaves the line as it was.
+    trouble: found ?? (busy ? tried.trouble : undefined),
+    busy,
+    note:
+      unchanged && !busy && tried.at !== undefined
+        ? `Tried at ${tried.at}, no change.`
+        : undefined,
+    /** `ask` tells whether the cluster takes requests again. */
+    start: (ask: () => Promise<boolean>) => {
+      if (!found) return;
+      const trying = { trouble: found };
+      setTried(trying);
+      const shown = new Promise((resolve) => setTimeout(resolve, TRY_MS));
+      void Promise.all([ask(), shown]).then(([takes]) => {
+        const at = new Date().toLocaleTimeString("en-GB");
+        setTried((last) =>
+          last === trying ? (takes ? undefined : { ...trying, at }) : last,
+        );
+      });
+    },
+  };
+}
+
+function Said({
+  trouble,
+  rows,
+  since,
+  busy,
+  note,
+  onTry,
+}: {
+  trouble: ClusterTrouble;
+  rows: boolean;
+  since: number | undefined;
+  busy: boolean;
+  note: string | undefined;
+  onTry: (ask: () => Promise<boolean>) => void;
+}) {
+  const workbench = useWorkbench();
+  const { backend, spaces, spaceStatus, credentials } = workbench;
+  const ref = useHandOnFocus<HTMLElement>();
+  const id = useId();
+  useEffect(
+    () => spaceStatus.lineShown(trouble.title),
+    [spaceStatus, trouble.title],
+  );
+  const title =
+    rows && since !== undefined
+      ? `${trouble.brief} Nothing here is newer than ${clock(since)}.`
+      : trouble.title;
+  const run = (fix: Fix) => {
+    switch (fix.kind) {
+      case "tryAgain":
+        onTry(() => {
+          const { contexts } = spaces.active ?? { contexts: [] };
+          return Promise.all(
+            contexts.map((context) => backend.invoke("context_retry", context)),
+          ).then(
+            () => true,
+            () => false,
+          );
+        });
+        break;
+      case "signIn":
+        if (fix.label === "Try again")
+          onTry(() => credentials.signIn().then(() => false));
+        else void credentials.signIn();
+        break;
+      case "cancel":
+        void credentials.cancel();
+        break;
+      case "review":
+        credentials.setTrustOpen(true);
+        break;
+      case "open":
+        workbench.openUrl(fix.value);
+        break;
+      case "copy":
+        break;
+    }
+  };
+  return (
+    <section ref={ref} aria-labelledby={id} className="flex-none">
+      <Banner
+        wrap
+        tone={trouble.running || rows ? "warn" : "error"}
+        icon={trouble.brief === SIGN_IN ? KeyRound : TriangleAlert}
+        title={<span id={id}>{title}</span>}
+        detail={
+          (trouble.error ?? trouble.plugin) && (
+            <div className="flex flex-wrap items-center gap-x-3">
+              {trouble.error && <ErrorCode error={trouble.error} />}
+              {trouble.plugin && <Details plugin={trouble.plugin} />}
+            </div>
+          )
+        }
+        action={
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 py-1">
+            <span role="status" className="text-support">
+              {note}
+            </span>
+            {trouble.fixes.map((fix) =>
+              fix.kind === "copy" ? (
+                <CopyCommand
+                  key={fix.kind}
+                  label={fix.label}
+                  command={fix.value}
+                />
+              ) : (
+                <Button
+                  key={fix.kind}
+                  size="sm"
+                  variant="outline"
+                  isLoading={busy && fix.label === "Try again"}
+                  onClick={() => {
+                    run(fix);
+                  }}
+                >
+                  {fix.label}
+                </Button>
+              ),
+            )}
+          </div>
+        }
+      >
+        {trouble.words.length > 0
+          ? trouble.words.map((word, index) => (
+              <Fragment key={index}>
+                <Piece word={word} />
+              </Fragment>
+            ))
+          : undefined}
+      </Banner>
+    </section>
+  );
+}
+
+function Piece({ word }: { word: Word }) {
+  if (typeof word === "string") return word;
+  return (
+    <>
+      <code className="font-mono select-text">
+        {word.path ? (
+          <CutInTheMiddle
+            text={word.mono}
+            floor={PATH_FLOOR}
+            separator="/"
+            inline
+          />
+        ) : (
+          word.mono
+        )}
+      </code>
+      {word.copy && (
+        <span className="-my-1 ml-1 inline-flex align-middle">
+          <CopyIcon text={word.mono} label="Copy code" />
+        </span>
+      )}
+    </>
+  );
+}
+
+function CopyCommand({ label, command }: { label: string; command: string }) {
+  const [result, copy] = useCopy(command);
+  return (
+    <Button size="sm" variant="outline" onClick={copy}>
+      {result === "idle"
+        ? label
+        : result === "copied"
+          ? "Copied"
+          : "Could not copy"}
+    </Button>
+  );
+}
+
+/** The plugin's command, and while it runs or after it failed, what it printed. */
+function Details({ plugin }: { plugin: ExecPlugin }) {
+  const { credentials } = useWorkbench();
+  useChanges(credentials.changes);
+  const { auth } = credentials;
+  const status =
+    auth.state === "plugin" &&
+    (auth.status.state === "running" || auth.status.state === "failed")
+      ? auth.status
+      : undefined;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="mt-1 rounded-sm text-xs text-support underline-offset-2 outline-none hover:text-content hover:underline focus-visible:shadow-[var(--focus-ring)]"
+        >
+          Details
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Sign-in details"
+        className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-3"
+      >
+        <SignInBody plugin={plugin} status={status} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** `21:58` of a moment, in local time. */
+function clock(at: number): string {
+  return new Date(at).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

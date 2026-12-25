@@ -21,7 +21,9 @@ import { fuzzyMatch, type TextRange } from "@twigo/ui";
 import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
+  clusterTrouble,
   filtered,
+  isClusterFailure,
   NAMESPACE,
   problemRow,
   scopeNames,
@@ -471,6 +473,27 @@ export function resourceProvider(
       expired.then((): readonly Resource[] => []),
     ]);
 
+  /** Why nothing of `space` can be searched: it was never read, and what keeps it from being read is known. */
+  const nothingOf = (space: string): QuickPickItem | undefined => {
+    const trouble = clusterTrouble(workbench, space);
+    if (!trouble || discovery.last(space)?.state === "ready") return undefined;
+    const label = `${trouble.brief} There is nothing to search yet.`;
+    const group = spaces.get(space)?.name ?? "";
+    return trouble.error
+      ? problemRow(
+          "cluster",
+          { code: trouble.error.code, message: label },
+          group,
+        )
+      : { ...notice("cluster", label), group };
+  };
+
+  /** A row that says again what keeps every request from the cluster, which one line says. */
+  const saidAlready = (space: string, { code }: QuickPickItem) =>
+    code !== undefined &&
+    isClusterFailure(code) &&
+    clusterTrouble(workbench, space) !== undefined;
+
   const needingAttention = async (
     space: string,
     known: Promise<readonly Resource[]>,
@@ -484,7 +507,7 @@ export function resourceProvider(
     } catch (error) {
       return [
         problemRow("attention:refused", toIpcError(error), NEEDS_ATTENTION),
-      ];
+      ].filter((row) => !saidAlready(space, row));
     }
     const resources = await known;
     const icon = (target: ObjectRef) => {
@@ -528,7 +551,10 @@ export function resourceProvider(
         ),
       ];
     });
-    return [...causes, ...leftOut(answered)];
+    return [
+      ...causes,
+      ...leftOut(answered).filter((row) => !saidAlready(space, row)),
+    ];
   };
 
   const homeLists = async (
@@ -594,6 +620,8 @@ export function resourceProvider(
             .map((entry) => recentItem(entry, resources, editors)),
           filter,
         );
+      const nothing = nothingOf(space.id);
+      if (nothing) return [...recentFor([]), nothing];
       if (filter.trim() === "") {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const expired = new Promise<undefined>((resolve) => {

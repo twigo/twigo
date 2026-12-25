@@ -10,6 +10,7 @@ import { isHelmList, type Resource } from "@twigo/protocol";
 import { ActionBar, EmptyState, GridSkeleton, useWidth } from "@twigo/ui";
 import {
   useChanges,
+  useClusterLine,
   useScopeKeys,
   useWorkbench,
   type EditorProps,
@@ -29,7 +30,7 @@ import { servedAs, useResources } from "../discovery";
 import { pluralTitle } from "../kinds";
 import type { ListServices } from "../services";
 import { helmUri, parseListUri, type ListInput } from "../uri";
-import { ViewStatus } from "../ViewStatus";
+import { NotRead, ViewStatus } from "../ViewStatus";
 import { kindKeys } from "./kindKeys";
 import { ResourceGrid } from "./ResourceGrid";
 
@@ -61,6 +62,8 @@ export function ListEditor({
   useEffect(() => {
     if (title) editors.setTitle(uri, title);
   }, [editors, uri, title]);
+  // It has read nothing until its grid says otherwise.
+  const lined = useClusterLine(false);
 
   if (!input) return null;
   const { group, resource: plural } = input.gvr;
@@ -83,7 +86,7 @@ export function ListEditor({
     );
   }
   if (resources.state !== "ready" || !resource || !title)
-    return <GridSkeleton />;
+    return lined ? <NotRead /> : <GridSkeleton />;
   return (
     <Loaded
       uri={uri}

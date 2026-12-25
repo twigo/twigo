@@ -1,136 +1,58 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, KeyRound, Loader2 } from "lucide-react";
-import type { ExecPlugin } from "@twigo/protocol";
+import { Check, Copy, ExternalLink } from "lucide-react";
+import type { ExecPlugin, PluginStatus } from "@twigo/protocol";
 import { Button, LinkButton } from "@twigo/ui";
-import { ErrorMessage } from "../../ErrorMessage";
 import { useWorkbench } from "../../react";
-import { hints, plain, remedy } from "./output";
-import type { Shown } from "./useSignIn";
+import { hints, plain } from "./output";
 
-/** What the person needs from a run: the code, the link, or why it failed. */
+/** A run of a plugin that has something to show: under way, or failed. */
+export type Shown = Extract<
+  PluginStatus,
+  { state: "running" } | { state: "failed" }
+>;
+
+/**
+ * What Details shows of a context's plugin: its command, and of its run the
+ * link, why it failed, what it printed and how long it has run.
+ */
 export function SignInBody({
   plugin,
   status,
-  context,
 }: {
   plugin: ExecPlugin;
-  status: Shown;
-  context: string;
+  status?: Shown | undefined;
 }) {
-  const { credentials } = useWorkbench();
-  const output = plain(status.output).trim();
-  const { url, code } = hints(status.output);
-  const failed = status.state === "failed";
-  const title = failed
-    ? plugin.signsIn
-      ? `Could not sign in to ${context}`
-      : `No credentials for ${context}`
-    : plugin.signsIn
-      ? `Sign in to ${context}`
-      : `Getting credentials for ${context}`;
-  const fix = failed ? remedy(status.output, plugin) : undefined;
+  const output = status ? plain(status.output).trim() : "";
+  const url =
+    status?.state === "running" ? hints(status.output).url : undefined;
   return (
-    <div className="text-xs">
-      <div className="flex items-start gap-2.5 pr-5">
-        <KeyRound
-          aria-hidden
-          className={`mt-0.5 size-4 shrink-0 ${failed ? "text-error" : "text-brand"}`}
-        />
-        <div className="min-w-0">
-          <p className="text-body font-semibold">{title}</p>
-          <p
-            className="mt-0.5 truncate font-mono text-2xs text-support"
-            title={[plugin.command, ...plugin.args].join(" ")}
-          >
-            {[plugin.command, ...plugin.args].join(" ")}
-          </p>
-        </div>
-      </div>
-
-      {failed ? (
-        <div className="mt-3 space-y-2">
-          <p className="text-error">
-            <ErrorMessage error={status.error} />
-          </p>
-          {fix && (
-            <p>
-              Run <code className="font-mono">{fix}</code> in a terminal, then
-              try again.
-            </p>
-          )}
+    <div className="space-y-2 text-xs">
+      <p className="font-mono text-2xs break-all text-support select-text">
+        {[plugin.command, ...plugin.args].join(" ")}
+      </p>
+      {status?.state === "failed" && (
+        <>
+          <p className="wrap-anywhere text-error">{status.error.message}</p>
           {status.installHint && (
             <p className="whitespace-pre-wrap text-support">
               {status.installHint}
             </p>
           )}
-        </div>
-      ) : code ? (
-        <div className="mt-3 space-y-2">
-          <p className="text-support">Enter this code on the sign-in page:</p>
-          <div className="flex items-center gap-2">
-            <span className="select-all rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-base tracking-[0.2em]">
-              {code}
-            </span>
-            <CopyButton text={code} label="Copy code" />
-          </div>
-          {url && <Link url={url} />}
-        </div>
-      ) : url ? (
-        <div className="mt-3 space-y-2">
-          <p className="text-support">If no browser opened, open this link:</p>
-          <Link url={url} />
-        </div>
-      ) : (
-        <p className="mt-3 flex items-center gap-2 text-support">
-          <Loader2 aria-hidden className="size-3.5 animate-spin" />
-          {plugin.signsIn
-            ? "Finish signing in in your browser."
-            : "Waiting for the plugin."}
+        </>
+      )}
+      {url && <Link url={url} />}
+      {status && output !== "" && (
+        <Output
+          key={status.state}
+          text={output}
+          open={status.state === "failed"}
+        />
+      )}
+      {status?.state === "running" && (
+        <p className="text-support tabular-nums">
+          <Elapsed since={status.since} />
         </p>
       )}
-
-      {output !== "" && (
-        <Output key={status.state} text={output} open={failed} />
-      )}
-
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="tabular-nums text-support">
-          {status.state === "running" && <Elapsed since={status.since} />}
-        </span>
-        <div className="flex gap-2">
-          {failed ? (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  credentials.setPanelOpen(false);
-                }}
-              >
-                Close
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  void credentials.signIn();
-                }}
-              >
-                Try again
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                void credentials.cancel();
-              }}
-            >
-              Cancel
-            </Button>
-          )}
-        </div>
-      </div>
     </div>
   );
 }
@@ -150,12 +72,13 @@ function Link({ url }: { url: string }) {
         {url}
       </LinkButton>
       <ExternalLink aria-hidden className="size-3 shrink-0 text-support" />
-      <CopyButton text={url} label="Copy link" />
+      <CopyIcon text={url} label="Copy link" />
     </div>
   );
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+/** A copy icon that is always in sight and in the tab order, unlike a row's `CopyButton`. */
+export function CopyIcon({ text, label }: { text: string; label: string }) {
   const workbench = useWorkbench();
   const [copied, setCopied] = useState(false);
   return (
@@ -186,10 +109,10 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function Output({ text, open }: { text: string; open: boolean }) {
   const [shown, setShown] = useState(open);
   return (
-    <div className="mt-2">
+    <div>
       <button
         type="button"
-        className="text-support underline-offset-2 hover:underline"
+        className="rounded-sm text-support underline-offset-2 outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]"
         onClick={() => {
           setShown(!shown);
         }}

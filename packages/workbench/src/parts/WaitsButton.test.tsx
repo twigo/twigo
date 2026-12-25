@@ -61,10 +61,9 @@ test("one thing with one act is a button of its own words that does it", async (
   const run = vi.fn();
   await waiting({
     ...SIGN_IN,
-    action: { label: "Show", run, expanded: false },
+    action: { label: "Show", run },
   });
   const button = screen.getByRole("button", { name: "Sign-in failed" });
-  expect(button.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(button);
   expect(run).toHaveBeenCalledTimes(1);
   expect(menu()).toBeNull();
@@ -126,18 +125,6 @@ test("as an icon it is an image of its words, which the tooltip says, and how ma
   expect(
     screen.getByRole("button", { name: "An agent asks +1" }).textContent,
   ).toBe(" +1");
-});
-
-test("nothing is said over what its words opened under them", async () => {
-  const show = (expanded: boolean): Wait => ({
-    ...SIGN_IN,
-    action: { label: "Show", run: () => undefined, expanded },
-  });
-  const { now } = await waiting(show(false), ASK);
-  const button = screen.getByRole("button", { name: "Sign-in failed +1" });
-  expect(told(button)).toEqual(["Sign-in failed", "An agent asks"]);
-  now(show(true), ASK);
-  expect(told(button)).toEqual([]);
 });
 
 test("the menu keeps the focus as a row goes with the button that ended it, and gives it back as it closes to what had it before", async () => {

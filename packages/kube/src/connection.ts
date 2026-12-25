@@ -1,6 +1,6 @@
 import { useEffect, useId } from "react";
 import { refusal, type Gvr, type Parts, type ViewState } from "@twigo/protocol";
-import { Changes, type ErrorLike } from "@twigo/workbench";
+import { Changes, isClusterFailure, type ErrorLike } from "@twigo/workbench";
 import { isServersOwn } from "./kinds";
 import { familyOf } from "./list/errorWords";
 
@@ -13,24 +13,20 @@ export type Lost =
   | { readonly retried: true; readonly error?: ErrorLike }
   | { readonly retried: false; readonly error: ErrorLike };
 
-/** The families of what keeps every request from its cluster. */
-const CONNECTION: ReadonlySet<string> = new Set([
-  "connect",
-  "credentials",
-  "kubeconfig",
-  "context",
-  "kuberc",
-]);
-
 /**
  * What the state of a view of `gvr` says is wrong with the connection: a
  * stream that broke off, or credentials the cluster does not take. An answer
  * of the server, a `503` that may pass or a `401`, is the cluster's only where
  * the API server itself serves the kind, since another API can be down, or
- * refuse, alone.
+ * refuse, alone. Only what is tried again and may pass is a reconnection:
+ * rows that stay over refused credentials wait for others.
  */
 export function lostBy(state: ViewState, gvr: Gvr): Lost | undefined {
-  const every = ({ code }: ErrorLike) => CONNECTION.has(familyOf(code));
+  const every = ({ code }: ErrorLike) =>
+    code !== "server.unauthorized" && isClusterFailure(code);
+  const passes = ({ code }: ErrorLike) =>
+    code !== "server.unauthorized" &&
+    (familyOf(code) === "connect" || familyOf(code) === "server");
   switch (state.state) {
     case "stale":
     case "connecting": {
@@ -38,7 +34,7 @@ export function lostBy(state: ViewState, gvr: Gvr): Lost | undefined {
       if (!cause)
         return state.state === "stale" ? { retried: true } : undefined;
       return isServersOwn(gvr) || every(cause)
-        ? { error: cause, retried: true }
+        ? { error: cause, retried: passes(cause) }
         : undefined;
     }
     case "error":
