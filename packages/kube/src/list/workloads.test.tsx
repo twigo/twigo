@@ -20,7 +20,7 @@ import { mountKube, openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { DWELL_MS } from "../Details";
 
-withScreenSize(1600);
+const screenSize = withScreenSize(1600);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -386,4 +386,60 @@ test("marked pods are deleted in their namespaces, whatever the selected workloa
     action: "delete",
     targets: [{ namespaced: true, namespace: "payments" }],
   });
+});
+
+test("a kind that wants pods draws its Ready as Pods over the ratio it wants, without the columns that repeat it, which its filter does not read", async () => {
+  const columns: readonly Column[] = [
+    { name: "Name", kind: "string", priority: 0 },
+    { name: "Namespace", kind: "string", priority: 0 },
+    { name: "Desired", kind: "integer", priority: 0 },
+    { name: "Current", kind: "integer", priority: 0 },
+    { name: "Ready", kind: "integer", priority: 0 },
+    { name: "Age", kind: "age", priority: 0 },
+    { name: "Health", kind: "health", priority: 1 },
+  ];
+  const agent = row(
+    "prod-eu/kube-system/agent",
+    ["agent", "kube-system", 3, 3, 2, null, "pending"],
+    { pods: { failing: 0, pending: 1, healthy: 2, finished: 0 } },
+  );
+  const fake = serving(createFake());
+  fake.reply("list_subscribe", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        listBatch({
+          total: 1,
+          columns: [...columns],
+          window: { start: 0, items: [agent.id] },
+          upserts: [agent],
+          runs: [{ of: "row", lined: false, count: 1 }],
+        }),
+      );
+    });
+    return fake.streams("list_subscribe").length;
+  });
+  await openList(fake, "twigo://prod-eu/list/apps/v1/daemonsets?q=agent");
+  expect(fake.stream("list_subscribe").request.columns).toEqual({
+    Desired: false,
+    Current: false,
+    "Up-to-date": false,
+    Available: false,
+  });
+  const list = screen.getByRole("grid");
+  expect(
+    within(list)
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent)
+      .filter(Boolean),
+  ).toEqual(["Name", "Namespace", "Pods", "Age"]);
+  const [only] = within(list).getAllByRole("row").slice(1);
+  expect(textOf(only, "Ready")).toBe("2/3");
+  expect(only?.querySelectorAll("[data-fill]")).toHaveLength(3);
+  expect(within(list).queryByRole("img")).toBeNull();
+
+  screenSize.resize(list, 300);
+  await settle(2);
+  const [narrow] = within(list).getAllByRole("row").slice(1);
+  expect(textOf(narrow, "Ready")).toBe("2/3");
+  expect(narrow?.querySelectorAll("[data-fill]")).toHaveLength(0);
 });

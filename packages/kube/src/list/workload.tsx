@@ -1,4 +1,4 @@
-import type { Resource, Row, Workload } from "@twigo/protocol";
+import type { Gvr, Resource, Row, Workload } from "@twigo/protocol";
 import { PODS } from "../kinds";
 import { KindIcon } from "../KindIcon";
 import { ObjectName } from "../ObjectName";
@@ -22,15 +22,42 @@ export function WorkloadName({
       })
     : PODS;
   return (
+    <KindName
+      gvr={gvr}
+      kind={object?.kind ?? "Pod"}
+      row={row}
+      name={String(row.cells[at])}
+    />
+  );
+}
+
+/**
+ * A name after the icon of what it names. `kind` names the icon where its list
+ * holds more kinds than one; elsewhere the list says it.
+ */
+export function KindName({
+  gvr,
+  kind,
+  row: { generated },
+  name,
+}: {
+  gvr: Gvr;
+  kind?: string | undefined;
+  row: Row;
+  name: string;
+}) {
+  return (
     <span className="flex min-w-0 items-center gap-1.5 font-semibold">
       <span
-        role="img"
-        aria-label={object?.kind ?? "Pod"}
+        {...(kind === undefined
+          ? { "aria-hidden": true }
+          : { role: "img", "aria-label": kind })}
         className="flex shrink-0"
       >
         <KindIcon gvr={gvr} className="size-3.5 text-support" />
-      </span>{" "}
-      <ObjectName name={String(row.cells[at])} generated={row.generated} />
+      </span>
+      {kind !== undefined && " "}
+      <ObjectName name={name} generated={generated} />
     </span>
   );
 }

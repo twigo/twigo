@@ -1158,7 +1158,7 @@ test("a Deployments list takes each row's health from the column the core joins:
   openMenu(screen.getByRole("button", { name: "Choose columns" }));
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual(["Ready"]);
+  ).toEqual(["Pods"]);
 });
 
 test("a pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {

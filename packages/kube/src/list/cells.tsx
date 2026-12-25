@@ -28,13 +28,33 @@ export interface ShownColumn {
   readonly rule: ColumnRule;
   /** A column that left for this one, whose value reads before this one's. */
   readonly merged?: ShownColumn;
-  /** Where the ratio is that stands beside the shares of a row that says how its pods stand. */
-  readonly ratio?: number;
+  /**
+   * Where the ratio is that stands beside the shares of a row that says how
+   * its pods stand: a cell of those ready, over one of those wanted where the
+   * first says no total. With no room for the shares the column is `narrow`
+   * px wide and `bare`, its ratio alone.
+   */
+  readonly pods?: {
+    readonly ready: number;
+    readonly wanted?: number;
+    readonly narrow: number;
+    readonly bare?: true;
+  };
 }
 
 /** A cell's text as the server gave it. */
 function cellText(cell: Cell): string {
   return cell === null ? "" : String(cell);
+}
+
+function ratioOf(
+  { cells }: Row,
+  { ready, wanted }: NonNullable<ShownColumn["pods"]>,
+): string {
+  const text = cellText(cells[ready] ?? null);
+  return wanted === undefined
+    ? text
+    : `${text}/${cellText(cells[wanted] ?? null)}`;
 }
 
 /** An Age from the row's creation, which ticks in a component of its own and draws again only when its text or its role changes, so neither its row nor the grid renders every second. */
@@ -86,15 +106,9 @@ export function CellView({
   problem?: string | undefined;
   max?: number | undefined;
 }) {
-  const { rule } = column;
-  if (column.ratio !== undefined && row.pods) {
-    return (
-      <Pods
-        counts={row.pods}
-        ratio={cellText(row.cells[column.ratio] ?? null)}
-        tone={rowTone}
-      />
-    );
+  const { rule, pods } = column;
+  if (pods && !pods.bare && row.pods) {
+    return <Pods counts={row.pods} ratio={ratioOf(row, pods)} tone={rowTone} />;
   }
   if (rule.cell === "cpu" || rule.cell === "memory") {
     const value = row.cells[column.index] ?? null;
@@ -120,7 +134,10 @@ export function CellView({
       <span className="text-quiet" />
     );
   }
-  const text = cellText(row.cells[column.index] ?? null);
+  const text =
+    pods?.wanted === undefined
+      ? cellText(row.cells[column.index] ?? null)
+      : ratioOf(row, pods);
   if (text === "<none>" || text === "")
     return <span className="text-quiet">{text}</span>;
   switch (rule.cell) {

@@ -49,6 +49,7 @@ import {
   rowFinished,
   rowTone,
   WORKLOAD_COLUMN,
+  type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
 import { inText, kindIcon, PODS } from "../kinds";
@@ -79,7 +80,7 @@ import { readsMetrics, sameBesidesMetrics } from "./metrics";
 import { mayListWords, namespacesOf, whereWords } from "./scope";
 import { useListView } from "./useListView";
 import { WhyLine } from "./WhyLine";
-import { SiblingName, WorkloadName } from "./workload";
+import { KindName, SiblingName, WorkloadName } from "./workload";
 
 /** A row of the grid: one of the list's, or a workload over its pods. */
 type Listed = Row | Workload;
@@ -88,27 +89,58 @@ const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
 
 /** A measure's figure and the track before it. */
 const MEASURED_WIDTH = 104;
-/** The shares of twelve pods and their ratio. */
-const SHARES_WIDTH = 208;
-/** A workload's icon and the gap after it. */
+/** As wide as the shares of twelve pods and their ratio. */
+const PODS_COLUMN = { title: "Pods", width: 208 } as const;
+/** A ratio alone, such as `12/12`. */
+const RATIO_WIDTH = 64;
+/** An icon before a name and the gap after it. */
 const KIND_LEAD = 20;
 
 /**
- * A column as the list draws it: a measure with room for its track, and in
- * pods grouped by workload the Status that says how a workload's pods stand,
- * beside their ratio at `ready`.
+ * A column as the list draws it: a measure with room for its track; how many
+ * of its wanted pods are ready as Pods; and in pods grouped by workload, the
+ * Status as Pods, which on a workload's row says how its pods stand.
  */
+/** Whether a column shows until the person says otherwise. */
+const startsShown = ({
+  priority,
+  rule,
+}: {
+  priority: number;
+  rule: ColumnRule;
+}) => priority === 0 && !rule.startHidden;
+
 function drawn(
   gvr: Gvr,
+  columns: readonly Column[],
   column: Column,
-  ready: number | undefined,
-): Pick<ShownColumn, "rule" | "ratio"> {
+  index: number,
+  tree: boolean,
+): Pick<ShownColumn, "rule" | "pods"> {
+  const at = (name: string) => columns.findIndex((each) => each.name === name);
   const rule = columnRule(gvr, column);
   if (rule.metric) return { rule: { ...rule, width: MEASURED_WIDTH } };
-  if (ready === undefined || column.name !== "Status") return { rule };
+  if (tree && column.name === "Status")
+    return {
+      rule: { ...rule, ...PODS_COLUMN },
+      pods: { ready: at("Ready"), narrow: rule.width },
+    };
+  if (!rule.pods) return { rule };
+  const { over } = rule.pods;
   return {
-    rule: { ...rule, title: "Pods", width: SHARES_WIDTH },
-    ratio: ready,
+    rule: {
+      ...rule,
+      ...PODS_COLUMN,
+      cell: "ratio",
+      align: "start",
+      figures: true,
+      followsRow: true,
+    },
+    pods: {
+      ready: index,
+      ...(over !== undefined && { wanted: at(over) }),
+      narrow: RATIO_WIDTH,
+    },
   };
 }
 
@@ -201,7 +233,12 @@ function Grid({
     namespaces: [...namespacesOf(spaces, input)],
     labelSelector: input.labels,
     text: text === "" ? null : text,
-    columns: readColumns(preset.columns, measures.get(input.space, gvr), text),
+    columns: readColumns(
+      gvr,
+      preset.columns,
+      measures.get(input.space, gvr),
+      text,
+    ),
     sort: states.sort(uri),
     countBy: HEALTH_COLUMN,
     groupBy:
@@ -242,17 +279,18 @@ function Grid({
     ({ name, kind }) => name === grouped && kind === "workload",
   );
 
-  const every = useMemo(() => {
-    const ready = tree
-      ? snapshot.columns.findIndex((column) => column.name === "Ready")
-      : undefined;
-    return snapshot.columns.map((column, index) => ({
-      name: column.name,
-      index,
-      priority: column.priority,
-      ...drawn(gvr, column, ready),
-    }));
-  }, [gvr, snapshot.columns, tree]);
+  const every = useMemo(
+    () =>
+      snapshot.columns.map((column, index) => ({
+        name: column.name,
+        index,
+        priority: column.priority,
+        ...drawn(gvr, snapshot.columns, column, index, tree),
+      })),
+    [gvr, snapshot.columns, tree],
+  );
+  // A kind that wants a number of pods, whose names follow its icon.
+  const owning = every.some((column) => column.rule.pods !== undefined);
   const { columns: chosenByName, widths: savedWidths } = preset;
   const chosen = useMemo(
     () =>
@@ -262,7 +300,7 @@ function Grid({
           (column.name !== grouped &&
             !(tree && column.name === "Ready") &&
             !column.rule.problem &&
-            (chosenByName[column.name] ?? column.priority === 0)),
+            (chosenByName[column.name] ?? startsShown(column))),
       ),
     [every, grouped, tree, chosenByName],
   );
@@ -284,9 +322,9 @@ function Grid({
       fitted.gridColumns.map((column) => ({
         ...column,
         coverable: byName.get(column.id)?.rule.coverable,
-        ...(tree && column.id === "Name" && { lead: KIND_LEAD }),
+        ...((tree || owning) && column.id === "Name" && { lead: KIND_LEAD }),
       })),
-    [fitted, byName, tree],
+    [fitted, byName, tree, owning],
   );
   // While a new subscription has no columns yet, what was drawn stays drawn.
   const [drawnBefore, setDrawnBefore] = useState<readonly string[]>();
@@ -348,6 +386,14 @@ function Grid({
             <SiblingName row={listed} at={shownColumn.index} />
           );
         if (column.id === "Namespace" && !("row" in listed)) return null;
+      } else if (owning && column.id === "Name") {
+        return (
+          <KindName
+            gvr={gvr}
+            row={row}
+            name={String(row.cells[shownColumn.index])}
+          />
+        );
       }
       const { tone, alarmed, finished, statusToned } = decide(row);
       const { cell } = shownColumn.rule;
@@ -370,7 +416,7 @@ function Grid({
         />
       );
     },
-    [byName, decide, problemAt, tree, resources, snapshot.largest],
+    [byName, decide, problemAt, tree, owning, gvr, resources, snapshot.largest],
   );
   const line = useCallback(
     (listed: Listed) => {
@@ -722,12 +768,12 @@ function Grid({
               .map((column) => ({
                 id: column.name,
                 label: column.rule.title ?? column.name,
-                checked: preset.columns[column.name] ?? column.priority === 0,
+                checked: preset.columns[column.name] ?? startsShown(column),
                 run: () => {
                   presets.showColumn(
                     gvr,
                     column.name,
-                    !(preset.columns[column.name] ?? column.priority === 0),
+                    !(preset.columns[column.name] ?? startsShown(column)),
                   );
                 },
               })),

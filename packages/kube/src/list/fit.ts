@@ -79,7 +79,25 @@ export function fitGrid<C extends ShownColumn>({
 }) {
   const widthOf = (column: Candidate) =>
     widths[column.name] ?? column.rule.width;
-  const { columns, gone } = fitColumns(chosen, widthOf, room);
+  const wide = fitColumns(chosen, widthOf, room);
+  // Pods gives up its shares before it leaves.
+  const { columns, gone } = chosen.some(
+    (column) => column.pods && wide.gone.has(column.name),
+  )
+    ? fitColumns(
+        chosen.map((column) =>
+          column.pods
+            ? {
+                ...column,
+                rule: { ...column.rule, width: column.pods.narrow },
+                pods: { ...column.pods, bare: true as const },
+              }
+            : column,
+        ),
+        widthOf,
+        room,
+      )
+    : wide;
   const byName = new Map(columns.map((column) => [column.name, column]));
   const mergedRoom = (name: string) =>
     byName.get(name)?.merged?.rule.into?.room ?? 0;

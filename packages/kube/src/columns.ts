@@ -97,6 +97,14 @@ export interface ColumnRule {
   readonly word: boolean;
   /** The header over it, where that is not the column's name. */
   readonly title?: string;
+  /**
+   * It says how many of the pods an object wants are ready, which its list
+   * draws with the shares of its pods; `over` is the column of the number
+   * wanted where its cells do not say it.
+   */
+  readonly pods?: { readonly over?: string };
+  /** Hidden until the person shows it: another column says the same. */
+  readonly startHidden?: boolean;
 }
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
@@ -242,6 +250,15 @@ function joins(gvr: Gvr): boolean {
   return JOINING.has(`${gvr.group}/${gvr.resource}`);
 }
 
+/** The Ready of a kind that wants a number of pods, which only its list draws as Pods. */
+const WANTS_PODS: Partial<ColumnRule> = {
+  pods: {},
+  recedes: true,
+  drop: DROP.health,
+};
+/** One wanted pods' column that its Ready, drawn as Pods, says already. */
+const REPEATS: Partial<ColumnRule> = { startHidden: true };
+
 /** Rules for one resource's column, by `group/resource/column`, over those by name. */
 const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
   "/pods/Ready": {
@@ -290,15 +307,25 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
   },
   "helm.sh/releases/Problem": { problem: true, drop: DROP.health },
   "apps/deployments/Ready": {
+    ...WANTS_PODS,
     cell: "ratio",
     width: 64,
     align: "end",
     tone: ratio,
-    recedes: true,
     followsRow: true,
     word: true,
-    drop: DROP.health,
   },
+  "apps/deployments/Up-to-date": REPEATS,
+  "apps/deployments/Available": REPEATS,
+  "apps/statefulsets/Ready": WANTS_PODS,
+  "apps/daemonsets/Ready": { ...WANTS_PODS, pods: { over: "Desired" } },
+  "apps/daemonsets/Desired": REPEATS,
+  "apps/daemonsets/Current": REPEATS,
+  "apps/daemonsets/Up-to-date": REPEATS,
+  "apps/daemonsets/Available": REPEATS,
+  "apps/replicasets/Ready": { ...WANTS_PODS, pods: { over: "Desired" } },
+  "apps/replicasets/Desired": REPEATS,
+  "apps/replicasets/Current": REPEATS,
 };
 
 function key(gvr: Gvr, column: string): string {
@@ -345,6 +372,14 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
     ...BY_RESOURCE[key(gvr, column.name)],
   };
   return { ...rule, figures: numeric || FIGURE_CELLS.has(rule.cell) };
+}
+
+/** The columns of a kind that start hidden. */
+export function startHidden(gvr: Gvr): readonly string[] {
+  const prefix = `${gvr.group}/${gvr.resource}/`;
+  return Object.entries(BY_RESOURCE).flatMap(([id, rule]) =>
+    id.startsWith(prefix) && rule.startHidden ? [id.slice(prefix.length)] : [],
+  );
 }
 
 /** The column whose printed cell is the word an object's page names its health by: a status column the server prints, or a Deployment's ratio; none for a kind that prints none. */

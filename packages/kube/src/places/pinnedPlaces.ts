@@ -47,6 +47,7 @@ export function pinnedPlaces(services: ListServices) {
           labelSelector: input.labels ?? null,
           text: text === "" ? null : text,
           columns: readColumns(
+            input.gvr,
             presets.get(input.gvr).columns,
             measures.get(space, input.gvr),
             text,
