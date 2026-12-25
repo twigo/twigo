@@ -704,6 +704,27 @@ fn a_pod_that_stops_while_it_is_ready_is_one_pod_of_its_workload() {
 }
 
 #[test]
+fn a_pod_that_stops_on_a_lost_node_takes_no_ready_pod_of_its_workload_with_it() {
+    for (resource, kind) in OWNING {
+        let of = |name: &str, status| {
+            let mut row = pod("a", name, status, "0");
+            row.cells[1] = Cell::Text("1/1".into());
+            owned(row, "apps/v1", kind, "api", "api")
+        };
+        let mut view = owning(resource);
+        let pods = vec![
+            of("api-0", "Running"),
+            of("api-1", "Running"),
+            of("api-2", "Terminating"),
+        ];
+        joined(&mut view, &[], pods);
+        row_wanting(&mut view, resource, 3, 2);
+        let counts = standing(&mut view).1.unwrap();
+        assert_eq!((counts.healthy, counts.pending), (2, 1), "{resource}");
+    }
+}
+
+#[test]
 fn a_short_row_gains_its_second_line_as_the_pod_it_waits_for_comes() {
     let mut view = owning("statefulsets");
     let mut read = revisions(&[]);

@@ -361,9 +361,8 @@ impl Lines {
                 .lines
                 .read(&self.context, key.clone(), |found| self.read(ailing, found));
             let Some(read) = read else {
-                let answer = held();
-                self.found |= answer.as_ref().is_some_and(|answer| answer.said.is_some());
-                let due = answer.and_then(|answer| answer.due());
+                self.found = true;
+                let due = held().and_then(|answer| answer.due());
                 self.asked.insert(key, Asked::Answered(due));
                 continue;
             };
@@ -1527,6 +1526,42 @@ mod tests {
         );
         let told = tokio::time::timeout(Duration::from_secs(3_600), hidden.arrive()).await;
         assert!(told.is_ok(), "the hidden list was never told in an hour");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_another_item_read_that_says_nothing_takes_back_what_this_one_drew() {
+        let fake = Fake::default();
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let kept: Arc<Kept> = Arc::default();
+        let [mut shown, mut hidden] = [(); 2]
+            .map(|()| Lines::of_list(hub.clone(), "kind-test".to_owned(), Arc::clone(&kept)));
+        let put = |status: Value| {
+            let pod = json!({
+                "kind": "Pod", "apiVersion": "v1",
+                "metadata": { "name": "cpu", "namespace": "shop", "uid": "cpu" },
+                "status": status,
+            });
+            fake.put("", "pods", Some("shop"), pod);
+        };
+        put(unscheduled_status("3 Insufficient cpu"));
+        hidden.want(&[waiting_at("cpu", "1")]);
+        hidden.arrive().await;
+        assert_eq!(
+            hidden.said(&waiting_at("cpu", "1")),
+            text("3 Insufficient cpu")
+        );
+        hidden.want(&[]);
+
+        put(json!({ "phase": "Pending" }));
+        fake.state()
+            .forbidden
+            .insert("/apis/events.k8s.io/v1/namespaces/shop/events".to_owned());
+        shown.want(&[waiting_at("cpu", "2")]);
+        shown.arrive().await;
+        assert_eq!(shown.said(&waiting_at("cpu", "2")), None);
+        hidden.want(&[waiting_at("cpu", "2")]);
+        let told = tokio::time::timeout(Duration::from_secs(60), hidden.arrive()).await;
+        assert!(told.is_ok(), "the hidden list was not told in a minute");
     }
 
     #[tokio::test(start_paused = true)]

@@ -303,9 +303,10 @@ impl QueryView {
             .is_some_and(|(ready, wanted)| ready < wanted)
     }
 
-    /// How the pods of a row of a kind with pods stand: those ready healthy, less those that stop,
-    /// those that fail failing, and as many pending as wait or, where that is more, as are missing
-    /// from what the row wants; none where all are zero.
+    /// How the pods of a row of a kind with pods stand: those ready healthy, less those that stop
+    /// where the row counts them ready too, which only its pods past what it wants tell; those
+    /// that fail failing, and as many pending as wait or, where that is more, as are missing from
+    /// what the row wants; none where all are zero.
     pub(super) fn pods_of(&self, row: &Row) -> Option<PodCounts> {
         let pods = self.pods.as_ref()?;
         let (ready, wanted) = self.layout.wanted(row)?;
@@ -326,7 +327,8 @@ impl QueryView {
             )
         });
         let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
-        let ready = ready.saturating_sub(stopping);
+        let twice = (ready + failing + pending).saturating_sub(wanted);
+        let ready = ready.saturating_sub(stopping.min(twice));
         let count = |pods: u64| u32::try_from(pods).unwrap_or(u32::MAX);
         (ready > 0 || failing > 0 || pending > 0).then(|| PodCounts {
             failing: count(failing),

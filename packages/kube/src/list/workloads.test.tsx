@@ -429,7 +429,7 @@ test("a pod gone to stays in sight as its ReplicaSet turns out to be of a Rollou
   expect(toggledIn(fake)?.toggled).toContain(rollout);
 });
 
-test("closing a workload while the pod gone to has not come closes it, and leaves the others open", async () => {
+test("closing a workload while the pod gone to has not come closes and selects it, and leaves the others open", async () => {
   const fake = grouped();
   await goTo(
     fake,
@@ -444,6 +444,9 @@ test("closing a workload while the pod gone to has not come closes it, and leave
     closed: true,
     toggled: [APISERVER],
   });
+  expect(
+    screen.getByRole("complementary", { name: "Deployment details" }),
+  ).toBeDefined();
 });
 
 test.each([

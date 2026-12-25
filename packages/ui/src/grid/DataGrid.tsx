@@ -500,7 +500,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           latest.current.selectedParent === id
             ? latest.current.item(latest.current.indexOf(id))
             : undefined;
-        if (parent) latest.current.land(parent);
+        if (parent?.type === "row" && parent.open) latest.current.land(parent);
         // The button took the focus, and goes with its row as the window moves on.
         grid?.focus({ preventScroll: true });
         toggle?.(id);

@@ -1561,6 +1561,14 @@ test("closing the parent of the cursor's row selects the parent, and closing ano
   expect(handlers.onSelect).toHaveBeenLastCalledWith("db", { name: "db" });
 });
 
+test("opening the parent over the selected row leaves that row selected", () => {
+  const { handlers } = tree({ selected: "db-1", selectedParent: "db" });
+  fireEvent.click(
+    within(rowNamed("db")).getByRole("button", { name: "Expand" }),
+  );
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+});
+
 test("Left on a child goes to its parent through the siblings yet to load", () => {
   const items: readonly GridItem<Pod, string>[] = [
     { type: "row", id: "web", data: { name: "web" }, open: true },

@@ -886,7 +886,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
     A pod that its ReplicaSet replaced (below) counts as finished there, while its own health stays what its Status says.
   - Workloads stand in the query's order by those rows, unlike the groups of any other column.
 - `pods`, on a workload's row and on that of a Deployment, a StatefulSet, a DaemonSet or a ReplicaSet that wants any or still has any, says how its pods stand: how many fail, wait, are ready and have finished.
-  For those four kinds the ready ones are the row's own number, less those that stop where the kind's controller counts them, as a StatefulSet's and a DaemonSet's does, the failing ones those the join counts, and the waiting ones the larger of those it counts and of what the row still wants, so the row's health and its `pods` never say two things.
+  For those four kinds the ready ones are the row's own number, less those that stop where the kind's controller counts them, as a StatefulSet's and a DaemonSet's does, and only as far as the pods come to more than the row wants, since a pod that stops on a lost node is counted no more though it prints `1/1`, the failing ones those the join counts, and the waiting ones the larger of those it counts and of what the row still wants, so the row's health and its `pods` never say two things.
 - `largest`, the largest CPU and the largest Memory among the workloads of a list grouped by Workload, else among its rows, is what the webview draws each measure against (4.4).
 - An `annotated` list, the list editor's, says more in its sequence:
   - a caption before the rows, or the workloads, of each health, while the list stands in its own order, has no groups but workloads, and has rows of two healths or more, each known;
@@ -1904,6 +1904,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     A workload that opens no object, as the static pods of several nodes or a kind the cluster does not serve, opens its pods on a click and has no menu.
     Closing a workload over the selected pod selects the workload, so that no key acts on a row out of sight, and a workload that comes to stand for another object is selected no more.
   - Going to a pod (4.5) opens all the workloads its name brings until its row comes, and then keeps the one that holds it.
+    While that one is a ReplicaSet, whose own workload the list may learn next, all stay open, until the person closes one or leaves the pod.
 - Grouping by another column puts a header before each group with its rows and how many fail or wait; a click or Enter folds it, Left goes to it from a row.
   The groups a person opened or folded are kept per list.
 - Events are a feed, newest first and without groups: Seen, Object with its kind's icon, Namespace, Reason with how often, `BackOff ×221`, and Message; Type and Name start hidden.

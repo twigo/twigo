@@ -735,11 +735,14 @@ function Grid({
       return;
     }
     // All are open for the pod gone to, which the person waits for no longer.
-    const { sought: _, ...kept } = current;
     states.openOnly(
       uri,
       [...snapshot.groups.keys()].filter((each) => each !== group),
     );
+    // The grid may have chosen another row on its way here.
+    const chosen = selection.get(uri);
+    if (!chosen) return;
+    const { sought: _, ...kept } = chosen;
     selection.set(uri, kept);
   };
 
