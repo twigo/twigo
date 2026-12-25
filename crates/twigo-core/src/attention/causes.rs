@@ -17,7 +17,6 @@ use twigo_kinds::pod::failure;
 use twigo_kinds::{DEPLOYMENTS, Kind, PODS};
 
 use super::READY;
-use super::lines::ailing;
 use crate::actions::counted;
 
 pub(super) const MOST: usize = 20;
@@ -393,9 +392,9 @@ fn failing_cause(
     }
     let chosen = speaker(&pods, |pod| {
         let revision = failed.and_then(|_| revision_of(pod));
-        (revision, &pod.pod.meta)
+        (true, revision, &pod.pod.meta)
     })
-    .and_then(ailing);
+    .and_then(|pod| Ailing::pod(pod.pod, true));
     let mut detail = vec![span(format!("{sentence}."))];
     if let Some(since) = earliest(&pods) {
         detail = vec![

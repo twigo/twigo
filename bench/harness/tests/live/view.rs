@@ -26,8 +26,7 @@ use twigo_cache::hub::{Connect, Delta, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{QueryView, Shape, Spec};
 use twigo_ipc::{
-    Cell, Gvr, Item, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId,
-    ViewState,
+    Cell, Gvr, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
@@ -97,14 +96,7 @@ impl Mirror {
         }
         if let Some(window) = batch.window {
             self.start = window.start;
-            self.ids = window
-                .items
-                .into_iter()
-                .filter_map(|item| match item {
-                    Item::Row(id) => Some(id),
-                    Item::Group { .. } | Item::Caption { .. } => None,
-                })
-                .collect();
+            self.ids = window.rows().cloned().collect();
             let shown: HashSet<&RowId> = self.ids.iter().collect();
             self.rows.retain(|id, _| shown.contains(id));
         }

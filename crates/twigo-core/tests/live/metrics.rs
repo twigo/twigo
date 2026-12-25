@@ -16,7 +16,7 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    Ack, Cell, Column, Discovered, Gvr, Item, ListBatch, ListQuery, MetricsState, ObjectBatch,
+    Ack, Cell, Column, Discovered, Gvr, ListBatch, ListQuery, MetricsState, ObjectBatch,
     ObjectParts, ObjectQuery, OpenObject, SetWindow, Sort, SubscriptionId, Usage,
 };
 
@@ -111,14 +111,7 @@ impl List {
                     self.columns = columns;
                 }
                 if let Some(window) = batch.window {
-                    self.ids = window
-                        .items
-                        .into_iter()
-                        .filter_map(|item| match item {
-                            Item::Row(id) => Some(id.0),
-                            Item::Group { .. } | Item::Caption { .. } => None,
-                        })
-                        .collect();
+                    self.ids = window.rows().map(|id| id.0.clone()).collect();
                 }
                 for row in batch.upserts {
                     self.cells.insert(row.id.0, row.cells);
@@ -348,17 +341,7 @@ async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_i
         .expect("a batch with rows");
     let columns = first.columns.as_ref().expect("the columns come first");
     let memory = columns.iter().position(|c| c.name == "Memory").unwrap();
-    let order: Vec<_> = first
-        .window
-        .as_ref()
-        .expect("a window")
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Row(id) => Some(id),
-            Item::Group { .. } | Item::Caption { .. } => None,
-        })
-        .collect();
+    let order: Vec<_> = first.window.as_ref().expect("a window").rows().collect();
     let values: HashMap<_, _> = first
         .upserts
         .iter()

@@ -8,19 +8,16 @@ use twigo_ipc::{ObjectRef, PodCounts, RowHealth};
 use twigo_kinds::{NODES, PODS, REPLICA_SETS};
 
 use super::QueryView;
-use super::health::{self, READY, STATUS};
+use super::health;
 use super::index::Tracked;
-use super::layout::{Joins, NAME, RESTARTS};
-use crate::meta::{Meta, Owner};
+use super::layout::{Joins, NAME};
+use crate::meta::{Meta, Owner, POD_TEMPLATE_HASH};
 use crate::metrics::Sample;
-use crate::owners::{Owners, controlling, speaker};
+use crate::owners::{self, Owners, READY, RESTARTS, STATUS, controlling, speaker};
 use crate::printed::Printed;
 use crate::table::{Cell, Column, ColumnKind, Row};
 
-const POD_TEMPLATE_HASH: &str = "pod-template-hash";
-
 /// What a pod is part of, in its namespace.
-#[derive(PartialEq, Eq)]
 pub(super) struct Workload<'a> {
     kind: &'a str,
     group: &'a str,
@@ -116,18 +113,13 @@ impl QueryView {
 /// `pod-template-hash` label is that hash.
 fn deployment<'a>(meta: &Meta, replica_set: &'a Owner) -> Option<&'a str> {
     let (name, hash) = replica_set.name.rsplit_once('-')?;
-    meta.labels
-        .iter()
-        .any(|(key, value)| &**key == POD_TEMPLATE_HASH && &**value == hash)
-        .then_some(name)
+    (meta.label(POD_TEMPLATE_HASH) == Some(hash)).then_some(name)
 }
 
 /// The health a pod counts with in its workload: finished once its ReplicaSet replaced it.
 fn counted(pod: &Tracked, replica_sets: &Owners) -> Option<RowHealth> {
-    let replaced = pod.health == Some(RowHealth::Failing)
-        && controlling(&pod.row.meta)
-            .is_some_and(|controller| replica_sets.complete(&controller.uid));
-    if replaced {
+    let failing = pod.health == Some(RowHealth::Failing);
+    if replica_sets.replaces(&pod.row.meta, failing) {
         Some(RowHealth::Finished)
     } else {
         pod.health
@@ -192,56 +184,53 @@ impl Summary {
                 })
             },
         );
-        let failing = health == Some(RowHealth::Failing);
-        let ailing = pods.iter().zip(&counted).filter(|(_, counted)| {
-            let wanted = if failing {
-                RowHealth::Failing
-            } else {
-                RowHealth::Pending
-            };
-            **counted == Some(wanted)
-        });
-        let speaks = speaker(ailing.map(|(pod, _)| *pod), |pod| {
-            (replica_sets.revision_of(&pod.row.meta), &pod.row.meta)
+        let ailing = pods
+            .iter()
+            .zip(&counted)
+            .filter_map(|(pod, counted)| match counted {
+                Some(RowHealth::Failing) => Some((*pod, true)),
+                Some(RowHealth::Pending) => Some((*pod, false)),
+                _ => None,
+            });
+        let speaks = speaker(ailing, |&(pod, failing)| {
+            let meta = &pod.row.meta;
+            (failing, replica_sets.revision_of(meta), meta)
         })
-        .map(|pod| (Arc::clone(&pod.row), failing));
-        let at = |name: &str| columns.iter().position(|column| &*column.name == name);
-        let (name_at, ready_at, status_at, restarts_at) =
-            (at(NAME), at(READY), at(STATUS), at(RESTARTS));
+        .map(|(pod, failing)| (Arc::clone(&pod.row), failing));
         let first = &pods[0].row;
         let workload = Workload::of(&first.meta, replica_sets);
         let alone = (pods.len() == 1).then_some(&first.meta);
-        let restarts = restarts_at.map(|at| restarts(pods, at));
+        let mut received = 0;
         let cells = columns
             .iter()
             .enumerate()
-            .map(|(at, column)| {
-                if Some(at) == name_at {
-                    Cell::Text(workload.name.into())
-                } else if Some(at) == ready_at {
+            .map(|(at, column)| match &*column.name {
+                NAME => Cell::Text(workload.name.into()),
+                READY => {
                     let live = count.failing + count.pending + count.healthy;
                     Cell::Text(format!("{}/{live}", count.healthy).into())
-                } else if Some(at) == status_at {
+                }
+                STATUS => {
                     let worst = pods
                         .iter()
                         .zip(&counted)
                         .filter(|(_, counted)| **counted == health)
                         .map(|(pod, _)| *pod);
                     most_printed(worst, at)
-                } else if Some(at) == restarts_at {
-                    let (sum, last) = restarts.as_ref().expect("a Restarts column");
+                }
+                RESTARTS => {
+                    let (sum, last) = restarts(pods, at);
+                    received = last.map_or(0, |(_, received)| received);
                     match last {
                         _ if column.kind == ColumnKind::Integer => {
-                            Cell::Int(i64::try_from(*sum).unwrap_or(i64::MAX))
+                            Cell::Int(i64::try_from(sum).unwrap_or(i64::MAX))
                         }
                         Some((age, _)) => Cell::Text(format!("{sum} ({age} ago)").into()),
                         None => Cell::Text(sum.to_string().into()),
                     }
-                } else if column.kind == ColumnKind::Age {
-                    Cell::Age
-                } else {
-                    shared(pods, at)
                 }
+                _ if column.kind == ColumnKind::Age => Cell::Age,
+                _ => shared(pods, at),
             })
             .collect();
         let row = Row {
@@ -253,9 +242,7 @@ impl Summary {
                 labels: Box::default(),
                 owners: Box::default(),
                 created: pods.iter().filter_map(|pod| pod.row.meta.created).max(),
-                received: restarts
-                    .and_then(|(_, last)| last)
-                    .map_or(0, |(_, received)| received),
+                received,
                 generated: alone
                     .filter(|meta| *meta.name == *workload.name)
                     .and_then(|meta| meta.generated),
@@ -320,16 +307,11 @@ fn restarts<'a>(pods: &[&'a Tracked], at: usize) -> (u64, Option<(&'a str, i64)>
     let mut sum: u64 = 0;
     let mut latest: Option<(f64, &str, i64)> = None;
     for pod in pods {
-        let text = match pod.row.cells.get(at) {
-            Some(Cell::Text(text)) => &**text,
-            Some(Cell::Int(count)) => {
-                sum = sum.saturating_add(u64::try_from(*count).unwrap_or_default());
-                continue;
-            }
-            _ => continue,
+        let cell = pod.row.cells.get(at);
+        sum = sum.saturating_add(owners::restarts(cell).into());
+        let Some(Cell::Text(text)) = cell else {
+            continue;
         };
-        let count = text.split(' ').next().unwrap_or_default();
-        sum = sum.saturating_add(count.parse().unwrap_or_default());
         let Some(printed) = Printed::parse(text).filter(|printed| printed.count.is_some()) else {
             continue;
         };
@@ -350,11 +332,11 @@ fn restarts<'a>(pods: &[&'a Tracked], at: usize) -> (u64, Option<(&'a str, i64)>
 
 /// The value the cell `at` has in every one of `pods`, else none.
 fn shared(pods: &[&Tracked], at: usize) -> Cell {
-    let cell = |pod: &&Tracked| pod.row.cells.get(at).cloned().unwrap_or(Cell::Null);
-    let first = cell(&pods[0]);
-    if pods.iter().skip(1).all(|pod| cell(pod) == first) {
-        first
-    } else {
-        Cell::Null
+    let mut cells = pods
+        .iter()
+        .map(|pod| pod.row.cells.get(at).unwrap_or(&Cell::Null));
+    match cells.next() {
+        Some(first) if cells.all(|cell| cell == first) => first.clone(),
+        _ => Cell::Null,
     }
 }

@@ -21,7 +21,6 @@ use tokio::time::{Instant, sleep_until};
 use twigo_cache::hub::Hub;
 use twigo_cache::object::ObjectDecoder;
 use twigo_cache::once::{self, Here};
-use twigo_cache::owners::Failing;
 use twigo_cache::reasons::{Ailing, At, Pod, Reasons};
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_describe::{event, exited, newest_first};
@@ -42,18 +41,6 @@ const AGAIN: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 4;
 
 const NONE_YET: &str = "No warnings yet";
-
-pub(super) fn ailing(pod: &Failing<'_>) -> Option<Ailing> {
-    Some(Ailing::Pod(Pod {
-        uid: pod.pod.meta.uid.clone()?,
-        namespace: pod.pod.meta.namespace.clone()?,
-        name: pod.pod.meta.name.clone(),
-        at: At::Failing {
-            restarts: pod.restarts,
-            resource_version: pod.pod.meta.resource_version.clone(),
-        },
-    }))
-}
 
 /// A uid with what a pod of it was asked at, none of an owner, which a read answers.
 type Key = (Arc<str>, Option<At>);
@@ -335,7 +322,6 @@ impl Lines {
             Asked::Unanswered(retry) => wanted.contains(key) || retry.is_some_and(|at| now < at),
             Asked::Answered(_) => wanted.contains(key),
         });
-        self.start();
     }
 
     fn start(&mut self) {
@@ -872,15 +858,13 @@ mod tests {
         waiting_at(name, "1")
     }
 
-    fn failing_at(restarts: u32, resource_version: &str) -> At {
-        At::Failing {
-            restarts,
-            resource_version: resource_version.into(),
-        }
+    fn failing_at(resource_version: &str) -> At {
+        let resource_version = resource_version.into();
+        At::Failing { resource_version }
     }
 
     fn failing_pod(name: &str) -> Ailing {
-        pod_at(name, failing_at(3, "1"))
+        pod_at(name, failing_at("1"))
     }
 
     fn unscheduled_status(message: &str) -> Value {
@@ -1250,7 +1234,7 @@ mod tests {
         let mut read = Read::new();
         let config =
             |message: &str| container(waits("CreateContainerConfigError", message), json!({}));
-        let at = |version| pod_at("api", failing_at(3, version));
+        let at = |version| pod_at("api", failing_at(version));
         read.pod("api", config("secret \"db\" not found"));
         assert_eq!(
             read.said(&[at("1")]).await,
@@ -1269,7 +1253,7 @@ mod tests {
         let mut read = Read::new();
         read.fake.log("2026-12-04T10:00:00Z boom\n");
         read.pod("api", container(back_off(), ended(1, "Error")));
-        let at = |version| pod_at("api", failing_at(3, version));
+        let at = |version| pod_at("api", failing_at(version));
         assert_eq!(read.said(&[at("1")]).await, [text("boom")]);
         show(&mut read, &[at("2")], Duration::from_secs(5)).await;
         assert_eq!(read.fake.count("metadata.name%3Dapi"), 2);
@@ -1373,6 +1357,7 @@ mod tests {
         }
         let pods = names.map(waiting_pod);
         read.lines.want(&pods);
+        let _ = read.lines.arrive().now_or_never();
         assert_eq!(read.lines.pending.len(), 4);
         let stayed: Vec<Ailing> = pods
             .iter()
@@ -1412,8 +1397,8 @@ mod tests {
         }
     }
 
-    fn answer_of(uid: &str, restarts: u32) -> Key {
-        (uid.into(), Some(failing_at(restarts, "1")))
+    fn answer_of(uid: &str, resource_version: &str) -> Key {
+        (uid.into(), Some(failing_at(resource_version)))
     }
 
     fn shown(answers: &Answers, context: &str, uid: &str) -> Option<Answer> {
@@ -1425,13 +1410,13 @@ mod tests {
         let answers = Answers::default();
         answers.put(
             "kind-a",
-            answer_of("shown", 1),
+            answer_of("shown", "1"),
             Instant::now(),
             &Ok(logs("api")),
         );
         answers.put(
             "kind-a",
-            answer_of("unshown", 1),
+            answer_of("unshown", "1"),
             Instant::now(),
             &Ok(logs("api")),
         );
@@ -1440,7 +1425,7 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(301)).await;
         answers.put(
             "kind-b",
-            answer_of("other", 1),
+            answer_of("other", "1"),
             Instant::now(),
             &Ok(logs("web")),
         );
@@ -1459,7 +1444,7 @@ mod tests {
     async fn a_read_on_its_way_runs_once_and_goes_on_for_the_other_item_after_the_first_left() {
         let answers = Answers::default();
         let (release, gate) = tokio::sync::oneshot::channel::<()>();
-        let key = answer_of("p", 1);
+        let key = answer_of("p", "1");
         let first = answers.read("kind-a", key.clone(), |_| {
             async move {
                 gate.await.unwrap();
@@ -1479,22 +1464,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_read_that_found_no_container_answers_for_its_restart_count_with_no_line() {
+    async fn a_read_that_found_no_container_answers_for_its_version_with_no_line() {
         let answers = Answers::default();
         answers.put(
             "kind-a",
-            answer_of("p", 1),
+            answer_of("p", "1"),
             Instant::now(),
             &Ok(logs("api")),
         );
         answers.put(
             "kind-a",
-            answer_of("p", 2),
+            answer_of("p", "2"),
             Instant::now(),
             &Ok(Answer::default()),
         );
         assert_eq!(shown(&answers, "kind-a", "p"), Some(Answer::default()));
-        let again = answers.read("kind-a", answer_of("p", 2), |_| {
+        let again = answers.read("kind-a", answer_of("p", "2"), |_| {
             async { panic!("a read of what is answered") }.boxed()
         });
         assert!(again.is_none());

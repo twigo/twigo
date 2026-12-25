@@ -78,6 +78,13 @@ pub enum Delta<T> {
     },
 }
 
+impl<T> Delta<T> {
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Delta::Changed { upserted, removed }
+            if upserted.is_empty() && removed.is_empty())
+    }
+}
+
 /// What a list reads of its subscription at one moment.
 pub struct Shown<T> {
     pub delta: Delta<T>,

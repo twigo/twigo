@@ -135,28 +135,17 @@ impl QueryView {
         let Some(index) = &self.index else {
             return Vec::new();
         };
-        let (start, end) = (self.window.0 as usize, self.window.1 as usize);
+        let segments = sequence.iter().map(|segment| (segment.len(), segment));
         let mut shown = Vec::new();
-        let mut before = 0;
-        for segment in sequence {
-            if before >= end {
-                break;
-            }
-            let len = segment.len();
-            let from = start.saturating_sub(before);
-            let to = (end - before).min(len);
-            if from < to {
-                match segment {
-                    Segment::Caption(health) => shown.push(Shown::Caption(*health)),
-                    Segment::Group { id, open, .. } => {
-                        shown.push(Shown::Group { id, open: *open });
-                    }
-                    Segment::Rows { start: at, .. } => {
-                        shown.extend(index.range_idx(at + from..at + to).map(Shown::Row));
-                    }
+        for (segment, places) in within(segments, self.window.0..self.window.1) {
+            match segment {
+                Segment::Caption(health) => shown.push(Shown::Caption(*health)),
+                Segment::Group { id, open, .. } => shown.push(Shown::Group { id, open: *open }),
+                Segment::Rows { start, .. } => {
+                    let rows = index.range_idx(start + places.start..start + places.end);
+                    shown.extend(rows.map(Shown::Row));
                 }
             }
-            before += len;
         }
         shown
     }
@@ -166,21 +155,13 @@ impl QueryView {
         let Some(index) = &self.index else {
             return Vec::new();
         };
-        let (start, end) = (range.start as usize, range.end as usize);
-        let mut rows = Vec::new();
-        let mut before = 0;
-        for segment in sequence {
-            let Segment::Rows { start: at, len } = *segment else {
-                continue;
-            };
-            let from = start.saturating_sub(before);
-            let to = end.saturating_sub(before).min(len);
-            if from < to {
-                rows.extend(index.range_idx(at + from..at + to));
-            }
-            before += len;
-        }
-        rows
+        let rows = sequence.iter().filter_map(|segment| match *segment {
+            Segment::Rows { start, len } => Some((len, start)),
+            Segment::Caption(_) | Segment::Group { .. } => None,
+        });
+        within(rows, range)
+            .flat_map(|(start, places)| index.range_idx(start + places.start..start + places.end))
+            .collect()
     }
 
     /// The places of the lined rows in the index, which they share the order of, so ascending.
@@ -225,6 +206,24 @@ impl QueryView {
         }
         runs
     }
+}
+
+/// The places within each of `stretches`, given with its length, that `range` covers, counted
+/// over all of them in turn.
+fn within<T>(
+    stretches: impl Iterator<Item = (usize, T)>,
+    range: Range<u32>,
+) -> impl Iterator<Item = (T, Range<usize>)> {
+    let (start, end) = (range.start as usize, range.end as usize);
+    let mut before = 0;
+    stretches
+        .map_while(move |(len, stretch)| {
+            let left = end.checked_sub(before).filter(|&left| left > 0)?;
+            let places = start.saturating_sub(before)..left.min(len);
+            before += len;
+            Some((stretch, places))
+        })
+        .filter(|(_, places)| !places.is_empty())
 }
 
 /// `count` more items of one kind at the end of `runs`.

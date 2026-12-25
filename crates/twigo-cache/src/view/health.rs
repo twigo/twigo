@@ -7,16 +7,13 @@
 use std::sync::Arc;
 
 use twigo_ipc::{PodCounts, PodsJoin, RowHealth};
-use twigo_kinds::pod;
 
 use super::QueryView;
 use crate::hub::{Delta, JoinRead};
-use crate::owners::{Changed, GATES, Owners, Standing, controller};
+use crate::owners::{Changed, Owners, PodCells, STATUS, Standing, controller};
 use crate::store::RowKey;
-use crate::table::{Cell, Column, ColumnKind, Row, ratio};
+use crate::table::{Cell, Column, ColumnKind, Row};
 
-pub(super) const READY: &str = "Ready";
-pub(super) const STATUS: &str = "Status";
 const TYPE: &str = "Type";
 
 /// What the rows of a resource say of their health.
@@ -117,11 +114,7 @@ fn event(kind: &str) -> RowHealth {
 /// Where the health of a list's rows comes from, resolved against the server's columns.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum HealthFrom {
-    Pod {
-        status: usize,
-        ready: Option<usize>,
-        gates: Option<usize>,
-    },
+    Pod(PodCells),
     Cell {
         at: usize,
         health: fn(&str) -> RowHealth,
@@ -134,7 +127,7 @@ impl HealthFrom {
     /// None where the list has no Health column: a list with a `rule` of its own has one where
     /// the server has the rule's column; any other one where it reads the pods it joins, or
     /// without them where its rows say how many are ready of how many are wanted, as `counted`
-    /// says of the kinds with pods.
+    /// says.
     pub(super) fn of(
         rule: Option<Rule>,
         server: &[Column],
@@ -147,11 +140,10 @@ impl HealthFrom {
                 .position(|column| &*column.name == name && column.kind == ColumnKind::String)
         };
         match rule {
-            Some(Rule::Pod) => Some(HealthFrom::Pod {
-                status: text(STATUS)?,
-                ready: text(READY),
-                gates: text(GATES),
-            }),
+            Some(Rule::Pod) => {
+                text(STATUS)?;
+                Some(HealthFrom::Pod(PodCells::of(server)))
+            }
             Some(Rule::Cell {
                 column,
                 health,
@@ -165,7 +157,7 @@ impl HealthFrom {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
-                    (counted || text(READY).is_some()).then_some(HealthFrom::Joined)
+                    counted.then_some(HealthFrom::Joined)
                 }
             },
         }
@@ -173,21 +165,12 @@ impl HealthFrom {
 
     /// The health that the row's own cells say; none where they do not say it.
     pub(super) fn own(self, row: &Row) -> Option<RowHealth> {
-        let text = |at: usize| match row.cells.get(at) {
-            Some(Cell::Text(text)) => Some(&**text),
-            _ => None,
-        };
         match self {
-            HealthFrom::Pod {
-                status,
-                ready,
-                gates,
-            } => Some(pod::health(
-                text(status)?,
-                ready.and_then(text).and_then(ratio),
-                gates.and_then(text).and_then(ratio),
-            )),
-            HealthFrom::Cell { at, health, .. } => text(at).map(health),
+            HealthFrom::Pod(cells) => cells.health(row),
+            HealthFrom::Cell { at, health, .. } => match row.cells.get(at) {
+                Some(Cell::Text(text)) => Some(health(text)),
+                _ => None,
+            },
             HealthFrom::Joined => None,
         }
     }
@@ -278,7 +261,7 @@ impl QueryView {
             return false;
         }
         match self.layout.health {
-            Some(HealthFrom::Pod { .. }) => !self.layout.by_workload,
+            Some(HealthFrom::Pod(_)) => !self.layout.by_workload,
             Some(HealthFrom::Cell { second_line, .. }) => second_line,
             Some(HealthFrom::Joined) => {
                 self.standing(row).is_some() || self.short_of_read_pods(row)
@@ -355,8 +338,7 @@ impl QueryView {
         if let Some(delta) = &read.replica_sets {
             changed.extend(pods.owners.replica_sets(delta));
             // Which ReplicaSet is a Deployment's newest says whose events say why it is short.
-            self.dirty |= !matches!(delta, Delta::Changed { upserted, removed }
-                if upserted.is_empty() && removed.is_empty());
+            self.dirty |= !delta.is_empty();
         }
         if let Some(delta) = &read.pods {
             changed.extend(pods.owners.pods(delta));

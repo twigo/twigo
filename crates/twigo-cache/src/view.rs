@@ -143,12 +143,10 @@ impl QueryView {
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {
-        match &delta {
-            Delta::Changed { upserted, removed } if upserted.is_empty() && removed.is_empty() => {
-                return;
-            }
-            _ => self.dirty = true,
+        if delta.is_empty() {
+            return;
         }
+        self.dirty = true;
         match delta {
             Delta::Reset { rows, columns } => {
                 let columns = columns.unwrap_or_default();
@@ -219,12 +217,5 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) fn window_rows(window: &twigo_ipc::Window) -> Vec<&str> {
-    window
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            twigo_ipc::Item::Row(id) => Some(id.0.as_str()),
-            _ => None,
-        })
-        .collect()
+    window.rows().map(|id| id.0.as_str()).collect()
 }
