@@ -11,7 +11,7 @@ import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
 import { DataGrid } from "./DataGrid";
-import { ROW_HEIGHT } from "./runs";
+import { CAPTION_HEIGHT, ROW_HEIGHT } from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -69,9 +69,14 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
   }),
 );
 
+function sizeOf(item: GridItem<Pod, string> | undefined): number {
+  if (item?.type === "caption") return CAPTION_HEIGHT;
+  return ROW_HEIGHT;
+}
+
 function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
   return {
-    runs: [{ count: items.length, size: ROW_HEIGHT }],
+    runs: items.map((item) => ({ count: 1, size: sizeOf(item) })),
     item: (index: number) => items[index],
     indexOf: (id: string) => items.findIndex((item) => item?.id === id),
   };
@@ -1259,6 +1264,29 @@ test("a row draws again when the cell renderer, its tone or the grid's template 
   ).toEqual(shown);
   expect(changes({ widths: { Name: 300 } }), "a new template").toEqual(shown);
 });
+
+const TREE: readonly GridItem<Pod, string>[] = [
+  { type: "caption", id: "c:failing", text: "Failing" },
+  {
+    type: "row",
+    id: "web",
+    data: { name: "web" },
+    tone: "error",
+  },
+  { type: "row", id: "web-1", data: { name: "web-1" } },
+  {
+    type: "row",
+    id: "web-2",
+    data: { name: "web-2" },
+  },
+  { type: "caption", id: "c:running", text: "Running" },
+  { type: "row", id: "db", data: { name: "db" } },
+  { type: "row", id: "solo", data: { name: "solo" } },
+];
+function tree(overrides: Props = {}) {
+  return grid({ ...list(TREE), ...overrides });
+}
+
 const places = () =>
   screen
     .getAllByRole("row")
@@ -1293,4 +1321,64 @@ test("a change of runs moves the items to their new offsets and keeps the scroll
   });
   expect(offsetOf("pod-50")).toBe("translateY(1222px)");
   expect(element.scrollTop).toBe(960);
+});
+
+test("the cursor steps over a caption both ways, and to an edge lands on the row next to it", () => {
+  const { handlers, controller } = tree({ selected: "web-2" });
+  const moved = (move: () => void) => {
+    handlers.onSelect.mockClear();
+    act(move);
+    return handlers.onSelect.mock.calls.map(([id]) => String(id));
+  };
+  expect(moved(() => controller()?.move(1))).toEqual(["db"]);
+  expect(moved(() => controller()?.move(-1))).toEqual(["web-2"]);
+  expect(moved(() => controller()?.moveToEdge("first"))).toEqual(["web"]);
+  expect(moved(() => controller()?.move(-1))).toEqual([]);
+  expect(moved(() => controller()?.moveToEdge("last"))).toEqual(["solo"]);
+});
+
+test("a caption takes no click and no mark", () => {
+  const { handlers } = tree({ onOpen: vi.fn() });
+  const caption = rowNamed("Failing");
+  fireEvent.click(caption);
+  fireEvent.doubleClick(caption);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  expect(within(caption).queryByRole("checkbox")).toBeNull();
+  expect(caption.hasAttribute("aria-selected")).toBe(false);
+});
+
+test("a move to an item yet to load goes on past it once it turns out to be a caption", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    ...PODS.slice(0, 2),
+    { type: "caption", id: "c:rest", text: "Running" },
+    ...PODS.slice(2, 4),
+  ];
+  const { handlers, controller, rerender } = grid({
+    ...list(items),
+    selected: "p1",
+  });
+  rerender(list(items.map((item, index) => (index === 2 ? undefined : item))));
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  rerender(list(items));
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("p2", {
+    name: "pod-2",
+  });
+});
+
+test("a move up to the first row under a caption brings the caption back under the header", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "caption", id: "c:all", text: "Running" },
+    ...PODS,
+  ];
+  const { controller } = grid({ ...list(items), selected: "p1" });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 48);
+  act(() => {
+    controller()?.move(-1);
+  });
+  expect(element.scrollTop).toBe(0);
 });

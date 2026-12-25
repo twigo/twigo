@@ -26,7 +26,10 @@ export interface GridSort {
   readonly descending: boolean;
 }
 
-/** An item of the grid's sequence: a row, or the header of a group of rows. */
+/**
+ * An item of the grid's sequence: a row, the header of a group of rows, or a
+ * caption over the rows that follow it, which nothing selects.
+ */
 export type GridItem<R, G> =
   | {
       readonly type: "row";
@@ -40,4 +43,9 @@ export type GridItem<R, G> =
       readonly id: string;
       readonly data: G;
       readonly open: boolean;
+    }
+  | {
+      readonly type: "caption";
+      readonly id: string;
+      readonly text: string;
     };

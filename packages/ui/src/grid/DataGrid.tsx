@@ -2,6 +2,7 @@ import {
   createContext,
   memo,
   useContext,
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -33,6 +34,7 @@ import { ROW_HEIGHT, useSizes, type GridRun } from "./runs";
 import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 
 const HEADER_HEIGHT = 28;
+const CELL_PADDING = 8;
 const MARK_WIDTH = 28;
 export const ACTIONS_WIDTH = 32;
 /** What a grid with marks takes beside its columns. */
@@ -81,7 +83,7 @@ export interface DataGridProps<R, G> {
   readonly onSort?: (sort: GridSort) => void;
   /**
    * The items of the sequence in order, as runs of items of one height: a row
-   * or a group's header is `ROW_HEIGHT`.
+   * or a group's header is `ROW_HEIGHT`, a caption `CAPTION_HEIGHT`.
    */
   readonly runs: readonly GridRun[];
   /**
@@ -149,6 +151,30 @@ export interface DataGridProps<R, G> {
     element: HTMLElement,
     controller: ListController,
   ) => () => void;
+}
+
+/** Whether a move passes `item` by: a caption takes no cursor. */
+function passes<R, G>(item: GridItem<R, G>): boolean {
+  return item.type === "caption";
+}
+
+/** Where a move comes to from `from` by `step`: the first item that it does not pass or that has yet to load, or -1 past an end. */
+function reach<R, G>(
+  {
+    item,
+    length,
+  }: {
+    item: (index: number) => GridItem<R, G> | undefined;
+    length: number;
+  },
+  from: number,
+  step: 1 | -1,
+): number {
+  for (let at = from; at >= 0 && at < length; at += step) {
+    const target = item(at);
+    if (!target || !passes(target)) return at;
+  }
+  return -1;
 }
 
 function same(
@@ -252,6 +278,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     marked: ReadonlySet<string> | undefined;
     query: string;
     from?: { id: string; index: number };
+    step: 1 | -1;
   }>();
   if (
     wanted !== undefined &&
@@ -306,9 +333,30 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     if (cursor !== undefined && at >= 0)
       seen.current = { id: cursor, index: at };
   });
+  // Scrolls to where a move comes, and to the caption over it where that is above.
+  const show = useCallback(
+    (index: number) => {
+      const over =
+        index > 0 && latest.current.item(index - 1)?.type === "caption"
+          ? virtualizer.measurementsCache[index - 1]
+          : undefined;
+      virtualizer.scrollToIndex(
+        over && over.start < (virtualizer.scrollOffset ?? 0) + HEADER_HEIGHT
+          ? index - 1
+          : index,
+      );
+    },
+    [virtualizer],
+  );
   useEffect(() => {
     if (!wanted || !wantedItem || !ready) return;
-    const { from: left } = wanted;
+    const { from: left, step } = wanted;
+    if (passes(wantedItem)) {
+      const next = reach(latest.current, wanted.index + step, step);
+      if (next >= 0) show(next);
+      setWanted(next < 0 ? undefined : { ...wanted, index: next });
+      return;
+    }
     if (left === undefined) {
       latest.current.land(wantedItem);
     } else {
@@ -318,8 +366,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       latest.current.land(wantedItem, origin?.type === "row" ? [left.id] : []);
     }
     setWanted(undefined);
-  }, [wanted, wantedItem, ready]);
-
+  }, [wanted, wantedItem, ready, show]);
   // Rows act through these, which never change, so that the owner's new
   // handlers draw no row.
   const act = useMemo<RowActs<R>>(
@@ -360,7 +407,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       const target = index < 0 ? undefined : latest.current.item(index);
       return target?.id === latest.current.cursor ? target : undefined;
     };
-    const go = (index: number, extend = false) => {
+    const go = (index: number, step: 1 | -1, extend = false) => {
       const {
         length: count,
         cursor: id,
@@ -369,35 +416,44 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       } = latest.current;
       if (count === 0) return;
       const target = Math.min(Math.max(index, 0), count - 1);
-      virtualizer.scrollToIndex(target);
+      const landing = reach(latest.current, target, step);
+      // Past it to the end there are captions alone, which the scroll still shows.
+      if (landing < 0) {
+        virtualizer.scrollToIndex(target);
+        return;
+      }
+      show(landing);
       setWanted({
-        index: target,
+        index: landing,
         cursor: id,
         marked: marks,
         query: source,
         ...(extend && id !== undefined && { from: { id, index: at() } }),
+        step,
       });
     };
     return {
       move(delta, extend) {
         const index = at();
         if (index >= 0) {
-          go(index + delta, extend);
+          go(index + delta, delta < 0 ? -1 : 1, extend);
           return;
         }
         const top = virtualizer.getVirtualItemForOffset(
           (virtualizer.scrollOffset ?? 0) + HEADER_HEIGHT,
         );
-        go(top?.index ?? 0, extend);
+        go(top?.index ?? 0, 1, extend);
       },
       moveToEdge(edge) {
-        go(edge === "first" ? 0 : latest.current.length - 1);
+        if (edge === "first") go(0, 1);
+        else go(latest.current.length - 1, -1);
       },
       activate() {
         setWanted(undefined);
         const target = current();
         if (target?.type === "group") latest.current.onToggleGroup?.(target.id);
-        else if (target) latest.current.onActivate(target.id, target.data);
+        else if (target?.type === "row")
+          latest.current.onActivate(target.id, target.data);
       },
       toggleMark() {
         setWanted(undefined);
@@ -418,7 +474,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           const above = latest.current.item(up);
           if (!above) return;
           if (above.type === "group") {
-            go(up);
+            go(up, -1);
             return;
           }
         }
@@ -430,7 +486,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           latest.current.onToggleGroup?.(target.id);
       },
     };
-  }, [virtualizer]);
+  }, [virtualizer, show]);
 
   useEffect(() => {
     if (!element || !register) return;
@@ -515,6 +571,30 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           ))}
           {filler && <div role="gridcell" />}
           <div role="gridcell" />
+        </div>,
+      );
+      continue;
+    }
+    if (target.type === "caption") {
+      rows.push(
+        <div
+          key={target.id}
+          role="row"
+          aria-rowindex={at.index + 2}
+          onContextMenu={withoutMenu}
+          className="absolute inset-x-0 top-0 flex items-end pb-1 text-2xs font-semibold text-support"
+          style={place}
+        >
+          <div
+            role="gridcell"
+            className="sticky truncate"
+            style={{
+              left: (marking ? MARK_WIDTH : 0) + CELL_PADDING,
+              marginLeft: (marking ? MARK_WIDTH : 0) + CELL_PADDING,
+            }}
+          >
+            {target.text}
+          </div>
         </div>,
       );
       continue;
