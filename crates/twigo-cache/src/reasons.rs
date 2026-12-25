@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 
+use crate::table::Row;
+
 /// What a second line's reason is read of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ailing {
@@ -18,6 +20,20 @@ pub enum Ailing {
 }
 
 impl Ailing {
+    pub fn pod(row: &Row, failing: bool) -> Option<Self> {
+        let resource_version = row.meta.resource_version.clone();
+        Some(Self::Pod(Pod {
+            uid: row.meta.uid.clone()?,
+            namespace: row.meta.namespace.clone()?,
+            name: row.meta.name.clone(),
+            at: if failing {
+                At::Failing { resource_version }
+            } else {
+                At::Waiting { resource_version }
+            },
+        }))
+    }
+
     pub fn uid(&self) -> &Arc<str> {
         match self {
             Ailing::Pod(pod) => &pod.uid,
@@ -37,14 +53,8 @@ pub struct Pod {
 /// What a pod was when it was asked about, which an answer about it holds for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum At {
-    /// With the restarts its Restarts column sums over its containers.
-    Failing {
-        restarts: u32,
-        resource_version: Box<str>,
-    },
-    Waiting {
-        resource_version: Box<str>,
-    },
+    Failing { resource_version: Box<str> },
+    Waiting { resource_version: Box<str> },
 }
 
 pub trait Reasons: Send {

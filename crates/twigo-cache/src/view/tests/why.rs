@@ -19,9 +19,8 @@ fn annotated() -> ListQuery {
     }
 }
 
-fn failing(restarts: u32) -> At {
+fn failing() -> At {
     At::Failing {
-        restarts,
         resource_version: "1".into(),
     }
 }
@@ -68,7 +67,7 @@ fn the_window_asks_about_its_pods_top_first_and_says_what_is_read_as_it_comes() 
     let batch = rig.flush().unwrap();
     let unread: Vec<Option<Why>> = batch.upserts.iter().map(|row| row.why.clone()).collect();
     assert_eq!(unread, [why(None, None), why(None, None), None]);
-    asked(&told, &[("crash", failing(2)), ("late", waiting())]);
+    asked(&told, &[("crash", failing()), ("late", waiting())]);
 
     told.say("crash", "panic: boom");
     let batch = told_now(&mut rig);
@@ -124,6 +123,7 @@ fn a_workload_speaks_of_a_failing_pod_of_its_newest_revision_else_of_its_oldest_
         at(of_replica_set("api-old-a", "api-old", "Error"), 1_000),
         at(of_replica_set("api-new-b", "api-new", "OOMKilled"), 3_000),
         at(of_replica_set("api-new-a", "api-new", "Error"), 2_000),
+        at(of_replica_set("api-new-0", "api-new", "Pending"), 500),
         at(of_stateful_set("a", "db-1", "Pending"), 2_000),
         at(of_stateful_set("a", "db-0", "Pending"), 1_000),
         owned(
@@ -151,8 +151,8 @@ fn a_workload_speaks_of_a_failing_pod_of_its_newest_revision_else_of_its_oldest_
     asked(
         &told,
         &[
-            ("api-new-a", failing(0)),
-            ("etcd-cp1", failing(0)),
+            ("api-new-a", failing()),
+            ("etcd-cp1", failing()),
             ("db-0", waiting()),
         ],
     );
@@ -183,7 +183,7 @@ fn an_open_workload_says_why_once_and_its_pods_nothing_under_their_own_status() 
         [(ItemKind::Group, true, 1), (ItemKind::Row, false, 2)]
     );
     assert!(batch.upserts.iter().all(|row| row.why.is_none()));
-    asked(&told, &[("api-new-a", failing(0))]);
+    asked(&told, &[("api-new-a", failing())]);
 }
 
 #[test]
@@ -202,12 +202,12 @@ fn a_replica_set_that_only_gets_a_newer_revision_has_its_pod_speak() {
     rig.store
         .upsert(of_replica_set("api-y-a", "api-y", "Error"));
     rig.flush().unwrap();
-    asked(&told, &[("api-y-a", failing(0))]);
+    asked(&told, &[("api-y-a", failing())]);
     rig.view.join(revisions(&[("api-x", "3"), ("api-y", "2")]));
     let batch = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     let workload = batch.groups[0].workload.as_ref().unwrap();
     assert_eq!(workload.row.why, why(Some("OOMKilled"), None));
-    asked(&told, &[("api-x-a", failing(0))]);
+    asked(&told, &[("api-x-a", failing())]);
 }
 
 #[test]
@@ -223,6 +223,7 @@ fn a_row_of_a_kind_with_pods_speaks_of_its_pod_as_its_workload_does() {
     let pods = [
         ("api-old-a", "api-old", "Error"),
         ("api-new-a", "api-new", "CrashLoopBackOff"),
+        ("api-new-0", "api-new", "Pending"),
     ];
     joined.pods = Some(Delta::Reset {
         rows: pods
@@ -244,7 +245,7 @@ fn a_row_of_a_kind_with_pods_speaks_of_its_pod_as_its_workload_does() {
     view.set_window(0, 10);
     let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(batch.upserts[0].why, why(Some("CrashLoopBackOff"), None));
-    asked(&told, &[("api-new-a", failing(0))]);
+    asked(&told, &[("api-new-a", failing())]);
     told.say("api-new-a", "panic: boom");
     view.answered().now_or_never().expect("an answer");
     let batch = view.batch(2, ViewState::Ready, ready()).unwrap();

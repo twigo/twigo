@@ -464,7 +464,6 @@ mod tests {
         rig.batcher.set_window(0, 10, false);
         rig.until_total(1).await;
         let at = At::Failing {
-            restarts: 0,
             resource_version: "1".into(),
         };
         let asked = [("p1".to_owned(), Some(at))];

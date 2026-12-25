@@ -16,6 +16,7 @@ use twigo_kube::client::Clients;
 
 use crate::decode::{Decode, DecodeError, Event, ListMeta, Page, nullable};
 use crate::once::{self, Jobs};
+use crate::owners::STATUS;
 use crate::request::{Collection, Format, Selectors};
 use crate::table::{Cell, Column, Row};
 
@@ -58,7 +59,7 @@ pub(crate) fn held<'a>(columns: &[Column], rows: impl Iterator<Item = &'a Row>) 
 
 /// Where a pods Table whose columns have these names keeps the Status.
 fn status_at<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<usize> {
-    names.position(|name| name == "Status")
+    names.position(|name| name == STATUS)
 }
 
 fn fails(status: &str) -> bool {

@@ -8,12 +8,12 @@ use twigo_ipc::{ObjectRef, PodCounts, RowHealth};
 use twigo_kinds::{NODES, PODS, REPLICA_SETS};
 
 use super::QueryView;
-use super::health::{self, READY, STATUS};
+use super::health;
 use super::index::Tracked;
-use super::layout::{Joins, NAME, RESTARTS};
+use super::layout::{Joins, NAME};
 use crate::meta::{Meta, Owner};
 use crate::metrics::Sample;
-use crate::owners::{Owners, controlling, speaker};
+use crate::owners::{Owners, READY, RESTARTS, STATUS, controlling, speaker};
 use crate::printed::Printed;
 use crate::table::{Cell, Column, ColumnKind, Row};
 
@@ -124,10 +124,8 @@ fn deployment<'a>(meta: &Meta, replica_set: &'a Owner) -> Option<&'a str> {
 
 /// The health a pod counts with in its workload: finished once its ReplicaSet replaced it.
 fn counted(pod: &Tracked, replica_sets: &Owners) -> Option<RowHealth> {
-    let replaced = pod.health == Some(RowHealth::Failing)
-        && controlling(&pod.row.meta)
-            .is_some_and(|controller| replica_sets.complete(&controller.uid));
-    if replaced {
+    let failing = pod.health == Some(RowHealth::Failing);
+    if replica_sets.replaces(&pod.row.meta, failing) {
         Some(RowHealth::Finished)
     } else {
         pod.health
@@ -192,19 +190,19 @@ impl Summary {
                 })
             },
         );
-        let failing = health == Some(RowHealth::Failing);
-        let ailing = pods.iter().zip(&counted).filter(|(_, counted)| {
-            let wanted = if failing {
-                RowHealth::Failing
-            } else {
-                RowHealth::Pending
-            };
-            **counted == Some(wanted)
-        });
-        let speaks = speaker(ailing.map(|(pod, _)| *pod), |pod| {
-            (replica_sets.revision_of(&pod.row.meta), &pod.row.meta)
+        let ailing = pods
+            .iter()
+            .zip(&counted)
+            .filter_map(|(pod, counted)| match counted {
+                Some(RowHealth::Failing) => Some((*pod, true)),
+                Some(RowHealth::Pending) => Some((*pod, false)),
+                _ => None,
+            });
+        let speaks = speaker(ailing, |&(pod, failing)| {
+            let meta = &pod.row.meta;
+            (failing, replica_sets.revision_of(meta), meta)
         })
-        .map(|pod| (Arc::clone(&pod.row), failing));
+        .map(|(pod, failing)| (Arc::clone(&pod.row), failing));
         let at = |name: &str| columns.iter().position(|column| &*column.name == name);
         let (name_at, ready_at, status_at, restarts_at) =
             (at(NAME), at(READY), at(STATUS), at(RESTARTS));

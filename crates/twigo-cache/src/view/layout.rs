@@ -13,11 +13,11 @@ use twigo_ipc::{
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
-use super::health::{self, HealthFrom, READY, Rule, STATUS, Wanted};
+use super::health::{self, HealthFrom, Rule, Wanted};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
-use crate::owners;
+use crate::owners::{READY, STATUS};
 use crate::printed;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
@@ -33,8 +33,6 @@ const MEMORY: &str = "Memory";
 const HEALTH: &str = "Health";
 /// The column Rust adds to a pods list: the workload each pod is of (ARCHITECTURE 3.4).
 pub(super) const WORKLOAD: &str = "Workload";
-/// The column of a pods Table that holds how often a pod's containers restarted.
-pub(super) const RESTARTS: &str = "Restarts";
 /// What a Job's Status reads once it ran to completion or failed (`printJob` in kubernetes
 /// v1.37.3).
 const COMPLETE: &str = "Complete";
@@ -227,7 +225,6 @@ pub(super) struct Layout {
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,
     status: Option<usize>,
-    restarts: Option<usize>,
     /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
     /// how many it wants.
     wanted: Option<(usize, Option<usize>)>,
@@ -269,7 +266,6 @@ impl Layout {
         let status = server
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
-        let restarts = server.iter().position(|column| &*column.name == RESTARTS);
         let number = |name: &str| {
             server
                 .iter()
@@ -387,7 +383,6 @@ impl Layout {
             health,
             ratio,
             status,
-            restarts,
             wanted,
             counts_stopping: matches!(spec.health, Some(Rule::Wants { stopping: true, .. })),
             wire,
@@ -435,10 +430,6 @@ impl Layout {
             Some(Cell::Text(text)) => ratio(text).is_some_and(|(ready, wanted)| ready != wanted),
             _ => false,
         })
-    }
-
-    pub(super) fn restarts(&self, pod: &Row) -> u32 {
-        owners::restarts(self.restarts.and_then(|at| pod.cells.get(at)))
     }
 
     pub(super) fn status<'a>(&self, row: &'a Row) -> Option<&'a str> {
