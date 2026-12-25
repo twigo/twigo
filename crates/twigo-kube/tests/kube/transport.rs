@@ -1,5 +1,5 @@
 //! The api client against an HTTP/2 server written frame by frame: a
-//! request the server never processed goes again, once; a retired
+//! request the server never processed goes again; a retired
 //! connection takes no new request; a cold client opens one connection; a
 //! watch connection carries what its SETTINGS allow, and one that fails its
 //! watches before it answers any is a failed dial, in whichever order the
@@ -195,6 +195,20 @@ async fn retries_after_a_goaway_open_one_connection() {
     assert!(answers.iter().all(Result::is_ok));
     assert_eq!(server.answered.lock().unwrap().len(), 11);
     assert_eq!(clients.connections().dialled(), 2);
+}
+
+#[tokio::test]
+async fn requests_that_go_together_outlast_a_server_that_closes_each_connection() {
+    let server = serve_each(Refusal::GoAway {
+        code: NO_ERROR,
+        after: 1,
+        watch: false,
+    })
+    .await;
+    let clients = clients(&server);
+    let answers = join_all((0..4).map(|_| get(&clients, "/again"))).await;
+    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+    assert_eq!(connections(&server).len(), 4, "each answers one");
 }
 
 #[tokio::test]
