@@ -222,7 +222,11 @@ test("a scale asks, scales and is undone", async ({ page }) => {
 test("a shell runs what is typed", async ({ page }) => {
   await setType(page, "Staging");
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row ticker-/ }).click();
+  await page
+    .getByRole("row", { name: /Deployment ticker / })
+    .getByRole("button", { name: "Expand" })
+    .click();
+  await page.getByRole("row", { level: 2 }).click();
   await page.getByRole("button", { name: "Shell" }).click();
   const confirm = page.getByRole("dialog", {
     name: /^Open a shell in container ticker of pod ticker-/,
@@ -243,7 +247,7 @@ test("a shell runs what is typed", async ({ page }) => {
 test("a container with no shell gets one beside it", async ({ page }) => {
   await setType(page, "Staging");
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row web / }).click();
+  await page.getByRole("row", { name: /Pod web / }).click();
   await page.getByRole("button", { name: "Shell" }).click();
   await page
     .getByRole("dialog", { name: /^Open a shell in container dns of pod web/ })
@@ -278,7 +282,7 @@ test("a container with no shell gets one beside it", async ({ page }) => {
 
 test("a forward is reached from outside", async ({ page, request }) => {
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row web / }).click();
+  await page.getByRole("row", { name: /Pod web / }).click();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.getByRole("option", { name: /^web 8080/ }).click();
 
