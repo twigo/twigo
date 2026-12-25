@@ -2,7 +2,6 @@ import type { Item, RowHealth, Run } from "@twigo/protocol";
 import {
   CAPTION_HEIGHT,
   LINE_HEIGHT,
-  PARENT_ROW_HEIGHT,
   ROW_HEIGHT,
   type GridRun,
 } from "@twigo/ui";
@@ -27,22 +26,13 @@ export function itemId(item: Item): string {
   return "group" in item ? groupItemId(item.group) : `caption:${item.caption}`;
 }
 
-/**
- * The heights of the core's runs. In a `tree` the groups are parents, and in a
- * list of objects `owning` pods each row is one: a parent is the taller.
- */
-export function gridRuns(
-  runs: readonly Run[],
-  { tree = false, owning = false } = {},
-): GridRun[] {
-  const height = {
-    caption: CAPTION_HEIGHT,
-    group: tree ? PARENT_ROW_HEIGHT : ROW_HEIGHT,
-    row: owning ? PARENT_ROW_HEIGHT : ROW_HEIGHT,
-  };
+/** The heights of the core's runs. */
+export function gridRuns(runs: readonly Run[]): GridRun[] {
   return runs.map((run) => ({
     count: run.count,
-    size: height[run.of] + (run.lined ? LINE_HEIGHT : 0),
+    size:
+      (run.of === "caption" ? CAPTION_HEIGHT : ROW_HEIGHT) +
+      (run.lined ? LINE_HEIGHT : 0),
     lined: run.lined,
   }));
 }

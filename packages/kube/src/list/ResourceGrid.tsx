@@ -348,10 +348,7 @@ function Grid({
     setReads({ metrics, seen: visible });
   }, [setReads, metrics, visible]);
 
-  const runs = useMemo(
-    () => gridRuns(snapshot.runs, { tree, owning }),
-    [snapshot.runs, tree, owning],
-  );
+  const runs = useMemo(() => gridRuns(snapshot.runs), [snapshot.runs]);
   const decide = useMemo(
     () => decideRows(snapshot.columns, columns),
     [snapshot.columns, columns],

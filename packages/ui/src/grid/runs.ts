@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 export const ROW_HEIGHT = 24;
-export const PARENT_ROW_HEIGHT = 28;
 export const CAPTION_HEIGHT = 28;
 /** What a second line adds to the height of its row. */
 export const LINE_HEIGHT = 22;

@@ -61,8 +61,8 @@ export interface DataGridProps<R, G> {
   readonly onSort?: (sort: GridSort | null) => void;
   /**
    * The items of the sequence in order, as runs of items of one height: a row
-   * or a group's header is `ROW_HEIGHT`, a parent `PARENT_ROW_HEIGHT`, a
-   * caption `CAPTION_HEIGHT`, and a second line adds `LINE_HEIGHT`.
+   * or a group's header is `ROW_HEIGHT`, a caption `CAPTION_HEIGHT`, and a
+   * second line adds `LINE_HEIGHT`.
    */
   readonly runs: readonly GridRun[];
   /**

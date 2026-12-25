@@ -11,11 +11,7 @@ const RUNS: readonly Run[] = [
 ];
 
 test("each run takes the height of its kind, and a second line adds to it", () => {
-  const sizes = (parents: Parameters<typeof gridRuns>[1]) =>
-    gridRuns(RUNS, parents).map(({ size }) => size);
-  expect(sizes({ tree: true })).toEqual([28, 50, 28, 46, 24]);
-  expect(sizes({})).toEqual([28, 46, 24, 46, 24]);
-  expect(sizes({ owning: true })).toEqual([28, 46, 24, 50, 28]);
+  expect(gridRuns(RUNS).map(({ size }) => size)).toEqual([28, 46, 24, 46, 24]);
   expect(gridRuns(RUNS).map(({ count }) => count)).toEqual([1, 2, 1, 2, 3]);
   expect(gridRuns(RUNS).map(({ lined }) => lined)).toEqual(
     RUNS.map(({ lined }) => lined),

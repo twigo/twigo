@@ -71,7 +71,6 @@ export { emWidth, fontOf, type Font } from "./lib/textWidth";
 export {
   CAPTION_HEIGHT,
   LINE_HEIGHT,
-  PARENT_ROW_HEIGHT,
   ROW_HEIGHT,
   type GridRun,
 } from "./grid/runs";

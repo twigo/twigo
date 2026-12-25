@@ -525,7 +525,7 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
   ).toEqual(["Name", "Namespace", "Pods", "Age"]);
   const [only] = within(list).getAllByRole("row").slice(1);
   expect(textOf(only, "Pods")).toBe("2/3");
-  expect(only?.style.height).toBe("28px");
+  expect(only?.style.height).toBe("24px");
   expect(only?.querySelectorAll("[data-fill]")).toHaveLength(3);
   expect(within(list).queryByRole("img")).toBeNull();
 

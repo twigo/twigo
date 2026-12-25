@@ -11,12 +11,7 @@ import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
 import { DataGrid, type DataGridProps } from "./DataGrid";
-import {
-  CAPTION_HEIGHT,
-  LINE_HEIGHT,
-  PARENT_ROW_HEIGHT,
-  ROW_HEIGHT,
-} from "./runs";
+import { CAPTION_HEIGHT, LINE_HEIGHT, ROW_HEIGHT } from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -78,11 +73,7 @@ type Listed = GridItem<Pod, string> & { readonly lined?: boolean };
 
 function sizeOf(item: Listed | undefined): number {
   if (item?.type === "caption") return CAPTION_HEIGHT;
-  if (item?.type !== "row") return ROW_HEIGHT;
-  return (
-    (item.open === undefined ? ROW_HEIGHT : PARENT_ROW_HEIGHT) +
-    (item.lined ? LINE_HEIGHT : 0)
-  );
+  return ROW_HEIGHT + (item?.type === "row" && item.lined ? LINE_HEIGHT : 0);
 }
 
 function list(items: readonly (Listed | undefined)[]) {
@@ -1320,19 +1311,19 @@ const at = (height: number, top: number) => [
   `translateY(${String(top)}px)`,
 ];
 
-test("every item takes the height its run gives it, a parent, a child, a second line and a caption each their own", () => {
+test("every item takes the height its run gives it, a second line and a caption each their own", () => {
   tree();
   expect(places()).toEqual([
     at(28, 0),
-    at(50, 28),
-    at(24, 78),
-    at(46, 102),
-    at(28, 148),
-    at(28, 176),
-    at(24, 204),
+    at(46, 28),
+    at(24, 74),
+    at(46, 98),
+    at(28, 144),
+    at(24, 172),
+    at(24, 196),
   ]);
   expect(screen.getAllByRole("row")[1]?.parentElement?.style.height).toBe(
-    "228px",
+    "220px",
   );
 });
 
@@ -1678,7 +1669,7 @@ test("a lined row holds its second line in a cell under all of its columns, draw
   const row = rowNamed("web");
   const second = screen.getByText("why web").closest('[role="gridcell"]');
   expect(second).toBe(row.lastElementChild);
-  expect(row.style.gridTemplateRows).toBe("28px 22px");
+  expect(row.style.gridTemplateRows).toBe("24px 22px");
   expect(rowNamed("web-2").style.gridTemplateRows).toBe("24px 22px");
   expect(rowNamed("web-1").style.gridTemplateRows).toBe("");
   const { paddingLeft, width } = (second as HTMLElement).style;
