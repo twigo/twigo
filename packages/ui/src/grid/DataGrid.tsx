@@ -119,6 +119,8 @@ interface GridProps<R, G> {
   readonly onToggle?: (id: string) => void;
   /** Its rows are parents and their children. */
   readonly tree?: boolean;
+  /** Free room after the last item, for what floats over the grid's foot. */
+  readonly endRoom?: number;
   /** The selected row; the cursor follows it when it changes. */
   readonly selected: string | undefined;
   readonly onSelect: (id: string, row: R) => void;
@@ -240,6 +242,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     group,
     onToggle,
     tree = false,
+    endRoom = 0,
     selected,
     onSelect,
     onActivate,
@@ -279,6 +282,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     // The header scrolls with the rows, ahead of them, and covers them once it sticks.
     scrollMargin: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
+    paddingEnd: endRoom,
+    scrollPaddingEnd: endRoom,
   });
   const virtual = virtualizer.getVirtualItems();
   const first = virtual[0]?.index ?? 0;
@@ -410,6 +415,52 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     }
     setWanted(undefined);
   }, [wanted, wantedItem, ready, show]);
+  // The cursor's place, or where it was last seen once it left the window.
+  const cursorAt = useCallback(() => {
+    const { cursor: id, indexOf: find } = latest.current;
+    if (id === undefined) return -1;
+    const found = find(id);
+    if (found >= 0) return found;
+    const last = seen.current;
+    return last?.id === id ? last.index : -1;
+  }, []);
+
+  // The height of the view that items show in, as last seen. A view that
+  // shrinks keeps the cursor's row in sight if it was.
+  const view = useRef<number>(undefined);
+  const keepInSight = useEffectEvent(() => {
+    // A grid with no height is not laid out, as in a tab that another covers.
+    if (!element || element.clientHeight === 0) return;
+    const height = element.clientHeight - endRoom;
+    const before = view.current;
+    view.current = height;
+    if (before === undefined || height >= before) return;
+    const row = virtualizer.measurementsCache[cursorAt()];
+    if (!row) return;
+    const top = element.scrollTop;
+    if (
+      row.end > top + HEADER_HEIGHT &&
+      row.start < top + before &&
+      row.end > top + height
+    )
+      virtualizer.scrollToOffset(
+        Math.min(row.end - height, row.start - HEADER_HEIGHT),
+      );
+  });
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      keepInSight();
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [element]);
+  useEffect(() => {
+    keepInSight();
+  }, [element, endRoom]);
+
   // Rows act through these, which never change, so that the owner's new
   // handlers draw no row.
   const act = useMemo<RowActs<R>>(
@@ -441,16 +492,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   );
 
   const controller = useMemo<ListController>(() => {
-    const at = () => {
-      const { cursor: id, indexOf: find } = latest.current;
-      if (id === undefined) return -1;
-      const found = find(id);
-      if (found >= 0) return found;
-      const last = seen.current;
-      return last?.id === id ? last.index : -1;
-    };
     const current = () => {
-      const index = at();
+      const index = cursorAt();
       const target = index < 0 ? undefined : latest.current.item(index);
       return target?.id === latest.current.cursor ? target : undefined;
     };
@@ -480,14 +523,14 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         cursor: id,
         marked: marks,
         query: source,
-        ...(extend && id !== undefined && { from: { id, index: at() } }),
+        ...(extend && id !== undefined && { from: { id, index: cursorAt() } }),
         step,
         toParent,
       });
     };
     return {
       move(delta, extend) {
-        const index = at();
+        const index = cursorAt();
         if (index >= 0) {
           go(index + delta, delta < 0 ? -1 : 1, extend);
           return;
@@ -522,7 +565,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       },
       collapse() {
         setWanted(undefined);
-        const index = at();
+        const index = cursorAt();
         const target = current();
         if (target && target.type !== "caption" && target.open === true) {
           latest.current.onToggle?.(target.id);
@@ -549,7 +592,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
           latest.current.onToggle?.(target.id);
       },
     };
-  }, [virtualizer, show]);
+  }, [virtualizer, cursorAt, show]);
 
   useEffect(() => {
     if (!element || !register) return;

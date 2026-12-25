@@ -1629,6 +1629,66 @@ test("a column that does not sort is its title alone", () => {
   ).toBeTruthy();
 });
 
+function shrinking(overrides: Props) {
+  const view = grid({ ...list(PODS), ...overrides });
+  const element = scrollable(PODS.length, overrides.endRoom ?? 40);
+  let height = 600;
+  Object.defineProperty(element, "clientHeight", {
+    configurable: true,
+    get: () => height,
+  });
+  act(() => {
+    resize();
+  });
+  return {
+    ...view,
+    element,
+    to(next: number) {
+      height = next;
+      act(() => {
+        resize();
+      });
+      return element.scrollTop;
+    },
+  };
+}
+
+test("a grid that grows shorter keeps the cursor's row that was in sight, moving no more than needed", () => {
+  const fits = shrinking({ selected: "p2" });
+  expect(fits.to(300)).toBe(0);
+  cleanup();
+
+  const cut = shrinking({ selected: "p20" });
+  expect(cut.to(300)).toBe(232);
+  expect(cut.to(600)).toBe(232);
+  cleanup();
+
+  const away = shrinking({ selected: "p90" });
+  expect(away.to(300)).toBe(0);
+  cleanup();
+
+  const hidden = shrinking({ selected: "p20" });
+  expect(hidden.to(0)).toBe(0);
+});
+
+test("room asked for at the end is free after the last item, which a move to it keeps clear", () => {
+  const { controller } = grid({ ...list(PODS), selected: "p98", endRoom: 40 });
+  const element = scrollable(PODS.length, 40);
+  expect(screen.getAllByRole("row")[1]?.parentElement?.style.height).toBe(
+    "2440px",
+  );
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(element.scrollTop).toBe(1868);
+});
+
+test("room that comes at the end keeps the cursor's row above it", () => {
+  const { element, rerender } = shrinking({ selected: "p22" });
+  rerender({ endRoom: 40 });
+  expect(element.scrollTop).toBe(20);
+});
+
 test("a scroll through parents and lined rows draws none of those already drawn", () => {
   const items: readonly GridItem<Pod, string>[] = Array.from(
     { length: 120 },
