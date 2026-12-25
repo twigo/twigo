@@ -1,62 +1,82 @@
-//! The line under a cause (ARCHITECTURE 4.1): one read of one of its failing pods finds the
-//! container that waits, and one read of that container's log takes its line, each again only
-//! when the pod's restart count moves or the cluster did not answer for now. The reads are futures
-//! of the items, which poll them in their own tasks, so a panic in one ends the items that poll it
-//! as any does and nothing runs on its own.
+//! Why pods fail or wait (ARCHITECTURE 3.4, 4.1), under a cause of the home and under the lined
+//! items of a list: one read of a failing pod finds the container that waits, and one read of that
+//! container's log takes its line, each again only when the pod's restart count moves or the
+//! cluster did not answer for now. A waiting pod is read for what the scheduler says of it, else
+//! for its newest Warning event, again when the pod changes, and what an event said after
+//! [`AGAIN`]. The reads are futures of the items, which poll them in their own tasks, so a panic in
+//! one ends the items that poll it as any does and nothing runs on its own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep_until};
 use twigo_cache::hub::Hub;
 use twigo_cache::object::ObjectDecoder;
 use twigo_cache::once::{self, Here};
 use twigo_cache::owners::Failing;
-use twigo_cache::request::Format;
-use twigo_ipc::FindingLogs;
-use twigo_kinds::{PODS, Scope};
+use twigo_cache::reasons::{Ailing, At, Reasons};
+use twigo_cache::request::{Collection, Format, Selectors};
+use twigo_describe::{event, newest_first};
+use twigo_ipc::{FindingLogs, ObjectEvent};
+use twigo_kinds::{EVENTS, PODS, Scope};
 use twigo_kube::errors::{self, Class};
 
 use super::Kept;
 use super::causes::Folded;
 use crate::last_line::{Cache, Instance, KEPT, passes};
+use crate::objects::events_selector;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Chosen {
-    uid: Arc<str>,
-    name: Box<str>,
-    namespace: Box<str>,
-    restarts: u32,
-}
+/// How long what an event said of a waiting pod stands, and how long a list waits to make again
+/// a read the cluster did not answer for now.
+const AGAIN: Duration = Duration::from_secs(60);
 
-impl Chosen {
-    pub(super) fn of(pod: &Failing<'_>) -> Option<Self> {
-        Some(Self {
-            uid: pod.pod.meta.uid.clone()?,
-            name: pod.pod.meta.name.clone(),
-            namespace: pod.pod.meta.namespace.clone()?,
+/// The pods a list reads at once.
+const AT_ONCE: usize = 4;
+
+pub(super) fn ailing(pod: &Failing<'_>) -> Option<Ailing> {
+    Some(Ailing {
+        uid: pod.pod.meta.uid.clone()?,
+        namespace: pod.pod.meta.namespace.clone()?,
+        name: pod.pod.meta.name.clone(),
+        at: At::Failing {
             restarts: pod.restarts,
-        })
-    }
-
-    fn key(&self) -> Key {
-        (self.uid.clone(), self.restarts)
-    }
+        },
+    })
 }
 
-/// A pod by its uid and its restart count, which a read answers for.
-type Key = (Arc<str>, u32);
+/// A pod by its uid and what an answer about it holds for, which a read answers.
+type Key = (Arc<str>, At);
+
+/// A pod by its uid and whether it was read as failing, each with its own last answer.
+type Slot = (Arc<str>, bool);
+
+fn slot(uid: &Arc<str>, at: &At) -> Slot {
+    (Arc::clone(uid), matches!(at, At::Failing { .. }))
+}
+
+/// What the reads of a pod said of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Answer {
+    /// Of a failing pod, its container and its line, which a cause shows.
+    logs: Option<FindingLogs>,
+    /// The line a list shows under the pod's name.
+    said: Option<String>,
+    /// When it is read again, though the pod has not changed: what an event said, or that none
+    /// did.
+    again: Option<Instant>,
+}
 
 struct Pod {
-    /// The last answer, which every item shows, and the restart count it was read at.
-    answer: Option<(u32, Option<FindingLogs>)>,
+    /// The last answer, which every item shows, and what it was read at.
+    answer: Option<(At, Answer)>,
     /// What the read of the pod found at a restart count whose log did not answer for now, which
     /// the next read for that count takes in place of reading the pod again.
-    found: Option<(u32, Crashed)>,
+    found: Option<(At, Crashed)>,
     used: Instant,
 }
 
@@ -67,21 +87,21 @@ struct Unanswered {
     found: Option<Crashed>,
 }
 
-type Read = BoxFuture<'static, Result<Option<FindingLogs>, Unanswered>>;
+type Read = BoxFuture<'static, Result<Answer, Unanswered>>;
 
 #[derive(Default)]
 struct Held {
-    answers: HashMap<String, HashMap<Arc<str>, Pod>>,
+    answers: HashMap<String, HashMap<Slot, Pod>>,
     /// The reads on their way, which an item that wants one polls in place of making its own, for
     /// as long as an item holds it.
     reading: HashMap<(String, Key), WeakShared<Read>>,
 }
 
 /// What the reads found, by context and pod: the last answer of each pod, which every item that
-/// opens takes as it is, and which is read again only when the pod's restart count moves; and the
-/// reads on their way, so that items that want the same one run it once. A read that the cluster
-/// did not answer for now is no answer, so an item that opens later makes it again, reading only
-/// the log where the pod's read answered.
+/// opens takes as it is, and which is read again only when what it was read at moves or it is due;
+/// and the reads on their way, so that items that want the same one run it once. A read that the
+/// cluster did not answer for now is no answer, so an item that opens later makes it again,
+/// reading only the log where the pod's read answered.
 #[derive(Default)]
 pub(super) struct Answers {
     held: Mutex<Held>,
@@ -92,16 +112,17 @@ impl Answers {
         self.held.lock().expect("answers lock")
     }
 
-    /// The last answer for the pod, and the restart count it was read at.
-    fn of(&self, context: &str, uid: &str) -> Option<(u32, Option<FindingLogs>)> {
+    /// The last answer for the pod, read as failing or as waiting.
+    fn of(&self, context: &str, slot: &Slot) -> Option<Answer> {
         let mut held = self.lock();
-        let pod = held.answers.get_mut(context)?.get_mut(uid)?;
+        let pod = held.answers.get_mut(context)?.get_mut(slot)?;
         pod.used = Instant::now();
-        pod.answer.clone()
+        Some(pod.answer.as_ref()?.1.clone())
     }
 
     /// The read of `key` that is on its way for another item, else the one that `start` makes
-    /// from what the pod's read found at that restart count, where no answer is held for it.
+    /// from what the pod's read found at that restart count, where no answer is held for it or
+    /// the held one is due.
     fn read(
         &self,
         context: &str,
@@ -113,20 +134,18 @@ impl Answers {
         if let Some(pod) = held
             .answers
             .get_mut(context)
-            .and_then(|pods| pods.get_mut(&key.0))
+            .and_then(|pods| pods.get_mut(&slot(&key.0, &key.1)))
         {
             pod.used = Instant::now();
-            if pod
-                .answer
-                .as_ref()
-                .is_some_and(|(restarts, _)| *restarts == key.1)
-            {
+            if pod.answer.as_ref().is_some_and(|(at, answer)| {
+                *at == key.1 && answer.again.is_none_or(|again| Instant::now() < again)
+            }) {
                 return None;
             }
             found = pod
                 .found
                 .as_ref()
-                .filter(|(restarts, _)| *restarts == key.1)
+                .filter(|(at, _)| *at == key.1)
                 .map(|(_, crashed)| crashed.clone());
         }
         held.reading
@@ -142,27 +161,28 @@ impl Answers {
         Some(read)
     }
 
-    /// Takes in what a read of the pod came to: an answer, which is nothing where it found no
-    /// container to read, or what the pod's read found where only the log's failed; and lets go
-    /// of the pods that no fold has asked for in [`KEPT`].
-    fn put(&self, context: &str, key: Key, read: &Result<Option<FindingLogs>, Unanswered>) {
+    /// Takes in what a read of the pod came to: an answer, or what the pod's read found where only
+    /// the log's failed; and lets go of the pods that no item has asked for in [`KEPT`].
+    fn put(&self, context: &str, key: Key, read: &Result<Answer, Unanswered>) {
         let now = Instant::now();
         let mut held = self.lock();
         held.answers.retain(|_, pods| {
             pods.retain(|_, pod| now.duration_since(pod.used) < KEPT);
             !pods.is_empty()
         });
-        let (context, (uid, restarts)) = (context.to_owned(), key);
-        held.reading
-            .remove(&(context.clone(), (uid.clone(), restarts)));
+        let context = context.to_owned();
+        let slot = slot(&key.0, &key.1);
+        let id = (context, key);
+        held.reading.remove(&id);
         if let Err(Unanswered { found: None }) = read {
             return;
         }
+        let (context, (_, at)) = id;
         let pod = held
             .answers
             .entry(context)
             .or_default()
-            .entry(uid)
+            .entry(slot)
             .or_insert(Pod {
                 answer: None,
                 found: None,
@@ -170,21 +190,28 @@ impl Answers {
             });
         pod.used = now;
         match read {
-            Ok(logs) => pod.answer = Some((restarts, logs.clone())),
+            Ok(answer) => pod.answer = Some((at, answer.clone())),
             Err(Unanswered { found }) => {
-                pod.found = found.clone().map(|crashed| (restarts, crashed));
+                pod.found = found.clone().map(|crashed| (at, crashed));
             }
         }
     }
 }
 
+/// The reads of one item: the home's attention, which reads every pod of its causes at once, or a
+/// list, which reads those its window speaks of, a few at a time in its order.
 pub(super) struct Lines {
     hub: Hub,
     context: String,
     kept: Arc<Kept>,
-    /// What this item asked for that no answer came to: the reads on their way, and those that
-    /// failed, which it does not make again.
-    asked: HashSet<Key>,
+    at_once: usize,
+    /// How long after a read the cluster did not answer for now this item makes it again; never
+    /// where none.
+    retries: Option<Duration>,
+    wanted: Vec<Ailing>,
+    /// What this item asked for that no answer came to: none while it is on its way or not to be
+    /// made again, else from when it may be.
+    asked: HashMap<Key, Option<Instant>>,
     /// The reads on their way, each with whether it answered.
     pending: FuturesUnordered<BoxFuture<'static, (Key, bool)>>,
 }
@@ -195,34 +222,60 @@ impl Lines {
             hub,
             context,
             kept,
-            asked: HashSet::new(),
+            at_once: usize::MAX,
+            retries: None,
+            wanted: Vec::new(),
+            asked: HashMap::new(),
             pending: FuturesUnordered::new(),
         }
     }
 
-    /// Asks for what the core holds no answer to and this item has not asked for.
-    pub(super) fn want(&mut self, chosen: &[Option<Chosen>]) {
-        for pod in chosen.iter().flatten() {
-            let key = pod.key();
-            if self.asked.contains(&key) {
+    /// Those of a list.
+    pub(super) fn of_list(hub: Hub, context: String, kept: Arc<Kept>) -> Self {
+        Self {
+            at_once: AT_ONCE,
+            retries: Some(AGAIN),
+            ..Self::new(hub, context, kept)
+        }
+    }
+
+    /// Asks about `pods`, in their order, for what the core holds no answer to.
+    pub(super) fn want(&mut self, pods: &[Ailing]) {
+        self.wanted = pods.to_vec();
+        self.start();
+    }
+
+    fn start(&mut self) {
+        let now = Instant::now();
+        for pod in &self.wanted {
+            if self.pending.len() >= self.at_once {
+                break;
+            }
+            let key = (Arc::clone(&pod.uid), pod.at.clone());
+            if self
+                .asked
+                .get(&key)
+                .is_some_and(|retry| retry.is_none_or(|retry| now < retry))
+            {
                 continue;
             }
-            let Some(read) = self
+            let read = self
                 .kept
                 .lines
-                .read(&self.context, key.clone(), |found| self.start(pod, found))
-            else {
+                .read(&self.context, key.clone(), |found| self.read(pod, found));
+            let Some(read) = read else {
+                self.asked.remove(&key);
                 continue;
             };
-            self.asked.insert(key.clone());
+            self.asked.insert(key.clone(), None);
             self.pending
                 .push(async move { (key, read.await.is_ok()) }.boxed());
         }
     }
 
-    /// The read of the pod's line, which puts its answer where every item finds it; only the
-    /// log's where the pod's read `found` its container.
-    fn start(&self, pod: &Chosen, found: Option<Crashed>) -> Read {
+    /// The read of the pod, which puts its answer where every item finds it; only the log's where
+    /// the pod's read `found` its container.
+    fn read(&self, pod: &Ailing, found: Option<Crashed>) -> Read {
         let (hub, context, kept, pod) = (
             self.hub.clone(),
             self.context.clone(),
@@ -230,8 +283,12 @@ impl Lines {
             pod.clone(),
         );
         async move {
-            let read = logs(&hub, &kept.last_lines, &context, &pod, found).await;
-            kept.lines.put(&context, pod.key(), &read);
+            let read = match pod.at {
+                At::Failing { .. } => failing(&hub, &kept.last_lines, &context, &pod, found).await,
+                At::Waiting { .. } => waiting(&hub, &context, &pod).await,
+            };
+            kept.lines
+                .put(&context, (Arc::clone(&pod.uid), pod.at), &read);
             read
         }
         .boxed()
@@ -241,42 +298,89 @@ impl Lines {
         for (cause, chosen) in folded.causes.iter_mut().zip(&folded.chosen) {
             cause.finding.logs = chosen
                 .as_ref()
-                .and_then(|chosen| self.kept.lines.of(&self.context, &chosen.uid))
-                .and_then(|(_, logs)| logs);
+                .and_then(|pod| self.kept.lines.of(&self.context, &slot(&pod.uid, &pod.at)))
+                .and_then(|answer| answer.logs);
         }
     }
 
-    /// Completes once a read has answered, which a later [`Lines::fill`] shows; pending while
-    /// none is on its way.
+    /// When the first of what it wants and has no read on its way for is read again, none while
+    /// it can start none.
+    fn due(&self) -> Option<Instant> {
+        if self.pending.len() >= self.at_once {
+            return None;
+        }
+        self.wanted
+            .iter()
+            .filter_map(
+                |pod| match self.asked.get(&(Arc::clone(&pod.uid), pod.at.clone())) {
+                    Some(&retry) => retry,
+                    None => {
+                        let answer = self.kept.lines.of(&self.context, &slot(&pod.uid, &pod.at));
+                        answer?.again
+                    }
+                },
+            )
+            .min()
+    }
+
+    /// Completes once a read has answered, which a later [`Lines::fill`] or [`Reasons::said`]
+    /// shows; pending while none is on its way or due.
     pub(super) async fn arrive(&mut self) {
         loop {
-            let Some((key, answered)) = self.pending.next().await else {
-                return std::future::pending().await;
-            };
-            if answered {
-                self.asked.remove(&key);
-                return;
+            self.start();
+            let due = self.due();
+            tokio::select! {
+                Some((key, answered)) = self.pending.next() => {
+                    if answered {
+                        self.asked.remove(&key);
+                        return;
+                    }
+                    if let Some(after) = self.retries {
+                        self.asked.insert(key, Some(Instant::now() + after));
+                    }
+                }
+                () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
+                else => return std::future::pending().await,
             }
         }
     }
 }
 
+impl Reasons for Lines {
+    fn want(&mut self, pods: &[Ailing]) {
+        Lines::want(self, pods);
+    }
+
+    fn said(&self, pod: &Ailing) -> Option<String> {
+        self.kept
+            .lines
+            .of(&self.context, &slot(&pod.uid, &pod.at))?
+            .said
+    }
+
+    fn answered(&mut self) -> BoxFuture<'_, ()> {
+        self.arrive().boxed()
+    }
+}
+
 /// What the read of the pod and the read of its container's log came to, a refusal of either
 /// being an answer: of the pod's, with no container, of the log's, with the container and no line.
-async fn logs(
+async fn failing(
     hub: &Hub,
     last_lines: &Arc<Cache>,
     context: &str,
-    pod: &Chosen,
+    pod: &Ailing,
     found: Option<Crashed>,
-) -> Result<Option<FindingLogs>, Unanswered> {
+) -> Result<Answer, Unanswered> {
     let crashed = match found {
         Some(crashed) => crashed,
-        None => match container(hub, context, pod).await {
-            Ok(Some(crashed)) => crashed,
-            Ok(None) => return Ok(None),
+        None => match object(hub, context, pod).await {
+            Ok(object) => match object.as_ref().and_then(crashed) {
+                Some(crashed) => crashed,
+                None => return Ok(Answer::default()),
+            },
             Err(class) if passes(class) => return Err(Unanswered { found: None }),
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(Answer::default()),
         },
     };
     let last_line = if crashed.ended {
@@ -302,16 +406,110 @@ async fn logs(
     } else {
         None
     };
-    Ok(Some(FindingLogs {
-        container: crashed.container,
-        previous: crashed.previous,
-        last_line,
-    }))
+    Ok(Answer {
+        said: last_line.clone().or(crashed.said),
+        logs: Some(FindingLogs {
+            container: crashed.container,
+            previous: crashed.previous,
+            last_line,
+        }),
+        again: None,
+    })
 }
 
-/// The pod's container to read, from one read of the pod; none where the pod is gone or none
-/// crashed.
-async fn container(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<Crashed>, Class> {
+/// What the scheduler says of a pod it has not placed, else the pod's newest Warning event, else
+/// that it has none yet; nothing where the cluster refuses.
+async fn waiting(hub: &Hub, context: &str, pod: &Ailing) -> Result<Answer, Unanswered> {
+    let answer = |said, again| {
+        Ok(Answer {
+            logs: None,
+            said,
+            again,
+        })
+    };
+    let failed = |class| match passes(class) {
+        true => Err(Unanswered { found: None }),
+        false => Ok(Answer::default()),
+    };
+    let object = match object(hub, context, pod).await {
+        Ok(Some(object)) => object,
+        Ok(None) => return answer(None, None),
+        Err(class) => return failed(class),
+    };
+    if let Some(message) = unscheduled(&object) {
+        return answer(Some(message), None);
+    }
+    match warning(hub, context, pod, &object).await {
+        Ok(warning) => answer(
+            Some(warning.unwrap_or_else(|| "No warnings yet".to_owned())),
+            Some(Instant::now() + AGAIN),
+        ),
+        Err(class) => failed(class),
+    }
+}
+
+/// The message of the pod's `PodScheduled` condition where it is `False`, without what the
+/// scheduler adds of what it tried next: the preemption, or the claims it freed.
+fn unscheduled(pod: &Value) -> Option<String> {
+    let condition = pod["status"]["conditions"]
+        .as_array()?
+        .iter()
+        .find(|condition| condition["type"] == "PodScheduled" && condition["status"] == "False")?;
+    let message = condition["message"].as_str()?;
+    let end = [". preemption:", ". no new claims"]
+        .iter()
+        .filter_map(|tried| message.find(tried))
+        .min()
+        .unwrap_or(message.len());
+    Some(message[..end].to_owned()).filter(|message| !message.is_empty())
+}
+
+/// The message of the pod's newest Warning event, none where it has none.
+async fn warning(
+    hub: &Hub,
+    context: &str,
+    pod: &Ailing,
+    object: &Value,
+) -> Result<Option<String>, Class> {
+    let path = EVENTS
+        .resource()
+        .path(&Scope::Namespace(pod.namespace.to_string()));
+    let selectors = Selectors {
+        field: Some(format!(
+            "{},type=Warning",
+            events_selector(object, &pod.uid)
+        )),
+        label: None,
+    };
+    let (path, selectors) = (path.as_str(), &selectors);
+    let read = hub
+        .over(context, |clients| async move {
+            let collection = Collection {
+                path,
+                format: Format::Object,
+                selectors,
+            };
+            let mut decoder = ObjectDecoder::new();
+            once::paged_in(&clients, &collection, &mut decoder, usize::MAX, &Here).await
+        })
+        .await
+        .map_err(|error| error.class())?
+        .map_err(|error| errors::class(error.code))?;
+    let mut events: Vec<ObjectEvent> = read
+        .items
+        .iter()
+        .filter_map(|read| serde_json::from_str::<Value>(read.json.get()).ok())
+        .map(|object| event(&object))
+        .collect();
+    newest_first(&mut events);
+    Ok(events
+        .into_iter()
+        .map(|event| event.message)
+        .find(|message| !message.is_empty()))
+}
+
+/// The pod, from one read of it; none where it is gone.
+async fn object(hub: &Hub, context: &str, pod: &Ailing) -> Result<Option<Value>, Class> {
     let path = &PODS
         .resource()
         .path(&Scope::Namespace(pod.namespace.to_string()));
@@ -331,9 +529,7 @@ async fn container(hub: &Hub, context: &str, pod: &Chosen) -> Result<Option<Cras
         .await
         .map_err(|error| error.class())?
         .map_err(|error| errors::class(error.code))?;
-    Ok(read
-        .and_then(|read| serde_json::from_str::<Value>(read.json.get()).ok())
-        .and_then(|object| crashed(&object)))
+    Ok(read.and_then(|read| serde_json::from_str::<Value>(read.json.get()).ok()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +541,8 @@ struct Crashed {
     ended: bool,
     /// As a finding of the pod's page says: it has a previous instance.
     previous: bool,
+    /// What its status says of it, for where its log gives no line.
+    said: Option<String>,
 }
 
 /// The first container, init containers first, that waits for a reason other than being made, or
@@ -369,50 +567,323 @@ fn crashed(pod: &Value) -> Option<Crashed> {
         .find(waits)
         .or_else(|| statuses.iter().find(failed))?;
     let previous = status["lastState"]["terminated"].is_object();
+    let waiting = status["state"]["waiting"]["message"]
+        .as_str()
+        .filter(|message| !message.is_empty());
     Some(Crashed {
         container: status["name"].as_str()?.to_owned(),
         restarts: status["restartCount"].as_u64().unwrap_or_default(),
         ended: previous || status["state"]["terminated"].is_object(),
         previous,
+        said: waiting.map(str::to_owned).or_else(|| exit(status)),
+    })
+}
+
+/// How the container ended last.
+fn exit(status: &Value) -> Option<String> {
+    let ended = [
+        &status["state"]["terminated"],
+        &status["lastState"]["terminated"],
+    ]
+    .into_iter()
+    .find(|ended| ended.is_object())?;
+    let code = ended["exitCode"].as_i64()?;
+    Some(match ended["reason"].as_str() {
+        Some(reason) if !reason.is_empty() => format!("Exit code {code}, {reason}"),
+        _ => format!("Exit code {code}"),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use serde_json::json;
+    use twigo_cache::fake::Fake;
+    use twigo_kube::client::{Budgets, Clients};
 
     use super::*;
 
-    fn logs(container: &str) -> Option<FindingLogs> {
-        Some(FindingLogs {
-            container: container.to_owned(),
-            previous: true,
-            last_line: None,
-        })
+    struct Read {
+        fake: Fake,
+        lines: Lines,
+        _clients: Arc<Clients>,
+    }
+
+    impl Read {
+        fn new() -> Self {
+            let fake = Fake::default();
+            let (hub, clients) = fake.hub(Budgets::default());
+            let lines = Lines::of_list(hub, "kind-test".to_owned(), Arc::default());
+            Self {
+                fake,
+                lines,
+                _clients: clients,
+            }
+        }
+
+        fn pod(&self, name: &str, status: Value) {
+            let metadata = json!({ "name": name, "namespace": "shop", "uid": name });
+            let pod = json!({
+                "kind": "Pod",
+                "apiVersion": "v1",
+                "metadata": metadata,
+                "status": status,
+            });
+            self.fake.put("", "pods", Some("shop"), pod);
+        }
+
+        fn event(&self, of: &str, kind: &str, at: &str, note: &str) {
+            let event = json!({
+                "kind": "Event",
+                "apiVersion": "events.k8s.io/v1",
+                "metadata": { "name": format!("{of}.{at}"), "namespace": "shop" },
+                "regarding": { "uid": of },
+                "type": kind,
+                "note": note,
+                "deprecatedLastTimestamp": format!("2026-12-04T10:{at}:00Z"),
+            });
+            self.fake
+                .put("events.k8s.io", "events", Some("shop"), event);
+        }
+
+        async fn arrived(&mut self) {
+            tokio::time::timeout(Duration::from_secs(600), self.lines.arrive())
+                .await
+                .expect("an answer within ten minutes");
+        }
+
+        async fn said(&mut self, pods: &[Ailing]) -> Vec<Option<String>> {
+            self.lines.want(pods);
+            let answered = |lines: &Lines| {
+                pods.iter().all(|pod| {
+                    let slot = slot(&pod.uid, &pod.at);
+                    lines.kept.lines.of("kind-test", &slot).is_some()
+                })
+            };
+            while !answered(&self.lines) {
+                self.arrived().await;
+            }
+            pods.iter().map(|pod| self.lines.said(pod)).collect()
+        }
+    }
+
+    fn pod_at(name: &str, at: At) -> Ailing {
+        Ailing {
+            uid: name.into(),
+            namespace: "shop".into(),
+            name: name.into(),
+            at,
+        }
+    }
+
+    fn waiting_pod(name: &str) -> Ailing {
+        let resource_version = "1".into();
+        pod_at(name, At::Waiting { resource_version })
+    }
+
+    fn failing_pod(name: &str) -> Ailing {
+        pod_at(name, At::Failing { restarts: 3 })
+    }
+
+    fn unscheduled_status(message: &str) -> Value {
+        json!({ "conditions": [
+            { "type": "PodScheduled", "status": "False", "message": message },
+        ] })
+    }
+
+    fn text(text: &str) -> Option<String> {
+        Some(text.to_owned())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_the_scheduler_has_not_placed_says_why_without_what_it_tried_next() {
+        let mut read = Read::new();
+        let preemption = "0/3 nodes are available: 3 Insufficient cpu. preemption: 0/3 nodes are \
+                          available: 3 No preemption victims found for incoming pod.";
+        let claims = "0/3 nodes are available: 3 cannot allocate all claims. no new claims to \
+                      deallocate, preemption: 0/3 nodes are available.";
+        read.pod("cpu", unscheduled_status(preemption));
+        read.pod("claim", unscheduled_status(claims));
+        read.pod(
+            "bare",
+            unscheduled_status("no nodes available to schedule pods"),
+        );
+        let pods = ["cpu", "claim", "bare"].map(waiting_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text("0/3 nodes are available: 3 Insufficient cpu"),
+                text("0/3 nodes are available: 3 cannot allocate all claims"),
+                text("no nodes available to schedule pods"),
+            ]
+        );
+        assert_eq!(read.fake.count("/events"), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_pod_says_its_newest_warning_and_asks_again_a_minute_later() {
+        let mut read = Read::new();
+        for name in ["probed", "quiet"] {
+            read.pod(name, json!({ "phase": "Running" }));
+        }
+        read.event("probed", "Warning", "01", "Readiness probe failed: 503");
+        read.event("probed", "Warning", "02", "Readiness probe failed: timeout");
+        read.event("probed", "Normal", "03", "Pulled the image");
+        let pods = ["probed", "quiet"].map(waiting_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text("Readiness probe failed: timeout"),
+                text("No warnings yet")
+            ]
+        );
+
+        read.event("quiet", "Warning", "04", "Liveness probe failed: 500");
+        let early = tokio::time::timeout(AGAIN - Duration::from_secs(1), read.lines.arrive());
+        assert!(early.await.is_err(), "it is not asked again yet");
+        read.arrived().await;
+        read.arrived().await;
+        assert_eq!(
+            read.lines.said(&pods[1]),
+            text("Liveness probe failed: 500")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_pod_says_its_last_line_else_why_it_waits_else_how_it_ended() {
+        let status = |state: Value, last: Value| {
+            json!({ "containerStatuses": [
+                { "name": "api", "restartCount": 3, "state": state, "lastState": last },
+            ] })
+        };
+        let killed = json!({ "terminated": { "exitCode": 137, "reason": "OOMKilled" } });
+        let back_off = json!({ "waiting": {
+            "reason": "CrashLoopBackOff",
+            "message": "back-off 40s restarting failed container",
+        } });
+        let pull = json!({ "waiting": {
+            "reason": "ImagePullBackOff",
+            "message": "Back-off pulling image \"shop/api:2\"",
+        } });
+
+        let mut read = Read::new();
+        read.pod("silent", status(killed.clone(), json!({})));
+        read.pod("pulling", status(pull, json!({})));
+        let pods = ["silent", "pulling"].map(failing_pod);
+        assert_eq!(
+            read.said(&pods).await,
+            [
+                text("Exit code 137, OOMKilled"),
+                text("Back-off pulling image \"shop/api:2\""),
+            ]
+        );
+
+        read.fake
+            .log("2026-12-04T10:00:00Z panic: PAYMENTS_DB_URL is not set\n");
+        read.pod("panicked", status(back_off, killed));
+        assert_eq!(
+            read.said(&[failing_pod("panicked")]).await,
+            [text("panic: PAYMENTS_DB_URL is not set")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_the_cluster_refuses_says_nothing() {
+        let mut read = Read::new();
+        read.pod("hidden", unscheduled_status("unread"));
+        read.pod("probed", json!({ "phase": "Running" }));
+        read.fake
+            .state()
+            .forbidden
+            .insert("/apis/events.k8s.io/v1/namespaces/shop/events".to_owned());
+        assert_eq!(read.said(&[waiting_pod("probed")]).await, [None]);
+        read.fake
+            .state()
+            .forbidden
+            .insert("/api/v1/namespaces/shop/pods".to_owned());
+        assert_eq!(read.said(&[waiting_pod("hidden")]).await, [None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_reads_four_pods_at_a_time_and_none_that_left_before_its_turn() {
+        let mut read = Read::new();
+        let names = ["a", "b", "c", "d", "e", "f"];
+        for name in names {
+            read.pod(name, unscheduled_status(name));
+        }
+        let pods = names.map(waiting_pod);
+        read.lines.want(&pods);
+        assert_eq!(read.lines.pending.len(), 4);
+        let stayed: Vec<Ailing> = pods
+            .iter()
+            .filter(|pod| &*pod.name != "e")
+            .cloned()
+            .collect();
+        assert_eq!(read.said(&stayed).await.len(), 5);
+        assert_eq!(read.fake.count("metadata.name%3De"), 0);
+        assert_eq!(read.fake.count("metadata.name%3Df"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_makes_a_read_the_cluster_did_not_answer_again_a_minute_later() {
+        let mut read = Read::new();
+        read.pod("cpu", unscheduled_status("3 Insufficient cpu"));
+        let path = "/api/v1/namespaces/shop/pods";
+        read.fake.state().no_endpoints.insert(path.to_owned());
+        read.lines.want(&[waiting_pod("cpu")]);
+        let early = tokio::time::timeout(AGAIN - Duration::from_secs(1), read.lines.arrive());
+        assert!(early.await.is_err());
+        read.fake.state().no_endpoints.clear();
+        read.arrived().await;
+        assert_eq!(
+            read.lines.said(&waiting_pod("cpu")),
+            text("3 Insufficient cpu")
+        );
+    }
+
+    fn logs(container: &str) -> Answer {
+        Answer {
+            logs: Some(FindingLogs {
+                container: container.to_owned(),
+                previous: true,
+                last_line: None,
+            }),
+            ..Answer::default()
+        }
+    }
+
+    fn key(uid: &str, restarts: u32) -> Key {
+        (uid.into(), At::Failing { restarts })
+    }
+
+    fn shown(answers: &Answers, context: &str, uid: &str) -> Option<Answer> {
+        answers.of(context, &(uid.into(), true))
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_no_fold_asked_for_in_ten_minutes_goes_with_the_next_one() {
         let answers = Answers::default();
-        answers.put("kind-a", ("shown".into(), 1), &Ok(logs("api")));
-        answers.put("kind-a", ("unshown".into(), 1), &Ok(logs("api")));
+        answers.put("kind-a", key("shown", 1), &Ok(logs("api")));
+        answers.put("kind-a", key("unshown", 1), &Ok(logs("api")));
         tokio::time::sleep(Duration::from_secs(300)).await;
-        assert!(answers.of("kind-a", "shown").is_some());
+        assert!(shown(&answers, "kind-a", "shown").is_some());
         tokio::time::sleep(Duration::from_secs(301)).await;
-        answers.put("kind-b", ("other".into(), 1), &Ok(logs("web")));
-        assert!(answers.of("kind-a", "shown").is_some(), "shown 301 s ago");
+        answers.put("kind-b", key("other", 1), &Ok(logs("web")));
         assert!(
-            answers.of("kind-a", "unshown").is_none(),
+            shown(&answers, "kind-a", "shown").is_some(),
+            "shown 301 s ago"
+        );
+        assert!(
+            shown(&answers, "kind-a", "unshown").is_none(),
             "unshown for 601 s"
         );
-        assert!(answers.of("kind-b", "other").is_some());
+        assert!(shown(&answers, "kind-b", "other").is_some());
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_read_on_its_way_runs_once_and_goes_on_for_the_other_item_after_the_first_left() {
         let answers = Answers::default();
         let (release, gate) = tokio::sync::oneshot::channel::<()>();
-        let key: Key = ("p".into(), 1);
+        let key = key("p", 1);
         let first = answers.read("kind-a", key.clone(), |_| {
             async move {
                 gate.await.unwrap();
@@ -434,8 +905,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_read_that_found_no_container_answers_for_its_restart_count_with_no_line() {
         let answers = Answers::default();
-        answers.put("kind-a", ("p".into(), 1), &Ok(logs("api")));
-        answers.put("kind-a", ("p".into(), 2), &Ok(None));
-        assert_eq!(answers.of("kind-a", "p"), Some((2, None)));
+        answers.put("kind-a", key("p", 1), &Ok(logs("api")));
+        answers.put("kind-a", key("p", 2), &Ok(Answer::default()));
+        assert_eq!(shown(&answers, "kind-a", "p"), Some(Answer::default()));
+        let again = answers.read("kind-a", key("p", 2), |_| {
+            async { panic!("a read of what is answered") }.boxed()
+        });
+        assert!(again.is_none());
     }
 }

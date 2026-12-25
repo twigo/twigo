@@ -810,10 +810,19 @@ impl Core {
             .map(|kind| self.metrics_opening(&context, kind));
         let through = Through::of(&query.gvr.group, &query.gvr.resource)
             .or_else(|| spec.is_pods().then_some(Through::Owners));
+        let reasons = query.annotated.then(|| {
+            attention::reasons(
+                self.hub.clone(),
+                context.clone(),
+                Arc::clone(&self.attention),
+            )
+        });
         let query = rows_of(context, query);
         let rows = self.hub.rows(query.clone()).await?;
         let join = through.map(|through| self.hub.join(&query, through));
-        window.keep(Batcher::spawn("list", rows, spec, metrics, join, send))
+        window.keep(Batcher::spawn(
+            "list", rows, spec, metrics, join, reasons, send,
+        ))
     }
 
     /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).

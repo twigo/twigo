@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use twigo_ipc::{
     self as ipc, Item, Largest, ListBatch, ListedRows, MetricsState, Parts, PodCounts, PodsJoin,
-    RowGroup, RowHealth, RowId, Run, ValueCount, ViewState,
+    RowGroup, RowHealth, RowId, Run, ValueCount, ViewState, Why,
 };
 
 #[cfg(test)]
@@ -44,6 +44,7 @@ struct SentRow {
     usage: Option<(i64, i64)>,
     health: Option<RowHealth>,
     pods: Option<PodCounts>,
+    why: Option<Why>,
     /// The workload of a pod grouped by it, which its ReplicaSet's row can change.
     workload: Option<Arc<str>>,
 }
@@ -70,20 +71,23 @@ impl QueryView {
         Some(sorted(&self.counts))
     }
 
-    fn row_group(&self, id: &str) -> RowGroup {
+    fn row_group(&self, id: &str, why: Option<Why>) -> RowGroup {
         let group = self.groups.get(id);
         RowGroup {
             id: id.to_owned(),
             rows: group.rows,
             counts: sorted(&group.counts),
             workload: group.workload.as_ref().map(|workload| ipc::Workload {
-                row: self.layout.wire_row(&workload.row, workload.joins(id), id),
+                row: ipc::Row {
+                    why,
+                    ..self.layout.wire_row(&workload.row, workload.joins(id), id)
+                },
                 object: workload.object.clone(),
             }),
         }
     }
 
-    fn wire(&self, entry: &Entry) -> ipc::Row {
+    fn wire(&self, entry: &Entry, why: Option<Why>) -> ipc::Row {
         let tracked = &self.rows[&entry.row];
         let workload = self.workload_of(&tracked.row);
         let joins = Joins {
@@ -91,7 +95,10 @@ impl QueryView {
             pods: self.pods_of(&tracked.row),
             ..tracked.joins()
         };
-        self.layout.wire_row(&tracked.row, joins, &entry.id)
+        ipc::Row {
+            why,
+            ..self.layout.wire_row(&tracked.row, joins, &entry.id)
+        }
     }
 
     /// The matching rows from `range.start` up to `range.end` of those the sequence holds, which
@@ -100,7 +107,7 @@ impl QueryView {
         self.settle();
         self.rows_in(&self.sequence(), range)
             .into_iter()
-            .map(|entry| self.wire(entry))
+            .map(|entry| self.wire(entry, None))
             .collect()
     }
 
@@ -125,6 +132,14 @@ impl QueryView {
     /// holds the rows of the parts that show, so what it sends is theirs.
     /// `seq` numbers the batch, which the caller counts.
     pub fn batch(&mut self, seq: u32, status: ViewState, parts: Parts) -> Option<ListBatch> {
+        let batch = self.changes(seq, status, parts);
+        if let Some(reader) = &mut self.reasons {
+            reader.want(&self.ailing);
+        }
+        batch
+    }
+
+    fn changes(&mut self, seq: u32, status: ViewState, parts: Parts) -> Option<ListBatch> {
         if !self.dirty
             && self.sent.status.as_ref() == Some(&status)
             && self.sent.parts.as_ref() == Some(&parts)
@@ -154,6 +169,8 @@ impl QueryView {
         let mut upserts = Vec::new();
         let mut groups = HashMap::new();
         let mut changed_groups = Vec::new();
+        let speakers = self.speakers(&shown);
+        let mut ailing = Vec::new();
         for item in shown {
             let entry = match item {
                 Shown::Caption(caption) => {
@@ -165,7 +182,10 @@ impl QueryView {
                         group: id.to_string(),
                         open,
                     });
-                    let group = self.row_group(id);
+                    let why = self
+                        .said_by_group(id)
+                        .map(|said| self.why(said, &mut ailing));
+                    let group = self.row_group(id, why);
                     if self.sent.groups.get(id) != Some(&group) {
                         changed_groups.push(group.clone());
                     }
@@ -181,29 +201,35 @@ impl QueryView {
                 .as_deref()
                 .map(|sample| (sample.cpu, sample.memory));
             let pods = self.pods_of(&tracked.row);
+            let why = self
+                .said_by_row(tracked, &speakers)
+                .map(|said| self.why(said, &mut ailing));
             let workload = tracked.group.as_ref().filter(|_| self.layout.by_workload);
             let same = self.sent.rows.get(&entry.id).is_some_and(|sent| {
                 unchanged(&sent.row, &tracked.row)
                     && sent.usage == usage
                     && sent.health == tracked.health
                     && sent.pods == pods
+                    && sent.why == why
                     && sent.workload.as_ref() == workload
                     && (!self.spec.is_pods()
                         || Workload::of(&sent.row.meta, &self.replica_sets)
                             == Workload::of(&tracked.row.meta, &self.replica_sets))
             });
             if !same {
-                upserts.push(self.wire(entry));
+                upserts.push(self.wire(entry, why.clone()));
             }
             let sent = SentRow {
                 row: Arc::clone(&tracked.row),
                 usage,
                 health: tracked.health,
                 pods,
+                why,
                 workload: workload.cloned(),
             };
             rows.insert(Arc::clone(&entry.id), sent);
         }
+        self.ailing = ailing;
         let window_changed = first || self.window.0 != self.sent.start || items != self.sent.items;
         let runs_changed = self.sent.runs.as_ref() != Some(&runs);
         let total = self.total();

@@ -21,7 +21,7 @@ fn by_workload(closed: bool, toggled: &[&str]) -> ListQuery {
     query
 }
 
-fn owned(mut row: Row, api_version: &str, kind: &str, name: &str, uid: &str) -> Row {
+pub(super) fn owned(mut row: Row, api_version: &str, kind: &str, name: &str, uid: &str) -> Row {
     row.meta.owners = Box::new([Owner::new(
         api_version.into(),
         kind.into(),
@@ -32,7 +32,7 @@ fn owned(mut row: Row, api_version: &str, kind: &str, name: &str, uid: &str) -> 
     row
 }
 
-fn of_stateful_set(namespace: &str, name: &str, status: &str) -> Row {
+pub(super) fn of_stateful_set(namespace: &str, name: &str, status: &str) -> Row {
     let set = name.rsplit_once('-').unwrap().0;
     owned(
         pod(namespace, name, status, "0"),
@@ -43,13 +43,13 @@ fn of_stateful_set(namespace: &str, name: &str, status: &str) -> Row {
     )
 }
 
-fn of_replica_set(name: &str, replica_set: &str, status: &str) -> Row {
+pub(super) fn of_replica_set(name: &str, replica_set: &str, status: &str) -> Row {
     let mut row = pod("a", name, status, "0");
     let hash = replica_set.rsplit_once('-').unwrap().1;
     row.meta.labels = Box::new([("pod-template-hash".into(), hash.into())]);
     owned(row, "apps/v1", "ReplicaSet", replica_set, replica_set)
 }
-fn replica_set(name: &str, of: Option<&str>, desired: i64, ready: i64) -> Arc<Row> {
+pub(super) fn replica_set(name: &str, of: Option<&str>, desired: i64, ready: i64) -> Arc<Row> {
     let mut row = pod("a", name, "", "");
     row.meta.uid = Some(name.into());
     row.meta.labels = Box::default();

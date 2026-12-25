@@ -211,6 +211,42 @@ pub struct Failing<'a> {
     pub workload: Option<&'a Owner>,
 }
 
+/// Of the pods of one workload that fail or wait, the one that speaks for it: of the newest
+/// revision among those `of` numbers, the oldest, then the first by name.
+pub fn speaker<'a, T>(
+    pods: impl IntoIterator<Item = T>,
+    of: impl Fn(&T) -> (Option<u64>, &'a Meta),
+) -> Option<T> {
+    pods.into_iter().min_by(|a, b| {
+        let ((newer, a), (older, b)) = (of(a), of(b));
+        older
+            .cmp(&newer)
+            .then_with(|| (a.created, &a.name).cmp(&(b.created, &b.name)))
+    })
+}
+
+/// The pod that speaks for a workload's pods which fail or wait.
+#[derive(Debug, Clone, Copy)]
+pub struct Spoken<'a> {
+    pub pod: &'a Row,
+    pub status: &'a str,
+    pub failing: bool,
+    pub restarts: u32,
+}
+
+/// What a pod's Restarts cell counts: `3`, or `3 (5m ago)`.
+pub(crate) fn restarts(cell: Option<&Cell>) -> u32 {
+    match cell {
+        Some(Cell::Text(text)) => text
+            .split_whitespace()
+            .next()
+            .and_then(|count| count.parse().ok()),
+        Some(Cell::Int(count)) => u32::try_from(*count).ok(),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
 #[derive(Default)]
 pub struct Owners {
     status_at: Option<usize>,
@@ -308,13 +344,50 @@ impl Owners {
     }
 
     fn restarts(&self, pod: &Row) -> u32 {
-        self.restarts_at
-            .and_then(|at| match pod.cells.get(at)? {
-                Cell::Text(text) => text.split_whitespace().next()?.parse().ok(),
-                Cell::Int(count) => u32::try_from(*count).ok(),
-                _ => None,
+        restarts(self.restarts_at.and_then(|at| pod.cells.get(at)))
+    }
+
+    /// The pod that speaks for each of `workloads` whose pods fail or wait: a failing one, as
+    /// [`speaker`] chooses, else the oldest that waits.
+    pub fn speakers<'a>(&'a self, workloads: &HashSet<&str>) -> HashMap<&'a str, Spoken<'a>> {
+        let mut unwell: HashMap<&'a str, Vec<Spoken<'a>>> = HashMap::new();
+        for pod in self.pods.values().filter(|pod| !pod.replaced) {
+            let own = pod.controller();
+            let top = self
+                .workload(&pod.row.meta)
+                .map(|owner| &*owner.uid)
+                .filter(|&top| Some(top) != own);
+            for uid in [own, top].into_iter().flatten() {
+                if workloads.contains(uid) {
+                    unwell.entry(uid).or_default().push(Spoken {
+                        pod: &pod.row,
+                        status: &pod.status,
+                        failing: pod.failing,
+                        restarts: self.restarts(&pod.row),
+                    });
+                }
+            }
+        }
+        unwell
+            .into_iter()
+            .filter_map(|(uid, pods)| {
+                let failing = pods.iter().any(|pod| pod.failing);
+                let chosen = speaker(
+                    pods.into_iter().filter(|pod| pod.failing == failing),
+                    |spoken| {
+                        let revision = failing.then(|| self.revision_of(&spoken.pod.meta));
+                        (revision.flatten(), &spoken.pod.meta)
+                    },
+                )?;
+                Some((uid, chosen))
             })
-            .unwrap_or_default()
+            .collect()
+    }
+
+    /// The revision of the ReplicaSet that controls the pod of `meta`.
+    pub fn revision_of(&self, meta: &Meta) -> Option<u64> {
+        let replica_set = self.replica_set(&controlling(meta)?.uid)?;
+        self.revision(replica_set)
     }
 
     /// Each pod that fails or waits and has a controller, by its uid, with its controller and the

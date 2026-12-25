@@ -36,7 +36,6 @@ struct List {
     rows: Vec<CaseRow>,
     #[serde(default)]
     pods: Vec<CasePod>,
-    /// The ReplicaSets a list grouped by workload reads, after its rows.
     #[serde(default)]
     replica_sets: Vec<CaseReplicaSet>,
     cases: Vec<Case>,

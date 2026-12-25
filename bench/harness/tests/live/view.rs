@@ -272,6 +272,7 @@ async fn under_churn(path: &std::ffi::OsStr, context: &str, clients: &Arc<Client
         Spec::new(context, &query(context)).unwrap(),
         None,
         None,
+        None,
         move |batch| sender.send(batch).is_ok(),
     );
     batcher.set_window(0, WINDOW, false);

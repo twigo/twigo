@@ -271,6 +271,7 @@ impl Joined {
             Spec::new("kind-test", query).unwrap(),
             None,
             Some(hub.join(&rows_of(query), through)),
+            None,
             move |batch| sender.send(batch).is_ok(),
         );
         Self {

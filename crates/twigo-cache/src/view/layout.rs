@@ -17,6 +17,7 @@ use super::health::{self, HealthFrom, READY, Rule, STATUS, Wanted};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
+use crate::owners;
 use crate::printed;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
@@ -226,6 +227,7 @@ pub(super) struct Layout {
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,
     status: Option<usize>,
+    restarts: Option<usize>,
     /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
     /// how many it wants.
     wanted: Option<(usize, Option<usize>)>,
@@ -265,6 +267,7 @@ impl Layout {
         let status = server
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
+        let restarts = server.iter().position(|column| &*column.name == RESTARTS);
         let health = HealthFrom::of(spec.health, &server, joins);
         let number = |name: &str| {
             server
@@ -380,6 +383,7 @@ impl Layout {
             health,
             ratio,
             status,
+            restarts,
             wanted,
             wire,
             sources,
@@ -422,6 +426,17 @@ impl Layout {
     }
 
     /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
+    pub(super) fn restarts(&self, pod: &Row) -> u32 {
+        owners::restarts(self.restarts.and_then(|at| pod.cells.get(at)))
+    }
+
+    pub(super) fn status<'a>(&self, row: &'a Row) -> Option<&'a str> {
+        match row.cells.get(self.status?)? {
+            Cell::Text(status) => Some(status),
+            _ => None,
+        }
+    }
+
     pub(super) fn wanted(&self, row: &Row) -> Option<(u64, u64)> {
         let (ready, wanted) = self.wanted?;
         match wanted {

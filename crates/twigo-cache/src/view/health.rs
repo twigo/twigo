@@ -196,6 +196,12 @@ pub(super) struct Pods {
     state: PodsJoin,
 }
 
+impl Pods {
+    pub(super) fn owners(&self) -> &Owners {
+        &self.owners
+    }
+}
+
 impl QueryView {
     /// The list joins the pods of its rows, as a Health column laid out when its columns come,
     /// or of a pods list the ReplicaSets of its pods, which it says nothing of: called on a view

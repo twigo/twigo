@@ -4006,7 +4006,7 @@
                       "healthy": 2,
                       "finished": 0
                     },
-                    "why": null
+                    "why": { "status": "CrashLoopBackOff", "said": null }
                   },
                   "object": {
                     "group": "apps",
@@ -4046,7 +4046,7 @@
                       "healthy": 1,
                       "finished": 0
                     },
-                    "why": null
+                    "why": { "status": "Pending", "said": null }
                   },
                   "object": {
                     "group": "apps",

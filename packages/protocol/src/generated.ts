@@ -2629,7 +2629,7 @@ cells: Array<Cell>,
  */
 pods: PodCounts | null, 
 /**
- * Present where the row has a second line.
+ * Present where the row's second line speaks of a pod.
  */
 why: Why | null, };
 

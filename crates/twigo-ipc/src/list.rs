@@ -482,7 +482,7 @@ pub struct Row {
     /// a Deployment, a StatefulSet, a DaemonSet or a ReplicaSet that wants
     /// pods.
     pub pods: Option<PodCounts>,
-    /// Present where the row has a second line.
+    /// Present where the row's second line speaks of a pod.
     pub why: Option<Why>,
 }
 

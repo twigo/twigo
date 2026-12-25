@@ -127,6 +127,7 @@ async fn open(
         spec,
         Some(opening(poller, followers)),
         None,
+        None,
         move |batch| sender.send((Instant::now(), batch)).is_ok(),
     );
     (batcher, batches)

@@ -868,6 +868,7 @@ async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
         Spec::new("kind-test", &pods(&space)).unwrap(),
         None,
         None,
+        None,
         move |batch| sender.send(batch).is_ok(),
     );
     assert_eq!(
@@ -2797,4 +2798,67 @@ async fn a_one_shot_attention_refuses_an_unknown_space_before_asking_the_cluster
     assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(fake.count("pods"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_annotated_list_of_pods_says_the_last_line_of_one_that_fails() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.log("2026-12-04T10:00:00Z panic: PAYMENTS_DB_URL is not set\n");
+    fake.put(
+        "",
+        "pods",
+        Some("a"),
+        serde_json::json!({
+            "kind": "Pod",
+            "apiVersion": "v1",
+            "metadata": { "name": "p1", "namespace": "a", "uid": "p1" },
+            "status": {
+                "printed": "CrashLoopBackOff",
+                "restarts": "3",
+                "containerStatuses": [{
+                    "name": "api",
+                    "restartCount": 3,
+                    "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                    "lastState": { "terminated": { "exitCode": 2, "reason": "Error" } },
+                }],
+            },
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let query = ListQuery {
+        annotated: true,
+        ..pods(&served.space)
+    };
+
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = served
+        .core
+        .list_subscribe(&served.window, query, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    served
+        .window
+        .list_set_window(SetWindow {
+            id,
+            start: 0,
+            end: 40,
+            metrics: false,
+        })
+        .unwrap();
+    let why = tokio::time::timeout(Duration::from_secs(600), async {
+        loop {
+            let batch = batches.recv().await.unwrap();
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+            let read = batch.upserts.into_iter().find_map(|row| row.why?.said);
+            if let Some(said) = read {
+                break said;
+            }
+        }
+    });
+    assert_eq!(why.await.unwrap(), "panic: PAYMENTS_DB_URL is not set");
 }

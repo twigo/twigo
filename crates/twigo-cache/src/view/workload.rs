@@ -2,6 +2,7 @@
 //! list grouped by workload the row that stands for each, made of its pods.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use twigo_ipc::{ObjectRef, PodCounts, RowHealth};
 use twigo_kinds::{NODES, PODS, REPLICA_SETS};
@@ -12,7 +13,7 @@ use super::index::Tracked;
 use super::layout::{Joins, NAME, RESTARTS};
 use crate::meta::{Meta, Owner};
 use crate::metrics::Sample;
-use crate::owners::{Owners, controlling};
+use crate::owners::{Owners, controlling, speaker};
 use crate::printed::Printed;
 use crate::table::{Cell, Column, ColumnKind, Row};
 
@@ -136,6 +137,8 @@ fn counted(pod: &Tracked, replica_sets: &Owners) -> Option<RowHealth> {
 /// The row of a workload and what goes with it, of the pods the labels and the text keep.
 pub(super) struct Summary {
     pub(super) row: Row,
+    /// The pod that says why the workload fails or waits, and whether it fails.
+    pub(super) speaker: Option<(Arc<Row>, bool)>,
     pub(super) sample: Option<Sample>,
     pub(super) health: Option<RowHealth>,
     pods: PodCounts,
@@ -189,6 +192,20 @@ impl Summary {
                 })
             },
         );
+        let failing = health == Some(RowHealth::Failing);
+        let ailing = pods.iter().zip(&counted).filter(|(_, counted)| {
+            let wanted = if failing {
+                RowHealth::Failing
+            } else {
+                RowHealth::Pending
+            };
+            **counted == Some(wanted)
+        });
+        let speaks = speaker(ailing.map(|(pod, _)| *pod), |pod| {
+            let revision = failing.then(|| replica_sets.revision_of(&pod.row.meta));
+            (revision.flatten(), &pod.row.meta)
+        })
+        .map(|pod| (Arc::clone(&pod.row), failing));
         let at = |name: &str| columns.iter().position(|column| &*column.name == name);
         let (name_at, ready_at, status_at, restarts_at) =
             (at(NAME), at(READY), at(STATUS), at(RESTARTS));
@@ -265,6 +282,7 @@ impl Summary {
         };
         Self {
             row,
+            speaker: speaks,
             sample,
             health,
             pods: count,
