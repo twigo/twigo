@@ -14,13 +14,13 @@ pub struct Ailing {
     pub at: At,
 }
 
-/// What an answer about a pod holds for: a failing pod until it restarts, a waiting one until it
-/// changes.
+/// What a pod was when it was asked about, which an answer about it holds for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum At {
     /// With the restarts its Restarts column sums over its containers.
     Failing {
         restarts: u32,
+        resource_version: Box<str>,
     },
     Waiting {
         resource_version: Box<str>,

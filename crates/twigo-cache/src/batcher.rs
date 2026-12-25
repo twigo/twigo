@@ -454,7 +454,11 @@ mod tests {
         };
         rig.batcher.set_window(0, 10, false);
         rig.until_total(1).await;
-        let asked = [("p1".to_owned(), At::Failing { restarts: 0 })];
+        let at = At::Failing {
+            restarts: 0,
+            resource_version: "1".into(),
+        };
+        let asked = [("p1".to_owned(), at)];
         assert_eq!(told.wanted(), asked);
 
         told.say("p1", "panic: boom");

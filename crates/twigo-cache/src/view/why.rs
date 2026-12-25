@@ -108,7 +108,10 @@ fn ailing(pod: &Row, failing: bool, restarts: u32) -> Option<Ailing> {
         namespace: pod.meta.namespace.clone()?,
         name: pod.meta.name.clone(),
         at: if failing {
-            At::Failing { restarts }
+            At::Failing {
+                restarts,
+                resource_version: pod.meta.resource_version.clone(),
+            }
         } else {
             At::Waiting {
                 resource_version: pod.meta.resource_version.clone(),

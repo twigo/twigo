@@ -2862,3 +2862,104 @@ async fn an_annotated_list_of_pods_says_the_last_line_of_one_that_fails() {
     });
     assert_eq!(why.await.unwrap(), "panic: PAYMENTS_DB_URL is not set");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_pods_list_and_its_owners_list_read_a_waiting_pod_that_changed_once_more() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.print_replica_sets();
+    fake.put(
+        "apps",
+        "replicasets",
+        Some("a"),
+        serde_json::json!({
+            "kind": "ReplicaSet", "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "namespace": "a", "uid": "rs-api" },
+            "spec": { "replicas": 1 },
+            "status": { "readyReplicas": 0 },
+        }),
+    );
+    let pod = |message: &str| {
+        fake.put(
+            "",
+            "pods",
+            Some("a"),
+            serde_json::json!({
+                "kind": "Pod", "apiVersion": "v1",
+                "metadata": {
+                    "name": "api-1", "namespace": "a", "uid": "api-1",
+                    "ownerReferences": [{
+                        "apiVersion": "apps/v1", "kind": "ReplicaSet",
+                        "name": "api", "uid": "rs-api", "controller": true,
+                    }],
+                },
+                "status": {
+                    "printed": "Pending",
+                    "conditions": [
+                        { "type": "PodScheduled", "status": "False", "message": message },
+                    ],
+                },
+            }),
+        );
+    };
+    pod("0/3 nodes are available: 3 Insufficient cpu.");
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let mut ids = std::collections::HashMap::new();
+    let mut said = std::collections::HashMap::new();
+    for (group, resource) in [("", "pods"), ("apps", "replicasets")] {
+        let mut query = ListQuery {
+            annotated: true,
+            ..pods(&served.space)
+        };
+        query.gvr.group = group.to_owned();
+        query.gvr.resource = resource.to_owned();
+        let sender = sender.clone();
+        let id = served
+            .core
+            .list_subscribe(&served.window, query, move |batch| {
+                sender.send((resource, batch)).is_ok()
+            })
+            .await
+            .unwrap();
+        served
+            .window
+            .list_set_window(SetWindow {
+                id,
+                start: 0,
+                end: 40,
+                metrics: false,
+            })
+            .unwrap();
+        ids.insert(resource, id);
+    }
+    let mut shown_for = async |time: Duration| {
+        let until = tokio::time::Instant::now() + time;
+        while let Ok(Some((resource, batch))) = tokio::time::timeout_at(until, batches.recv()).await
+        {
+            let id = ids[resource];
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+            for why in batch.upserts.into_iter().filter_map(|row| row.why) {
+                if let Some(line) = why.said {
+                    said.insert(resource, line);
+                }
+            }
+        }
+        said.clone()
+    };
+    shown_for(Duration::from_secs(2)).await;
+    let reads = || fake.count("metadata.name%3Dapi-1");
+    let first = reads();
+    pod("0/4 nodes are available: 4 Insufficient memory.");
+    let said = shown_for(Duration::from_secs(10)).await;
+    for resource in ["pods", "replicasets"] {
+        assert_eq!(
+            said[resource], "0/4 nodes are available: 4 Insufficient memory.",
+            "{resource}"
+        );
+    }
+    shown_for(Duration::from_secs(600)).await;
+    assert_eq!((first, reads() - first), (1, 1));
+}

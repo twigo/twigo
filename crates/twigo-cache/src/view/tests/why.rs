@@ -18,7 +18,10 @@ fn annotated() -> ListQuery {
 }
 
 fn failing(restarts: u32) -> At {
-    At::Failing { restarts }
+    At::Failing {
+        restarts,
+        resource_version: "1".into(),
+    }
 }
 
 fn waiting() -> At {
@@ -452,4 +455,34 @@ fn a_pod_whose_readiness_gate_is_shut_is_pending_in_its_list_and_in_its_workload
         (health.as_str(), counts.map(|counts| counts.pending)),
         ("pending", Some(1))
     );
+}
+
+#[test]
+fn a_waiting_pod_that_changes_in_its_version_alone_is_asked_about_again() {
+    let mut view = owning("deployments");
+    let told = Told::default();
+    view.reasons_from(Box::new(told.clone()));
+    let pending = |version: &str| {
+        let mut row = of_replica_set("api-new-a", "api-new", "Pending");
+        row.meta.resource_version = version.into();
+        row
+    };
+    joined(&mut view, &[("api-new", "1")], vec![pending("1")]);
+    ratio_row(&mut view, "api", "0/1");
+    view.batch(1, ViewState::Ready, ready()).unwrap();
+    asked(&told, &[("api-new-a", waiting())]);
+
+    view.join(JoinRead {
+        pods: Some(Delta::Changed {
+            upserted: vec![Arc::new(pending("2"))],
+            removed: Vec::new(),
+        }),
+        replica_sets: None,
+        state: PodsJoin::Read,
+        status: ViewState::Ready,
+        settled: true,
+    });
+    view.batch(2, ViewState::Ready, ready());
+    let resource_version = "2".into();
+    asked(&told, &[("api-new-a", At::Waiting { resource_version })]);
 }

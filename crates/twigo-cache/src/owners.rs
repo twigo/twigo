@@ -116,7 +116,7 @@ impl Tally {
     }
 }
 
-/// The uids of the workloads whose [`Tally`] changed.
+/// The uids of the workloads whose [`Tally`], or whose pods that fail or wait, changed.
 pub type Changed = HashSet<Arc<str>>;
 
 struct Unwell {
@@ -496,6 +496,16 @@ impl Owners {
         };
         if same {
             if let Some(held) = self.pods.get_mut(uid) {
+                // What is read of a pod that fails or waits holds for its version.
+                if held.row.meta.resource_version != row.meta.resource_version {
+                    let own = held.controller();
+                    let top = own.and_then(|uid| self.replica_sets.owner_of(uid));
+                    let workloads = [own, top.map(|owner| &*owner.uid)]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|uid| self.tallies.get_key_value(uid));
+                    changed.extend(workloads.map(|(uid, _)| Arc::clone(uid)));
+                }
                 held.row = Arc::clone(row);
             }
             return;
@@ -742,6 +752,24 @@ mod tests {
         ]));
         let tally = owners.tally("api").unwrap();
         assert_eq!((tally.failing, tally.waiting), (0, 1));
+    }
+
+    #[test]
+    fn a_troubled_pod_whose_version_alone_moved_changes_its_workloads() {
+        let mut owners = Owners::default();
+        owners.replica_sets(&reset(vec![set("api-1", Some("api"))]));
+        let crashed = pod("p", Some("api-1"), "Error");
+        owners.pods(&reset(vec![crashed.clone()]));
+        owners.take_moved();
+        let mut newer = (*crashed).clone();
+        newer.meta.resource_version = "2".into();
+        let changed_of = owners.pods(&changed(vec![Arc::new(newer.clone())], &[]));
+        let mut uids: Vec<&str> = changed_of.iter().map(|uid| &**uid).collect();
+        uids.sort_unstable();
+        assert_eq!(uids, ["api", "api-1"]);
+        assert!(!owners.take_moved(), "no home says it otherwise");
+        let same = owners.pods(&changed(vec![Arc::new(newer)], &[]));
+        assert!(same.is_empty(), "{same:?}");
     }
 
     fn set(uid: &str, owner: Option<&str>) -> Arc<Row> {
