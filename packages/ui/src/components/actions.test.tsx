@@ -187,6 +187,34 @@ test.each([
   expect(screen.getByRole("menu")).toBeInTheDocument();
 });
 
+test.each([
+  ["a context menu", openContextMenu],
+  ["a dropdown", openDropdown],
+])(
+  "%s says once, over its actions, why its locked ones are locked",
+  (_, open) => {
+    const locked = { locked: true, reason: "prod-eu is read-only" };
+    open([
+      [action("Restart", locked), action("Scale", locked)],
+      [
+        action("Copy Name"),
+        action("Forward", { disabled: true, reason: "no" }),
+      ],
+    ]);
+    expect(screen.getAllByText("prod-eu is read-only")).toHaveLength(1);
+    const why = screen.getByText("prod-eu is read-only").closest("p")?.id;
+    for (const name of ["Restart", "Scale"]) {
+      expect(
+        screen.getByRole("menuitem", { name }).getAttribute("aria-describedby"),
+      ).toBe(why);
+    }
+    expect(screen.getByRole("menuitem", { name: "Copy Name" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /^Forward/ }).textContent).toBe(
+      "Forwardno",
+    );
+  },
+);
+
 test("with keepOpen a dropdown stays open and runs each choice at once", () => {
   const ran: string[] = [];
   const choice = (label: string, checked: boolean) =>
