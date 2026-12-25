@@ -24,8 +24,13 @@ import { ErrorCode } from "../ErrorMessage";
 import { CopyIcon, SignInBody } from "../parts/credentials/SignIn";
 import { Held } from "../parts/Held";
 import { useHandOnFocus } from "../parts/useHandOnFocus";
-import { useChanges, useEditorShown, useWorkbench } from "../react";
-import { heldBetween, LineContext, SETTLES_MS, type Holds } from "./line";
+import {
+  useChanges,
+  useEditorShown,
+  useReturnFocus,
+  useWorkbench,
+} from "../react";
+import { heldBetween, LineContext, settlesIn, type Holds } from "./line";
 import { SIGN_IN, type ClusterTrouble, type Fix, type Word } from "./trouble";
 import { useClusterTrouble } from "./useClusterTrouble";
 
@@ -76,12 +81,13 @@ export function ClusterLine({
     found?.passes && holds !== "nothing" && since !== undefined
       ? since + PASSES_MS
       : undefined;
-  const [passed, setPassed] = useState<number>();
+  const [passed, setPassed] = useState(false);
+  if (passed && due === undefined) setPassed(false);
   useEffect(() => {
     if (due === undefined) return;
     const timer = setTimeout(
       () => {
-        setPassed(due);
+        setPassed(true);
       },
       Math.max(0, due - Date.now()),
     );
@@ -90,14 +96,32 @@ export function ClusterLine({
     };
   }, [due]);
   const { auth } = credentials;
+  const [said, setSaid] = useState<Words>();
   const { trouble, busy, note, start } = useTry(
-    due === undefined || passed === due ? found : undefined,
+    due === undefined || passed ? found : undefined,
     auth.state === "plugin" && auth.status.state === "running",
+    said !== undefined,
   );
   // Where rows still come, a connection failed for one list, which says so itself.
   const says = trouble !== undefined && !(trouble.passes && holds === "live");
   const now = says && views.size > 0 ? { trouble, holds, since } : undefined;
-  const said = useSettled(now);
+  // A view that hides takes back what it told, and the line stands as it comes again.
+  const changed =
+    !(says && views.size === 0) && JSON.stringify(said) !== JSON.stringify(now);
+  const wait = settlesIn(now !== undefined, since !== undefined);
+  const latest = useRef(now);
+  useEffect(() => {
+    latest.current = now;
+  });
+  useEffect(() => {
+    if (!changed) return;
+    const timer = setTimeout(() => {
+      setSaid(latest.current);
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [changed, wait, said]);
   // From before it opens, so that the foot does not say it for that moment.
   const title = shown ? (said ?? now)?.trouble.title : undefined;
   useEffect(
@@ -118,45 +142,31 @@ export function ClusterLine({
   );
 }
 
-/** What the line says: `now`, once that has been other than what it said for a moment. */
-function useSettled(now: Words | undefined): Words | undefined {
-  const [said, setSaid] = useState<Words>();
-  const latest = useRef(now);
-  useEffect(() => {
-    latest.current = now;
-  });
-  const changed = JSON.stringify(said) !== JSON.stringify(now);
-  useEffect(() => {
-    if (!changed) return;
-    const timer = setTimeout(() => {
-      setSaid(latest.current);
-    }, SETTLES_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [changed, said]);
-  return said;
-}
-
 /**
  * A try of what failed: it shows that it asks until it is answered, and the
- * plugin's `running` it set off ends, and then, where nothing changed, when it tried.
+ * plugin's `running` it set off ends, and while the line `stands` with nothing
+ * found, and then, where nothing changed, when it tried.
  */
-function useTry(found: ClusterTrouble | undefined, running: boolean) {
+function useTry(
+  found: ClusterTrouble | undefined,
+  running: boolean,
+  stands: boolean,
+) {
   const [tried, setTried] = useState<{
     readonly trouble: ClusterTrouble;
     readonly at?: string;
   }>();
-  const busy = tried !== undefined && (tried.at === undefined || running);
+  const asks = tried !== undefined && (tried.at === undefined || running);
   // A cluster that was reached since owes nothing to the try.
-  if (tried && !busy && !found) setTried(undefined);
+  if (tried && !asks && !found && !stands) setTried(undefined);
+  const busy = asks || (tried !== undefined && !found);
   const unchanged =
     found !== undefined &&
     found.title === tried?.trouble.title &&
     found.error?.code === tried.trouble.error?.code;
   return {
     // While it asks, a run that has yet to fail leaves the line as it was.
-    trouble: found ?? (busy ? tried.trouble : undefined),
+    trouble: found ?? (asks ? tried.trouble : undefined),
     busy,
     note:
       unchanged && !busy && tried.at !== undefined
@@ -356,6 +366,8 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
 /** The plugin's command, and while it runs or after it failed, what it printed. */
 function Details({ plugin }: { plugin: ExecPlugin }) {
   const ref = useHandOnFocus<HTMLButtonElement>();
+  const [open, setOpen] = useState(false);
+  const returnFocus = useReturnFocus(open);
   const { credentials } = useWorkbench();
   useChanges(credentials.changes);
   const { auth } = credentials;
@@ -365,7 +377,7 @@ function Details({ plugin }: { plugin: ExecPlugin }) {
       ? auth.status
       : undefined;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           ref={ref}
@@ -378,6 +390,7 @@ function Details({ plugin }: { plugin: ExecPlugin }) {
       <PopoverContent
         aria-label="Sign-in details"
         className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-3"
+        onCloseAutoFocus={returnFocus}
       >
         <SignInBody plugin={plugin} status={status} />
       </PopoverContent>
@@ -385,9 +398,11 @@ function Details({ plugin }: { plugin: ExecPlugin }) {
   );
 }
 
-/** `21:58` of a moment, in local time. */
+/** `21:58` of a moment, in local time, and `25 Dec, 21:58` of one before today. */
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-GB", {
+  const today = new Date(at).toDateString() === new Date().toDateString();
+  return new Date(at).toLocaleString("en-GB", {
+    ...(!today && { day: "numeric", month: "short" }),
     hour: "2-digit",
     minute: "2-digit",
   });

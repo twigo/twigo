@@ -65,7 +65,7 @@ export {
 export { ClusterLine } from "./cluster/ClusterLine";
 export {
   heldBetween,
-  SETTLES_MS,
+  settlesIn,
   useClusterLine,
   type Holds,
 } from "./cluster/line";

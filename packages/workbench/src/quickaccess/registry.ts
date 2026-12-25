@@ -94,6 +94,8 @@ export interface QuickAccessProvider {
    * many are. Without `acceptChecked` it is not read.
    */
   readonly checkedWords?: (count: number) => string;
+  /** Tells that the rows are others for the same filter: the open widget asks for them again. */
+  readonly changes?: Changes;
   items(
     filter: string,
     context: QuickAccessContext,

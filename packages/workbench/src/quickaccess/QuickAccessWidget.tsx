@@ -15,6 +15,7 @@ import {
   Tile,
 } from "@twigo/ui";
 import { toIpcError, type IpcError } from "@twigo/protocol";
+import { Changes } from "../changes";
 import { ErrorMessage } from "../ErrorMessage";
 import { PanelBoundary } from "../parts/PanelBoundary";
 import { initials } from "../parts/spaceBadge";
@@ -64,6 +65,9 @@ type Loaded =
 /** Keys that are the keybinding service's alone: unbound, they still move no caret and submit nothing. */
 const BOUND_KEYS = new Set(["ArrowUp", "ArrowDown", "Enter"]);
 
+/** Of a provider whose rows depend on its filter alone. */
+const NEVER = new Changes();
+
 interface Checks {
   readonly prefix: string;
   /** Every row met so far, hidden by the filter or not, as ticked or not. */
@@ -104,6 +108,9 @@ function Open({ session }: { session: Session }) {
   const resolved = pick || ask ? undefined : quickAccess.resolve(value);
   const provider = resolved?.provider;
   const many = provider?.acceptChecked !== undefined;
+  const changes = provider?.changes ?? NEVER;
+  useChanges(changes);
+  const { version } = changes;
   const [loaded, setLoaded] = useState<{ value: string; result: Loaded }>();
   const [cursor, setCursor] = useState({ value, id: pick?.cursor ?? "" });
   if (cursor.value !== value) setCursor({ value, id: "" });
@@ -160,7 +167,7 @@ function Open({ session }: { session: Session }) {
     return () => {
       live = false;
     };
-  }, [quickAccess, value, pick, source, ask, context]);
+  }, [quickAccess, value, pick, source, ask, context, version]);
 
   const result: Loaded = ask
     ? { state: "ready", items: [] }

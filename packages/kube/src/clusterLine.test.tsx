@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError, type ViewState } from "@twigo/protocol";
 import {
+  attention,
   attentionBatch,
   createFake,
   listBatch,
   objectBatch,
   releaseBatch,
+  RESOURCES,
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
@@ -165,6 +167,38 @@ test.each(["", ":pods", "ns "])(
   },
 );
 
+test.each([
+  ["", "Deployments"],
+  [":", "Deployments"],
+  ["ns ", "payments"],
+])(
+  "Go to with `%s` shows what there is once the cluster is read",
+  async (typed, row) => {
+    const fake = serving(unreachable());
+    fake.reply("namespaces_list", ["payments"]);
+    fake.reply("attention_query", attention());
+    const workbench = await mountKube(fake);
+    act(() => {
+      workbench.quickAccess.show(typed);
+    });
+    await settle();
+    const nothing = () => screen.queryByText(/nothing to search yet/);
+    expect(nothing()).toBeTruthy();
+    act(() => {
+      fake.stream("resources_watch").push({
+        state: "ready",
+        cluster: "https://prod-eu.example:6443",
+        resources: [...RESOURCES],
+      });
+    });
+    await settle(80);
+    expect(nothing()).toBeNull();
+    expect(
+      screen.getAllByRole("option", { name: new RegExp(row) }),
+    ).toBeTruthy();
+  },
+);
+
 test("a part of an object that was never read says only that", async () => {
   const fake = createFake();
   fake.reply("object_open", (_open, stream) => {
@@ -305,6 +339,7 @@ test("the home says nothing of a failed connection while one of its counts still
   );
   expect(named(/does not answer/)).toBeNull();
   await report(() => ({ state: "stale", cause: DOWN }));
+  await settle();
   expect(named(/Nothing here is newer/)).toBeTruthy();
 });
 

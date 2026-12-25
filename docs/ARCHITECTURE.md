@@ -1481,7 +1481,7 @@ Zoom In is bound to `mod+=` and `mod++`, so ⌘+ zooms on a layout where `=` nee
   The side bar's group Clusters has a row per open space: a swatch of its context's colour, its name, and at the end how many of its pods fail, or a dot of its connection where the cluster is not reached.
   The active one is a card in its context's colour, with its type and mode under its name, `Production · read-only` (6.4), then its namespaces, and under those how its pods stand as one bar, the failing, the pending and the healthy ones as shares, which a screen reader hears in words, `5,031 pods, 3 failing, 1 pending`; the bar is neutral where the pods are not counted.
   While the cluster is not reached the card says so after the type, in the mode's place and in the tone of it, `Production · reconnecting`, `Production · unreachable`, and dims the bar, whose numbers are old; the line still shows the lock, its tooltip says why, and what it opens says that and the mode (6.4).
-  These words come at once, and go or change once that has stood for 200 ms, so that a try of credentials the cluster goes on refusing does not show.
+  These words, and the counts beside them, come at once, and go or change as the line's do (6.2), so that a try of credentials the cluster goes on refusing does not show.
   A cluster that has not answered since its space became the active one is `connecting` there from 2 s on (`Discovery.slow`), the resources it gave before notwithstanding, so that one that answers at once moves no word.
   While the side bar is hidden the window's top row says the same after the cluster's name (4.1).
   A card that says none of this is of a cluster that answers: nothing in the window says `Connected` but the row's tooltip, beside the cluster's Kubernetes version, and the `ctx ` picker until it knows the version.
@@ -2032,7 +2032,7 @@ Extensions add commands, not prefixes.
   Recent is the space's recently opened editors, each with its tab's icon, its kind and namespace; `workbench.recent` keeps them per space (4.8).
   Lists is the home's kinds, nodes, pods, Deployments and events, as the cluster serves them, each with its total in the space's scope, from a `list_query` that asks for no row, and the word `:` opens it by, the first short name discovery gives it, `:po`, `:deploy`; a row opens its list, and its total is left out where it cannot be had.
   Under the rows a quiet tip says how to search: a provider's `tip` shows there while the field is empty, and goes once a value is typed.
-  Of a cluster that was never read, while what keeps it from being read is known (6.2), every one of no prefix, after the recent editors, `:` and `ns ` says so in one row, `The cluster does not answer. There is nothing to search yet.`
+  Of a cluster that was never read, while what keeps it from being read is known (6.2), every one of no prefix, after the recent editors, `:` and `ns ` says so in one row, `The cluster does not answer. There is nothing to search yet.`, and once it can be, the open palette shows its rows (`QuickAccessProvider.changes`).
   The empty field waits for the space's discovery, which gives the lists, the causes' icons and the recent editors their kinds, so a palette opened before it came shows them all once it has.
   It asks for the causes at once and gives discovery 3 s from the open at most, so that while a credential plugin signs the person in, or toward a server that does not answer, the palette still shows the causes and the recent editors; where discovery failed or did not come in that time the lists are left out, and the causes' icons and the editors' kinds with them.
   The causes and the totals are read once as the palette opens, the upstreams the home holds while it shows serve them and a cold one lingers for the home as a closed list's does.
@@ -3436,11 +3436,12 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A sign-in under way is said once the plugin prints, or after 2 s without a credential, since a browser flow often prints nothing: with the device code, the link to the sign-in page and Cancel.
     A plugin that signs nobody in, such as `aws eks get-token`, has a line once it has run for 5 s, with Cancel.
     A failure shows the fix the plugin's message names, such as `aws sso login`, with a button that copies it, and Details opens the plugin's command, its output and how long it has run.
-    Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when the window first saw the connection lost, and a connection that failed only once that has lasted 5 s.
+    Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when the window saw the last of its lists stop, with the day where that was before today, and a connection that failed only once that has lasted 5 s.
     Over rows that still come it says neither: a connection that failed there failed for one list, which says so itself, and refused credentials have their full title.
     What is under it does not say it again: a view that has read nothing says `Not read yet.`, and the home shows its header, its recent editors and the keys.
     Try again runs the plugin where one failed, else sends `context_retry` (3.2), shows that it asks until the answer and the plugin's run end, and says `Tried at 21:59:04, no change.` where that try failed as before.
-    It comes, goes and changes its words once that has stood for 200 ms, since what it says is made of facts that come tens of milliseconds apart: a run that gave a credential ends before the views' next try answers, and each try takes back what the one before failed with.
+    It comes and changes its words once that has stood for 200 ms, since what it says is made of facts that come tens of milliseconds apart.
+    It goes 200 ms after a view's rows come again, and without that once there has been nothing to say for 2 s: each try, and each credential a plugin gives, takes back what the one before failed with until the cluster answers, some round trips later.
     Rust opens the link through tauri-plugin-opener, only for https and the plugin's own server on localhost or 127.0.0.1, and never one with a user part.
   - Unattended runs time out at 120 s; sign-ins at 10 min, past int128/kubelogin's and tsh's own 180 s, since a tsh killed mid-login leaves a lock that breaks the cluster until `tsh login`.
 - **Lazy.**

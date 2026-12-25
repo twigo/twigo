@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { Box } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
+import { Changes } from "../changes";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import type { Workbench } from "../services";
@@ -1160,4 +1161,25 @@ test("Space types the space that ends a prefix and ticks nothing, and ticks once
   press("ArrowDown");
   expect(space()).toBe(false);
   expect(checkedOf("payments")).toBe("false");
+});
+
+test("a provider whose rows change is asked for them again, and the cursor stays on its row", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const changes = new Changes();
+  let items: readonly QuickPickItem[] = [
+    { id: "a", label: "alpha" },
+    { id: "b", label: "bravo" },
+  ];
+  const { registered } = provider("%", [], { changes, items: () => items });
+  workbench.quickAccess.register(registered);
+  await opened(workbench, "%");
+  press("ArrowDown");
+  expect(selected()).toBe("bravo");
+  items = [{ id: "c", label: "charlie" }, ...items];
+  await act(async () => {
+    changes.emit();
+    await Promise.resolve();
+  });
+  expect(screen.getByText("charlie")).toBeTruthy();
+  expect(selected()).toBe("bravo");
 });

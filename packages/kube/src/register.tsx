@@ -4,7 +4,7 @@ import {
   Changes,
   ClusterLine,
   errorOneLine,
-  SETTLES_MS,
+  settlesIn,
   type ErrorLike,
   type SpaceConnection,
   type SpaceCount,
@@ -40,6 +40,7 @@ import {
   listProvider,
   namespaceProvider,
   resourceProvider,
+  searchChanges,
 } from "./quickaccess";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerForwards } from "./forward/register";
@@ -79,9 +80,11 @@ export function registerKube(workbench: Workbench): void {
   const { editors, commands, keybindings, quickAccess, menus } = workbench;
   const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
-  quickAccess.register(listProvider(workbench, services.discovery));
-  quickAccess.register(namespaceProvider(workbench, services.discovery));
-  quickAccess.register(resourceProvider(workbench, services));
+  const { discovery } = services;
+  const searchable = searchChanges(workbench, discovery);
+  quickAccess.register(listProvider(workbench, discovery, searchable));
+  quickAccess.register(namespaceProvider(workbench, discovery, searchable));
+  quickAccess.register(resourceProvider(workbench, services, searchable));
   [
     { id: "k8s.list.open", title: "Open Resource List…", prefix: ":" },
     { id: "k8s.namespace.select", title: "Select Namespace…", prefix: "ns " },
@@ -360,14 +363,20 @@ function registerSpaceStatus(
     changes.emit();
   };
   const since = new Map<string, number>();
-  // Marks when what was read of the active cluster stopped being newer, until
-  // nothing is lost and a view says that what it holds still comes.
+  /** The active space, while a view of it says that what it holds still comes. */
+  let coming: string | undefined;
+  // Marks when what was read of the active cluster stopped being newer, as
+  // the last view whose rows still came lost them too, until nothing is lost
+  // and a view says that what it holds still comes.
   const mark = () => {
     const space = workbench.spaces.active?.id;
     if (space === undefined) return;
+    const comes = connections.comes(space);
+    const stopped = coming === space && !comes;
     if (failureOf(discovery.last(space)) || connections.lost(space)) {
-      if (!since.has(space)) since.set(space, Date.now());
-    } else if (connections.comes(space)) since.delete(space);
+      if (stopped || !since.has(space)) since.set(space, Date.now());
+    } else if (comes) since.delete(space);
+    coming = comes ? space : undefined;
   };
   workbench.spaces.onClose((space) => {
     since.delete(space);
@@ -440,32 +449,41 @@ function registerSpaceStatus(
   const troubled = () => {
     const space = workbench.spaces.active?.id;
     if (space === undefined) return undefined;
-    const { tone, label, trouble } = stands(space);
-    return trouble === undefined
-      ? undefined
-      : { space, words: { tone, label, trouble } };
+    const { failure, since, ...card } = stands(space);
+    return card.trouble === undefined ? undefined : { space, card };
   };
-  // The active one's trouble as its card says it, which goes, or gives way to
-  // another, only once that has stood for a moment: each try of credentials
-  // the cluster refuses takes the refusal back for some milliseconds.
+  const wordsOf = (at: ReturnType<typeof troubled>) =>
+    at && JSON.stringify([at.card.tone, at.card.label, at.card.trouble]);
+  // The active one's card while it says a trouble, which goes, or gives way to
+  // another, only once that has stood for a while: each try of credentials the
+  // cluster refuses takes the refusal back until the cluster answers.
   let said: ReturnType<typeof troubled>;
-  let settling: ReturnType<typeof setTimeout> | undefined;
+  let settling:
+    { wait: number; timer: ReturnType<typeof setTimeout> } | undefined;
   const settle = () => {
     const now = troubled();
+    const space = workbench.spaces.active?.id;
     if (
-      said?.space === workbench.spaces.active?.id &&
-      JSON.stringify(now) !== JSON.stringify(said)
+      space === undefined ||
+      said?.space !== space ||
+      wordsOf(said) === wordsOf(now)
     ) {
-      settling ??= setTimeout(() => {
+      clearTimeout(settling?.timer);
+      settling = undefined;
+      said = now;
+      return;
+    }
+    const wait = settlesIn(now !== undefined, since.has(space));
+    if (settling?.wait === wait) return;
+    clearTimeout(settling?.timer);
+    settling = {
+      wait,
+      timer: setTimeout(() => {
         settling = undefined;
         said = troubled();
         changes.emit();
-      }, SETTLES_MS);
-      return;
-    }
-    clearTimeout(settling);
-    settling = undefined;
-    said = now;
+      }, wait),
+    };
   };
   for (const source of [
     workbench.spaces.changes,
@@ -483,10 +501,16 @@ function registerSpaceStatus(
     });
   workbench.spaceStatus.register({
     changes,
-    status: (space) =>
-      said?.space === space
-        ? { ...stands(space), ...said.words }
-        : stands(space),
+    status: (space) => {
+      const now = stands(space);
+      if (!settling || said?.space !== space) return now;
+      const { failure, since: stopped } = now;
+      return {
+        ...said.card,
+        ...(failure && { failure }),
+        ...(stopped !== undefined && { since: stopped }),
+      };
+    },
   });
 }
 

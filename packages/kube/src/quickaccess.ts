@@ -21,6 +21,7 @@ import { fuzzyMatch, type TextRange } from "@twigo/ui";
 import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
+  Changes,
   clusterTrouble,
   filtered,
   isClusterFailure,
@@ -134,10 +135,35 @@ function nothingOf(
     : { ...notice("cluster", label), group };
 }
 
+/** Tells that the active space can be searched, or no more, or why not. */
+export function searchChanges(
+  workbench: Workbench,
+  discovery: Discovery,
+): Changes {
+  const { spaces, credentials, spaceStatus } = workbench;
+  const changes = new Changes();
+  const now = () =>
+    spaces.active && nothingOf(workbench, discovery, spaces.active.id)?.label;
+  let was = now();
+  for (const source of [
+    credentials.changes,
+    spaceStatus.changes,
+    discovery.changes,
+  ])
+    source.subscribe(() => {
+      const next = now();
+      if (next === was) return;
+      was = next;
+      changes.emit();
+    });
+  return changes;
+}
+
 /** `:`: opens or focuses a resource list, k9s style (ARCHITECTURE 4.5). */
 export function listProvider(
   workbench: Workbench,
   discovery: Discovery,
+  changes: Changes,
 ): QuickAccessProvider {
   const { spaces, editors, catalog, colors } = workbench;
   const titled = (
@@ -157,6 +183,7 @@ export function listProvider(
   };
   return {
     prefix: ":",
+    changes,
     placeholder:
       "A resource, then a namespace, /filter, label=value or @context",
     help: "Open a resource list, k9s style",
@@ -288,6 +315,7 @@ const namespaceCount = (count: number) =>
 export function namespaceProvider(
   workbench: Workbench,
   discovery: Discovery,
+  changes: Changes,
 ): QuickAccessProvider {
   const { spaces, backend } = workbench;
   const openings = new WeakMap<QuickAccessContext, Opening>();
@@ -311,6 +339,7 @@ export function namespaceProvider(
   };
   return {
     prefix: "ns ",
+    changes,
     placeholder: "Scope the cluster to namespaces",
     help: "Set the namespace scope",
     acceptLabel: "Select",
@@ -474,6 +503,7 @@ const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
 export function resourceProvider(
   workbench: Workbench,
   { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
+  changes: Changes,
 ): QuickAccessProvider {
   const { spaces, backend, editors, recent } = workbench;
   const picks = new WeakMap<
@@ -610,6 +640,7 @@ export function resourceProvider(
 
   return {
     prefix: "",
+    changes,
     placeholder: "Go to a recent editor or a pod by name",
     help: "Go to a resource",
     tip: "Type to find a pod by name; /regex/ and !name work too.",

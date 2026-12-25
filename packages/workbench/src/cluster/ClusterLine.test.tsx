@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError, type ContextAuth } from "@twigo/protocol";
 import { wire, type FakeBackend } from "@twigo/protocol/testing";
@@ -318,6 +318,7 @@ test("Try again asks the cluster at once, and says when it tried once the answer
   await wait(0);
   expect(told()).toBe("Tried at 21:58:02, no change.");
   reaches({ tone: "ok", label: "Connected" });
+  await settles();
   reaches(lost(UNREACHED));
   await settles();
   expect(told()).toBe("");
@@ -502,4 +503,115 @@ test("a sign-in over rows that stay never says it without the time they are from
   await wait(1);
   expect(line()).toBeNull();
   expect(screen.getByText("said here")).toBeTruthy();
+});
+
+const TRIED = "The cluster does not accept what aws gave.";
+
+test.each([30, 300, 1_500])(
+  "a try whose refusal goes for %i ms and comes back leaves the line, and says that nothing changed",
+  async (gap) => {
+    const { push, reaches } = await lined({
+      auth: using(AWS, ready()),
+      connection: lost(REFUSED),
+    });
+    const told = () => screen.getByRole("status").textContent;
+    fireEvent.click(button("Try again"));
+    act(() => {
+      push("prod-eu", using(AWS, running()));
+    });
+    await wait(600);
+    act(() => {
+      push("prod-eu", using(AWS, ready()));
+    });
+    reaches({ tone: "warn", label: "Connecting", since: Date.now() });
+    for (let at = 0; at < gap; at += 10) {
+      await wait(10);
+      expect(named(TRIED)).toBeTruthy();
+      expect(button("Try again").getAttribute("aria-busy")).toBe("true");
+      expect(told()).toBe("");
+    }
+    reaches(lost(REFUSED));
+    await wait(0);
+    expect(told()).toMatch(/no change\.$/);
+    expect(button("Try again").getAttribute("aria-busy")).toBeNull();
+  },
+);
+
+test("a line with nothing to say goes 2 s on where nothing was read since, and 200 ms after something was", async () => {
+  const connection = lost(REFUSED);
+  const { reaches } = await lined({ connection });
+  const unread = { tone: "warn", label: "Connecting", since: 1 } as const;
+  reaches(unread);
+  await wait(1_999);
+  expect(line()).not.toBeNull();
+  await wait(1);
+  expect(line()).toBeNull();
+
+  reaches(connection);
+  await settles();
+  reaches(unread);
+  await wait(1_000);
+  reaches({ tone: "ok", label: "Connected" });
+  await wait(199);
+  expect(line()).not.toBeNull();
+  await wait(1);
+  expect(line()).toBeNull();
+});
+
+test("a view that hid and comes again is under the line at once", async () => {
+  const { workbench } = await lined({ connection: lost(REFUSED) });
+  cleanup();
+  const under = (child: ReactNode) => (
+    <ClusterLine uri={URI}>{child}</ClusterLine>
+  );
+  const view = render(under(<View holds="kept" />), {
+    wrapper: inWorkbench(workbench),
+  });
+  await settles();
+  view.rerender(under(null));
+  await wait(10_000);
+  view.rerender(under(<View holds="nothing" />));
+  expect(line()).not.toBeNull();
+});
+
+test("rows from before today are said with their day", async () => {
+  const { rereads } = await lined({
+    connection: lost(REFUSED, { since: Date.now() - 86_400_000 }),
+  });
+  rereads("kept");
+  await settles();
+  expect(
+    named("Not signed in. Nothing here is newer than 24 Dec, 21:58."),
+  ).toBeTruthy();
+});
+
+test("the focus inside Details goes to the editor as the line goes", async () => {
+  const { push, workbench } = await lined({
+    auth: using(AZURE, running(DEVICE_CODE)),
+  });
+  const editor = vi.spyOn(workbench.editors, "returnFocus");
+  button("Details").focus();
+  fireEvent.click(button("Details"));
+  await wait(0);
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(
+    true,
+  );
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  await settles();
+  await wait(0);
+  expect(line()).toBeNull();
+  expect(editor).toHaveBeenCalled();
+});
+
+test("a connection said over rows that stay goes on being said as more of them stop", async () => {
+  const { reaches } = await lined({ holds: "kept" });
+  reaches(lost(UNREACHED));
+  await wait(5_000);
+  await settles();
+  expect(line()).not.toBeNull();
+  reaches(lost(UNREACHED));
+  await wait(1_000);
+  expect(line()).not.toBeNull();
 });
