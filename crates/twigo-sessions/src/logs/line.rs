@@ -29,6 +29,11 @@ pub fn parse(line: &[u8]) -> Parsed {
     Parsed { at, text, styles }
 }
 
+/// What a container wrote, as its log shows it, without its escapes.
+pub fn unstyled(text: &str) -> String {
+    styled(text.as_bytes()).0
+}
+
 fn time(text: &[u8]) -> Option<i64> {
     let parsed: jiff::Timestamp = std::str::from_utf8(text).ok()?.parse().ok()?;
     i64::try_from(parsed.as_nanosecond()).ok()

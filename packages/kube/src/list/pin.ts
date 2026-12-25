@@ -1,5 +1,5 @@
 import type { Workbench } from "@twigo/workbench";
-import { HEALTH } from "../columns";
+import { healthWords } from "../columns";
 import type { PinnedList } from "../places/pinned";
 import type { ListServices } from "../services";
 import { listUri, parseListUri } from "../uri";
@@ -16,9 +16,7 @@ export function pinOf(
 ): PinnedList | undefined {
   const input = parseListUri(uri);
   if (!input) return undefined;
-  const text = states.text(uri) ?? input.text;
-  const picked = states.health(uri);
-  const health = picked === null ? undefined : (picked?.health ?? input.health);
+  const { text, health } = states.asked(uri, input);
   const namespaces = namespacesOf(spaces, input);
   return {
     uri: listUri({
@@ -31,7 +29,7 @@ export function pinOf(
     }),
     title: statuses.get(uri)?.title ?? input.gvr.resource,
     detail: [
-      health && HEALTH[health].title,
+      health && healthWords(input.gvr)[health]?.title,
       namespaces.join(", "),
       text && `“${text}”`,
       input.labels,

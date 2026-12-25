@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from "react";
-import type { ObjectRef, Resource } from "@twigo/protocol";
+import type { ObjectRef, Resource, RowHealth } from "@twigo/protocol";
 import {
   Count,
   KeyHints,
@@ -18,7 +18,7 @@ import {
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
-import { byHealth, statusColumn, type Health } from "../columns";
+import { byHealth, HEALTH_COLUMN, type Health } from "../columns";
 import { useClusterVersion, useResources, type Loaded } from "../discovery";
 import { DEPLOYMENTS, EVENTS, NODES, PODS } from "../kinds";
 import type { ListServices } from "../services";
@@ -27,14 +27,11 @@ import { StoppedActions } from "../StoppedActions";
 import { useReopen } from "../useReopen";
 import { listUri, parseHomeUri } from "../uri";
 import { refUri } from "../object/useObject";
-import { exactly, statusesOf, unit } from "./attention";
+import { statusesOf, unit } from "./attention";
 import { NeedsAttention } from "./NeedsAttention";
 import { useAttention } from "./useAttention";
 import { useTally, type Tally } from "./useTally";
 import { WhatChanged } from "./WhatChanged";
-
-/** An event's Type when something went wrong, `corev1.EventTypeWarning`. */
-const WARNING = "Warning";
 
 /**
  * A space's home, the first tab of its editor area: the cluster's counts,
@@ -83,26 +80,35 @@ function HomeCounts({
     id,
     resources,
     NODES,
-    statusColumn(NODES),
+    HEALTH_COLUMN,
     scope,
   );
+  // Grouped by health, so that the waiting pods' Statuses can be named.
   const pods = useTally(
     connections,
     id,
     resources,
     PODS,
-    statusColumn(PODS),
+    "Status",
     scope,
+    HEALTH_COLUMN,
   );
   const deployments = useTally(
     connections,
     id,
     resources,
     DEPLOYMENTS,
-    statusColumn(DEPLOYMENTS),
+    HEALTH_COLUMN,
     scope,
   );
-  const events = useTally(connections, id, resources, EVENTS, "Type", scope);
+  const events = useTally(
+    connections,
+    id,
+    resources,
+    EVENTS,
+    HEALTH_COLUMN,
+    scope,
+  );
   const attention = useAttention(id, scope);
   const version = useClusterVersion(discovery, id)?.gitVersion;
 
@@ -116,17 +122,15 @@ function HomeCounts({
       editors.open(listUri({ space: id, gvr, ...filter }));
     };
   };
-  const notReady = healthOf(nodes)?.error.count ?? 0;
-  const podHealth = healthOf(pods);
-  const failing = podHealth?.error.count ?? 0;
-  const pending = podHealth?.warn.count ?? 0;
+  const notReady = healthOf(nodes)?.error ?? 0;
+  const podsIn = (health: RowHealth) =>
+    pods.state === "counted" ? pods.groups.get(health) : undefined;
+  const failing = podsIn("failing")?.rows ?? 0;
+  const pending = podsIn("pending")?.rows ?? 0;
   const deployed = healthOf(deployments);
-  const failingDeployments = deployed?.error.count ?? 0;
-  const pendingDeployments = deployed?.warn.count ?? 0;
-  const warnings =
-    events.state === "counted"
-      ? (events.counts.find((value) => value.value === WARNING)?.count ?? 0)
-      : 0;
+  const failingDeployments = deployed?.error ?? 0;
+  const pendingDeployments = deployed?.warn ?? 0;
+  const warnings = healthOf(events)?.warn ?? 0;
 
   const show = useCallback(
     (target: ObjectRef) => {
@@ -150,7 +154,10 @@ function HomeCounts({
     [nodesResource, notReady, editors, id],
   );
   const podsResource = pods.state === "counted" ? pods.resource : undefined;
-  const waitingStatuses = podHealth && statusesOf(podHealth.warn.values);
+  const waitingStatuses =
+    pods.state === "counted"
+      ? statusesOf(podsIn("pending")?.counts ?? [])
+      : undefined;
   const podsWaiting = useMemo(
     () =>
       podsResource && waitingStatuses !== undefined
@@ -258,10 +265,7 @@ function HomeCounts({
             onReopen={onReopen}
             tally={events}
             value={warnings}
-            onOpen={open(
-              events,
-              warnings > 0 ? { text: exactly(WARNING) } : {},
-            )}
+            onOpen={open(events, warnings > 0 ? { health: "warn" } : {})}
           >
             {events.state === "counted" && (
               <span className="text-support">
@@ -301,12 +305,8 @@ function Unwell({ failing, pending }: { failing: number; pending: number }) {
   );
 }
 
-/** A list's rows by health, when its kind has a health column. */
 function healthOf(tally: Tally) {
-  if (tally.state !== "counted") return undefined;
-  const { gvr } = tally.resource;
-  const column = statusColumn(gvr);
-  return column === undefined ? undefined : byHealth(gvr, column, tally.counts);
+  return tally.state === "counted" ? byHealth(tally.counts) : undefined;
 }
 
 /** A count as a tile: loading, missing with why, or counted. */

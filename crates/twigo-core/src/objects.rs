@@ -1094,8 +1094,12 @@ pub(crate) fn events_selector(object: &Value, uid: &str) -> String {
         )
     } else {
         let mirrored = object["metadata"]["annotations"]["kubernetes.io/config.mirror"].as_str();
-        format!("regarding.uid={}", field_value(mirrored.unwrap_or(uid)))
+        regarding(mirrored.unwrap_or(uid))
     }
+}
+
+pub(crate) fn regarding(uid: &str) -> String {
+    format!("regarding.uid={}", field_value(uid))
 }
 
 /// Follows each need; one the hub refuses, as when it names no resource

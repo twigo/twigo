@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import {
   isRefused,
   listQuery,
@@ -23,18 +29,14 @@ import {
   useListRegistration,
   useWorkbench,
 } from "@twigo/workbench";
-import {
-  cellTone,
-  columnRule,
-  rowFinished,
-  rowTone,
-  statusColumn,
-} from "../columns";
+import { cellTone, columnRule, summaryColumn } from "../columns";
 import { kindIcon } from "../kinds";
 import { decideRows } from "../list/alarm";
 import { CellView } from "../list/cells";
 import { fitGrid } from "../list/fit";
+import { gridRuns } from "../list/items";
 import { readsMetrics } from "../list/metrics";
+import { useMosts } from "../list/mosts";
 import { whereWords } from "../list/scope";
 import { useListView } from "../list/useListView";
 import { objectOf } from "../selection";
@@ -93,11 +95,11 @@ function Embedded({
   const { backend, frames, spaces, settings } = useWorkbench();
   const register = useListRegistration(EMBEDDED_KEYS, ["peek", "filter"]);
   const { gvr } = list;
-  const countBy = statusColumn(gvr);
+  const countBy = summaryColumn(gvr);
   useChanges(states.changes);
   useChanges(settings.changes);
   const sort = states.sort(kind, id);
-  const widths = states.widths(kind, id);
+  const sized = states.widths(kind, id);
   const [selected, setSelected] = useState<string>();
   const query = listQuery({
     space,
@@ -110,7 +112,13 @@ function Embedded({
     countBy,
   });
   const visible = useVisible();
-  const { snapshot, flash, setWindow, setMetrics } = useListView(
+  const {
+    snapshot,
+    flash,
+    query: shown,
+    setWindow,
+    setReads,
+  } = useListView(
     backend,
     frames,
     query,
@@ -118,6 +126,11 @@ function Embedded({
     settings.values["list.flash"],
   );
   const [element, setElement] = useState<HTMLElement | null>(null);
+  const boxRef = useRef<HTMLElement | null>(null);
+  const attach = useCallback((box: HTMLElement | null) => {
+    boxRef.current = box;
+    setElement(box);
+  }, []);
   // 0 until the first measure, which comes after the first window.
   const width = useWidth(element);
   const every = snapshot.columns.map((column, index) => ({
@@ -126,16 +139,21 @@ function Embedded({
     rule: columnRule(gvr, column),
     priority: column.priority,
   }));
-  const { columns, byName, widened, gridColumns } = fitGrid({
+  const { columns, byName, widths, gridColumns } = fitGrid({
     chosen: every.filter(
       (column) => column.name === "Name" || column.priority === 0,
     ),
-    widths,
+    widths: sized,
     room: width > 0 ? width - FRAME_BORDER - ACTIONS_WIDTH : Infinity,
     metrics: snapshot.metrics,
     sort,
   });
-  const reads = readsMetrics({
+  const mosts = useMosts(
+    boxRef,
+    JSON.stringify([shown?.namespaces, shown?.fieldSelector, shown?.owners]),
+    { columns, rows: snapshot.rows, groups: snapshot.groups, tree: false },
+  );
+  const metrics = readsMetrics({
     measures:
       every.length > 0
         ? every.filter((column) => column.rule.metric).map(({ name }) => name)
@@ -145,23 +163,20 @@ function Embedded({
     visible,
   });
   useEffect(() => {
-    setMetrics(reads);
-  }, [setMetrics, reads]);
-  const decide = decideRows(
-    (row) => rowTone(gvr, countBy, snapshot.columns, row),
-    (row) => rowFinished(gvr, countBy, snapshot.columns, row),
-    columns,
-  );
+    setReads({ metrics, seen: visible });
+  }, [setReads, metrics, visible]);
+  const decide = decideRows(snapshot.columns, columns);
+  // Neither annotated nor grouped, so every item is a row without a second line.
   const item = (index: number): GridItem<Row, never> | undefined => {
-    const id = snapshot.ids[index - snapshot.start];
-    const row = id === undefined ? undefined : snapshot.rows.get(id);
+    const id = snapshot.items[index - snapshot.start];
+    const row = typeof id === "string" ? snapshot.rows.get(id) : undefined;
     if (!row) return undefined;
     const { tone } = decide(row);
     return {
       type: "row",
       id: row.id,
       data: row,
-      ...((tone === "error" || tone === "warn") && { tone }),
+      ...(tone && { tone }),
     };
   };
   const onRange = useCallback(
@@ -206,7 +221,7 @@ function Embedded({
     );
   const rows = Math.min(Math.max(snapshot.total, loading ? 3 : 1), VISIBLE);
   return (
-    <div ref={setElement} className="flex flex-col gap-1.5">
+    <div ref={attach} className="flex flex-col gap-1.5">
       {snapshot.counts.length > 0 && (
         <p className="flex flex-wrap gap-x-3 text-xs text-support">
           {snapshot.counts.map((count) => {
@@ -230,7 +245,8 @@ function Embedded({
         <DataGrid<Row, never>
           label={gvr.resource}
           columns={gridColumns}
-          widths={{ ...widths, ...widened }}
+          widths={widths}
+          mosts={mosts}
           onResize={(column, width) => {
             states.resize(kind, id, column, width);
           }}
@@ -238,27 +254,18 @@ function Embedded({
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}
-          length={snapshot.total}
+          runs={gridRuns(snapshot.runs)}
           query={JSON.stringify(query)}
           item={item}
           indexOf={(id) => {
-            const at = snapshot.ids.indexOf(id);
+            const at = snapshot.items.indexOf(id);
             return at < 0 ? -1 : snapshot.start + at;
           }}
           onRange={onRange}
           cell={(row, column) => {
             const shown = byName.get(column.id);
             if (!shown) return undefined;
-            const { tone, alarmed, finished } = decide(row);
-            return (
-              <CellView
-                row={row}
-                column={shown}
-                tone={tone}
-                alarmed={alarmed}
-                finished={finished}
-              />
-            );
+            return <CellView row={row} column={shown} {...decide(row)} />;
           }}
           selected={selected}
           onSelect={(id) => {

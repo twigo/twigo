@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { registerKube } from "@twigo/kube";
+import { presetKey, registerKube } from "@twigo/kube";
 import {
   animationFrames,
   createTauriBackend,
@@ -18,6 +18,7 @@ import { installZoom } from "../src/zoom";
 import { BACKGROUND_SUFFIX, foregroundOf } from "./background";
 import { contextsOf, driveCase, hiddenFor } from "./case";
 import { drive, podsUri, touch } from "./driver";
+import { PODS } from "./kinds";
 import { fullRun } from "./order";
 import { Probe } from "./probe";
 import { driveSessions, type Target } from "./sessions";
@@ -170,6 +171,12 @@ async function run(container: HTMLElement) {
     false,
   );
   registerKube(workbench);
+  // The bench measures the flat list of pods, as a person who chose no grouping sees it.
+  workbench.state.set(null, presetKey(PODS), {
+    columns: {},
+    widths: {},
+    group: "",
+  });
   await installZoom(workbench);
   if (workbench.platform === "mac") installNativeMenu(workbench);
   createRoot(container).render(

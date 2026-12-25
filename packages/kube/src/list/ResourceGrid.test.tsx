@@ -15,11 +15,13 @@ import {
   firstBatch,
   listBatch,
   POD_COLUMNS,
+  podRow,
   row,
   settings,
   type FakeBackend,
   type Pushed,
   wire,
+  rowRun,
 } from "@twigo/protocol/testing";
 import {
   answering,
@@ -76,7 +78,8 @@ const emptied = () =>
     createFake(),
     listBatch({
       columns: [...POD_COLUMNS],
-      window: { start: 0, ids: [] },
+      window: { start: 0, items: [] },
+      runs: [],
     }),
   );
 
@@ -124,6 +127,7 @@ test("rows from the window render with the server's priority-0 columns", async (
     "Memory",
     "Age",
     "",
+    "",
   ]);
   expect(rows().length).toBeGreaterThan(10);
 });
@@ -140,7 +144,7 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
     pods.push(
       listBatch({
         total: first.length,
-        window: { start: 0, ids: ordered(direction).map((r) => r.id) },
+        window: { start: 0, items: ordered(direction).map((r) => r.id) },
         upserts: first,
       }),
     );
@@ -169,6 +173,28 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
   await push(-1);
   expect(header("Ready").getAttribute("aria-sort")).toBe("descending");
   expect(cells()).toEqual(["1/1", "1/1", "1/1"]);
+});
+
+test("a third click on a header goes back to the list's own order, the worst first", async () => {
+  const fake = viewing(createFake());
+  await openList(fake);
+  const sorts = async () => {
+    fireEvent.click(within(header("Ready")).getByRole("button"));
+    await settle();
+    return [
+      fake.requests("list_set_view").slice(-1)[0]?.sort,
+      header("Ready").getAttribute("aria-sort"),
+    ];
+  };
+  expect(await sorts()).toEqual([
+    { column: "Ready", descending: false },
+    "ascending",
+  ]);
+  expect(await sorts()).toEqual([
+    { column: "Ready", descending: true },
+    "descending",
+  ]);
+  expect(await sorts()).toEqual([null, "none"]);
 });
 
 const inDev = async (fake: FakeBackend) => {
@@ -233,7 +259,8 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
       createFake(),
       listBatch({
         columns: [...POD_COLUMNS],
-        window: { start: 0, ids: [] },
+        window: { start: 0, items: [] },
+        runs: [],
         parts: {
           count: 5,
           omitted: 0,
@@ -279,7 +306,8 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
       createFake(),
       listBatch({
         columns: [...POD_COLUMNS],
-        window: { start: 0, ids: [] },
+        window: { start: 0, items: [] },
+        runs: [],
         parts: { count: 1, omitted: 11, unready: [] },
       }),
     ),
@@ -443,7 +471,8 @@ function batch(restarts: Record<string, string>, first = false) {
           },
         ]
       : null,
-    window: first ? { start: 0, ids: IDS } : null,
+    window: first ? { start: 0, items: IDS } : null,
+    runs: first ? [rowRun(IDS.length)] : null,
     upserts: Object.entries(restarts).map(([id, value]) =>
       row(id, [id, value]),
     ),
@@ -620,18 +649,18 @@ test("a restart's age and the end of its warning come in its cell, not in the gr
   expect(gridRenders.count).toBe(renders);
 });
 
-test("the name takes the free width until an edge's drag sizes it, and the kind keeps the width", async () => {
+test("the name grows as far as its names ask until an edge's drag sizes it, and the kind keeps the width", async () => {
   const fake = viewing(createFake());
   await openList(fake);
   expect(template()).toBe(
-    "28px minmax(160px, 1fr) 120px 56px 168px 132px 72px 80px 64px 32px",
+    "28px minmax(180px, 200px) 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   const edge = screen.getByRole("separator", { name: "Resize Name" });
   fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerUp(edge, { pointerId: 1 });
   expect(template()).toBe(
-    "28px 260px 120px 56px 168px 132px 72px 80px 64px minmax(0px, 1fr) 32px",
+    "28px 280px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   fireEvent.pointerDown(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: -1000, pointerId: 1 });
@@ -644,7 +673,7 @@ test("the name takes the free width until an edge's drag sizes it, and the kind 
   expect(template().startsWith("28px 48px ")).toBe(true);
 });
 
-const GRID_WIDTH_AT_1280_WITH_SIDE_BAR = 972;
+const GRID_WIDTH_AT_1280_WITH_SIDE_BAR = 1024;
 
 test.each([
   ["the pods of every namespace", "prod-eu", "twigo://prod-eu/list/v1/pods"],
@@ -668,6 +697,7 @@ test.each([
       workbench.editors.open(uri);
     });
     await settle();
+    layout.resize(grid(), GRID_WIDTH_AT_1280_WITH_SIDE_BAR);
     for (const name of ["CPU", "Memory", "Age"]) {
       expect(header(name)).toBeTruthy();
     }
@@ -737,11 +767,11 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
 test("the last column to give way is Status, and Ready joins it first", async () => {
   await openList(only("CrashLoopBackOff"));
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
-  expect(shownAt(420)).toEqual(["", "Name", "Status", ""]);
+  expect(shownAt(440)).toEqual(["", "Name", "Status", "", ""]);
   const merged = textOf(rows()[0], "Status");
   expect(merged).toMatch(/^\d+\/\d+ ?CrashLoopBackOff$/);
   expect(merged.startsWith("0/")).toBe(true);
-  expect(shownAt(300)).toEqual(["", "Name", ""]);
+  expect(shownAt(300)).toEqual(["", "Name", "", ""]);
 });
 
 const trackOf = (name: string) => {
@@ -763,14 +793,14 @@ test("Status keeps the room that Ready's value takes when the person sized it, a
   };
   await drag(40);
   expect(trackOf("Status")).toBe("208px");
-  shownAt(470);
+  shownAt(490);
   expect(trackOf("Status")).toBe("232px");
   await drag(10);
   expect(trackOf("Status")).toBe("242px");
   shownAt(1280);
   expect(trackOf("Status")).toBe("218px");
 
-  shownAt(470);
+  shownAt(490);
   await drag(-1000);
   expect(trackOf("Ready")).toBe("56px");
   expect(trackOf("Status")).toBe("48px");
@@ -787,7 +817,15 @@ test("a sort by a column the width has dropped stays, and the Name header says s
   expect(header("Memory").getAttribute("aria-sort")).toBe("descending");
   expect(screen.queryByText(/^Sorted by /)).toBeNull();
 
-  expect(shownAt(600)).toEqual(["", "Name", "Ready", "Status", "Restarts", ""]);
+  expect(shownAt(600)).toEqual([
+    "",
+    "Name",
+    "Ready",
+    "Status",
+    "Restarts",
+    "",
+    "",
+  ]);
   await settle();
   expect(sorted()).toEqual(order);
   expect(
@@ -829,15 +867,15 @@ test("a double click on a header's edge fits the column to its widest text or it
     fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
     fireEvent.pointerMove(edge, { clientX: 700, pointerId: 1 });
     fireEvent.pointerUp(edge, { pointerId: 1 });
-    expect(template().startsWith("28px 560px ")).toBe(true);
+    expect(template().startsWith("28px 580px ")).toBe(true);
     const name = Math.max(
       ...rows().map((row) => textOf(row, "Name").length * 10 + 16),
     );
-    expect(name).toBeLessThan(560);
+    expect(name).toBeLessThan(580);
     fireEvent.doubleClick(edge);
     await settle(1);
     expect(template()).toBe(
-      `28px ${String(name)}px 120px 56px 168px 132px 72px 80px 64px minmax(0px, 1fr) 32px`,
+      `28px ${String(name)}px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px`,
     );
 
     const ready = Math.max(
@@ -849,7 +887,7 @@ test("a double click on a header's edge fits the column to its widest text or it
     );
     await settle(1);
     expect(template()).toBe(
-      `28px ${String(name)}px 120px 83px 168px 132px 72px 80px 64px minmax(0px, 1fr) 32px`,
+      `28px ${String(name)}px 120px 83px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px`,
     );
   } finally {
     Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
@@ -968,77 +1006,30 @@ test("a health picked while j waits for its row drops the move", async () => {
   expect(selected.filter((name) => name !== first)).toEqual([]);
 });
 
-function warnBatch(ids: readonly string[], creating: number) {
-  return firstBatch(
-    [
-      { name: "Name", kind: "string", priority: 0 },
-      { name: "Status", kind: "string", priority: 0 },
-    ],
-    ids.map((id) => row(id, [id, "Pending"])),
-    {
-      total: IDS.length,
-      counts: [
-        { value: "Pending", count: IDS.length },
-        ...(creating > 0
-          ? [{ value: "ContainerCreating", count: creating }]
-          : []),
-      ],
-    },
-  );
-}
-
 const selectedNames = () =>
   rows()
     .filter((row) => row.getAttribute("aria-selected") === "true")
     .map((row) => textOf(row, "Name"));
 
-async function waitOnE() {
-  fireEvent.click(screen.getByText("e"));
-  await settle(1);
-  focusGrid();
-  key("KeyJ");
-  await settle(1);
-  expect(selectedNames()).toEqual(["e"]);
-}
-
-test("j waiting for its row lands though the picked health's values refresh meanwhile", async () => {
+test("a health in the URI asks for its words from the start, and counts that change ask nothing again", async () => {
   const fake = createFake();
   await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
   const list = fake.stream("list_subscribe");
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
+  expect(list.request.values).toEqual({
+    column: "Health",
+    values: ["pending"],
   });
-  await settle(2);
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
-  });
-  await settle(2);
-  await waitOnE();
-  act(() => {
-    list.push({ ...warnBatch([], 0), columns: null, window: null });
-  });
-  await settle(2);
-  act(() => {
-    list.push(warnBatch(IDS, 0));
-  });
-  await settle(2);
-  expect(selectedNames()).toEqual(["f"]);
-});
-
-test("j pressed while a URI's health still shows every row is dropped once its rows arrive", async () => {
-  const fake = createFake();
-  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
-  const list = fake.stream("list_subscribe");
-  act(() => {
-    list.push(warnBatch(IDS.slice(0, 5), 1));
-  });
-  await settle(2);
-  await waitOnE();
-  act(() => {
-    list.push(warnBatch(IDS, 1));
-  });
-  await settle(2);
-  expect(selectedNames().filter((name) => name !== "e")).toEqual([]);
+  for (const pending of [3, 4]) {
+    act(() => {
+      list.push(
+        firstBatch([...POD_COLUMNS], [podRow("web-1", { status: "Pending" })], {
+          counts: [{ value: "pending", count: pending }],
+        }),
+      );
+    });
+    await settle(2);
+  }
+  expect(fake.requests("list_set_view")).toEqual([]);
 });
 
 test("j pressed after a health is picked, before its rows arrive, is dropped with the rows it was for", async () => {
@@ -1166,24 +1157,24 @@ test("a Deployments list takes each row's health from the column the core joins:
   expect(named("search")?.getAttribute("data-tone")).toBe("warn");
   expect(named("web")?.hasAttribute("data-tone")).toBe(false);
   expect(
-    cellOf(named("checkout-api"), "Ready")?.querySelector(".text-error")
+    cellOf(named("checkout-api"), "Pods")?.querySelector(".text-error")
       ?.textContent,
   ).toBe("3/5");
   expect(
-    cellOf(named("search"), "Ready")?.querySelector(".text-warn-foreground")
+    cellOf(named("search"), "Pods")?.querySelector(".text-warn-foreground")
       ?.textContent,
   ).toBe("1/2");
   expect(cellOf(named("web"), "Health")).toBeUndefined();
   openMenu(screen.getByRole("button", { name: "Choose columns" }));
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual(["Ready"]);
+  ).toEqual(["Pods"]);
 });
 
 test("a pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
   const send = await listening();
-  const pod = (id: string, ready: string) =>
-    row(id, [id, ready, "Running", "1 (46m ago)"], {
+  const pod = (id: string, ready: string, health: string) =>
+    row(id, [id, ready, "Running", "1 (46m ago)", health], {
       received: new Date().toISOString(),
     });
   await send(
@@ -1198,8 +1189,9 @@ test("a pod that is not ready and restarted within the hour warns in Ready alone
           priority: 0,
           printsDuration: true,
         },
+        { name: "Health", kind: "health", priority: 1 },
       ],
-      [pod("a", "0/1"), pod("b", "1/1")],
+      [pod("a", "0/1", "pending"), pod("b", "1/1", "healthy")],
     ),
   );
   const warns = (id: string, column: string) =>
@@ -1241,28 +1233,34 @@ function byNamespace(
   const counts = (members: readonly Row[]) => {
     const tally = new Map<string, number>();
     for (const row of members) {
-      const status = String(row.cells[3]);
-      tally.set(status, (tally.get(status) ?? 0) + 1);
+      const health = String(row.cells[row.cells.length - 1]);
+      tally.set(health, (tally.get(health) ?? 0) + 1);
     }
     return [...tally]
       .map(([value, count]) => ({ value, count }))
       .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
   };
+  const open = (name: string) => !collapsed.includes(name);
   return listBatch({
     total: held.length,
     counts: counts(held),
     upserts: held,
     window: {
       start: 0,
-      ids: names
-        .filter((name) => !collapsed.includes(name))
-        .flatMap(of)
-        .map(({ id }) => id),
+      items: names.flatMap((name) => [
+        { group: name, open: open(name) },
+        ...(open(name) ? of(name).map(({ id }) => id) : []),
+      ]),
     },
+    runs: names.flatMap((name) => [
+      { of: "group", lined: false, count: 1 },
+      ...(open(name) ? [rowRun(of(name).length)] : []),
+    ]),
     groups: names.map((value) => ({
-      value,
+      id: value,
       rows: of(value).length,
       counts: counts(of(value)),
+      workload: null,
     })),
   });
 }
@@ -1272,7 +1270,7 @@ test("grouping by Namespace puts each group's rows under a header with its count
   await openList(fake);
   await groupBy("Namespace");
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: [] },
+    groupBy: { column: "Namespace", closed: false, toggled: [] },
   });
   fake.stream("list_subscribe").push(byNamespace());
   await settle();
@@ -1309,6 +1307,20 @@ test("grouping by Namespace puts each group's rows under a header with its count
   expect(sum("pending")).toBeGreaterThan(0);
 });
 
+test("a pod's name follows its icon in a flat list and in a group, as a workload's does", async () => {
+  const icons = () =>
+    rows()
+      .filter((row) => !row.hasAttribute("aria-expanded"))
+      .map((row) => row.querySelectorAll('[data-column="Name"] svg').length);
+  const fake = serving(createFake());
+  await openList(fake);
+  expect(new Set(icons())).toEqual(new Set([1]));
+  await groupBy("Namespace");
+  fake.stream("list_subscribe").push(byNamespace());
+  await settle();
+  expect(new Set(icons())).toEqual(new Set([1]));
+});
+
 test("a header's click folds its group, Left goes from a row to its header, and the kind keeps the grouping", async () => {
   const fake = serving(createFake());
   await openList(fake);
@@ -1321,7 +1333,7 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   fireEvent.click(auth);
   await settle();
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: ["auth"] },
+    groupBy: { column: "Namespace", closed: false, toggled: ["auth"] },
   });
   pods.push(byNamespace(["auth"]));
   await settle();
@@ -1348,7 +1360,11 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   key("ArrowLeft");
   await settle();
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
-    groupBy: { column: "Namespace", collapsed: ["auth", "checkout"] },
+    groupBy: {
+      column: "Namespace",
+      closed: false,
+      toggled: ["auth", "checkout"],
+    },
   });
   pods.push(byNamespace(["auth", "checkout"]));
   await settle();

@@ -10,6 +10,7 @@ import type { KindCount, RequestOf, ViewState } from "@twigo/protocol";
 import {
   context,
   listBatch,
+  POD_COLUMNS,
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
@@ -197,8 +198,8 @@ test("only what shows is asked for: the workload lists while Workloads is open, 
     ["daemonsets", "Health"],
     ["deployments", "Health"],
     ["jobs", "Health"],
-    ["nodes", "Status"],
-    ["pods", "Status"],
+    ["nodes", "Health"],
+    ["pods", "Health"],
     ["statefulsets", "Health"],
   ]);
   expect(asked()).toEqual([
@@ -219,11 +220,11 @@ test("a row says how many fail in red, else how many wait in amber, then how man
   fake.reply("kinds_count", ALL_COUNTED);
   const { push, caption, numbers } = await mounted({ fake });
   await push("pods", 10, [
-    ["Running", 5],
-    ["CrashLoopBackOff", 3],
-    ["Pending", 2],
+    ["healthy", 5],
+    ["failing", 3],
+    ["pending", 2],
   ]);
-  await push("nodes", 3, [["Ready", 3]]);
+  await push("nodes", 3, [["healthy", 3]]);
   await push("deployments", 4, [
     ["failing", 1],
     ["healthy", 3],
@@ -666,9 +667,9 @@ test("the active cluster's card says how its pods stand as the row of Pods count
   });
 
   await push("pods", 5031, [
-    ["Running", 5027],
-    ["CrashLoopBackOff", 3],
-    ["Pending", 1],
+    ["healthy", 5027],
+    ["failing", 3],
+    ["pending", 1],
   ]);
   await wait(1000);
   const words = "5,031 pods, 3 failing, 1 pending";
@@ -682,7 +683,7 @@ test("the active cluster's card says how its pods stand as the row of Pods count
   expect(numbers("Pods")?.marked?.count).toBe(3);
   expect(told).toContain(words);
 
-  await push("pods", 1, [["Running", 1]]);
+  await push("pods", 1, [["healthy", 1]]);
   expect(card()?.health?.words).toBe("1 pod");
   expect(card()?.failing).toBeUndefined();
 
@@ -710,8 +711,8 @@ test("another cluster, and the active one while the side bar is hidden or past t
     );
   });
   await push("pods", 5, [
-    ["Running", 2],
-    ["CrashLoopBackOff", 3],
+    ["healthy", 2],
+    ["failing", 3],
   ]);
   const uncounted = "Pods of kube-system not counted: you may not list them";
   const read = { count: 9, words: "9 pods failing", uncounted };
@@ -795,9 +796,10 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
       pods.push(
         listBatch({
           total,
+          columns: [...POD_COLUMNS],
           counts: [
-            { value: "Running", count: 6 },
-            { value: "CrashLoopBackOff", count: 1 },
+            { value: "healthy", count: 6 },
+            { value: "failing", count: 1 },
           ],
         }),
       );
@@ -839,11 +841,11 @@ test("an open list of a kind says its row's numbers, also of Secrets, which are 
 
   await narrow(["payments"]);
   expect(numbers("Pods")).toEqual({ ...said, stale: true });
-  await push("pods", 3, [["Running", 3]]);
+  await push("pods", 3, [["healthy", 3]]);
   expect(numbers("Pods")).toEqual({ total: 3 });
 
   await narrow(names(11));
-  await push("pods", 4, [["Running", 4]]);
+  await push("pods", 4, [["healthy", 4]]);
   expect(numbers("Pods")).toEqual({ total: 4 });
   expect(workbench.spaceStatus.get("prod-eu")?.health?.words).toBe("4 pods");
 
@@ -905,7 +907,7 @@ test("a pinned list is read by its own query, one narrowed to a health says only
       namespaces: ["payments"],
       labelSelector: "app=api",
       text: "web",
-      countBy: "Status",
+      countBy: "Health",
     },
     { gvr: { resource: "deployments" }, namespaces: [], countBy: "Health" },
   ]);
@@ -919,7 +921,7 @@ test("a pinned list is read by its own query, one narrowed to a health says only
       })),
     });
   act(() => {
-    views[0]?.push(counts({ CrashLoopBackOff: 2, Running: 3 }));
+    views[0]?.push(counts({ failing: 2, healthy: 3 }));
     views[1]?.push(counts({ healthy: 4, failing: 1 }));
   });
   await settle(1);
@@ -931,7 +933,7 @@ test("a pinned list is read by its own query, one narrowed to a health says only
   ]);
 
   act(() => {
-    views[0]?.push(counts({ Running: 5 }));
+    views[0]?.push(counts({ healthy: 5 }));
   });
   await settle(1);
   expect(places()[0]?.numbers).toEqual({ total: 0 });
@@ -1028,8 +1030,8 @@ test("past ten namespaces no namespaced kind is read or counted, while a kind of
   const pinned = renderPlaces(workbench, "kube.pinned");
   await settle(1);
   await push("nodes", 3, [
-    ["Ready", 2],
-    ["NotReady", 1],
+    ["healthy", 2],
+    ["failing", 1],
   ]);
   const marked = { tone: "error", count: 1, word: "failing" };
   expect(numbers("Nodes")).toEqual({ marked, total: 3 });

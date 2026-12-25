@@ -3,10 +3,19 @@ import type { Tone } from "../lib/tone";
 export interface GridColumn {
   readonly id: string;
   readonly title: string;
-  /** The starting width in px, until the user drags or fits it. */
+  /** The least width in px, and the starting one, until the user drags or fits it. */
   readonly width: number;
-  /** Takes the free width while the user has not sized it: a name column. */
-  readonly grow?: boolean;
+  /** What a double click on its edge leaves it at the least, whatever its cells show. */
+  readonly fits?: number;
+  /** Takes what is left while the user has not sized it: a message. */
+  readonly fill?: boolean;
+  /** A lined row's cell of it takes the second line too and wraps over both, in place of the grid's `line`. */
+  readonly wraps?: boolean;
+  /**
+   * A first column's: the px its cell draws before its text, such as an icon,
+   * which a child's text and a second line start after.
+   */
+  readonly lead?: number;
   readonly align?: "start" | "end";
   /** Its cells are figures, which line up in tabular numerals. */
   readonly numeric?: boolean;
@@ -26,7 +35,10 @@ export interface GridSort {
   readonly descending: boolean;
 }
 
-/** An item of the grid's sequence: a row, or the header of a group of rows. */
+/**
+ * An item of the grid's sequence: a row, the header of a group of rows, or a
+ * caption over the rows that follow it, which nothing selects.
+ */
 export type GridItem<R, G> =
   | {
       readonly type: "row";
@@ -34,10 +46,21 @@ export type GridItem<R, G> =
       readonly data: R;
       /** An abnormal row is drawn as a band in its tone. */
       readonly tone?: Tone;
+      /** It has children, and whether they show; without it, it has none. */
+      readonly open?: boolean;
+      /** A child of the parent row before it. */
+      readonly child?: true;
+      /** Without a menu where false, as a row that stands for nothing to act on. */
+      readonly menu?: boolean;
     }
   | {
       readonly type: "group";
       readonly id: string;
       readonly data: G;
       readonly open: boolean;
+    }
+  | {
+      readonly type: "caption";
+      readonly id: string;
+      readonly text: string;
     };

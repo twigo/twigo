@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError } from "./error";
-import type { ListQuery } from "./generated";
-import { ListView, listQuery } from "./list";
+import type { Item, ListQuery, RowGroup, Workload } from "./generated";
+import { ListView, listQuery, READS_NOTHING } from "./list";
 import {
   createFake,
   drivenFrames,
   listBatch,
   row,
+  rowRun,
   type FakeBackend,
   type Pushed,
 } from "./testing";
@@ -49,6 +50,7 @@ test("a query names what it sets, and the rest is none", () => {
     countBy: null,
     groupBy: null,
     values: null,
+    annotated: false,
   });
   expect(
     listQuery({
@@ -84,7 +86,7 @@ test("a batch replaces the window and reports the cells it changed", async () =>
   stream.push(
     batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
-      window: { start: 4, ids: ["a", "b"] },
+      window: { start: 4, items: ["a", "b"] },
       upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
@@ -92,12 +94,12 @@ test("a batch replaces the window and reports the cells it changed", async () =>
 
   const snapshot = list.getSnapshot();
   expect(snapshot.start).toBe(4);
-  expect(snapshot.ids).toEqual(["a", "b"]);
+  expect(snapshot.items).toEqual(["a", "b"]);
   expect(snapshot.columns.map((c) => c.name)).toEqual(["Name"]);
   expect(snapshot.rows.get("b")?.cells).toEqual(["b", 2]);
   expect([...snapshot.changed]).toEqual([["b", [1]]]);
 
-  stream.push(batch({ window: { start: 5, ids: ["b"] } }));
+  stream.push(batch({ window: { start: 5, items: ["b"] } }));
   expect([...list.getSnapshot().rows.keys()]).toEqual(["b"]);
   expect(list.getSnapshot().changed.size).toBe(0);
 });
@@ -108,7 +110,7 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
   stream.push(
     batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
-      window: { start: 0, ids: ["a", "b"] },
+      window: { start: 0, items: ["a", "b"] },
       upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
@@ -121,7 +123,7 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
 
   stream.push(
     batch({
-      window: { start: 1, ids: ["b", "c"] },
+      window: { start: 1, items: ["b", "c"] },
       upserts: [row("c", ["c", 1])],
     }),
   );
@@ -131,20 +133,101 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
 test("a batch without counts keeps the previous ones", async () => {
   const { list, stream } = await listing();
   const counts = [{ value: "Running", count: 2 }];
-  stream.push(batch({ window: { start: 0, ids: [] }, counts }));
+  stream.push(batch({ window: { start: 0, items: [] }, counts }));
   stream.push(batch({ total: 3 }));
   expect(list.getSnapshot().total).toBe(3);
   expect(list.getSnapshot().counts).toEqual(counts);
 });
 
-test("a batch without groups keeps the previous ones", async () => {
+const workload = (ready: string): Workload => ({
+  row: row("Deployment.apps/payments/api", ["api", ready]),
+  object: null,
+});
+
+const group = (ready: string, rest: Partial<RowGroup> = {}): RowGroup => ({
+  id: "Deployment.apps/payments/api",
+  rows: 2,
+  counts: [],
+  workload: workload(ready),
+  ...rest,
+});
+
+test("the window keeps the rows and groups its items name, and a group that a batch leaves alone", async () => {
   const { list, stream } = await listing();
-  const groups = [{ value: "alpha", rows: 2, counts: [] }];
-  stream.push(batch({ window: { start: 0, ids: [] }, groups }));
+  const items: Item[] = [
+    { caption: "failing" },
+    { group: "Deployment.apps/payments/api", open: true },
+    "a",
+    "b",
+  ];
+  stream.push(
+    batch({
+      window: { start: 0, items },
+      upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
+      groups: [group("0/2")],
+    }),
+  );
+  expect(list.getSnapshot().groups.get(group("0/2").id)).toEqual(group("0/2"));
+  stream.push(batch({ upserts: [] }));
+  expect([...list.getSnapshot().groups.keys()]).toHaveLength(1);
+  expect([...list.getSnapshot().rows.keys()]).toEqual(["a", "b"]);
+
+  stream.push(batch({ window: { start: 2, items: ["b"] } }));
+  expect([...list.getSnapshot().rows.keys()]).toEqual(["b"]);
+  expect(list.getSnapshot().groups.size).toBe(0);
+});
+
+test("a batch keeps the map of rows or of groups it brings nothing for, so nothing is worked out from it again", async () => {
+  const { list, stream } = await listing();
+  const items: Item[] = [{ group: group("0/2").id, open: true }, "a"];
+  stream.push(
+    batch({
+      window: { start: 0, items },
+      upserts: [row("a", ["a", 1])],
+      groups: [group("0/2")],
+    }),
+  );
+  const { rows, groups } = list.getSnapshot();
+
   stream.push(batch({ total: 3 }));
-  expect(list.getSnapshot().groups).toEqual(groups);
-  stream.push(batch({ groups: [] }));
-  expect(list.getSnapshot().groups).toEqual([]);
+  expect(list.getSnapshot().rows).toBe(rows);
+  expect(list.getSnapshot().groups).toBe(groups);
+
+  stream.push(batch({ upserts: [row("a", ["a", 2])] }));
+  expect(list.getSnapshot().rows).not.toBe(rows);
+  expect(list.getSnapshot().groups).toBe(groups);
+
+  const moved = list.getSnapshot().rows;
+  stream.push(batch({ groups: [group("1/2")] }));
+  expect(list.getSnapshot().rows).toBe(moved);
+  expect(list.getSnapshot().groups).not.toBe(groups);
+});
+
+test("a workload's row reports the cells it changed, by its group's id", async () => {
+  const { list, stream } = await listing();
+  const { id } = group("0/2");
+  stream.push(
+    batch({
+      window: { start: 0, items: [{ group: id, open: false }] },
+      groups: [group("0/2")],
+    }),
+  );
+  expect(list.getSnapshot().changedGroups.size).toBe(0);
+  stream.push(batch({ groups: [group("1/2")] }));
+  expect([...list.getSnapshot().changedGroups]).toEqual([[id, [1]]]);
+  expect(list.getSnapshot().changed.size).toBe(0);
+});
+
+test("a batch without runs or largest keeps the previous ones", async () => {
+  const { list, stream } = await listing();
+  const runs = [rowRun(2)];
+  const largest = { cpu: 4, memory: 8 };
+  stream.push(batch({ window: { start: 0, items: [] }, runs, largest }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().runs).toEqual(runs);
+  expect(list.getSnapshot().largest).toEqual(largest);
+  stream.push(batch({ runs: [] }));
+  expect(list.getSnapshot().runs).toEqual([]);
 });
 
 test("a batch without joined keeps what the list said of reading its pods, until another says", async () => {
@@ -170,7 +253,7 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
       },
     ],
   };
-  stream.push(batch({ window: { start: 0, ids: [] }, parts }));
+  stream.push(batch({ window: { start: 0, items: [] }, parts }));
   stream.push(batch({ total: 3 }));
   expect(list.getSnapshot().parts).toEqual(parts);
   stream.push(batch({ parts: { count: 3, unready: [], omitted: 0 } }));
@@ -186,31 +269,40 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
   });
 });
 
-test("a window says whether the list reads its metrics, and a change of that alone sends the window again", async () => {
+test("a window says whether the list reads its metrics and is seen, and a change of that alone sends the window again", async () => {
   const fake = createFake();
   const list = new ListView(fake, drivenFrames().frames, QUERY);
-  list.setMetrics(true);
+  list.setReads({ metrics: true, seen: true });
   list.setWindow(0, 40);
   await vi.runAllTimersAsync();
-  list.setMetrics(true);
-  list.setMetrics(false);
+  list.setReads({ metrics: true, seen: true });
+  list.setReads({ metrics: false, seen: true });
+  list.setReads({ metrics: false, seen: false });
   list.setWindow(0, 40);
   list.setWindow(10, 50);
+  const said = (start: number, metrics: boolean, seen: boolean) => [
+    "list_set_window",
+    { id: 1, start, end: start + 40, metrics, seen },
+  ];
   expect(sent(fake)).toEqual([
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: false }],
-    ["list_set_window", { id: 1, start: 10, end: 50, metrics: false }],
+    said(0, true, true),
+    said(0, false, true),
+    said(0, false, false),
+    said(10, false, false),
   ]);
   expect(fake.streams("list_subscribe")).toHaveLength(1);
 });
 
 test("metrics asked for before any window wait for it", async () => {
   const { fake, list } = await listing();
-  list.setMetrics(true);
+  list.setReads({ metrics: true, seen: true });
   expect(sent(fake)).toEqual([]);
   list.setWindow(0, 40);
   expect(sent(fake)).toEqual([
-    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
+    [
+      "list_set_window",
+      { id: 1, start: 0, end: 40, metrics: true, seen: true },
+    ],
   ]);
 });
 
@@ -255,7 +347,7 @@ test("a view change is numbered and sent once the id is known, before the window
   await vi.runAllTimersAsync();
   expect(sent(fake)).toEqual([
     ["list_set_view", { id: 7, view: 2, ...view("ab") }],
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
+    ["list_set_window", { id: 7, start: 0, end: 40, ...READS_NOTHING }],
   ]);
   list.setView(view("ab", { column: "Name", descending: true }));
   list.setView(view("ab", { column: "Name", descending: true }));
@@ -289,31 +381,46 @@ test("the query the rows answer is the one of the view the latest batch names, a
   expect(list.queryOf(2)).toBeUndefined();
 });
 
-test("a view Rust refuses keeps the list in error until another is asked, and a refusal of an older view is ignored", async () => {
+test("a text Rust refuses is said with the one the rows answer, the list as it was; any other refusal is the list's, and one of an older view is ignored", async () => {
   const fake = createFake();
   const refusing = new Set(["/(/"]);
   fake.reply("list_set_view", ({ text }) => {
     if (text && refusing.has(text)) {
       throw new IpcError("filter.invalid-regex", "no regex");
     }
+    if (text === "gone") {
+      throw new IpcError("subscription.not-found", "no list");
+    }
     return null;
   });
   const list = new ListView(fake, drivenFrames().frames, QUERY);
   await vi.runAllTimersAsync();
   const stream = fake.stream("list_subscribe");
+  stream.push(batch());
   list.setView(view("/(/"));
   await vi.runAllTimersAsync();
-  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
+  const refused = {
+    text: "/(/",
+    kept: "",
+    error: { code: "filter.invalid-regex" },
+  };
+  expect(list.getSnapshot()).toMatchObject({
+    status: { state: "ready" },
+    textRefused: refused,
+  });
   stream.push(batch());
-  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
+  expect(list.getSnapshot().textRefused).toMatchObject(refused);
   list.setView(view("a"));
   stream.push(batch());
-  expect(list.getSnapshot().status).toEqual({ state: "ready" });
+  expect(list.getSnapshot().textRefused).toBeNull();
 
   refusing.add("b");
   list.setView(view("b"));
   list.setView(view("c"));
   await vi.runAllTimersAsync();
   stream.push(batch({ view: 4 }));
-  expect(list.getSnapshot().status).toEqual({ state: "ready" });
+  expect(list.getSnapshot().textRefused).toBeNull();
+  list.setView(view("gone"));
+  await vi.runAllTimersAsync();
+  expect(list.getSnapshot().status).toMatchObject({ state: "error" });
 });

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ErrorCode, IpcError};
+use crate::{ErrorCode, IpcError, ObjectRef};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Gvr {
@@ -87,7 +87,8 @@ pub struct ListQuery {
     /// a choice for a column the list lacks, such as Namespace under one
     /// namespace, does nothing. Null shows the columns of priority 0.
     pub columns: Option<BTreeMap<String, bool>>,
-    /// Null, or a column the list lacks, sorts by Name.
+    /// Null, or a column the list lacks: the worst first, by [`RowHealth`] and a row whose
+    /// health is not known last, where the list has a Health column, then by Name; else by Name.
     pub sort: Option<Sort>,
     /// A column to count the matching rows by, such as a pod's Status; one
     /// the list lacks counts nothing.
@@ -99,20 +100,27 @@ pub struct ListQuery {
     /// The counts of `count_by` come before it, so the values it drops keep
     /// theirs; a column the list lacks keeps every row.
     pub values: Option<ColumnValues>,
+    /// The sequence also holds a caption before the rows of each health, while the order is the
+    /// worst first and there are two healths or more, and a second line under a row that fails or
+    /// waits, for which the core reads why. A list is annotated or not for its life.
+    pub annotated: bool,
 }
 
-/// The rows grouped by the text of a column: the groups in the natural
-/// order of their values, runs of ASCII digits by their value and ASCII
-/// letters folded, the empty value last, and the rows of each group in
-/// the query's sort.
+/// The rows grouped by the text of a column, the rows of each group in the
+/// query's sort. The groups of the Workload column stand in the query's order
+/// by the cells of their workload's row, those of any other column in the
+/// natural order of their values, runs of ASCII digits by their value and
+/// ASCII letters folded, the empty value last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Grouping {
     /// A column name from [`ListBatch::columns`].
     pub column: String,
-    /// The values of the groups the window skips. Their rows still count
-    /// in `total`, in `counts` and in their group's `rows`; a value no
-    /// group has does nothing.
-    pub collapsed: Vec<String>,
+    /// Groups start closed, as a workload's, or open, as a namespace's.
+    pub closed: bool,
+    /// The ids of the groups that are the other way round. The rows of a
+    /// closed group still count in `total`, in `counts` and in their group's
+    /// `rows`; an id no group has does nothing.
+    pub toggled: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -132,8 +140,8 @@ pub struct Sort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct SubscriptionId(pub u32);
 
-/// `start` and `end` index the rows a window reads: every matching row,
-/// or with `group_by` those of the groups not collapsed, in group order.
+/// `start` and `end` index the items of the list's sequence: its captions,
+/// its groups and the rows, those of closed groups aside, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SetWindow {
     pub id: SubscriptionId,
@@ -148,6 +156,10 @@ pub struct SetWindow {
     /// while a metric column is drawn or sorted by. Only then are the
     /// namespaces of the window's rows polled (ARCHITECTURE 3.6).
     pub metrics: bool,
+    /// Whether the list is looked at: the document is visible and the list's editor on screen,
+    /// whatever its columns. While it is not, nothing is read of why its items fail or wait, and
+    /// what it holds stays drawn.
+    pub seen: bool,
 }
 
 /// Changes the view of a list in place: the fields of [`ListQuery`] that
@@ -210,16 +222,25 @@ pub struct ListBatch {
     /// Several changes that arrive while a batch waits for its ack are taken
     /// together, so a batch may skip the numbers between.
     pub view: u32,
-    /// Rows matching the query, in or out of the window, those of collapsed
+    /// Rows matching the query, in or out of the window, those of closed
     /// groups included.
     pub total: u32,
     /// Present in the first batch and whenever the server's columns change.
     pub columns: Option<Vec<Column>>,
-    /// Present when the window's rows or their order changed. The view keeps
-    /// exactly these rows.
+    /// Present when the window's items or their order changed. The view keeps
+    /// exactly these items, and the rows and groups they name.
     pub window: Option<Window>,
-    /// Rows that entered the window or changed.
+    /// Rows of the window that entered it or changed.
     pub upserts: Vec<Row>,
+    /// Groups of the window that entered it or changed; the whole list of
+    /// groups is never sent.
+    pub groups: Vec<RowGroup>,
+    /// The whole sequence, present in the first batch and whenever it changes.
+    pub runs: Option<Vec<Run>>,
+    /// The largest CPU and Memory among the workloads' groups where the list
+    /// is grouped by Workload, else among its rows; present with the first
+    /// sample of any and whenever either changes.
+    pub largest: Option<Largest>,
     /// The state of the rows the list shows: the least ready of the parts
     /// whose rows it holds, a part that has listed and waits for a watch
     /// counting as `stale`. While it holds no part's rows, the least ready
@@ -234,11 +255,6 @@ pub struct ListBatch {
     /// With `count_by`: the matching rows per value of that column, present
     /// in the first batch and whenever a count changes.
     pub counts: Option<Vec<ValueCount>>,
-    /// With `group_by`: the groups that hold matching rows, in group order,
-    /// present once the list has the column and whenever a group appears,
-    /// disappears or moves, or its rows or counts change. Empty once the
-    /// list no longer has the column.
-    pub groups: Option<Vec<RowGroup>>,
     /// For a list with metric columns: whether their samples arrive,
     /// present once a scope has answered or failed, and whenever it
     /// changes. Before a scope has answered, a list says the failure its
@@ -334,23 +350,123 @@ pub struct ValueCount {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// A group of a list's sequence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct RowGroup {
-    /// The column's text; empty for the rows that have none.
-    pub value: String,
-    /// The group's matching rows, collapsed or not.
+    /// The column's text, empty for the rows that have none, and of the
+    /// Workload column the workload, as `Deployment.apps/payments/api`: what
+    /// [`Grouping::toggled`] names.
+    pub id: String,
+    /// The group's matching rows, open or closed.
     pub rows: u32,
     /// With `count_by`: the group's rows per value of that column, counted
     /// before `values` drops any and ordered as the list's counts are,
     /// largest first; empty without it.
     pub counts: Vec<ValueCount>,
+    /// With the Workload column: the workload the group is of.
+    pub workload: Option<Workload>,
+}
+
+/// The workload of a group, over the pods the labels and the text keep,
+/// whatever `values` drops.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Workload {
+    /// The workload as a row of the list's own columns, its id the group's.
+    pub row: Row,
+    /// What it opens: the Deployment, StatefulSet, …; the pod itself where
+    /// nothing owns it; none for static pods of one name on several nodes.
+    pub object: Option<ObjectRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Window {
-    /// An index into the rows the window reads, as in [`SetWindow`].
+    /// An index into the items, as in [`SetWindow`].
     pub start: u32,
-    pub ids: Vec<RowId>,
+    pub items: Vec<Item>,
+}
+
+impl Window {
+    /// The rows among its items, in their order.
+    pub fn rows(&self) -> impl Iterator<Item = &RowId> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Row(id) => Some(id),
+            Item::Group { .. } | Item::Caption { .. } => None,
+        })
+    }
+}
+
+/// One item of a list's sequence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum Item {
+    Row(RowId),
+    /// The header of a group, by its [`RowGroup::id`], whose rows follow it
+    /// where it is open.
+    Group {
+        group: String,
+        open: bool,
+    },
+    /// What stands before the rows, or the groups, of one health.
+    Caption {
+        caption: RowHealth,
+    },
+}
+
+/// What kind of item a [`Run`] is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemKind {
+    Caption,
+    Group,
+    Row,
+}
+
+/// Alike items one after another in the sequence, which say the height of each
+/// before it loads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Run {
+    pub of: ItemKind,
+    /// Each has a second line, as a row that fails or waits does in an
+    /// annotated list.
+    pub lined: bool,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Largest {
+    /// Nanocores.
+    pub cpu: i64,
+    /// Bytes.
+    pub memory: i64,
+}
+
+/// The health of a row, the worst first, which is the order they sort in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RowHealth {
+    Failing,
+    Pending,
+    Healthy,
+    Finished,
+}
+
+/// How the pods of a workload stand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PodCounts {
+    pub failing: u32,
+    pub pending: u32,
+    pub healthy: u32,
+    pub finished: u32,
+}
+
+/// The second line of a row that fails or waits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Why {
+    /// The Status of the pod it speaks of; none where the row is that pod, or where it speaks of
+    /// no pod but of the events of a workload that is short of them.
+    pub status: Option<String>,
+    /// None until it is read, and where it could not be.
+    pub said: Option<String>,
 }
 
 /// `context/namespace/name`, or `context/name` for cluster-scoped objects.
@@ -377,6 +493,12 @@ pub struct Row {
     pub generated: Option<u32>,
     /// One per column; null in Age columns.
     pub cells: Vec<Cell>,
+    /// How the pods of a workload stand: of a workload's row, and of a row of
+    /// a Deployment, a StatefulSet, a DaemonSet or a ReplicaSet that wants
+    /// pods.
+    pub pods: Option<PodCounts>,
+    /// Present where the row's second line speaks of a pod.
+    pub why: Option<Why>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -416,10 +538,12 @@ pub enum ColumnKind {
     Cpu,
     /// Measured memory, an integer of bytes; null without a sample.
     Memory,
-    /// What a list of a kind that owns pods says of the health of each row, as `failing` where
-    /// one of its pods fails, `pending` where one waits or the row's Ready is short, else
-    /// `healthy`; the list's health column, which nothing draws.
+    /// The health of each row, a [`RowHealth`] as text, empty where it is not known: the list's
+    /// health column, which nothing draws.
     Health,
+    /// The workload a pod is part of, as `Deployment.apps/payments/api`: a pods list's column to
+    /// group by, which nothing draws.
+    Workload,
     Other,
 }
 

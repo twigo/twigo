@@ -663,6 +663,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     };
     let (sender, mut batches) = mpsc::unbounded_channel();
     let id = core
@@ -675,24 +676,25 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
             start: 0,
             end: u32::MAX,
             metrics: false,
+            seen: true,
         })
         .unwrap();
-    let ids = tokio::time::timeout(WAIT, async {
+    let listed = tokio::time::timeout(WAIT, async {
         loop {
             let batch = batches.recv().await.expect("the list is open");
             window.list_ack(Ack { id, seq: batch.seq }).unwrap();
             if batch.status == ViewState::Ready
-                && let Some(window) = batch.window
+                && let Some(listed) = batch.window
             {
-                return window.ids;
+                return listed;
             }
         }
     })
     .await
     .expect("the list is ready within 30 s");
-    let ids: Vec<String> = ids.into_iter().map(|id| id.0).collect();
-    let mine: Vec<&String> = ids
-        .iter()
+    let mine: Vec<&String> = listed
+        .rows()
+        .map(|id| &id.0)
         .filter(|id| id.contains(&format!("/{namespace}/")))
         .collect();
     assert_eq!(mine, [&format!("{}/{namespace}/p1", cluster.context)]);

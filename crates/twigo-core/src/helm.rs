@@ -62,11 +62,7 @@ pub(crate) async fn list(
         &context,
         &ListQuery {
             space: query.space,
-            gvr: Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "secrets".to_owned(),
-            },
+            gvr: releases(),
             namespaced: true,
             namespaces: query.namespaces.clone(),
             label_selector: None,
@@ -79,6 +75,7 @@ pub(crate) async fn list(
             count_by: query.count_by,
             group_by: query.group_by,
             values: query.values,
+            annotated: false,
         },
     )?;
     let secrets = hub.rows(secrets(context.clone(), query.namespaces)).await?;
@@ -86,6 +83,7 @@ pub(crate) async fn list(
         ITEM,
         Releases::new(secrets, hub.clone(), context),
         spec,
+        None,
         None,
         None,
         send,

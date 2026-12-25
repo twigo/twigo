@@ -15,7 +15,9 @@ import {
   RESOURCES,
   wire,
   type FakeBackend,
+  rowRun,
 } from "@twigo/protocol/testing";
+import { IpcError } from "@twigo/protocol";
 import type { QuickAccessContext, Workbench } from "@twigo/workbench";
 import {
   listed,
@@ -194,7 +196,8 @@ function narrowedTo(statuses: readonly string[]) {
   const found = pods(12, { statuses });
   return listBatch({
     total: found.length,
-    window: { start: 0, ids: found.map(({ id }) => id) },
+    window: { start: 0, items: found.map(({ id }) => id) },
+    runs: [rowRun(found.length)],
     upserts: found,
     counts: [...POD_COUNTS],
   });
@@ -214,8 +217,8 @@ test("a health asks for its values and shows the rows the core answers with, eve
   await settle();
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: FAILING,
+    column: "Health",
+    values: ["failing"],
   });
   act(() => {
     list.push(narrowedTo(FAILING));
@@ -240,9 +243,9 @@ test("All on a list whose URI picks a health asks for every row", async () => {
   await openList(fake, "twigo://prod-eu/list/v1/pods?h=warn");
   const list = fake.stream("list_subscribe");
   expect(health("Pending").getAttribute("aria-pressed")).toBe("true");
-  expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: ["ContainerCreating", "Pending"],
+  expect(list.request.values).toEqual({
+    column: "Health",
+    values: ["pending"],
   });
   fireEvent.click(health("All"));
   await settle();
@@ -443,7 +446,7 @@ test("a list whose space comes back keeps its health and subscribes with that he
       .streams("list_subscribe")
       .slice(before)
       .map(({ request }) => request.values?.values),
-  ).toEqual([["CrashLoopBackOff", "Error", "ImagePullBackOff"]]);
+  ).toEqual([["failing"]]);
   expect(rows().length).toBeGreaterThan(0);
 });
 
@@ -815,6 +818,22 @@ test("a press on the bar of marked rows keeps the list's keys, since nothing the
   );
 });
 
+test("the list keeps free room after its last row while the marks bar floats over its foot", async () => {
+  await openList();
+  const body = () => rows()[0]?.parentElement?.style.height ?? "";
+  const bare = Number.parseInt(body(), 10);
+  const box = () =>
+    within(rows()[0] ?? document.body).getByRole("checkbox", {
+      name: /^(Mark|Unmark) row$/,
+    });
+  fireEvent.click(box());
+  await settle(1);
+  expect(body()).toBe(`${String(bare + 52)}px`);
+  fireEvent.click(box());
+  await settle(1);
+  expect(body()).toBe(`${String(bare)}px`);
+});
+
 test("a row's box marks it, x marks the cursor's row, shift+down marks while moving, and Copy Names copies their names sorted", async () => {
   const writeText = clipboard();
   await openList();
@@ -986,8 +1005,8 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
     text: "api",
   });
   expect(viewed(fake)?.values).toEqual({
-    column: "Status",
-    values: FAILING,
+    column: "Health",
+    values: ["failing"],
   });
 
   fireEvent.click(pinButton("Unpin from the side bar"));
@@ -1030,6 +1049,58 @@ test("a list opens with the text and health of its URI, and keeps what is picked
   expect(pinButton("Unpin from the side bar")).toBeTruthy();
 });
 
+test("a mistyped regex says what is wrong under the field, the rows stay as the last text left them, a sort still sorts them, and a pin keeps that text", async () => {
+  const fake = viewing(createFake());
+  fake.reply("list_set_view", ({ id, view, text }) => {
+    if (text === "/(/")
+      throw new IpcError(
+        "filter.invalid-regex",
+        "the filter /(/ is no regex: regex parse error:\nerror: unclosed group",
+      );
+    queueMicrotask(() => {
+      fake
+        .streams("list_subscribe")
+        .find((each) => each.id === id)
+        ?.push(listBatch({ view, total: rows().length }));
+    });
+    return null;
+  });
+  const workbench = await openList(fake);
+  fireEvent.change(filterField(), { target: { value: "/(" } });
+  await settle();
+  const before = rows().map(nameOf);
+  fireEvent.change(filterField(), { target: { value: "/(/" } });
+  await settle();
+  expect(filterField().getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(
+      filterField().getAttribute("aria-describedby") ?? "",
+    )?.textContent,
+  ).toContain("unclosed group");
+  expect(
+    screen.getAllByRole("status").map((said) => said.textContent),
+  ).toContainEqual(expect.stringContaining("unclosed group"));
+  expect(rows().map(nameOf)).toEqual(before);
+  fireEvent.click(
+    within(screen.getByRole("columnheader", { name: "Age" })).getByRole(
+      "button",
+    ),
+  );
+  await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    text: "/(",
+    sort: { column: "Age" },
+  });
+  expect(filterField().getAttribute("aria-invalid")).toBe("true");
+  fireEvent.click(pinButton("Pin to the side bar"));
+  await settle();
+  expect(pins(workbench)[0]?.uri).toContain("q=%2F%28");
+  expect(pins(workbench)[0]?.uri).not.toContain("q=%2F%28%2F");
+  fireEvent.change(filterField(), { target: { value: "" } });
+  await settle();
+  expect(filterField().getAttribute("aria-invalid")).toBeNull();
+});
+
 test("under StrictMode a list keeps what is picked in it as its space comes back, and takes its URI's once closed", async () => {
   const uri = "twigo://prod-eu/list/v1/pods?h=error";
   configure({ reactStrictMode: true });
@@ -1068,16 +1139,20 @@ const PODS_URI = "twigo://prod-eu/list/v1/pods";
 const NAME_AND_STATUS = [
   { name: "Name", kind: "string", priority: 0 },
   { name: "Status", kind: "string", priority: 0 },
+  { name: "Health", kind: "health", priority: 1 },
 ] as const;
 const podsBatch = (crashing: number, first = false) =>
   listBatch({
     total: 3 + crashing,
     columns: first ? [...NAME_AND_STATUS] : null,
-    window: first ? { start: 0, ids: ["a", "b", "c"] } : null,
-    upserts: first ? ["a", "b", "c"].map((id) => row(id, [id, "Running"])) : [],
+    window: first ? { start: 0, items: ["a", "b", "c"] } : null,
+    runs: first ? [rowRun(3)] : null,
+    upserts: first
+      ? ["a", "b", "c"].map((id) => row(id, [id, "Running", "healthy"]))
+      : [],
     counts: [
-      { value: "Running", count: 3 },
-      ...(crashing > 0 ? [{ value: "CrashLoopBackOff", count: crashing }] : []),
+      { value: "healthy", count: 3 },
+      ...(crashing > 0 ? [{ value: "failing", count: crashing }] : []),
     ],
   });
 

@@ -8,6 +8,11 @@ export const MIN_WIDTH = 48;
 const CELL_PADDING = 16;
 const HEADER_PADDING = 33;
 
+/** The width of a column that shows `content` px whole. */
+export function columnWidth(content: number): number {
+  return Math.ceil(content + CELL_PADDING);
+}
+
 /**
  * The width that shows a column's header and every rendered cell whole.
  * It measures a copy of each cell's content and of the header's title laid
@@ -18,7 +23,11 @@ export function fitWidth(grid: HTMLElement, column: string): number {
   const id = CSS.escape(column);
   const measured = [
     ...[...grid.querySelectorAll<HTMLElement>(`[data-fit="${id}"]`)].map(
-      (content) => ({ copy: natural(content), padding: CELL_PADDING }),
+      (content) => ({
+        copy: natural(content),
+        // What a child's first cell leaves before its content.
+        padding: CELL_PADDING + Number(content.dataset.inset ?? 0),
+      }),
     ),
     ...[...grid.querySelectorAll<HTMLElement>(`[data-fit-header="${id}"]`)].map(
       (title) => ({ copy: natural(title), padding: HEADER_PADDING }),

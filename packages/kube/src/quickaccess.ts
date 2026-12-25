@@ -31,7 +31,7 @@ import {
   type RecentEditor,
   type Workbench,
 } from "@twigo/workbench";
-import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
+import { cellTone, IN_FLIGHT, wordColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import {
   NOT_LISTED_YET,
@@ -349,8 +349,8 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
 const MATCHES = 30;
 
 /**
- * The first rows of what `where` reads whose names hold `filter`, which Rust
- * filters as the live upstream serves them.
+ * The first rows by name of what `where` reads whose names hold `filter`,
+ * which Rust filters as the live upstream serves them.
  */
 export function firstByName(
   backend: Backend,
@@ -363,6 +363,7 @@ export function firstByName(
       ...where,
       text: text === "" ? null : text,
       nameOnly: true,
+      sort: { column: "Name", descending: false },
     }),
     rows: MATCHES,
   });
@@ -635,7 +636,7 @@ export function resourceProvider(
         snapshot.columns.findIndex((candidate) => candidate.name === column);
       const name = at("Name");
       const namespace = at("Namespace");
-      const status = statusColumn(PODS);
+      const status = wordColumn(PODS);
       const statusAt = at(status);
       const pods = snapshot.rows.map((row) => {
         const { id } = row;
@@ -689,6 +690,7 @@ export function resourceProvider(
         columns: pick.columns,
         row: pick.row,
         reveal: true,
+        sought: true,
       });
       editors.open(uri, { preview: true, side });
     },

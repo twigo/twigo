@@ -10,7 +10,8 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
-import { DataGrid } from "./DataGrid";
+import { DataGrid, type DataGridProps } from "./DataGrid";
+import { CAPTION_HEIGHT, LINE_HEIGHT, ROW_HEIGHT } from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -68,19 +69,30 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
   }),
 );
 
-function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
+type Listed = GridItem<Pod, string> & { readonly lined?: boolean };
+
+function sizeOf(item: Listed | undefined): number {
+  if (item?.type === "caption") return CAPTION_HEIGHT;
+  return ROW_HEIGHT + (item?.type === "row" && item.lined ? LINE_HEIGHT : 0);
+}
+
+function list(items: readonly (Listed | undefined)[]) {
   return {
-    length: items.length,
+    runs: items.map((item) => ({
+      count: 1,
+      size: sizeOf(item),
+      lined: item?.lined === true,
+    })),
     item: (index: number) => items[index],
     indexOf: (id: string) => items.findIndex((item) => item?.id === id),
   };
 }
 
-function scrollable(rows: number): HTMLElement {
-  const element = screen.getByRole("grid");
+function scrollable(rows: number, beyond = 0): HTMLElement {
+  const element = screen.queryByRole("treegrid") ?? screen.getByRole("grid");
   Object.defineProperty(element, "scrollHeight", {
     configurable: true,
-    value: 28 + rows * 24,
+    value: 28 + rows * 24 + beyond,
   });
   Object.defineProperty(element, "scrollTo", {
     configurable: true,
@@ -92,42 +104,6 @@ function scrollable(rows: number): HTMLElement {
   return element;
 }
 
-test("a column that descends first sorts descending on a first click and ascending on the next, and others ascend first", () => {
-  const columns = [
-    { id: "Name", title: "Name", width: 200, grow: true },
-    { id: "CPU", title: "CPU", width: 80, descendFirst: true },
-  ];
-  const sorter = (name: string) =>
-    within(screen.getByRole("columnheader", { name })).getByRole("button");
-  const { handlers, rerender } = grid({
-    columns,
-    sort: { column: "Name", descending: false },
-  });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: true,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: true } });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: false,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: false } });
-  fireEvent.click(sorter("CPU"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "CPU",
-    descending: true,
-  });
-  rerender({ columns, sort: { column: "CPU", descending: true } });
-  fireEvent.click(sorter("Name"));
-  expect(handlers.onSort).toHaveBeenLastCalledWith({
-    column: "Name",
-    descending: false,
-  });
-});
-
 function scroll(element: HTMLElement, top: number) {
   act(() => {
     element.scrollTop = top;
@@ -135,14 +111,14 @@ function scroll(element: HTMLElement, top: number) {
   });
 }
 
-type Props = Partial<Parameters<typeof DataGrid<Pod, string>>[0]>;
+type Props = Partial<Omit<DataGridProps<Pod, string>, "onSort">>;
 
 function grid(overrides: Props = {}) {
   const handlers = {
     onSelect: vi.fn(),
     onActivate: vi.fn(),
     onMark: vi.fn(),
-    onToggleGroup: vi.fn(),
+    onToggle: vi.fn(),
     onResize: vi.fn(),
     onSort: vi.fn(),
   };
@@ -150,7 +126,7 @@ function grid(overrides: Props = {}) {
   const element = (props: Props) => (
     <DataGrid<Pod, string>
       label="Pods"
-      columns={[{ id: "Name", title: "Name", width: 200, grow: true }]}
+      columns={[{ id: "Name", title: "Name", width: 200, fill: true }]}
       widths={{}}
       sort={null}
       query=""
@@ -193,7 +169,7 @@ test("group headers come before their rows, a failing row is a band in its tone,
   expect(rows[2]?.className).toContain("bg-(--band)");
   expect(rows[1]?.hasAttribute("data-tone")).toBe(false);
   fireEvent.click(screen.getByText("edge"));
-  expect(handlers.onToggleGroup).toHaveBeenCalledWith("g:edge");
+  expect(handlers.onToggle).toHaveBeenCalledWith("g:edge");
 });
 
 test("a click selects and opens a row, its box marks it", () => {
@@ -224,7 +200,7 @@ test("the controller moves the cursor, marks as it moves, folds back to the head
   act(() => {
     controller()?.activate();
   });
-  expect(handlers.onToggleGroup).toHaveBeenLastCalledWith("g:auth");
+  expect(handlers.onToggle).toHaveBeenLastCalledWith("g:auth");
 });
 
 test("a marking move from a group header marks the row it lands on, never the header", () => {
@@ -525,7 +501,7 @@ test("a move down scrolls the cursor's row clear of the bottom, a move up clear 
 });
 
 const WITH_AGE = [
-  { id: "Name", title: "Name", width: 200, grow: true },
+  { id: "Name", title: "Name", width: 200, fill: true },
   { id: "Status", title: "Status", width: 120 },
   { id: "Age", title: "Age", width: 64, coverable: true },
 ];
@@ -636,6 +612,34 @@ test("a hovered row's icons show once the pointer rests on it, and only where th
   fireEvent.pointerEnter(rowNamed("api-2"));
   await wait(70);
   expect(icons("api-2")).toEqual([]);
+});
+
+test("a hovered row's icons lie over the free room at the rows' end, which the columns leave once grown to their most", async () => {
+  const two = () => [
+    { id: "logs", label: "Logs", icon: Copy, run: vi.fn() },
+    { id: "shell", label: "Shell", icon: Copy, run: vi.fn() },
+  ];
+  vi.useFakeTimers();
+  const hover = async (most: number) => {
+    grid({
+      columns: [
+        { id: "Name", title: "Name", width: 200 },
+        { id: "Status", title: "Status", width: 120 },
+      ],
+      mosts: { Name: most },
+      cell: nameOnly,
+      inline: two,
+    });
+    act(() => {
+      resize();
+    });
+    fireEvent.pointerEnter(rowNamed("api-2"));
+    await act(() => vi.advanceTimersByTimeAsync(70));
+    return within(rowNamed("api-2")).queryByRole("button", { name: "Logs" });
+  };
+  expect(await hover(340)).not.toBeNull();
+  cleanup();
+  expect(await hover(900)).toBeNull();
 });
 
 test("a row's actions mount only while the pointer, the focus or the cursor is on it", () => {
@@ -828,11 +832,19 @@ test("a header is a column header with a button that sorts, and a double click o
   expect(handlers.onResize).toHaveBeenCalledWith("Name", expect.any(Number));
 });
 
+test("a double click on a column's edge leaves it what it fits at the least", () => {
+  const { handlers } = grid({
+    columns: [{ id: "Name", title: "Name", width: 300, fits: 238 }],
+  });
+  fireEvent.doubleClick(screen.getByRole("separator", { name: "Resize Name" }));
+  expect(handlers.onResize).toHaveBeenCalledWith("Name", 238);
+});
+
 test("the titles of a grid that is neither sorted nor sized are words, with no button and no edge", () => {
   render(
     <DataGrid<Pod, string>
       label="Pods"
-      columns={[{ id: "Name", title: "Name", width: 200, grow: true }]}
+      columns={[{ id: "Name", title: "Name", width: 200, fill: true }]}
       query=""
       {...list(ITEMS)}
       onRange={() => undefined}
@@ -943,7 +955,7 @@ test("loading shows skeleton rows, and an empty grid what its owner gives", () =
   grid({ loading: true });
   expect(document.querySelector("[aria-busy]")).not.toBeNull();
   cleanup();
-  grid({ length: 0, empty: <p>No pods</p> });
+  grid({ ...list([]), empty: <p>No pods</p> });
   expect(screen.getByText("No pods")).toBeTruthy();
 });
 
@@ -1017,7 +1029,7 @@ test("a failing row's band and edge reach what covers its cells: the held first 
 test("a column's note is a quiet mark on its header, said in words to a screen reader, and its click still sorts", () => {
   const { handlers } = grid({
     columns: [
-      { id: "Name", title: "Name", width: 200, grow: true },
+      { id: "Name", title: "Name", width: 200, fill: true },
       { id: "CPU", title: "CPU", width: 80, note: "metrics-server is down" },
     ],
   });
@@ -1041,7 +1053,7 @@ test("a column's note is a quiet mark on its header, said in words to a screen r
 
 test("a header's sort button is the same element with and without a note, so its focus stays", () => {
   const columns = (note?: string) => [
-    { id: "Name", title: "Name", width: 200, grow: true },
+    { id: "Name", title: "Name", width: 200, fill: true },
     { id: "CPU", title: "CPU", width: 80, ...(note && { note }) },
   ];
   const { rerender } = grid({ columns: columns("metrics-server is down") });
@@ -1076,7 +1088,7 @@ test("a header's sort button is the same element with and without a note, so its
 const drawn = (cell: { mock: { calls: readonly [Pod, ...unknown[]][] } }) =>
   cell.mock.calls.map(([row]) => row.name);
 
-const NAME_ONLY = [{ id: "Name", title: "Name", width: 200, grow: true }];
+const NAME_ONLY = [{ id: "Name", title: "Name", width: 200, fill: true }];
 
 test("a scroll that keeps rows in the window draws none of them again, only the rows that enter", () => {
   const cell = vi.fn((row: Pod) => row.name);
@@ -1257,4 +1269,649 @@ test("a row draws again when the cell renderer, its tone or the grid's template 
     "a new tone",
   ).toEqual(shown);
   expect(changes({ widths: { Name: 300 } }), "a new template").toEqual(shown);
+});
+
+const TREE: readonly Listed[] = [
+  { type: "caption", id: "c:failing", text: "Failing" },
+  {
+    type: "row",
+    id: "web",
+    data: { name: "web" },
+    tone: "error",
+    open: true,
+    lined: true,
+  },
+  { type: "row", id: "web-1", data: { name: "web-1" }, child: true },
+  {
+    type: "row",
+    id: "web-2",
+    data: { name: "web-2" },
+    child: true,
+    lined: true,
+  },
+  { type: "caption", id: "c:running", text: "Running" },
+  { type: "row", id: "db", data: { name: "db" }, open: false },
+  { type: "row", id: "solo", data: { name: "solo" } },
+];
+
+const why = (row: Pod) => <span>why {row.name}</span>;
+
+function tree(overrides: Props = {}) {
+  return grid({ ...list(TREE), tree: true, line: why, ...overrides });
+}
+
+const places = () =>
+  screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => [row.style.height, row.style.transform]);
+
+const at = (height: number, top: number) => [
+  `${String(height)}px`,
+  `translateY(${String(top)}px)`,
+];
+
+test("every item takes the height its run gives it, a second line and a caption each their own", () => {
+  tree();
+  expect(places()).toEqual([
+    at(28, 0),
+    at(46, 28),
+    at(24, 74),
+    at(46, 98),
+    at(28, 144),
+    at(24, 172),
+    at(24, 196),
+  ]);
+  expect(screen.getAllByRole("row")[1]?.parentElement?.style.height).toBe(
+    "220px",
+  );
+});
+
+test("an item yet to load takes the height of its run", () => {
+  grid({
+    runs: [{ count: 3, size: 46 }],
+    item: () => undefined,
+    indexOf: () => -1,
+  });
+  expect(places()).toEqual([at(46, 0), at(46, 46), at(46, 92)]);
+});
+
+test("a change of runs moves the items to their new offsets and keeps the scroll position", () => {
+  const { rerender } = grid(list(PODS));
+  const element = scrollable(PODS.length, 22);
+  scroll(element, 960);
+  const offsetOf = (name: string) => rowNamed(name).style.transform;
+  expect(offsetOf("pod-50")).toBe("translateY(1200px)");
+  rerender({
+    runs: [
+      { count: 1, size: 46 },
+      { count: PODS.length - 1, size: ROW_HEIGHT },
+    ],
+  });
+  expect(offsetOf("pod-50")).toBe("translateY(1222px)");
+  expect(element.scrollTop).toBe(960);
+});
+
+test("the cursor steps over a caption both ways, and to an edge lands on the row next to it", () => {
+  const { handlers, controller } = tree({ selected: "web-2" });
+  const moved = (move: () => void) => {
+    handlers.onSelect.mockClear();
+    act(move);
+    return handlers.onSelect.mock.calls.map(([id]) => String(id));
+  };
+  expect(moved(() => controller()?.move(1))).toEqual(["db"]);
+  expect(moved(() => controller()?.move(-1))).toEqual(["web-2"]);
+  expect(moved(() => controller()?.moveToEdge("first"))).toEqual(["web"]);
+  expect(moved(() => controller()?.move(-1))).toEqual([]);
+  expect(moved(() => controller()?.moveToEdge("last"))).toEqual(["solo"]);
+});
+
+test("a caption takes no click and no mark", () => {
+  const { handlers } = tree({ onOpen: vi.fn() });
+  const caption = rowNamed("Failing");
+  fireEvent.click(caption);
+  fireEvent.doubleClick(caption);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  expect(within(caption).queryByRole("checkbox")).toBeNull();
+  expect(caption.hasAttribute("aria-selected")).toBe(false);
+});
+
+test("a move to an item yet to load goes on past it once it turns out to be a caption", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    ...PODS.slice(0, 2),
+    { type: "caption", id: "c:rest", text: "Running" },
+    ...PODS.slice(2, 4),
+  ];
+  const { handlers, controller, rerender } = grid({
+    ...list(items),
+    selected: "p1",
+  });
+  rerender(list(items.map((item, index) => (index === 2 ? undefined : item))));
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  rerender(list(items));
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("p2", {
+    name: "pod-2",
+  });
+});
+
+test("a move up to the first row under a caption brings the caption back under the header", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "caption", id: "c:all", text: "Running" },
+    ...PODS,
+  ];
+  const { controller } = grid({ ...list(items), selected: "p1" });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 48);
+  act(() => {
+    controller()?.move(-1);
+  });
+  expect(element.scrollTop).toBe(0);
+});
+
+test("a move past the first row brings back the caption above it", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "caption", id: "c:all", text: "Running" },
+    ...PODS,
+  ];
+  const { handlers, controller } = grid({ ...list(items), selected: "p0" });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 28);
+  act(() => {
+    controller()?.move(-1);
+  });
+  expect(element.scrollTop).toBe(0);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+});
+
+test("a move that waited for its row brings it into sight at the heights it lands with", () => {
+  const waiting = PODS.map((pod, index) => (index < 30 ? pod : undefined));
+  const { handlers, controller, rerender } = grid(list(waiting));
+  const element = scrollable(PODS.length);
+  act(() => {
+    controller()?.moveToEdge("last");
+  });
+  expect(element.scrollTop).toBe(1828);
+  scrollable(PODS.length, 220);
+  rerender({
+    ...list(PODS),
+    runs: [
+      { count: 10, size: ROW_HEIGHT + LINE_HEIGHT },
+      { count: 90, size: ROW_HEIGHT },
+    ],
+  });
+  expect(handlers.onSelect).toHaveBeenLastCalledWith("p99", { name: "pod-99" });
+  expect(element.scrollTop).toBe(2048);
+});
+
+test("a tree's rows say their level, and its parents whether they are open", () => {
+  tree();
+  expect(screen.getByRole("treegrid")).toBeTruthy();
+  const says = (name: string) => [
+    rowNamed(name).getAttribute("aria-level"),
+    rowNamed(name).getAttribute("aria-expanded"),
+  ];
+  expect(says("web")).toEqual(["1", "true"]);
+  expect(says("web-1")).toEqual(["2", null]);
+  expect(says("db")).toEqual(["1", "false"]);
+  expect(says("solo")).toEqual(["1", null]);
+  cleanup();
+  grid();
+  expect(screen.queryByRole("treegrid")).toBeNull();
+  expect(says("api-1")).toEqual([null, null]);
+});
+
+test("a parent's chevron only opens or closes it, and a click on its row selects and activates it", () => {
+  const onOpen = vi.fn();
+  const { handlers } = tree({ onOpen });
+  const chevron = within(rowNamed("db")).getByRole("button", {
+    name: "Expand",
+  });
+  fireEvent.click(chevron);
+  fireEvent.doubleClick(chevron);
+  expect(handlers.onToggle).toHaveBeenCalledExactlyOnceWith("db");
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(
+    within(rowNamed("web")).getByRole("button", { name: "Collapse" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByText("db"));
+  expect(handlers.onSelect).toHaveBeenCalledWith("db", { name: "db" });
+  expect(handlers.onActivate).toHaveBeenCalledWith("db", { name: "db" });
+});
+
+test("a click on a chevron gives the grid the focus, so that the keys go on once the row leaves the window", () => {
+  tree();
+  const chevron = within(rowNamed("db")).getByRole("button", {
+    name: "Expand",
+  });
+  chevron.focus();
+  fireEvent.click(chevron);
+  expect(document.activeElement).toBe(screen.getByRole("treegrid"));
+});
+
+test("closing the parent of the cursor's row selects the parent, and closing another leaves it", () => {
+  const closed = TREE.filter(
+    (item) => item.type !== "row" || item.child !== true,
+  ).map((item) => (item.id === "web" ? { ...item, open: false } : item));
+  const { handlers, controller, rerender } = tree({
+    selected: "web-2",
+    selectedParent: "web",
+  });
+  const close = (name: string, label: string) => {
+    fireEvent.click(
+      within(rowNamed(name)).getByRole("button", { name: label }),
+    );
+  };
+  close("db", "Expand");
+  expect(rowNamed("web-2").dataset.cursor).toBe("true");
+  close("web", "Collapse");
+  rerender(list(closed));
+  expect(rowNamed("web").dataset.cursor).toBe("true");
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(handlers.onSelect).toHaveBeenLastCalledWith("db", { name: "db" });
+});
+
+test("opening the parent over the selected row leaves that row selected", () => {
+  const { handlers } = tree({ selected: "db-1", selectedParent: "db" });
+  fireEvent.click(
+    within(rowNamed("db")).getByRole("button", { name: "Expand" }),
+  );
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+});
+
+test("Left on a child goes to its parent through the siblings yet to load", () => {
+  const items: readonly GridItem<Pod, string>[] = [
+    { type: "row", id: "web", data: { name: "web" }, open: true },
+    ...PODS.map((pod) => ({ ...pod, child: true as const })),
+  ];
+  const loaded = (from: number) => ({
+    runs: list(items).runs,
+    item: (index: number) => (index >= from ? items[index] : undefined),
+    indexOf: (id: string) => {
+      const index = items.findIndex((item) => item.id === id);
+      return index >= from ? index : -1;
+    },
+  });
+  const { handlers, controller, rerender } = grid({
+    ...loaded(60),
+    tree: true,
+    selected: "p80",
+  });
+  const element = scrollable(PODS.length, 28);
+  scroll(element, 1500);
+  act(() => {
+    controller()?.collapse?.();
+  });
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  const once = element.scrollTop;
+  expect(once).toBeLessThan(1500);
+  rerender(loaded(30));
+  expect(element.scrollTop).toBeLessThan(once);
+  expect(handlers.onSelect).not.toHaveBeenCalled();
+  rerender(loaded(0));
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
+  expect(element.scrollTop).toBe(0);
+});
+
+test("a right click on a caption opens no menu", () => {
+  const menu = [[{ id: "delete", label: "Delete", run: vi.fn() }]];
+  tree({ selected: "web", menu });
+  fireEvent.contextMenu(screen.getByText("Failing"));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("a hovered lined row's icons lie over its first line", async () => {
+  vi.useFakeTimers();
+  tree({
+    columns: WITH_AGE,
+    cell: nameOnly,
+    inline: () => [{ id: "logs", label: "Logs", icon: Copy, run: vi.fn() }],
+  });
+  const over = async (name: string) => {
+    fireEvent.pointerEnter(rowNamed(name));
+    await act(() => vi.advanceTimersByTimeAsync(70));
+    const icons = within(rowNamed(name))
+      .getByRole("button", { name: "Logs" })
+      .closest<HTMLElement>("[style]");
+    fireEvent.pointerLeave(rowNamed(name));
+    return icons?.style.bottom;
+  };
+  expect(await over("web")).toBe("22px");
+  expect(await over("solo")).toBe("0px");
+});
+
+test("a child's first cell starts under its parent's name, and the chevrons stand in the marks' column", () => {
+  tree({ columns: [{ id: "Name", title: "Name", width: 200, lead: 20 }] });
+  const padding = (name: string) =>
+    rowNamed(name).querySelector<HTMLElement>('[data-column="Name"]')?.style
+      .paddingLeft;
+  expect(padding("web")).toBe("");
+  expect(padding("web-1")).toBe("28px");
+  expect(padding("solo")).toBe("");
+  const inMarks = (name: string) =>
+    [...rowNamed(name).querySelectorAll("[data-mark] button")].map((button) =>
+      button.getAttribute("aria-label"),
+    );
+  expect(inMarks("web")).toEqual(["Collapse"]);
+  expect(inMarks("web-1")).toEqual(["Mark row"]);
+});
+
+test("Right opens a closed parent, Left closes an open one, and Left on a child goes to its parent", () => {
+  const { handlers, controller } = tree({ selected: "db" });
+  act(() => {
+    controller()?.collapse?.();
+  });
+  expect(handlers.onToggle).not.toHaveBeenCalled();
+  act(() => {
+    controller()?.expand?.();
+  });
+  expect(handlers.onToggle).toHaveBeenLastCalledWith("db");
+  cleanup();
+
+  const open = tree({ selected: "web-2" });
+  act(() => {
+    open.controller()?.expand?.();
+  });
+  act(() => {
+    open.controller()?.collapse?.();
+  });
+  expect(open.handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
+  expect(open.handlers.onToggle).not.toHaveBeenCalled();
+  act(() => {
+    open.controller()?.collapse?.();
+  });
+  expect(open.handlers.onToggle).toHaveBeenCalledExactlyOnceWith("web");
+});
+
+test("a parent has no box and takes no mark, from X or from a marking move", () => {
+  const { handlers, controller } = tree({ selected: "web" });
+  expect(within(rowNamed("web")).queryByRole("checkbox")).toBeNull();
+  expect(within(rowNamed("web-1")).getByRole("checkbox")).toBeTruthy();
+  act(() => {
+    controller()?.toggleMark?.();
+  });
+  expect(handlers.onMark).not.toHaveBeenCalled();
+  act(() => {
+    controller()?.move(1, true);
+  });
+  expect(handlers.onMark).toHaveBeenLastCalledWith(["web-1"], true);
+  act(() => {
+    controller()?.move(-1, true);
+  });
+  expect(handlers.onMark).toHaveBeenLastCalledWith(["web-1"], true);
+});
+
+test("a lined row holds its second line in a cell under all of its columns, drawn only for lined rows", () => {
+  const line = vi.fn(why);
+  tree({
+    line,
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 200, lead: 20 },
+      { id: "Age", title: "Age", width: 60 },
+    ],
+  });
+  expect(line.mock.calls.map(([row]) => row.name)).toEqual(["web", "web-2"]);
+  const row = rowNamed("web");
+  const second = screen.getByText("why web").closest('[role="gridcell"]');
+  expect(second).toBe(row.lastElementChild);
+  expect(row.style.gridTemplateRows).toBe("24px 22px");
+  expect(rowNamed("web-2").style.gridTemplateRows).toBe("24px 22px");
+  expect(rowNamed("web-1").style.gridTemplateRows).toBe("");
+  const { paddingLeft, width } = (second as HTMLElement).style;
+  expect([paddingLeft, width]).toEqual(["56px", ""]);
+});
+
+test("a column that wraps takes a lined row's second line, in place of the line under the row", () => {
+  tree({
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 200 },
+      { id: "Message", title: "Message", width: 300, fill: true, wraps: true },
+    ],
+  });
+  expect(screen.queryByText("why web")).toBeNull();
+  const lined = rowNamed("web").querySelector('[data-column="Message"]');
+  expect(lined?.className).toContain("row-span-2");
+  const single = rowNamed("db").querySelector('[data-column="Message"]');
+  expect(single?.className).not.toContain("row-span-2");
+});
+
+test("Enter runs what a row's Enter does where that is not what its click does", () => {
+  const onEnter = vi.fn();
+  const { handlers, controller } = grid({ selected: "a1", onEnter });
+  act(() => {
+    controller()?.activate();
+  });
+  expect(onEnter).toHaveBeenCalledWith("a1", { name: "api-1" });
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("api-2"));
+  expect(handlers.onActivate).toHaveBeenCalledWith("a2", { name: "api-2" });
+  expect(onEnter).toHaveBeenCalledTimes(1);
+});
+
+test("while the first column is held, a second line stays in the room the grid shows and carries the row's edge", () => {
+  tree({
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 900 },
+      { id: "Age", title: "Age", width: 100 },
+    ],
+  });
+  act(() => {
+    resize();
+  });
+  const second = screen
+    .getByText("why web")
+    .closest<HTMLElement>('[role="gridcell"]');
+  expect([second?.style.paddingLeft, second?.style.width]).toEqual([
+    "36px",
+    "1000px",
+  ]);
+  const edge = "shadow-[inset_3px_0_0_var(--edge)]";
+  expect(second?.className.split(" ")).toEqual(
+    expect.arrayContaining(["sticky", "left-0", edge]),
+  );
+  for (const cell of [
+    rowNamed("web").querySelector("[data-mark]"),
+    rowNamed("web").querySelector('[data-column="Name"]'),
+  ])
+    expect(cell?.className.split(" ")).toContain("self-stretch");
+});
+
+test("a column grows from its width to its most, one that fills takes what is left, and a dragged width is fixed", () => {
+  const columns = [
+    { id: "Name", title: "Name", width: 200 },
+    { id: "Status", title: "Status", width: 120 },
+  ];
+  const mosts = { Name: 340 };
+  const tracks = () => rowNamed("gateway-1").style.gridTemplateColumns;
+  const { rerender } = grid({ columns, mosts, cell: nameOnly });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px minmax(0px, 1fr) 32px",
+  );
+  rerender({ widths: { Name: 250 } });
+  expect(tracks()).toBe("28px 250px 120px minmax(0px, 1fr) 32px");
+  cleanup();
+
+  const filled = grid({
+    mosts,
+    cell: nameOnly,
+    columns: [
+      ...columns,
+      { id: "Message", title: "Message", width: 300, fill: true },
+    ],
+  });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px minmax(300px, 1fr) 32px",
+  );
+  filled.rerender({ widths: { Message: 400 } });
+  expect(tracks()).toBe(
+    "28px minmax(200px, 340px) 120px 400px minmax(0px, 1fr) 32px",
+  );
+});
+
+test("in a list with an order of its own a third click on a title gives it back, whichever way the column starts", () => {
+  const columns = [
+    { id: "Name", title: "Name", width: 200 },
+    { id: "CPU", title: "CPU", width: 80, descendFirst: true },
+  ];
+  const sorter = (name: string) =>
+    within(screen.getByRole("columnheader", { name })).getByRole("button");
+  const { handlers, rerender } = grid({ columns });
+  for (const [column, directions] of [
+    ["Name", [false, true]],
+    ["CPU", [true, false]],
+  ] as const) {
+    for (const descending of [...directions, undefined]) {
+      fireEvent.click(sorter(column));
+      const sort = descending === undefined ? null : { column, descending };
+      expect(handlers.onSort).toHaveBeenLastCalledWith(sort);
+      rerender({ sort });
+    }
+  }
+});
+
+function shrinking(overrides: Props) {
+  const view = grid({ ...list(PODS), ...overrides });
+  const element = scrollable(PODS.length, overrides.endRoom ?? 40);
+  let height = 600;
+  Object.defineProperty(element, "clientHeight", {
+    configurable: true,
+    get: () => height,
+  });
+  act(() => {
+    resize();
+  });
+  return {
+    ...view,
+    element,
+    to(next: number) {
+      height = next;
+      act(() => {
+        resize();
+      });
+      return element.scrollTop;
+    },
+  };
+}
+
+test("a grid that grows shorter keeps the cursor's row that was in sight, moving no more than needed", () => {
+  const fits = shrinking({ selected: "p2" });
+  expect(fits.to(300)).toBe(0);
+  cleanup();
+
+  const cut = shrinking({ selected: "p20" });
+  expect(cut.to(300)).toBe(232);
+  expect(cut.to(600)).toBe(232);
+  cleanup();
+
+  const away = shrinking({ selected: "p90" });
+  expect(away.to(300)).toBe(0);
+  cleanup();
+
+  const hidden = shrinking({ selected: "p20" });
+  expect(hidden.to(0)).toBe(0);
+  cleanup();
+
+  const steps = shrinking({ selected: "p20" });
+  expect(steps.to(560)).toBe(0);
+  expect(steps.to(500)).toBe(32);
+  expect(steps.to(20)).toBe(480);
+  cleanup();
+
+  const above = shrinking({ selected: "p2" });
+  scroll(above.element, 960);
+  expect(above.to(300)).toBe(960);
+});
+
+test("a grid that grows shorter stays where it is once the cursor's row is gone", () => {
+  const gone = shrinking({ selected: "p20" });
+  gone.rerender(list(PODS.filter(({ id }) => id !== "p20")));
+  expect(gone.to(300)).toBe(0);
+});
+
+test("room asked for at the end is free after the last item, which a move to it keeps clear", () => {
+  const { controller } = grid({ ...list(PODS), selected: "p98", endRoom: 40 });
+  const element = scrollable(PODS.length, 40);
+  expect(screen.getAllByRole("row")[1]?.parentElement?.style.height).toBe(
+    "2440px",
+  );
+  act(() => {
+    controller()?.move(1);
+  });
+  expect(element.scrollTop).toBe(1868);
+});
+
+test("room that comes at the end keeps the cursor's row above it", () => {
+  const { element, rerender } = shrinking({ selected: "p22" });
+  rerender({ endRoom: 40 });
+  expect(element.scrollTop).toBe(20);
+});
+
+test("a scroll through parents and lined rows draws none of those already drawn", () => {
+  const items: readonly Listed[] = Array.from({ length: 120 }, (_, index) => ({
+    type: "row",
+    id: `r${String(index)}`,
+    data: { name: `row-${String(index)}` },
+    ...(index % 3 === 0 ? { open: true } : { child: true as const }),
+    lined: index % 2 === 0,
+  }));
+  const cell = vi.fn((row: Pod) => row.name);
+  const line = vi.fn(why);
+  grid({ ...list(items), tree: true, columns: NAME_ONLY, cell, line });
+  const before = drawn(cell);
+  expect(before.length).toBeGreaterThan(8);
+  cell.mockClear();
+  line.mockClear();
+  scroll(scrollable(items.length, 2000), 200);
+  const after = drawn(cell);
+  expect(after.length).toBeGreaterThan(0);
+  expect(after.filter((name) => before.includes(name))).toEqual([]);
+  expect(drawn(line).filter((name) => before.includes(name))).toEqual([]);
+});
+
+test("a parent or a lined row draws again only when what it shows changes", () => {
+  const cell = vi.fn((row: Pod) => row.name);
+  const { rerender } = tree({
+    columns: NAME_ONLY,
+    cell,
+    selected: "solo",
+  });
+  let now: Props = {};
+  const changes = (more: Props) => {
+    cell.mockClear();
+    now = { ...now, ...more };
+    rerender(now);
+    return drawn(cell);
+  };
+  const changed = (id: string, to: Partial<{ open: boolean; data: Pod }>) =>
+    list(
+      TREE.map((item) =>
+        item.type === "row" && item.id === id ? { ...item, ...to } : item,
+      ),
+    );
+
+  expect(changes(list(TREE))).toEqual([]);
+  expect(changes(changed("db", { open: true }))).toEqual(["db"]);
+  expect(changes(changed("web", { data: { name: "web" } }))).toEqual([
+    "web",
+    "db",
+  ]);
+  expect(changes({ selected: "web" })).toEqual(["web", "solo"]);
+  expect(changes({ onSelect: vi.fn(), onToggle: vi.fn() })).toEqual([]);
 });

@@ -52,26 +52,39 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   page,
 }) => {
   await openList(page, "pods");
-  const grid = page.getByRole("grid", { name: "Pods" });
-  await expect(grid.getByRole("row", { name: /ticker-/ })).toBeVisible();
-  await expect(grid.getByRole("row", { name: /^Mark row web / })).toBeVisible();
+  const grid = page.getByRole("treegrid", { name: "Pods" });
+  const ticker = grid.getByRole("row", { name: /Deployment ticker / });
+  const web = grid.getByRole("row", { name: /Pod web / });
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeVisible();
+  // A cell taller than its row takes the pointer from the row above.
+  const taller = await grid.locator("[data-column]").evaluateAll(
+    (cells) =>
+      cells.filter((cell) => {
+        const row = cell.closest('[role="row"]') ?? cell;
+        const [inner, outer] = [cell, row].map((box) =>
+          box.getBoundingClientRect(),
+        );
+        return inner && outer && inner.height > outer.height;
+      }).length,
+  );
+  expect(taller).toBe(0);
 
   const filter = page.getByRole("textbox", { name: "Filter rows" });
   await filter.fill("tick");
-  await expect(grid.getByRole("row", { name: /ticker-/ })).toBeVisible();
-  await expect(grid.getByRole("row", { name: /^Mark row web / })).toBeHidden();
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeHidden();
 
   await filter.fill("/(?=a)/");
-  await expect(page.getByText("Could not load pods")).toBeVisible();
-  await expect(
-    page.getByText(
-      /look-around, including look-ahead and look-behind, is not supported/,
-    ),
-  ).toBeVisible();
-  await expect(page.getByText("filter.invalid-regex")).toBeVisible();
+  await expect(filter).toHaveAttribute("aria-invalid", "true");
+  await expect(filter).toHaveAccessibleDescription(
+    /look-around, including look-ahead and look-behind, is not supported/,
+  );
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeHidden();
 
   await page.getByRole("button", { name: "Clear filter rows" }).click();
-  await grid.getByRole("row", { name: /^Mark row web / }).click();
+  await web.click();
   const details = page.getByRole("complementary", { name: "Pod details" });
   await expect(details.getByRole("heading", { name: "Pod web" })).toBeVisible();
   await expect(details.getByRole("group", { name: "Verdict" })).toHaveText(
@@ -220,7 +233,11 @@ test("a scale asks, scales and is undone", async ({ page }) => {
 test("a shell runs what is typed", async ({ page }) => {
   await setType(page, "Staging");
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row ticker-/ }).click();
+  await page
+    .getByRole("row", { name: /Deployment ticker / })
+    .getByRole("button", { name: "Expand" })
+    .click();
+  await page.getByRole("row", { level: 2 }).click();
   await page.getByRole("button", { name: "Shell" }).click();
   const confirm = page.getByRole("dialog", {
     name: /^Open a shell in container ticker of pod ticker-/,
@@ -241,7 +258,7 @@ test("a shell runs what is typed", async ({ page }) => {
 test("a container with no shell gets one beside it", async ({ page }) => {
   await setType(page, "Staging");
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row web / }).click();
+  await page.getByRole("row", { name: /Pod web / }).click();
   await page.getByRole("button", { name: "Shell" }).click();
   await page
     .getByRole("dialog", { name: /^Open a shell in container dns of pod web/ })
@@ -276,7 +293,7 @@ test("a container with no shell gets one beside it", async ({ page }) => {
 
 test("a forward is reached from outside", async ({ page, request }) => {
   await openList(page, "pods");
-  await page.getByRole("row", { name: /^Mark row web / }).click();
+  await page.getByRole("row", { name: /Pod web / }).click();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.getByRole("option", { name: /^web 8080/ }).click();
 
@@ -296,8 +313,8 @@ test("a forward is reached from outside", async ({ page, request }) => {
 test("a reload lists again", async ({ page }) => {
   await openList(page, "pods");
   const rows = page
-    .getByRole("grid", { name: "Pods" })
-    .getByRole("row", { name: /^Mark row / });
+    .getByRole("treegrid", { name: "Pods" })
+    .getByRole("row", { name: /^Expand / });
   await expect(rows).toHaveCount(2);
   await reload(page);
   await expect(rows).toHaveCount(2);

@@ -1,6 +1,8 @@
 import type { Column, Gvr } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
-import { columnRule } from "../columns";
+import { columnRule, startHidden, WORKLOAD_COLUMN } from "../columns";
+import { groupedBy, type ListPreset } from "../presets";
+import { drawnAsPods, PODS_COLUMN } from "./drawn";
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -46,17 +48,30 @@ function key(space: string, { group, resource }: Gvr): string {
 }
 
 /**
- * The column choices a query carries, which its text filter reads: none
- * without a text, since they then change no rows, and none of a measure's
- * column, which the filter never reads.
+ * The column choices a query carries, which its text filter reads: the
+ * person's over the columns the kind starts without, none without a text,
+ * since they then change no rows, and none of a measure's column, which the
+ * filter never reads. A choice of Pods is one of the columns it stands for.
  */
 export function readColumns(
-  columns: Readonly<Record<string, boolean>>,
+  gvr: Gvr,
+  preset: ListPreset,
   measured: ReadonlySet<string>,
   text: string,
 ): Record<string, boolean> | null {
-  const choices = Object.entries(columns).filter(
-    ([name]) => !measured.has(name),
+  const { columns } = preset;
+  const pods = drawnAsPods(gvr, groupedBy(gvr, preset) === WORKLOAD_COLUMN);
+  const choices = Object.entries({
+    ...Object.fromEntries(startHidden(gvr).map((name) => [name, false])),
+    ...columns,
+    ...Object.fromEntries(
+      pods.map((name) => [name, columns[PODS_COLUMN] ?? true]),
+    ),
+  }).filter(
+    ([name, shown]) =>
+      !measured.has(name) &&
+      !(name === PODS_COLUMN && pods.length > 0) &&
+      !(shown && pods.includes(name)),
   );
   return text !== "" && choices.length > 0 ? Object.fromEntries(choices) : null;
 }

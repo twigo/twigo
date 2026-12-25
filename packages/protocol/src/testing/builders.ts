@@ -9,6 +9,8 @@ import type {
   KeybindingsFile,
   Plan,
   Row,
+  RowHealth,
+  Run,
   Settings,
   Space,
   UserFileText,
@@ -111,6 +113,7 @@ export const POD_COLUMNS: readonly Column[] = [
   { name: "Node", kind: "string", priority: 1 },
   { name: "Nominated Node", kind: "string", priority: 1 },
   { name: "Readiness Gates", kind: "string", priority: 1 },
+  { name: "Health", kind: "health", priority: 1 },
 ];
 
 export function row(
@@ -124,6 +127,8 @@ export function row(
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
     cells: [...cells],
+    pods: null,
+    why: null,
     ...rest,
   };
 }
@@ -159,7 +164,18 @@ export function podRow(
     node,
     "<none>",
     "<none>",
+    podHealth(status, ready),
   ]);
+}
+
+/** The health the core says of a pod of the Statuses the fixtures print. */
+export function podHealth(status: string, ready: string): RowHealth {
+  if (["Completed", "Succeeded", "ExitCode:0"].includes(status))
+    return "finished";
+  if (status === "Pending" || status === "ContainerCreating") return "pending";
+  if (status !== "Running") return "failing";
+  const [up, all] = ready.split("/");
+  return up === all ? "healthy" : "pending";
 }
 
 export function listBatch(
@@ -172,10 +188,17 @@ export function listBatch(
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
     ...rest,
   };
+}
+
+/** A run of `count` rows without a second line. */
+export function rowRun(count: number): Run {
+  return { of: "row", lined: false, count };
 }
 
 export function firstBatch(
@@ -186,8 +209,9 @@ export function firstBatch(
   return listBatch({
     total: rows.length,
     columns: [...columns],
-    window: { start: 0, ids: rows.map(({ id }) => id) },
+    window: { start: 0, items: rows.map(({ id }) => id) },
     upserts: [...rows],
+    runs: rows.length > 0 ? [rowRun(rows.length)] : [],
     ...rest,
   });
 }

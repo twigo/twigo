@@ -1,6 +1,6 @@
 import { isHelmList, showsRows, type Gvr } from "@twigo/protocol";
 import type { PlaceNumbers, Workbench } from "@twigo/workbench";
-import { byHealth, HEALTH, statusColumn, type Health } from "../columns";
+import { byHealth, healthWords, type Health } from "../columns";
 import { kindKey, PODS } from "../kinds";
 import type { ListStatuses } from "../list/listStatus";
 import type { ListServices } from "../services";
@@ -55,13 +55,12 @@ export function tallyNumbers(
   { total, counts, stale }: Read,
   narrowed?: Health,
 ): PlaceNumbers {
-  const column = statusColumn(gvr);
-  const by = column === undefined ? undefined : byHealth(gvr, column, counts);
+  const by = byHealth(counts);
   const marked = (narrowed ? [narrowed] : (["error", "warn"] as const))
     .map((health) => ({
       tone: health,
-      count: by?.[health].count ?? 0,
-      word: HEALTH[health].name,
+      count: by[health],
+      word: healthWords(gvr)[health]?.name ?? health,
     }))
     .find(({ count }) => count > 0);
   return {

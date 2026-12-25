@@ -6,7 +6,7 @@ import {
   type Place,
   type Places,
 } from "@twigo/workbench";
-import { statusColumn } from "../columns";
+import { HEALTH_COLUMN } from "../columns";
 import { servedAs, useResources } from "../discovery";
 import { iconKey, KIND_ICONS } from "../kinds";
 import { readColumns } from "../list/measures";
@@ -47,11 +47,12 @@ export function pinnedPlaces(services: ListServices) {
           labelSelector: input.labels ?? null,
           text: text === "" ? null : text,
           columns: readColumns(
-            presets.get(input.gvr).columns,
+            input.gvr,
+            presets.get(input.gvr),
             measures.get(space, input.gvr),
             text,
           ),
-          countBy: statusColumn(input.gvr),
+          countBy: HEALTH_COLUMN,
         }),
       });
     }

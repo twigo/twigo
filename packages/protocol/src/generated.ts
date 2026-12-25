@@ -392,7 +392,7 @@ priority: number,
  */
 printsDuration?: boolean, };
 
-export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "health" | "other";
+export type ColumnKind = "string" | "integer" | "number" | "boolean" | "date" | "age" | "cpu" | "memory" | "health" | "workload" | "other";
 
 export type ColumnValues = { 
 /**
@@ -1035,10 +1035,11 @@ export type GetValues = { id: SubscriptionId, keys: Array<string>, };
 export type GrantHolds = "holds" | "moved" | "gone";
 
 /**
- * The rows grouped by the text of a column: the groups in the natural
- * order of their values, runs of ASCII digits by their value and ASCII
- * letters folded, the empty value last, and the rows of each group in
- * the query's sort.
+ * The rows grouped by the text of a column, the rows of each group in the
+ * query's sort. The groups of the Workload column stand in the query's order
+ * by the cells of their workload's row, those of any other column in the
+ * natural order of their values, runs of ASCII digits by their value and
+ * ASCII letters folded, the empty value last.
  */
 export type Grouping = { 
 /**
@@ -1046,11 +1047,15 @@ export type Grouping = {
  */
 column: string, 
 /**
- * The values of the groups the window skips. Their rows still count
- * in `total`, in `counts` and in their group's `rows`; a value no
- * group has does nothing.
+ * Groups start closed, as a workload's, or open, as a namespace's.
  */
-collapsed: Array<string>, };
+closed: boolean, 
+/**
+ * The ids of the groups that are the other way round. The rows of a
+ * closed group still count in `total`, in `counts` and in their group's
+ * `rows`; an id no group has does nothing.
+ */
+toggled: Array<string>, };
 
 export type Gvr = { 
 /**
@@ -1185,6 +1190,16 @@ blocked?: Blocked,
 server?: ServerStatus, };
 
 /**
+ * One item of a list's sequence.
+ */
+export type Item = RowId | { group: string, open: boolean, } | { caption: RowHealth, };
+
+/**
+ * What kind of item a [`Run`] is made of.
+ */
+export type ItemKind = "caption" | "group" | "row";
+
+/**
  * The characters one key types; empty where it types none.
  */
 export type KeyMapping = { value: string, withShift: string, 
@@ -1284,6 +1299,16 @@ export type KubeconfigOfferId = number;
 
 export type Label = { key: string, value: string, };
 
+export type Largest = { 
+/**
+ * Nanocores.
+ */
+cpu: number, 
+/**
+ * Bytes.
+ */
+memory: number, };
+
 export type Level = "trace" | "debug" | "info" | "warn" | "error";
 
 export type LevelFilter = "all" | "warn" | "error";
@@ -1301,7 +1326,7 @@ export type ListBatch = { seq: number,
  */
 view: number, 
 /**
- * Rows matching the query, in or out of the window, those of collapsed
+ * Rows matching the query, in or out of the window, those of closed
  * groups included.
  */
 total: number, 
@@ -1310,14 +1335,29 @@ total: number,
  */
 columns: Array<Column> | null, 
 /**
- * Present when the window's rows or their order changed. The view keeps
- * exactly these rows.
+ * Present when the window's items or their order changed. The view keeps
+ * exactly these items, and the rows and groups they name.
  */
 window: Window | null, 
 /**
- * Rows that entered the window or changed.
+ * Rows of the window that entered it or changed.
  */
 upserts: Array<Row>, 
+/**
+ * Groups of the window that entered it or changed; the whole list of
+ * groups is never sent.
+ */
+groups: Array<RowGroup>, 
+/**
+ * The whole sequence, present in the first batch and whenever it changes.
+ */
+runs: Array<Run> | null, 
+/**
+ * The largest CPU and Memory among the workloads' groups where the list
+ * is grouped by Workload, else among its rows; present with the first
+ * sample of any and whenever either changes.
+ */
+largest: Largest | null, 
 /**
  * The state of the rows the list shows: the least ready of the parts
  * whose rows it holds, a part that has listed and waits for a watch
@@ -1336,13 +1376,6 @@ parts?: Parts,
  * in the first batch and whenever a count changes.
  */
 counts: Array<ValueCount> | null, 
-/**
- * With `group_by`: the groups that hold matching rows, in group order,
- * present once the list has the column and whenever a group appears,
- * disappears or moves, or its rows or counts change. Empty once the
- * list no longer has the column.
- */
-groups: Array<RowGroup> | null, 
 /**
  * For a list with metric columns: whether their samples arrive,
  * present once a scope has answered or failed, and whenever it
@@ -1421,7 +1454,8 @@ nameOnly: boolean,
  */
 columns: { [key in string]: boolean } | null, 
 /**
- * Null, or a column the list lacks, sorts by Name.
+ * Null, or a column the list lacks: the worst first, by [`RowHealth`] and a row whose
+ * health is not known last, where the list has a Health column, then by Name; else by Name.
  */
 sort: Sort | null, 
 /**
@@ -1439,7 +1473,13 @@ groupBy: Grouping | null,
  * The counts of `count_by` come before it, so the values it drops keep
  * theirs; a column the list lacks keeps every row.
  */
-values: ColumnValues | null, };
+values: ColumnValues | null, 
+/**
+ * The sequence also holds a caption before the rows of each health, while the order is the
+ * worst first and there are two healths or more, and a second line under a row that fails or
+ * waits, for which the core reads why. A list is annotated or not for its life.
+ */
+annotated: boolean, };
 
 /**
  * What [`FirstRows`] reads, as a list's batch holds it once its parts have settled: `rows` come
@@ -2150,6 +2190,11 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
 installHint: string | null, };
 
 /**
+ * How the pods of a workload stand.
+ */
+export type PodCounts = { failing: number, pending: number, healthy: number, finished: number, };
+
+/**
  * Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).
  */
 export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, } | { "state": "refusedIn", namespaces: Array<string>, error: IpcError, };
@@ -2576,15 +2621,30 @@ generated: number | null,
 /**
  * One per column; null in Age columns.
  */
-cells: Array<Cell>, };
+cells: Array<Cell>, 
+/**
+ * How the pods of a workload stand: of a workload's row, and of a row of
+ * a Deployment, a StatefulSet, a DaemonSet or a ReplicaSet that wants
+ * pods.
+ */
+pods: PodCounts | null, 
+/**
+ * Present where the row's second line speaks of a pod.
+ */
+why: Why | null, };
 
+/**
+ * A group of a list's sequence.
+ */
 export type RowGroup = { 
 /**
- * The column's text; empty for the rows that have none.
+ * The column's text, empty for the rows that have none, and of the
+ * Workload column the workload, as `Deployment.apps/payments/api`: what
+ * [`Grouping::toggled`] names.
  */
-value: string, 
+id: string, 
 /**
- * The group's matching rows, collapsed or not.
+ * The group's matching rows, open or closed.
  */
 rows: number, 
 /**
@@ -2592,12 +2652,32 @@ rows: number,
  * before `values` drops any and ordered as the list's counts are,
  * largest first; empty without it.
  */
-counts: Array<ValueCount>, };
+counts: Array<ValueCount>, 
+/**
+ * With the Workload column: the workload the group is of.
+ */
+workload: Workload | null, };
+
+/**
+ * The health of a row, the worst first, which is the order they sort in.
+ */
+export type RowHealth = "failing" | "pending" | "healthy" | "finished";
 
 /**
  * `context/namespace/name`, or `context/name` for cluster-scoped objects.
  */
 export type RowId = string;
+
+/**
+ * Alike items one after another in the sequence, which say the height of each
+ * before it loads.
+ */
+export type Run = { of: ItemKind, 
+/**
+ * Each has a second line, as a row that fails or waits does in an
+ * annotated list.
+ */
+lined: boolean, count: number, };
 
 /**
  * The text the person sees, to save to a file they choose.
@@ -2715,8 +2795,8 @@ export type SetView = { id: SubscriptionId,
 view: number, text: string | null, columns: { [key in string]: boolean } | null, sort: Sort | null, countBy: string | null, groupBy: Grouping | null, values: ColumnValues | null, };
 
 /**
- * `start` and `end` index the rows a window reads: every matching row,
- * or with `group_by` those of the groups not collapsed, in group order.
+ * `start` and `end` index the items of the list's sequence: its captions,
+ * its groups and the rows, those of closed groups aside, in order.
  */
 export type SetWindow = { id: SubscriptionId, start: number, 
 /**
@@ -2732,7 +2812,13 @@ end: number,
  * while a metric column is drawn or sorted by. Only then are the
  * namespaces of the window's rows polled (ARCHITECTURE 3.6).
  */
-metrics: boolean, };
+metrics: boolean, 
+/**
+ * Whether the list is looked at: the document is visible and the list's editor on screen,
+ * whatever its columns. While it is not, nothing is read of why its items fail or wait, and
+ * what it holds stays drawn.
+ */
+seen: boolean, };
 
 /**
  * Every setting, declared once: Rust reads the file by it, the JSON Schema
@@ -3095,11 +3181,40 @@ value: Value,
  */
 note: Array<Span>, };
 
+/**
+ * The second line of a row that fails or waits.
+ */
+export type Why = { 
+/**
+ * The Status of the pod it speaks of; none where the row is that pod, or where it speaks of
+ * no pod but of the events of a workload that is short of them.
+ */
+status: string | null, 
+/**
+ * None until it is read, and where it could not be.
+ */
+said: string | null, };
+
 export type Window = { 
 /**
- * An index into the rows the window reads, as in [`SetWindow`].
+ * An index into the items, as in [`SetWindow`].
  */
-start: number, ids: Array<RowId>, };
+start: number, items: Array<Item>, };
+
+/**
+ * The workload of a group, over the pods the labels and the text keep,
+ * whatever `values` drops.
+ */
+export type Workload = { 
+/**
+ * The workload as a row of the list's own columns, its id the group's.
+ */
+row: Row, 
+/**
+ * What it opens: the Deployment, StatefulSet, …; the pod itself where
+ * nothing owns it; none for static pods of one name on several nodes.
+ */
+object: ObjectRef | null, };
 
 /**
  * A workload of a space, whose revisions are read once, as the quick pick

@@ -7,7 +7,7 @@ import {
 } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
 import { errorOneLine } from "@twigo/workbench";
-import { statusColumn } from "../columns";
+import { hasHealth } from "../columns";
 import { lostBy, lostIn } from "../connection";
 import { inText, singularTitle } from "../kinds";
 import { stateLabel, stateTone, type ListStatus } from "./listStatus";
@@ -125,11 +125,10 @@ export interface RowCount {
 
 /** The rows of a list whose health does not count them; `kind` is what discovery calls one. */
 export function rowsOf(
-  { status, title, total }: ListStatus,
-  gvr: Gvr,
+  { status, title, total, columns }: ListStatus,
   kind: string | undefined,
 ): RowCount | undefined {
-  if (!showsRows(status) || statusColumn(gvr) !== undefined) return undefined;
+  if (!showsRows(status) || hasHealth(columns)) return undefined;
   return {
     total: total.toLocaleString("en"),
     things:

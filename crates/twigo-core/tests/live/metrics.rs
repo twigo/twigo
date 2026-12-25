@@ -71,6 +71,7 @@ impl List {
             count_by: None,
             group_by: None,
             values: None,
+            annotated: false,
         };
         let id = core
             .list_subscribe(window, query, move |batch| sender.send(batch).is_ok())
@@ -82,6 +83,7 @@ impl List {
                 start: 0,
                 end: 200,
                 metrics: true,
+                seen: true,
             })
             .unwrap();
         List {
@@ -109,7 +111,7 @@ impl List {
                     self.columns = columns;
                 }
                 if let Some(window) = batch.window {
-                    self.ids = window.ids.into_iter().map(|id| id.0).collect();
+                    self.ids = window.rows().map(|id| id.0.clone()).collect();
                 }
                 for row in batch.upserts {
                     self.cells.insert(row.id.0, row.cells);
@@ -339,13 +341,13 @@ async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_i
         .expect("a batch with rows");
     let columns = first.columns.as_ref().expect("the columns come first");
     let memory = columns.iter().position(|c| c.name == "Memory").unwrap();
-    let order = &first.window.as_ref().expect("a window").ids;
+    let order: Vec<_> = first.window.as_ref().expect("a window").rows().collect();
     let values: HashMap<_, _> = first
         .upserts
         .iter()
         .map(|row| (&row.id, used(&row.cells[memory])))
         .collect();
-    let in_order: Vec<Option<i64>> = order.iter().map(|id| values[id]).collect();
+    let in_order: Vec<Option<i64>> = order.iter().map(|id| values[*id]).collect();
     let valued: Vec<i64> = in_order.iter().map_while(|value| *value).collect();
     assert!(valued.len() >= 3, "values in the first rows: {in_order:?}");
     assert!(

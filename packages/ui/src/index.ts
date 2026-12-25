@@ -37,6 +37,7 @@ export * from "./components/error-details";
 export * from "./components/icon-button";
 export * from "./components/key-hints";
 export * from "./components/link-button";
+export * from "./components/measure";
 export * from "./components/meter";
 export * from "./components/pill";
 export * from "./components/property-list";
@@ -44,6 +45,7 @@ export * from "./components/search-field";
 export * from "./components/section";
 export * from "./components/segment-bar";
 export * from "./components/segmented";
+export * from "./components/shares";
 export * from "./components/stat-tile";
 export * from "./components/status-dot";
 export * from "./components/tab-bar";
@@ -58,14 +60,20 @@ export * from "./components/unsaved-mark";
 export * from "./components/tile";
 export * from "./components/trigger";
 export {
-  ACTIONS_WIDTH,
   DataGrid,
   GUTTERS_WIDTH,
   GridSkeleton,
-  ROW_HEIGHT,
   type DataGridProps,
 } from "./grid/DataGrid";
-export { MIN_WIDTH as COLUMN_MIN_WIDTH } from "./grid/fit";
+export { ACTIONS_WIDTH } from "./grid/row";
+export { columnWidth, MIN_WIDTH as COLUMN_MIN_WIDTH } from "./grid/fit";
+export { emWidth, fontOf, type Font } from "./lib/textWidth";
+export {
+  CAPTION_HEIGHT,
+  LINE_HEIGHT,
+  ROW_HEIGHT,
+  type GridRun,
+} from "./grid/runs";
 export type { GridColumn, GridItem, GridSort } from "./grid/types";
 export {
   PlaceList,

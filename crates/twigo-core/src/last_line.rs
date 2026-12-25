@@ -65,13 +65,10 @@ async fn read(
 }
 
 /// Whether a read that failed of `class` may be made again: the cluster did not answer for now,
-/// or the credential plugin's run ended with no answer. Any other failure answers for the
-/// instance.
+/// or the read got no credential that it took, which a sign-in changes. Any other failure answers
+/// for the instance.
 pub(crate) fn passes(class: Class) -> bool {
-    matches!(
-        class,
-        Class::Transient | Class::Credential { unanswered: true }
-    )
+    matches!(class, Class::Transient | Class::Credential { .. })
 }
 
 /// The instance of a container that a line is read for: the one that ended last, by the pod's uid
@@ -346,13 +343,19 @@ mod tests {
         assert_eq!(cache.of(&instance(3)), None);
 
         fake.state().no_endpoints.clear();
+        fake.state().unauthorized.insert(LOG.to_owned());
+        let read = cache.read(&hub, instance(3), "shop", "api-0").await;
+        assert_eq!(read, Err(Class::Credential { unanswered: false }));
+        assert_eq!(cache.of(&instance(3)), None);
+
+        fake.state().unauthorized.clear();
         fake.state().forbidden.insert(LOG.to_owned());
         let read = cache.read(&hub, instance(3), "shop", "api-0").await;
         assert_eq!(read, Err(Class::Forbidden));
         assert_eq!(cache.of(&instance(3)), Some(None));
         let read = cache.read(&hub, instance(3), "shop", "api-0").await;
         assert_eq!(read, Ok(None));
-        assert_eq!(fake.count("/log"), 2);
+        assert_eq!(fake.count("/log"), 3);
     }
 
     #[tokio::test(start_paused = true)]

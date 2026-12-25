@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Gvr, ShownUsage, Vital } from "@twigo/protocol";
+import { isPods } from "../kinds";
 import { METRICS_NOTES } from "../list/metrics";
 import { figure, LABEL, type Figure, type Resource } from "./figures";
 
@@ -43,15 +44,14 @@ export function vitalCells(
       key: label,
       kind: "held",
     }));
-  const measures: readonly VitalCell[] =
-    gvr.group === "" && gvr.resource === "pods"
-      ? (["cpu", "memory"] as const).map((resource) => ({
-          key: resource,
-          kind: "measure",
-          resource,
-          usage,
-        }))
-      : [];
+  const measures: readonly VitalCell[] = isPods(gvr)
+    ? (["cpu", "memory"] as const).map((resource) => ({
+        key: resource,
+        kind: "measure",
+        resource,
+        usage,
+      }))
+    : [];
   return [
     ...vitals.map((vital): VitalCell => ({
       key: vital.label,

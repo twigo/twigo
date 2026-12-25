@@ -54,7 +54,9 @@ function batch(
     status,
     ...(unready && { parts: { count, unready, omitted: 100 } }),
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics: null,
   };
 }

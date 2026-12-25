@@ -1,13 +1,11 @@
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use twigo_ipc::{
-    self as ipc, ColumnValues, Grouping, Gvr, ListBatch, ListQuery, MetricsState, Part, PartState,
-    Parts, RowGroup, SetView, Sort, ValueCount, ViewState,
+    self as ipc, ColumnValues, Grouping, Gvr, Item, ItemKind, ListBatch, ListQuery, MetricsState,
+    Part, PartState, Parts, RowGroup, RowHealth, RowId, Run, SetView, Sort, ValueCount, ViewState,
 };
 use twigo_kinds::REVISION;
 
-use super::health::Health;
 use super::layout::Joins;
 use super::sort::natural;
 use super::*;
@@ -88,6 +86,7 @@ fn query() -> ListQuery {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -127,6 +126,15 @@ impl Rig {
     }
 
     fn reshape(&mut self, view: u32, query: &ListQuery) -> Option<ListBatch> {
+        self.reshape_with(view, query, |_, _| None)
+    }
+
+    fn reshape_with(
+        &mut self,
+        view: u32,
+        query: &ListQuery,
+        held: impl Fn(&str, &str) -> Option<Arc<Sample>>,
+    ) -> Option<ListBatch> {
         let shape = Shape::new(&SetView {
             id: ipc::SubscriptionId(0),
             view,
@@ -139,7 +147,7 @@ impl Rig {
         })
         .unwrap();
         let all = self.view.reshape(view, shape);
-        self.flush_from(all, |_, _| None)
+        self.flush_from(all, held)
     }
 
     fn flush_from(
@@ -184,14 +192,7 @@ fn ready() -> Parts {
 }
 
 fn ids(batch: &ListBatch) -> Vec<&str> {
-    batch
-        .window
-        .as_ref()
-        .expect("a window")
-        .ids
-        .iter()
-        .map(|id| id.0.as_str())
-        .collect()
+    window_rows(batch.window.as_ref().expect("a window"))
 }
 
 fn upserts(batch: &ListBatch) -> Vec<(&str, &ipc::Cell)> {
@@ -390,7 +391,9 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Workload",
+            "Health"
         ]
     );
     let row = &batch.upserts[0];
@@ -441,7 +444,9 @@ fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Workload",
+            "Health"
         ]
     );
     assert_eq!(batch.upserts[0].cells.len(), names.len());
@@ -479,11 +484,7 @@ fn a_window_that_moves_as_rows_enter_above_it_is_sent() {
     let window = batch.window.expect("the window's start moved");
     assert_eq!(window.start, 1);
     assert_eq!(
-        window
-            .ids
-            .iter()
-            .map(|id| id.0.as_str())
-            .collect::<Vec<_>>(),
+        window_rows(&window),
         ["kind-test/a/web-b", "kind-test/a/web-c"]
     );
 }
@@ -508,10 +509,10 @@ fn columns_the_list_lacks_do_nothing() {
     assert_eq!(
         ids(&batch),
         ["kind-test/a/web-1", "kind-test/a/web-2"],
-        "by Name, and no empty group to collapse"
+        "by Name, and no empty group to close"
     );
     assert_eq!(batch.counts, Some(Vec::new()));
-    assert_eq!(batch.groups, None);
+    assert!(batch.groups.is_empty());
 }
 
 #[test]
@@ -695,21 +696,46 @@ fn the_parts_come_in_the_first_batch_and_when_they_change() {
     assert_eq!(back.parts, Some(ready()));
 }
 
-fn grouping(column: &str, collapsed: &[&str]) -> Option<Grouping> {
+fn grouping(column: &str, toggled: &[&str]) -> Option<Grouping> {
     Some(Grouping {
         column: column.to_owned(),
-        collapsed: collapsed.iter().map(|value| (*value).to_owned()).collect(),
+        closed: false,
+        toggled: toggled.iter().map(|value| (*value).to_owned()).collect(),
     })
 }
 
 fn groups(batch: &ListBatch) -> Vec<(&str, u32)> {
     batch
         .groups
-        .as_ref()
-        .expect("groups")
         .iter()
-        .map(|group| (group.value.as_str(), group.rows))
+        .map(|group| (group.id.as_str(), group.rows))
         .collect()
+}
+
+fn open(group: &str) -> Item {
+    Item::Group {
+        group: group.to_owned(),
+        open: true,
+    }
+}
+
+fn closed(group: &str) -> Item {
+    Item::Group {
+        group: group.to_owned(),
+        open: false,
+    }
+}
+
+fn row(key: &str) -> Item {
+    Item::Row(RowId(format!("kind-test/{key}")))
+}
+
+fn caption(caption: RowHealth) -> Item {
+    Item::Caption { caption }
+}
+
+fn run(of: ItemKind, lined: bool, count: u32) -> Run {
+    Run { of, lined, count }
 }
 
 fn counts(counts: &[ValueCount]) -> Vec<(&str, u32)> {
@@ -758,7 +784,7 @@ fn groups_follow_their_values_in_natural_order_with_the_empty_value_last() {
 }
 
 #[test]
-fn a_collapsed_group_counts_everywhere_but_in_the_window() {
+fn a_closed_group_counts_everywhere_but_in_the_window() {
     let mut grouped = query();
     grouped.group_by = grouping("Namespace", &["b", "nowhere"]);
     grouped.count_by = Some("Status".to_owned());
@@ -778,8 +804,8 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     assert_eq!(
         ids(&batch),
         [
-            "kind-test/a/web-1",
             "kind-test/a/web-2",
+            "kind-test/a/web-1",
             "kind-test/c/web-1",
             "kind-test/c/web-2",
         ]
@@ -790,10 +816,8 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     );
     let shown: Vec<_> = batch
         .groups
-        .as_ref()
-        .unwrap()
         .iter()
-        .map(|group| (group.value.as_str(), group.rows, counts(&group.counts)))
+        .map(|group| (group.id.as_str(), group.rows, counts(&group.counts)))
         .collect();
     assert_eq!(
         shown,
@@ -804,20 +828,20 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
         ]
     );
 
-    rig.view.set_window(1, 3);
+    rig.view.set_window(2, 6);
     let batch = rig.flush().unwrap();
     let window = batch.window.as_ref().unwrap();
-    assert_eq!(window.start, 1);
+    assert_eq!(window.start, 2);
     assert_eq!(
-        ids(&batch),
-        ["kind-test/a/web-2", "kind-test/c/web-1"],
-        "across the collapsed group"
+        window.items,
+        [row("a/web-1"), closed("b"), open("c"), row("c/web-1")],
+        "across the closed group"
     );
-    assert_eq!(batch.groups, None, "unchanged");
+    assert!(batch.groups.is_empty(), "the webview has them");
 }
 
 #[test]
-fn a_collapsed_value_no_group_has_does_nothing() {
+fn a_toggled_value_no_group_has_does_nothing() {
     let mut grouped = query();
     grouped.group_by = grouping("Status", &["Error", ""]);
     let mut rig = Rig::new(&grouped);
@@ -865,10 +889,13 @@ fn a_list_that_only_counted_orders_its_rows_and_takes_their_samples_once_a_windo
 #[test]
 fn a_change_to_the_groups_alone_is_a_batch() {
     let mut grouped = query();
-    grouped.group_by = grouping("Restarts", &[]);
+    grouped.group_by = Some(Grouping {
+        column: "Restarts".to_owned(),
+        closed: true,
+        toggled: Vec::new(),
+    });
     grouped.count_by = Some("Status".to_owned());
     let mut rig = Rig::new(&grouped);
-    rig.view.set_window(0, 0);
     rig.store.upsert(pod("a", "web-1", "Running", "0"));
     rig.store.upsert(pod("a", "web-2", "Error", "1"));
     rig.flush().unwrap();
@@ -877,15 +904,18 @@ fn a_change_to_the_groups_alone_is_a_batch() {
     rig.store.upsert(pod("a", "web-2", "Error", "0"));
     let batch = rig.flush().expect("the counts within the groups changed");
     assert_eq!(
-        (&batch.window, &batch.counts, batch.upserts.len()),
-        (&None, &None, 0)
+        (
+            &batch.window,
+            &batch.counts,
+            &batch.runs,
+            batch.upserts.len()
+        ),
+        (&None, &None, &None, 0)
     );
     let shown: Vec<_> = batch
         .groups
-        .as_ref()
-        .unwrap()
         .iter()
-        .map(|group| (group.value.as_str(), group.rows, counts(&group.counts)))
+        .map(|group| (group.id.as_str(), group.rows, counts(&group.counts)))
         .collect();
     assert_eq!(
         shown,
@@ -894,15 +924,124 @@ fn a_change_to_the_groups_alone_is_a_batch() {
 
     rig.store.upsert(pod("a", "web-1", "Running", "3"));
     let batch = rig.flush().expect("a group went, another came");
-    assert_eq!(groups(&batch), [("0", 1), ("3", 1)]);
-    rig.store.upsert(pod("a", "web-2", "Error", "4"));
-    let batch = rig.flush().expect("the groups moved");
-    assert_eq!(groups(&batch), [("3", 1), ("4", 1)]);
+    assert_eq!(
+        batch.window.as_ref().unwrap().items,
+        [closed("0"), closed("3")]
+    );
+    assert_eq!(groups(&batch), [("3", 1)]);
 
-    let mut same = pod("a", "web-2", "Error", "4");
+    let mut same = pod("a", "web-2", "Error", "0");
     same.meta.resource_version = "2".into();
     rig.store.upsert(same);
     assert_eq!(rig.flush(), None, "the same groups");
+}
+
+#[test]
+fn a_group_is_sent_as_the_window_comes_to_it_and_as_it_changes_there() {
+    let mut grouped = query();
+    grouped.group_by = grouping("Namespace", &[]);
+    let mut rig = Rig::new(&grouped);
+    rig.view.set_window(0, 3);
+    for (namespace, name) in [("a", "web-1"), ("a", "web-2"), ("b", "web-1")] {
+        rig.store.upsert(pod(namespace, name, "Running", "0"));
+    }
+    let batch = rig.flush().unwrap();
+    assert_eq!(groups(&batch), [("a", 2)]);
+
+    rig.store.upsert(pod("b", "web-2", "Running", "0"));
+    let batch = rig.flush().expect("the sequence grew below the window");
+    assert_eq!(batch.window, None);
+    assert_eq!(groups(&batch), []);
+    assert_eq!(
+        batch.runs,
+        Some(vec![
+            run(ItemKind::Group, false, 1),
+            run(ItemKind::Row, false, 2),
+            run(ItemKind::Group, false, 1),
+            run(ItemKind::Row, false, 2),
+        ])
+    );
+
+    rig.view.set_window(3, 6);
+    let batch = rig.flush().unwrap();
+    assert_eq!(
+        batch.window.as_ref().unwrap().items,
+        [open("b"), row("b/web-1"), row("b/web-2")]
+    );
+    assert_eq!(groups(&batch), [("b", 2)]);
+    assert_eq!(batch.runs, None);
+
+    rig.view.set_window(0, 3);
+    let batch = rig.flush().unwrap();
+    assert_eq!(
+        groups(&batch),
+        [("a", 2)],
+        "it left the window and came back"
+    );
+}
+
+#[test]
+fn captions_and_runs_follow_the_healths_as_rows_start_to_fail_and_stop() {
+    let mut annotated = query();
+    annotated.annotated = true;
+    let mut rig = Rig::new(&annotated);
+    rig.store.upsert(pod("a", "web-1", "Running", "0"));
+    rig.store.upsert(pod("a", "web-2", "Running", "0"));
+    let batch = rig.flush().unwrap();
+    assert_eq!(batch.runs, Some(vec![run(ItemKind::Row, false, 2)]));
+
+    rig.store.upsert(pod("a", "web-2", "Error", "0"));
+    let batch = rig.flush().unwrap();
+    assert_eq!(
+        batch.window.as_ref().unwrap().items,
+        [
+            caption(RowHealth::Failing),
+            row("a/web-2"),
+            caption(RowHealth::Healthy),
+            row("a/web-1"),
+        ]
+    );
+    assert_eq!(
+        batch.runs,
+        Some(vec![
+            run(ItemKind::Caption, false, 1),
+            run(ItemKind::Row, true, 1),
+            run(ItemKind::Caption, false, 1),
+            run(ItemKind::Row, false, 1),
+        ])
+    );
+
+    rig.store.upsert(pod("a", "web-2", "Running", "0"));
+    let batch = rig.flush().unwrap();
+    assert_eq!(batch.runs, Some(vec![run(ItemKind::Row, false, 2)]));
+}
+
+#[test]
+fn a_lined_row_is_said_where_a_new_sample_moves_it() {
+    let mut by_cpu = sorted_by("CPU", true);
+    by_cpu.annotated = true;
+    let mut rig = Rig::new(&by_cpu);
+    rig.view.set_api(served());
+    rig.store.upsert(pod("a", "web-1", "Running", "0"));
+    rig.store.upsert(pod("a", "web-2", "Error", "0"));
+    rig.flush().unwrap();
+    rig.view.samples(samples("a", "web-1", used(90, 1)));
+    rig.view.samples(samples("a", "web-2", used(10, 1)));
+    let batch = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
+    assert_eq!(
+        batch.runs, None,
+        "the lined row stays second, by name and then by CPU"
+    );
+
+    rig.view.samples(samples("a", "web-2", used(100, 1)));
+    let batch = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
+    assert_eq!(
+        batch.runs,
+        Some(vec![
+            run(ItemKind::Row, true, 1),
+            run(ItemKind::Row, false, 1),
+        ])
+    );
 }
 
 #[test]
@@ -913,26 +1052,28 @@ fn groups_end_empty_once_the_list_loses_their_column() {
     rig.store.upsert(pod("a", "web-1", "Running", "0"));
     let batch = rig.flush().unwrap();
     assert_eq!(groups(&batch), [("Running", 1)]);
-    assert_eq!(ids(&batch), Vec::<&str>::new(), "collapsed");
+    assert_eq!(ids(&batch), Vec::<&str>::new(), "closed");
 
     rig.store.set_columns(Some(&Arc::from([
         column("Name", ColumnKind::String, 0),
         column("Ready", ColumnKind::String, 0),
     ])));
     let batch = rig.flush().unwrap();
-    assert_eq!(batch.groups, Some(Vec::new()));
-    assert_eq!(ids(&batch), ["kind-test/a/web-1"], "nothing to collapse");
+    assert!(batch.groups.is_empty());
+    assert_eq!(ids(&batch), ["kind-test/a/web-1"], "nothing to close");
     assert_eq!(rig.flush(), None);
 }
 
 /// What the view must show, worked out from scratch: every row the query
-/// keeps in the index's order, those the window reads, and the counts and
-/// the groups.
+/// keeps in the index's order, the sequence of items and its rows, its runs,
+/// and the counts and the groups.
 struct Expected {
     every: Vec<String>,
-    readable: Vec<String>,
+    items: Vec<Item>,
+    rows: Vec<String>,
+    runs: Vec<Run>,
     counts: Vec<ValueCount>,
-    groups: Option<Vec<RowGroup>>,
+    groups: HashMap<String, RowGroup>,
 }
 
 fn pods_rig(query: &ListQuery) -> Rig {
@@ -950,7 +1091,7 @@ fn pods_rig(query: &ListQuery) -> Rig {
 }
 
 #[test]
-fn a_sort_or_a_collapsed_group_in_place_places_no_row_again() {
+fn a_sort_or_a_closed_group_in_place_places_no_row_again() {
     let mut rig = pods_rig(&query());
     take_inserts();
 
@@ -979,12 +1120,8 @@ fn a_sort_or_a_collapsed_group_in_place_places_no_row_again() {
     sorted.group_by = grouping("Status", &["Running"]);
     let batch = rig.reshape(3, &sorted).unwrap();
     assert_eq!(ids(&batch), ["kind-test/a/web-2"]);
-    assert_eq!(batch.total, 4, "the collapsed rows still count");
-    assert_eq!(
-        take_inserts(),
-        0,
-        "a collapsed group only changes the window"
-    );
+    assert_eq!(batch.total, 4, "the closed group's rows still count");
+    assert_eq!(take_inserts(), 0, "closing a group only changes the window");
 }
 
 #[test]
@@ -1082,9 +1219,6 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
         counts
     }
-    fn by_group(a: &str, b: &str) -> Ordering {
-        a.is_empty().cmp(&b.is_empty()).then_with(|| natural(a, b))
-    }
     let spec = Spec::new("kind-test", query).unwrap();
     let layout = Layout::new(&spec, pod_columns(), false, None);
     let mut kept = Vec::new();
@@ -1098,20 +1232,22 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         {
             continue;
         }
-        let texts = layout
-            .text
-            .iter()
-            .map(|&at| layout.text(row, Health::default(), at));
+        let health = layout.health.and_then(|from| from.own(row));
+        let joins = Joins {
+            health,
+            ..Joins::default()
+        };
+        let texts = layout.text.iter().map(|&at| layout.text(row, joins, at));
         if spec.shape.text.as_ref().is_some_and(|t| !t.keeps(texts)) {
             continue;
         }
         let count = layout
             .count
-            .map(|at| layout.text(row, Health::default(), at).into_owned());
+            .map(|at| layout.text(row, joins, at).into_owned());
         let group = layout
             .group
             .as_ref()
-            .map(|(at, _)| layout.text(row, Health::default(), *at).into_owned());
+            .map(|(at, ..)| layout.text(row, joins, *at).into_owned());
         if let Some(count) = &count {
             *counts.entry(count.clone()).or_default() += 1;
         }
@@ -1122,7 +1258,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             }
         }
         if let Some((at, values)) = &layout.values
-            && !values.contains(&*layout.text(row, Health::default(), *at))
+            && !values.contains(&*layout.text(row, joins, *at))
         {
             continue;
         }
@@ -1134,46 +1270,95 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             row.meta.namespace.as_deref().unwrap(),
             row.meta.name
         );
-        kept.push((group, layout.sort_key(row, Joins::default()), id));
+        kept.push((group, layout.sort_key(row, joins), id, health));
     }
-    kept.sort_by(|(g, a, x), (h, b, y)| {
+    kept.sort_by(|(g, a, x, _), (h, b, y, _)| {
         let order = a.cmp(b);
         let order = if layout.descending {
             order.reverse()
         } else {
             order
         };
-        let group = match (g, h) {
-            (Some(g), Some(h)) => by_group(g, h),
-            _ => Ordering::Equal,
-        };
-        group.then(order).then_with(|| natural(x, y))
+        g.cmp(h).then(order).then_with(|| natural(x, y))
     });
-    let collapsed = |group: &Option<String>| match (&layout.group, group) {
-        (Some((_, collapsed)), Some(group)) => collapsed.contains(group),
-        _ => false,
+    let lined = |health: Option<RowHealth>| {
+        query.annotated && matches!(health, Some(RowHealth::Failing | RowHealth::Pending))
     };
-    let readable = kept
-        .iter()
-        .filter(|(group, ..)| !collapsed(group))
-        .map(|(.., id)| id.clone())
-        .collect();
-    let groups = layout.group.as_ref().map(|_| {
-        let mut groups: Vec<RowGroup> = groups
-            .into_iter()
+    let mut sequence: Vec<(Item, ItemKind, bool)> = Vec::new();
+    let row = |id: &String, health| (Item::Row(RowId(id.clone())), ItemKind::Row, lined(health));
+    if let Some((_, closed, toggled)) = &layout.group {
+        let mut shown: Vec<&String> = groups
+            .iter()
             .filter(|(_, (rows, _))| *rows > 0)
-            .map(|(value, (rows, within))| RowGroup {
-                value,
+            .map(|(id, _)| id)
+            .collect();
+        shown.sort_by(|a, b| a.is_empty().cmp(&b.is_empty()).then_with(|| natural(a, b)));
+        for group in shown {
+            let open = toggled.contains(group) == *closed;
+            sequence.push((
+                Item::Group {
+                    group: group.clone(),
+                    open,
+                },
+                ItemKind::Group,
+                false,
+            ));
+            sequence.extend(
+                kept.iter()
+                    .filter(|(of, ..)| open && of.as_ref() == Some(group))
+                    .map(|(.., id, health)| row(id, *health)),
+            );
+        }
+    } else {
+        let healths: HashSet<Option<RowHealth>> = kept.iter().map(|(.., health)| *health).collect();
+        let captions = layout.captions && healths.len() > 1 && !healths.contains(&None);
+        let mut last = None;
+        for (.., id, health) in &kept {
+            if captions && last != *health {
+                last = *health;
+                let caption = health.unwrap();
+                sequence.push((Item::Caption { caption }, ItemKind::Caption, false));
+            }
+            sequence.push(row(id, *health));
+        }
+    }
+    let mut runs: Vec<Run> = Vec::new();
+    for (_, of, lined) in &sequence {
+        match runs.last_mut() {
+            Some(last) if last.of == *of && last.lined == *lined => last.count += 1,
+            _ => runs.push(Run {
+                of: *of,
+                lined: *lined,
+                count: 1,
+            }),
+        }
+    }
+    let items: Vec<Item> = sequence.into_iter().map(|(item, ..)| item).collect();
+    let rows = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Row(id) => Some(id.0.clone()),
+            _ => None,
+        })
+        .collect();
+    let groups = groups
+        .into_iter()
+        .filter(|(_, (rows, _))| *rows > 0)
+        .map(|(id, (rows, within))| {
+            let group = RowGroup {
+                id: id.clone(),
                 rows,
                 counts: sorted(within),
-            })
-            .collect();
-        groups.sort_by(|a, b| by_group(&a.value, &b.value));
-        groups
-    });
+                workload: None,
+            };
+            (id, group)
+        })
+        .collect();
     Expected {
-        every: kept.into_iter().map(|(.., id)| id).collect(),
-        readable,
+        every: kept.into_iter().map(|(_, _, id, _)| id).collect(),
+        items,
+        rows,
+        runs,
         counts: sorted(counts),
         groups,
     }
@@ -1183,30 +1368,55 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
 #[derive(Default)]
 struct Mirror {
     start: u32,
-    ids: Vec<String>,
+    items: Vec<Item>,
     rows: HashMap<String, Vec<ipc::Cell>>,
-    groups: Vec<RowGroup>,
+    groups: HashMap<String, RowGroup>,
+    runs: Vec<Run>,
+    largest: Option<ipc::Largest>,
 }
 
 impl Mirror {
     fn apply(&mut self, batch: ListBatch) {
         if let Some(window) = batch.window {
             self.start = window.start;
-            self.ids = window.ids.into_iter().map(|id| id.0).collect();
-            let shown: HashSet<&String> = self.ids.iter().collect();
-            self.rows.retain(|id, _| shown.contains(id));
+            self.items = window.items;
+            let rows: HashSet<&str> = window_items(&self.items);
+            self.rows.retain(|id, _| rows.contains(id.as_str()));
+            let groups: HashSet<&str> = self
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Group { group, .. } => Some(group.as_str()),
+                    _ => None,
+                })
+                .collect();
+            self.groups.retain(|id, _| groups.contains(id.as_str()));
         }
         for row in batch.upserts {
             self.rows.insert(row.id.0, row.cells);
         }
-        if let Some(groups) = batch.groups {
-            self.groups = groups;
+        for group in batch.groups {
+            self.groups.insert(group.id.clone(), group);
         }
+        if let Some(runs) = batch.runs {
+            self.runs = runs;
+        }
+        self.largest = batch.largest.or(self.largest);
     }
 }
 
+fn window_items(items: &[Item]) -> HashSet<&str> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Row(id) => Some(id.0.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn random_shape(random: &mut fastrand::Rng, query: &mut ListQuery) {
-    const COLLAPSIBLE: [&str; 7] = ["Running", "Error", "", "a", "3", "1/1", "none"];
+    const GROUPS_TOGGLED: [&str; 7] = ["Running", "Error", "", "a", "3", "1/1", "none"];
     const TEXTS: [&str; 5] = ["web", "!db", "/^api-\\d$/", "!/1$/", "RUN"];
     query.sort = random.bool().then(|| Sort {
         column: ["Name", "Namespace", "Status", "Restarts", "Age", "Ready"][random.usize(..6)]
@@ -1218,8 +1428,17 @@ fn random_shape(random: &mut fastrand::Rng, query: &mut ListQuery) {
         .then(|| TEXTS[random.usize(..TEXTS.len())].to_owned());
     query.count_by = random.bool().then(|| "Status".to_owned());
     query.group_by = random.bool().then(|| Grouping {
-        column: ["Status", "Namespace", "Restarts", "Ready", "Phase"][random.usize(..5)].to_owned(),
-        collapsed: COLLAPSIBLE
+        column: [
+            "Status",
+            "Namespace",
+            "Restarts",
+            "Ready",
+            "Health",
+            "Phase",
+        ][random.usize(..6)]
+        .to_owned(),
+        closed: random.bool(),
+        toggled: GROUPS_TOGGLED
             .iter()
             .filter(|_| random.bool())
             .map(|value| (*value).to_owned())
@@ -1248,6 +1467,7 @@ fn random_change_sets(
         let mut query = query();
         random_shape(&mut random, &mut query);
         query.label_selector = random.bool().then(|| "app notin (db)".to_owned());
+        query.annotated = random.bool();
         let mut rig = Rig::unread(&query);
         let mut mirror = Mirror::default();
         let mut rows: HashMap<String, Row> = HashMap::new();
@@ -1301,35 +1521,27 @@ fn random_change_sets(
             }
             assert_eq!(rig.view.sent.view, view, "seed {seed}");
             let expected = naive(&rows, &query);
-            let window: Vec<&str> = expected
-                .readable
-                .iter()
-                .skip(start as usize)
-                .take(end.saturating_sub(start) as usize)
-                .map(String::as_str)
-                .collect();
-            let shown: Vec<&str> = rig.view.sent.ids.iter().map(|id| &**id).collect();
-            assert_eq!(shown, window, "seed {seed}: {query:?}");
-            let ordered = |range: std::ops::Range<u32>| -> Vec<String> {
-                rig.view
-                    .ordered(range)
+            let windowed =
+                |start: u32, end: u32, of: usize| (start as usize).min(of)..(end as usize).min(of);
+            let window = &expected.items[windowed(start, end, expected.items.len())];
+            assert_eq!(rig.view.sent.items, window, "seed {seed}: {query:?}");
+            let ordered = |view: &mut QueryView, from: u32, to: u32| -> Vec<String> {
+                view.ordered(from..to)
                     .into_iter()
                     .map(|row| row.id.0)
                     .collect()
             };
-            assert_eq!(ordered(start..end), window, "seed {seed}: ordered");
-            if let Some(index) = &rig.view.index {
+            if rig.view.index.is_some() {
                 let (from, to) = (start / 2, end / 2 + 1);
-                let other: Vec<&str> = expected
-                    .readable
-                    .iter()
-                    .skip(from as usize)
-                    .take(to.saturating_sub(from) as usize)
-                    .map(String::as_str)
-                    .collect();
-                assert_eq!(ordered(from..to), other, "seed {seed}: another range");
+                assert_eq!(
+                    ordered(&mut rig.view, from, to),
+                    expected.rows[windowed(from, to, expected.rows.len())],
+                    "seed {seed}: ordered"
+                );
+                let index = rig.view.index.as_ref().unwrap();
                 let every: Vec<&str> = index.iter().map(|entry| &*entry.id).collect();
                 assert_eq!(every, expected.every, "seed {seed}: the whole index");
+                assert_eq!(mirror.runs, expected.runs, "seed {seed}: {query:?}");
             } else {
                 assert_eq!(start, end, "seed {seed}: a window read rows in no order");
             }
@@ -1345,17 +1557,29 @@ fn random_change_sets(
                     "seed {seed}"
                 );
             }
-            assert_eq!(rig.view.sent.groups, expected.groups, "seed {seed}");
+            let groups: HashMap<String, RowGroup> = window
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Group { group, .. } => {
+                        Some((group.clone(), expected.groups[group].clone()))
+                    }
+                    _ => None,
+                })
+                .collect();
             assert_eq!(mirror.start, start, "seed {seed}: the webview's start");
-            assert_eq!(mirror.ids, window, "seed {seed}: the webview's window");
-            assert_eq!(
-                mirror.groups,
-                expected.groups.unwrap_or_default(),
-                "seed {seed}: the webview's groups"
-            );
-            for id in &mirror.ids {
+            assert_eq!(mirror.items, window, "seed {seed}: the webview's window");
+            assert_eq!(mirror.groups, groups, "seed {seed}: the webview's groups");
+            for id in window_items(&mirror.items) {
                 let key = id.trim_start_matches("kind-test/");
-                let wire = rig.view.layout.wire_row(&rows[key], Joins::default(), id);
+                let row = &rows[key];
+                let health = rig.view.layout.health.and_then(|from| from.own(row));
+                let workload = rig.view.workload_of(row);
+                let joins = Joins {
+                    health,
+                    workload: workload.as_deref(),
+                    ..Joins::default()
+                };
+                let wire = rig.view.layout.wire_row(row, joins, id);
                 assert_eq!(mirror.rows.get(id), Some(&wire.cells), "seed {seed}: {id}");
             }
         }
@@ -1447,7 +1671,9 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
             "CPU",
             "Memory",
             "Age",
-            "IP"
+            "IP",
+            "Workload",
+            "Health"
         ],
         "just before Age"
     );
@@ -1779,7 +2005,9 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
                 "CPU",
                 "Memory",
                 "Age",
-                "IP"
+                "IP",
+                "Workload",
+                "Health"
             ],
             "with the server's, just before Age"
         );
@@ -1811,3 +2039,6 @@ fn a_node_list_reads_the_one_scope_of_nodes() {
     rig.view.set_api(served());
     assert_eq!(rig.view.wants(true), HashSet::from([Scope::Cluster]));
 }
+
+mod why;
+mod workloads;

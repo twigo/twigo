@@ -23,7 +23,6 @@ import { ReleaseEditor } from "./helm/ReleaseEditor";
 import { unit } from "./home/attention";
 import { Home } from "./home/Home";
 import { ListIcon, ObjectIcon } from "./KindIcon";
-import { PODS } from "./kinds";
 import { ListActions } from "./list/ListActions";
 import { ListEditor } from "./list/ListEditor";
 import { troubleWords } from "./list/errorWords";
@@ -473,22 +472,22 @@ function podsStand(
   { total, counts }: Tally,
   trouble: Trouble | undefined,
 ): Pick<SpaceConnection, "health" | "failing"> {
-  const { error, warn } = byHealth(PODS, "Status", counts);
+  const { error, warn } = byHealth(counts);
   const words = [
     `${total.toLocaleString("en")} ${unit(total, "pod", "pods")}`,
-    error.count > 0 && `${error.count.toLocaleString("en")} failing`,
-    warn.count > 0 && `${warn.count.toLocaleString("en")} pending`,
+    error > 0 && `${error.toLocaleString("en")} failing`,
+    warn > 0 && `${warn.toLocaleString("en")} pending`,
   ];
   const failing = failingOf({
     state: "counted",
-    failing: error.count,
+    failing: error,
     refused: trouble?.state === "counted" ? trouble.refused : [],
   });
   return {
     health: {
-      failing: error.count,
-      pending: warn.count,
-      healthy: total - error.count - warn.count,
+      failing: error,
+      pending: warn,
+      healthy: total - error - warn,
       words: words.filter(Boolean).join(", "),
     },
     ...(failing && { failing }),

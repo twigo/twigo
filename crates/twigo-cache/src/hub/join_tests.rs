@@ -113,6 +113,7 @@ async fn a_replica_set_whose_row_changes_while_a_batch_reads_it_takes_its_health
         count_by: Some("Health".to_owned()),
         group_by: None,
         values: None,
+        annotated: false,
     };
     let rows = Query {
         context: "kind-test".to_owned(),
@@ -133,6 +134,7 @@ async fn a_replica_set_whose_row_changes_while_a_batch_reads_it_takes_its_health
         Spec::new("kind-test", &query).unwrap(),
         None,
         Some(hub.join(&rows, Through::Itself)),
+        None,
         move |batch| sender.send(batch).is_ok(),
     );
     batcher.set_window(0, 100, false);

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use twigo_cache::hub::Delta;
 use twigo_cache::meta::Owner;
-use twigo_cache::owners::{Failing, Owners, controller};
+use twigo_cache::owners::{Failing, Owners, controller, speaker};
+use twigo_cache::reasons::Ailing;
 use twigo_cache::store::RowKey;
 use twigo_cache::table::{self, Cell, Row};
 use twigo_describe::{failing_pods, running_pods};
@@ -16,7 +17,6 @@ use twigo_kinds::pod::failure;
 use twigo_kinds::{DEPLOYMENTS, Kind, PODS};
 
 use super::READY;
-use super::lines::Chosen;
 use crate::actions::counted;
 
 pub(super) const MOST: usize = 20;
@@ -30,7 +30,7 @@ pub(super) struct Folded {
     pub causes: Vec<Cause>,
     pub replaced: u32,
     /// The pod of each cause whose container's line is read, if it has one.
-    pub chosen: Vec<Option<Chosen>>,
+    pub chosen: Vec<Option<Ailing>>,
     /// The earliest creation of the failing pods of each failing cause, by the uid of its workload.
     pub started: HashMap<Box<str>, Timestamp>,
 }
@@ -174,7 +174,7 @@ pub(super) fn fold(
         .filter_map(|replica_set| replica_set.meta.uid.clone())
         .collect();
     running.watch(watched, owners, pods);
-    let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Chosen>>) = groups
+    let (mut causes, mut chosen): (Vec<Cause>, Vec<Option<Ailing>>) = groups
         .into_iter()
         .map(|group| failing_cause(owners, group, running))
         .unzip();
@@ -361,7 +361,7 @@ fn failing_cause(
     owners: &Owners,
     group: Group<'_>,
     running: &RunningPods,
-) -> (Cause, Option<Chosen>) {
+) -> (Cause, Option<Ailing>) {
     let Group { workload, mut pods } = group;
     pods.sort_by(|a, b| {
         (a.pod.meta.created, &a.pod.meta.name).cmp(&(b.pod.meta.created, &b.pod.meta.name))
@@ -377,11 +377,7 @@ fn failing_cause(
         workload.name,
         cannot(status, workload.owner.is_none())
     );
-    let revision_of = |pod: &Failing<'_>| {
-        controller(&pod.pod.meta)
-            .and_then(|uid| owners.replica_set(uid))
-            .and_then(|replica_set| owners.revision(replica_set))
-    };
+    let revision_of = |pod: &Failing<'_>| owners.revision_of(&pod.pod.meta);
     let failed = pods
         .iter()
         .filter_map(revision_of)
@@ -394,10 +390,11 @@ fn failing_cause(
             still_running(owners, workload.uid, failed, running)
         );
     }
-    let chosen = pods
-        .iter()
-        .find(|pod| failed.is_none() || revision_of(pod) == failed)
-        .and_then(Chosen::of);
+    let chosen = speaker(&pods, |pod| {
+        let revision = failed.and_then(|_| revision_of(pod));
+        (true, revision, &pod.pod.meta)
+    })
+    .and_then(|pod| Ailing::pod(pod.pod, true));
     let mut detail = vec![span(format!("{sentence}."))];
     if let Some(since) = earliest(&pods) {
         detail = vec![

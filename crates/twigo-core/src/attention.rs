@@ -15,6 +15,7 @@ use twigo_cache::flush::{Batches, FLUSH, Running};
 use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through, combine};
 use twigo_cache::once::SETTLE;
 use twigo_cache::owners::Owners;
+use twigo_cache::reasons::Reasons;
 use twigo_cache::request::Selectors;
 use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
@@ -47,6 +48,11 @@ impl Kept {
             ..Self::default()
         }
     }
+}
+
+/// What reads why the lined items of a list of `context` fail or wait.
+pub(crate) fn reasons(hub: Hub, context: String, kept: Arc<Kept>) -> Box<dyn Reasons> {
+    Box::new(Lines::of_list(hub, context, kept))
 }
 
 /// An open attention: dropping it ends its task and its upstreams.
@@ -183,7 +189,8 @@ impl Reading {
             started = folded.started != self.folded.started;
             self.folded = folded;
             if let Some(lines) = &mut self.lines {
-                lines.want(&self.folded.chosen);
+                let chosen: Vec<_> = self.folded.chosen.iter().flatten().cloned().collect();
+                lines.want(&chosen);
                 lines.fill(&mut self.folded);
             }
         }

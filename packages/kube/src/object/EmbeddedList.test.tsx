@@ -52,6 +52,15 @@ const NODE_PODS: Spec = {
   owners: null,
 };
 
+const EVENTS: Spec = {
+  gvr: { group: "", version: "v1", resource: "events" },
+  kind: "Event",
+  namespaced: true,
+  namespace: "payments",
+  fieldSelector: null,
+  owners: null,
+};
+
 async function shown(
   list: Spec,
   onOpen: (target: ObjectRef) => void,
@@ -159,6 +168,18 @@ test("a sort is kept for the kind's next object", async () => {
   expect(states.sort("/nodes", "core.pods")).toMatchObject({ column: "Name" });
 });
 
+test("a third click on a header goes back to the list's own order", async () => {
+  const states = new OverviewStates();
+  await shown(NODE_PODS, vi.fn(), states);
+  for (let at = 0; at < 3; at++)
+    act(() => {
+      within(screen.getByRole("columnheader", { name: "Name" }))
+        .getByRole("button")
+        .click();
+    });
+  expect(states.sort("/nodes", "core.pods")).toBeNull();
+});
+
 test("a first click on CPU sorts its list descending, as in the main list", async () => {
   const states = new OverviewStates();
   await shown(NODE_PODS, vi.fn(), states);
@@ -190,6 +211,22 @@ test("a node's pods show CPU and Memory and read them while the document is visi
     document.dispatchEvent(new Event("visibilitychange"));
   });
   expect(reads(fake)).toBe(false);
+  hidden.mockRestore();
+});
+
+test("a list with no measures says whether it is seen as the document is hidden and shown", async () => {
+  const fake = viewing(createFake());
+  await shown(EVENTS, vi.fn(), new OverviewStates(), fake);
+  const seen = () => {
+    const said = fake.requests("list_set_window");
+    return said[said.length - 1]?.seen;
+  };
+  expect(seen()).toBe(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(seen()).toBe(false);
   hidden.mockRestore();
 });
 
@@ -289,8 +326,8 @@ test("a Metrics API that does not answer is said in the header's mark", async ()
 test("a node's pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
   const fake = createFake();
   await shown(NODE_PODS, vi.fn(), new OverviewStates(), fake);
-  const pod = (id: string, ready: string) =>
-    row(id, [id, ready, "Running", "1 (46m ago)"], {
+  const pod = (id: string, ready: string, health: string) =>
+    row(id, [id, ready, "Running", "1 (46m ago)", health], {
       received: new Date().toISOString(),
     });
   act(() => {
@@ -306,8 +343,9 @@ test("a node's pod that is not ready and restarted within the hour warns in Read
             priority: 0,
             printsDuration: true,
           },
+          { name: "Health", kind: "health", priority: 1 },
         ],
-        [pod("a", "0/1"), pod("b", "1/1")],
+        [pod("a", "0/1", "pending"), pod("b", "1/1", "healthy")],
       ),
     );
   });

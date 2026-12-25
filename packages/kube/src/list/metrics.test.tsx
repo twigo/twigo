@@ -15,6 +15,7 @@ import {
   row,
   type FakeBackend,
   type Pushed,
+  rowRun,
 } from "@twigo/protocol/testing";
 import { Changes } from "@twigo/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -119,7 +120,8 @@ function batch(known: boolean) {
   return listBatch({
     total: known ? 2 : 0,
     columns: known ? [...NAMES] : [],
-    window: { start: 0, ids: known ? ["a", "b"] : [] },
+    window: { start: 0, items: known ? ["a", "b"] : [] },
+    runs: known ? [rowRun(2)] : [],
     upserts: known
       ? ["a", "b"].map((id) =>
           row(id, [id, "Running", 10_000_000, 64 * 1024 * 1024]),
@@ -225,7 +227,7 @@ describe("the main list", () => {
     const before = new Map(
       rows().map((row) => [textOf(row, "Name"), textOf(row, "CPU")]),
     );
-    fireEvent.click(within(header("Status")).getByRole("button"));
+    fireEvent.click(within(header("Restarts")).getByRole("button"));
     for (let step = 0; step < 20; step++) {
       await act(() => vi.advanceTimersByTimeAsync(10));
       act(() => {
@@ -233,7 +235,7 @@ describe("the main list", () => {
       });
       each(before);
     }
-    expect(header("Status").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Restarts").getAttribute("aria-sort")).toBe("ascending");
   }
 
   test("a change of sort never shows a dash in a row that had a value", async () => {
@@ -389,6 +391,30 @@ describe("the main list", () => {
     expect(sent.reading()).toBe(true);
   });
 
+  test("of two lists open, the one on screen alone says it is seen", async () => {
+    const fake = viewing(createFake());
+    const workbench = await openList(fake);
+    const seen = () => {
+      const said = new Map<number, boolean>();
+      for (const { id, seen } of fake.requests("list_set_window"))
+        said.set(id, seen);
+      return [...said.keys()].filter((id) => said.get(id));
+    };
+    const [pods, ...others] = seen();
+    expect(others).toEqual([]);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
+    });
+    await settle();
+    expect(seen()).toHaveLength(1);
+    expect(seen()).not.toEqual([pods]);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    expect(seen()).toEqual([pods]);
+  });
+
   test("a list that goes behind another tab and returns keeps the header's mark when the context refuses metrics", async () => {
     const fake = refused();
     const sent = spied(fake);
@@ -537,7 +563,8 @@ describe("a poll", () => {
             { name: "Memory", kind: "memory", priority: 0 },
           ]
         : null,
-      window: first ? { start: 0, ids: IDS } : null,
+      window: first ? { start: 0, items: IDS } : null,
+      runs: first ? [rowRun(IDS.length)] : null,
       upserts: Object.entries(cpu).map(([id, nanocores]) =>
         row(id, [id, restarts[id] ?? "0", nanocores, 64 * 1024 * 1024]),
       ),
@@ -616,7 +643,8 @@ describe("a column named like a measure", () => {
         { name: "CPU", kind: "string", priority: 1 },
         { name: "Memory", kind: "string", priority: 1 },
       ],
-      window: { start: 0, ids: ["a", "b"] },
+      window: { start: 0, items: ["a", "b"] },
+      runs: [rowRun(2)],
       upserts: [row("a", ["a", "16", "64Gi"]), row("b", ["b", "8", "32Gi"])],
     });
   }
@@ -715,7 +743,8 @@ describe("a list whose columns are not known yet", () => {
         { name: "Name", kind: "string", priority: 0 },
         { name: "Status", kind: "string", priority: 0 },
       ],
-      window: { start: 0, ids: ["a", "b"] },
+      window: { start: 0, items: ["a", "b"] },
+      runs: [rowRun(2)],
       upserts: ["a", "b"].map((id) => row(id, [id, "Ready"])),
     });
   }

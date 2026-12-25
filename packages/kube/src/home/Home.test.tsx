@@ -11,6 +11,7 @@ import type {
   Cause,
   Change,
   Discovered,
+  RowHealth,
   ValueCount,
 } from "@twigo/protocol";
 import {
@@ -28,7 +29,7 @@ import {
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import { carriesCode, tabOf, tabsIn } from "@twigo/workbench/testing";
-import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
+import { POD_STATUSES, POD_TOTAL } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { useFits } from "../object/pageStage";
@@ -59,19 +60,42 @@ afterEach(() => {
 const counted = (total: number, counts: readonly ValueCount[]) =>
   listBatch({ total, counts: [...counts] });
 
+function podsTally(
+  total: number,
+  healths: Partial<Record<RowHealth, Readonly<Record<string, number>>>>,
+) {
+  const groups = Object.entries(healths).map(([id, statuses]) => {
+    const counts = Object.entries(statuses).map(([value, count]) => ({
+      value,
+      count,
+    }));
+    const rows = counts.reduce((sum, { count }) => sum + count, 0);
+    return { id, rows, counts, workload: null };
+  });
+  return listBatch({
+    total,
+    counts: groups.flatMap(({ counts }) => counts),
+    window: {
+      start: 0,
+      items: groups.map(({ id }) => ({ group: id, open: false })),
+    },
+    groups,
+  });
+}
+
 const TALLIES: Readonly<Record<string, Pushed<"list_subscribe">>> = {
   nodes: counted(6, [
-    { value: "Ready", count: 5 },
-    { value: "NotReady", count: 1 },
+    { value: "healthy", count: 5 },
+    { value: "failing", count: 1 },
   ]),
-  pods: counted(POD_TOTAL, POD_COUNTS),
+  pods: podsTally(POD_TOTAL, POD_STATUSES),
   deployments: counted(12, [
     { value: "healthy", count: 9 },
     { value: "pending", count: 3 },
   ]),
   events: counted(400, [
-    { value: "Normal", count: 370 },
-    { value: "Warning", count: 30 },
+    { value: "healthy", count: 370 },
+    { value: "pending", count: 30 },
   ]),
 };
 
@@ -152,13 +176,21 @@ test("the home shows the space's counts, asking for them without a row, and the 
   vi.setSystemTime(new Date("2026-12-01T10:15:00Z"));
   const fake = counting();
   await mountKube(fake);
-  expect(queried(fake, "nodes").pop()?.countBy).toBe("Status");
-  expect(queried(fake, "pods").pop()?.countBy).toBe("Status");
-  expect(queried(fake, "deployments").pop()?.countBy).toBe("Health");
-  expect(queried(fake, "events").pop()?.countBy).toBe("Type");
-  const windows = fake.requests("list_set_window");
-  expect(windows).toHaveLength(4);
-  for (const { start, end } of windows) expect([start, end]).toEqual([0, 0]);
+  for (const resource of ["nodes", "deployments", "events"])
+    expect(queried(fake, resource).pop()).toMatchObject({
+      countBy: "Health",
+      groupBy: null,
+    });
+  expect(queried(fake, "pods").pop()).toMatchObject({
+    countBy: "Status",
+    groupBy: { column: "Health", closed: true, toggled: [] },
+  });
+  expect(
+    fake
+      .requests("list_set_window")
+      .map(({ start, end }) => `${String(start)}-${String(end)}`)
+      .sort(),
+  ).toEqual(["0-0", "0-0", "0-0", "0-5"]);
 
   expect(screen.getByRole("heading", { name: "prod-eu" })).toBeTruthy();
   expect(screen.getByText("Kubernetes v1.37.0 · 6 nodes")).toBeTruthy();
@@ -522,8 +554,8 @@ const ready = (
 ) => counting(stopped, attending);
 
 const ALL_WELL = {
-  nodes: counted(6, [{ value: "Ready", count: 6 }]),
-  pods: counted(40, [{ value: "Running", count: 40 }]),
+  nodes: counted(6, [{ value: "healthy", count: 6 }]),
+  pods: podsTally(40, { healthy: { Running: 40 } }),
 };
 
 test("while the attention has not listed it says so, and says that nothing needs attention only once it has", async () => {
@@ -553,10 +585,10 @@ test("a batch of the pods' tally that moves neither what needs attention nor wha
     fake
       .stream("list_subscribe", ({ gvr }) => gvr.resource === "pods")
       .push(
-        counted(POD_TOTAL + 1, [
-          { value: "Running", count: 4701 },
-          ...POD_COUNTS.slice(1),
-        ]),
+        podsTally(POD_TOTAL + 1, {
+          ...POD_STATUSES,
+          healthy: { Running: 4701 },
+        }),
       );
   });
   await settle();
@@ -565,12 +597,11 @@ test("a batch of the pods' tally that moves neither what needs attention nor wha
 });
 
 const WAITING_ONLY = {
-  nodes: counted(6, [{ value: "Ready", count: 6 }]),
-  pods: counted(100, [
-    { value: "Running", count: 95 },
-    { value: "Pending", count: 3 },
-    { value: "ContainerCreating", count: 2 },
-  ]),
+  nodes: counted(6, [{ value: "healthy", count: 6 }]),
+  pods: podsTally(100, {
+    healthy: { Running: 95 },
+    pending: { Pending: 3, ContainerCreating: 2 },
+  }),
 };
 
 test("pods that only wait draw a row of their own, and the section never says that nothing needs attention beside them", async () => {
@@ -603,14 +634,16 @@ test("the row of the waiting pods names the three Statuses most of them print an
   await mountKube(
     ready(attentionBatch(), {
       ...WAITING_ONLY,
-      pods: counted(100, [
-        { value: "Running", count: 80 },
-        { value: "Terminating", count: 5 },
-        { value: "Init:0/2", count: 1 },
-        { value: "Pending", count: 9 },
-        { value: "ContainerCreating", count: 4 },
-        { value: "PodInitializing", count: 1 },
-      ]),
+      pods: podsTally(100, {
+        healthy: { Running: 80 },
+        pending: {
+          Terminating: 5,
+          "Init:0/2": 1,
+          Pending: 9,
+          ContainerCreating: 4,
+          PodInitializing: 1,
+        },
+      }),
     }),
   );
   expect(needs()?.textContent).toContain(
@@ -627,27 +660,19 @@ test("the row of the waiting pods follows the tally of the pods: their count, an
   expect(rowsOf()).toEqual([
     "Waiting · 5 podsThey print Pending or ContainerCreating.Show",
   ]);
-  const pods = (counts: readonly ValueCount[]) => {
+  const pods = (pending: Readonly<Record<string, number>>) => {
     act(() => {
       fake
         .stream("list_subscribe", ({ gvr }) => gvr.resource === "pods")
-        .push(counted(100, counts));
+        .push(podsTally(100, { healthy: { Running: 91 }, pending }));
     });
     return settle();
   };
-  await pods([
-    { value: "Running", count: 91 },
-    { value: "Pending", count: 6 },
-    { value: "ContainerCreating", count: 3 },
-  ]);
+  await pods({ Pending: 6, ContainerCreating: 3 });
   expect(rowsOf()).toEqual([
     "Waiting · 9 podsThey print Pending or ContainerCreating.Show",
   ]);
-  await pods([
-    { value: "Running", count: 91 },
-    { value: "Pending", count: 6 },
-    { value: "Terminating", count: 3 },
-  ]);
+  await pods({ Pending: 6, Terminating: 3 });
   expect(rowsOf()).toEqual([
     "Waiting · 9 podsThey print Pending or Terminating.Show",
   ]);
@@ -666,16 +691,16 @@ test("the row of the nodes not ready follows the tally of the nodes", async () =
     await settle();
   };
   await nodes([
-    { value: "Ready", count: 4 },
-    { value: "NotReady", count: 2 },
+    { value: "healthy", count: 4 },
+    { value: "failing", count: 2 },
   ]);
   expect(rowsOf()).toEqual([
     "Not ready · 2 nodesTheir kubelet reports them not ready, or stopped reporting.Show",
     "Waiting · 5 podsThey print Pending or ContainerCreating.Show",
   ]);
   await nodes([
-    { value: "Ready", count: 3 },
-    { value: "NotReady", count: 3 },
+    { value: "healthy", count: 3 },
+    { value: "failing", count: 3 },
   ]);
   expect(rowsOf()[0]).toBe(
     "Not ready · 3 nodesTheir kubelet reports them not ready, or stopped reporting.Show",

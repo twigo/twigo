@@ -15,31 +15,39 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
   },
   { key: "listMarked", description: "The list has marked rows." },
   { key: "resource.selected", description: "The list has a selected row." },
-  { key: "resource.logs", description: "The list's resource has logs." },
+  {
+    key: "resource.logs",
+    description: "The list's resource, or the selected workload's, has logs.",
+  },
   {
     key: "resource.shell",
-    description: "The list's resource can open a shell.",
+    description:
+      "The list's resource, or the selected workload's, can open a shell.",
   },
   {
     key: "resource.forward",
-    description: "The list's resource can be forwarded.",
+    description:
+      "The list's resource, or the selected workload's, can be forwarded.",
   },
   {
     key: "resource.group",
     description:
-      "The API group of the list's resource; empty for the core group.",
+      "The API group of the list's resource, or of the selected workload's; empty for the core group.",
   },
   {
     key: "resource.kind",
-    description: "The kind of the list's resource: `Pod`, `Deployment`.",
+    description:
+      "The kind of the list's resource, or of the selected workload's: `Pod`, `Deployment`.",
   },
   {
     key: "resource.namespaced",
-    description: "The list's resource lives in namespaces.",
+    description:
+      "The list's resource, or the selected workload's, lives in namespaces.",
   },
   {
     key: "resource.scalable",
-    description: "The list's resource has a scale subresource.",
+    description:
+      "The list's resource, or the selected workload's, has a scale subresource.",
   },
   {
     key: "resource.noContainerRuns",

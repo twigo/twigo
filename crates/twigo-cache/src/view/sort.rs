@@ -29,6 +29,13 @@ pub enum SortKey {
         total: f64,
     },
     Text(Box<str>),
+    /// The worst first: a row's place by its health, then the share of its pods that are ready,
+    /// then its name.
+    Worst {
+        rank: u8,
+        share: f64,
+        name: Box<str>,
+    },
 }
 
 impl SortKey {
@@ -79,6 +86,7 @@ impl SortKey {
             SortKey::Number { .. } => 1,
             SortKey::Ratio { .. } => 2,
             SortKey::Text(_) => 3,
+            SortKey::Worst { .. } => 4,
         }
     }
 }
@@ -117,6 +125,17 @@ impl Ord for SortKey {
                 .then_with(|| total.total_cmp(other_total))
                 .then_with(|| ready.total_cmp(other_ready)),
             (SortKey::Text(text), SortKey::Text(other)) => natural(text, other),
+            (
+                SortKey::Worst { rank, share, name },
+                SortKey::Worst {
+                    rank: other_rank,
+                    share: other_share,
+                    name: other_name,
+                },
+            ) => rank
+                .cmp(other_rank)
+                .then_with(|| share.total_cmp(other_share))
+                .then_with(|| natural(name, other_name)),
             _ => self.rank().cmp(&other.rank()),
         }
     }

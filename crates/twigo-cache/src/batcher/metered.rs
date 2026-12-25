@@ -21,6 +21,7 @@ use crate::flush::FLUSH;
 use crate::hub::{Hub, LINGER, Query, RowFormat};
 use crate::metrics::{FIRST_ANSWER, Kind, Poller};
 use crate::request::Selectors;
+use crate::view::window_rows;
 
 fn polls(fake: &Fake, namespace: &str) -> usize {
     fake.count(&format!(
@@ -83,6 +84,7 @@ fn query(sort: Option<Sort>, all: bool) -> ListQuery {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -124,6 +126,7 @@ async fn open(
         subscription,
         spec,
         Some(opening(poller, followers)),
+        None,
         None,
         move |batch| sender.send((Instant::now(), batch)).is_ok(),
     );
@@ -494,14 +497,7 @@ const BY_ID: [&str; 6] = [
 ];
 
 fn window_ids(batch: &ListBatch) -> Vec<&str> {
-    batch
-        .window
-        .as_ref()
-        .expect("a window")
-        .ids
-        .iter()
-        .map(|id| id.0.as_str())
-        .collect()
+    window_rows(batch.window.as_ref().expect("a window"))
 }
 
 #[tokio::test(start_paused = true)]
@@ -716,7 +712,10 @@ async fn no_batch_has_the_metric_columns_without_the_lists_own_and_they_come_wit
                 assert!(names.contains(&"Name"), "{names:?}");
             }
             if names.contains(&"Name") {
-                assert_eq!(names, ["Name", "Namespace", "CPU", "Memory", "Age"]);
+                assert_eq!(
+                    names,
+                    ["Name", "Namespace", "CPU", "Memory", "Age", "Workload"]
+                );
                 own = true;
             }
             assert!(
@@ -838,7 +837,7 @@ async fn sorted_by_a_metric_every_namespace_of_the_list_is_polled_until_the_sort
     let ids: Vec<&str> = batches
         .iter()
         .flat_map(|batch| batch.window.iter())
-        .flat_map(|window| window.ids.iter().map(|id| id.0.as_str()))
+        .flat_map(window_rows)
         .collect();
     assert!(
         ids.contains(&"kind-test/b/q3"),
@@ -1277,14 +1276,7 @@ async fn a_list_of_many_namespaces_whose_answers_are_slow_reaches_the_bound_and_
         .rev()
         .find_map(|batch| batch.window.as_ref())
         .expect("the order settles when the rest answer");
-    assert_eq!(
-        settled
-            .ids
-            .iter()
-            .map(|id| id.0.as_str())
-            .collect::<Vec<_>>(),
-        expected
-    );
+    assert_eq!(window_rows(settled), expected);
     assert_ne!(window_ids(&bounded), expected, "it was not the true order");
 }
 

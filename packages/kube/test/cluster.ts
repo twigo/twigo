@@ -16,22 +16,28 @@ import {
   POD_COLUMNS,
   podRow,
   row,
+  rowRun,
   type FakeBackend,
   type Pushed,
 } from "@twigo/protocol/testing";
 import { stored } from "@twigo/workbench/fake";
 
-/** Every pod the cluster holds: a list shows the first 40 of them, whose counts by Status are `POD_COUNTS`. */
+/** Every pod the cluster holds: a list shows the first 40 of them, whose counts by Health are `POD_COUNTS`. */
 export const POD_TOTAL = 5000;
 
-export const POD_COUNTS: readonly ValueCount[] = [
-  { value: "Running", count: 4700 },
-  { value: "CrashLoopBackOff", count: 120 },
-  { value: "ImagePullBackOff", count: 80 },
-  { value: "Error", count: 40 },
-  { value: "Pending", count: 40 },
-  { value: "ContainerCreating", count: 20 },
-];
+/** The pods of each health by the Status they print. */
+export const POD_STATUSES = {
+  healthy: { Running: 4700 },
+  failing: { CrashLoopBackOff: 120, ImagePullBackOff: 80, Error: 40 },
+  pending: { Pending: 40, ContainerCreating: 20 },
+} as const;
+
+export const POD_COUNTS: readonly ValueCount[] = Object.entries(
+  POD_STATUSES,
+).map(([value, statuses]) => ({
+  value,
+  count: Object.values<number>(statuses).reduce((sum, each) => sum + each, 0),
+}));
 
 const MILLI = 1_000_000;
 const MI = 1024 * 1024;
@@ -122,6 +128,7 @@ const DEPLOYMENT_COLUMNS: readonly Column[] = [
   { name: "Containers", kind: "string", priority: 1 },
   { name: "Images", kind: "string", priority: 1 },
   { name: "Selector", kind: "string", priority: 1 },
+  { name: "Health", kind: "health", priority: 1 },
 ];
 
 const NODE_COLUMNS: readonly Column[] = [
@@ -136,6 +143,7 @@ const NODE_COLUMNS: readonly Column[] = [
   { name: "OS-Image", kind: "string", priority: 1 },
   { name: "Kernel-Version", kind: "string", priority: 1 },
   { name: "Container-Runtime", kind: "string", priority: 1 },
+  { name: "Health", kind: "health", priority: 1 },
 ];
 
 const CRONJOB_COLUMNS: readonly Column[] = [
@@ -186,6 +194,7 @@ function deployments(context = "prod-eu"): Row[] {
     "app",
     `registry.example/${name}:1.4.2`,
     `app=${name}`,
+    "healthy",
   ]);
 }
 
@@ -205,6 +214,7 @@ function nodes(context = "prod-eu"): Row[] {
       "Debian GNU/Linux 12",
       "6.1.0",
       "containerd://2.0.0",
+      "healthy",
     ]);
   });
 }
@@ -234,6 +244,12 @@ function allPods(context: string): Row[] {
   everyPod.set(context, kept);
   return kept;
 }
+
+const STATUS_COUNTS: readonly ValueCount[] = Object.values(
+  POD_STATUSES,
+).flatMap((statuses) =>
+  Object.entries(statuses).map(([value, count]) => ({ value, count })),
+);
 
 interface Kind {
   readonly columns: readonly Column[];
@@ -270,8 +286,15 @@ export function listed(query: ListQuery): Pushed<"list_subscribe"> {
   if (!first) return firstBatch(NAME_COLUMNS, []);
   return firstBatch(first.kind.columns, first.rows, {
     total: first.total,
-    counts: first.kind.counts ? [...first.kind.counts] : null,
+    runs: [rowRun(first.total)],
+    counts: countsOf(first.kind, query),
   });
+}
+
+function countsOf(kind: Kind, { countBy }: ListQuery): ValueCount[] | null {
+  if (countBy === "Status" && kind.counts === POD_COUNTS)
+    return [...STATUS_COUNTS];
+  return kind.counts ? [...kind.counts] : null;
 }
 
 const RECORDED: Readonly<Record<string, keyof typeof OBJECTS>> = {
@@ -392,8 +415,9 @@ export function viewing(fake: FakeBackend): FakeBackend {
       list.push(
         listBatch({
           total: held.total,
-          counts: held.kind.counts ? [...held.kind.counts] : null,
-          window: { start, ids: held.rows.map((each) => each.id) },
+          counts: countsOf(held.kind, list.request),
+          window: { start, items: held.rows.map((each) => each.id) },
+          runs: [rowRun(held.total)],
           upserts: held.rows,
         }),
       );

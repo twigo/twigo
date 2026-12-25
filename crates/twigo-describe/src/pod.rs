@@ -899,7 +899,7 @@ fn container(input: &Input<'_>, status: &Value, noun: &str, serving: bool) -> Op
 
 /// How a container ended: `Exited with code 1`, `Killed for running out
 /// of memory (exit code 137)`.
-fn exited(terminated: &Value) -> String {
+pub fn exited(terminated: &Value) -> String {
     let code = terminated["exitCode"].as_i64().unwrap_or_default();
     match terminated["reason"].as_str() {
         Some("OOMKilled") => format!("Killed for running out of memory (exit code {code})"),

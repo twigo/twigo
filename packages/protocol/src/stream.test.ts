@@ -43,6 +43,7 @@ class Probe extends Stream<ObjectBatch, Snapshot> {
           start: value,
           end: value,
           metrics: false,
+          seen: false,
         }),
       ...(refuse && {
         refused: (error: IpcError) => {

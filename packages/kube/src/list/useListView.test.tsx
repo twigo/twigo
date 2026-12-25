@@ -31,11 +31,13 @@ function batch(metrics: ListBatch["metrics"], view = 0, seq = 1): ListBatch {
     view,
     total: 0,
     columns: [{ name: "Name", kind: "string", priority: 0 }],
-    window: { start: 0, ids: [] },
+    window: { start: 0, items: [] },
     upserts: [],
     status: { state: "ready" },
     counts: null,
-    groups: null,
+    groups: [],
+    runs: null,
+    largest: null,
     metrics,
   };
 }
@@ -64,6 +66,14 @@ function fake() {
         command === "list_set_view"
           ? [request as RequestOf<"list_set_view">]
           : [],
+      ),
+    seen: () =>
+      Object.fromEntries(
+        invoked.flatMap(([command, request]) => {
+          if (command !== "list_set_window") return [];
+          const { id, seen } = request as RequestOf<"list_set_window">;
+          return [[id, seen]];
+        }),
       ),
     acks: () =>
       invoked.flatMap(([command, request]) =>
@@ -96,6 +106,11 @@ async function shown(first: ListQuery) {
   await act(() => vi.advanceTimersByTimeAsync(10));
   return {
     ...list,
+    setReads: (reads: Parameters<typeof view.result.current.setReads>[0]) => {
+      act(() => {
+        view.result.current.setReads(reads);
+      });
+    },
     metrics: () => view.result.current.snapshot.metrics,
     shown: () => view.result.current.query,
     ask: async (query: ListQuery) => {
@@ -115,6 +130,17 @@ test("a new subscription of the same list starts with the state the one it repla
   await list.ask({ ...PODS, namespaces: ["auth"] });
   list.send(2, batch("ready"));
   expect(list.metrics()).toBe("ready");
+});
+
+test("a list that nobody sees any more says so of the subscription on screen too while its successor waits for a first batch", async () => {
+  const list = await shown(PODS);
+  list.send(0, batch(null));
+  list.setReads({ metrics: true, seen: true });
+  await list.ask({ ...PODS, namespaces: ["auth"] });
+  expect(list.seen()).toEqual({ 1: true, 2: true });
+  list.setReads({ metrics: false, seen: false });
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(list.seen()).toEqual({ 1: false, 2: false });
 });
 
 test("a change of the view part is sent to the subscription the list has, and its query comes with the first batch that names it", async () => {

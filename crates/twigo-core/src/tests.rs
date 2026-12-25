@@ -802,6 +802,7 @@ fn pods(space: &str) -> ListQuery {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -824,6 +825,7 @@ async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
         start: 0,
         end: 40,
         metrics: false,
+        seen: true,
     };
     window.list_set_window(rows).unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
@@ -865,6 +867,7 @@ async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
         "list",
         late.await.unwrap(),
         Spec::new("kind-test", &pods(&space)).unwrap(),
+        None,
         None,
         None,
         move |batch| sender.send(batch).is_ok(),
@@ -912,6 +915,7 @@ async fn a_view_change_reaches_its_own_list_and_a_regex_that_does_not_parse_is_r
             start: 0,
             end: 40,
             metrics: false,
+            seen: true,
         })
         .unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
@@ -2671,6 +2675,7 @@ async fn a_list_wider_than_its_share_sends_its_first_batch_before_its_review_ans
             start: 0,
             end: 40,
             metrics: false,
+            seen: true,
         })
         .unwrap();
     let first = batches.recv().await.unwrap();
@@ -2796,4 +2801,287 @@ async fn a_one_shot_attention_refuses_an_unknown_space_before_asking_the_cluster
     assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(fake.count("pods"), 0);
+}
+
+async fn first_said(fake: &twigo_cache::fake::Fake, group: &str, resource: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let mut query = ListQuery {
+        annotated: true,
+        ..pods(&served.space)
+    };
+    query.gvr.group = group.to_owned();
+    query.gvr.resource = resource.to_owned();
+
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = served
+        .core
+        .list_subscribe(&served.window, query, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    served
+        .window
+        .list_set_window(SetWindow {
+            id,
+            start: 0,
+            end: 40,
+            metrics: false,
+            seen: true,
+        })
+        .unwrap();
+    let why = tokio::time::timeout(Duration::from_secs(600), async {
+        loop {
+            let batch = batches.recv().await.unwrap();
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+            let read = batch.upserts.into_iter().find_map(|row| row.why?.said);
+            if let Some(said) = read {
+                break said;
+            }
+        }
+    });
+    why.await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_annotated_list_of_pods_says_the_last_line_of_one_that_fails() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.log("2026-12-04T10:00:00Z panic: PAYMENTS_DB_URL is not set\n");
+    fake.put(
+        "",
+        "pods",
+        Some("a"),
+        serde_json::json!({
+            "kind": "Pod",
+            "apiVersion": "v1",
+            "metadata": { "name": "p1", "namespace": "a", "uid": "p1" },
+            "status": {
+                "printed": "CrashLoopBackOff",
+                "restarts": "3",
+                "containerStatuses": [{
+                    "name": "api",
+                    "restartCount": 3,
+                    "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                    "lastState": { "terminated": { "exitCode": 2, "reason": "Error" } },
+                }],
+            },
+        }),
+    );
+    let said = first_said(&fake, "", "pods").await;
+    assert_eq!(said, "panic: PAYMENTS_DB_URL is not set");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pods_list_and_its_owners_list_read_a_waiting_pod_that_changed_once_more() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.print_replica_sets();
+    fake.put(
+        "apps",
+        "replicasets",
+        Some("a"),
+        serde_json::json!({
+            "kind": "ReplicaSet", "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "namespace": "a", "uid": "rs-api" },
+            "spec": { "replicas": 1 },
+            "status": { "readyReplicas": 0 },
+        }),
+    );
+    let pod = |message: &str| {
+        fake.put(
+            "",
+            "pods",
+            Some("a"),
+            serde_json::json!({
+                "kind": "Pod", "apiVersion": "v1",
+                "metadata": {
+                    "name": "api-1", "namespace": "a", "uid": "api-1",
+                    "ownerReferences": [{
+                        "apiVersion": "apps/v1", "kind": "ReplicaSet",
+                        "name": "api", "uid": "rs-api", "controller": true,
+                    }],
+                },
+                "status": {
+                    "printed": "Pending",
+                    "conditions": [
+                        { "type": "PodScheduled", "status": "False", "message": message },
+                    ],
+                },
+            }),
+        );
+    };
+    pod("0/3 nodes are available: 3 Insufficient cpu.");
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let mut ids = std::collections::HashMap::new();
+    let mut said = std::collections::HashMap::new();
+    for (group, resource) in [("", "pods"), ("apps", "replicasets")] {
+        let mut query = ListQuery {
+            annotated: true,
+            ..pods(&served.space)
+        };
+        query.gvr.group = group.to_owned();
+        query.gvr.resource = resource.to_owned();
+        let sender = sender.clone();
+        let id = served
+            .core
+            .list_subscribe(&served.window, query, move |batch| {
+                sender.send((resource, batch)).is_ok()
+            })
+            .await
+            .unwrap();
+        served
+            .window
+            .list_set_window(SetWindow {
+                id,
+                start: 0,
+                end: 40,
+                metrics: false,
+                seen: true,
+            })
+            .unwrap();
+        ids.insert(resource, id);
+    }
+    let mut shown_for = async |time: Duration| {
+        let until = tokio::time::Instant::now() + time;
+        while let Ok(Some((resource, batch))) = tokio::time::timeout_at(until, batches.recv()).await
+        {
+            let id = ids[resource];
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+            for why in batch.upserts.into_iter().filter_map(|row| row.why) {
+                if let Some(line) = why.said {
+                    said.insert(resource, line);
+                }
+            }
+        }
+        said.clone()
+    };
+    shown_for(Duration::from_secs(2)).await;
+    let reads = || fake.count("metadata.name%3Dapi-1");
+    let first = reads();
+    pod("0/4 nodes are available: 4 Insufficient memory.");
+    let said = shown_for(Duration::from_secs(10)).await;
+    for resource in ["pods", "replicasets"] {
+        assert_eq!(
+            said[resource], "0/4 nodes are available: 4 Insufficient memory.",
+            "{resource}"
+        );
+    }
+    shown_for(Duration::from_secs(600)).await;
+    assert_eq!((first, reads() - first), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_annotated_list_of_deployments_says_why_no_pod_of_one_could_be_made() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.print_replica_sets();
+    fake.print(
+        "apps",
+        "deployments",
+        &[("Name", "string"), ("Ready", "string")],
+        |object| vec![object["metadata"]["name"].clone(), serde_json::json!("0/1")],
+    );
+    let object = |kind: &str, name: &str, uid: &str, owners: serde_json::Value| {
+        serde_json::json!({
+            "kind": kind, "apiVersion": "apps/v1",
+            "metadata": { "name": name, "namespace": "a", "uid": uid, "ownerReferences": owners },
+            "spec": { "replicas": 1 },
+        })
+    };
+    let deployment = object("Deployment", "api", "d-api", serde_json::json!([]));
+    fake.put("apps", "deployments", Some("a"), deployment);
+    let owners = serde_json::json!([{
+        "apiVersion": "apps/v1", "kind": "Deployment",
+        "name": "api", "uid": "d-api", "controller": true,
+    }]);
+    let replica_set = object("ReplicaSet", "api-7f9", "rs-api", owners);
+    fake.put("apps", "replicasets", Some("a"), replica_set);
+    let refused = "Error creating: pods \"api-7f9-\" is forbidden: exceeded quota: compute";
+    fake.put(
+        "events.k8s.io",
+        "events",
+        Some("a"),
+        serde_json::json!({
+            "kind": "Event", "apiVersion": "events.k8s.io/v1",
+            "metadata": { "name": "api-7f9.1", "namespace": "a" },
+            "regarding": { "uid": "rs-api" },
+            "type": "Warning",
+            "reason": "FailedCreate",
+            "note": refused,
+        }),
+    );
+    assert_eq!(first_said(&fake, "apps", "deployments").await, refused);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_nobody_sees_reads_nothing_of_why_its_pods_wait_until_it_is_seen() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    for n in 0..10 {
+        let name = format!("p{n}");
+        fake.put(
+            "",
+            "pods",
+            Some("a"),
+            serde_json::json!({
+                "kind": "Pod",
+                "apiVersion": "v1",
+                "metadata": { "name": name, "namespace": "a", "uid": name },
+                "status": { "printed": "ContainerCreating" },
+            }),
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let query = ListQuery {
+        annotated: true,
+        ..pods(&served.space)
+    };
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = served
+        .core
+        .list_subscribe(&served.window, query, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    let see = |seen| {
+        served
+            .window
+            .list_set_window(SetWindow {
+                id,
+                start: 0,
+                end: 40,
+                metrics: false,
+                seen,
+            })
+            .unwrap();
+    };
+    let mut pass = async |time: Duration| {
+        let until = tokio::time::Instant::now() + time;
+        while let Ok(Some(batch)) = tokio::time::timeout_at(until, batches.recv()).await {
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+        }
+    };
+    let reads = || fake.count("metadata.name%3Dp") + fake.count("/events");
+    see(true);
+    pass(Duration::from_secs(5)).await;
+    see(false);
+    pass(Duration::from_secs(5)).await;
+    let hidden = reads();
+    for _ in 0..120 {
+        pass(Duration::from_secs(30)).await;
+        fake.bookmark();
+    }
+    assert_eq!(reads(), hidden, "nobody looked for an hour");
+    see(true);
+    pass(Duration::from_secs(5)).await;
+    assert!(reads() > hidden);
 }

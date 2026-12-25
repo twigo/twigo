@@ -1,5 +1,7 @@
 import type { Column, Gvr, ListSnapshot, RowId } from "@twigo/protocol";
 import { columnRule } from "../columns";
+import { changesPods, PODS_COLUMN } from "./drawn";
+import { groupItemId } from "./items";
 
 /** Above this many changed rows in one batch nothing flashes: a rollout would strobe the table. */
 export const FLASH_ROW_LIMIT = 8;
@@ -16,6 +18,8 @@ export class FlashTracker {
   #seq = 0;
   #columns: readonly Column[] | undefined;
   #still: ReadonlySet<number> = new Set();
+  #rowPods: ReadonlySet<number> = new Set();
+  #workloadPods: ReadonlySet<number> = new Set();
 
   constructor(private readonly gvr: Gvr) {}
 
@@ -35,9 +39,15 @@ export class FlashTracker {
       else this.#changed.set(id, new Map(alive));
     }
     if (!flashes) return;
-    const flashing = [...snapshot.changed]
-      .map(([id, cells]) => [id, this.#flashing(snapshot, cells)] as const)
-      .filter(([, names]) => names.length > 0);
+    const flashing = [
+      ...[...snapshot.changed].map(
+        ([id, cells]) => [id, this.#flashing(snapshot, cells, false)] as const,
+      ),
+      ...[...snapshot.changedGroups].map(
+        ([group, cells]) =>
+          [groupItemId(group), this.#flashing(snapshot, cells, true)] as const,
+      ),
+    ].filter(([, names]) => names.length > 0);
     if (flashing.length > FLASH_ROW_LIMIT) return;
     for (const [id, names] of flashing) {
       const next = new Map(this.#changed.get(id));
@@ -46,18 +56,26 @@ export class FlashTracker {
     }
   }
 
-  #flashing({ columns }: ListSnapshot, cells: readonly number[]): string[] {
+  #flashing(
+    { columns }: ListSnapshot,
+    cells: readonly number[],
+    workload: boolean,
+  ): string[] {
     if (columns !== this.#columns) {
       this.#columns = columns;
-      this.#still = new Set(
-        columns.flatMap((column, at) =>
-          columnRule(this.gvr, column).flash ? [] : [at],
-        ),
+      const where = (holds: (column: Column) => boolean) =>
+        new Set(columns.flatMap((column, at) => (holds(column) ? [at] : [])));
+      this.#still = where((column) => !columnRule(this.gvr, column).flash);
+      this.#rowPods = where(({ name }) => changesPods(this.gvr, name, false));
+      this.#workloadPods = where(({ name }) =>
+        changesPods(this.gvr, name, true),
       );
     }
+    const pods = workload ? this.#workloadPods : this.#rowPods;
     return cells.flatMap((cell) => {
       const column = columns[cell];
-      return column && !this.#still.has(cell) ? [column.name] : [];
+      if (!column || this.#still.has(cell)) return [];
+      return pods.has(cell) ? [column.name, PODS_COLUMN] : [column.name];
     });
   }
 

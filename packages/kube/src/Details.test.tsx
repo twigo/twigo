@@ -91,6 +91,7 @@ const EVERY_COLUMN = [
   "Memory",
   "Age",
   "",
+  "",
 ];
 
 type Edit = (
@@ -149,7 +150,7 @@ describe("in a wide editor", () => {
     expect(shown().className).not.toContain("absolute");
     expect(shown().style.minWidth).toBe("320px");
     layout.resize(grid(), 530);
-    expect(headers()).toEqual(["", "Name", "Ready", "Status", ""]);
+    expect(headers()).toEqual(["", "Name", "Ready", "Status", "", ""]);
     fireEvent.click(
       within(shown()).getByRole("button", { name: "Close details" }),
     );
@@ -586,7 +587,7 @@ describe("in a wide editor", () => {
     await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
     const healthy = rows().find((row) =>
       /^(\d+)\/\1$/.test(
-        row.querySelector('[data-column="Ready"]')?.textContent ?? "",
+        row.querySelector('[data-column="Pods"]')?.textContent ?? "",
       ),
     );
     expect(healthy).toBeDefined();
@@ -682,6 +683,7 @@ describe("in a narrow editor", () => {
       "Status",
       "Restarts",
       "Age",
+      "",
       "",
     ];
     expect(headers()).toEqual(own);
@@ -820,6 +822,8 @@ test("once the object has come, the measures a poll brings to the selected row d
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: [name],
     },
   };
@@ -879,6 +883,8 @@ test("while the object has not come, the stand-in draws what a poll brings to th
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: [name, "Running"],
     },
   };
@@ -931,6 +937,8 @@ test("while the object has not come, the stand-in leaves out the column the core
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: ["checkout-api", "3/5", "failing"],
     },
   };
@@ -984,6 +992,8 @@ test("once the object has come with no finding yet, the pill keeps the tone of t
       created: null,
       received: "2026-11-16T12:00:00.000Z",
       generated: null,
+      pods: null,
+      why: null,
       cells: ["checkout-api", "3/5", "failing"],
     },
   };
@@ -1032,6 +1042,8 @@ const STOPPED_POD: Selected = {
     created: null,
     received: "2026-11-16T12:00:00.000Z",
     generated: null,
+    pods: null,
+    why: null,
     cells: ["payments-api-7f9c8d6b5-h8lbx"],
   },
 };

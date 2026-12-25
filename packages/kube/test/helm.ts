@@ -7,6 +7,7 @@ import {
   type RequestOf,
   type ReleaseRef,
   type Row,
+  type RowHealth,
   type ValueCount,
 } from "@twigo/protocol";
 import {
@@ -51,7 +52,15 @@ export const HELM_COLUMNS: readonly Column[] = [
   { name: "App Version", kind: "string", priority: 0 },
   { name: "Updated", kind: "age", priority: 0 },
   { name: "Problem", kind: "string", priority: 0 },
+  { name: "Health", kind: "health", priority: 1 },
 ];
+
+/** The health the core says of a release's status. */
+function releaseHealth(status: string): RowHealth {
+  if (status === "deployed") return "healthy";
+  if (status === "failed" || status === "unreadable") return "failing";
+  return status === "uninstalled" ? "finished" : "pending";
+}
 
 export function releaseRow(
   { namespace, name, latest }: RecordedRelease,
@@ -66,6 +75,7 @@ export function releaseRow(
     latest.appVersion,
     null,
     problem,
+    releaseHealth(latest.status),
   ];
   return row(`prod-eu/${namespace}/${name}`, cells, {
     created: latest.lastDeployed,
@@ -73,11 +83,10 @@ export function releaseRow(
 }
 
 export const RELEASE_COUNTS: readonly ValueCount[] = [
-  { value: "deployed", count: 2 },
-  { value: "failed", count: 1 },
-  { value: "uninstalled", count: 1 },
-  { value: "pending-upgrade", count: 1 },
-  { value: "unreadable", count: 1 },
+  { value: "healthy", count: 2 },
+  { value: "failing", count: 2 },
+  { value: "finished", count: 1 },
+  { value: "pending", count: 1 },
 ];
 
 export function releaseList(

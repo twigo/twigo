@@ -3,27 +3,26 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { Columns3 } from "lucide-react";
 import {
   isHelmList,
   isRefused,
   listQuery,
   showsRows,
+  type Gvr,
   type Resource,
   type Row,
   type RowGroup,
-  type Sort,
+  type Workload,
 } from "@twigo/protocol";
 import {
-  ActionDropdown,
   COLUMN_MIN_WIDTH,
   Count,
   DataGrid,
-  EmptyState,
   GUTTERS_WIDTH,
   StatusDot,
   useWidth,
@@ -39,35 +38,66 @@ import {
 import { CAPABILITY_PREFIXES } from "../capabilities";
 import {
   byHealth,
-  columnRule,
+  READY_COLUMN,
+  STATUS_COLUMN,
   HEALTH,
-  healthValues,
+  healthWords,
+  ownSort,
+  HEALTH_COLUMN,
   problemColumn,
   problemOf,
-  rowFinished,
-  rowTone,
-  statusColumn,
+  WORKLOAD_COLUMN,
+  type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
-import { inText, kindIcon } from "../kinds";
+import { inText, isPods, singularTitle } from "../kinds";
+import { refResource } from "../object/useObject";
+import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
-import { cellsOf, objectOfRow } from "../selection";
+import { cellsOf, objectOfRow, type Selected } from "../selection";
 import type { ListServices } from "../services";
-import type { ListInput } from "../uri";
+import { objectUri, type ListInput } from "../uri";
 import { useVisible } from "../useVisible";
 import { useReopen } from "../useReopen";
 import { ViewStatus } from "../ViewStatus";
-import { leavesOut, waitingLine } from "./listStatus";
+import { waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
+import { ColumnChooser } from "./ColumnChooser";
+import { EmptyList } from "./EmptyList";
+import { drawn, PODS_COLUMN } from "./drawn";
 import { fitGrid } from "./fit";
+import { useMosts } from "./mosts";
+import { CAPTIONS, gridRuns, groupItemId, groupOf, itemId } from "./items";
+import { kindKeys } from "./kindKeys";
 import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
-import { mayListWords, namespacesOf, whereWords } from "./scope";
-import { sequence } from "./sequence";
+import { namespacesOf } from "./scope";
 import { useListView } from "./useListView";
+import { WhyLine } from "./WhyLine";
+import { SpokenName } from "./spoken";
+import { spokenOf } from "./spokenOf";
+import { KindName, SiblingName, WorkloadName } from "./workload";
 
-const GROUP = "group:";
+/** A row of the grid: one of the list's, or a workload over its pods. */
+type Listed = Row | Workload;
+
+const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
+
+/** Whether a column shows until the person says otherwise. */
+const startsShown = ({
+  priority,
+  rule,
+}: {
+  priority: number;
+  rule: ColumnRule;
+}) => priority === 0 && !rule.startHidden;
+
+/** The workload a pod's row is of, as the list says it. */
+function workloadOver(selected: Selected): string | undefined {
+  const over = cellsOf(selected)(WORKLOAD_COLUMN);
+  return typeof over === "string" ? over : undefined;
+}
 
 /**
  * A list editor's rows (ARCHITECTURE 4.4): the editor's state and its
@@ -87,13 +117,17 @@ function Grid({
   resource,
   title,
   services,
+  resources,
   details,
+  endRoom,
   onActivate,
   onRetry,
 }: {
   uri: string;
   input: ListInput;
   resource: Resource;
+  /** The cluster's, which a workload's object is found in. */
+  resources: readonly Resource[];
   /** Plural, as the side bar names the kind: "Pods". */
   title: string;
   services: ListServices;
@@ -102,6 +136,8 @@ function Grid({
    * actions, or over the list's right side, rows' ends included.
    */
   details: "beside" | "over" | undefined;
+  /** Free room after the last row, for what floats over the list's foot. */
+  endRoom: number;
   onActivate: () => void;
   onRetry: () => void;
 }) {
@@ -139,11 +175,23 @@ function Grid({
   const preset = useSyncExternalStore(presets.changes.subscribe, () =>
     presets.get(gvr),
   );
-  const countBy = useMemo(() => statusColumn(gvr), [gvr]);
-  const text = states.text(uri) ?? input.text ?? "";
-  const health = states.health(uri);
-  const picked = health === null ? undefined : (health?.health ?? input.health);
-  const collapsed = states.collapsed(uri);
+  const { typed, text, health: picked } = states.asked(uri, input);
+  const toggled = states.toggled(uri);
+  const groupColumn = groupedBy(gvr, preset);
+  const byWorkload = isPods(gvr) && groupColumn === WORKLOAD_COLUMN;
+  const current = selection.get(uri);
+  // Which workload holds the row of a pod gone to, only the list can say: they
+  // all open until it brings the row, while its text is still the pod's name.
+  const sought =
+    byWorkload && current?.sought === true && typed === (input.text ?? "");
+  // A sort by a column that the grouping leaves out waits for it to be back.
+  const sortOf = () => {
+    const sort = states.sort(uri);
+    const leftOut =
+      sort?.column === groupColumn ||
+      (byWorkload && sort?.column === STATUS_COLUMN);
+    return leftOut ? undefined : sort;
+  };
   const query = listQuery({
     space: input.space,
     gvr,
@@ -151,78 +199,108 @@ function Grid({
     namespaces: [...namespacesOf(spaces, input)],
     labelSelector: input.labels,
     text: text === "" ? null : text,
-    columns: readColumns(preset.columns, measures.get(input.space, gvr), text),
-    sort: states.sort(uri),
-    countBy,
-    groupBy: preset.group
-      ? { column: preset.group, collapsed: [...collapsed].sort() }
+    columns: readColumns(gvr, preset, measures.get(input.space, gvr), text),
+    sort: sortOf() ?? ownSort(gvr),
+    countBy: HEALTH_COLUMN,
+    groupBy:
+      groupColumn === undefined
+        ? null
+        : {
+            column: groupColumn,
+            closed: byWorkload && !sought,
+            toggled: sought ? [] : [...toggled].sort(),
+          },
+    values: picked
+      ? { column: HEALTH_COLUMN, values: [...HEALTH[picked].values] }
       : null,
-    values:
-      countBy && health?.values
-        ? { column: countBy, values: [...health.values] }
-        : null,
+    annotated: true,
   });
   const {
     snapshot,
     flash,
     query: shown,
     setWindow,
-    setMetrics,
+    setReads,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useLost(connections, input.space, lostIn(snapshot, gvr));
+  const refused = snapshot.textRefused;
+  useEffect(() => {
+    if (refused) states.refuseText(uri, refused);
+  }, [states, uri, refused]);
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);
   const visible = useVisible();
-  // The rows on screen as one string: churn refreshes a picked health's
-  // values without reordering anything, so they stand as their healths.
-  const showing = JSON.stringify(
-    shown && {
-      ...shown,
-      values:
-        shown.values &&
-        Object.values(
-          byHealth(
-            gvr,
-            shown.values.column,
-            shown.values.values.map((value) => ({ value, count: 1 })),
-          ),
-        )
-          .filter((health) => health.count > 0)
-          .map((health) => health.health),
-    },
-  );
   const [grid, setGrid] = useState<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLElement | null>(null);
   const width = useWidth(grid);
   // Rust groups nothing by a column the list lacks, such as Namespace in
-  // a list of one namespace, and then sends no groups.
+  // a list of one namespace.
   const grouping =
-    shown?.groupBy && snapshot.groups.length > 0 ? shown.groupBy : undefined;
+    shown?.groupBy &&
+    snapshot.columns.some(({ name }) => name === shown.groupBy?.column)
+      ? shown.groupBy
+      : undefined;
+  const grouped = grouping?.column;
+  const tree = snapshot.columns.some(
+    ({ name, kind }) => name === grouped && kind === "workload",
+  );
 
   const every = useMemo(
     () =>
-      snapshot.columns.map((column, index) => ({
-        name: column.name,
-        index,
-        rule: columnRule(gvr, column),
-        priority: column.priority,
-      })),
-    [gvr, snapshot.columns],
+      snapshot.columns
+        .map((column, index) => ({
+          index,
+          priority: column.priority,
+          ...drawn(gvr, snapshot.columns, column, index, tree),
+        }))
+        .sort(
+          ({ rule: a }, { rule: b }) =>
+            (a.place ?? Number.MAX_VALUE) - (b.place ?? Number.MAX_VALUE),
+        ),
+    [gvr, snapshot.columns, tree],
   );
-  const grouped = grouping?.column;
+  // A kind that wants a number of pods, whose names follow its icon.
+  const owning = every.some((column) => column.rule.pods !== undefined);
   const { columns: chosenByName, widths: savedWidths } = preset;
+  // What the column chooser offers, the grouped column among them.
+  const offered = useMemo(
+    () =>
+      every.filter(
+        ({ name, rule }) =>
+          !rule.primary &&
+          !(tree && name === READY_COLUMN) &&
+          !rule.problem &&
+          !rule.internal,
+      ),
+    [every, tree],
+  );
+  const isShown = useCallback(
+    (column: (typeof every)[number]) =>
+      chosenByName[column.name] ?? startsShown(column),
+    [chosenByName],
+  );
   const chosen = useMemo(
     () =>
       every.filter(
         (column) =>
-          column.name === "Name" ||
+          column.rule.primary === true ||
           (column.name !== grouped &&
-            !column.rule.problem &&
-            (chosenByName[column.name] ?? column.priority === 0)),
+            offered.includes(column) &&
+            isShown(column)),
       ),
-    [every, grouped, chosenByName],
+    [every, offered, grouped, isShown],
   );
-  const sorted = shown?.sort;
+  const podsDrawn = every.some(({ pods }) => pods !== undefined);
+  // A feed's own order is noted nowhere when its column leaves.
+  const sort = sortOf();
+  const sorted = useMemo(
+    () =>
+      sort && podsDrawn && sort.column === READY_COLUMN
+        ? { ...sort, column: PODS_COLUMN }
+        : sort,
+    [sort, podsDrawn],
+  );
   const fitted = useMemo(
     () =>
       fitGrid({
@@ -234,21 +312,23 @@ function Grid({
       }),
     [chosen, savedWidths, width, snapshot.metrics, sorted],
   );
-  const { columns, byName, mergedRoom, widened } = fitted;
-  const gridColumns = useMemo(
-    () =>
-      fitted.gridColumns.map((column) => ({
-        ...column,
-        coverable: byName.get(column.id)?.rule.coverable,
-      })),
-    [fitted, byName],
+  const { columns, byName, mergedRoom, widths } = fitted;
+  const mosts = useMosts(
+    gridRef,
+    JSON.stringify([
+      shown?.text,
+      shown?.values,
+      shown?.namespaces,
+      shown?.groupBy?.column,
+    ]),
+    { columns, rows: snapshot.rows, groups: snapshot.groups, tree },
   );
   // While a new subscription has no columns yet, what was drawn stays drawn.
   const [drawnBefore, setDrawnBefore] = useState<readonly string[]>();
   const drawnNow = every.length > 0 ? [...byName.keys()] : undefined;
   if (drawnNow && drawnNow.join("\n") !== drawnBefore?.join("\n"))
     setDrawnBefore(drawnNow);
-  const reads = readsMetrics({
+  const metrics = readsMetrics({
     measures:
       every.length > 0
         ? every.filter((column) => column.rule.metric).map(({ name }) => name)
@@ -265,84 +345,137 @@ function Grid({
     visible,
   });
   useEffect(() => {
-    setMetrics(reads);
-  }, [setMetrics, reads]);
+    setReads({ metrics, seen: visible });
+  }, [setReads, metrics, visible]);
 
-  const items = useMemo(
-    () =>
-      sequence(
-        grouping ? snapshot.groups : undefined,
-        new Set(grouping?.collapsed),
-        snapshot.total,
-      ),
-    [grouping, snapshot.groups, snapshot.total],
-  );
+  const runs = useMemo(() => gridRuns(snapshot.runs), [snapshot.runs]);
   const decide = useMemo(
-    () =>
-      decideRows(
-        (row) => rowTone(gvr, countBy, snapshot.columns, row),
-        (row) => rowFinished(gvr, countBy, snapshot.columns, row),
-        columns,
-      ),
-    [gvr, countBy, snapshot.columns, columns],
+    () => decideRows(snapshot.columns, columns),
+    [snapshot.columns, columns],
   );
   const problemAt = useMemo(
     () => problemColumn(gvr, snapshot.columns),
     [gvr, snapshot.columns],
   );
   const cell = useCallback(
-    (row: Row, column: GridColumn) => {
+    (listed: Listed, column: GridColumn) => {
       const shownColumn = byName.get(column.id);
       if (!shownColumn) return undefined;
-      const { tone, alarmed, finished } = decide(row);
+      const row = rowOf(listed);
+      if (shownColumn.rule.cell === "object")
+        return (
+          <SpokenName
+            resources={resources}
+            printed={String(row.cells[shownColumn.index] ?? "")}
+          />
+        );
+      if (tree) {
+        if (column.id === "Name")
+          return "row" in listed ? (
+            <WorkloadName
+              workload={listed}
+              at={shownColumn.index}
+              resources={resources}
+            />
+          ) : (
+            <SiblingName row={listed} at={shownColumn.index} />
+          );
+        if (column.id === "Namespace" && !("row" in listed)) return null;
+      } else if (shownColumn.lead !== undefined) {
+        return (
+          <KindName
+            gvr={gvr}
+            row={row}
+            name={String(row.cells[shownColumn.index])}
+            strong={owning}
+          />
+        );
+      }
+      const { cell } = shownColumn.rule;
       return (
         <CellView
           row={row}
           column={shownColumn}
-          tone={tone}
-          alarmed={alarmed}
-          finished={finished}
+          {...decide(row)}
           problem={
-            shownColumn.rule.health ? problemOf(problemAt, row) : undefined
+            shownColumn.rule.word ? problemOf(problemAt, row) : undefined
+          }
+          max={
+            cell === "cpu" || cell === "memory"
+              ? (snapshot.largest?.[cell] ?? 0)
+              : undefined
           }
         />
       );
     },
-    [byName, decide, problemAt],
+    [byName, decide, problemAt, tree, owning, gvr, resources, snapshot.largest],
   );
-  const item = (index: number): GridItem<Row, RowGroup> | undefined => {
-    const slot = items.at(index);
-    if (!slot) return undefined;
-    if (slot.type === "group")
+  // What a feed's warning says, where the column that wraps over both lines is not drawn.
+  const said = every.find(({ rule }) => rule.wraps)?.index;
+  const line = useCallback(
+    (listed: Listed) => {
+      const row = rowOf(listed);
+      if (row.why)
+        return <WhyLine why={row.why} tone={decide(row).tone ?? "idle"} />;
+      return (
+        said !== undefined && (
+          <span className="text-content">{row.cells[said]}</span>
+        )
+      );
+    },
+    [decide, said],
+  );
+  const item = (index: number): GridItem<Listed, RowGroup> | undefined => {
+    const slot = snapshot.items[index - snapshot.start];
+    if (slot === undefined) return undefined;
+    if (typeof slot === "string") {
+      const row = snapshot.rows.get(slot);
+      if (!row) return undefined;
+      const { tone } = decide(row);
       return {
-        type: "group",
-        id: `${GROUP}${slot.group.value}`,
-        data: slot.group,
-        open: slot.open,
+        type: "row",
+        id: row.id,
+        data: row,
+        // A pod under its workload has no band, which its workload's row has.
+        ...(tree ? { child: true } : tone && { tone }),
       };
-    const id = snapshot.ids[slot.row - snapshot.start];
-    const row = id === undefined ? undefined : snapshot.rows.get(id);
-    if (!row) return undefined;
-    const { tone } = decide(row);
+    }
+    if ("caption" in slot)
+      return {
+        type: "caption",
+        id: itemId(slot),
+        text: CAPTIONS[slot.caption],
+      };
+    const group = snapshot.groups.get(slot.group);
+    if (!group) return undefined;
+    if (tree && group.workload) {
+      const { tone } = decide(group.workload.row);
+      return {
+        type: "row",
+        id: groupItemId(slot.group),
+        data: group.workload,
+        open: slot.open,
+        ...(!subjectOf(group.workload) && { menu: false }),
+        ...(tone && { tone }),
+      };
+    }
     return {
-      type: "row",
-      id: row.id,
-      data: row,
-      ...((tone === "error" || tone === "warn") && { tone }),
+      type: "group",
+      id: groupItemId(slot.group),
+      data: group,
+      open: slot.open,
     };
   };
   const indexOf = (id: string) => {
-    if (id.startsWith(GROUP)) return items.headerOf(id.slice(GROUP.length));
-    const at = snapshot.ids.indexOf(id);
-    return at < 0 ? -1 : items.itemOf(snapshot.start + at);
+    const at = snapshot.items.findIndex((slot) => itemId(slot) === id);
+    return at < 0 ? -1 : snapshot.start + at;
   };
   const onRange = useCallback(
     (start: number, end: number) => {
-      const [from, to] = items.rows(start, end);
-      const screen = Math.max(to - from, 40);
-      setWindow(Math.max(0, from - screen), to + screen);
+      const screen = Math.max(end - start, 40);
+      setWindow(Math.max(0, start - screen), end + screen);
     },
-    [items, setWindow],
+    [setWindow],
   );
 
   useEffect(() => {
@@ -356,16 +489,7 @@ function Grid({
       counts: snapshot.counts,
       joined: snapshot.joined,
     });
-    // A picked health stands for the status values it had when the counts
-    // last came, so new values of that health join it.
-    if (countBy && picked && showsRows(snapshot.status)) {
-      const counts = byHealth(gvr, countBy, snapshot.counts);
-      states.setHealth(uri, {
-        health: picked,
-        values: healthValues(counts[picked]),
-      });
-    }
-  }, [statuses, states, uri, title, shown, gvr, countBy, snapshot, picked]);
+  }, [statuses, uri, title, shown, snapshot]);
   useEffect(
     () => () => {
       statuses.set(uri, undefined);
@@ -373,18 +497,67 @@ function Grid({
     [statuses, uri],
   );
 
-  const select = useCallback(
-    (row: Row) => {
-      selection.set(uri, {
-        gvr,
-        kind: resource.kind,
-        namespaced: resource.namespaced,
-        columns: snapshot.columns,
-        row,
-      });
+  /** What a row is: one of the list's kind, or the object its workload opens. */
+  const subjectOf = useCallback(
+    (listed: Listed) => {
+      if (!("row" in listed))
+        return {
+          resource,
+          object: objectOfRow(listed.id, resource.namespaced),
+        };
+      const { object } = listed;
+      const found = object && refResource(resources, object);
+      return found
+        ? {
+            resource: found,
+            object: {
+              name: object.name,
+              ...(found.namespaced &&
+                object.namespace !== null && {
+                  namespace: object.namespace,
+                }),
+            },
+          }
+        : undefined;
     },
-    [selection, uri, gvr, resource.kind, resource.namespaced, snapshot.columns],
+    [resource, resources],
   );
+  const select = (listed: Listed) => {
+    const subject = subjectOf(listed);
+    if (!subject) {
+      selection.clear(uri);
+      return;
+    }
+    selection.set(uri, {
+      gvr: "row" in listed ? subject.resource.gvr : gvr,
+      kind: subject.resource.kind,
+      namespaced: subject.resource.namespaced,
+      columns: snapshot.columns,
+      row: rowOf(listed),
+      ...("row" in listed && { object: subject.object }),
+    });
+  };
+  // Where the cell is of the object that each row of a feed speaks of.
+  const speaks = every.find(({ rule }) => rule.cell === "object")?.index;
+  /** Opens the object a row speaks of, where the cluster serves its kind. */
+  const openSpoken = (listed: Listed) => {
+    if (speaks === undefined) return false;
+    const { id, cells } = rowOf(listed);
+    const spoken = spokenOf(resources, String(cells[speaks] ?? ""));
+    if (!spoken?.resource) return false;
+    const { gvr, namespaced } = spoken.resource;
+    const { namespace } = objectOfRow(id, resource.namespaced);
+    editors.pin(uri);
+    editors.open(
+      objectUri({
+        space: input.space,
+        gvr,
+        ...(namespaced && namespace !== undefined && { namespace }),
+        name: spoken.name,
+      }),
+    );
+    return true;
+  };
   const filter = JSON.stringify([
     text,
     picked ?? null,
@@ -394,26 +567,50 @@ function Grid({
     selection.filter(uri, filter);
   }, [selection, uri, filter]);
 
-  const current = selection.get(uri);
-  const live = current && snapshot.rows.get(current.row.id);
+  const workload = current?.object
+    ? snapshot.groups.get(current.row.id)?.workload
+    : undefined;
+  const live = workload?.row ?? (current && snapshot.rows.get(current.row.id));
   const changed =
     live !== undefined &&
     (!sameBesidesMetrics(live, current?.row, every) ||
       snapshot.columns !== current?.columns);
+  // As the static pods of a workload become those of another node.
+  const stands = workload && subjectOf(workload)?.object;
+  const another =
+    workload !== undefined &&
+    (stands?.name !== current?.object?.name ||
+      stands?.namespace !== current?.object?.namespace);
   useEffect(() => {
-    if (changed) select(live);
-  }, [changed, live, select]);
+    if (another) selection.clear(uri);
+  }, [another, selection, uri]);
+  useEffect(() => {
+    if (!changed || !current || another) return;
+    const { reveal: _, sought, ...kept } = current;
+    const next = { ...kept, columns: snapshot.columns, row: live };
+    const over = sought && workloadOver(next);
+    if (over) states.openWorkload(uri, over);
+    // Its pods go to the Rollout that owns it, if one does, once its row is read.
+    const moves = over && over.startsWith("ReplicaSet.apps/");
+    selection.set(uri, { ...next, ...(moves && { sought }) });
+  }, [
+    changed,
+    another,
+    current,
+    live,
+    selection,
+    states,
+    uri,
+    snapshot.columns,
+  ]);
   useEffect(() => {
     if (live && !changed) selection.measure(uri, live);
   }, [selection, uri, live, changed]);
 
-  const register = useListRegistration({
-    "resource.group": resource.gvr.group,
-    "resource.kind": resource.kind,
-    "resource.namespaced": resource.namespaced,
-  });
+  const register = useListRegistration();
   const registerGrid = useCallback(
     (element: HTMLElement, controller: Parameters<typeof register>[1]) => {
+      gridRef.current = element;
       setGrid(element);
       const unregister = register(element, controller);
       const forget = editors.focus.register(uri, element);
@@ -438,23 +635,30 @@ function Grid({
   // The grid selects a row before it runs one of its icons, so they show
   // and run as for a selected row, with that row's own state and what RBAC
   // answers for it once the pointer rests on it.
-  const rowLookup = (row: Row): Lookup => {
-    if (row.id === current?.row.id)
+  const rowLookup = (
+    listed: Listed,
+    subject: NonNullable<ReturnType<typeof subjectOf>>,
+  ): Lookup => {
+    if (rowOf(listed).id === current?.row.id)
       return keys.overlay(lookup, { "resource.selected": true });
     return keys.overlay(lookup, {
+      ...kindKeys(subject.resource),
       ...rowState(
-        resource,
-        cellsOf({
-          gvr,
-          kind: resource.kind,
-          namespaced: resource.namespaced,
-          columns: snapshot.columns,
-          row,
-        }),
+        subject.resource,
+        "row" in listed
+          ? undefined
+          : cellsOf({
+              gvr,
+              kind: resource.kind,
+              namespaced: resource.namespaced,
+              columns: snapshot.columns,
+              row: listed,
+            }),
       ),
       ...capabilities.hovered(
         uri,
-        objectOfRow(row.id, resource.namespaced),
+        subject.resource.gvr,
+        subject.object,
         referenced,
       ),
       "resource.selected": true,
@@ -484,19 +688,32 @@ function Grid({
       />
     );
 
-  const Icon = kindIcon(gvr);
-  const things = inText(title);
-  const filtered = text !== "" || picked !== undefined;
-  const scope = resource.namespaced ? query.namespaces : [];
-  const narrowed = scope.length > 0;
-  const where = leavesOut(snapshot.parts)
-    ? "the namespaces shown"
-    : (mayListWords(snapshot.parts) ?? whereWords(spaces, input.space, scope));
+  const parent = tree && current ? workloadOver(current) : undefined;
+  const toggle = (group: string) => {
+    if (!sought) {
+      states.toggleGroup(uri, group);
+      return;
+    }
+    // All are open for the pod gone to, which the person waits for no longer.
+    states.openOnly(
+      uri,
+      [...snapshot.groups.keys()].filter((each) => each !== group),
+    );
+    // The grid may have chosen another row on its way here.
+    const chosen = selection.get(uri);
+    if (!chosen) return;
+    const { sought: _, ...kept } = chosen;
+    selection.set(uri, kept);
+  };
+
   return (
-    <DataGrid<Row, RowGroup>
+    <DataGrid<Listed, RowGroup>
       label={title}
-      columns={gridColumns}
-      widths={{ ...preset.widths, ...widened }}
+      tree={tree}
+      endRoom={endRoom}
+      columns={fitted.gridColumns}
+      widths={widths}
+      mosts={mosts}
       onResize={(column, width) => {
         presets.resize(
           gvr,
@@ -505,33 +722,58 @@ function Grid({
         );
       }}
       sort={sorted ?? null}
-      onSort={(sort: Sort) => {
-        states.setSort(uri, sort);
+      onSort={(sort) => {
+        states.setSort(
+          uri,
+          sort && podsDrawn && sort.column === PODS_COLUMN
+            ? { ...sort, column: READY_COLUMN }
+            : (sort ?? undefined),
+        );
       }}
-      length={items.length}
-      query={showing}
+      runs={runs}
+      query={JSON.stringify(shown)}
       item={item}
       indexOf={indexOf}
       onRange={onRange}
       cell={cell}
+      line={line}
       group={(group) => (
         <GroupHeader
           group={group}
-          gvrTitle={title}
-          countBy={countBy}
-          input={input}
+          gvr={gvr}
+          what={group.rows === 1 ? singularTitle(resource.kind) : inText(title)}
         />
       )}
-      onToggleGroup={(id) => {
-        states.toggleGroup(uri, id.slice(GROUP.length));
+      onToggle={(id) => {
+        const group = groupOf(id);
+        if (group !== undefined) toggle(group);
       }}
-      selected={current?.row.id}
-      onSelect={(_, row) => {
-        select(row);
+      {...(speaks !== undefined && {
+        onEnter: (_: string, listed: Listed) => {
+          if (!openSpoken(listed)) onActivate();
+        },
+      })}
+      selected={
+        current &&
+        (current.object ? groupItemId(current.row.id) : current.row.id)
+      }
+      selectedParent={parent && groupItemId(parent)}
+      onSelect={(_, listed) => {
+        select(listed);
       }}
-      onActivate={onActivate}
-      onOpen={(_, row) => {
-        select(row);
+      onActivate={(id, listed) => {
+        const group = groupOf(id);
+        // A row that opens no object, such as static pods of one name, opens.
+        if (group !== undefined && !subjectOf(listed)) toggle(group);
+        else {
+          // One that opened no object when the cursor came to it.
+          if (!current) select(listed);
+          onActivate();
+        }
+      }}
+      onOpen={(_, listed) => {
+        select(listed);
+        if (openSpoken(listed) || !subjectOf(listed)) return;
         void commands.execute(
           isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
           lookup,
@@ -545,95 +787,55 @@ function Grid({
       inline={
         details === "over"
           ? undefined
-          : (row) =>
-              details === "beside" && row.id === current?.row.id
+          : (listed) => {
+              const subject = subjectOf(listed);
+              return !subject ||
+                (details === "beside" && rowOf(listed).id === current?.row.id)
                 ? []
                 : workbench
-                    .actions("resource/details", rowLookup(row))
+                    .actions("resource/details", rowLookup(listed, subject))
                     .flat()
                     .filter((action) => action.pinned)
-                    .slice(0, 2)
+                    .slice(0, 2);
+            }
       }
-      onRest={(row) =>
-        row.id === current?.row.id
+      onRest={(listed) => {
+        const subject = subjectOf(listed);
+        return !subject || rowOf(listed).id === current?.row.id
           ? () => undefined
           : capabilities.askHovered(
               uri,
               input.space,
-              resource.gvr,
-              objectOfRow(row.id, resource.namespaced),
+              subject.resource.gvr,
+              subject.object,
               referenced,
               catalog.list,
-            )
-      }
+            );
+      }}
       headerEnd={
-        <ActionDropdown
-          label="Choose columns"
-          title="Columns"
-          keepOpen
-          actions={[
-            snapshot.columns
-              .filter((column) => {
-                const rule = columnRule(gvr, column);
-                return column.name !== "Name" && !rule.problem && !rule.joined;
-              })
-              .map((column) => ({
-                id: column.name,
-                label: column.name,
-                checked: preset.columns[column.name] ?? column.priority === 0,
-                run: () => {
-                  presets.showColumn(
-                    gvr,
-                    column.name,
-                    !(preset.columns[column.name] ?? column.priority === 0),
-                  );
-                },
-              })),
-          ]}
-        >
-          <button
-            type="button"
-            className="flex size-6 items-center justify-center rounded-md outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover"
-          >
-            <Columns3 aria-hidden className="size-3.5" />
-          </button>
-        </ActionDropdown>
+        <ColumnChooser
+          offered={offered}
+          isShown={isShown}
+          onShow={(column, shown) => {
+            presets.showColumn(gvr, column, shown);
+          }}
+        />
       }
       loading={!showsRows(snapshot.status)}
       waiting={waitingLine(snapshot.status)}
       empty={
-        filtered ? (
-          <EmptyState
-            icon={Icon}
-            title={`No matching ${things} in ${where}`}
-            action={{
-              label: "Clear filters",
-              onClick: () => {
-                states.setText(uri, "");
-                states.setHealth(uri, null);
-              },
-            }}
-            className="py-16"
-          >
-            <p>No {things} match the filters.</p>
-          </EmptyState>
-        ) : (
-          <EmptyState
-            icon={Icon}
-            title={`No ${things} in ${where}`}
-            className="py-16"
-          >
-            <p>
-              {leavesOut(snapshot.parts)
-                ? "The namespaces that are not ready are left out; the note beside the filter says which."
-                : snapshot.parts.omitted > 0
-                  ? `Nothing of this kind exists in them, and these credentials may not list ${isHelmList(gvr) ? "Secrets" : things} in the other ${String(snapshot.parts.omitted)}.`
-                  : narrowed
-                    ? "Nothing of this kind exists in these namespaces."
-                    : "Nothing of this kind exists in the cluster."}
-            </p>
-          </EmptyState>
-        )
+        <EmptyList
+          gvr={gvr}
+          title={title}
+          space={input.space}
+          scope={resource.namespaced ? query.namespaces : []}
+          parts={snapshot.parts}
+          filtered={text !== "" || picked !== undefined}
+          onClear={() => {
+            states.setText(uri, "");
+            states.setHealth(uri, null);
+          }}
+        />
       }
       flash={(id) => flash?.of(id)}
       register={registerGrid}
@@ -644,36 +846,31 @@ function Grid({
 /** A group's value, its rows, and how many fail or wait (ARCHITECTURE 4.4). */
 function GroupHeader({
   group,
-  gvrTitle,
-  countBy,
-  input,
+  gvr,
+  what,
 }: {
   group: RowGroup;
-  gvrTitle: string;
-  countBy: string | undefined;
-  input: ListInput;
+  gvr: Gvr;
+  what: string;
 }) {
-  const counts = countBy
-    ? byHealth(input.gvr, countBy, group.counts)
-    : undefined;
+  const counts = byHealth(group.counts);
+  const words = healthWords(gvr);
   return (
     <>
       <span className="truncate font-semibold text-content">
-        {group.value === "" ? "None" : group.value}
+        {group.id === "" ? "None" : group.id}
       </span>
       <span className="text-support">
-        <Count value={group.rows} /> {inText(gvrTitle)}
+        <Count value={group.rows} /> {what}
       </span>
-      {counts &&
-        (["error", "warn"] as const)
-          .filter((health) => counts[health].count > 0)
-          .map((health) => (
-            <span key={health} className="inline-flex items-center gap-1.5">
-              <StatusDot tone={health} />
-              <Count value={counts[health].count} tone={health} />{" "}
-              {HEALTH[health].name}
-            </span>
-          ))}
+      {(["error", "warn"] as const)
+        .filter((health) => counts[health] > 0)
+        .map((health) => (
+          <span key={health} className="inline-flex items-center gap-1.5">
+            <StatusDot tone={health} />
+            <Count value={counts[health]} tone={health} /> {words[health]?.name}
+          </span>
+        ))}
     </>
   );
 }

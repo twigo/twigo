@@ -61,7 +61,7 @@ impl Seen {
             self.columns = columns;
         }
         if let Some(window) = batch.window {
-            self.ids = window.ids;
+            self.ids = window.rows().cloned().collect();
         }
         self.rows
             .extend(batch.upserts.into_iter().map(|row| (row.id.clone(), row)));
@@ -192,6 +192,7 @@ async fn the_release_secrets_are_followed_by_helms_label_as_metadata() {
             ("App Version", ColumnKind::String),
             ("Updated", ColumnKind::Age),
             ("Problem", ColumnKind::String),
+            ("Health", ColumnKind::Health),
         ]
     );
     let row = &rig.seen.rows[&RowId("kind-test/a/app".to_owned())];
@@ -245,7 +246,7 @@ async fn a_name_in_two_namespaces_is_two_releases() {
         revision(fake, "b", "app", 4, "failed");
     })
     .await;
-    rig.shows(&["a app 1 deployed -", "b app 4 failed -"]).await;
+    rig.shows(&["b app 4 failed -", "a app 1 deployed -"]).await;
 
     revision(&rig.fake, "b", "app", 5, "deployed");
     rig.shows(&["a app 1 deployed -", "b app 5 deployed -"])
@@ -311,16 +312,16 @@ async fn a_secret_of_helms_owner_without_the_labels_is_a_row_of_its_own() {
     })
     .await;
     rig.shows(&[
-        "a app 1 deployed -",
         &format!("a stray - unreadable {}", ErrorCode::HelmNotARelease.wire()),
+        "a app 1 deployed -",
     ])
     .await;
 
     odd_secret(&rig.fake);
     rig.shows(&[
-        "a app 1 deployed -",
         &format!("a odd - unreadable {}", ErrorCode::HelmNotARelease.wire()),
         &format!("a stray - unreadable {}", ErrorCode::HelmNotARelease.wire()),
+        "a app 1 deployed -",
     ])
     .await;
 }
@@ -392,7 +393,7 @@ async fn the_query_view_of_releases_changes_in_place() {
     let fake = Fake::default();
     three(&fake);
     let mut rig = Rig::new(fake, query(&["a"])).await;
-    rig.shows(&["api 1 deployed -", "db 3 deployed -", "web 7 failed -"])
+    rig.shows(&["web 7 failed -", "api 1 deployed -", "db 3 deployed -"])
         .await;
 
     rig.list
@@ -402,7 +403,7 @@ async fn the_query_view_of_releases_changes_in_place() {
     rig.list.set_view(2, viewed(2, Some("failed"), None));
     rig.shows(&["web 7 failed -"]).await;
     rig.list.set_view(3, viewed(3, None, None));
-    rig.shows(&["api 1 deployed -", "db 3 deployed -", "web 7 failed -"])
+    rig.shows(&["web 7 failed -", "api 1 deployed -", "db 3 deployed -"])
         .await;
 }
 
@@ -565,7 +566,12 @@ async fn a_broken_release_secret_keeps_its_row_with_its_problem_while_the_others
         rig.seen.text("a", "cut", "Problem"),
         ErrorCode::HelmTruncated.wire()
     );
-    for (column, label) in [("Name", "cut"), ("Revision", "3"), ("Status", "unreadable")] {
+    for (column, label) in [
+        ("Name", "cut"),
+        ("Revision", "3"),
+        ("Status", "unreadable"),
+        ("Health", "failing"),
+    ] {
         assert_eq!(rig.seen.text("a", "cut", column), label, "{column}");
     }
     for column in ["Chart", "App Version"] {

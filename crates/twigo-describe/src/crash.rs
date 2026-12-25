@@ -87,19 +87,17 @@ pub(crate) fn own(pods: &Controlled) -> Finding {
         logs: None,
         tone: Tone::Danger,
         title: says(pods, None),
+        // A pod that waits, or runs with a container not ready or a readiness gate shut.
         detail: match pods.waiting {
             0 => Vec::new(),
-            waiting => vec![Span::Text {
-                text: format!("{waiting} more {} waiting.", pods.pods_waiting()),
-            }],
+            waiting => {
+                let are = if waiting == 1 { "is" } else { "are" };
+                vec![Span::Text {
+                    text: format!("{waiting} more {are} not ready."),
+                }]
+            }
         },
         message: None,
-    }
-}
-
-impl Controlled {
-    fn pods_waiting(&self) -> &'static str {
-        if self.waiting == 1 { "is" } else { "are" }
     }
 }
 

@@ -2,9 +2,10 @@ import { Profiler } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Column, Gvr, Row } from "@twigo/protocol";
-import { columnRule, rowFinished, rowTone, statusColumn } from "../columns";
+import { podHealth } from "@twigo/protocol/testing";
+import { columnRule } from "../columns";
 import { PODS } from "../kinds";
-import { raisesAlarm } from "./alarm";
+import { decideRows } from "./alarm";
 import { CellView, type ShownColumn } from "./cells";
 
 const RECEIVED = "2026-11-16T12:00:00.000Z";
@@ -40,14 +41,14 @@ const cellOf = (
   {
     kind = "string",
     printsDuration = false,
-    alarmed = false,
     finished = false,
+    statusToned = false,
     received = RECEIVED,
   }: {
     kind?: Column["kind"];
     printsDuration?: boolean;
-    alarmed?: boolean;
     finished?: boolean;
+    statusToned?: boolean;
     received?: string;
   } = {},
 ) => {
@@ -56,6 +57,8 @@ const cellOf = (
     created: null,
     received,
     generated: null,
+    pods: null,
+    why: null,
     cells: [cell],
   };
   const shown = {
@@ -68,8 +71,8 @@ const cellOf = (
       row={row}
       column={shown}
       tone={tone}
-      alarmed={alarmed}
       finished={finished}
+      statusToned={statusToned}
     />,
   ).container;
 };
@@ -80,10 +83,16 @@ const warns = (container: HTMLElement) =>
 test("a pod's ready ratio short of its total is a warning, unless its status already carries the row's tone", () => {
   expect(warns(cellOf(PODS, "Ready", "0/1", undefined))).toBe(true);
   cleanup();
+  expect(warns(cellOf(PODS, "Ready", "0/1", "warn"))).toBe(true);
+  cleanup();
   expect(warns(cellOf(PODS, "Ready", "0/1", "error"))).toBe(false);
   cleanup();
-  expect(warns(cellOf(PODS, "Ready", "0/1", "warn"))).toBe(false);
-  cleanup();
+  for (const tone of ["error", "warn"] as const) {
+    expect(
+      warns(cellOf(PODS, "Ready", "0/1", tone, { statusToned: true })),
+    ).toBe(false);
+    cleanup();
+  }
   expect(warns(cellOf(PODS, "Ready", "1/1", undefined))).toBe(false);
 });
 
@@ -166,11 +175,10 @@ test("an abnormal status is in weight 600 beside its dot, a healthy one is not",
   expect(bold(cellOf(PODS, "Ready", "0/1", undefined))).toBeNull();
 });
 
-function restarts(text: string, alarmed: boolean) {
-  const container = cellOf(PODS, "Restarts", text, undefined, {
+function restarts(text: string, tone?: "warn") {
+  const container = cellOf(PODS, "Restarts", text, tone, {
     kind: "integer",
     printsDuration: true,
-    alarmed,
   });
   const [count, ago] = Array.from(container.querySelectorAll("span"));
   const role = (span: Element | undefined) =>
@@ -183,15 +191,15 @@ function restarts(text: string, alarmed: boolean) {
 }
 
 test("restarts read in three steps: a zero is quiet, a restart within the hour is a warning, any other count is plain with its age in support", () => {
-  expect(restarts("0", false)).toEqual({ count: "text-quiet", ago: null });
-  expect(restarts("3 (5m ago)", false)).toEqual({
+  expect(restarts("0")).toEqual({ count: "text-quiet", ago: null });
+  expect(restarts("3 (5m ago)")).toEqual({
     count: "text-warn-foreground",
     ago: "text-warn-foreground",
   });
-  expect(restarts("3 (13s ago)", false).count).toBe("text-warn-foreground");
-  expect(restarts("3 (59m ago)", false).count).toBe("text-warn-foreground");
+  expect(restarts("3 (13s ago)").count).toBe("text-warn-foreground");
+  expect(restarts("3 (59m ago)").count).toBe("text-warn-foreground");
   for (const ago of ["60m", "1h", "5h20m", "23h", "2d1h", "12d", "2y1d"]) {
-    expect([ago, restarts(`3 (${ago} ago)`, false)]).toEqual([
+    expect([ago, restarts(`3 (${ago} ago)`)]).toEqual([
       ago,
       { count: "content", ago: "text-support" },
     ]);
@@ -199,12 +207,12 @@ test("restarts read in three steps: a zero is quiet, a restart within the hour i
 });
 
 test("a count with no readable age is plain, and a row that already raises an alarm has no second", () => {
-  expect(restarts("3", false)).toEqual({ count: "content", ago: null });
-  expect(restarts("3 (soon ago)", false)).toEqual({
+  expect(restarts("3")).toEqual({ count: "content", ago: null });
+  expect(restarts("3 (soon ago)")).toEqual({
     count: "content",
     ago: "text-support",
   });
-  expect(restarts("3 (5m ago)", true)).toEqual({
+  expect(restarts("3 (5m ago)", "warn")).toEqual({
     count: "content",
     ago: "text-support",
   });
@@ -214,6 +222,7 @@ const POD_COLUMNS: Column[] = [
   { name: "Ready", kind: "string", priority: 0 },
   { name: "Status", kind: "string", priority: 0 },
   { name: "Restarts", kind: "string", priority: 0, printsDuration: true },
+  { name: "Health", kind: "health", priority: 1 },
 ];
 
 function podRow(
@@ -227,80 +236,58 @@ function podRow(
     created: null,
     received: RECEIVED,
     generated: null,
-    cells: [ready, status, restartsText],
+    pods: null,
+    why: null,
+    cells: [ready, status, restartsText, podHealth(status, ready)],
   };
   const shown = POD_COLUMNS.flatMap((column, index) =>
-    column.name === hidden
+    column.name === hidden || column.kind === "health"
       ? []
       : [{ name: column.name, index, rule: columnRule(PODS, column) }],
   );
-  const tone = rowTone(PODS, statusColumn(PODS), POD_COLUMNS, row);
-  const finished = rowFinished(PODS, statusColumn(PODS), POD_COLUMNS, row);
-  const alarmed = raisesAlarm(row, shown, tone, finished);
+  const decision = decideRows(POD_COLUMNS, shown)(row);
   const toned = (column: ShownColumn) =>
     render(
-      <CellView
-        row={row}
-        column={column}
-        tone={tone}
-        alarmed={alarmed}
-        finished={finished}
-      />,
+      <CellView row={row} column={column} {...decision} />,
     ).container.querySelector(".text-warn-foreground, .text-error") !== null;
-  return {
-    alarmed,
-    toned: Object.fromEntries(
-      shown.map((column) => [column.name, toned(column)]),
-    ),
-    row,
-    shown,
-  };
+  return Object.fromEntries(
+    shown.map((column) => [column.name, toned(column)]),
+  );
 }
 
 test("a row raises one alarm: a short Ready with a restart 46 minutes ago warns in Ready only, and a restart warns alone where nothing else in the row does", () => {
-  const read = (...cells: [string, string, string]) => {
-    const { alarmed, toned } = podRow(...cells);
-    return { alarmed, toned };
-  };
-  expect(read("0/1", "Running", "1 (46m ago)")).toEqual({
-    alarmed: true,
-    toned: { Ready: true, Status: false, Restarts: false },
+  expect(podRow("0/1", "Running", "1 (46m ago)")).toEqual({
+    Ready: true,
+    Status: false,
+    Restarts: false,
   });
-  expect(read("1/1", "Running", "1 (46m ago)")).toEqual({
-    alarmed: false,
-    toned: { Ready: false, Status: false, Restarts: true },
+  expect(podRow("1/1", "Running", "1 (46m ago)")).toEqual({
+    Ready: false,
+    Status: false,
+    Restarts: true,
   });
-  expect(read("0/1", "Running", "1 (3h ago)")).toEqual({
-    alarmed: true,
-    toned: { Ready: true, Status: false, Restarts: false },
+  expect(podRow("0/1", "Running", "1 (3h ago)")).toEqual({
+    Ready: true,
+    Status: false,
+    Restarts: false,
   });
-  expect(read("0/1", "CrashLoopBackOff", "5 (46m ago)")).toEqual({
-    alarmed: true,
-    toned: { Ready: false, Status: true, Restarts: false },
+  expect(podRow("0/1", "CrashLoopBackOff", "5 (46m ago)")).toEqual({
+    Ready: false,
+    Status: true,
+    Restarts: false,
   });
 });
 
 test("a toned status alone silences a restart within the hour, whether Ready is full or the person hid it", () => {
-  expect(podRow("1/1", "CrashLoopBackOff", "5 (46m ago)")).toMatchObject({
-    alarmed: true,
-    toned: { Ready: false, Status: true, Restarts: false },
+  expect(podRow("1/1", "CrashLoopBackOff", "5 (46m ago)")).toEqual({
+    Ready: false,
+    Status: true,
+    Restarts: false,
   });
-  expect(
-    podRow("0/1", "CrashLoopBackOff", "1 (29m ago)", "Ready"),
-  ).toMatchObject({
-    alarmed: true,
-    toned: { Status: true, Restarts: false },
+  expect(podRow("0/1", "CrashLoopBackOff", "1 (29m ago)", "Ready")).toEqual({
+    Status: true,
+    Restarts: false,
   });
-});
-
-test("only a value that is drawn raises the alarm: a Ready the person hid raises none, and one merged into Status does", () => {
-  const { row, shown } = podRow("0/1", "Running", "1 (46m ago)");
-  const [ready, status, restarts] = shown;
-  if (!ready || !status || !restarts) throw new Error("no columns");
-  expect(raisesAlarm(row, [status, restarts], undefined, false)).toBe(false);
-  expect(
-    raisesAlarm(row, [{ ...status, merged: ready }], undefined, false),
-  ).toBe(true);
 });
 
 test("a pod that ran to completion is not short of ready containers and its restarts are no news: nothing in its row raises an alarm", () => {
@@ -311,37 +298,21 @@ test("a pod that ran to completion is not short of ready containers and its rest
   expect(
     warns(cellOf(PODS, "Ready", "0/2", undefined, { finished: true })),
   ).toBe(false);
-  const read = (...cells: [string, string, string]) => {
-    const { alarmed, toned } = podRow(...cells);
-    return { alarmed, toned };
-  };
   const quiet = { Ready: false, Status: false, Restarts: false };
   for (const status of ["Completed", "Succeeded", "ExitCode:0"]) {
-    expect([status, read("0/1", status, "0")]).toEqual([
+    expect([status, podRow("0/1", status, "0")]).toEqual([status, quiet]);
+    expect([status, podRow("0/1", status, "1 (46m ago)")]).toEqual([
       status,
-      { alarmed: false, toned: quiet },
-    ]);
-    expect([status, read("0/1", status, "1 (46m ago)")]).toEqual([
-      status,
-      { alarmed: false, toned: quiet },
+      quiet,
     ]);
   }
-  const { row, shown } = podRow("0/1", "Completed", "1 (46m ago)");
-  const [ready0, status, restarts] = shown;
-  if (!ready0 || !status || !restarts) throw new Error("no columns");
-  expect(
-    raisesAlarm(row, [{ ...status, merged: ready0 }], undefined, true),
-  ).toBe(false);
 });
 
 test("a pod that ended badly keeps its tone in its Status, and Ready beside it stays plain", () => {
   for (const status of ["Error", "OOMKilled", "ExitCode:1", "Signal:9"]) {
-    expect([status, podRow("0/1", status, "1 (46m ago)")]).toMatchObject([
+    expect([status, podRow("0/1", status, "1 (46m ago)")]).toEqual([
       status,
-      {
-        alarmed: true,
-        toned: { Ready: false, Status: true, Restarts: false },
-      },
+      { Ready: false, Status: true, Restarts: false },
     ]);
   }
 });
@@ -392,6 +363,8 @@ test("a row printed again with the age that follows from the first print shows t
     created: null,
     received,
     generated: null,
+    pods: null,
+    why: null,
     cells: [text],
   });
   const shown = {
@@ -409,8 +382,8 @@ test("a row printed again with the age that follows from the first print shows t
       row={current}
       column={shown}
       tone={undefined}
-      alarmed={false}
       finished={false}
+      statusToned={false}
     />
   );
   const ago = (container: HTMLElement) =>
@@ -551,22 +524,6 @@ test("a stamp that cannot be read leaves the text as the server printed it, in t
   }
 });
 
-test("what raises a row's alarm does not depend on the time, so the one alarm of a row stays where it is as an hour passes", async () => {
-  const states = () => {
-    const { alarmed, toned } = podRow("1/1", "Running", "1 (46m ago)");
-    const failing = podRow("1/1", "CrashLoopBackOff", "1 (46m ago)");
-    cleanup();
-    return { alarmed, toned, failing: [failing.alarmed, failing.toned] };
-  };
-  const before = states();
-  expect(before.toned.Restarts).toBe(true);
-  advance(60 * 60_000);
-  await Promise.resolve();
-  const after = states();
-  expect(after.alarmed).toBe(before.alarmed);
-  expect(after.failing).toEqual(before.failing);
-});
-
 test("an Age draws again only as its text or its role changes", async () => {
   const ticked = (ago: number) => {
     vi.setSystemTime(Date.parse(RECEIVED));
@@ -576,6 +533,8 @@ test("an Age draws again only as its text or its role changes", async () => {
       created: new Date(Date.parse(RECEIVED) - ago).toISOString(),
       received: RECEIVED,
       generated: null,
+      pods: null,
+      why: null,
       cells: [null],
     };
     const { container } = render(
@@ -593,8 +552,8 @@ test("an Age draws again only as its text or its role changes", async () => {
             rule: columnRule(PODS, { name: "Age", kind: "age", priority: 0 }),
           }}
           tone={undefined}
-          alarmed={false}
           finished={false}
+          statusToned={false}
         />
       </Profiler>,
     );

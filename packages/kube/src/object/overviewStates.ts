@@ -106,8 +106,11 @@ export class OverviewStates {
     return this.#sorts.get(`${kind}\n${list}`) ?? null;
   }
 
-  setSort(kind: string, list: string, sort: Sort): void {
-    this.#sorts.set(`${kind}\n${list}`, sort);
+  /** Null is the list's own order. */
+  setSort(kind: string, list: string, sort: Sort | null): void {
+    const key = `${kind}\n${list}`;
+    if (sort) this.#sorts.set(key, sort);
+    else this.#sorts.delete(key);
     this.changes.emit();
   }
 

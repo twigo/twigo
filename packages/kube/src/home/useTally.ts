@@ -4,6 +4,7 @@ import {
   showsRows,
   type Gvr,
   type Resource,
+  type RowGroup,
   type ValueCount,
 } from "@twigo/protocol";
 import { useWorkbench, type ErrorLike } from "@twigo/workbench";
@@ -11,6 +12,9 @@ import { lostIn, useLost, type Connections } from "../connection";
 import type { Loaded } from "../discovery";
 import { useListView } from "../list/useListView";
 import { viewProblem } from "../viewProblem";
+
+/** As many items as a list grouped by its health has closed groups: one a `RowHealth`, and one for no health. */
+const HEALTH_GROUPS = 5;
 
 /** A list as the cluster's home counts it, or why it could not. */
 export type Tally =
@@ -25,11 +29,14 @@ export type Tally =
       readonly resource: Resource;
       readonly total: number;
       readonly counts: readonly ValueCount[];
+      /** By id, the groups of a list grouped by a column; empty otherwise. */
+      readonly groups: ReadonlyMap<string, RowGroup>;
     };
 
 /**
- * A list's rows and their counts by a column, as Rust's query view takes
- * them (ARCHITECTURE 3.4): the window stays empty, so no row crosses the
+ * A list's rows and their counts by a column, and with `groupBy` the counts
+ * within each of its values, as Rust's query view takes them (ARCHITECTURE
+ * 3.4): the window holds at most the closed groups, so no row crosses the
  * IPC. A list the credentials may not read is missing, never 0.
  */
 export function useTally(
@@ -37,8 +44,9 @@ export function useTally(
   space: string,
   resources: Loaded<readonly Resource[]>,
   gvr: Gvr,
-  countBy: string | undefined,
+  countBy: string,
   namespaces: readonly string[],
+  groupBy?: string,
 ): Tally {
   const { backend, frames } = useWorkbench();
   const resource =
@@ -57,12 +65,13 @@ export function useTally(
       namespaced: resource.namespaced,
       namespaces: [...namespaces],
       countBy,
+      groupBy: groupBy ? { column: groupBy, closed: true, toggled: [] } : null,
     });
   const { snapshot, setWindow } = useListView(backend, frames, query);
   useLost(connections, space, lostIn(snapshot, gvr));
   useEffect(() => {
-    setWindow(0, 0);
-  }, [setWindow]);
+    setWindow(0, groupBy ? HEALTH_GROUPS : 0);
+  }, [setWindow, groupBy]);
 
   const what = gvr.group ? `${gvr.resource}.${gvr.group}` : gvr.resource;
   if (resources.state === "failed")
@@ -80,6 +89,7 @@ export function useTally(
       resource,
       total: snapshot.total,
       counts: snapshot.counts,
+      groups: snapshot.groups,
     };
   const problem = viewProblem(snapshot.status, what);
   return problem

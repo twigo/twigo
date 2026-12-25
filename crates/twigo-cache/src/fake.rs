@@ -626,7 +626,8 @@ impl Fake {
     }
 
     /// `print` for the pods: Name, Ready, Status and Restarts from `metadata.name`, `status.ready`
-    /// (`0/1` where it has none), `status.printed` and `status.restarts` (`0`).
+    /// (`1/1` of a pod that runs, else `0/1`, where it has none), `status.printed` and
+    /// `status.restarts` (`0`).
     pub fn print_pods(&self) {
         self.print(
             "",
@@ -639,9 +640,14 @@ impl Fake {
             ],
             |object| {
                 let status = &object["status"];
+                let runs = if status["printed"] == "Running" {
+                    "1/1"
+                } else {
+                    "0/1"
+                };
                 vec![
                     object["metadata"]["name"].clone(),
-                    json!(status["ready"].as_str().unwrap_or("0/1")),
+                    json!(status["ready"].as_str().unwrap_or(runs)),
                     status["printed"].clone(),
                     json!(status["restarts"].as_str().unwrap_or("0")),
                 ]

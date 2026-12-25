@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ListFilter, ListTree, Pin, PinOff } from "lucide-react";
-import { showsRows } from "@twigo/protocol";
+import { showsRows, type Column, type IpcError } from "@twigo/protocol";
 import {
   ActionDropdown,
   cn,
@@ -25,12 +25,12 @@ import {
 import {
   byHealth,
   columnRule,
-  HEALTH,
-  healthValues,
-  statusColumn,
+  healthWords,
+  hasHealth,
   type Health,
 } from "../columns";
 import { servedAs } from "../discovery";
+import { groupedBy } from "../presets";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
 import { ListNotes } from "./ListNotes";
@@ -45,6 +45,12 @@ import { pinOf } from "./pin";
 import { asideOf, stageFor } from "./stages";
 
 const ORDER: readonly Health[] = ["error", "warn", "ok"];
+
+/** Why the text is no regex, in a line: the parser's own last words. */
+function textProblem({ message }: IpcError): string {
+  const said = /\nerror: (.+)$/.exec(message)?.[1];
+  return said === undefined ? message : `Not a regex: ${said}`;
+}
 
 /**
  * What the actions give up as their room narrows, one more at each stage:
@@ -126,27 +132,36 @@ function Actions({
     Math.max(0, states.stripMin(uri) - kept),
   );
   const { gvr } = input;
-  const column = statusColumn(gvr);
   const shows = list !== undefined && showsRows(list.status);
-  const counts = column && list && byHealth(gvr, column, list.counts);
-  const health = states.health(uri);
-  const picked = health === null ? undefined : (health?.health ?? input.health);
-  const preset = presets.get(gvr);
+  const counts =
+    list && hasHealth(list.columns) ? byHealth(list.counts) : undefined;
+  const { typed, health: picked, refusal } = states.asked(uri, input);
+  const grouped = groupedBy(gvr, presets.get(gvr));
   const groupable = (list?.columns ?? []).filter(
     (candidate) => columnRule(gvr, candidate).groups,
   );
   const grouping = groupable.find(
-    (candidate) => candidate.name === preset.group,
+    (candidate) => candidate.name === grouped,
   )?.name;
   const find = keybindings.primary("list.find");
   const found = discovery.last(input.space);
   const kind =
     found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
   const notes = list ? listNotes(list, gvr) : [];
-  const rows = list && rowsOf(list, gvr, kind);
+  const groupBy = (column: Column) => ({
+    id: column.name,
+    label: column.name,
+    checked: grouped === column.name,
+    run: () => {
+      presets.groupBy(gvr, column.name);
+    },
+  });
+  const workload = groupable.find((column) => column.kind === "workload");
+  const rows = list && rowsOf(list, kind);
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
 
+  const words = healthWords(gvr);
   const digits = states.countDigits(uri);
   const items: SegmentedItem<Health | "all">[] = counts
     ? [
@@ -154,34 +169,35 @@ function Actions({
           value: "all",
           label: "All",
           // Counts come before the health filter, so they sum to every row.
-          count: counts.ok.count + counts.warn.count + counts.error.count,
+          count: list?.counts.reduce((sum, { count }) => sum + count, 0),
           digits: digits.all,
         },
-        ...ORDER.map((health) => ({
-          value: health,
-          label: HEALTH[health].title,
-          count: counts[health].count,
-          digits: digits[health],
-          ...(health !== "ok" && { tone: health }),
-        })),
+        ...ORDER.flatMap((health) => {
+          const label = words[health]?.title;
+          return label === undefined
+            ? []
+            : [
+                {
+                  value: health,
+                  label,
+                  count: counts[health],
+                  digits: digits[health],
+                  ...(health !== "ok" && { tone: health }),
+                },
+              ];
+        }),
       ]
     : [];
   const choose = (value: Health | "all") => {
-    if (!counts) return;
-    states.setHealth(
-      uri,
-      value === "all"
-        ? null
-        : { health: value, values: healthValues(counts[value]) },
-    );
+    states.setHealth(uri, value === "all" ? null : value);
   };
-  const text = states.text(uri) ?? input.text ?? "";
   const current = items.find((item) => item.value === (picked ?? "all"));
+  const problem = refusal && textProblem(refusal.error);
   // The text changes the counts: each keeps the room it took while the text
   // was empty. A list opened with a text has seen none, so its stage is held
   // while the field has the focus, below.
   useLayoutEffect(() => {
-    if (text !== "" || items.length === 0) return;
+    if (typed !== "" || items.length === 0) return;
     states.seeCountDigits(
       uri,
       Object.fromEntries(
@@ -207,7 +223,7 @@ function Actions({
     items.map(({ count }) => String(count ?? 0).length),
     digits,
     current?.value,
-    preset.group,
+    grouping,
     groupable.length > 0,
     notes.map(({ text }) => text),
     rows,
@@ -289,7 +305,8 @@ function Actions({
       <SearchField
         label="Filter rows"
         placeholder="Filter, !not, /regex/"
-        value={text}
+        value={typed}
+        error={problem}
         onChange={(next) => {
           states.setText(uri, next);
         }}
@@ -389,7 +406,7 @@ function Actions({
               aria-label="Filter rows"
               className={cn(
                 ICON_BUTTON,
-                text !== "" && "bg-row-active text-content",
+                typed !== "" && "bg-row-active text-content",
               )}
             >
               <ListFilter aria-hidden className="size-3.5" />
@@ -399,7 +416,7 @@ function Actions({
             align="end"
             className="w-64 p-1.5"
             onEscapeKeyDown={(event) => {
-              if (text !== "") event.preventDefault();
+              if (typed !== "") event.preventDefault();
             }}
           >
             {filter(true)}
@@ -415,22 +432,16 @@ function Actions({
           title="Group by"
           actions={[
             [
+              ...(workload ? [groupBy(workload)] : []),
               {
                 id: "none",
                 label: "None",
-                checked: preset.group === undefined,
+                checked: grouped === undefined,
                 run: () => {
                   presets.groupBy(gvr, undefined);
                 },
               },
-              ...groupable.map((candidate) => ({
-                id: candidate.name,
-                label: candidate.name,
-                checked: preset.group === candidate.name,
-                run: () => {
-                  presets.groupBy(gvr, candidate.name);
-                },
-              })),
+              ...groupable.filter((column) => column !== workload).map(groupBy),
             ],
           ]}
         >
@@ -447,7 +458,7 @@ function Actions({
               type="button"
               className={cn(
                 ICON_BUTTON,
-                preset.group !== undefined && "bg-row-active text-content",
+                grouping !== undefined && "bg-row-active text-content",
               )}
             >
               <ListTree aria-hidden className="size-3.5" />
@@ -467,9 +478,8 @@ function Actions({
       />
       {/* What is wrong and no more: how many rows have loaded moves with each batch. */}
       <p role="status" className="sr-only">
-        {notes
-          .filter(isTrouble)
-          .map(({ text }) => text)
+        {[...notes.filter(isTrouble).map(({ text }) => text), problem]
+          .filter(Boolean)
           .join(", ")}
       </p>
     </div>

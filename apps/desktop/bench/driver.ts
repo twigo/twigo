@@ -7,7 +7,8 @@ import type { ListProbe, Probe } from "./probe";
 const SCROLL_SECONDS = 5;
 const SCROLL_PX_PER_SECOND = 4000;
 /**
- * Clicked in this order, from the default order by Name, so that every click
+ * Clicked in this order, from the default order, the worst first and then by
+ * Name, which for pods that all run is by Name, so that every click
  * changes the first rows of the fixture's pods on kwok, besides the
  * cluster's own; each column's second click descends. They all run, so a
  * Status sort would leave them in the order of their ids either way. The
@@ -215,9 +216,10 @@ function blank(table: HTMLElement): boolean {
 /** The first rows of the list's window, once it starts at the top and holds them. */
 export function topRows(list: ListProbe): string[] | undefined {
   const count = Math.min(TOP_ROWS, list.total);
-  if (list.start !== 0 || list.ids.length < count) return undefined;
+  const ids = list.items.filter((item) => typeof item === "string");
+  if (list.start !== 0 || ids.length < count) return undefined;
   const at = KEYS.map((key) => list.columns.findIndex((c) => c.name === key));
-  return list.ids.slice(0, count).map((id) => {
+  return ids.slice(0, count).map((id) => {
     const cells = list.cells(id);
     return at.map((i) => String(cells?.[i] ?? "")).join("/");
   });

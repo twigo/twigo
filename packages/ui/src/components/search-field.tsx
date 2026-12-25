@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { ListFilter, X, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Kbd } from "./kbd";
@@ -18,6 +18,7 @@ export function SearchField({
   inputRef,
   trailing,
   onEnter,
+  error,
   className,
 }: {
   label: string;
@@ -32,12 +33,17 @@ export function SearchField({
   trailing?: ReactNode;
   /** Enter, or Shift+Enter, such as a search's step to its next match or back. */
   onEnter?: (back: boolean) => void;
+  /** Why the text does nothing, said under the field. */
+  error?: string | undefined;
   className?: string;
 }) {
+  const said = useId();
   return (
     <div
       className={cn(
-        "flex h-6 items-center gap-1.5 rounded-md bg-well px-2 text-xs text-support hover:bg-well-hover focus-within:shadow-[inset_0_0_0_1px_var(--ring)]",
+        "relative flex h-6 items-center gap-1.5 rounded-md bg-well px-2 text-xs text-support hover:bg-well-hover focus-within:shadow-[inset_0_0_0_1px_var(--ring)]",
+        error !== undefined &&
+          "shadow-[inset_0_0_0_1px_var(--error)] focus-within:shadow-[inset_0_0_0_1px_var(--error)]",
         className,
       )}
     >
@@ -46,6 +52,8 @@ export function SearchField({
         ref={inputRef}
         value={value}
         aria-label={label}
+        aria-invalid={error !== undefined || undefined}
+        aria-describedby={error === undefined ? undefined : said}
         placeholder={placeholder}
         spellCheck={false}
         onChange={(event) => {
@@ -78,6 +86,14 @@ export function SearchField({
         </button>
       ) : (
         keys && <Kbd className="rounded-[3px]">{keys}</Kbd>
+      )}
+      {error !== undefined && (
+        <p
+          id={said}
+          className="absolute top-full right-0 z-30 mt-1 w-max max-w-80 rounded-md border border-border bg-popover px-2 py-1 text-error shadow-md"
+        >
+          {error}
+        </p>
       )}
     </div>
   );

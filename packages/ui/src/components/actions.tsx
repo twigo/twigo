@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -69,15 +70,40 @@ function lockTone(action: Action): string | undefined {
   return action.locked && !action.danger ? "text-support" : undefined;
 }
 
+/** The one reason all of a menu's locked actions give, which the menu says once, over them. */
+function lockedReason(actions: ActionGroups): string | undefined {
+  const reasons = new Set(
+    actions.flatMap((group) =>
+      group.flatMap(({ locked, reason }) => (locked ? [reason] : [])),
+    ),
+  );
+  const [only] = reasons;
+  return reasons.size === 1 ? only : undefined;
+}
+
+function LockedWhy({ id, reason }: { id: string; reason: string }) {
+  return (
+    <p
+      id={id}
+      className="flex items-center gap-1 px-2 py-1 text-2xs text-quiet"
+    >
+      <Lock aria-hidden className="size-3 shrink-0" />
+      {reason}
+    </p>
+  );
+}
+
 /**
  * A menu item's icon, label and keys, and under the label why it cannot run
- * or what its lock will answer. An item that says why stays opaque, so that
- * the reason reads, and fades only its own parts. The keys are a shortcut,
- * not part of the item's name: the item says them in `aria-keyshortcuts`.
+ * or what its lock will answer, which a locked one only marks where the menu
+ * has `told` it. An item that says why stays opaque, so that the reason reads,
+ * and fades only its own parts. The keys are a shortcut, not part of the
+ * item's name: the item says them in `aria-keyshortcuts`.
  */
-function ItemBody({ action }: { action: Action }) {
+function ItemBody({ action, told }: { action: Action; told: boolean }) {
   const Icon = action.icon;
   const faded = action.disabled === true && action.reason !== undefined;
+  const marked = told && action.locked === true;
   return (
     <>
       {action.checked !== undefined ? (
@@ -94,13 +120,14 @@ function ItemBody({ action }: { action: Action }) {
         <span className={cn(faded && "opacity-50", lockTone(action))}>
           {action.label}
         </span>
-        {action.reason !== undefined && (
+        {action.reason !== undefined && !marked && (
           <span className="flex items-center gap-1 text-2xs text-quiet">
             {action.locked && <Lock aria-hidden className="size-3 shrink-0" />}
             {action.reason}
           </span>
         )}
       </span>
+      {marked && <Lock aria-hidden className="size-3 shrink-0 text-quiet" />}
       {action.keys && (
         <span
           aria-hidden
@@ -172,7 +199,9 @@ export function ActionContextMenu({
   const run = useRunOnClose();
   const back = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
+  const why = useId();
   if (actions.length === 0) return children;
+  const locked = lockedReason(actions);
   return (
     <ContextMenu
       onOpenChange={(open) => {
@@ -204,6 +233,12 @@ export function ActionContextMenu({
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent ref={content} onCloseAutoFocus={run.onCloseAutoFocus}>
+        {locked !== undefined && (
+          <>
+            <LockedWhy id={why} reason={locked} />
+            <ContextMenuSeparator />
+          </>
+        )}
         {actions.map((group, index) => (
           <Fragment key={group[0]?.id ?? index}>
             {index > 0 && <ContextMenuSeparator />}
@@ -212,13 +247,16 @@ export function ActionContextMenu({
                 key={action.id}
                 disabled={action.disabled}
                 aria-keyshortcuts={action.shortcut}
+                aria-describedby={
+                  locked !== undefined && action.locked ? why : undefined
+                }
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={() => {
                   run.choose(action);
                 }}
               >
-                <ItemBody action={action} />
+                <ItemBody action={action} told={locked !== undefined} />
               </ContextMenuItem>
             ))}
           </Fragment>
@@ -259,6 +297,8 @@ export function ActionDropdown({
   const run = useRunOnClose();
   const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const why = useId();
+  const locked = lockedReason(actions);
   return (
     <DropdownMenu
       onOpenChange={(open) => {
@@ -287,6 +327,12 @@ export function ActionDropdown({
         }}
       >
         {title && <DropdownMenuLabel>{title}</DropdownMenuLabel>}
+        {locked !== undefined && (
+          <>
+            <LockedWhy id={why} reason={locked} />
+            <DropdownMenuSeparator />
+          </>
+        )}
         {actions.map((group, index) => (
           <Fragment key={group[0]?.id ?? index}>
             {index > 0 && <DropdownMenuSeparator />}
@@ -295,6 +341,9 @@ export function ActionDropdown({
                 key={action.id}
                 disabled={action.disabled}
                 aria-keyshortcuts={action.shortcut}
+                aria-describedby={
+                  locked !== undefined && action.locked ? why : undefined
+                }
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={(event) => {
@@ -306,7 +355,7 @@ export function ActionDropdown({
                   }
                 }}
               >
-                <ItemBody action={action} />
+                <ItemBody action={action} told={locked !== undefined} />
               </DropdownMenuItem>
             ))}
           </Fragment>

@@ -235,6 +235,7 @@ impl Releases {
                 start: 0,
                 end: 100,
                 metrics: false,
+                seen: true,
             })
             .unwrap();
         Releases {
@@ -270,7 +271,7 @@ impl Releases {
                     self.columns = columns;
                 }
                 if let Some(window) = batch.window {
-                    self.ids = window.ids.into_iter().map(|id| id.0).collect();
+                    self.ids = window.rows().map(|id| id.0.clone()).collect();
                 }
                 for row in batch.upserts {
                     self.created.insert(row.id.0.clone(), row.created);

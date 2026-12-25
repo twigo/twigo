@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { StateStore } from "@twigo/workbench";
-import { PODS } from "./kinds";
-import { ListPresets } from "./presets";
+import { NODES, PODS } from "./kinds";
+import { groupedBy, ListPresets } from "./presets";
 
 const KEY = "list//pods";
 
@@ -48,8 +48,19 @@ test("columns, widths and grouping join the stored preset and come back in the n
     widths: { Name: 312 },
     group: "Namespace",
   });
-  next.presets.groupBy(PODS, undefined);
-  expect(next.presets.get(PODS).group).toBeUndefined();
+});
+
+test("pods group by workload until the person chooses, and no grouping is a choice", async () => {
+  const fake = storing({});
+  const first = await presets(fake);
+  expect(groupedBy(PODS, first.presets.get(PODS))).toBe("Workload");
+  expect(groupedBy(NODES, first.presets.get(NODES))).toBeUndefined();
+  first.presets.groupBy(PODS, undefined);
+  await first.state.settled();
+  const next = await presets(storing(written(fake)));
+  expect(groupedBy(PODS, next.presets.get(PODS))).toBeUndefined();
+  next.presets.groupBy(PODS, "Node");
+  expect(groupedBy(PODS, next.presets.get(PODS))).toBe("Node");
 });
 
 test("stored values that do not fit read as none, field by field", async () => {

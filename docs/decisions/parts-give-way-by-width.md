@@ -23,7 +23,7 @@ A width estimated by counting a text's characters misses for capitals and digits
   - the details' row of actions: the keys, then the labels from the last pinned action back (4.3);
   - a row of views, an object's in the details and in an editor (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
   - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, what the list says of itself to a dot and a number, the field to an icon, the words of what is wrong with the list to a dot too, the health control to a menu (4.4);
-  - a list editor's columns: by each column rule's `drop`, the name column never (4.4);
+  - a list editor's columns: by each column rule's `drop`, what stands beside a figure, the shares of Pods and the tracks of CPU and Memory, among them as a column of its own, and the name column never (4.4);
   - an object's header, whose two lines are facts and not controls (4.3):
     - the first line: the kind's word and the whole name; the name's generated part cut as a list row cuts it; the kind's word gone, its icon staying; the name cut in the middle, down to 12 characters;
     - the second line: every part whole; the node cut in the middle; the owner's name cut too; the owner's kind word gone; the node gone; the namespace cut; the age never cuts and never leaves;
@@ -60,7 +60,7 @@ A width estimated by counting a text's characters misses for capitals and digits
   The first line's first cut is the name's generated part, as a list row cuts it (`TITLE_STAGES`), and its kind word, which is never cut, leaves before the name is cut in the middle, down to a floor.
   The second line cuts its node and then its owner's name in the middle, drops the owner's kind word and then the node, and cuts the namespace last; its age never cuts and never leaves.
   The window's top row only folds: the cluster's name and the first namespace are cut in the middle where they are longer than the most each may take, 200 and 160 px, whatever the row's width, down to a floor of characters with a middle of at least 2em.
-  The row of actions only folds; a row of views folds its trailing tabs first and cuts the shown tab's label only where even that and More are too wide; a list's actions only fold; and a list editor's columns leave whole, once the name column has given up the free width it takes.
+  The row of actions only folds; a row of views folds its trailing tabs first and cuts the shown tab's label only where even that and More are too wide; a list's actions only fold; and a list editor's columns leave whole, once those of names and texts have given up what they grew.
 - A part measures once, never once per row: one start and one end of the window's top row, one row of actions per details, one row of views per details or editor, one strip per group, and a grid's own width, from which every row draws its columns; whether a row's hover icons have room comes from the columns' widths.
 
 ## Consequences

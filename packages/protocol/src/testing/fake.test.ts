@@ -542,8 +542,9 @@ test("a pods list's first batch holds every row of it in its window", () => {
   const batch = firstBatch(POD_COLUMNS, rows);
   expect(batch.window).toEqual({
     start: 0,
-    ids: ["prod-eu/payments/api-0", "prod-eu/payments/api-1"],
+    items: ["prod-eu/payments/api-0", "prod-eu/payments/api-1"],
   });
+  expect(batch.runs).toEqual([{ of: "row", lined: false, count: 2 }]);
   expect(batch.total).toBe(2);
   expect(batch.upserts[1]?.cells[3]).toBe("Pending");
 });

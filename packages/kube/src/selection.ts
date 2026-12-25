@@ -10,31 +10,41 @@ export interface Selected {
   readonly row: Row;
   /** Open the row's details, as going to a resource does. */
   readonly reveal?: boolean;
+  /** Its list has still to show it, whichever closed workload its row is in. */
+  readonly sought?: boolean;
+  /**
+   * What a workload's row opens, which `gvr` and `kind` then describe: its
+   * cells are its list's and not its own, and its id names a group.
+   */
+  readonly object?: { readonly namespace?: string; readonly name: string };
 }
 
 /** The context key a list editor sets to its URI, so a command finds the list it was run from. */
 export const LIST_URI = "list.uri";
 
-/** A selected row's cell in the column of that name, as the list's table has it. */
+/** A selected row's cell in the column of that name, as the list's table has it; none for a workload. */
 export function cellsOf({
   columns,
   row,
+  object,
 }: Selected): (column: string) => Cell | undefined {
   return (column) =>
-    row.cells[columns.findIndex((each) => each.name === column)];
+    object
+      ? undefined
+      : row.cells[columns.findIndex((each) => each.name === column)];
 }
 
 /**
- * A row's object, from its ID: `context/namespace/name`, or `context/name`
+ * A row's object: a workload's, else from its ID: `context/namespace/name`, or `context/name`
  * when cluster-scoped. A context's name may hold slashes, as an EKS
  * cluster's ARN does, and a namespace's or object's never does, so the ID
  * is read from the right.
  */
-export function objectOf({ row, namespaced }: Selected): {
+export function objectOf({ row, namespaced, object }: Selected): {
   namespace?: string;
   name: string;
 } {
-  return objectOfRow(row.id, namespaced);
+  return object ?? objectOfRow(row.id, namespaced);
 }
 
 /** A row's object by its ID alone, as `objectOf` reads it. */
@@ -69,6 +79,11 @@ export class Selection {
     if (this.#lists.get(uri) === selected) return;
     this.#lists.set(uri, selected);
     this.changes.emit();
+  }
+
+  /** Nothing of the list is selected, as on a row that opens no object. */
+  clear(uri: string): void {
+    if (this.#lists.delete(uri)) this.changes.emit();
   }
 
   /**

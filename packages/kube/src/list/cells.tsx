@@ -1,5 +1,12 @@
-import type { Cell, Row } from "@twigo/protocol";
-import { cn, StatusLabel, TonedText, type Tone } from "@twigo/ui";
+import type { Cell, PodCounts, Row } from "@twigo/protocol";
+import {
+  cn,
+  Measure,
+  Shares,
+  StatusLabel,
+  TonedText,
+  type Tone,
+} from "@twigo/ui";
 import { humanDuration } from "@twigo/utils";
 import { ageRole, printedAge, printedAt, restartedRecently } from "../age";
 import { IN_FLIGHT, type ColumnRule } from "../columns";
@@ -11,6 +18,7 @@ import { ObjectName } from "../ObjectName";
 import { Quantity } from "../Quantity";
 import { isTabular } from "../tabular";
 import { useNowAs } from "../useNow";
+import type { RowDecision } from "./alarm";
 import { measureText } from "./metrics";
 
 /** A column as the grid draws it: where its cells are and how they read. */
@@ -19,13 +27,48 @@ export interface ShownColumn {
   /** Where the column's cells are in a row. */
   readonly index: number;
   readonly rule: ColumnRule;
+  /** The px its cells draw before their text: an icon. */
+  readonly lead?: number;
   /** A column that left for this one, whose value reads before this one's. */
   readonly merged?: ShownColumn;
+  /** Where the cell is of how many times the column's text has been said. */
+  readonly times?: number;
+  /**
+   * Where the ratio is that stands beside the shares of a row that says how
+   * its pods stand: a cell of those ready, over one of those wanted where the
+   * first says no total.
+   */
+  readonly pods?: { readonly ready: number; readonly wanted?: number };
+  /** What its cells draw beside their figure, which leaves before the column does. */
+  readonly beside?: Beside;
+  /** What stands beside the figure has no room. */
+  readonly bare?: true;
+}
+
+/**
+ * A picture beside the figure of a column's cells: the shares of pods, or a
+ * measure's track. It shows while the column has `least` px and leaves in the
+ * place `drop` gives it, and the figure alone then takes `narrow` px.
+ */
+interface Beside {
+  readonly least: number;
+  readonly narrow: number;
+  readonly drop: number;
 }
 
 /** A cell's text as the server gave it. */
 function cellText(cell: Cell): string {
   return cell === null ? "" : String(cell);
+}
+
+function ratioOf(
+  { cells }: Row,
+  { ready, wanted }: NonNullable<ShownColumn["pods"]>,
+): string {
+  const text = cellText(cells[ready] ?? null);
+  return wanted === undefined
+    ? text
+    : `${text}/${cellText(cells[wanted] ?? null)}`;
 }
 
 /** An Age from the row's creation, which ticks in a component of its own and draws again only when its text or its role changes, so neither its row nor the grid renders every second. */
@@ -51,34 +94,51 @@ function Since({ text, received }: { text: string; received: string }) {
 
 /**
  * A cell by its column's rule (ARCHITECTURE 4.4): data stays near-monochrome.
- * `tone` is the row's, from its health column: a row has one alarm, so a
- * ratio beside a toned status is plain, and `alarmed` says that the row has
- * its alarm already (`raisesAlarm`). `finished` says that the row's object
- * ran to completion, so its ratio is not short.
+ * `tone` is the row's, from its health. A row has one alarm: a ratio beside a
+ * toned status word (`statusToned`) is plain. `finished` says that the row's
+ * object ran to completion, so its ratio is not short. With `max`, the largest
+ * of its list, a measure draws its share of it.
  */
 export function CellView({
   row,
   column,
-  tone: rowTone,
-  alarmed,
-  finished,
   problem,
-}: {
+  max,
+  ...decision
+}: RowDecision & {
   row: Row;
   column: ShownColumn;
-  tone: Tone | undefined;
-  alarmed: boolean;
-  finished: boolean;
-  /** The code in the row's Problem column: why its object cannot be read, which its health column says in place of its word, or why a request for it failed, which a mark beside the word says. */
+  /** The code in the row's Problem column: why its object cannot be read, which its status says in place of its word, or why a request for it failed, which a mark beside the word says. */
   problem?: string | undefined;
+  max?: number | undefined;
 }) {
-  const { rule } = column;
+  const { tone: rowTone, finished, statusToned } = decision;
+  const { rule, pods, bare = false } = column;
+  // Alone, a ratio of none says less than the word its rule draws.
+  if (pods && row.pods && !(bare && live(row.pods) === 0))
+    return (
+      <Pods
+        counts={row.pods}
+        ratio={ratioOf(row, pods)}
+        tone={rowTone}
+        bare={bare}
+      />
+    );
   if (rule.cell === "cpu" || rule.cell === "memory") {
-    const measured = measureText(rule.cell, row.cells[column.index] ?? null);
-    return measured === undefined ? (
-      <span className="text-quiet">–</span>
+    const value = row.cells[column.index] ?? null;
+    const measured = measureText(rule.cell, value);
+    const figure =
+      measured === undefined ? (
+        <span className="text-quiet">–</span>
+      ) : (
+        <Quantity text={measured} />
+      );
+    return max === undefined || bare ? (
+      figure
     ) : (
-      <Quantity text={measured} />
+      <Measure value={typeof value === "number" ? value : undefined} max={max}>
+        {figure}
+      </Measure>
     );
   }
   if (rule.cell === "age") {
@@ -88,32 +148,36 @@ export function CellView({
       <span className="text-quiet" />
     );
   }
-  const text = cellText(row.cells[column.index] ?? null);
+  const text =
+    pods?.wanted === undefined
+      ? cellText(row.cells[column.index] ?? null)
+      : ratioOf(row, pods);
   if (text === "<none>" || text === "")
     return <span className="text-quiet">{text}</span>;
   switch (rule.cell) {
     case "name":
       return <ObjectName name={text} generated={row.generated} />;
     case "status": {
-      if (rule.health && problem !== undefined && text === UNREADABLE)
+      if (rule.word && problem !== undefined && text === UNREADABLE)
         return <ProblemWord code={problem} />;
       const tone = rule.tone?.(text);
       const merged = column.merged && (
         <>
           <span className={cn(column.merged.rule.figures && "tabular-nums")}>
-            <CellView
-              row={row}
-              column={column.merged}
-              tone={rowTone}
-              alarmed={alarmed}
-              finished={finished}
-            />
+            <CellView row={row} column={column.merged} {...decision} />
           </span>{" "}
         </>
       );
       const shown = !tone ? (
         <>
           {merged}
+          {pods && rowTone !== undefined && (
+            <>
+              <TonedText tone={rowTone} className="font-semibold tabular-nums">
+                {ratioOf(row, pods)}
+              </TonedText>{" "}
+            </>
+          )}
           {rule.recedes ? <span className="text-support">{text}</span> : text}
         </>
       ) : (
@@ -134,7 +198,7 @@ export function CellView({
           )}
         </StatusLabel>
       );
-      return rule.health && problem !== undefined ? (
+      return rule.word && problem !== undefined ? (
         <RequestFailed code={problem} what="this release's latest revision">
           {shown}
         </RequestFailed>
@@ -149,8 +213,8 @@ export function CellView({
             {text}
           </TonedText>
         );
-      if (!finished && rule.tone?.(text) && rowTone === undefined)
-        return <TonedText tone="warn">{text}</TonedText>;
+      if (!finished && !statusToned && rule.tone?.(text))
+        return <TonedText tone={rowTone ?? "warn"}>{text}</TonedText>;
       return rule.recedes && rowTone === undefined ? (
         <span className="text-support">{text}</span>
       ) : (
@@ -162,11 +226,26 @@ export function CellView({
           text={text}
           received={row.received}
           ticks={rule.ticks}
-          alarmed={alarmed || finished}
+          alarmed={rowTone !== undefined || finished}
         />
       );
     case "since":
       return <Since text={text} received={row.received} />;
+    case "reason": {
+      const times = Number(cellText(row.cells[column.times ?? -1] ?? null));
+      return (
+        <>
+          {rowTone === undefined ? (
+            text
+          ) : (
+            <TonedText tone={rowTone} className="font-semibold">
+              {text}
+            </TonedText>
+          )}
+          {times > 1 && <span className="text-support"> ×{times}</span>}
+        </>
+      );
+    }
     case "chart": {
       const [, name = text, version] =
         /^(.*?)-(\d+\.\d+\.\d+.*)$/.exec(text) ?? [];
@@ -179,12 +258,15 @@ export function CellView({
         </>
       );
     }
+    // Discovery says which kind it names, which the list draws.
+    case "object":
     case "text": {
       const tabular = !rule.figures && isTabular(text);
-      return rule.secondary || rule.identifier || tabular ? (
+      const support = rule.secondary || (rule.recedes && rowTone === undefined);
+      return support || rule.identifier || tabular ? (
         <span
           className={cn(
-            rule.secondary && "text-support",
+            support && "text-support",
             rule.identifier && "ident",
             tabular && "tabular-nums",
           )}
@@ -196,6 +278,47 @@ export function CellView({
       );
     }
   }
+}
+
+const live = ({ failing, pending, healthy }: PodCounts): number =>
+  failing + pending + healthy;
+
+/** How an object's pods stand: a share for each health unless `bare`, then how many are healthy of those that have not finished. */
+function Pods({
+  counts,
+  ratio,
+  tone,
+  bare,
+}: {
+  counts: PodCounts;
+  ratio: string;
+  tone: Tone | undefined;
+  bare: boolean;
+}) {
+  const { failing, pending, healthy, finished } = counts;
+  return (
+    <span className="flex items-center gap-2">
+      {!bare && (
+        <Shares
+          counts={{
+            error: failing,
+            warn: pending,
+            ok: healthy,
+            idle: finished,
+          }}
+        />
+      )}
+      {live(counts) === 0 ? (
+        finished > 0 && <span className="sr-only">{finished} finished</span>
+      ) : tone ? (
+        <TonedText tone={tone} className="font-semibold tabular-nums">
+          {ratio}
+        </TonedText>
+      ) : (
+        <span className="text-support tabular-nums">{ratio}</span>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -231,7 +354,7 @@ function Restarts({
     <>
       <span
         className={cn(
-          "inline-block w-[3ch] text-right",
+          "inline-block min-w-[3ch] text-right",
           count === "0" && "text-quiet",
           recent && "text-warn-foreground",
         )}

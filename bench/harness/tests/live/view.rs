@@ -59,6 +59,7 @@ fn query(context: &str) -> ListQuery {
         count_by: Some("Status".to_owned()),
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -95,7 +96,7 @@ impl Mirror {
         }
         if let Some(window) = batch.window {
             self.start = window.start;
-            self.ids = window.ids;
+            self.ids = window.rows().cloned().collect();
             let shown: HashSet<&RowId> = self.ids.iter().collect();
             self.rows.retain(|id, _| shown.contains(id));
         }
@@ -261,6 +262,7 @@ async fn under_churn(path: &std::ffi::OsStr, context: &str, clients: &Arc<Client
         "list",
         hub.rows(hub_query(context)).await.unwrap(),
         Spec::new(context, &query(context)).unwrap(),
+        None,
         None,
         None,
         move |batch| sender.send(batch).is_ok(),
