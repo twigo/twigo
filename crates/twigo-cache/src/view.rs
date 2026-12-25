@@ -40,6 +40,7 @@ use health::Pods;
 use index::{Entry, Tracked};
 use layout::Layout;
 use metrics::{Metrics, Used};
+use sequence::Segment;
 
 pub use filter::{DfaFilter, TextFilter};
 pub use labels::Selector;
@@ -77,6 +78,8 @@ pub struct QueryView {
     index: Option<BTreeSet<Entry>>,
     counts: HashMap<Arc<str>, u32>,
     groups: Groups,
+    /// The sequence of a grouped list, until its groups or which of them are closed change.
+    grouped: Option<Arc<[Segment]>>,
     /// The kept rows of each health, those of an unknown one last.
     healths: [u32; 5],
     /// The entries of the index that have a second line.
@@ -117,6 +120,7 @@ impl QueryView {
             index: None,
             counts: HashMap::new(),
             groups: Groups::default(),
+            grouped: None,
             healths: Default::default(),
             lined: Default::default(),
             window: (0, 0),
@@ -192,6 +196,7 @@ impl QueryView {
         }
         let layout = self.layout();
         let held = std::mem::replace(&mut self.layout, layout);
+        self.grouped = None;
         if again {
             let samples = self.forget_rows();
             self.awaiting.get_or_insert_default().extend(samples);

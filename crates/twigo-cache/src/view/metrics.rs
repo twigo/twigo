@@ -122,8 +122,11 @@ impl QueryView {
     /// sorted by a metric, which for a list of all namespaces adds the cluster: one request, with the
     /// namespaces to fall back on when it is refused (ARCHITECTURE 3.6).
     pub fn wants(&mut self, reading: bool) -> HashSet<Scope> {
-        self.settle();
-        let Some(metrics) = self.metrics.as_ref().filter(|_| reading) else {
+        if !reading {
+            return HashSet::new();
+        }
+        let sequence = self.sequence();
+        let Some(metrics) = &self.metrics else {
             return HashSet::new();
         };
         if self.rows.is_empty() {
@@ -135,7 +138,7 @@ impl QueryView {
         let namespaces: HashSet<&str> = if self.layout.sort_metric {
             metrics.names.keys().map(|name| &**name).collect()
         } else {
-            self.windowed(&self.sequence())
+            self.windowed(&sequence)
                 .into_iter()
                 .filter_map(|shown| match shown {
                     Shown::Row(entry) => self.rows[&entry.row].row.meta.namespace.as_deref(),

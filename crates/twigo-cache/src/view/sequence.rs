@@ -2,13 +2,14 @@
 //! the groups and the rows, those of closed groups aside; the window over them, and the runs
 //! that say the whole of it, so that the webview knows each height before it loads.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{ItemKind, RowHealth, Run};
 
 use super::QueryView;
+use super::groups::Group;
 use super::index::Entry;
 
 const HEALTHS: [RowHealth; 4] = [
@@ -49,12 +50,20 @@ pub(super) enum Shown<'a> {
 }
 
 impl QueryView {
-    /// The whole sequence, of groups that have settled.
-    pub(super) fn sequence(&self) -> Vec<Segment> {
+    /// The whole sequence, that of the groups made once for every read until they change.
+    pub(super) fn sequence(&mut self) -> Arc<[Segment]> {
+        self.settle();
+        if let Some(held) = &self.grouped {
+            return Arc::clone(held);
+        }
         let Some((_, closed, toggled)) = &self.layout.group else {
-            return self.ungrouped();
+            return self.ungrouped().into();
         };
-        let starts = self.groups.starts();
+        let starts = if *closed && toggled.is_empty() {
+            HashMap::new()
+        } else {
+            self.groups.starts()
+        };
         let captions = self.captions_groups();
         let mut last = None;
         let mut sequence = Vec::new();
@@ -80,20 +89,19 @@ impl QueryView {
                 });
             }
         }
+        let sequence: Arc<[Segment]> = sequence.into();
+        self.grouped = Some(Arc::clone(&sequence));
         sequence
     }
 
-    /// Whether the groups of workloads have two healths or more to caption, every one known.
+    /// Whether the groups of workloads, which stand by their health, have two healths or more to
+    /// caption, every one known: an unknown one is last.
     fn captions_groups(&self) -> bool {
-        if !self.layout.captions {
-            return false;
-        }
-        let healths: HashSet<Option<RowHealth>> = self
-            .groups
-            .shown()
-            .map(|(_, group)| group.workload.as_ref().and_then(|workload| workload.health))
-            .collect();
-        healths.len() > 1 && !healths.contains(&None)
+        let health = |group: &Group| group.workload.as_ref()?.health;
+        self.layout.captions
+            && self.groups.ends().is_some_and(|(first, last)| {
+                health(last).is_some() && health(first) != health(last)
+            })
     }
 
     /// The rows in one list, those of each health after its caption where the list has them: none
@@ -175,11 +183,27 @@ impl QueryView {
         rows
     }
 
+    /// The places of the lined rows in the index, which they share the order of, so ascending.
+    /// Those next to each other, as the worst first are, take the places of their ends alone.
+    fn lined_at(&self) -> Vec<usize> {
+        let (Some(index), Some(first), Some(last)) =
+            (&self.index, self.lined.first(), self.lined.last())
+        else {
+            return Vec::new();
+        };
+        let (first, last) = (index.rank(first), index.rank(last));
+        if last - first + 1 == self.lined.len() {
+            return (first..=last).collect();
+        }
+        self.lined.iter().map(|entry| index.rank(entry)).collect()
+    }
+
     pub(super) fn runs(&self, sequence: &[Segment]) -> Vec<Run> {
-        // The lined entries are in the index's order, so their places in it ascend.
-        let lined: Vec<usize> = match &self.index {
-            Some(index) => self.lined.iter().map(|entry| index.rank(entry)).collect(),
-            None => Vec::new(),
+        let rows = |segment: &Segment| matches!(segment, Segment::Rows { .. });
+        let lined = if sequence.iter().any(rows) {
+            self.lined_at()
+        } else {
+            Vec::new()
         };
         let mut runs = Vec::new();
         for segment in sequence {

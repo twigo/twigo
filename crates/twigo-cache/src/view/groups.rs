@@ -158,11 +158,13 @@ impl Groups {
     }
 
     /// Takes the groups whose rows changed to their places, and a workload's to its row, which
-    /// `place` says of one that has rows, and drops those that hold none.
+    /// `place` says of one that has rows, and drops those that hold none. Returns whether any
+    /// had changed.
     pub(super) fn settle(
         &mut self,
         mut place: impl FnMut(&Arc<str>, &Group) -> (Place, Option<Box<Summary>>),
-    ) {
+    ) -> bool {
+        let changed = !self.dirty.is_empty();
         for id in self.dirty.drain() {
             let Some(group) = self.by_id.get_mut(&id) else {
                 continue;
@@ -185,6 +187,7 @@ impl Groups {
                 self.by_id.remove(&id);
             }
         }
+        changed
     }
 
     /// The groups with rows in the order they show, once settled.
@@ -192,6 +195,12 @@ impl Groups {
         self.order
             .iter()
             .map(|place| (&place.id, &self.by_id[&place.id]))
+    }
+
+    /// Of the groups shown, the first and the last.
+    pub(super) fn ends(&self) -> Option<(&Group, &Group)> {
+        let group = |place: &Place| &self.by_id[&place.id];
+        Some((group(self.order.first()?), group(self.order.last()?)))
     }
 
     /// Where the rows of each group start in the index.

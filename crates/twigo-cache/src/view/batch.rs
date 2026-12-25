@@ -104,8 +104,8 @@ impl QueryView {
     /// The matching rows from `range.start` up to `range.end` of those the sequence holds, which
     /// are in the query's order, as the webview gets them: with the cells of the columns it holds.
     pub(super) fn ordered(&mut self, range: Range<u32>) -> Vec<ipc::Row> {
-        self.settle();
-        self.rows_in(&self.sequence(), range)
+        let sequence = self.sequence();
+        self.rows_in(&sequence, range)
             .into_iter()
             .map(|entry| self.wire(entry, None))
             .collect()
@@ -160,7 +160,6 @@ impl QueryView {
             self.sent.rows.clear();
             self.sent.groups.clear();
         }
-        self.settle();
         let sequence = self.sequence();
         let runs = self.runs(&sequence);
         let shown = self.windowed(&sequence);

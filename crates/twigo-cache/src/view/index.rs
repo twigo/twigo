@@ -125,6 +125,7 @@ impl QueryView {
         }
         self.counts.clear();
         self.groups.clear();
+        self.grouped = None;
         self.healths = Default::default();
         self.lined.clear();
         self.made.clear();
@@ -346,7 +347,7 @@ impl QueryView {
             layout,
             ..
         } = self;
-        groups.settle(|id, group| {
+        let changed = groups.settle(|id, group| {
             if !layout.by_workload {
                 return (Place::of_value(id), None);
             }
@@ -356,6 +357,9 @@ impl QueryView {
             let place = Place::new(key, id, layout.descending, layout.sort_metric);
             (place, Some(Box::new(summary)))
         });
+        if changed {
+            self.grouped = None;
+        }
     }
 }
 
