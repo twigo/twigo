@@ -1526,7 +1526,7 @@ test("a click on a chevron gives the grid the focus, so that the keys go on once
   expect(document.activeElement).toBe(screen.getByRole("treegrid"));
 });
 
-test("closing the parent of the cursor's row moves the cursor to the parent, and closing another leaves it", () => {
+test("closing the parent of the cursor's row selects the parent, and closing another leaves it", () => {
   const closed = TREE.filter(
     (item) => item.type !== "row" || item.child !== true,
   ).map((item) => (item.id === "web" ? { ...item, open: false } : item));
@@ -1541,13 +1541,13 @@ test("closing the parent of the cursor's row moves the cursor to the parent, and
   close("web", "Collapse");
   rerender(list(closed));
   expect(rowNamed("web").dataset.cursor).toBe("true");
-  expect(handlers.onSelect).not.toHaveBeenCalled();
+  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("web", {
+    name: "web",
+  });
   act(() => {
     controller()?.move(1);
   });
-  expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith("db", {
-    name: "db",
-  });
+  expect(handlers.onSelect).toHaveBeenLastCalledWith("db", { name: "db" });
 });
 
 test("Left on a child goes to its parent through the siblings yet to load", () => {

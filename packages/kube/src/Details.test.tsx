@@ -587,7 +587,7 @@ describe("in a wide editor", () => {
     await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
     const healthy = rows().find((row) =>
       /^(\d+)\/\1$/.test(
-        row.querySelector('[data-column="Ready"]')?.textContent ?? "",
+        row.querySelector('[data-column="Pods"]')?.textContent ?? "",
       ),
     );
     expect(healthy).toBeDefined();

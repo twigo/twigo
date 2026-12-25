@@ -1156,11 +1156,11 @@ test("a Deployments list takes each row's health from the column the core joins:
   expect(named("search")?.getAttribute("data-tone")).toBe("warn");
   expect(named("web")?.hasAttribute("data-tone")).toBe(false);
   expect(
-    cellOf(named("checkout-api"), "Ready")?.querySelector(".text-error")
+    cellOf(named("checkout-api"), "Pods")?.querySelector(".text-error")
       ?.textContent,
   ).toBe("3/5");
   expect(
-    cellOf(named("search"), "Ready")?.querySelector(".text-warn-foreground")
+    cellOf(named("search"), "Pods")?.querySelector(".text-warn-foreground")
       ?.textContent,
   ).toBe("1/2");
   expect(cellOf(named("web"), "Health")).toBeUndefined();

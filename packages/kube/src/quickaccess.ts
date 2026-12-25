@@ -690,6 +690,7 @@ export function resourceProvider(
         columns: pick.columns,
         row: pick.row,
         reveal: true,
+        sought: true,
       });
       editors.open(uri, { preview: true, side });
     },

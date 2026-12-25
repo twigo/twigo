@@ -198,7 +198,7 @@ function Loaded({
 
   useScopeKeys(wrapper, {
     [LIST_URI]: uri,
-    detailsOpen: open,
+    detailsOpen: details !== undefined,
     listMarked: marks.size > 0,
     "resource.selected": selected !== undefined,
     [STREAM_NEEDS_CREATE]: streamNeedsCreate,

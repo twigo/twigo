@@ -10,6 +10,8 @@ export interface Selected {
   readonly row: Row;
   /** Open the row's details, as going to a resource does. */
   readonly reveal?: boolean;
+  /** Its list has still to show it, whichever closed workload its row is in. */
+  readonly sought?: boolean;
   /**
    * What a workload's row opens, which `gvr` and `kind` then describe: its
    * cells are its list's and not its own, and its id names a group.

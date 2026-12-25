@@ -269,7 +269,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const [followed, setFollowed] = useState(selected);
   if (selected !== followed) {
     setFollowed(selected);
-    setCursor(selected);
+    // A row that clears the selection as the cursor lands on it keeps the cursor.
+    if (selected !== undefined || cursor === followed) setCursor(selected);
   }
 
   const sizes = useSizes(runs);
@@ -496,7 +497,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
             ? at(Math.max(reach(latest.current, index, -1, true), 0))
             : undefined;
         // As its children go, the cursor's row among them.
-        if (parent?.id === id) setCursor(id);
+        if (parent?.id === id) latest.current.land(parent);
         // The button took the focus, and goes with its row as the window moves on.
         grid?.focus({ preventScroll: true });
         toggle?.(id);
@@ -808,6 +809,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         line={line}
         textStart={textStart}
         heldWidth={lined && holding ? shown : undefined}
+        hasMenu={target.menu !== false}
         cursor={isCursor}
         marked={marked?.has(target.id) === true}
         anyMarked={anyMarked}
@@ -990,6 +992,7 @@ interface GridRowProps<R> {
   readonly textStart: number;
   /** The width a second line is held to while the first cell is held. */
   readonly heldWidth: number | undefined;
+  readonly hasMenu: boolean;
   readonly cursor: boolean;
   readonly marked: boolean;
   readonly anyMarked: boolean;
@@ -1024,6 +1027,7 @@ const GridRow = memo(function GridRow<R>({
   line,
   textStart,
   heldWidth,
+  hasMenu,
   cursor,
   marked,
   anyMarked,
@@ -1079,7 +1083,7 @@ const GridRow = memo(function GridRow<R>({
       aria-expanded={level === undefined ? undefined : open}
       data-cursor={cursor || undefined}
       keepActions={cursor}
-      actions={<RowMenu id={id} data={data} cursor={cursor} />}
+      actions={hasMenu && <RowMenu id={id} data={data} cursor={cursor} />}
       icons={<RowInline id={id} data={data} tint={ends} lined={lined} />}
       line={
         lined &&
@@ -1100,10 +1104,12 @@ const GridRow = memo(function GridRow<R>({
         // A click in a menu the row opened reaches it through the portal.
         if (!event.currentTarget.contains(event.target as Node)) return;
         act.select(id, data);
-        act.activate(id, data);
+        // The second click of a double-click is that click's, not one more.
+        if (event.detail < 2 || !act.pressed(id)) act.activate(id, data);
       }}
-      onContextMenu={() => {
+      onContextMenu={(event) => {
         act.select(id, data);
+        if (!hasMenu) event.preventDefault();
       }}
       onMouseDown={
         canOpen

@@ -58,6 +58,8 @@ export type GridItem<R, G> =
       readonly child?: true;
       /** It has a second line, which the grid's `line` fills and its height counts. */
       readonly lined?: boolean;
+      /** Without a menu where false, as a row that stands for nothing to act on. */
+      readonly menu?: boolean;
     }
   | {
       readonly type: "group";

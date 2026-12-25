@@ -3,6 +3,8 @@ import type { Column } from "@twigo/protocol";
 import { leaving, type Leaver } from "@twigo/ui";
 import { columnRule } from "../columns";
 import { PODS } from "../kinds";
+import { drawn } from "./drawn";
+import { fitGrid } from "./fit";
 
 const column = (
   name: string,
@@ -81,4 +83,66 @@ test("the fixed width counts, and a room that holds everything drops nothing", (
   expect(leaving(NAME, all, total(all)).size).toBe(0);
   expect(leaving(NAME, all, Number.POSITIVE_INFINITY).size).toBe(0);
   expect(leaving(NAME + 500, all, total(all)).size).toBeGreaterThan(0);
+});
+
+const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
+const DEPLOYMENT_COLUMNS = [
+  column("Name"),
+  column("Namespace"),
+  column("Ready"),
+  column("Age", "age"),
+];
+const fitted = (room: number, widths: Readonly<Record<string, number>> = {}) =>
+  fitGrid({
+    chosen: DEPLOYMENT_COLUMNS.map((each, index) => ({
+      index,
+      ...drawn(DEPLOYMENTS, DEPLOYMENT_COLUMNS, each, index, false),
+    })),
+    widths,
+    room,
+    metrics: null,
+    sort: null,
+  });
+const podsOf = (grid: ReturnType<typeof fitted>) => ({
+  width: grid.gridColumns.find(({ id }) => id === "Pods")?.width,
+  bare: grid.byName.get("Pods")?.pods?.bare === true,
+});
+
+test("a list of a kind that wants pods gives up the shares of its Pods after Age and Namespace, and a wider room only brings back", () => {
+  const shows = (room: number) => {
+    const grid = fitted(room);
+    return [
+      ...grid.byName.keys(),
+      ...(grid.byName.has("Pods") && !podsOf(grid).bare ? ["shares"] : []),
+    ];
+  };
+  const seen: string[][] = [];
+  for (let room = 700; room >= 0; room--) {
+    const now = shows(room);
+    const before = seen[seen.length - 1];
+    if (before?.join() === now.join()) continue;
+    if (before) expect(before).toEqual(expect.arrayContaining(now));
+    seen.push(now);
+  }
+  expect(seen).toEqual([
+    ["Name", "Namespace", "Pods", "Age", "shares"],
+    ["Name", "Namespace", "Pods", "shares"],
+    ["Name", "Pods", "shares"],
+    ["Name", "Pods"],
+    ["Name"],
+  ]);
+});
+
+test("a Pods column too narrow for its shares holds the ratio alone, and one the room made so is no wider than that", () => {
+  expect(podsOf(fitted(1000, { Pods: 300 }))).toEqual({
+    width: 300,
+    bare: false,
+  });
+  expect(podsOf(fitted(1000, { Pods: 108 }))).toEqual({
+    width: 108,
+    bare: true,
+  });
+  const narrow = fitted(300, { Pods: 300 });
+  expect(podsOf(narrow)).toEqual({ width: 88, bare: true });
+  expect(narrow.widths).toEqual({ Pods: 88 });
 });

@@ -2,10 +2,11 @@ import { expect, test } from "vitest";
 import { INITIAL_SNAPSHOT, type ListSnapshot } from "@twigo/protocol";
 import { PODS } from "../kinds";
 import { FLASH_ROW_LIMIT, FlashTracker } from "./flash";
+import { groupItemId } from "./items";
 
 const POD_COLUMNS = [
   { name: "Name", kind: "string", priority: 0 },
-  { name: "Ready", kind: "string", priority: 0 },
+  { name: "Node", kind: "string", priority: 0 },
   { name: "Restarts", kind: "string", priority: 0 },
 ] as const;
 
@@ -25,7 +26,7 @@ test("a changed cell flashes through the batches of its second, and is forgotten
   flash.record(changed(1, 1), 0);
   flash.record(changed(2, 0), 500);
   expect(flash.of("r0")?.get("Restarts")).toBe(0);
-  expect(flash.of("r0")?.get("Ready")).toBeUndefined();
+  expect(flash.of("r0")?.get("Node")).toBeUndefined();
   flash.record(changed(3, 0), 1000);
   expect(flash.of("r0")).toBeUndefined();
 });
@@ -38,7 +39,7 @@ test("with flashes off a batch starts none, the ones on their way end as they wo
   flash.record(changed(3, 1, [1]), 1000, false);
   expect(flash.of("r0")).toBeUndefined();
   flash.record(changed(4, 1, [1]), 1100);
-  expect([...(flash.of("r0") ?? [])]).toEqual([["Ready", 1100]]);
+  expect([...(flash.of("r0") ?? [])]).toEqual([["Node", 1100]]);
 });
 
 test("a row's flashes stay the same map until one of them starts or ends, and a row with none has none", () => {
@@ -52,10 +53,10 @@ test("a row's flashes stay the same map until one of them starts or ends, and a 
   expect(both).not.toBe(first);
   expect([...(both ?? [])]).toEqual([
     ["Restarts", 0],
-    ["Ready", 600],
+    ["Node", 600],
   ]);
   flash.record(changed(4, 0), 1000);
-  expect([...(flash.of("r0") ?? [])]).toEqual([["Ready", 600]]);
+  expect([...(flash.of("r0") ?? [])]).toEqual([["Node", 600]]);
   expect(flash.of("r1")).toBeUndefined();
 });
 
@@ -116,4 +117,56 @@ test("a measure that moves at every poll flashes nothing and counts for no row",
   expect(flash.of("r0")?.get("CPU")).toBeUndefined();
   flash.record(rows([1, 2], FLASH_ROW_LIMIT), 200);
   expect(flash.of("r1")?.get("Restarts")).toBe(200);
+});
+
+test("Pods flashes for the cells it draws: a workload's ratio and not its status word, a pod's both, and what a DaemonSet wants", () => {
+  const columns = ["Ready", "Status", "Node"].map(
+    (name) => ({ name, kind: "string", priority: 0 }) as const,
+  );
+  const flash = new FlashTracker(PODS);
+  flash.record(
+    {
+      ...INITIAL_SNAPSHOT,
+      seq: 1,
+      columns,
+      changed: new Map([
+        ["pod", [1]],
+        ["moved", [2]],
+      ]),
+      changedGroups: new Map([
+        ["ready", [0]],
+        ["word", [1]],
+      ]),
+    },
+    0,
+  );
+  const flashes = (id: string) => flash.of(id)?.has("Pods") ?? false;
+  expect(flashes("pod")).toBe(true);
+  expect(flashes("moved")).toBe(false);
+  expect(flashes(groupItemId("ready"))).toBe(true);
+  expect(flashes(groupItemId("word"))).toBe(false);
+
+  const daemonSets = new FlashTracker({
+    group: "apps",
+    version: "v1",
+    resource: "daemonsets",
+  });
+  daemonSets.record(
+    {
+      ...INITIAL_SNAPSHOT,
+      seq: 1,
+      columns: ["Desired", "Current"].map((name) => ({
+        name,
+        kind: "integer",
+        priority: 0,
+      })),
+      changed: new Map([
+        ["wants", [0]],
+        ["has", [1]],
+      ]),
+    },
+    0,
+  );
+  expect(daemonSets.of("wants")?.has("Pods")).toBe(true);
+  expect(daemonSets.of("has")?.has("Pods")).toBe(false);
 });

@@ -227,7 +227,7 @@ describe("the main list", () => {
     const before = new Map(
       rows().map((row) => [textOf(row, "Name"), textOf(row, "CPU")]),
     );
-    fireEvent.click(within(header("Status")).getByRole("button"));
+    fireEvent.click(within(header("Restarts")).getByRole("button"));
     for (let step = 0; step < 20; step++) {
       await act(() => vi.advanceTimersByTimeAsync(10));
       act(() => {
@@ -235,7 +235,7 @@ describe("the main list", () => {
       });
       each(before);
     }
-    expect(header("Status").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Restarts").getAttribute("aria-sort")).toBe("ascending");
   }
 
   test("a change of sort never shows a dash in a row that had a value", async () => {

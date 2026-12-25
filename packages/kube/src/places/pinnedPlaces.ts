@@ -6,10 +6,11 @@ import {
   type Place,
   type Places,
 } from "@twigo/workbench";
-import { HEALTH_COLUMN } from "../columns";
+import { HEALTH_COLUMN, WORKLOAD_COLUMN } from "../columns";
 import { servedAs, useResources } from "../discovery";
 import { iconKey, KIND_ICONS } from "../kinds";
 import { readColumns } from "../list/measures";
+import { groupedBy } from "../presets";
 import type { ListServices } from "../services";
 import { listUri, parseListUri } from "../uri";
 import type { Counted } from "./live";
@@ -51,6 +52,7 @@ export function pinnedPlaces(services: ListServices) {
             presets.get(input.gvr).columns,
             measures.get(space, input.gvr),
             text,
+            groupedBy(input.gvr, presets.get(input.gvr)) === WORKLOAD_COLUMN,
           ),
           countBy: HEALTH_COLUMN,
         }),

@@ -105,7 +105,7 @@ function Embedded({
   useChanges(states.changes);
   useChanges(settings.changes);
   const sort = states.sort(kind, id);
-  const widths = states.widths(kind, id);
+  const sized = states.widths(kind, id);
   const [selected, setSelected] = useState<string>();
   const query = listQuery({
     space,
@@ -145,11 +145,11 @@ function Embedded({
     rule: columnRule(gvr, column),
     priority: column.priority,
   }));
-  const { columns, byName, widened, gridColumns } = fitGrid({
+  const { columns, byName, widths, gridColumns } = fitGrid({
     chosen: every.filter(
       (column) => column.name === "Name" || column.priority === 0,
     ),
-    widths,
+    widths: sized,
     room: width > 0 ? width - FRAME_BORDER - ACTIONS_WIDTH : Infinity,
     metrics: snapshot.metrics,
     sort,
@@ -264,7 +264,7 @@ function Embedded({
             ...column,
             ...(mosts[column.id] !== undefined && { most: mosts[column.id] }),
           }))}
-          widths={{ ...widths, ...widened }}
+          widths={widths}
           onResize={(column, width) => {
             states.resize(kind, id, column, width);
           }}

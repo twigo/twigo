@@ -1,6 +1,7 @@
 import type { Column, Gvr } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 import { columnRule, startHidden } from "../columns";
+import { drawnAsPods, PODS_COLUMN } from "./drawn";
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -49,17 +50,27 @@ function key(space: string, { group, resource }: Gvr): string {
  * The column choices a query carries, which its text filter reads: the
  * person's over the columns the kind starts without, none without a text,
  * since they then change no rows, and none of a measure's column, which the
- * filter never reads.
+ * filter never reads. A choice of Pods is one of the columns it stands for.
  */
 export function readColumns(
   gvr: Gvr,
   columns: Readonly<Record<string, boolean>>,
   measured: ReadonlySet<string>,
   text: string,
+  byWorkload: boolean,
 ): Record<string, boolean> | null {
+  const pods = drawnAsPods(gvr, byWorkload);
   const choices = Object.entries({
     ...Object.fromEntries(startHidden(gvr).map((name) => [name, false])),
     ...columns,
-  }).filter(([name]) => !measured.has(name));
+    ...Object.fromEntries(
+      pods.map((name) => [name, columns[PODS_COLUMN] ?? true]),
+    ),
+  }).filter(
+    ([name, shown]) =>
+      !measured.has(name) &&
+      name !== PODS_COLUMN &&
+      !(shown && pods.includes(name)),
+  );
   return text !== "" && choices.length > 0 ? Object.fromEntries(choices) : null;
 }

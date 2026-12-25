@@ -124,16 +124,17 @@ export interface ColumnRule {
 }
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
-const DROP = {
+export const DROP = {
   node: 1,
   memory: 2,
   cpu: 3,
   age: 4,
   namespace: 5,
-  restarts: 6,
-  ready: 7,
-  health: 8,
-  message: 9,
+  /** The shares beside a ratio of pods, which leave it alone in its column. */
+  shares: 6,
+  restarts: 7,
+  ready: 8,
+  health: 9,
 } as const;
 
 const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
@@ -248,6 +249,10 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
   Node: { width: 200, identifier: true, groups: true, drop: DROP.node },
 };
 
+/** The columns the server prints how many of an object's parts are ready in, and the word for how it does. */
+export const READY_COLUMN = "Ready";
+export const STATUS_COLUMN = "Status";
+
 /** The column the core gives the list of a kind with a health, which the list counts and filters by. */
 export const HEALTH_COLUMN = "Health";
 
@@ -280,7 +285,7 @@ const EVENT_RESOURCES: readonly string[] = ["/events", "events.k8s.io/events"];
 
 /** An event's columns, as its list reads: when, of what, where, why, and what was said. */
 const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
-  "Last Seen": { width: 72, title: "Seen", place: 1, drop: DROP.age },
+  "Last Seen": { width: 72, title: "Seen", place: 1, drop: 3 },
   Object: {
     cell: "object",
     width: 240,
@@ -288,13 +293,13 @@ const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
     place: 2,
     coverable: false,
   },
-  Namespace: { place: 3 },
+  Namespace: { place: 3, drop: 1 },
   Reason: {
     cell: "reason",
     width: 180,
     times: "Count",
     place: 4,
-    drop: DROP.health,
+    drop: 4,
   },
   Message: {
     width: 240,
@@ -302,7 +307,8 @@ const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
     wraps: true,
     recedes: true,
     place: 5,
-    drop: DROP.message,
+    // A warning's second line says it then.
+    drop: 2,
   },
   Type: { startHidden: true },
   Name: { primary: false, startHidden: true, width: 240 },

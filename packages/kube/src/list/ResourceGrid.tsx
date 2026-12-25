@@ -14,7 +14,6 @@ import {
   isRefused,
   listQuery,
   showsRows,
-  type Column,
   type Gvr,
   type Resource,
   type Row,
@@ -42,7 +41,8 @@ import {
 import { CAPABILITY_PREFIXES } from "../capabilities";
 import {
   byHealth,
-  columnRule,
+  READY_COLUMN,
+  STATUS_COLUMN,
   HEALTH,
   healthWords,
   ownSort,
@@ -55,7 +55,7 @@ import {
   type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
-import { inText, kindIcon, PODS } from "../kinds";
+import { inText, kindIcon } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
@@ -67,7 +67,8 @@ import { useReopen } from "../useReopen";
 import { ViewStatus } from "../ViewStatus";
 import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
-import { CellView, type ShownColumn } from "./cells";
+import { CellView } from "./cells";
+import { drawn, isPods, PODS_COLUMN } from "./drawn";
 import { fitGrid } from "./fit";
 import { useMosts } from "./mosts";
 import {
@@ -93,12 +94,6 @@ type Listed = Row | Workload;
 
 const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
 
-/** A measure's figure and the track before it. */
-const MEASURED_WIDTH = 104;
-/** As wide as the shares of twelve pods and a ratio of up to `1000/1000`. */
-const PODS_COLUMN = { title: "Pods", width: 240 } as const;
-/** As wide as a ratio of up to `1000/1000` alone. */
-const RATIO_WIDTH = 88;
 /** An icon before a name and the gap after it. */
 const KIND_LEAD = 20;
 
@@ -110,46 +105,6 @@ const startsShown = ({
   priority: number;
   rule: ColumnRule;
 }) => priority === 0 && !rule.startHidden;
-
-/**
- * A column as the list draws it: a measure with room for its track; how many
- * of its wanted pods are ready as Pods; and in pods grouped by workload, the
- * Status as Pods, which on a workload's row says how its pods stand.
- */
-function drawn(
-  gvr: Gvr,
-  columns: readonly Column[],
-  column: Column,
-  index: number,
-  tree: boolean,
-): Pick<ShownColumn, "rule" | "pods" | "times"> {
-  const at = (name: string) => columns.findIndex((each) => each.name === name);
-  const rule = columnRule(gvr, column);
-  if (rule.times !== undefined) return { rule, times: at(rule.times) };
-  if (rule.metric) return { rule: { ...rule, width: MEASURED_WIDTH } };
-  if (tree && column.name === "Status")
-    return {
-      rule: { ...rule, ...PODS_COLUMN },
-      pods: { ready: at("Ready"), narrow: rule.width },
-    };
-  if (!rule.pods) return { rule };
-  const { over } = rule.pods;
-  return {
-    rule: {
-      ...rule,
-      ...PODS_COLUMN,
-      cell: "ratio",
-      align: "start",
-      figures: true,
-      followsRow: true,
-    },
-    pods: {
-      ready: index,
-      ...(over !== undefined && { wanted: at(over) }),
-      narrow: RATIO_WIDTH,
-    },
-  };
-}
 
 /**
  * A list editor's rows (ARCHITECTURE 4.4): the editor's state and its
@@ -234,10 +189,19 @@ function Grid({
   const picked = health === null ? undefined : (health ?? input.health);
   const toggled = states.toggled(uri);
   const groupColumn = groupedBy(gvr, preset);
-  const byWorkload =
-    gvr.group === PODS.group &&
-    gvr.resource === PODS.resource &&
-    groupColumn === WORKLOAD_COLUMN;
+  const byWorkload = isPods(gvr) && groupColumn === WORKLOAD_COLUMN;
+  const current = selection.get(uri);
+  // Which workload holds the row of a pod gone to, only the list can say: they
+  // all open until it brings the row, while its text is still the pod's name.
+  const sought =
+    byWorkload && current?.sought === true && typed === (input.text ?? "");
+  // A sort by a column that the grouping leaves out waits for it to be back.
+  const kept = states.sort(uri);
+  const leftOut =
+    kept !== undefined &&
+    (kept.column === groupColumn ||
+      (byWorkload && kept.column === STATUS_COLUMN));
+  const sort = leftOut ? undefined : kept;
   const query = listQuery({
     space: input.space,
     gvr,
@@ -250,16 +214,17 @@ function Grid({
       preset.columns,
       measures.get(input.space, gvr),
       text,
+      byWorkload,
     ),
-    sort: states.sort(uri) ?? ownSort(gvr),
+    sort: sort ?? ownSort(gvr),
     countBy: HEALTH_COLUMN,
     groupBy:
       groupColumn === undefined
         ? null
         : {
             column: groupColumn,
-            closed: byWorkload,
-            toggled: [...toggled].sort(),
+            closed: byWorkload && !sought,
+            toggled: sought ? [] : [...toggled].sort(),
           },
     values: picked
       ? { column: HEALTH_COLUMN, values: [...HEALTH[picked].values] }
@@ -301,7 +266,6 @@ function Grid({
     () =>
       snapshot.columns
         .map((column, index) => ({
-          name: column.name,
           index,
           priority: column.priority,
           ...drawn(gvr, snapshot.columns, column, index, tree),
@@ -321,14 +285,21 @@ function Grid({
         (column) =>
           column.rule.primary === true ||
           (column.name !== grouped &&
-            !(tree && column.name === "Ready") &&
+            !(tree && column.name === READY_COLUMN) &&
             !column.rule.problem &&
             (chosenByName[column.name] ?? startsShown(column))),
       ),
     [every, grouped, tree, chosenByName],
   );
   // A feed's own order is noted nowhere when its column leaves.
-  const sorted = states.sort(uri);
+  const podsDrawn = every.some(({ name }) => name === PODS_COLUMN);
+  const sorted = useMemo(
+    () =>
+      sort && podsDrawn && sort.column === READY_COLUMN
+        ? { ...sort, column: PODS_COLUMN }
+        : sort,
+    [sort, podsDrawn],
+  );
   const fitted = useMemo(
     () =>
       fitGrid({
@@ -340,14 +311,19 @@ function Grid({
       }),
     [chosen, savedWidths, width, snapshot.metrics, sorted],
   );
-  const { columns, byName, mergedRoom, widened } = fitted;
+  const { columns, byName, mergedRoom, widths } = fitted;
   const icon =
     tree ||
     owning ||
     columns.some(({ rule }) => rule.primary && rule.cell === "object");
   const mosts = useMosts(
     gridRef,
-    JSON.stringify([shown?.text, shown?.values, shown?.namespaces]),
+    JSON.stringify([
+      shown?.text,
+      shown?.values,
+      shown?.namespaces,
+      shown?.groupBy?.column,
+    ]),
     {
       columns,
       rows: snapshot.rows,
@@ -465,14 +441,20 @@ function Grid({
     },
     [byName, decide, problemAt, tree, owning, gvr, resources, snapshot.largest],
   );
+  // What a feed's warning says, where the column that wraps over both lines is not drawn.
+  const said = every.find(({ rule }) => rule.wraps)?.index;
   const line = useCallback(
     (listed: Listed) => {
       const row = rowOf(listed);
+      if (row.why)
+        return <WhyLine why={row.why} tone={decide(row).tone ?? "idle"} />;
       return (
-        row.why && <WhyLine why={row.why} tone={decide(row).tone ?? "idle"} />
+        said !== undefined && (
+          <span className="text-content">{row.cells[said]}</span>
+        )
       );
     },
-    [decide],
+    [decide, said],
   );
   const item = (index: number): GridItem<Listed, RowGroup> | undefined => {
     const slot = snapshot.items[index - snapshot.start];
@@ -507,6 +489,7 @@ function Grid({
         id: groupItemId(slot.group),
         data: group.workload,
         open: slot.open,
+        ...(!subjectOf(group.workload) && { menu: false }),
         ...((tone === "error" || tone === "warn") && { tone }),
         ...(lined(index) && { lined: true }),
       };
@@ -619,32 +602,43 @@ function Grid({
     selection.filter(uri, filter);
   }, [selection, uri, filter]);
 
-  const current = selection.get(uri);
-  const live =
-    current &&
-    (current.object
-      ? snapshot.groups.get(current.row.id)?.workload?.row
-      : snapshot.rows.get(current.row.id));
+  const workload = current?.object
+    ? snapshot.groups.get(current.row.id)?.workload
+    : undefined;
+  const live = workload?.row ?? (current && snapshot.rows.get(current.row.id));
   const changed =
     live !== undefined &&
     (!sameBesidesMetrics(live, current?.row, every) ||
       snapshot.columns !== current?.columns);
+  // As the static pods of a workload become those of another node.
+  const stands = workload && subjectOf(workload)?.object;
+  const another =
+    workload !== undefined &&
+    (stands?.name !== current?.object?.name ||
+      stands?.namespace !== current?.object?.namespace);
   useEffect(() => {
-    if (!changed || !current) return;
-    const { reveal: _, ...kept } = current;
-    selection.set(uri, { ...kept, columns: snapshot.columns, row: live });
-  }, [changed, current, live, selection, uri, snapshot.columns]);
+    if (another) selection.clear(uri);
+  }, [another, selection, uri]);
+  useEffect(() => {
+    if (!changed || !current || another) return;
+    const { reveal: _, sought, ...kept } = current;
+    const next = { ...kept, columns: snapshot.columns, row: live };
+    const over = sought && cellsOf(next)(WORKLOAD_COLUMN);
+    if (typeof over === "string") states.openWorkload(uri, over);
+    selection.set(uri, next);
+  }, [
+    changed,
+    another,
+    current,
+    live,
+    selection,
+    states,
+    uri,
+    snapshot.columns,
+  ]);
   useEffect(() => {
     if (live && !changed) selection.measure(uri, live);
   }, [selection, uri, live, changed]);
-  // Going to a pod opens the workload over it, once.
-  const revealed =
-    tree && current?.reveal && !current.object
-      ? cellsOf(current)(WORKLOAD_COLUMN)
-      : undefined;
-  useEffect(() => {
-    if (typeof revealed === "string") states.openWorkload(uri, revealed);
-  }, [states, uri, revealed]);
 
   const register = useListRegistration();
   const registerGrid = useCallback(
@@ -741,7 +735,7 @@ function Grid({
       tree={tree}
       endRoom={endRoom}
       columns={gridColumns}
-      widths={{ ...preset.widths, ...widened }}
+      widths={widths}
       onResize={(column, width) => {
         presets.resize(
           gvr,
@@ -752,7 +746,12 @@ function Grid({
       sort={sorted ?? null}
       ownOrder
       onSort={(sort) => {
-        states.setSort(uri, sort ?? undefined);
+        states.setSort(
+          uri,
+          sort?.column === PODS_COLUMN
+            ? { ...sort, column: READY_COLUMN }
+            : (sort ?? undefined),
+        );
       }}
       runs={runs}
       query={JSON.stringify(shown)}
@@ -838,7 +837,7 @@ function Grid({
               .filter(
                 ({ name, rule }) =>
                   !rule.primary &&
-                  !(tree && name === "Ready") &&
+                  !(tree && name === READY_COLUMN) &&
                   !rule.problem &&
                   !rule.internal,
               )

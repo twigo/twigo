@@ -1,5 +1,6 @@
 import type { Column, Gvr, ListSnapshot, RowId } from "@twigo/protocol";
 import { columnRule } from "../columns";
+import { changesPods, PODS_COLUMN } from "./drawn";
 import { groupItemId } from "./items";
 
 /** Above this many changed rows in one batch nothing flashes: a rollout would strobe the table. */
@@ -37,13 +38,14 @@ export class FlashTracker {
     }
     if (!flashes) return;
     const flashing = [
-      ...snapshot.changed,
-      ...[...snapshot.changedGroups].map(
-        ([group, cells]) => [groupItemId(group), cells] as const,
+      ...[...snapshot.changed].map(
+        ([id, cells]) => [id, this.#flashing(snapshot, cells, false)] as const,
       ),
-    ]
-      .map(([id, cells]) => [id, this.#flashing(snapshot, cells)] as const)
-      .filter(([, names]) => names.length > 0);
+      ...[...snapshot.changedGroups].map(
+        ([group, cells]) =>
+          [groupItemId(group), this.#flashing(snapshot, cells, true)] as const,
+      ),
+    ].filter(([, names]) => names.length > 0);
     if (flashing.length > FLASH_ROW_LIMIT) return;
     for (const [id, names] of flashing) {
       const next = new Map(this.#changed.get(id));
@@ -52,7 +54,11 @@ export class FlashTracker {
     }
   }
 
-  #flashing({ columns }: ListSnapshot, cells: readonly number[]): string[] {
+  #flashing(
+    { columns }: ListSnapshot,
+    cells: readonly number[],
+    workload: boolean,
+  ): string[] {
     if (columns !== this.#columns) {
       this.#columns = columns;
       this.#still = new Set(
@@ -63,7 +69,10 @@ export class FlashTracker {
     }
     return cells.flatMap((cell) => {
       const column = columns[cell];
-      return column && !this.#still.has(cell) ? [column.name] : [];
+      if (!column || this.#still.has(cell)) return [];
+      return changesPods(this.gvr, column.name, workload)
+        ? [column.name, PODS_COLUMN]
+        : [column.name];
     });
   }
 

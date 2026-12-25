@@ -13,7 +13,14 @@ import {
   row,
   type FakeBackend,
 } from "@twigo/protocol/testing";
-import type { Column, Item, Row, RowGroup, Run } from "@twigo/protocol";
+import type {
+  Column,
+  Item,
+  ListQuery,
+  Row,
+  RowGroup,
+  Run,
+} from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
 import { METERED_POD_COLUMNS, serving } from "../../test/cluster";
 import { mountKube, openList } from "../../test/fake";
@@ -144,14 +151,14 @@ const OF_NODE = workload("Node./cp1", ["", "cp1"], "healthy", {
 });
 
 function sequence(
-  toggled: readonly string[],
+  groupBy: ListQuery["groupBy"],
   groups: readonly RowGroup[] = GROUPS,
 ) {
   const items: Item[] = [];
   const runs: Run[] = [];
   const upserts: Row[] = [];
   for (const { id, workload } of groups) {
-    const open = toggled.includes(id);
+    const open = groupBy?.closed === groupBy?.toggled.includes(id);
     items.push({ group: id, open });
     runs.push({
       of: "group",
@@ -182,14 +189,14 @@ function grouped(groups: readonly RowGroup[] = GROUPS): FakeBackend {
   const fake = serving(createFake());
   fake.reply("list_subscribe", (query, stream) => {
     queueMicrotask(() => {
-      stream.push(sequence(query.groupBy?.toggled ?? [], groups));
+      stream.push(sequence(query.groupBy, groups));
     });
     return fake.streams("list_subscribe").length;
   });
   fake.reply("list_set_view", ({ id, groupBy }) => {
     const list = fake.streams("list_subscribe").find((each) => each.id === id);
     queueMicrotask(() => {
-      list?.push(sequence(groupBy?.toggled ?? [], groups));
+      list?.push(sequence(groupBy, groups));
     });
     return null;
   });
@@ -232,13 +239,13 @@ test("pods group by workload, a workload over its pods, whose names tell them ap
   expect(
     within(gateway).getByRole("img", { name: "Deployment" }),
   ).toBeDefined();
-  expect(textOf(gateway, "Status")).toBe("0/3");
+  expect(textOf(gateway, "Pods")).toBe("0/3");
   expect(gateway.getAttribute("data-tone")).toBe("error");
   expect(textOf(gateway, "CPU")).toBe("25m");
   expect(
     within(named("kube-apiserver")).getByRole("img", { name: "Pod" }),
   ).toBeDefined();
-  expect(textOf(named("kube-apiserver"), "Status")).toBe("2/2");
+  expect(textOf(named("kube-apiserver"), "Pods")).toBe("2/2");
   expect(within(named("kube-apiserver")).getByText("2/2").className).toContain(
     "text-support",
   );
@@ -247,7 +254,7 @@ test("pods group by workload, a workload over its pods, whose names tell them ap
   const child = named("7cc94bdd97-2dffx");
   expect(child.getAttribute("aria-level")).toBe("2");
   expect(textOf(child, "Namespace")).toBe("");
-  expect(textOf(child, "Status")).toBe("CrashLoopBackOff");
+  expect(textOf(child, "Pods")).toBe("CrashLoopBackOff");
   expect(child.hasAttribute("data-tone")).toBe(false);
 });
 
@@ -330,14 +337,25 @@ test("no grouping is offered beside Workload, and a person who takes it gets the
   expect(fake.requests("list_set_view").slice(-1)[0]?.groupBy).toBeNull();
 });
 
-test("going to a pod opens the workload over it", async () => {
+test.each([
+  ["", GATEWAY],
+  [
+    ", which only a list that reads the pod's ReplicaSet can name",
+    "ReplicaSet.apps/payments/payment-gateway-7cc94bdd97",
+  ],
+])("going to a pod opens the workload over it%s", async (_, said) => {
   const fake = grouped();
   const found = PODS[GATEWAY]?.[0];
   if (!found) throw new Error("no pod");
   fake.reply("list_query", () => ({
     total: 1,
     columns: [...COLUMNS],
-    rows: [found],
+    rows: [
+      {
+        ...found,
+        cells: found.cells.map((cell) => (cell === GATEWAY ? said : cell)),
+      },
+    ],
     counts: null,
     status: { state: "ready" },
     parts: { count: 1, unready: [], omitted: 0 },
@@ -360,6 +378,7 @@ test("going to a pod opens the workload over it", async () => {
   });
   await settle();
   expect(named("7cc94bdd97-2dffx").getAttribute("aria-selected")).toBe("true");
+  expect(rows()).toHaveLength(5);
   expect(
     screen.getByRole("complementary", { name: "Pod details" }),
   ).toBeDefined();
@@ -437,7 +456,7 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
       .filter(Boolean),
   ).toEqual(["Name", "Namespace", "Pods", "Age"]);
   const [only] = within(list).getAllByRole("row").slice(1);
-  expect(textOf(only, "Ready")).toBe("2/3");
+  expect(textOf(only, "Pods")).toBe("2/3");
   expect(only?.style.height).toBe("28px");
   expect(only?.querySelectorAll("[data-fill]")).toHaveLength(3);
   expect(within(list).queryByRole("img")).toBeNull();
@@ -445,6 +464,224 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
   screenSize.resize(list, 330);
   await settle(2);
   const [narrow] = within(list).getAllByRole("row").slice(1);
-  expect(textOf(narrow, "Ready")).toBe("2/3");
+  expect(textOf(narrow, "Pods")).toBe("2/3");
   expect(narrow?.querySelectorAll("[data-fill]")).toHaveLength(0);
+});
+
+const DELETE = { code: "Backspace", key: "Backspace", metaKey: true };
+const press = async (init: KeyboardEventInit) => {
+  act(() => {
+    grid().focus();
+    fireEvent.keyDown(grid(), init);
+  });
+  await settle(2);
+};
+const cursorName = () => {
+  const at = rows().find((each) => each.hasAttribute("data-cursor"));
+  return at && textOf(at, "Name").trim();
+};
+const cancelled = (workbench: Awaited<ReturnType<typeof openList>>) =>
+  vi
+    .spyOn(workbench.operations, "run")
+    .mockResolvedValue({ state: "cancelled" });
+
+test("closing the workload over the selected pod selects the workload, so the keys act on the row that shows as chosen", async () => {
+  const run = cancelled(await openList(grouped()));
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Expand" }),
+  );
+  await click(named("7cc94bdd97-2dffx"));
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Collapse" }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
+  expect(cursorName()).toBe("payment-gateway");
+  expect(
+    screen.getByRole("complementary", { name: "Deployment details" }),
+  ).toBeDefined();
+  await press(DELETE);
+  expect(run.mock.calls[0]?.[0]).toMatchObject({
+    targets: [{ gvr: { resource: "deployments" }, name: "payment-gateway" }],
+  });
+});
+
+test("the arrows pass over a row that opens no object, and Right opens it", async () => {
+  const fake = grouped([...GROUPS, OF_NODE]);
+  await openList(fake);
+  await click(named("payment-gateway"));
+  await press({ code: "ArrowDown", key: "ArrowDown" });
+  expect(cursorName()).toBe("kube-apiserver");
+  await press({ code: "ArrowDown", key: "ArrowDown" });
+  expect(cursorName()).toBe("cp1");
+  await press({ code: "ArrowUp", key: "ArrowUp" });
+  await press({ code: "ArrowRight", key: "ArrowRight" });
+  expect(fake.requests("list_set_view").slice(-1)[0]?.groupBy?.toggled).toEqual(
+    [APISERVER],
+  );
+});
+
+test("a row that opens no object has no menu, and a double-click opens it once", async () => {
+  await openList(grouped());
+  const menuOf = (name: string) => {
+    fireEvent.pointerEnter(named(name));
+    return within(named(name)).queryByRole("button", { name: "Row actions" });
+  };
+  expect(menuOf("payment-gateway")).not.toBeNull();
+  expect(menuOf("kube-apiserver")).toBeNull();
+  act(() => {
+    fireEvent.contextMenu(named("kube-apiserver"));
+  });
+  expect(screen.queryByRole("menu")).toBeNull();
+  for (const detail of [1, 2]) {
+    fireEvent.mouseDown(named("kube-apiserver"), { detail });
+    fireEvent.click(named("kube-apiserver"), { detail });
+  }
+  await settle();
+  expect(named("kube-apiserver").getAttribute("aria-expanded")).toBe("true");
+});
+
+const apiserverOf = (node: string | undefined) =>
+  workload(
+    APISERVER,
+    ["kube-system", "kube-apiserver"],
+    "healthy",
+    node === undefined
+      ? null
+      : {
+          group: "",
+          version: "v1",
+          kind: "Pod",
+          namespace: "kube-system",
+          name: `kube-apiserver-${node}`,
+        },
+  );
+
+test.each(["cp2", undefined])(
+  "a selected row of static pods acts on the pod of the node it was chosen for no longer, once it stands for %s",
+  async (node) => {
+    const fake = grouped([apiserverOf("cp1")]);
+    const run = cancelled(await openList(fake));
+    await click(named("kube-apiserver"));
+    act(() => {
+      fake
+        .stream("list_subscribe")
+        .push(listBatch({ total: 1, groups: [apiserverOf(node)] }));
+    });
+    await settle();
+    await press(DELETE);
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
+test("Escape clears the marks at once where no details show, as on a row that opens no object", async () => {
+  await openList(grouped());
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Expand" }),
+  );
+  await click(
+    within(named("7cc94bdd97-2dffx")).getByRole("checkbox", {
+      name: "Mark row",
+    }),
+  );
+  await click(named("payment-gateway"));
+  await click(named("kube-apiserver"));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  await press({ code: "Escape", key: "Escape" });
+  expect(screen.queryByRole("checkbox", { name: "Unmark row" })).toBeNull();
+});
+
+async function group(name: string) {
+  act(() => {
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Group rows/ }), {
+      button: 0,
+      pointerType: "mouse",
+    });
+  });
+  act(() => {
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  });
+  await settle(2);
+}
+
+async function sortBy(name: RegExp) {
+  await click(
+    within(screen.getByRole("columnheader", { name })).getByRole("button"),
+  );
+}
+
+test("Pods sorts by Ready, and a sort by the Status it stands for waits for the flat list", async () => {
+  const fake = grouped();
+  await openList(fake);
+  const sorted = () => fake.requests("list_set_view").slice(-1)[0]?.sort;
+  const marks = () =>
+    screen
+      .getAllByRole("columnheader")
+      .filter((header) =>
+        /ending$/.test(header.getAttribute("aria-sort") ?? ""),
+      )
+      .map(({ textContent }) => textContent);
+  await sortBy(/^Pods/);
+  expect(sorted()).toEqual({ column: "Ready", descending: false });
+  expect(marks()).toEqual(["Pods"]);
+  await group("None");
+  expect(marks()).toEqual(["Ready"]);
+  await sortBy(/^Status/);
+  expect(sorted()).toEqual({ column: "Status", descending: false });
+  await group("Workload");
+  expect(sorted()).toBeNull();
+  expect(marks()).toEqual([]);
+  await group("None");
+  expect(sorted()).toEqual({ column: "Status", descending: false });
+});
+
+test("a pod that runs and is not ready says so under its workload, where its ready sibling says only that it runs", async () => {
+  const of = (suffix: string, ready: string, health: string): Row => {
+    const base = pod(
+      GATEWAY,
+      "payments",
+      `payment-gateway-7cc94bdd97-${suffix}`,
+      "Running",
+      16,
+    );
+    return {
+      ...base,
+      cells: base.cells.map((cell, at) =>
+        COLUMNS[at]?.name === "Ready"
+          ? ready
+          : COLUMNS[at]?.name === "Health"
+            ? health
+            : cell,
+      ),
+    };
+  };
+  const pods = [of("aaaaa", "0/1", "pending"), of("bbbbb", "1/1", "healthy")];
+  const fake = serving(createFake());
+  fake.reply("list_subscribe", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        listBatch({
+          total: 2,
+          columns: [...COLUMNS],
+          window: {
+            start: 0,
+            items: [
+              { group: GATEWAY, open: true },
+              ...pods.map(({ id }) => id),
+            ],
+          },
+          upserts: pods,
+          groups: [...GROUPS],
+          runs: [
+            { of: "group", lined: true, count: 1 },
+            { of: "row", lined: false, count: 2 },
+          ],
+        }),
+      );
+    });
+    return 1;
+  });
+  fake.reply("list_set_window", () => null);
+  await openList(fake);
+  expect(textOf(named("7cc94bdd97-aaaaa"), "Pods")).toBe("0/1 Running");
+  expect(textOf(named("7cc94bdd97-bbbbb"), "Pods")).toBe("Running");
 });

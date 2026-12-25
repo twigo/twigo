@@ -13,7 +13,7 @@ import { serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 
-withScreenSize(1600);
+const screenSize = withScreenSize(1600);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -216,4 +216,18 @@ test("Enter on an event of a kind the cluster does not serve shows the event", a
   expect(
     screen.getByRole("complementary", { name: "Event details" }),
   ).toBeDefined();
+});
+
+test("a narrow feed keeps when, of what and why, and a warning says its message on a line of its own", async () => {
+  await openEvents();
+  screenSize.resize(grid(), 600);
+  await settle(2);
+  expect(
+    within(grid())
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent)
+      .filter(Boolean),
+  ).toEqual(["Seen", "Object", "Reason"]);
+  expect(rows()[0]?.textContent).toContain("BackOff said");
+  expect(rows()[1]?.textContent).not.toContain("said");
 });

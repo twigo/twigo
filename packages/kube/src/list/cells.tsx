@@ -33,8 +33,8 @@ export interface ShownColumn {
   /**
    * Where the ratio is that stands beside the shares of a row that says how
    * its pods stand: a cell of those ready, over one of those wanted where the
-   * first says no total. With no room for the shares the column is `narrow`
-   * px wide and `bare`: its cells as their rule draws them.
+   * first says no total. With no room for the shares the column is `bare`,
+   * the ratio alone, `narrow` px wide unless the person made it narrower.
    */
   readonly pods?: {
     readonly ready: number;
@@ -109,9 +109,16 @@ export function CellView({
   max?: number | undefined;
 }) {
   const { rule, pods } = column;
-  if (pods && !pods.bare && row.pods) {
-    return <Pods counts={row.pods} ratio={ratioOf(row, pods)} tone={rowTone} />;
-  }
+  // Alone, a ratio of none says less than the word its rule draws.
+  if (pods && row.pods && !(pods.bare && live(row.pods) === 0))
+    return (
+      <Pods
+        counts={row.pods}
+        ratio={ratioOf(row, pods)}
+        tone={rowTone}
+        bare={pods.bare === true}
+      />
+    );
   if (rule.cell === "cpu" || rule.cell === "memory") {
     const value = row.cells[column.index] ?? null;
     const measured = measureText(rule.cell, value);
@@ -166,6 +173,13 @@ export function CellView({
       const shown = !tone ? (
         <>
           {merged}
+          {pods && rowTone !== undefined && (
+            <>
+              <TonedText tone={rowTone} className="font-semibold tabular-nums">
+                {ratioOf(row, pods)}
+              </TonedText>{" "}
+            </>
+          )}
           {rule.recedes ? <span className="text-support">{text}</span> : text}
         </>
       ) : (
@@ -268,28 +282,35 @@ export function CellView({
   }
 }
 
-/** How an object's pods stand: a share for each health, then how many are healthy of those that have not finished. */
+const live = ({ failing, pending, healthy }: PodCounts): number =>
+  failing + pending + healthy;
+
+/** How an object's pods stand: a share for each health unless `bare`, then how many are healthy of those that have not finished. */
 function Pods({
   counts,
   ratio,
   tone,
+  bare,
 }: {
   counts: PodCounts;
   ratio: string;
   tone: Tone | undefined;
+  bare: boolean;
 }) {
   const { failing, pending, healthy, finished } = counts;
   return (
     <span className="flex items-center gap-2">
-      <Shares
-        counts={{
-          error: failing,
-          warn: pending,
-          ok: healthy,
-          idle: finished,
-        }}
-      />
-      {failing + pending + healthy === 0 ? (
+      {!bare && (
+        <Shares
+          counts={{
+            error: failing,
+            warn: pending,
+            ok: healthy,
+            idle: finished,
+          }}
+        />
+      )}
+      {live(counts) === 0 ? (
         finished > 0 && <span className="sr-only">{finished} finished</span>
       ) : tone ? (
         <TonedText tone={tone} className="font-semibold tabular-nums">
@@ -335,7 +356,7 @@ function Restarts({
     <>
       <span
         className={cn(
-          "inline-block w-[3ch] text-right",
+          "inline-block min-w-[3ch] text-right",
           count === "0" && "text-quiet",
           recent && "text-warn-foreground",
         )}
