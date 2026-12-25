@@ -2812,7 +2812,13 @@ end: number,
  * while a metric column is drawn or sorted by. Only then are the
  * namespaces of the window's rows polled (ARCHITECTURE 3.6).
  */
-metrics: boolean, };
+metrics: boolean, 
+/**
+ * Whether the list is looked at: the document is visible and the list's editor on screen,
+ * whatever its columns. While it is not, nothing is read of why its items fail or wait, and
+ * what it holds stays drawn.
+ */
+seen: boolean, };
 
 /**
  * Every setting, declared once: Rust reads the file by it, the JSON Schema
@@ -3180,7 +3186,8 @@ note: Array<Span>, };
  */
 export type Why = { 
 /**
- * The Status of the pod it speaks of; none where the row is that pod.
+ * The Status of the pod it speaks of; none where the row is that pod, or where it speaks of
+ * no pod but of the events of a workload that is short of them.
  */
 status: string | null, 
 /**

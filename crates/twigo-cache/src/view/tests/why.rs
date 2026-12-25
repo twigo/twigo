@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
 use futures::FutureExt;
-use twigo_ipc::{Grouping, ItemKind, ListBatch, ListQuery, PodsJoin, ViewState, Why};
+use twigo_ipc::{
+    ErrorCode, Grouping, IpcError, ItemKind, ListBatch, ListQuery, PodsJoin, ViewState, Why,
+};
 use twigo_kinds::REVISION;
 
 use super::workloads::{of_replica_set, of_stateful_set, owned, replica_set};
 use super::*;
 use crate::hub::{Delta, JoinRead};
 use crate::reasons::At;
-use crate::reasons::testing::Told;
+use crate::reasons::testing::{Told, Wanted};
 
 fn annotated() -> ListQuery {
     ListQuery {
@@ -18,7 +20,10 @@ fn annotated() -> ListQuery {
 }
 
 fn failing(restarts: u32) -> At {
-    At::Failing { restarts }
+    At::Failing {
+        restarts,
+        resource_version: "1".into(),
+    }
 }
 
 fn waiting() -> At {
@@ -28,9 +33,9 @@ fn waiting() -> At {
 }
 
 fn asked(told: &Told, wanted: &[(&str, At)]) {
-    let wanted: Vec<(String, At)> = wanted
+    let wanted: Vec<Wanted> = wanted
         .iter()
-        .map(|(name, at)| ((*name).to_owned(), at.clone()))
+        .map(|(name, at)| ((*name).to_owned(), Some(at.clone())))
         .collect();
     assert_eq!(told.wanted(), wanted);
 }
@@ -277,5 +282,364 @@ fn revisions(numbered: &[(&str, &str)]) -> JoinRead {
         state: PodsJoin::Read,
         status: ViewState::Ready,
         settled: true,
+    }
+}
+
+fn owning(resource: &str) -> QueryView {
+    let mut query = annotated();
+    query.gvr.group = "apps".to_owned();
+    query.gvr.resource = resource.to_owned();
+    query.namespaces = vec!["a".to_owned()];
+    let mut view = QueryView::new(Spec::new("kind-test", &query).unwrap());
+    view.joining();
+    view.set_window(0, 10);
+    view
+}
+
+fn joined(view: &mut QueryView, sets: &[(&str, &str)], pods: Vec<Row>) {
+    let mut read = revisions(sets);
+    read.pods = Some(Delta::Reset {
+        rows: pods.into_iter().map(Arc::new).collect(),
+        columns: Some(pod_columns()),
+    });
+    view.join(read);
+}
+
+fn row_of(view: &mut QueryView, name: &str, cells: Vec<(&str, Cell)>) {
+    let columns: Vec<Column> = cells
+        .iter()
+        .map(|(column_name, cell)| {
+            let kind = match cell {
+                Cell::Int(_) => ColumnKind::Integer,
+                _ => ColumnKind::String,
+            };
+            column(column_name, kind, 0)
+        })
+        .collect();
+    let mut row = pod("a", name, "", "");
+    row.meta.uid = Some(name.into());
+    row.cells = cells.into_iter().map(|(_, cell)| cell).collect();
+    view.apply(Delta::Reset {
+        rows: vec![Arc::new(row)],
+        columns: Some(columns.into()),
+    });
+}
+
+fn ratio_row(view: &mut QueryView, name: &str, ready: &str) {
+    row_of(
+        view,
+        name,
+        vec![
+            ("Name", Cell::Text(name.into())),
+            ("Ready", Cell::Text(ready.into())),
+        ],
+    );
+}
+
+fn number_row(view: &mut QueryView, name: &str, desired: i64, ready: i64) {
+    row_of(
+        view,
+        name,
+        vec![
+            ("Name", Cell::Text(name.into())),
+            ("Desired", Cell::Int(desired)),
+            ("Ready", Cell::Int(ready)),
+        ],
+    );
+}
+
+fn standing(view: &mut QueryView) -> (String, Option<ipc::PodCounts>) {
+    let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+    let row = &batch.upserts[0];
+    let Some(ipc::Cell::Text(health)) = row.cells.last() else {
+        panic!("a health: {row:?}")
+    };
+    (health.clone(), row.pods)
+}
+
+const OWNING: [(&str, &str); 4] = [
+    ("deployments", "Deployment"),
+    ("statefulsets", "StatefulSet"),
+    ("replicasets", "ReplicaSet"),
+    ("daemonsets", "DaemonSet"),
+];
+
+fn row_wanting(view: &mut QueryView, resource: &str, wanted: u32, ready: u32) {
+    match resource {
+        "deployments" | "statefulsets" => ratio_row(view, "api", &format!("{ready}/{wanted}")),
+        _ => number_row(view, "api", wanted.into(), ready.into()),
+    }
+}
+
+#[test]
+fn the_health_and_the_pods_of_an_owning_row_say_the_same() {
+    for (resource, kind) in OWNING {
+        for [wanted, ready, failing, waiting] in
+            (0..4u32.pow(4)).map(|case| [0, 1, 2, 3].map(|digit| case / 4u32.pow(digit) % 4))
+        {
+            let mut view = owning(resource);
+            let pods = (0..failing)
+                .map(|at| (at, "Error"))
+                .chain((0..waiting).map(|at| (failing + at, "Pending")))
+                .map(|(at, status)| {
+                    let pod = pod("a", &format!("api-{at}"), status, "0");
+                    owned(pod, "apps/v1", kind, "api", "api")
+                })
+                .collect();
+            joined(&mut view, &[], pods);
+            row_wanting(&mut view, resource, wanted, ready);
+            let (health, counts) = standing(&mut view);
+            let case = format!(
+                "{resource}: {ready} of {wanted} ready, {failing} failing, {waiting} waiting"
+            );
+
+            let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
+            let expected = ipc::PodCounts {
+                failing,
+                pending,
+                healthy: ready,
+                finished: 0,
+            };
+            assert_eq!(
+                counts,
+                (ready + failing + pending > 0).then_some(expected),
+                "{case}"
+            );
+            let word = match (failing, waiting, ready < wanted) {
+                (1.., ..) => "failing",
+                (0, 1.., _) | (0, 0, true) => "pending",
+                (0, 0, false) => "healthy",
+            };
+            assert_eq!(health, word, "{case}");
+            let counts = counts.unwrap_or_default();
+            assert_eq!(health == "failing", counts.failing > 0, "{case}");
+            assert_eq!(
+                health == "healthy",
+                counts.failing == 0 && counts.pending == 0,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_whose_pods_are_not_read_says_its_health_from_how_many_it_wants_and_has() {
+    for (resource, _) in OWNING {
+        let mut view = owning(resource);
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: PodsJoin::PastShare,
+            status: ViewState::Ready,
+            settled: true,
+        });
+        row_wanting(&mut view, resource, 3, 1);
+        let (health, counts) = standing(&mut view);
+        assert_eq!(
+            (health.as_str(), counts.map(|counts| counts.pending)),
+            ("pending", Some(2)),
+            "{resource}"
+        );
+    }
+}
+
+#[test]
+fn a_rollout_counts_the_pod_that_fails_beside_its_ready_ones() {
+    let mut view = owning("deployments");
+    joined(
+        &mut view,
+        &[("api-old", "1"), ("api-new", "2")],
+        vec![
+            of_replica_set("api-old-a", "api-old", "Running"),
+            of_replica_set("api-old-b", "api-old", "Running"),
+            of_replica_set("api-old-c", "api-old", "Running"),
+            of_replica_set("api-new-a", "api-new", "ImagePullBackOff"),
+        ],
+    );
+    ratio_row(&mut view, "api", "3/3");
+    let (health, counts) = standing(&mut view);
+    let counts = counts.unwrap();
+    assert_eq!(
+        (health.as_str(), counts.failing, counts.healthy),
+        ("failing", 1, 3)
+    );
+}
+
+#[test]
+fn a_pod_whose_readiness_gate_is_shut_is_pending_in_its_list_and_in_its_workload_s() {
+    let mut columns = pod_columns().to_vec();
+    columns.push(column("Readiness Gates", ColumnKind::String, 1));
+    let columns: Arc<[Column]> = columns.into();
+    let gated = |mut row: Row, gates: &str| {
+        let mut cells = row.cells.to_vec();
+        cells.push(Cell::Text(gates.into()));
+        row.cells = cells.into();
+        row
+    };
+
+    let mut rig = Rig::new(&annotated());
+    rig.store.set_columns(Some(&columns));
+    rig.store
+        .upsert(gated(pod("a", "api", "Running", "0"), "0/1"));
+    rig.store
+        .upsert(gated(pod("a", "web", "Running", "0"), "<none>"));
+    let batch = rig.flush().unwrap();
+    let health: Vec<_> = batch.upserts.iter().map(|row| row.cells.last()).collect();
+    assert_eq!(
+        health,
+        ["pending", "healthy"]
+            .map(|word| Some(ipc::Cell::Text(word.to_owned())))
+            .each_ref()
+            .map(Option::as_ref)
+    );
+
+    let mut view = owning("deployments");
+    let mut read = revisions(&[("api-new", "1")]);
+    read.pods = Some(Delta::Reset {
+        rows: vec![Arc::new(gated(
+            of_replica_set("api-new-a", "api-new", "Running"),
+            "0/1",
+        ))],
+        columns: Some(columns),
+    });
+    view.join(read);
+    ratio_row(&mut view, "api", "1/1");
+    let (health, counts) = standing(&mut view);
+    assert_eq!(
+        (health.as_str(), counts.map(|counts| counts.pending)),
+        ("pending", Some(1))
+    );
+}
+
+#[test]
+fn a_waiting_pod_that_changes_in_its_version_alone_is_asked_about_again() {
+    let mut view = owning("deployments");
+    let told = Told::default();
+    view.reasons_from(Box::new(told.clone()));
+    let pending = |version: &str| {
+        let mut row = of_replica_set("api-new-a", "api-new", "Pending");
+        row.meta.resource_version = version.into();
+        row
+    };
+    joined(&mut view, &[("api-new", "1")], vec![pending("1")]);
+    ratio_row(&mut view, "api", "0/1");
+    view.batch(1, ViewState::Ready, ready()).unwrap();
+    asked(&told, &[("api-new-a", waiting())]);
+
+    view.join(JoinRead {
+        pods: Some(Delta::Changed {
+            upserted: vec![Arc::new(pending("2"))],
+            removed: Vec::new(),
+        }),
+        replica_sets: None,
+        state: PodsJoin::Read,
+        status: ViewState::Ready,
+        settled: true,
+    });
+    view.batch(2, ViewState::Ready, ready());
+    let resource_version = "2".into();
+    asked(&told, &[("api-new-a", At::Waiting { resource_version })]);
+}
+
+#[test]
+fn a_row_short_of_pods_with_none_to_speak_of_says_what_the_events_of_its_owner_say() {
+    for (resource, _) in OWNING {
+        let mut view = owning(resource);
+        let told = Told::default();
+        view.reasons_from(Box::new(told.clone()));
+        let sets: &[(&str, &str)] = match resource {
+            "deployments" => &[("api-old", "1"), ("api-new", "2")],
+            _ => &[],
+        };
+        joined(&mut view, sets, Vec::new());
+        row_wanting(&mut view, resource, 2, 0);
+        let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, why(None, None), "{resource}");
+        let of = match resource {
+            "deployments" => "api-new",
+            _ => "api",
+        };
+        assert_eq!(told.wanted(), [(of.to_owned(), None)], "{resource}");
+
+        told.say(of, "Error creating: exceeded quota");
+        view.answered().now_or_never().expect("an answer");
+        let batch = view.batch(2, ViewState::Ready, ready()).unwrap();
+        let said = why(None, Some("Error creating: exceeded quota"));
+        assert_eq!(batch.upserts[0].why, said, "{resource}");
+
+        row_wanting(&mut view, resource, 2, 2);
+        let batch = view.batch(3, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, None, "{resource}");
+        assert_eq!(told.wanted(), [], "{resource}");
+    }
+}
+
+#[test]
+fn a_newer_replica_set_is_the_one_a_short_deployment_speaks_of() {
+    let mut view = owning("deployments");
+    let told = Told::default();
+    view.reasons_from(Box::new(told.clone()));
+    joined(&mut view, &[("api-old", "1")], Vec::new());
+    ratio_row(&mut view, "api", "0/2");
+    view.batch(1, ViewState::Ready, ready()).unwrap();
+    assert_eq!(told.wanted(), [("api-old".to_owned(), None)]);
+
+    let mut newer = revisions(&[("api-new", "2")]);
+    let Some(Delta::Reset { rows, .. }) = newer.replica_sets.take() else {
+        panic!("replica sets")
+    };
+    view.join(changed_sets(rows));
+    view.batch(2, ViewState::Ready, ready());
+    assert_eq!(told.wanted(), [("api-new".to_owned(), None)]);
+}
+
+fn changed_sets(upserted: Vec<Arc<Row>>) -> JoinRead {
+    JoinRead {
+        pods: None,
+        replica_sets: Some(Delta::Changed {
+            upserted,
+            removed: Vec::new(),
+        }),
+        state: PodsJoin::Read,
+        status: ViewState::Ready,
+        settled: true,
+    }
+}
+
+#[test]
+fn a_short_row_whose_pods_are_not_read_has_no_second_line() {
+    let refused = PodsJoin::RefusedIn {
+        namespaces: vec!["a".to_owned()],
+        error: IpcError::new(ErrorCode::ServerForbidden, "pods is forbidden"),
+    };
+    for (state, settled) in [
+        (PodsJoin::Read, false),
+        (PodsJoin::PastShare, true),
+        (refused, true),
+    ] {
+        let mut view = owning("deployments");
+        let told = Told::default();
+        view.reasons_from(Box::new(told.clone()));
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: state.clone(),
+            status: ViewState::Ready,
+            settled,
+        });
+        ratio_row(&mut view, "api", "0/2");
+        let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, None, "{state:?}");
+        assert_eq!(told.wanted(), [], "{state:?}");
+
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: PodsJoin::Read,
+            status: ViewState::Ready,
+            settled: true,
+        });
+        let batch = view.batch(2, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, why(None, None), "{state:?}");
     }
 }

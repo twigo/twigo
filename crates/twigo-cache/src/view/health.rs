@@ -1,8 +1,8 @@
 //! The health of each row (ARCHITECTURE 3.4): from the row's own cells for the kinds whose cells
 //! say it, and for the kinds that own pods from the pods of the row's workload, which their list
-//! joins: `failing` where one fails, `pending` where one waits or the row's Ready says that pods
-//! are short, else `healthy`; none in a namespace whose pods the cluster refused where the row's
-//! own columns say none.
+//! joins: `failing` where one fails, `pending` where one waits or the row says that pods are
+//! short, else `healthy`; none in a namespace whose pods the cluster refused where the row's own
+//! columns say none.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use twigo_kinds::pod;
 
 use super::QueryView;
 use crate::hub::{Delta, JoinRead};
-use crate::owners::{Changed, Owners, Standing, controller};
+use crate::owners::{Changed, GATES, Owners, Standing, controller};
 use crate::store::RowKey;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
@@ -22,7 +22,7 @@ const TYPE: &str = "Type";
 /// What the rows of a resource say of their health.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Rule {
-    /// A pod's Status and Ready say it.
+    /// A pod's Status, Ready and readiness gates say it.
     Pod,
     /// The row's cell of one column says it.
     Cell {
@@ -112,6 +112,7 @@ pub(super) enum HealthFrom {
     Pod {
         status: usize,
         ready: Option<usize>,
+        gates: Option<usize>,
     },
     Cell {
         at: usize,
@@ -124,11 +125,13 @@ pub(super) enum HealthFrom {
 impl HealthFrom {
     /// None where the list has no Health column: a list with a `rule` of its own has one where
     /// the server has the rule's column; any other one where it reads the pods it joins, or
-    /// without them where its rows say how many are ready of how many are wanted.
+    /// without them where its rows say how many are ready of how many are wanted, as `counted`
+    /// says of the kinds with pods.
     pub(super) fn of(
         rule: Option<Rule>,
         server: &[Column],
         joins: Option<&PodsJoin>,
+        counted: bool,
     ) -> Option<Self> {
         let text = |name: &str| {
             server
@@ -139,6 +142,7 @@ impl HealthFrom {
             Some(Rule::Pod) => Some(HealthFrom::Pod {
                 status: text(STATUS)?,
                 ready: text(READY),
+                gates: text(GATES),
             }),
             Some(Rule::Cell {
                 column,
@@ -153,7 +157,7 @@ impl HealthFrom {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
-                    text(READY).map(|_| HealthFrom::Joined)
+                    (counted || text(READY).is_some()).then_some(HealthFrom::Joined)
                 }
             },
         }
@@ -166,9 +170,14 @@ impl HealthFrom {
             _ => None,
         };
         match self {
-            HealthFrom::Pod { status, ready } => Some(pod::health(
+            HealthFrom::Pod {
+                status,
+                ready,
+                gates,
+            } => Some(pod::health(
                 text(status)?,
                 ready.and_then(text).and_then(ratio),
+                gates.and_then(text).and_then(ratio),
             )),
             HealthFrom::Cell { at, health, .. } => text(at).map(health),
             HealthFrom::Joined => None,
@@ -194,6 +203,8 @@ pub(super) fn word(health: RowHealth) -> &'static str {
 pub(super) struct Pods {
     owners: Owners,
     state: PodsJoin,
+    /// The pods have listed, so that a row with none that fails or waits is known to have none.
+    listed: bool,
 }
 
 impl Pods {
@@ -213,6 +224,7 @@ impl QueryView {
         self.pods = Some(Pods {
             owners: Owners::default(),
             state: PodsJoin::Read,
+            listed: false,
         });
     }
 
@@ -251,7 +263,8 @@ impl QueryView {
     }
 
     /// Whether a row of this health fails or waits and has something to say under its name: of
-    /// itself, or of a pod of its workload. A pod under its workload has not, whose line says it.
+    /// itself, of a pod of its workload, or, where its pods are short and none of them fails or
+    /// waits, of its owner's events. A pod under its workload has not, whose line says it.
     pub(super) fn second_line(&self, row: &Row, health: Option<RowHealth>) -> bool {
         if !matches!(health, Some(RowHealth::Failing | RowHealth::Pending)) {
             return false;
@@ -259,30 +272,48 @@ impl QueryView {
         match self.layout.health {
             Some(HealthFrom::Pod { .. }) => !self.layout.by_workload,
             Some(HealthFrom::Cell { second_line, .. }) => second_line,
-            Some(HealthFrom::Joined) => self.standing(row).is_some(),
+            Some(HealthFrom::Joined) => {
+                self.standing(row).is_some() || self.short_of_read_pods(row)
+            }
             None => false,
         }
     }
 
-    /// How the pods of a row of a kind with pods stand: those ready healthy, of the missing as
-    /// many failing as fail, and the rest pending; none where it wants none.
+    /// The row wants more pods than it has ready, and its pods are read.
+    fn short_of_read_pods(&self, row: &Row) -> bool {
+        let read = self.pods.as_ref().is_some_and(|pods| {
+            pods.listed
+                && match &pods.state {
+                    PodsJoin::Read => true,
+                    PodsJoin::RefusedIn { .. } => !refused_in(&pods.state, row),
+                    PodsJoin::PastShare | PodsJoin::Refused { .. } => false,
+                }
+        });
+        read && self
+            .layout
+            .wanted(row)
+            .is_some_and(|(ready, wanted)| ready < wanted)
+    }
+
+    /// How the pods of a row of a kind with pods stand: those ready healthy, those that fail
+    /// failing, and as many pending as wait or, where that is more, as are missing from what the
+    /// row wants; none where all are zero.
     pub(super) fn pods_of(&self, row: &Row) -> Option<PodCounts> {
         let pods = self.pods.as_ref()?;
         let (ready, wanted) = self.layout.wanted(row)?;
-        if wanted == 0 {
-            return None;
-        }
         let tally = row
             .meta
             .uid
             .as_deref()
             .and_then(|uid| pods.owners.tally(uid));
-        let missing = wanted.saturating_sub(ready);
-        let failing = u64::from(tally.map_or(0, |tally| tally.failing)).min(missing);
+        let (failing, waiting) = tally.map_or((0, 0), |tally| {
+            (u64::from(tally.failing), u64::from(tally.waiting))
+        });
+        let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
         let count = |pods: u64| u32::try_from(pods).unwrap_or(u32::MAX);
-        Some(PodCounts {
+        (ready > 0 || failing > 0 || pending > 0).then(|| PodCounts {
             failing: count(failing),
-            pending: count(missing - failing),
+            pending: count(pending),
             healthy: count(ready),
             finished: 0,
         })
@@ -304,12 +335,17 @@ impl QueryView {
         let mut changed = Changed::new();
         if let Some(delta) = &read.replica_sets {
             changed.extend(pods.owners.replica_sets(delta));
+            // Which ReplicaSet is a Deployment's newest says whose events say why it is short.
+            self.dirty |= !matches!(delta, Delta::Changed { upserted, removed }
+                if upserted.is_empty() && removed.is_empty());
         }
         if let Some(delta) = &read.pods {
             changed.extend(pods.owners.pods(delta));
         }
-        if pods.state != read.state {
+        let listed = pods.listed || read.settled;
+        if pods.state != read.state || pods.listed != listed {
             pods.state = read.state;
+            pods.listed = listed;
             self.dirty = true;
             self.rebuild();
             return;

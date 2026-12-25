@@ -50,6 +50,7 @@ use show::{Summary, named};
 pub use crash::{failing_pods, running_pods};
 pub use data::withheld;
 pub use events::{event, newest_first, newness};
+pub use pod::exited;
 pub use show::{counted, section};
 pub use usage::{Figures, Subject, Used, absent, usage, waiting};
 

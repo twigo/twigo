@@ -93,8 +93,10 @@ pub struct QueryView {
     /// What a list that joins the pods of its rows knows of them.
     pods: Option<Pods>,
     reasons: Option<Box<dyn Reasons>>,
-    /// The pods the second lines of the last batch's window speak of, top first.
+    /// The pods and owners the second lines of the last batch's window speak of, top first.
     ailing: Vec<Ailing>,
+    /// Somebody looks at the list.
+    seen: bool,
     /// The ReplicaSets a pods list grouped by workload joins, empty otherwise.
     replica_sets: Owners,
     /// By the uid of their ReplicaSet, the rows of a list grouped by workload that have one.
@@ -130,6 +132,7 @@ impl QueryView {
             pods: None,
             reasons: None,
             ailing: Vec::new(),
+            seen: true,
             replica_sets: Owners::default(),
             made: HashMap::new(),
             used: Used::default(),

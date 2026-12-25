@@ -134,7 +134,7 @@ impl QueryView {
     pub fn batch(&mut self, seq: u32, status: ViewState, parts: Parts) -> Option<ListBatch> {
         let batch = self.changes(seq, status, parts);
         if let Some(reader) = &mut self.reasons {
-            reader.want(&self.ailing);
+            reader.want(if self.seen { &self.ailing } else { &[] });
         }
         batch
     }

@@ -1119,6 +1119,19 @@ fn a_deployment_whose_pods_are_not_known_or_none_of_them_fail_says_what_it_alway
 }
 
 #[test]
+fn the_pods_that_fail_in_no_way_yet_are_not_ready_are_counted_under_what_fails() {
+    for (waiting, said) in [(1, "1 more is not ready."), (2, "2 more are not ready.")] {
+        let (recorded, uid) = controlled_by_uid("statefulset");
+        let pods = Controlled {
+            waiting,
+            ..failing(&uid, 1, "CrashLoopBackOff", 1)
+        };
+        let overview = edited_with(recorded, &[pods]);
+        assert_eq!(text(&findings(&overview)[0].detail), said);
+    }
+}
+
+#[test]
 fn a_failing_pod_of_a_replica_set_the_deployment_does_not_control_is_none_of_its_own() {
     let mut recorded = recorded().remove("deployment").unwrap();
     rolling_out(&mut recorded);

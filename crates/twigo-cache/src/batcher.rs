@@ -77,6 +77,7 @@ pub struct Batcher {
 #[derive(Default)]
 struct Pending {
     window: Option<Window>,
+    seen: Option<bool>,
     view: Option<(u32, Shape)>,
 }
 
@@ -116,6 +117,11 @@ impl Batcher {
                 metrics,
             });
         });
+    }
+
+    /// Whether somebody looks at the list, which reads why its items fail or wait only then.
+    pub fn set_seen(&self, seen: bool) {
+        self.running.ask(|pending| pending.seen = Some(seen));
     }
 
     /// Changes the view part of the query to `shape`, which batches reflect from the next one
@@ -202,7 +208,10 @@ impl<S: Source> Batches for Run<S> {
     type Asked = Pending;
     type Batch = ListBatch;
 
-    fn take(&mut self, Pending { window, view }: Pending) -> bool {
+    fn take(&mut self, Pending { window, seen, view }: Pending) -> bool {
+        if let Some(seen) = seen {
+            self.view.set_seen(seen);
+        }
         let mut moved = false;
         if view.is_some() {
             self.reshaped = view;
@@ -302,7 +311,7 @@ impl<S: Source> Batches for Run<S> {
             .as_ref()
             .is_some_and(|metrics| !metrics.wants().is_empty());
         self.unanswered =
-            (reads_metrics || self.view.speaks_of_pods()).then(|| Instant::now() + INTERVAL);
+            (reads_metrics || self.view.asks_reasons()).then(|| Instant::now() + INTERVAL);
         Some(batch)
     }
 
@@ -454,7 +463,11 @@ mod tests {
         };
         rig.batcher.set_window(0, 10, false);
         rig.until_total(1).await;
-        let asked = [("p1".to_owned(), At::Failing { restarts: 0 })];
+        let at = At::Failing {
+            restarts: 0,
+            resource_version: "1".into(),
+        };
+        let asked = [("p1".to_owned(), Some(at))];
         assert_eq!(told.wanted(), asked);
 
         told.say("p1", "panic: boom");

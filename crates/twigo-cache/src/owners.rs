@@ -29,6 +29,10 @@ const STATUS: &str = "Status";
 /// The columns of a pods Table and of a ReplicaSets Table that hold how many are ready.
 const READY: &str = "Ready";
 
+/// The column of a pods Table that holds how many of its readiness gates are open: `1/2`, or
+/// `<none>` without any.
+pub(crate) const GATES: &str = "Readiness Gates";
+
 /// The column that holds how often its containers restarted: `3`, or `3 (5m ago)` once one has a
 /// last restart.
 const RESTARTS: &str = "Restarts";
@@ -112,7 +116,7 @@ impl Tally {
     }
 }
 
-/// The uids of the workloads whose [`Tally`] changed.
+/// The uids of the workloads whose [`Tally`], or whose pods that fail or wait, changed.
 pub type Changed = HashSet<Arc<str>>;
 
 struct Unwell {
@@ -251,6 +255,7 @@ pub(crate) fn restarts(cell: Option<&Cell>) -> u32 {
 pub struct Owners {
     status_at: Option<usize>,
     ready_at: Option<usize>,
+    gates_at: Option<usize>,
     restarts_at: Option<usize>,
     /// By pod uid.
     pods: HashMap<Arc<str>, Unwell>,
@@ -408,6 +413,7 @@ impl Owners {
                     let at = |name| columns.iter().position(|column| &*column.name == name);
                     self.status_at = at(STATUS);
                     self.ready_at = at(READY);
+                    self.gates_at = at(GATES);
                     self.restarts_at = at(RESTARTS);
                 }
                 self.pods.clear();
@@ -490,6 +496,16 @@ impl Owners {
         };
         if same {
             if let Some(held) = self.pods.get_mut(uid) {
+                // What is read of a pod that fails or waits holds for its version.
+                if held.row.meta.resource_version != row.meta.resource_version {
+                    let own = held.controller();
+                    let top = own.and_then(|uid| self.replica_sets.owner_of(uid));
+                    let workloads = [own, top.map(|owner| &*owner.uid)]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|uid| self.tallies.get_key_value(uid));
+                    changed.extend(workloads.map(|(uid, _)| Arc::clone(uid)));
+                }
                 held.row = Arc::clone(row);
             }
             return;
@@ -514,11 +530,11 @@ impl Owners {
         let Cell::Text(status) = row.cells.get(self.status_at?)? else {
             return None;
         };
-        let ready = self.ready_at.and_then(|at| match row.cells.get(at)? {
+        let counts = |at: Option<usize>| match row.cells.get(at?)? {
             Cell::Text(text) => ratio(text),
             _ => None,
-        });
-        match health(status, ready) {
+        };
+        match health(status, counts(self.ready_at), counts(self.gates_at)) {
             RowHealth::Failing => Some((status, true)),
             RowHealth::Pending => Some((status, false)),
             RowHealth::Healthy | RowHealth::Finished => None,
@@ -662,7 +678,7 @@ mod tests {
     use crate::table::{Column, ColumnKind};
 
     fn columns() -> Arc<[Column]> {
-        ["Name", "Ready", "Status", "Restarts"]
+        ["Name", "Ready", "Status", "Restarts", "Readiness Gates"]
             .into_iter()
             .map(|name| Column {
                 name: name.into(),
@@ -717,6 +733,43 @@ mod tests {
                 Cell::Text(restarts.into()),
             ],
         )
+    }
+
+    #[test]
+    fn a_pod_that_runs_with_a_readiness_gate_shut_waits() {
+        let mut owners = Owners::default();
+        let gated = |uid: &str, gates: &str| {
+            let mut pod = (*pod(uid, Some("api"), "Running")).clone();
+            let mut cells = pod.cells.to_vec();
+            cells.push(Cell::Text(gates.into()));
+            pod.cells = cells.into();
+            Arc::new(pod)
+        };
+        owners.pods(&reset(vec![
+            gated("open", "1/1"),
+            gated("shut", "0/1"),
+            gated("none", "<none>"),
+        ]));
+        let tally = owners.tally("api").unwrap();
+        assert_eq!((tally.failing, tally.waiting), (0, 1));
+    }
+
+    #[test]
+    fn a_troubled_pod_whose_version_alone_moved_changes_its_workloads() {
+        let mut owners = Owners::default();
+        owners.replica_sets(&reset(vec![set("api-1", Some("api"))]));
+        let crashed = pod("p", Some("api-1"), "Error");
+        owners.pods(&reset(vec![crashed.clone()]));
+        owners.take_moved();
+        let mut newer = (*crashed).clone();
+        newer.meta.resource_version = "2".into();
+        let changed_of = owners.pods(&changed(vec![Arc::new(newer.clone())], &[]));
+        let mut uids: Vec<&str> = changed_of.iter().map(|uid| &**uid).collect();
+        uids.sort_unstable();
+        assert_eq!(uids, ["api", "api-1"]);
+        assert!(!owners.take_moved(), "no home says it otherwise");
+        let same = owners.pods(&changed(vec![Arc::new(newer)], &[]));
+        assert!(same.is_empty(), "{same:?}");
     }
 
     fn set(uid: &str, owner: Option<&str>) -> Arc<Row> {
