@@ -441,7 +441,7 @@ async fn a_stateful_set_s_pod_that_fails_fails_it_with_no_replica_set_between() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_job_that_ran_to_completion_is_healthy_whatever_the_pods_of_its_tries_say() {
+async fn a_job_that_ran_to_completion_is_finished_whatever_the_pods_of_its_tries_say() {
     let fake = cluster();
     for (name, status) in [
         ("migrate", "Complete"),
@@ -468,7 +468,7 @@ async fn a_job_that_ran_to_completion_is_healthy_whatever_the_pods_of_its_tries_
         query("batch", "jobs", &[NAMESPACE]),
     )
     .await;
-    list.until(counts_are(&[("failing", 2), ("healthy", 1)]))
+    list.until(counts_are(&[("failing", 2), ("finished", 1)]))
         .await;
 }
 

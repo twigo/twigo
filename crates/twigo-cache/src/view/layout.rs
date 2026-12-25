@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use twigo_ipc::{
-    self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodsJoin, RowId, SetView,
+    self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodsJoin, RowHealth, RowId, SetView,
 };
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
-use super::health::Health;
+use super::health::{self, HealthFrom, READY, Rule, STATUS};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
@@ -27,13 +27,10 @@ const NAME: &str = "Name";
 const NAMESPACE: &str = "Namespace";
 const CPU: &str = "CPU";
 const MEMORY: &str = "Memory";
-/// The column Rust adds to a list of a kind that owns pods (ARCHITECTURE 3.4).
+/// The column Rust adds to a list whose rows have a health (ARCHITECTURE 3.4).
 const HEALTH: &str = "Health";
-/// The columns whose cells say a row's health besides its pods: a ratio of ready to wanted, as a
-/// Deployment's and a StatefulSet's, and a Job's Status, which reads one of these once the Job
-/// ran to completion or failed (`printJob` in kubernetes v1.37.3).
-const READY: &str = "Ready";
-const STATUS: &str = "Status";
+/// What a Job's Status reads once it ran to completion or failed (`printJob` in kubernetes
+/// v1.37.3).
 const COMPLETE: &str = "Complete";
 const FAILED: &str = "Failed";
 
@@ -47,6 +44,7 @@ pub struct Spec {
     name_only: bool,
     pub(super) shape: Shape,
     pub(super) metrics: Option<Kind>,
+    health: Option<Rule>,
     /// The list reads all namespaces from the cluster-wide upstream, so the
     /// cluster's metrics may be asked for them too.
     pub(super) cluster_wide: bool,
@@ -78,6 +76,7 @@ impl Spec {
                 query.values.as_ref(),
             )?,
             metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
+            health: health::rule(&query.gvr.group, &query.gvr.resource),
             cluster_wide: query.namespaced && query.namespaces.is_empty(),
         })
     }
@@ -182,7 +181,7 @@ enum Metric {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Joins<'a> {
     pub(super) sample: Option<&'a Sample>,
-    pub(super) health: Health,
+    pub(super) health: Option<RowHealth>,
 }
 
 /// The query resolved against the server's columns: a choice, a sort, a
@@ -190,7 +189,8 @@ pub(super) struct Joins<'a> {
 pub(super) struct Layout {
     pub(super) server: Arc<[Column]>,
     pub(super) metrics: bool,
-    pub(super) health: bool,
+    /// Where the health of the rows comes from, none without a Health column.
+    pub(super) health: Option<HealthFrom>,
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,
     status: Option<usize>,
@@ -209,8 +209,7 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    /// `joins` says whether the list joins its pods, which it then reads or not: it has a Health
-    /// column where it reads them, or its rows say how many are ready of how many are wanted.
+    /// `joins` says whether the list joins its pods, which it then reads or not.
     pub(super) fn new(
         spec: &Spec,
         server: Arc<[Column]>,
@@ -225,12 +224,7 @@ impl Layout {
         let status = server
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
-        let health = !server.is_empty()
-            && match joins {
-                Some(PodsJoin::Read | PodsJoin::RefusedIn { .. }) => true,
-                Some(PodsJoin::PastShare | PodsJoin::Refused { .. }) => ratio.is_some(),
-                None => false,
-            };
+        let health = HealthFrom::of(spec.health, &server, joins);
         let mut wire = Vec::with_capacity(server.len() + 4);
         let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
@@ -266,7 +260,7 @@ impl Layout {
         if !placed {
             metric_columns(&mut wire, &mut sources);
         }
-        if health {
+        if health.is_some() {
             wire.push(ipc::Column {
                 name: HEALTH.to_owned(),
                 kind: ipc::ColumnKind::Health,
@@ -358,12 +352,12 @@ impl Layout {
     }
 
     /// The health the row's Status says its object ended in, whatever pods of its tries are
-    /// left: healthy once it ran to completion, failing once it failed, as the job controller
+    /// left: finished once it ran to completion, failing once it failed, as the job controller
     /// deletes the pods that still run when it fails a Job.
-    pub(super) fn ended(&self, row: &Row) -> Option<Health> {
+    pub(super) fn ended(&self, row: &Row) -> Option<RowHealth> {
         match self.status.and_then(|at| row.cells.get(at)) {
-            Some(Cell::Text(text)) if &**text == COMPLETE => Some(Health::Healthy),
-            Some(Cell::Text(text)) if &**text == FAILED => Some(Health::Failing),
+            Some(Cell::Text(text)) if &**text == COMPLETE => Some(RowHealth::Finished),
+            Some(Cell::Text(text)) if &**text == FAILED => Some(RowHealth::Failing),
             _ => None,
         }
     }
@@ -386,27 +380,35 @@ impl Layout {
             Source::Health => Cow::Owned(
                 joins
                     .health
-                    .word()
-                    .map_or(Cell::Null, |word| Cell::Text(word.into())),
+                    .map_or(Cell::Null, |health| Cell::Text(health::word(health).into())),
             ),
         }
     }
 
     /// A metric is no text for the filter, the counts, the groups or the values.
-    pub(super) fn text<'a>(&self, row: &'a Row, health: Health, at: usize) -> Cow<'a, str> {
+    pub(super) fn text<'a>(
+        &self,
+        row: &'a Row,
+        health: Option<RowHealth>,
+        at: usize,
+    ) -> Cow<'a, str> {
         match self.sources[at] {
             Source::Namespace => row.meta.namespace.as_deref().unwrap_or_default().into(),
             Source::Cell(at) => row.cells.get(at).map_or("".into(), filter::text),
             Source::Metric(_) => "".into(),
-            Source::Health => health.word().unwrap_or_default().into(),
+            Source::Health => health.map(health::word).unwrap_or_default().into(),
         }
     }
 
     /// What the row is counted under in the count column: its text, but none for a Health that
     /// is not known.
-    pub(super) fn counted<'a>(&self, row: &'a Row, health: Health) -> Option<Cow<'a, str>> {
+    pub(super) fn counted<'a>(
+        &self,
+        row: &'a Row,
+        health: Option<RowHealth>,
+    ) -> Option<Cow<'a, str>> {
         let at = self.count?;
-        if matches!(self.sources[at], Source::Health) && health.word().is_none() {
+        if matches!(self.sources[at], Source::Health) && health.is_none() {
             return None;
         }
         Some(self.text(row, health, at))
@@ -415,7 +417,12 @@ impl Layout {
     /// What the text filter reads of a column: of a duration the server
     /// printed, the count only, since its age on screen is no longer the
     /// printed one.
-    pub(super) fn filtered<'a>(&self, row: &'a Row, health: Health, at: usize) -> Cow<'a, str> {
+    pub(super) fn filtered<'a>(
+        &self,
+        row: &'a Row,
+        health: Option<RowHealth>,
+        at: usize,
+    ) -> Cow<'a, str> {
         match self.cell(row, Joins::default(), at) {
             Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
                 printed::filtered(text).into()

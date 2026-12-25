@@ -1,37 +1,146 @@
-//! The health a list of a kind that owns pods joins to its rows (ARCHITECTURE 3.4): a row is
-//! `failing` where a pod of its workload fails, `pending` where one waits or the row's Ready says
-//! that pods are short, else `healthy`; none in a namespace whose pods the cluster refused where
-//! the row's own columns say none.
+//! The health of each row (ARCHITECTURE 3.4): from the row's own cells for the kinds whose cells
+//! say it, and for the kinds that own pods from the pods of the row's workload, which their list
+//! joins: `failing` where one fails, `pending` where one waits or the row's Ready says that pods
+//! are short, else `healthy`; none in a namespace whose pods the cluster refused where the row's
+//! own columns say none.
 
 use std::sync::Arc;
 
-use twigo_ipc::PodsJoin;
+use twigo_ipc::{PodsJoin, RowHealth};
+use twigo_kinds::pod;
 
 use super::QueryView;
 use crate::hub::JoinRead;
 use crate::owners::{Changed, Owners, Standing};
 use crate::store::RowKey;
-use crate::table::Row;
+use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Health {
-    #[default]
-    Healthy,
-    Pending,
-    Failing,
-    /// Its pods were not read, and its own columns say nothing of it.
-    Unknown,
+pub(super) const READY: &str = "Ready";
+pub(super) const STATUS: &str = "Status";
+const TYPE: &str = "Type";
+
+/// What says the health of a list's rows, for a resource whose rows' own cells say it.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Rule {
+    /// A pod's Status and Ready.
+    Pod,
+    /// The row's cell of one column.
+    Cell(&'static str, fn(&str) -> RowHealth),
 }
 
-impl Health {
-    /// What its cell says; none where it is not known.
-    pub(super) fn word(self) -> Option<&'static str> {
-        match self {
-            Health::Healthy => Some("healthy"),
-            Health::Pending => Some("pending"),
-            Health::Failing => Some("failing"),
-            Health::Unknown => None,
+const RULES: &[(&str, &str, Rule)] = &[
+    ("", "pods", Rule::Pod),
+    ("", "nodes", Rule::Cell(STATUS, node)),
+    ("helm.sh", "releases", Rule::Cell(STATUS, release)),
+    ("", "events", Rule::Cell(TYPE, event)),
+    ("events.k8s.io", "events", Rule::Cell(TYPE, event)),
+];
+
+pub(super) fn rule(group: &str, resource: &str) -> Option<Rule> {
+    RULES
+        .iter()
+        .find(|(of, plural, _)| *of == group && *plural == resource)
+        .map(|(_, _, rule)| *rule)
+}
+
+fn node(status: &str) -> RowHealth {
+    if status.starts_with("NotReady") || status.starts_with("Unknown") {
+        RowHealth::Failing
+    } else {
+        RowHealth::Healthy
+    }
+}
+
+/// Helm's words (`twigo_helm::Status`), and `unreadable`, which the releases list gives one it
+/// cannot decode. A word that is none of these waits, as `unknown` and the `pending-` ones do.
+fn release(status: &str) -> RowHealth {
+    match status {
+        "deployed" => RowHealth::Healthy,
+        "failed" | "unreadable" => RowHealth::Failing,
+        "superseded" | "uninstalled" => RowHealth::Finished,
+        _ => RowHealth::Pending,
+    }
+}
+
+fn event(kind: &str) -> RowHealth {
+    if kind == "Warning" {
+        RowHealth::Pending
+    } else {
+        RowHealth::Healthy
+    }
+}
+
+/// Where the health of a list's rows comes from, resolved against the server's columns.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum HealthFrom {
+    Pod {
+        status: usize,
+        ready: Option<usize>,
+    },
+    Cell {
+        at: usize,
+        health: fn(&str) -> RowHealth,
+    },
+    Joined,
+}
+
+impl HealthFrom {
+    /// None where the list has no Health column: a list with a `rule` of its own has one where
+    /// the server has the rule's column; any other one where it reads the pods it joins, or
+    /// without them where its rows say how many are ready of how many are wanted.
+    pub(super) fn of(
+        rule: Option<Rule>,
+        server: &[Column],
+        joins: Option<&PodsJoin>,
+    ) -> Option<Self> {
+        let text = |name: &str| {
+            server
+                .iter()
+                .position(|column| &*column.name == name && column.kind == ColumnKind::String)
+        };
+        match rule {
+            Some(Rule::Pod) => Some(HealthFrom::Pod {
+                status: text(STATUS)?,
+                ready: text(READY),
+            }),
+            Some(Rule::Cell(column, health)) => Some(HealthFrom::Cell {
+                at: text(column)?,
+                health,
+            }),
+            None => match joins? {
+                _ if server.is_empty() => None,
+                PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
+                PodsJoin::PastShare | PodsJoin::Refused { .. } => {
+                    text(READY).map(|_| HealthFrom::Joined)
+                }
+            },
         }
+    }
+
+    /// The health that the row's own cells say; none where they do not say it.
+    pub(super) fn own(self, row: &Row) -> Option<RowHealth> {
+        let text = |at: usize| match row.cells.get(at) {
+            Some(Cell::Text(text)) => Some(&**text),
+            _ => None,
+        };
+        match self {
+            HealthFrom::Pod { status, ready } => Some(pod::health(
+                text(status)?,
+                ready.and_then(text).and_then(ratio),
+            )),
+            HealthFrom::Cell { at, health } => text(at).map(health),
+            HealthFrom::Joined => None,
+        }
+    }
+}
+
+/// What the Health cell says.
+pub(super) fn word(health: RowHealth) -> &'static str {
+    match health {
+        RowHealth::Failing => "failing",
+        RowHealth::Pending => "pending",
+        RowHealth::Healthy => "healthy",
+        RowHealth::Finished => "finished",
     }
 }
 
@@ -55,12 +164,14 @@ impl QueryView {
         self.pods.as_ref().map(|pods| &pods.state)
     }
 
-    pub(super) fn health_of(&self, row: &Row) -> Health {
-        let Some(pods) = self.pods.as_ref().filter(|_| self.layout.health) else {
-            return Health::default();
+    pub(super) fn health_of(&self, row: &Row) -> Option<RowHealth> {
+        let from = self.layout.health?;
+        let HealthFrom::Joined = from else {
+            return from.own(row);
         };
+        let pods = self.pods.as_ref()?;
         if let Some(ended) = self.layout.ended(row) {
-            return ended;
+            return Some(ended);
         }
         let standing = row
             .meta
@@ -68,10 +179,10 @@ impl QueryView {
             .as_deref()
             .and_then(|uid| pods.owners.standing(uid));
         match (standing, self.layout.short(row)) {
-            (Some(Standing::Failing), _) => Health::Failing,
-            (Some(Standing::Waiting), _) | (None, Some(true)) => Health::Pending,
-            (None, None) if refused_in(&pods.state, row) => Health::Unknown,
-            (None, _) => Health::Healthy,
+            (Some(Standing::Failing), _) => Some(RowHealth::Failing),
+            (Some(Standing::Waiting), _) | (None, Some(true)) => Some(RowHealth::Pending),
+            (None, None) if refused_in(&pods.state, row) => None,
+            (None, _) => Some(RowHealth::Healthy),
         }
     }
 

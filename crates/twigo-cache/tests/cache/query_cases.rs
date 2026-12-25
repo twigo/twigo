@@ -28,6 +28,8 @@ struct Cases {
 #[derive(Deserialize)]
 struct List {
     name: String,
+    #[serde(default)]
+    group: String,
     namespaced: bool,
     columns: Vec<twigo_ipc::Column>,
     rows: Vec<CaseRow>,
@@ -217,7 +219,14 @@ fn pods(list: &List, refused: &[String]) -> Delta<Row> {
                 meta,
                 cells: Box::new([
                     Cell::Text(format!("pod-{at}").into()),
-                    Cell::Text("0/1".into()),
+                    Cell::Text(
+                        if pod.status == "Running" {
+                            "1/1"
+                        } else {
+                            "0/1"
+                        }
+                        .into(),
+                    ),
                     Cell::Text(pod.status.as_str().into()),
                 ]),
             }))
@@ -244,7 +253,7 @@ fn the_query_cases_pass() {
             let query = ListQuery {
                 space: cases.context.clone(),
                 gvr: Gvr {
-                    group: String::new(),
+                    group: list.group.clone(),
                     version: "v1".to_owned(),
                     resource: list.name.clone(),
                 },

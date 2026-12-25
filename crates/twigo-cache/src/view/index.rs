@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use indexset::BTreeSet;
+use twigo_ipc::RowHealth;
 
 #[cfg(test)]
 use super::INSERTS;
 use super::QueryView;
-use super::health::Health;
 use super::layout::{Joins, Layout};
 use super::sort::{SortKey, natural};
 use crate::metrics::Sample;
@@ -108,7 +108,7 @@ impl Eq for Entry {}
 pub(super) struct Tracked {
     pub(super) row: Arc<Row>,
     pub(super) sample: Option<Arc<Sample>>,
-    pub(super) health: Health,
+    pub(super) health: Option<RowHealth>,
     /// What it is counted under, one text for every row counted so.
     count: Option<Arc<str>>,
     group: Option<GroupKey>,

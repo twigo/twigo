@@ -199,6 +199,7 @@ async fn the_release_secrets_are_followed_by_helms_label_as_metadata() {
             ("App Version", ColumnKind::String),
             ("Updated", ColumnKind::Age),
             ("Problem", ColumnKind::String),
+            ("Health", ColumnKind::Health),
         ]
     );
     let row = &rig.seen.rows[&RowId("kind-test/a/app".to_owned())];
@@ -572,7 +573,12 @@ async fn a_broken_release_secret_keeps_its_row_with_its_problem_while_the_others
         rig.seen.text("a", "cut", "Problem"),
         ErrorCode::HelmTruncated.wire()
     );
-    for (column, label) in [("Name", "cut"), ("Revision", "3"), ("Status", "unreadable")] {
+    for (column, label) in [
+        ("Name", "cut"),
+        ("Revision", "3"),
+        ("Status", "unreadable"),
+        ("Health", "failing"),
+    ] {
         assert_eq!(rig.seen.text("a", "cut", column), label, "{column}");
     }
     for column in ["Chart", "App Version"] {

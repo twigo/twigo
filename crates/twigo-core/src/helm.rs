@@ -62,11 +62,7 @@ pub(crate) async fn list(
         &context,
         &ListQuery {
             space: query.space,
-            gvr: Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "secrets".to_owned(),
-            },
+            gvr: releases(),
             namespaced: true,
             namespaces: query.namespaces.clone(),
             label_selector: None,

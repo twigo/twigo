@@ -7,7 +7,6 @@ use twigo_ipc::{
 };
 use twigo_kinds::REVISION;
 
-use super::health::Health;
 use super::layout::Joins;
 use super::sort::natural;
 use super::*;
@@ -384,7 +383,8 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ]
     );
     let row = &batch.upserts[0];
@@ -435,7 +435,8 @@ fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ]
     );
     assert_eq!(batch.upserts[0].cells.len(), names.len());
@@ -1083,20 +1084,18 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         {
             continue;
         }
-        let texts = layout
-            .text
-            .iter()
-            .map(|&at| layout.text(row, Health::default(), at));
+        let health = layout.health.and_then(|from| from.own(row));
+        let texts = layout.text.iter().map(|&at| layout.text(row, health, at));
         if spec.shape.text.as_ref().is_some_and(|t| !t.keeps(texts)) {
             continue;
         }
         let count = layout
             .count
-            .map(|at| layout.text(row, Health::default(), at).into_owned());
+            .map(|at| layout.text(row, health, at).into_owned());
         let group = layout
             .group
             .as_ref()
-            .map(|(at, ..)| layout.text(row, Health::default(), *at).into_owned());
+            .map(|(at, ..)| layout.text(row, health, *at).into_owned());
         if let Some(count) = &count {
             *counts.entry(count.clone()).or_default() += 1;
         }
@@ -1107,7 +1106,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             }
         }
         if let Some((at, values)) = &layout.values
-            && !values.contains(&*layout.text(row, Health::default(), *at))
+            && !values.contains(&*layout.text(row, health, *at))
         {
             continue;
         }
@@ -1119,7 +1118,11 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             row.meta.namespace.as_deref().unwrap(),
             row.meta.name
         );
-        kept.push((group, layout.sort_key(row, Joins::default()), id));
+        let joins = Joins {
+            health,
+            ..Joins::default()
+        };
+        kept.push((group, layout.sort_key(row, joins), id));
     }
     kept.sort_by(|(g, a, x), (h, b, y)| {
         let order = a.cmp(b);
@@ -1348,7 +1351,13 @@ fn random_change_sets(
             );
             for id in &mirror.ids {
                 let key = id.trim_start_matches("kind-test/");
-                let wire = rig.view.layout.wire_row(&rows[key], Joins::default(), id);
+                let row = &rows[key];
+                let health = rig.view.layout.health.and_then(|from| from.own(row));
+                let joins = Joins {
+                    health,
+                    ..Joins::default()
+                };
+                let wire = rig.view.layout.wire_row(row, joins, id);
                 assert_eq!(mirror.rows.get(id), Some(&wire.cells), "seed {seed}: {id}");
             }
         }
@@ -1440,7 +1449,8 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
             "CPU",
             "Memory",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ],
         "just before Age"
     );
@@ -1772,7 +1782,8 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
                 "CPU",
                 "Memory",
                 "Age",
-                "IP"
+                "IP",
+                "Health"
             ],
             "with the server's, just before Age"
         );
