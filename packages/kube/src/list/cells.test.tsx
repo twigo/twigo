@@ -87,6 +87,8 @@ test("a pod's ready ratio short of its total is a warning, unless its status alr
   cleanup();
   expect(warns(cellOf(PODS, "Ready", "0/1", "warn"))).toBe(true);
   cleanup();
+  expect(warns(cellOf(PODS, "Ready", "0/1", "error"))).toBe(false);
+  cleanup();
   for (const tone of ["error", "warn"] as const) {
     expect(
       warns(cellOf(PODS, "Ready", "0/1", tone, { statusToned: true })),

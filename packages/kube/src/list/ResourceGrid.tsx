@@ -55,7 +55,7 @@ import {
   type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
-import { inText, kindIcon } from "../kinds";
+import { inText, kindIcon, singularTitle } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
@@ -760,7 +760,11 @@ function Grid({
       cell={cell}
       line={line}
       group={(group) => (
-        <GroupHeader group={group} gvr={gvr} gvrTitle={title} />
+        <GroupHeader
+          group={group}
+          gvr={gvr}
+          what={group.rows === 1 ? singularTitle(resource.kind) : inText(title)}
+        />
       )}
       onToggle={(id) => {
         const group = groupOf(id);
@@ -908,11 +912,11 @@ function Grid({
 function GroupHeader({
   group,
   gvr,
-  gvrTitle,
+  what,
 }: {
   group: RowGroup;
   gvr: Gvr;
-  gvrTitle: string;
+  what: string;
 }) {
   const counts = byHealth(group.counts);
   const words = healthWords(gvr);
@@ -922,7 +926,7 @@ function GroupHeader({
         {group.id === "" ? "None" : group.id}
       </span>
       <span className="text-support">
-        <Count value={group.rows} /> {inText(gvrTitle)}
+        <Count value={group.rows} /> {what}
       </span>
       {(["error", "warn"] as const)
         .filter((health) => counts[health] > 0)

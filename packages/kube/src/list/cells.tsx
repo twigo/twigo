@@ -216,7 +216,7 @@ export function CellView({
           </TonedText>
         );
       if (!finished && !statusToned && rule.tone?.(text))
-        return <TonedText tone="warn">{text}</TonedText>;
+        return <TonedText tone={rowTone ?? "warn"}>{text}</TonedText>;
       return rule.recedes && rowTone === undefined ? (
         <span className="text-support">{text}</span>
       ) : (

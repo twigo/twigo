@@ -11,7 +11,7 @@ interface Candidate {
 }
 
 /** The least room the shares of twelve pods and the ratio beside them take, of a workload of a thousand. */
-const SHARES_LEAST = 224;
+const SHARES_LEAST = 238;
 /** The shares leave a list as a column does, and their column stays with the ratio. */
 const SHARES = "Pods' shares";
 

@@ -1871,7 +1871,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - how an object's pods stand is one column, Pods (`packages/kube/src/list/drawn.ts`), in place of the Ready of a Deployment, a StatefulSet, a DaemonSet and a ReplicaSet and, in pods grouped by Workload, of the Status and the Ready:
     - a square for each pod up to twelve, those that fail first, then those that wait, the ready and the finished ones, and past twelve one bar as wide as twelve squares, 142 px, shared out among the four with none under 6 px ([decision](decisions/lists-by-workload.md));
     - beside it the exact number, ready of wanted, in the tone of the row's health and in support where it has none, so that no state rests on colour alone; a screen reader hears the number;
-    - where the column has under 224 px, by its user or as the list narrows, the number alone;
+    - where the column has under 238 px, by its user or as the list narrows, the number alone;
     - a pod under its workload draws its Status there, after its Ready where it runs and is not ready, `0/1 Running`;
     - it sorts by Ready, has a width and a choice of its own, and the columns it repeats, as a Deployment's Up-to-date and Available and a DaemonSet's Desired, start hidden, as the filter then does not read them;
   - the list says `Pods not read` before its filter, and in the tooltip why, where it reads none (`joined`: past its share, said of the namespaces the list reads, which for all namespaces are those the person may list; or refused), and the namespaces whose pods it did not read, where it read the others (`refusedIn`);
