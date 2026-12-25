@@ -2,7 +2,8 @@ import { Profiler } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Column, Gvr, Row } from "@twigo/protocol";
-import { cellTone, columnRule } from "../columns";
+import { podHealth } from "@twigo/protocol/testing";
+import { columnRule } from "../columns";
 import { PODS } from "../kinds";
 import { decideRows } from "./alarm";
 import { CellView, type ShownColumn } from "./cells";
@@ -223,14 +224,6 @@ const POD_COLUMNS: Column[] = [
   { name: "Restarts", kind: "string", priority: 0, printsDuration: true },
   { name: "Health", kind: "health", priority: 1 },
 ];
-
-function podHealth(status: string, ready: string) {
-  const tone = cellTone(PODS, "Status", status);
-  if (tone) return tone === "error" ? "failing" : "pending";
-  if (status !== "Running") return "finished";
-  const [up, all] = ready.split("/");
-  return up === all ? "healthy" : "pending";
-}
 
 function podRow(
   ready: string,

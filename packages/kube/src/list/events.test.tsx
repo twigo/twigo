@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createFake, listBatch, row } from "@twigo/protocol/testing";
 import type { Column } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
-import { serving } from "../../test/cluster";
+import { answering, serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
 
@@ -93,27 +93,23 @@ const EVENTS = [
 
 async function openEvents() {
   const fake = serving(createFake());
-  fake.reply("list_subscribe", (_query, stream) => {
-    queueMicrotask(() => {
-      stream.push(
-        listBatch({
-          total: EVENTS.length,
-          columns: [...COLUMNS],
-          window: { start: 0, items: EVENTS.map(({ id }) => id) },
-          upserts: EVENTS,
-          runs: [
-            { of: "row", lined: true, count: 1 },
-            { of: "row", lined: false, count: 2 },
-          ],
-          counts: [
-            { value: "pending", count: 1 },
-            { value: "healthy", count: 2 },
-          ],
-        }),
-      );
-    });
-    return fake.streams("list_subscribe").length;
-  });
+  answering(
+    fake,
+    listBatch({
+      total: EVENTS.length,
+      columns: [...COLUMNS],
+      window: { start: 0, items: EVENTS.map(({ id }) => id) },
+      upserts: EVENTS,
+      runs: [
+        { of: "row", lined: true, count: 1 },
+        { of: "row", lined: false, count: 2 },
+      ],
+      counts: [
+        { value: "pending", count: 1 },
+        { value: "healthy", count: 2 },
+      ],
+    }),
+  );
   const workbench = await openList(fake, URI);
   return { fake, workbench };
 }
