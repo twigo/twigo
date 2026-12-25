@@ -130,9 +130,9 @@ export const DROP = {
   cpu: 3,
   age: 4,
   namespace: 5,
+  restarts: 6,
   /** The shares beside a ratio of pods, which leave it alone in its column. */
-  shares: 6,
-  restarts: 7,
+  shares: 7,
   ready: 8,
   health: 9,
 } as const;

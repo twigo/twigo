@@ -133,6 +133,30 @@ test("a list of a kind that wants pods gives up the shares of its Pods after Age
   ]);
 });
 
+test("pods grouped by workload give up Restarts before the shares of their Pods", () => {
+  const columns = ["Name", "Ready", "Status", "Restarts"].map((name) =>
+    column(name),
+  );
+  const at = (room: number) => {
+    const { byName } = fitGrid({
+      chosen: columns
+        .map((each, index) => ({
+          index,
+          ...drawn(PODS, columns, each, index, true),
+        }))
+        .filter(({ name }) => name !== "Ready"),
+      widths: {},
+      room,
+      metrics: null,
+      sort: null,
+    });
+    return [byName.has("Restarts"), byName.get("Pods")?.pods?.bare !== true];
+  };
+  const seen = new Set<string>();
+  for (let room = 800; room >= 300; room--) seen.add(at(room).join());
+  expect([...seen]).toEqual(["true,true", "false,true", "false,false"]);
+});
+
 test("a Pods column too narrow for its shares holds the ratio alone, and one the room made so is no wider than that", () => {
   expect(podsOf(fitted(1000, { Pods: 300 }))).toEqual({
     width: 300,
