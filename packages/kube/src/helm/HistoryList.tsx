@@ -6,6 +6,7 @@ import {
   DataGrid,
   type ActionGroups,
   EmptyState,
+  ROW_HEIGHT,
   StatusLabel,
   type GridColumn,
   type GridItem,
@@ -89,7 +90,7 @@ export function HistoryList({
       <DataGrid<RevisionLine, never>
         label="Revisions"
         columns={COLUMNS}
-        length={lines.length}
+        runs={[{ count: lines.length, size: ROW_HEIGHT }]}
         query={`${uri}\n${String(lines.length)}`}
         item={item}
         indexOf={(id) =>

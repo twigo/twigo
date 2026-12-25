@@ -5,6 +5,7 @@ import {
   ActionBar,
   DataGrid,
   EmptyState,
+  ROW_HEIGHT,
   StatusLabel,
   type GridColumn,
   type GridItem,
@@ -114,7 +115,7 @@ export function RevisionHistory({
       <DataGrid<Revision, never>
         label="Revisions"
         columns={COLUMNS}
-        length={revisions.length}
+        runs={[{ count: revisions.length, size: ROW_HEIGHT }]}
         query={`${editor}\n${String(revisions.length)}`}
         item={item}
         indexOf={(id) => revisions.findIndex(({ name }) => name === id)}

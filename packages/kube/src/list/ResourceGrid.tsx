@@ -25,6 +25,7 @@ import {
   DataGrid,
   EmptyState,
   GUTTERS_WIDTH,
+  ROW_HEIGHT,
   StatusDot,
   useWidth,
   type GridColumn,
@@ -508,7 +509,7 @@ function Grid({
       onSort={(sort: Sort) => {
         states.setSort(uri, sort);
       }}
-      length={items.length}
+      runs={[{ count: items.length, size: ROW_HEIGHT }]}
       query={showing}
       item={item}
       indexOf={indexOf}

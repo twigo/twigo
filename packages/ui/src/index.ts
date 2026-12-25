@@ -62,10 +62,16 @@ export {
   DataGrid,
   GUTTERS_WIDTH,
   GridSkeleton,
-  ROW_HEIGHT,
   type DataGridProps,
 } from "./grid/DataGrid";
 export { MIN_WIDTH as COLUMN_MIN_WIDTH } from "./grid/fit";
+export {
+  CAPTION_HEIGHT,
+  LINE_HEIGHT,
+  PARENT_ROW_HEIGHT,
+  ROW_HEIGHT,
+  type GridRun,
+} from "./grid/runs";
 export type { GridColumn, GridItem, GridSort } from "./grid/types";
 export {
   PlaceList,

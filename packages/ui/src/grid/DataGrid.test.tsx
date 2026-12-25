@@ -11,6 +11,7 @@ import { Copy } from "lucide-react";
 import { resize } from "../../test/resize";
 import type { ListController } from "../lib/list";
 import { DataGrid } from "./DataGrid";
+import { ROW_HEIGHT } from "./runs";
 import type { GridItem, RowFlash } from "./types";
 
 beforeAll(() => {
@@ -70,17 +71,17 @@ const PODS: readonly GridItem<Pod, string>[] = Array.from(
 
 function list(items: readonly (GridItem<Pod, string> | undefined)[]) {
   return {
-    length: items.length,
+    runs: [{ count: items.length, size: ROW_HEIGHT }],
     item: (index: number) => items[index],
     indexOf: (id: string) => items.findIndex((item) => item?.id === id),
   };
 }
 
-function scrollable(rows: number): HTMLElement {
+function scrollable(rows: number, beyond = 0): HTMLElement {
   const element = screen.getByRole("grid");
   Object.defineProperty(element, "scrollHeight", {
     configurable: true,
-    value: 28 + rows * 24,
+    value: 28 + rows * 24 + beyond,
   });
   Object.defineProperty(element, "scrollTo", {
     configurable: true,
@@ -943,7 +944,7 @@ test("loading shows skeleton rows, and an empty grid what its owner gives", () =
   grid({ loading: true });
   expect(document.querySelector("[aria-busy]")).not.toBeNull();
   cleanup();
-  grid({ length: 0, empty: <p>No pods</p> });
+  grid({ ...list([]), empty: <p>No pods</p> });
   expect(screen.getByText("No pods")).toBeTruthy();
 });
 
@@ -1257,4 +1258,39 @@ test("a row draws again when the cell renderer, its tone or the grid's template 
     "a new tone",
   ).toEqual(shown);
   expect(changes({ widths: { Name: 300 } }), "a new template").toEqual(shown);
+});
+const places = () =>
+  screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => [row.style.height, row.style.transform]);
+
+const at = (height: number, top: number) => [
+  `${String(height)}px`,
+  `translateY(${String(top)}px)`,
+];
+
+test("an item yet to load takes the height of its run", () => {
+  grid({
+    runs: [{ count: 3, size: 46 }],
+    item: () => undefined,
+    indexOf: () => -1,
+  });
+  expect(places()).toEqual([at(46, 0), at(46, 46), at(46, 92)]);
+});
+
+test("a change of runs moves the items to their new offsets and keeps the scroll position", () => {
+  const { rerender } = grid(list(PODS));
+  const element = scrollable(PODS.length, 22);
+  scroll(element, 960);
+  const offsetOf = (name: string) => rowNamed(name).style.transform;
+  expect(offsetOf("pod-50")).toBe("translateY(1200px)");
+  rerender({
+    runs: [
+      { count: 1, size: 46 },
+      { count: PODS.length - 1, size: ROW_HEIGHT },
+    ],
+  });
+  expect(offsetOf("pod-50")).toBe("translateY(1222px)");
+  expect(element.scrollTop).toBe(960);
 });

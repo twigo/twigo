@@ -4,6 +4,7 @@ import type { Forward } from "@twigo/protocol";
 import {
   DataGrid,
   EmptyState,
+  ROW_HEIGHT,
   StatusDot,
   TonedText,
   Tooltip,
@@ -184,7 +185,7 @@ function ForwardsGrid({
     <DataGrid<Forward, never>
       label="Port forwards"
       columns={COLUMNS}
-      length={rows.length}
+      runs={[{ count: rows.length, size: ROW_HEIGHT }]}
       query={space}
       item={item}
       indexOf={(id) => rows.findIndex((forward) => String(forward.id) === id)}

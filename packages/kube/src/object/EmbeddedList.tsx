@@ -238,7 +238,7 @@ function Embedded({
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}
-          length={snapshot.total}
+          runs={[{ count: snapshot.total, size: ROW_HEIGHT }]}
           query={JSON.stringify(query)}
           item={item}
           indexOf={(id) => {

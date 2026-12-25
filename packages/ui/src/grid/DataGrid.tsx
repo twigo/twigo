@@ -29,9 +29,9 @@ import { EmptyState } from "../components/empty-state";
 import { Skeleton } from "../components/skeleton";
 import { fitWidth } from "./fit";
 import { HeaderCell, MarkBox } from "./header";
+import { ROW_HEIGHT, useSizes, type GridRun } from "./runs";
 import type { GridColumn, GridItem, GridSort, RowFlash } from "./types";
 
-export const ROW_HEIGHT = 24;
 const HEADER_HEIGHT = 28;
 const MARK_WIDTH = 28;
 export const ACTIONS_WIDTH = 32;
@@ -79,8 +79,11 @@ export interface DataGridProps<R, G> {
   readonly sort?: GridSort | null;
   /** Without it the column titles are no buttons. */
   readonly onSort?: (sort: GridSort) => void;
-  /** Items in the sequence: rows, and group headers when grouped. */
-  readonly length: number;
+  /**
+   * The items of the sequence in order, as runs of items of one height: a row
+   * or a group's header is `ROW_HEIGHT`.
+   */
+  readonly runs: readonly GridRun[];
   /**
    * What the items come from, such as the owner's query as one string: a
    * new value drops a keyboard move still waiting for its item, whose
@@ -170,7 +173,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     onResize,
     sort = null,
     onSort,
-    length,
+    runs,
     query,
     item,
     indexOf,
@@ -205,10 +208,13 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     setCursor(selected);
   }
 
+  const sizes = useSizes(runs);
+  const { length } = sizes;
   const virtualizer = useVirtualizer({
     count: loading ? 0 : length,
     getScrollElement: () => element,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: sizes.sizeAt,
+    getItemKey: sizes.keyAt,
     overscan: 8,
     initialRect: { width: 0, height: 600 },
     // The header scrolls with the rows, ahead of them, and covers them once it sticks.
@@ -489,7 +495,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     const top = at.start - HEADER_HEIGHT;
     const place = {
       transform: `translateY(${String(top)}px)`,
-      height: ROW_HEIGHT,
+      height: at.size,
     };
     if (!target) {
       rows.push(
@@ -555,6 +561,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         domId={rowId(at.index)}
         rowIndex={at.index + 2}
         top={top}
+        height={at.size}
         id={target.id}
         data={target.data}
         tone={target.tone}
@@ -720,6 +727,7 @@ interface GridRowProps<R> {
   readonly domId: string;
   readonly rowIndex: number;
   readonly top: number;
+  readonly height: number;
   readonly id: string;
   readonly data: R;
   readonly tone: Tone | undefined;
@@ -747,6 +755,7 @@ const GridRow = memo(function GridRow<R>({
   domId,
   rowIndex,
   top,
+  height,
   id,
   data,
   tone,
@@ -833,7 +842,7 @@ const GridRow = memo(function GridRow<R>({
       )}
       style={{
         transform: `translateY(${String(top)}px)`,
-        height: ROW_HEIGHT,
+        height,
         gridTemplateColumns: template,
       }}
     >
