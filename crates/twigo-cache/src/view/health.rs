@@ -31,8 +31,9 @@ pub(super) enum Rule {
         /// An annotated list says a second line under a row that fails or waits.
         second_line: bool,
     },
-    /// The pods the list joins say it, and the row how many it wants.
-    Wants(Wanted),
+    /// The pods the list joins say it, and the row how many it wants, and how many are ready, of
+    /// which some kinds count a pod that stops.
+    Wants { wanted: Wanted, stopping: bool },
 }
 
 /// Where a row says how many pods it wants and how many of them are ready.
@@ -60,16 +61,23 @@ const EVENT: Rule = Rule::Cell {
     second_line: true,
 };
 
+/// The StatefulSet and DaemonSet controllers count a pod that stops as ready while it is
+/// (kubernetes v1.37.0, `pkg/controller/statefulset/stateful_set_control.go` and
+/// `pkg/controller/daemon/daemon_controller.go`), those of ReplicaSets only pods that stay.
+const fn wants(wanted: Wanted, stopping: bool) -> Rule {
+    Rule::Wants { wanted, stopping }
+}
+
 const RULES: &[(&str, &str, Rule)] = &[
     ("", "pods", Rule::Pod),
     ("", "nodes", NODE),
     ("helm.sh", "releases", RELEASE),
     ("", "events", EVENT),
     ("events.k8s.io", "events", EVENT),
-    ("apps", "deployments", Rule::Wants(Wanted::Ratio)),
-    ("apps", "statefulsets", Rule::Wants(Wanted::Ratio)),
-    ("apps", "daemonsets", Rule::Wants(Wanted::Desired)),
-    ("apps", "replicasets", Rule::Wants(Wanted::Desired)),
+    ("apps", "deployments", wants(Wanted::Ratio, false)),
+    ("apps", "statefulsets", wants(Wanted::Ratio, true)),
+    ("apps", "daemonsets", wants(Wanted::Desired, true)),
+    ("apps", "replicasets", wants(Wanted::Desired, false)),
 ];
 
 pub(super) fn rule(group: &str, resource: &str) -> Option<Rule> {
@@ -153,7 +161,7 @@ impl HealthFrom {
                 health,
                 second_line,
             }),
-            Some(Rule::Wants(_)) | None => match joins? {
+            Some(Rule::Wants { .. }) | None => match joins? {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
@@ -295,9 +303,9 @@ impl QueryView {
             .is_some_and(|(ready, wanted)| ready < wanted)
     }
 
-    /// How the pods of a row of a kind with pods stand: those ready healthy, those that fail
-    /// failing, and as many pending as wait or, where that is more, as are missing from what the
-    /// row wants; none where all are zero.
+    /// How the pods of a row of a kind with pods stand: those ready healthy, less those that stop,
+    /// those that fail failing, and as many pending as wait or, where that is more, as are missing
+    /// from what the row wants; none where all are zero.
     pub(super) fn pods_of(&self, row: &Row) -> Option<PodCounts> {
         let pods = self.pods.as_ref()?;
         let (ready, wanted) = self.layout.wanted(row)?;
@@ -306,10 +314,19 @@ impl QueryView {
             .uid
             .as_deref()
             .and_then(|uid| pods.owners.tally(uid));
-        let (failing, waiting) = tally.map_or((0, 0), |tally| {
-            (u64::from(tally.failing), u64::from(tally.waiting))
+        let (failing, waiting, stopping) = tally.map_or((0, 0, 0), |tally| {
+            let stopping = match self.layout.counts_stopping {
+                true => tally.stopping_ready,
+                false => 0,
+            };
+            (
+                u64::from(tally.failing),
+                u64::from(tally.waiting),
+                u64::from(stopping),
+            )
         });
         let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
+        let ready = ready.saturating_sub(stopping);
         let count = |pods: u64| u32::try_from(pods).unwrap_or(u32::MAX);
         (ready > 0 || failing > 0 || pending > 0).then(|| PodCounts {
             failing: count(failing),

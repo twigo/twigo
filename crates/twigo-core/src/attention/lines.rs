@@ -139,6 +139,8 @@ impl Answer {
 struct Entry {
     /// The last answer, which every item shows, and what it was read at.
     answer: Option<(Option<At>, Answer)>,
+    /// When the read of what it holds began.
+    began: Instant,
     /// What the read of the pod found where its log did not answer for now, which the next read
     /// of it as it is takes in place of reading the pod again.
     found: Option<(Option<At>, Crashed)>,
@@ -226,8 +228,9 @@ impl Answers {
     }
 
     /// Takes in what a read of the pod came to: an answer, or what the pod's read found where only
-    /// the log's failed; and lets go of the pods that no item has asked for in [`KEPT`].
-    fn put(&self, context: &str, key: Key, read: &Result<Answer, Unanswered>) {
+    /// the log's failed, unless one that began later has ended; and lets go of the pods that no
+    /// item has asked for in [`KEPT`].
+    fn put(&self, context: &str, key: Key, began: Instant, read: &Result<Answer, Unanswered>) {
         let now = Instant::now();
         let mut held = self.lock();
         held.answers.retain(|_, pods| {
@@ -249,10 +252,15 @@ impl Answers {
             .entry(slot)
             .or_insert(Entry {
                 answer: None,
+                began,
                 found: None,
                 used: now,
             });
         pod.used = now;
+        if began < pod.began {
+            return;
+        }
+        pod.began = began;
         match read {
             Ok(answer) => pod.answer = Some((at, answer.clone())),
             Err(Unanswered { found }) => {
@@ -285,6 +293,8 @@ pub(super) struct Lines {
     /// So that no pod is asked about twice as it is unless it is due: another item that holds
     /// another version of it may have read it since.
     asked: HashMap<Key, Asked>,
+    /// It came upon an answer that another item had read, which it may not have shown.
+    found: bool,
     /// The reads on their way, each with when its answer is due.
     pending: FuturesUnordered<Arriving>,
 }
@@ -301,6 +311,7 @@ impl Lines {
             retries: None,
             wanted: Vec::new(),
             asked: HashMap::new(),
+            found: false,
             pending: FuturesUnordered::new(),
         }
     }
@@ -350,7 +361,9 @@ impl Lines {
                 .lines
                 .read(&self.context, key.clone(), |found| self.read(ailing, found));
             let Some(read) = read else {
-                let due = held().and_then(|answer| answer.due());
+                let answer = held();
+                self.found |= answer.as_ref().is_some_and(|answer| answer.said.is_some());
+                let due = answer.and_then(|answer| answer.due());
                 self.asked.insert(key, Asked::Answered(due));
                 continue;
             };
@@ -369,6 +382,7 @@ impl Lines {
             Arc::clone(&self.kept),
             ailing.clone(),
         );
+        let began = Instant::now();
         async move {
             let read = match &ailing {
                 Ailing::Pod(pod) => match pod.at {
@@ -379,7 +393,7 @@ impl Lines {
                 },
                 Ailing::Owner { uid, namespace } => owner(&hub, &context, uid, namespace).await,
             };
-            kept.lines.put(&context, key(&ailing), &read);
+            kept.lines.put(&context, key(&ailing), began, &read);
             read
         }
         .boxed()
@@ -409,11 +423,14 @@ impl Lines {
             .min()
     }
 
-    /// Completes once a read has answered, which a later [`Lines::fill`] or [`Reasons::said`]
-    /// shows; pending while none is on its way or due.
+    /// Completes once a read has answered, its own or another item's, which a later
+    /// [`Lines::fill`] or [`Reasons::said`] shows; pending while none is on its way or due.
     pub(super) async fn arrive(&mut self) {
         loop {
             self.start();
+            if std::mem::take(&mut self.found) {
+                return;
+            }
             let due = self.due();
             tokio::select! {
                 Some((key, read)) = self.pending.next() => {
@@ -738,13 +755,13 @@ fn crashed(pod: &Value) -> Option<Crashed> {
     .find(|ended| ended.is_object());
     let killed = ended.filter(|ended| ended["reason"] == "OOMKilled");
     let told = told_of_pod(pod)
-        .or_else(|| killed.map(exited))
         // The kubelet's back-off says when it starts again, not why it fails.
         .or_else(|| {
             message
                 .filter(|_| waiting["reason"] != "CrashLoopBackOff")
                 .map(str::to_owned)
-        });
+        })
+        .or_else(|| killed.map(exited));
     let otherwise = ended
         .map(|ended| last_words(ended).unwrap_or_else(|| exited(ended)))
         .or_else(|| message.map(str::to_owned));
@@ -761,8 +778,11 @@ fn crashed(pod: &Value) -> Option<Crashed> {
 /// The last line of what the container left as it ended.
 fn last_words(ended: &Value) -> Option<String> {
     let message = ended["message"].as_str()?;
-    let line = message.lines().rev().find(|line| !line.trim().is_empty())?;
-    Some(line.to_owned())
+    message
+        .lines()
+        .rev()
+        .map(twigo_sessions::logs::line::unstyled)
+        .find(|line| !line.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -1404,12 +1424,27 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_no_fold_asked_for_in_ten_minutes_goes_with_the_next_one() {
         let answers = Answers::default();
-        answers.put("kind-a", answer_of("shown", 1), &Ok(logs("api")));
-        answers.put("kind-a", answer_of("unshown", 1), &Ok(logs("api")));
+        answers.put(
+            "kind-a",
+            answer_of("shown", 1),
+            Instant::now(),
+            &Ok(logs("api")),
+        );
+        answers.put(
+            "kind-a",
+            answer_of("unshown", 1),
+            Instant::now(),
+            &Ok(logs("api")),
+        );
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert!(shown(&answers, "kind-a", "shown").is_some());
         tokio::time::sleep(Duration::from_secs(301)).await;
-        answers.put("kind-b", answer_of("other", 1), &Ok(logs("web")));
+        answers.put(
+            "kind-b",
+            answer_of("other", 1),
+            Instant::now(),
+            &Ok(logs("web")),
+        );
         assert!(
             shown(&answers, "kind-a", "shown").is_some(),
             "shown 301 s ago"
@@ -1447,12 +1482,103 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_read_that_found_no_container_answers_for_its_restart_count_with_no_line() {
         let answers = Answers::default();
-        answers.put("kind-a", answer_of("p", 1), &Ok(logs("api")));
-        answers.put("kind-a", answer_of("p", 2), &Ok(Answer::default()));
+        answers.put(
+            "kind-a",
+            answer_of("p", 1),
+            Instant::now(),
+            &Ok(logs("api")),
+        );
+        answers.put(
+            "kind-a",
+            answer_of("p", 2),
+            Instant::now(),
+            &Ok(Answer::default()),
+        );
         assert_eq!(shown(&answers, "kind-a", "p"), Some(Answer::default()));
         let again = answers.read("kind-a", answer_of("p", 2), |_| {
             async { panic!("a read of what is answered") }.boxed()
         });
         assert!(again.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_another_item_read_reaches_an_item_that_asks_later() {
+        let fake = Fake::default();
+        let (hub, _clients) = fake.hub(Budgets::default());
+        let kept: Arc<Kept> = Arc::default();
+        let [mut shown, mut hidden] = [(); 2]
+            .map(|()| Lines::of_list(hub.clone(), "kind-test".to_owned(), Arc::clone(&kept)));
+        let pod = json!({
+            "kind": "Pod", "apiVersion": "v1",
+            "metadata": { "name": "cpu", "namespace": "shop", "uid": "cpu" },
+            "status": unscheduled_status("3 Insufficient cpu"),
+        });
+        fake.put("", "pods", Some("shop"), pod);
+        hidden.want(&[]);
+        let drawn = hidden.said(&waiting_pod("cpu"));
+        assert_eq!(drawn, None, "what the hidden list drew");
+        shown.want(&[waiting_pod("cpu")]);
+        shown.arrive().await;
+        hidden.want(&[waiting_pod("cpu")]);
+        assert_ne!(
+            hidden.said(&waiting_pod("cpu")),
+            drawn,
+            "there is something else to draw"
+        );
+        let told = tokio::time::timeout(Duration::from_secs(3_600), hidden.arrive()).await;
+        assert!(told.is_ok(), "the hidden list was never told in an hour");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_older_read_that_ends_later_does_not_replace_a_newer_answer() {
+        let mut read = Read::new();
+        read.pod("api", json!({ "phase": "Pending" }));
+        read.fake.state().body_takes = Duration::from_millis(400);
+        read.lines.want(&[waiting_at("api", "1")]);
+        let _ = tokio::time::timeout(Duration::from_millis(600), read.lines.arrive()).await;
+        read.fake.state().body_takes = Duration::ZERO;
+        read.pod("api", unscheduled_status("3 Insufficient cpu"));
+        show(
+            &mut read,
+            &[waiting_at("api", "2")],
+            Duration::from_millis(100),
+        )
+        .await;
+        let first = read.lines.said(&waiting_at("api", "2"));
+        assert_eq!(first, text("3 Insufficient cpu"), "the newer read answered");
+        show(
+            &mut read,
+            &[waiting_at("api", "2")],
+            Duration::from_secs(3_600),
+        )
+        .await;
+        assert_eq!(
+            read.lines.said(&waiting_at("api", "2")),
+            first,
+            "an hour later"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_that_cannot_pull_its_image_does_not_say_how_a_former_instance_ended() {
+        let mut read = Read::new();
+        let pull = waits("ImagePullBackOff", "Back-off pulling image \"shop/api:2\"");
+        read.pod("pulling", container(pull, ended(137, "OOMKilled")));
+        assert_eq!(
+            read.said(&[failing_pod("pulling")]).await,
+            [text("Back-off pulling image \"shop/api:2\"")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn escapes_of_a_termination_message_do_not_reach_the_line() {
+        let mut read = Read::new();
+        let mut last = ended(1, "Error");
+        last["terminated"]["message"] = json!("starting\n\u{1b}[31mpanic: boom\u{1b}[0m\r\n");
+        read.pod("api", container(back_off(), last));
+        assert_eq!(
+            read.said(&[failing_pod("api")]).await,
+            [text("panic: boom")]
+        );
     }
 }

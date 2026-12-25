@@ -56,6 +56,8 @@ pub enum Standing {
 pub struct Tally {
     pub failing: u32,
     pub waiting: u32,
+    /// Of those that wait, how many stop with all their containers still ready.
+    pub stopping_ready: u32,
     /// The Status of the pods that fail or wait, counted, in the order they came.
     statuses: Vec<(Box<str>, u32)>,
 }
@@ -79,11 +81,13 @@ impl Tally {
             .map(|(status, count)| (&**status, *count))
     }
 
-    fn add(&mut self, status: &str, failing: bool) {
-        match failing {
+    fn add(&mut self, unwell: &Unwell) {
+        let status = &*unwell.status;
+        match unwell.failing {
             true => self.failing += 1,
             false => self.waiting += 1,
         }
+        self.stopping_ready += u32::from(unwell.stopping_ready);
         match self
             .statuses
             .iter_mut()
@@ -94,11 +98,13 @@ impl Tally {
         }
     }
 
-    fn remove(&mut self, status: &str, failing: bool) {
-        match failing {
+    fn remove(&mut self, unwell: &Unwell) {
+        let status = &*unwell.status;
+        match unwell.failing {
             true => self.failing -= 1,
             false => self.waiting -= 1,
         }
+        self.stopping_ready -= u32::from(unwell.stopping_ready);
         if let Some(at) = self
             .statuses
             .iter()
@@ -123,6 +129,7 @@ struct Unwell {
     row: Arc<Row>,
     status: Box<str>,
     failing: bool,
+    stopping_ready: bool,
     /// A pod that fails, which its ReplicaSet replaced, so that no tally holds it.
     replaced: bool,
 }
@@ -352,8 +359,8 @@ impl Owners {
         restarts(self.restarts_at.and_then(|at| pod.cells.get(at)))
     }
 
-    /// The pod that speaks for each of `workloads` whose pods fail or wait: a failing one, as
-    /// [`speaker`] chooses, else the oldest that waits.
+    /// The pod that speaks for each of `workloads` whose pods fail or wait, as [`speaker`] chooses
+    /// among those that fail, else among those that wait.
     pub fn speakers<'a>(&'a self, workloads: &HashSet<&str>) -> HashMap<&'a str, Spoken<'a>> {
         let mut unwell: HashMap<&'a str, Vec<Spoken<'a>>> = HashMap::new();
         for pod in self.pods.values().filter(|pod| !pod.replaced) {
@@ -379,10 +386,7 @@ impl Owners {
                 let failing = pods.iter().any(|pod| pod.failing);
                 let chosen = speaker(
                     pods.into_iter().filter(|pod| pod.failing == failing),
-                    |spoken| {
-                        let revision = failing.then(|| self.revision_of(&spoken.pod.meta));
-                        (revision.flatten(), &spoken.pod.meta)
-                    },
+                    |spoken| (self.revision_of(&spoken.pod.meta), &spoken.pod.meta),
                 )?;
                 Some((uid, chosen))
             })
@@ -488,6 +492,7 @@ impl Owners {
             (Some(held), Some((status, failing))) => {
                 *held.status == **status
                     && held.failing == *failing
+                    && held.stopping_ready == self.stops_ready(row, status)
                     && held.controller() == controller(&row.meta)
                     && self.restarts(&held.row) == self.restarts(row)
             }
@@ -516,6 +521,7 @@ impl Owners {
                 row: Arc::clone(row),
                 status: status.into(),
                 failing,
+                stopping_ready: self.stops_ready(row, status),
                 replaced: false,
             };
             unwell.replaced = self.replica_sets.replaces(&unwell);
@@ -530,15 +536,19 @@ impl Owners {
         let Cell::Text(status) = row.cells.get(self.status_at?)? else {
             return None;
         };
-        let counts = |at: Option<usize>| match row.cells.get(at?)? {
-            Cell::Text(text) => ratio(text),
-            _ => None,
-        };
-        match health(status, counts(self.ready_at), counts(self.gates_at)) {
+        let (ready, gates) = (counts(row, self.ready_at), counts(row, self.gates_at));
+        match health(status, ready, gates) {
             RowHealth::Failing => Some((status, true)),
             RowHealth::Pending => Some((status, false)),
             RowHealth::Healthy | RowHealth::Finished => None,
         }
+    }
+
+    fn stops_ready(&self, row: &Row, status: &str) -> bool {
+        let full = |(ready, of)| ready == of;
+        status == "Terminating"
+            && counts(row, self.ready_at).is_some_and(full)
+            && counts(row, self.gates_at).is_none_or(full)
     }
 
     fn forget(&mut self, uid: &str, changed: &mut Changed) {
@@ -604,6 +614,14 @@ impl Owners {
     }
 }
 
+/// What a `ready/of` cell counts.
+fn counts(row: &Row, at: Option<usize>) -> Option<(u64, u64)> {
+    match row.cells.get(at?)? {
+        Cell::Text(text) => ratio(text),
+        _ => None,
+    }
+}
+
 pub fn controller(meta: &Meta) -> Option<&str> {
     controlling(meta).map(|owner| &*owner.uid)
 }
@@ -648,10 +666,7 @@ fn add_to(
     unwell: &Unwell,
     changed: &mut Changed,
 ) {
-    tallies
-        .entry(workload.into())
-        .or_default()
-        .add(&unwell.status, unwell.failing);
+    tallies.entry(workload.into()).or_default().add(unwell);
     changed.insert(workload.into());
 }
 
@@ -662,7 +677,7 @@ fn remove_from(
     changed: &mut Changed,
 ) {
     if let Some(tally) = tallies.get_mut(workload) {
-        tally.remove(&unwell.status, unwell.failing);
+        tally.remove(unwell);
         if tally.is_empty() {
             tallies.remove(workload);
         }

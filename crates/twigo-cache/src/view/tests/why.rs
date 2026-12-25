@@ -643,3 +643,88 @@ fn a_short_row_whose_pods_are_not_read_has_no_second_line() {
         assert_eq!(batch.upserts[0].why, why(None, None), "{state:?}");
     }
 }
+
+#[test]
+fn a_pod_of_the_newest_revision_that_waits_speaks_before_an_older_one_that_stops() {
+    let at = |mut row: Row, created| {
+        row.meta.created = Some(created);
+        row
+    };
+    let pods = [
+        at(of_replica_set("api-old-a", "api-old", "Terminating"), 1_000),
+        at(of_replica_set("api-new-a", "api-new", "Pending"), 9_000),
+    ];
+    let sets = [("api-old", "1"), ("api-new", "2")];
+
+    let mut view = owning("deployments");
+    let told = Told::default();
+    view.reasons_from(Box::new(told.clone()));
+    joined(&mut view, &sets, pods.to_vec());
+    ratio_row(&mut view, "api", "0/1");
+    view.batch(1, ViewState::Ready, ready()).unwrap();
+    assert_eq!(told.wanted()[0].0, "api-new-a");
+
+    let mut grouped = annotated();
+    grouped.group_by = Some(Grouping {
+        column: "Workload".to_owned(),
+        closed: true,
+        toggled: Vec::new(),
+    });
+    let mut rig = Rig::new(&grouped);
+    let told = read_by(&mut rig);
+    rig.view.join(revisions(&sets));
+    for row in pods {
+        rig.store.upsert(row);
+    }
+    rig.flush().unwrap();
+    assert_eq!(told.wanted()[0].0, "api-new-a");
+}
+
+#[test]
+fn a_pod_that_stops_while_it_is_ready_is_one_pod_of_its_workload() {
+    for (resource, kind) in OWNING {
+        let of = |name: &str, status| {
+            let mut row = pod("a", name, status, "0");
+            row.cells[1] = Cell::Text("1/1".into());
+            owned(row, "apps/v1", kind, "api", "api")
+        };
+        let mut view = owning(resource);
+        let pods = vec![of("api-0", "Running"), of("api-1", "Terminating")];
+        joined(&mut view, &[], pods);
+        let ready = match resource {
+            "statefulsets" | "daemonsets" => 2,
+            _ => 1,
+        };
+        row_wanting(&mut view, resource, 2, ready);
+        let (health, counts) = standing(&mut view);
+        let counts = counts.unwrap();
+        assert_eq!(health, "pending", "{resource}");
+        assert_eq!((counts.healthy, counts.pending), (1, 1), "{resource}");
+    }
+}
+
+#[test]
+fn a_short_row_gains_its_second_line_as_the_pod_it_waits_for_comes() {
+    let mut view = owning("statefulsets");
+    let mut read = revisions(&[]);
+    read.settled = false;
+    view.join(read);
+    ratio_row(&mut view, "api", "0/1");
+    let lined = |batch: ListBatch| batch.runs.unwrap().iter().any(|run| run.lined);
+    assert!(!lined(view.batch(1, ViewState::Ready, ready()).unwrap()));
+    let waits = pod("a", "api-0", "Pending", "0");
+    let mut read = revisions(&[]);
+    read.settled = false;
+    read.pods = Some(Delta::Reset {
+        rows: vec![Arc::new(owned(
+            waits,
+            "apps/v1",
+            "StatefulSet",
+            "api",
+            "api",
+        ))],
+        columns: Some(pod_columns()),
+    });
+    view.join(read);
+    assert!(lined(view.batch(2, ViewState::Ready, ready()).unwrap()));
+}

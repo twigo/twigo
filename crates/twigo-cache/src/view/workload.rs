@@ -202,8 +202,7 @@ impl Summary {
             **counted == Some(wanted)
         });
         let speaks = speaker(ailing.map(|(pod, _)| *pod), |pod| {
-            let revision = failing.then(|| replica_sets.revision_of(&pod.row.meta));
-            (revision.flatten(), &pod.row.meta)
+            (replica_sets.revision_of(&pod.row.meta), &pod.row.meta)
         })
         .map(|pod| (Arc::clone(&pod.row), failing));
         let at = |name: &str| columns.iter().position(|column| &*column.name == name);

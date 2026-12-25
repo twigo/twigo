@@ -886,7 +886,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
     A pod that its ReplicaSet replaced (below) counts as finished there, while its own health stays what its Status says.
   - Workloads stand in the query's order by those rows, unlike the groups of any other column.
 - `pods`, on a workload's row and on that of a Deployment, a StatefulSet, a DaemonSet or a ReplicaSet that wants any or still has any, says how its pods stand: how many fail, wait, are ready and have finished.
-  For those four kinds the ready ones are the row's own number, the failing ones those the join counts, and the waiting ones the larger of those it counts and of what the row still wants, so the row's health and its `pods` never say two things.
+  For those four kinds the ready ones are the row's own number, less those that stop where the kind's controller counts them, as a StatefulSet's and a DaemonSet's does, the failing ones those the join counts, and the waiting ones the larger of those it counts and of what the row still wants, so the row's health and its `pods` never say two things.
 - `largest`, the largest CPU and the largest Memory among the workloads of a list grouped by Workload, else among its rows, is what the webview draws each measure against (4.4).
 - An `annotated` list, the list editor's, says more in its sequence:
   - a caption before the rows, or the workloads, of each health, while the list stands in its own order, has no groups but workloads, and has rows of two healths or more, each known;
@@ -894,10 +894,10 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
     A pod under its workload has none, since the workload's says it.
   - `why` of a lined row holds the Status of the pod it speaks of, unless the row is that pod, and what that pod says, none until it is read or where it could not be.
     A failing pod speaks before a waiting one, one of the newest revision before the others, and then the oldest.
-  - Why a pod fails is the first there is of: the pod's own message where it has a reason, as `Evicted`; that it ran out of memory; the message of a container that waits for another reason than its back-off; the last line of its log; the last line its container left as it ended; and how it ended, `Exited with code 1`.
+  - Why a pod fails is the first there is of: the pod's own message where it has a reason, as `Evicted`; the message of a container that waits for another reason than its back-off; that it ran out of memory; the last line of its log; the last line its container left as it ended; and how it ended, `Exited with code 1`.
     The back-off's own message stands only where nothing says how the container ended.
   - Why a pod waits is the first there is of: the scheduler's message, less what it tried after its reasons; its newest Warning event; and why it is not ready, by its `Ready` condition; else `No warnings yet`.
-  - A row that has fewer pods than it wants, none of which fails or waits, as under a quota that refuses them, says its newest Warning event, a Deployment that of its newest ReplicaSet, or its own while it has none.
+  - A row that has fewer pods than it wants, none of which fails or waits, as under a quota that refuses them or on a node that was lost, whose pods still print as running, says its newest Warning event, a Deployment that of its newest ReplicaSet, or its own while it has none.
     It does only where the list reads its pods, or nobody knows that none of them fails.
   - The list reads them for the lined items of its window, the top one first and four at a time, through `twigo_cache::reasons::Reasons`, which the core implements with the reader of the home's attention (4.1), so a restart's log is read once for both.
     A log line holds for the pod's restart count, any other answer for its resource version, and what an event said, or that none did, for 60 s, as a read that failed on its way or by its sign-in.

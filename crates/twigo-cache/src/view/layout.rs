@@ -231,6 +231,8 @@ pub(super) struct Layout {
     /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
     /// how many it wants.
     wanted: Option<(usize, Option<usize>)>,
+    /// The pods it says are ready include those that stop.
+    pub(super) counts_stopping: bool,
     pub(super) wire: Vec<ipc::Column>,
     sources: Vec<Source>,
     /// What the text filter reads.
@@ -274,8 +276,10 @@ impl Layout {
                 .position(|column| &*column.name == name && column.kind == ColumnKind::Integer)
         };
         let wanted = match spec.health {
-            Some(Rule::Wants(Wanted::Ratio)) => ratio.map(|ready| (ready, None)),
-            Some(Rule::Wants(Wanted::Desired)) => number(READY).zip(number(DESIRED).map(Some)),
+            Some(Rule::Wants { wanted, .. }) => match wanted {
+                Wanted::Ratio => ratio.map(|ready| (ready, None)),
+                Wanted::Desired => number(READY).zip(number(DESIRED).map(Some)),
+            },
             _ => None,
         };
         let health = HealthFrom::of(spec.health, &server, joins, wanted.is_some());
@@ -385,6 +389,7 @@ impl Layout {
             status,
             restarts,
             wanted,
+            counts_stopping: matches!(spec.health, Some(Rule::Wants { stopping: true, .. })),
             wire,
             sources,
             text,
