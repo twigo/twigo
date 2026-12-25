@@ -227,3 +227,183 @@ fn revisions(numbered: &[(&str, &str)]) -> JoinRead {
         settled: true,
     }
 }
+
+fn owning(resource: &str) -> QueryView {
+    let mut query = annotated();
+    query.gvr.group = "apps".to_owned();
+    query.gvr.resource = resource.to_owned();
+    query.namespaces = vec!["a".to_owned()];
+    let mut view = QueryView::new(Spec::new("kind-test", &query).unwrap());
+    view.joining();
+    view.set_window(0, 10);
+    view
+}
+
+fn joined(view: &mut QueryView, sets: &[(&str, &str)], pods: Vec<Row>) {
+    let mut read = revisions(sets);
+    read.pods = Some(Delta::Reset {
+        rows: pods.into_iter().map(Arc::new).collect(),
+        columns: Some(pod_columns()),
+    });
+    view.join(read);
+}
+
+fn row_of(view: &mut QueryView, name: &str, cells: Vec<(&str, Cell)>) {
+    let columns: Vec<Column> = cells
+        .iter()
+        .map(|(column_name, cell)| {
+            let kind = match cell {
+                Cell::Int(_) => ColumnKind::Integer,
+                _ => ColumnKind::String,
+            };
+            column(column_name, kind, 0)
+        })
+        .collect();
+    let mut row = pod("a", name, "", "");
+    row.meta.uid = Some(name.into());
+    row.cells = cells.into_iter().map(|(_, cell)| cell).collect();
+    view.apply(Delta::Reset {
+        rows: vec![Arc::new(row)],
+        columns: Some(columns.into()),
+    });
+}
+
+fn ratio_row(view: &mut QueryView, name: &str, ready: &str) {
+    row_of(
+        view,
+        name,
+        vec![
+            ("Name", Cell::Text(name.into())),
+            ("Ready", Cell::Text(ready.into())),
+        ],
+    );
+}
+
+fn number_row(view: &mut QueryView, name: &str, desired: i64, ready: i64) {
+    row_of(
+        view,
+        name,
+        vec![
+            ("Name", Cell::Text(name.into())),
+            ("Desired", Cell::Int(desired)),
+            ("Ready", Cell::Int(ready)),
+        ],
+    );
+}
+
+fn standing(view: &mut QueryView) -> (String, Option<ipc::PodCounts>) {
+    let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+    let row = &batch.upserts[0];
+    let Some(ipc::Cell::Text(health)) = row.cells.last() else {
+        panic!("a health: {row:?}")
+    };
+    (health.clone(), row.pods)
+}
+
+const OWNING: [(&str, &str); 4] = [
+    ("deployments", "Deployment"),
+    ("statefulsets", "StatefulSet"),
+    ("replicasets", "ReplicaSet"),
+    ("daemonsets", "DaemonSet"),
+];
+
+fn row_wanting(view: &mut QueryView, resource: &str, wanted: u32, ready: u32) {
+    match resource {
+        "deployments" | "statefulsets" => ratio_row(view, "api", &format!("{ready}/{wanted}")),
+        _ => number_row(view, "api", wanted.into(), ready.into()),
+    }
+}
+
+#[test]
+fn the_health_and_the_pods_of_an_owning_row_say_the_same() {
+    for (resource, kind) in OWNING {
+        for [wanted, ready, failing, waiting] in (0..4u32.pow(4))
+            .map(|case| [0, 1, 2, 3].map(|digit| case / 4u32.pow(digit) % 4))
+        {
+            let mut view = owning(resource);
+            let pods = (0..failing)
+                .map(|at| (at, "Error"))
+                .chain((0..waiting).map(|at| (failing + at, "Pending")))
+                .map(|(at, status)| {
+                    let pod = pod("a", &format!("api-{at}"), status, "0");
+                    owned(pod, "apps/v1", kind, "api", "api")
+                })
+                .collect();
+            joined(&mut view, &[], pods);
+            row_wanting(&mut view, resource, wanted, ready);
+            let (health, counts) = standing(&mut view);
+            let case = format!(
+                "{resource}: {ready} of {wanted} ready, {failing} failing, {waiting} waiting"
+            );
+
+            let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
+            let expected = ipc::PodCounts {
+                failing,
+                pending,
+                healthy: ready,
+                finished: 0,
+            };
+            assert_eq!(
+                counts,
+                (ready + failing + pending > 0).then_some(expected),
+                "{case}"
+            );
+            let word = match (failing, waiting, ready < wanted) {
+                (1.., ..) => "failing",
+                (0, 1.., _) | (0, 0, true) => "pending",
+                (0, 0, false) => "healthy",
+            };
+            assert_eq!(health, word, "{case}");
+            let counts = counts.unwrap_or_default();
+            assert_eq!(health == "failing", counts.failing > 0, "{case}");
+            assert_eq!(
+                health == "healthy",
+                counts.failing == 0 && counts.pending == 0,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_whose_pods_are_not_read_says_its_health_from_how_many_it_wants_and_has() {
+    for (resource, _) in OWNING {
+        let mut view = owning(resource);
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: PodsJoin::PastShare,
+            status: ViewState::Ready,
+            settled: true,
+        });
+        row_wanting(&mut view, resource, 3, 1);
+        let (health, counts) = standing(&mut view);
+        assert_eq!(
+            (health.as_str(), counts.map(|counts| counts.pending)),
+            ("pending", Some(2)),
+            "{resource}"
+        );
+    }
+}
+
+#[test]
+fn a_rollout_counts_the_pod_that_fails_beside_its_ready_ones() {
+    let mut view = owning("deployments");
+    joined(
+        &mut view,
+        &[("api-old", "1"), ("api-new", "2")],
+        vec![
+            of_replica_set("api-old-a", "api-old", "Running"),
+            of_replica_set("api-old-b", "api-old", "Running"),
+            of_replica_set("api-old-c", "api-old", "Running"),
+            of_replica_set("api-new-a", "api-new", "ImagePullBackOff"),
+        ],
+    );
+    ratio_row(&mut view, "api", "3/3");
+    let (health, counts) = standing(&mut view);
+    let counts = counts.unwrap();
+    assert_eq!(
+        (health.as_str(), counts.failing, counts.healthy),
+        ("failing", 1, 3)
+    );
+}

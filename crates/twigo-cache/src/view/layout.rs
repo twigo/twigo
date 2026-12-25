@@ -268,7 +268,6 @@ impl Layout {
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
         let restarts = server.iter().position(|column| &*column.name == RESTARTS);
-        let health = HealthFrom::of(spec.health, &server, joins);
         let number = |name: &str| {
             server
                 .iter()
@@ -279,6 +278,7 @@ impl Layout {
             Some(Rule::Wants(Wanted::Desired)) => number(READY).zip(number(DESIRED).map(Some)),
             _ => None,
         };
+        let health = HealthFrom::of(spec.health, &server, joins, wanted.is_some());
         let mut wire = Vec::with_capacity(server.len() + 4);
         let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
@@ -415,9 +415,16 @@ impl Layout {
             && self.sort_metric == other.sort_metric
     }
 
-    /// Whether the row's Ready says that fewer pods are ready than are wanted; none where the
-    /// list has no Ready that is a ratio.
+    /// Whether the row says that pods are short, none where the list's rows say nothing of it:
+    /// of a kind with pods, that fewer are ready than it wants; of any other, that its Ready,
+    /// where it is a ratio, is not full.
     pub(super) fn short(&self, row: &Row) -> Option<bool> {
+        if self.wanted.is_some() {
+            return Some(
+                self.wanted(row)
+                    .is_some_and(|(ready, wanted)| ready < wanted),
+            );
+        }
         let at = self.ratio?;
         Some(match row.cells.get(at) {
             Some(Cell::Text(text)) => ratio(text).is_some_and(|(ready, wanted)| ready != wanted),
@@ -425,7 +432,6 @@ impl Layout {
         })
     }
 
-    /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
     pub(super) fn restarts(&self, pod: &Row) -> u32 {
         owners::restarts(self.restarts.and_then(|at| pod.cells.get(at)))
     }
@@ -437,6 +443,7 @@ impl Layout {
         }
     }
 
+    /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
     pub(super) fn wanted(&self, row: &Row) -> Option<(u64, u64)> {
         let (ready, wanted) = self.wanted?;
         match wanted {

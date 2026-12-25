@@ -1,8 +1,8 @@
 //! The health of each row (ARCHITECTURE 3.4): from the row's own cells for the kinds whose cells
 //! say it, and for the kinds that own pods from the pods of the row's workload, which their list
-//! joins: `failing` where one fails, `pending` where one waits or the row's Ready says that pods
-//! are short, else `healthy`; none in a namespace whose pods the cluster refused where the row's
-//! own columns say none.
+//! joins: `failing` where one fails, `pending` where one waits or the row says that pods are
+//! short, else `healthy`; none in a namespace whose pods the cluster refused where the row's own
+//! columns say none.
 
 use std::sync::Arc;
 
@@ -124,11 +124,13 @@ pub(super) enum HealthFrom {
 impl HealthFrom {
     /// None where the list has no Health column: a list with a `rule` of its own has one where
     /// the server has the rule's column; any other one where it reads the pods it joins, or
-    /// without them where its rows say how many are ready of how many are wanted.
+    /// without them where its rows say how many are ready of how many are wanted, as `counted`
+    /// says of the kinds with pods.
     pub(super) fn of(
         rule: Option<Rule>,
         server: &[Column],
         joins: Option<&PodsJoin>,
+        counted: bool,
     ) -> Option<Self> {
         let text = |name: &str| {
             server
@@ -153,7 +155,7 @@ impl HealthFrom {
                 _ if server.is_empty() => None,
                 PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
                 PodsJoin::PastShare | PodsJoin::Refused { .. } => {
-                    text(READY).map(|_| HealthFrom::Joined)
+                    (counted || text(READY).is_some()).then_some(HealthFrom::Joined)
                 }
             },
         }
@@ -264,25 +266,25 @@ impl QueryView {
         }
     }
 
-    /// How the pods of a row of a kind with pods stand: those ready healthy, of the missing as
-    /// many failing as fail, and the rest pending; none where it wants none.
+    /// How the pods of a row of a kind with pods stand: those ready healthy, those that fail
+    /// failing, and as many pending as wait or, where that is more, as are missing from what the
+    /// row wants; none where all are zero.
     pub(super) fn pods_of(&self, row: &Row) -> Option<PodCounts> {
         let pods = self.pods.as_ref()?;
         let (ready, wanted) = self.layout.wanted(row)?;
-        if wanted == 0 {
-            return None;
-        }
         let tally = row
             .meta
             .uid
             .as_deref()
             .and_then(|uid| pods.owners.tally(uid));
-        let missing = wanted.saturating_sub(ready);
-        let failing = u64::from(tally.map_or(0, |tally| tally.failing)).min(missing);
+        let (failing, waiting) = tally.map_or((0, 0), |tally| {
+            (u64::from(tally.failing), u64::from(tally.waiting))
+        });
+        let pending = waiting.max(wanted.saturating_sub(ready).saturating_sub(failing));
         let count = |pods: u64| u32::try_from(pods).unwrap_or(u32::MAX);
-        Some(PodCounts {
+        (ready > 0 || failing > 0 || pending > 0).then(|| PodCounts {
             failing: count(failing),
-            pending: count(missing - failing),
+            pending: count(pending),
             healthy: count(ready),
             finished: 0,
         })
