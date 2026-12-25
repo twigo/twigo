@@ -11,7 +11,7 @@ use twigo_kinds::pod;
 
 use super::QueryView;
 use crate::hub::{Delta, JoinRead};
-use crate::owners::{Changed, Owners, Standing, controller};
+use crate::owners::{Changed, GATES, Owners, Standing, controller};
 use crate::store::RowKey;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
@@ -22,7 +22,7 @@ const TYPE: &str = "Type";
 /// What the rows of a resource say of their health.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Rule {
-    /// A pod's Status and Ready say it.
+    /// A pod's Status, Ready and readiness gates say it.
     Pod,
     /// The row's cell of one column says it.
     Cell {
@@ -112,6 +112,7 @@ pub(super) enum HealthFrom {
     Pod {
         status: usize,
         ready: Option<usize>,
+        gates: Option<usize>,
     },
     Cell {
         at: usize,
@@ -141,6 +142,7 @@ impl HealthFrom {
             Some(Rule::Pod) => Some(HealthFrom::Pod {
                 status: text(STATUS)?,
                 ready: text(READY),
+                gates: text(GATES),
             }),
             Some(Rule::Cell {
                 column,
@@ -168,9 +170,14 @@ impl HealthFrom {
             _ => None,
         };
         match self {
-            HealthFrom::Pod { status, ready } => Some(pod::health(
+            HealthFrom::Pod {
+                status,
+                ready,
+                gates,
+            } => Some(pod::health(
                 text(status)?,
                 ready.and_then(text).and_then(ratio),
+                gates.and_then(text).and_then(ratio),
             )),
             HealthFrom::Cell { at, health, .. } => text(at).map(health),
             HealthFrom::Joined => None,

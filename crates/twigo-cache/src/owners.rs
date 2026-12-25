@@ -29,6 +29,10 @@ const STATUS: &str = "Status";
 /// The columns of a pods Table and of a ReplicaSets Table that hold how many are ready.
 const READY: &str = "Ready";
 
+/// The column of a pods Table that holds how many of its readiness gates are open: `1/2`, or
+/// `<none>` without any.
+pub(crate) const GATES: &str = "Readiness Gates";
+
 /// The column that holds how often its containers restarted: `3`, or `3 (5m ago)` once one has a
 /// last restart.
 const RESTARTS: &str = "Restarts";
@@ -251,6 +255,7 @@ pub(crate) fn restarts(cell: Option<&Cell>) -> u32 {
 pub struct Owners {
     status_at: Option<usize>,
     ready_at: Option<usize>,
+    gates_at: Option<usize>,
     restarts_at: Option<usize>,
     /// By pod uid.
     pods: HashMap<Arc<str>, Unwell>,
@@ -408,6 +413,7 @@ impl Owners {
                     let at = |name| columns.iter().position(|column| &*column.name == name);
                     self.status_at = at(STATUS);
                     self.ready_at = at(READY);
+                    self.gates_at = at(GATES);
                     self.restarts_at = at(RESTARTS);
                 }
                 self.pods.clear();
@@ -514,11 +520,11 @@ impl Owners {
         let Cell::Text(status) = row.cells.get(self.status_at?)? else {
             return None;
         };
-        let ready = self.ready_at.and_then(|at| match row.cells.get(at)? {
+        let counts = |at: Option<usize>| match row.cells.get(at?)? {
             Cell::Text(text) => ratio(text),
             _ => None,
-        });
-        match health(status, ready) {
+        };
+        match health(status, counts(self.ready_at), counts(self.gates_at)) {
             RowHealth::Failing => Some((status, true)),
             RowHealth::Pending => Some((status, false)),
             RowHealth::Healthy | RowHealth::Finished => None,
@@ -662,7 +668,7 @@ mod tests {
     use crate::table::{Column, ColumnKind};
 
     fn columns() -> Arc<[Column]> {
-        ["Name", "Ready", "Status", "Restarts"]
+        ["Name", "Ready", "Status", "Restarts", "Readiness Gates"]
             .into_iter()
             .map(|name| Column {
                 name: name.into(),
@@ -717,6 +723,25 @@ mod tests {
                 Cell::Text(restarts.into()),
             ],
         )
+    }
+
+    #[test]
+    fn a_pod_that_runs_with_a_readiness_gate_shut_waits() {
+        let mut owners = Owners::default();
+        let gated = |uid: &str, gates: &str| {
+            let mut pod = (*pod(uid, Some("api"), "Running")).clone();
+            let mut cells = pod.cells.to_vec();
+            cells.push(Cell::Text(gates.into()));
+            pod.cells = cells.into();
+            Arc::new(pod)
+        };
+        owners.pods(&reset(vec![
+            gated("open", "1/1"),
+            gated("shut", "0/1"),
+            gated("none", "<none>"),
+        ]));
+        let tally = owners.tally("api").unwrap();
+        assert_eq!((tally.failing, tally.waiting), (0, 1));
     }
 
     fn set(uid: &str, owner: Option<&str>) -> Arc<Row> {

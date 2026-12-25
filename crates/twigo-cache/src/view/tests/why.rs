@@ -317,8 +317,8 @@ fn row_wanting(view: &mut QueryView, resource: &str, wanted: u32, ready: u32) {
 #[test]
 fn the_health_and_the_pods_of_an_owning_row_say_the_same() {
     for (resource, kind) in OWNING {
-        for [wanted, ready, failing, waiting] in (0..4u32.pow(4))
-            .map(|case| [0, 1, 2, 3].map(|digit| case / 4u32.pow(digit) % 4))
+        for [wanted, ready, failing, waiting] in
+            (0..4u32.pow(4)).map(|case| [0, 1, 2, 3].map(|digit| case / 4u32.pow(digit) % 4))
         {
             let mut view = owning(resource);
             let pods = (0..failing)
@@ -405,5 +405,51 @@ fn a_rollout_counts_the_pod_that_fails_beside_its_ready_ones() {
     assert_eq!(
         (health.as_str(), counts.failing, counts.healthy),
         ("failing", 1, 3)
+    );
+}
+
+#[test]
+fn a_pod_whose_readiness_gate_is_shut_is_pending_in_its_list_and_in_its_workload_s() {
+    let mut columns = pod_columns().to_vec();
+    columns.push(column("Readiness Gates", ColumnKind::String, 1));
+    let columns: Arc<[Column]> = columns.into();
+    let gated = |mut row: Row, gates: &str| {
+        let mut cells = row.cells.to_vec();
+        cells.push(Cell::Text(gates.into()));
+        row.cells = cells.into();
+        row
+    };
+
+    let mut rig = Rig::new(&annotated());
+    rig.store.set_columns(Some(&columns));
+    rig.store
+        .upsert(gated(pod("a", "api", "Running", "0"), "0/1"));
+    rig.store
+        .upsert(gated(pod("a", "web", "Running", "0"), "<none>"));
+    let batch = rig.flush().unwrap();
+    let health: Vec<_> = batch.upserts.iter().map(|row| row.cells.last()).collect();
+    assert_eq!(
+        health,
+        ["pending", "healthy"]
+            .map(|word| Some(ipc::Cell::Text(word.to_owned())))
+            .each_ref()
+            .map(Option::as_ref)
+    );
+
+    let mut view = owning("deployments");
+    let mut read = revisions(&[("api-new", "1")]);
+    read.pods = Some(Delta::Reset {
+        rows: vec![Arc::new(gated(
+            of_replica_set("api-new-a", "api-new", "Running"),
+            "0/1",
+        ))],
+        columns: Some(columns),
+    });
+    view.join(read);
+    ratio_row(&mut view, "api", "1/1");
+    let (health, counts) = standing(&mut view);
+    assert_eq!(
+        (health.as_str(), counts.map(|counts| counts.pending)),
+        ("pending", Some(1))
     );
 }
