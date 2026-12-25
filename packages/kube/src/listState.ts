@@ -8,7 +8,8 @@ interface State {
   readonly text?: string;
   /** Null when the user showed every row over the health in the URI. */
   readonly health?: Health | null;
-  readonly collapsed: ReadonlySet<string>;
+  /** The groups the person opened or closed, the other way round from how they start. */
+  readonly toggled: ReadonlySet<string>;
   /** The filter field was asked to take the focus and has not yet. */
   readonly focus: boolean;
   /** The view the row's details show, kept as the selection moves. */
@@ -22,7 +23,7 @@ interface State {
 }
 
 const INITIAL: State = {
-  collapsed: new Set(),
+  toggled: new Set(),
   focus: false,
   details: "overview",
   inspector: 0,
@@ -32,7 +33,7 @@ const INITIAL: State = {
 
 /**
  * What each open list editor shows, by URI (ARCHITECTURE 4.4): its sort,
- * its text filter, its picked health, its collapsed groups, the asks for
+ * its text filter, its picked health, its toggled groups, the asks for
  * its filter field's focus and the view its details show, so an editor that
  * mounts again shows the same. A list that closes opens again with the text
  * and health of its URI (4.4). The room its details take from it is 0 once
@@ -86,14 +87,19 @@ export class ListStates {
     if (this.#get(uri).health !== health) this.#update(uri, { health });
   }
 
-  collapsed(uri: string): ReadonlySet<string> {
-    return this.#get(uri).collapsed;
+  toggled(uri: string): ReadonlySet<string> {
+    return this.#get(uri).toggled;
   }
 
   toggleGroup(uri: string, value: string): void {
-    const collapsed = new Set(this.#get(uri).collapsed);
-    if (!collapsed.delete(value)) collapsed.add(value);
-    this.#update(uri, { collapsed });
+    const toggled = new Set(this.#get(uri).toggled);
+    if (!toggled.delete(value)) toggled.add(value);
+    this.#update(uri, { toggled });
+  }
+
+  /** Opens a workload, whose group starts closed. */
+  openWorkload(uri: string, group: string): void {
+    if (!this.#get(uri).toggled.has(group)) this.toggleGroup(uri, group);
   }
 
   detailsTab(uri: string): ObjectTab {

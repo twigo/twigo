@@ -98,7 +98,7 @@ export function fitGrid<C extends ShownColumn>({
       (column.name === "Name" ? sortLost : undefined);
     return {
       id: column.name,
-      title: column.name,
+      title: column.rule.title ?? column.name,
       width: widthOf(column) + mergedRoom(column.name),
       fill: column.rule.grow,
       align: column.rule.align,

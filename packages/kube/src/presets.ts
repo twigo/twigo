@@ -6,6 +6,8 @@ import {
   type AppKey,
   type StateStore,
 } from "@twigo/workbench";
+import { WORKLOAD_COLUMN } from "./columns";
+import { PODS } from "./kinds";
 
 /** Columns the user showed or hid, by name; the rest follow their priority. */
 export type ColumnChoices = Readonly<Record<string, boolean>>;
@@ -15,7 +17,7 @@ export interface ListPreset {
   readonly columns: ColumnChoices;
   /** Widths the user dragged or fitted, by column name. */
   readonly widths: Readonly<Record<string, number>>;
-  /** The column the rows are grouped by. */
+  /** The column the rows are grouped by; empty for none, absent until the person chose. */
   readonly group?: string;
 }
 
@@ -36,6 +38,16 @@ const PRESETS = appKeys<ListPreset>("list/", {
 
 export function presetKey(gvr: Gvr): AppKey<ListPreset> {
   return PRESETS.of(`${gvr.group}/${gvr.resource}`);
+}
+
+/** The column a kind's rows are grouped by: the person's choice, else the kind's own, which pods have. */
+export function groupedBy(
+  { group, resource }: Gvr,
+  preset: ListPreset,
+): string | undefined {
+  const own =
+    group === PODS.group && resource === PODS.resource ? WORKLOAD_COLUMN : "";
+  return (preset.group ?? own) || undefined;
 }
 
 /**
@@ -77,8 +89,7 @@ export class ListPresets {
 
   /** Undefined lists the rows ungrouped. */
   groupBy(gvr: Gvr, column: string | undefined): void {
-    const { group: _, ...rest } = this.get(gvr);
-    this.#set(gvr, column === undefined ? rest : { ...rest, group: column });
+    this.#set(gvr, { ...this.get(gvr), group: column ?? "" });
   }
 
   #set(gvr: Gvr, preset: ListPreset): void {

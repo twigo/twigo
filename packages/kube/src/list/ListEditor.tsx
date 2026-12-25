@@ -16,16 +16,13 @@ import {
 } from "@twigo/workbench";
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
-import { canShell } from "../exec/kinds";
 import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
-import { canForward } from "../forward/kinds";
 import {
   CAPABILITY_PREFIXES,
   CURSOR_REST_MS,
   MARKED_DELETE,
   type Asked,
 } from "../capabilities";
-import { logsKind } from "../logs/entries";
 import { rowState } from "../rowState";
 import { cellsOf, LIST_URI, objectOf, objectOfRow } from "../selection";
 import { servedAs, useResources } from "../discovery";
@@ -33,6 +30,7 @@ import { pluralTitle } from "../kinds";
 import type { ListServices } from "../services";
 import { helmUri, parseListUri, type ListInput } from "../uri";
 import { ViewStatus } from "../ViewStatus";
+import { kindKeys } from "./kindKeys";
 import { ResourceGrid } from "./ResourceGrid";
 
 /** Below this width the details slide over the list instead of beside it. */
@@ -82,12 +80,14 @@ export function ListEditor({
       />
     );
   }
-  if (!resource || !title) return <GridSkeleton />;
+  if (resources.state !== "ready" || !resource || !title)
+    return <GridSkeleton />;
   return (
     <Loaded
       uri={uri}
       input={input}
       resource={resource}
+      resources={resources.value}
       title={title}
       services={services}
     />
@@ -98,12 +98,14 @@ function Loaded({
   uri,
   input,
   resource,
+  resources,
   title,
   services,
 }: {
   uri: string;
   input: ListInput;
   resource: Resource;
+  resources: readonly Resource[];
   title: string;
   services: ListServices;
 }) {
@@ -118,6 +120,10 @@ function Loaded({
   useChanges(catalog.changes);
   const selected = selection.get(uri);
   const object = JSON.stringify(selected ? objectOf(selected) : {});
+  // What the selected row is: a workload's row is its object's kind.
+  const subject = selected?.object
+    ? (servedAs(resources, selected.gvr) ?? resource)
+    : resource;
   const referenced = CAPABILITY_PREFIXES.flatMap((prefix) =>
     commands.referenced(prefix),
   );
@@ -131,7 +137,7 @@ function Loaded({
     capabilities.ask(
       uri,
       input.space,
-      resource.gvr,
+      subject.gvr,
       JSON.parse(object) as Asked,
       JSON.parse(capabilityKeys) as string[],
       contexts,
@@ -141,7 +147,7 @@ function Loaded({
     capabilities,
     uri,
     input.space,
-    resource.gvr,
+    subject.gvr,
     object,
     capabilityKeys,
     contexts,
@@ -193,16 +199,10 @@ function Loaded({
     detailsOpen: open,
     listMarked: marks.size > 0,
     "resource.selected": selected !== undefined,
-    "resource.logs": logsKind(input.gvr) !== undefined,
-    "resource.shell": canShell(input.gvr),
-    "resource.forward": canForward(input.gvr),
     [STREAM_NEEDS_CREATE]: streamNeedsCreate,
-    "resource.group": resource.gvr.group,
-    "resource.kind": resource.kind,
-    "resource.namespaced": resource.namespaced,
-    "resource.scalable": resource.subresources.includes("scale"),
+    ...kindKeys(subject),
     ...capabilities.values(uri, referenced),
-    ...rowState(resource, selected && cellsOf(selected)),
+    ...rowState(subject, selected && cellsOf(selected)),
     [MARKED_DELETE]: capabilities.marked(uri),
   });
   useEffect(() => {
@@ -235,6 +235,7 @@ function Loaded({
           uri={uri}
           input={input}
           resource={resource}
+          resources={resources}
           title={title}
           services={services}
           details={details}

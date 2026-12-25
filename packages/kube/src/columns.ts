@@ -95,6 +95,8 @@ export interface ColumnRule {
   readonly followsRow: boolean;
   /** Its cell is the word an object's page names its health by. */
   readonly word: boolean;
+  /** The header over it, where that is not the column's name. */
+  readonly title?: string;
 }
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
@@ -131,7 +133,7 @@ const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
       drop: DROP.memory,
     },
     health: { internal: true, tone: healthTone },
-    workload: { internal: true },
+    workload: { internal: true, groups: true },
   };
 
 /**
@@ -223,6 +225,9 @@ const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
 
 /** The column the core gives the list of a kind with a health, which the list counts and filters by. */
 export const HEALTH_COLUMN = "Health";
+
+/** The column of a pods list the core names each pod's workload in, which the list groups by. */
+export const WORKLOAD_COLUMN = "Workload";
 
 /** The kinds whose lists the core joins to their rows' pods, by `group/resource`, as `joined-kinds-cases.json` says. */
 export const JOINING: ReadonlySet<string> = new Set([

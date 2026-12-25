@@ -132,11 +132,12 @@ export class Capabilities {
    */
   hovered(
     uri: string,
+    resource: Gvr,
     object: Asked,
     keys: readonly string[],
   ): Record<string, boolean> {
     const known = this.#known.get(uri);
-    const own = known?.objects.get(objectKey(object)) ?? {};
+    const own = known?.objects.get(objectKey(resource, object)) ?? {};
     const near = known?.namespaces.get(object.namespace ?? null) ?? {};
     return Object.fromEntries(
       keys.map((key) => [key, own[key] ?? near[key] ?? true]),
@@ -237,7 +238,7 @@ export class Capabilities {
             learns === undefined ? undefined : this.#known.get(learns);
           const [object] = objects;
           if (known !== undefined && known.basis === basis && object) {
-            known.objects.set(objectKey(object), answers);
+            known.objects.set(objectKey(resource, object), answers);
             const namespace = object.namespace ?? null;
             known.namespaces.set(namespace, {
               ...known.namespaces.get(namespace),
@@ -268,7 +269,7 @@ export class Capabilities {
             const [object] = objects;
             let forgot = false;
             if (known !== undefined && known.basis === basis && object) {
-              const at = objectKey(object);
+              const at = objectKey(resource, object);
               const contributed = Object.keys(known.objects.get(at) ?? {});
               forgot = known.objects.delete(at);
               const namespace = object.namespace ?? null;
@@ -308,8 +309,12 @@ export class Capabilities {
   }
 }
 
-function objectKey({ namespace, name }: Asked): string {
-  return JSON.stringify([namespace ?? null, name ?? null]);
+/** A workload and another of its name may be of two resources. */
+function objectKey(
+  { group, resource }: Gvr,
+  { namespace, name }: Asked,
+): string {
+  return JSON.stringify([group, resource, namespace ?? null, name ?? null]);
 }
 
 /**

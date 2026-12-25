@@ -383,6 +383,30 @@ test("asking the same again starts no second round of asks", async () => {
   }
 });
 
+test("a hovered row reads no answer of an object of its name and another resource", async () => {
+  const invoke = vi.fn(
+    (_command: string, request: { checks: readonly unknown[] }) =>
+      Promise.resolve(request.checks.map(() => false)),
+  );
+  const capabilities = new Capabilities(
+    { invoke } as unknown as Pick<Backend, "invoke">,
+    vi.fn(),
+  );
+  const keys = ["resource.capability.patch"];
+  const object = { namespace: "shop", name: "web" };
+  const deployments = { group: "apps", version: "v1", resource: "deployments" };
+  const statefulSets = { ...deployments, resource: "statefulsets" };
+  capabilities.askHovered("pods", "qa", deployments, object, keys, {});
+  await vi.waitFor(() => {
+    expect(capabilities.hovered("pods", deployments, object, keys)).toEqual({
+      "resource.capability.patch": false,
+    });
+  });
+  expect(capabilities.hovered("pods", statefulSets, object, keys)).toEqual({
+    "resource.capability.patch": true,
+  });
+});
+
 test("a hovered row reads its own answers once they come, until then its namespace's last for another resource as a whole, never another object's, and a new basis forgets them", async () => {
   const refused = new Set(["web"]);
   const invoke = vi.fn(
@@ -410,7 +434,7 @@ test("a hovered row reads its own answers once they come, until then its namespa
   const keys = [DELETE, JOBS];
   const BASIS = {};
   const hovered = (namespace: string, name: string) =>
-    capabilities.hovered("pods", { namespace, name }, keys);
+    capabilities.hovered("pods", PODS_GVR, { namespace, name }, keys);
   const hover = (name: string, basis: unknown) => {
     capabilities.askHovered(
       "pods",
@@ -502,7 +526,9 @@ test("a review that fails is asked again by the next ask of the same, and a no i
       capabilities.values("pods", keys)["resource.capability.delete"],
     ).toBe(true);
     expect(
-      capabilities.hovered("pods", object, keys)["resource.capability.delete"],
+      capabilities.hovered("pods", PODS_GVR, object, keys)[
+        "resource.capability.delete"
+      ],
     ).toBe(true);
   } finally {
     vi.useRealTimers();
@@ -538,7 +564,7 @@ test("a review that fails lifts, for the hover, what the object's answers told o
     const keys = [DELETE, JOBS];
     const BASIS = {};
     const hovered = (namespace: string, name: string) =>
-      capabilities.hovered("pods", { namespace, name }, keys);
+      capabilities.hovered("pods", PODS_GVR, { namespace, name }, keys);
     capabilities.ask(
       "pods",
       "qa",

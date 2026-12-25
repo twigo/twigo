@@ -1,5 +1,12 @@
-import type { Cell, Row } from "@twigo/protocol";
-import { cn, StatusLabel, TonedText, type Tone } from "@twigo/ui";
+import type { Cell, PodCounts, Row } from "@twigo/protocol";
+import {
+  cn,
+  Measure,
+  Shares,
+  StatusLabel,
+  TonedText,
+  type Tone,
+} from "@twigo/ui";
 import { humanDuration } from "@twigo/utils";
 import { ageRole, printedAge, printedAt, restartedRecently } from "../age";
 import { IN_FLIGHT, type ColumnRule } from "../columns";
@@ -21,6 +28,8 @@ export interface ShownColumn {
   readonly rule: ColumnRule;
   /** A column that left for this one, whose value reads before this one's. */
   readonly merged?: ShownColumn;
+  /** Where the ratio is that stands beside the shares of a row that says how its pods stand. */
+  readonly ratio?: number;
 }
 
 /** A cell's text as the server gave it. */
@@ -54,7 +63,8 @@ function Since({ text, received }: { text: string; received: string }) {
  * `tone` is the row's, from its health. A row has one alarm: a ratio beside a
  * toned status word (`statusToned`) is plain, and `alarmed` says that the row
  * has its alarm already (`raisesAlarm`). `finished` says that the row's object
- * ran to completion, so its ratio is not short.
+ * ran to completion, so its ratio is not short. With `max`, the largest of
+ * its list, a measure draws its share of it.
  */
 export function CellView({
   row,
@@ -64,6 +74,7 @@ export function CellView({
   finished,
   statusToned,
   problem,
+  max,
 }: {
   row: Row;
   column: ShownColumn;
@@ -73,14 +84,33 @@ export function CellView({
   statusToned: boolean;
   /** The code in the row's Problem column: why its object cannot be read, which its status says in place of its word, or why a request for it failed, which a mark beside the word says. */
   problem?: string | undefined;
+  max?: number | undefined;
 }) {
   const { rule } = column;
+  if (column.ratio !== undefined && row.pods) {
+    return (
+      <Pods
+        counts={row.pods}
+        ratio={cellText(row.cells[column.ratio] ?? null)}
+        tone={rowTone}
+      />
+    );
+  }
   if (rule.cell === "cpu" || rule.cell === "memory") {
-    const measured = measureText(rule.cell, row.cells[column.index] ?? null);
-    return measured === undefined ? (
-      <span className="text-quiet">–</span>
+    const value = row.cells[column.index] ?? null;
+    const measured = measureText(rule.cell, value);
+    const figure =
+      measured === undefined ? (
+        <span className="text-quiet">–</span>
+      ) : (
+        <Quantity text={measured} />
+      );
+    return max === undefined ? (
+      figure
     ) : (
-      <Quantity text={measured} />
+      <Measure value={typeof value === "number" ? value : undefined} max={max}>
+        {figure}
+      </Measure>
     );
   }
   if (rule.cell === "age") {
@@ -199,6 +229,40 @@ export function CellView({
       );
     }
   }
+}
+
+/** How an object's pods stand: a share for each health, then how many are healthy of those that have not finished. */
+function Pods({
+  counts,
+  ratio,
+  tone,
+}: {
+  counts: PodCounts;
+  ratio: string;
+  tone: Tone | undefined;
+}) {
+  const { failing, pending, healthy, finished } = counts;
+  return (
+    <span className="flex items-center gap-2">
+      <Shares
+        counts={{
+          error: failing,
+          warn: pending,
+          ok: healthy,
+          idle: finished,
+        }}
+      />
+      {failing + pending + healthy === 0 ? (
+        finished > 0 && <span className="sr-only">{finished} finished</span>
+      ) : tone ? (
+        <TonedText tone={tone} className="font-semibold tabular-nums">
+          {ratio}
+        </TonedText>
+      ) : (
+        <span className="tabular-nums">{ratio}</span>
+      )}
+    </span>
+  );
 }
 
 /**

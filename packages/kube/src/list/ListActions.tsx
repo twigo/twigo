@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ListFilter, ListTree, Pin, PinOff } from "lucide-react";
-import { showsRows } from "@twigo/protocol";
+import { showsRows, type Column } from "@twigo/protocol";
 import {
   ActionDropdown,
   cn,
@@ -30,6 +30,7 @@ import {
   type Health,
 } from "../columns";
 import { servedAs } from "../discovery";
+import { groupedBy } from "../presets";
 import type { ListServices } from "../services";
 import { parseListUri, type ListInput } from "../uri";
 import { ListNotes } from "./ListNotes";
@@ -130,18 +131,27 @@ function Actions({
     list && hasHealth(list.columns) ? byHealth(list.counts) : undefined;
   const health = states.health(uri);
   const picked = health === null ? undefined : (health ?? input.health);
-  const preset = presets.get(gvr);
+  const grouped = groupedBy(gvr, presets.get(gvr));
   const groupable = (list?.columns ?? []).filter(
     (candidate) => columnRule(gvr, candidate).groups,
   );
   const grouping = groupable.find(
-    (candidate) => candidate.name === preset.group,
+    (candidate) => candidate.name === grouped,
   )?.name;
   const find = keybindings.primary("list.find");
   const found = discovery.last(input.space);
   const kind =
     found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
   const notes = list ? listNotes(list, gvr) : [];
+  const groupBy = (column: Column) => ({
+    id: column.name,
+    label: column.name,
+    checked: grouped === column.name,
+    run: () => {
+      presets.groupBy(gvr, column.name);
+    },
+  });
+  const workload = groupable.find((column) => column.kind === "workload");
   const rows = list && rowsOf(list, kind);
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
@@ -200,7 +210,7 @@ function Actions({
     items.map(({ count }) => String(count ?? 0).length),
     digits,
     current?.value,
-    preset.group,
+    grouping,
     groupable.length > 0,
     notes.map(({ text }) => text),
     rows,
@@ -408,22 +418,16 @@ function Actions({
           title="Group by"
           actions={[
             [
+              ...(workload ? [groupBy(workload)] : []),
               {
                 id: "none",
                 label: "None",
-                checked: preset.group === undefined,
+                checked: grouped === undefined,
                 run: () => {
                   presets.groupBy(gvr, undefined);
                 },
               },
-              ...groupable.map((candidate) => ({
-                id: candidate.name,
-                label: candidate.name,
-                checked: preset.group === candidate.name,
-                run: () => {
-                  presets.groupBy(gvr, candidate.name);
-                },
-              })),
+              ...groupable.filter((column) => column !== workload).map(groupBy),
             ],
           ]}
         >
@@ -440,7 +444,7 @@ function Actions({
               type="button"
               className={cn(
                 ICON_BUTTON,
-                preset.group !== undefined && "bg-row-active text-content",
+                grouping !== undefined && "bg-row-active text-content",
               )}
             >
               <ListTree aria-hidden className="size-3.5" />

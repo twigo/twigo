@@ -1,5 +1,6 @@
 import type { Column, Gvr, ListSnapshot, RowId } from "@twigo/protocol";
 import { columnRule } from "../columns";
+import { groupItemId } from "./items";
 
 /** Above this many changed rows in one batch nothing flashes: a rollout would strobe the table. */
 export const FLASH_ROW_LIMIT = 8;
@@ -35,7 +36,12 @@ export class FlashTracker {
       else this.#changed.set(id, new Map(alive));
     }
     if (!flashes) return;
-    const flashing = [...snapshot.changed]
+    const flashing = [
+      ...snapshot.changed,
+      ...[...snapshot.changedGroups].map(
+        ([group, cells]) => [groupItemId(group), cells] as const,
+      ),
+    ]
       .map(([id, cells]) => [id, this.#flashing(snapshot, cells)] as const)
       .filter(([, names]) => names.length > 0);
     if (flashing.length > FLASH_ROW_LIMIT) return;

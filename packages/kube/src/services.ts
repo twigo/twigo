@@ -22,7 +22,7 @@ export interface ListServices {
   readonly connections: Connections;
   /** Each kind's columns, widths and grouping. */
   readonly presets: ListPresets;
-  /** Each list editor's sort, filters and collapsed groups. */
+  /** Each list editor's sort, filters and toggled groups. */
   readonly states: ListStates;
   /** Each list editor's selected row and marks. */
   readonly selection: Selection;

@@ -231,7 +231,11 @@ function Panel({
         namespace={namespace}
         owner={owner && { target: owner, gvr: ownerGvr }}
         node={header?.node ?? undefined}
-        created={header?.created ?? row.created ?? undefined}
+        // A workload's row dates its youngest pod, not its object.
+        created={
+          header?.created ??
+          (selected.object ? undefined : (row.created ?? undefined))
+        }
         verdict={verdict}
         sentence={header?.sentence ?? []}
         verdictLine={line}
@@ -305,7 +309,9 @@ function Panel({
               onRetry={onReopen}
               inline
             />
-            <Cells selected={selected} uri={uri} selection={selection} />
+            {!selected.object && (
+              <Cells selected={selected} uri={uri} selection={selection} />
+            )}
           </>
         )}
       </div>

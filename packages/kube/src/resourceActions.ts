@@ -726,7 +726,8 @@ export function registerResourceActions(
         const uri = listIn(lookup);
         const list = uri === undefined ? undefined : parseListUri(uri);
         if (!uri || !list) return;
-        const namespaced = lookup("resource.namespaced") === true;
+        // The list's, which a selected workload's keys do not say.
+        const namespaced = statuses.get(uri)?.query?.namespaced === true;
         const marked = [...selection.marks(uri)];
         const targets = marked.map((id) => {
           const { namespace, name } = objectOfRow(id, namespaced);

@@ -52,14 +52,16 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   page,
 }) => {
   await openList(page, "pods");
-  const grid = page.getByRole("grid", { name: "Pods" });
-  await expect(grid.getByRole("row", { name: /ticker-/ })).toBeVisible();
-  await expect(grid.getByRole("row", { name: /^Mark row web / })).toBeVisible();
+  const grid = page.getByRole("treegrid", { name: "Pods" });
+  const ticker = grid.getByRole("row", { name: /Deployment ticker / });
+  const web = grid.getByRole("row", { name: /Pod web / });
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeVisible();
 
   const filter = page.getByRole("textbox", { name: "Filter rows" });
   await filter.fill("tick");
-  await expect(grid.getByRole("row", { name: /ticker-/ })).toBeVisible();
-  await expect(grid.getByRole("row", { name: /^Mark row web / })).toBeHidden();
+  await expect(ticker).toBeVisible();
+  await expect(web).toBeHidden();
 
   await filter.fill("/(?=a)/");
   await expect(page.getByText("Could not load pods")).toBeVisible();
@@ -71,7 +73,7 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   await expect(page.getByText("filter.invalid-regex")).toBeVisible();
 
   await page.getByRole("button", { name: "Clear filter rows" }).click();
-  await grid.getByRole("row", { name: /^Mark row web / }).click();
+  await web.click();
   const details = page.getByRole("complementary", { name: "Pod details" });
   await expect(details.getByRole("heading", { name: "Pod web" })).toBeVisible();
   await expect(details.getByRole("group", { name: "Verdict" })).toHaveText(
@@ -296,8 +298,8 @@ test("a forward is reached from outside", async ({ page, request }) => {
 test("a reload lists again", async ({ page }) => {
   await openList(page, "pods");
   const rows = page
-    .getByRole("grid", { name: "Pods" })
-    .getByRole("row", { name: /^Mark row / });
+    .getByRole("treegrid", { name: "Pods" })
+    .getByRole("row", { name: /^Expand / });
   await expect(rows).toHaveCount(2);
   await reload(page);
   await expect(rows).toHaveCount(2);
