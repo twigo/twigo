@@ -60,12 +60,12 @@ export * from "./components/unsaved-mark";
 export * from "./components/tile";
 export * from "./components/trigger";
 export {
-  ACTIONS_WIDTH,
   DataGrid,
   GUTTERS_WIDTH,
   GridSkeleton,
   type DataGridProps,
 } from "./grid/DataGrid";
+export { ACTIONS_WIDTH } from "./grid/row";
 export {
   CHEVRON_WIDTH,
   columnWidth,

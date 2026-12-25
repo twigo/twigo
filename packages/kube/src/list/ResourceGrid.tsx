@@ -8,7 +8,6 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { Columns3 } from "lucide-react";
 import {
   isHelmList,
   isRefused,
@@ -21,11 +20,9 @@ import {
   type Workload,
 } from "@twigo/protocol";
 import {
-  ActionDropdown,
   COLUMN_MIN_WIDTH,
   Count,
   DataGrid,
-  EmptyState,
   GUTTERS_WIDTH,
   StatusDot,
   useWidth,
@@ -53,7 +50,7 @@ import {
   type ColumnRule,
 } from "../columns";
 import { lostIn, useLost } from "../connection";
-import { inText, isPods, kindIcon, singularTitle } from "../kinds";
+import { inText, isPods, singularTitle } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
@@ -63,9 +60,11 @@ import { objectUri, type ListInput } from "../uri";
 import { useVisible } from "../useVisible";
 import { useReopen } from "../useReopen";
 import { ViewStatus } from "../ViewStatus";
-import { leavesOut, waitingLine } from "./listStatus";
+import { waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView } from "./cells";
+import { ColumnChooser } from "./ColumnChooser";
+import { EmptyList } from "./EmptyList";
 import { drawn, PODS_COLUMN } from "./drawn";
 import { fitGrid } from "./fit";
 import { useMosts } from "./mosts";
@@ -73,7 +72,7 @@ import { CAPTIONS, gridRuns, groupItemId, groupOf, itemId } from "./items";
 import { kindKeys } from "./kindKeys";
 import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
-import { mayListWords, namespacesOf, whereWords } from "./scope";
+import { namespacesOf } from "./scope";
 import { useListView } from "./useListView";
 import { WhyLine } from "./WhyLine";
 import { SpokenName } from "./spoken";
@@ -706,14 +705,6 @@ function Grid({
     selection.set(uri, kept);
   };
 
-  const Icon = kindIcon(gvr);
-  const things = inText(title);
-  const filtered = text !== "" || picked !== undefined;
-  const scope = resource.namespaced ? query.namespaces : [];
-  const narrowed = scope.length > 0;
-  const where = leavesOut(snapshot.parts)
-    ? "the namespaces shown"
-    : (mayListWords(snapshot.parts) ?? whereWords(spaces, input.space, scope));
   return (
     <DataGrid<Listed, RowGroup>
       label={title}
@@ -821,64 +812,29 @@ function Grid({
             );
       }}
       headerEnd={
-        <ActionDropdown
-          label="Choose columns"
-          title="Columns"
-          keepOpen
-          actions={[
-            offered.map((column) => ({
-              id: column.name,
-              label: column.rule.title ?? column.name,
-              checked: isShown(column),
-              run: () => {
-                presets.showColumn(gvr, column.name, !isShown(column));
-              },
-            })),
-          ]}
-        >
-          <button
-            type="button"
-            className="flex size-6 items-center justify-center rounded-md outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover"
-          >
-            <Columns3 aria-hidden className="size-3.5" />
-          </button>
-        </ActionDropdown>
+        <ColumnChooser
+          offered={offered}
+          isShown={isShown}
+          onShow={(column, shown) => {
+            presets.showColumn(gvr, column, shown);
+          }}
+        />
       }
       loading={!showsRows(snapshot.status)}
       waiting={waitingLine(snapshot.status)}
       empty={
-        filtered ? (
-          <EmptyState
-            icon={Icon}
-            title={`No matching ${things} in ${where}`}
-            action={{
-              label: "Clear filters",
-              onClick: () => {
-                states.setText(uri, "");
-                states.setHealth(uri, null);
-              },
-            }}
-            className="py-16"
-          >
-            <p>No {things} match the filters.</p>
-          </EmptyState>
-        ) : (
-          <EmptyState
-            icon={Icon}
-            title={`No ${things} in ${where}`}
-            className="py-16"
-          >
-            <p>
-              {leavesOut(snapshot.parts)
-                ? "The namespaces that are not ready are left out; the note beside the filter says which."
-                : snapshot.parts.omitted > 0
-                  ? `Nothing of this kind exists in them, and these credentials may not list ${isHelmList(gvr) ? "Secrets" : things} in the other ${String(snapshot.parts.omitted)}.`
-                  : narrowed
-                    ? "Nothing of this kind exists in these namespaces."
-                    : "Nothing of this kind exists in the cluster."}
-            </p>
-          </EmptyState>
-        )
+        <EmptyList
+          gvr={gvr}
+          title={title}
+          space={input.space}
+          scope={resource.namespaced ? query.namespaces : []}
+          parts={snapshot.parts}
+          filtered={text !== "" || picked !== undefined}
+          onClear={() => {
+            states.setText(uri, "");
+            states.setHealth(uri, null);
+          }}
+        />
       }
       flash={(id) => flash?.of(id)}
       register={registerGrid}
