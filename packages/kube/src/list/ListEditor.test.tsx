@@ -1077,6 +1077,9 @@ test("a mistyped regex says what is wrong under the field, the rows stay as the 
       filterField().getAttribute("aria-describedby") ?? "",
     )?.textContent,
   ).toContain("unclosed group");
+  expect(
+    screen.getAllByRole("status").map((said) => said.textContent),
+  ).toContainEqual(expect.stringContaining("unclosed group"));
   expect(rows().map(nameOf)).toEqual(before);
   fireEvent.click(
     within(screen.getByRole("columnheader", { name: "Age" })).getByRole(

@@ -90,7 +90,6 @@ export function SearchField({
       {error !== undefined && (
         <p
           id={said}
-          role="status"
           className="absolute top-full right-0 z-30 mt-1 w-max max-w-80 rounded-md border border-border bg-popover px-2 py-1 text-error shadow-md"
         >
           {error}

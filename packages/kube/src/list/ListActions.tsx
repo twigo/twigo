@@ -195,6 +195,7 @@ function Actions({
   const text = states.text(uri) ?? input.text ?? "";
   const current = items.find((item) => item.value === (picked ?? "all"));
   const refusal = states.refusal(uri, text);
+  const problem = refusal && textProblem(refusal.error);
   // The text changes the counts: each keeps the room it took while the text
   // was empty. A list opened with a text has seen none, so its stage is held
   // while the field has the focus, below.
@@ -308,7 +309,7 @@ function Actions({
         label="Filter rows"
         placeholder="Filter, !not, /regex/"
         value={text}
-        error={refusal && textProblem(refusal.error)}
+        error={problem}
         onChange={(next) => {
           states.setText(uri, next);
         }}
@@ -480,9 +481,8 @@ function Actions({
       />
       {/* What is wrong and no more: how many rows have loaded moves with each batch. */}
       <p role="status" className="sr-only">
-        {notes
-          .filter(isTrouble)
-          .map(({ text }) => text)
+        {[...notes.filter(isTrouble).map(({ text }) => text), problem]
+          .filter(Boolean)
           .join(", ")}
       </p>
     </div>
