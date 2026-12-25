@@ -159,6 +159,18 @@ test("a sort is kept for the kind's next object", async () => {
   expect(states.sort("/nodes", "core.pods")).toMatchObject({ column: "Name" });
 });
 
+test("a third click on a header goes back to the list's own order", async () => {
+  const states = new OverviewStates();
+  await shown(NODE_PODS, vi.fn(), states);
+  for (let at = 0; at < 3; at++)
+    act(() => {
+      within(screen.getByRole("columnheader", { name: "Name" }))
+        .getByRole("button")
+        .click();
+    });
+  expect(states.sort("/nodes", "core.pods")).toBeNull();
+});
+
 test("a first click on CPU sorts its list descending, as in the main list", async () => {
   const states = new OverviewStates();
   await shown(NODE_PODS, vi.fn(), states);

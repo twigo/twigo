@@ -349,8 +349,8 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
 const MATCHES = 30;
 
 /**
- * The first rows of what `where` reads whose names hold `filter`, which Rust
- * filters as the live upstream serves them.
+ * The first rows by name of what `where` reads whose names hold `filter`,
+ * which Rust filters as the live upstream serves them.
  */
 export function firstByName(
   backend: Backend,
@@ -363,6 +363,7 @@ export function firstByName(
       ...where,
       text: text === "" ? null : text,
       nameOnly: true,
+      sort: { column: "Name", descending: false },
     }),
     rows: MATCHES,
   });

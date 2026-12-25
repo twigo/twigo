@@ -4,7 +4,7 @@ import type { Health } from "./columns";
 import type { ObjectTab } from "./object/tabs";
 
 interface State {
-  readonly sort?: Sort;
+  readonly sort?: Sort | undefined;
   readonly text?: string;
   /** Null when the user showed every row over the health in the URI. */
   readonly health?: Health | null;
@@ -59,12 +59,12 @@ export class ListStates {
     this.strip.emit();
   }
 
-  /** Undefined sorts by Name. */
+  /** Undefined is the list's own order. */
   sort(uri: string): Sort | undefined {
     return this.#get(uri).sort;
   }
 
-  setSort(uri: string, sort: Sort): void {
+  setSort(uri: string, sort: Sort | undefined): void {
     this.#update(uri, { sort });
   }
 

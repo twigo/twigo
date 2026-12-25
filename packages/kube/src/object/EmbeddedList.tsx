@@ -237,6 +237,7 @@ function Embedded({
             states.resize(kind, id, column, width);
           }}
           sort={sort}
+          ownOrder
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}

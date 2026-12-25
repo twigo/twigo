@@ -174,6 +174,28 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
   expect(cells()).toEqual(["1/1", "1/1", "1/1"]);
 });
 
+test("a third click on a header goes back to the list's own order, the worst first", async () => {
+  const fake = viewing(createFake());
+  await openList(fake);
+  const sorts = async () => {
+    fireEvent.click(within(header("Ready")).getByRole("button"));
+    await settle();
+    return [
+      fake.requests("list_set_view").slice(-1)[0]?.sort,
+      header("Ready").getAttribute("aria-sort"),
+    ];
+  };
+  expect(await sorts()).toEqual([
+    { column: "Ready", descending: false },
+    "ascending",
+  ]);
+  expect(await sorts()).toEqual([
+    { column: "Ready", descending: true },
+    "descending",
+  ]);
+  expect(await sorts()).toEqual([null, "none"]);
+});
+
 const inDev = async (fake: FakeBackend) => {
   fake.contexts(context("dev"));
   const workbench = await mountKube(fake);

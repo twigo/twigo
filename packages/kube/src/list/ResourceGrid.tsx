@@ -16,7 +16,6 @@ import {
   type Resource,
   type Row,
   type RowGroup,
-  type Sort,
 } from "@twigo/protocol";
 import {
   ActionDropdown,
@@ -484,8 +483,9 @@ function Grid({
         );
       }}
       sort={sorted ?? null}
-      onSort={(sort: Sort) => {
-        states.setSort(uri, sort);
+      ownOrder
+      onSort={(sort) => {
+        states.setSort(uri, sort ?? undefined);
       }}
       runs={runs}
       query={JSON.stringify(shown)}
