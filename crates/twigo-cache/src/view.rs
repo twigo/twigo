@@ -9,30 +9,38 @@
 
 mod batch;
 mod filter;
+mod groups;
 mod health;
 mod index;
 pub(crate) mod labels;
 mod layout;
 mod metrics;
+mod sequence;
 mod sort;
+mod why;
+mod workload;
 
 #[cfg(test)]
 use std::cell::Cell as Counter;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexset::BTreeSet;
 
 use crate::hub::Delta;
 use crate::metrics::Sample;
+use crate::owners::Owners;
+use crate::reasons::{Ailing, Reasons};
 use crate::store::RowKey;
 use crate::table::Row;
 
 use batch::Sent;
+use groups::Groups;
 use health::Pods;
-use index::{Entry, Group, GroupKey, Tracked};
+use index::{Entry, Tracked};
 use layout::Layout;
-use metrics::Metrics;
+use metrics::{Metrics, Used};
+use sequence::Segment;
 
 pub use filter::{DfaFilter, TextFilter};
 pub use labels::Selector;
@@ -69,8 +77,13 @@ pub struct QueryView {
     /// The order of those, from the first window that reads rows: a view that only counts has none.
     index: Option<BTreeSet<Entry>>,
     counts: HashMap<Arc<str>, u32>,
-    /// In the index's order, so the groups' rows add up to their place in it.
-    groups: BTreeMap<GroupKey, Group>,
+    groups: Groups,
+    /// The sequence of a grouped list, until its groups or which of them are closed change.
+    grouped: Option<Arc<[Segment]>>,
+    /// The kept rows of each health, those of an unknown one last.
+    healths: [u32; 5],
+    /// The entries of the index that have a second line.
+    lined: std::collections::BTreeSet<Entry>,
     window: (u32, u32),
     sent: Sent,
     /// The view the batches reflect, as the webview numbered it.
@@ -79,6 +92,14 @@ pub struct QueryView {
     metrics: Option<Metrics>,
     /// What a list that joins the pods of its rows knows of them.
     pods: Option<Pods>,
+    reasons: Option<Box<dyn Reasons>>,
+    /// The pods the second lines of the last batch's window speak of, top first.
+    ailing: Vec<Ailing>,
+    /// The ReplicaSets a pods list grouped by workload joins, empty otherwise.
+    replica_sets: Owners,
+    /// By the uid of their ReplicaSet, the rows of a list grouped by workload that have one.
+    made: HashMap<Box<str>, HashSet<RowKey>>,
+    used: Used,
     /// Rows that entered the index without a sample since `sample_entered` last ran.
     entered: Vec<RowKey>,
     /// After a change of text the view holds no row and no index, only the samples its rows had,
@@ -98,12 +119,20 @@ impl QueryView {
             kept: 0,
             index: None,
             counts: HashMap::new(),
-            groups: BTreeMap::new(),
+            groups: Groups::default(),
+            grouped: None,
+            healths: Default::default(),
+            lined: Default::default(),
             window: (0, 0),
             sent: Sent::default(),
             view: 0,
             metrics: None,
             pods: None,
+            reasons: None,
+            ailing: Vec::new(),
+            replica_sets: Owners::default(),
+            made: HashMap::new(),
+            used: Used::default(),
             entered: Vec::new(),
             awaiting: None,
             dirty: true,
@@ -162,8 +191,12 @@ impl QueryView {
         let again =
             old.text != shape.text || (shape.text.is_some() && old.choices != shape.choices);
         self.spec.shape = shape;
+        if !self.reads_join() {
+            self.replica_sets = Owners::default();
+        }
         let layout = self.layout();
         let held = std::mem::replace(&mut self.layout, layout);
+        self.grouped = None;
         if again {
             let samples = self.forget_rows();
             self.awaiting.get_or_insert_default().extend(samples);

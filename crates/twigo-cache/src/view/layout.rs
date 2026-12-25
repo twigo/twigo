@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use twigo_ipc::{
-    self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodsJoin, RowHealth, RowId, SetView,
+    self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodCounts, PodsJoin, RowHealth,
+    RowId, SetView,
 };
 
 use super::QueryView;
@@ -16,12 +17,13 @@ use super::health::{self, HealthFrom, READY, Rule, STATUS, Wanted};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
+use crate::owners;
 use crate::printed;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
-/// The column a list without a sort of its own is sorted by, and which
+/// The column a list whose rows have no health is sorted by without a sort of its own, and which
 /// the text filter always reads.
-const NAME: &str = "Name";
+pub(super) const NAME: &str = "Name";
 /// The column Rust adds after Name for a namespaced resource shown in
 /// more than one namespace (ARCHITECTURE 4.4).
 const NAMESPACE: &str = "Namespace";
@@ -29,6 +31,10 @@ const CPU: &str = "CPU";
 const MEMORY: &str = "Memory";
 /// The column Rust adds to a list whose rows have a health (ARCHITECTURE 3.4).
 const HEALTH: &str = "Health";
+/// The column Rust adds to a pods list: the workload each pod is of (ARCHITECTURE 3.4).
+pub(super) const WORKLOAD: &str = "Workload";
+/// The column of a pods Table that holds how often a pod's containers restarted.
+pub(super) const RESTARTS: &str = "Restarts";
 /// What a Job's Status reads once it ran to completion or failed (`printJob` in kubernetes
 /// v1.37.3).
 const COMPLETE: &str = "Complete";
@@ -46,7 +52,9 @@ pub struct Spec {
     name_only: bool,
     pub(super) shape: Shape,
     pub(super) metrics: Option<Kind>,
-    health: Option<Rule>,
+    pub(super) health: Option<Rule>,
+    /// Rows that fail or wait have a second line, and each health a caption.
+    pub(super) annotated: bool,
     /// The list reads all namespaces from the cluster-wide upstream, so the
     /// cluster's metrics may be asked for them too.
     pub(super) cluster_wide: bool,
@@ -79,6 +87,7 @@ impl Spec {
             )?,
             metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
             health: health::rule(&query.gvr.group, &query.gvr.resource),
+            annotated: query.annotated,
             cluster_wide: query.namespaced && query.namespaces.is_empty(),
         })
     }
@@ -90,6 +99,21 @@ impl Spec {
     /// Every row of the source is one of the view's.
     pub(super) fn takes_all(&self) -> bool {
         self.labels.is_none() && self.owners.is_none() && self.shape.text.is_none()
+    }
+
+    /// Whether the rows are pods, which the Workload column says the workloads of.
+    pub fn is_pods(&self) -> bool {
+        matches!(self.health, Some(Rule::Pod))
+    }
+
+    /// Whether the query groups a pods list by workload, which reads its ReplicaSets.
+    pub(super) fn groups_by_workload(&self) -> bool {
+        self.is_pods()
+            && self
+                .shape
+                .group_by
+                .as_ref()
+                .is_some_and(|grouping| grouping.column == WORKLOAD)
     }
 }
 
@@ -169,6 +193,7 @@ enum Source {
     Namespace,
     Cell(usize),
     Metric(Metric),
+    Workload,
     Health,
 }
 
@@ -184,6 +209,12 @@ enum Metric {
 pub(super) struct Joins<'a> {
     pub(super) sample: Option<&'a Sample>,
     pub(super) health: Option<RowHealth>,
+    /// The workload of a pod, as the Workload column says it.
+    pub(super) workload: Option<&'a str>,
+    /// Of a workload's row, how many of its pods that have not finished are healthy, of how many.
+    pub(super) wanted: Option<(u64, u64)>,
+    /// How the pods of a workload's row stand.
+    pub(super) pods: Option<PodCounts>,
 }
 
 /// The query resolved against the server's columns: a choice, a sort, a
@@ -196,6 +227,7 @@ pub(super) struct Layout {
     /// Where the server's Ready is, where its cells are `ready/wanted`, and its Status.
     ratio: Option<usize>,
     status: Option<usize>,
+    restarts: Option<usize>,
     /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
     /// how many it wants.
     wanted: Option<(usize, Option<usize>)>,
@@ -206,12 +238,16 @@ pub(super) struct Layout {
     sort: Option<usize>,
     /// The worst first, then by Name: the order of a list with a health and no sort of its own.
     pub(super) worst: bool,
+    /// The sequence says where the rows of each health start.
+    pub(super) captions: bool,
     pub(super) descending: bool,
     pub(super) sort_metric: bool,
     pub(super) count: Option<usize>,
     /// The group column, whether groups start closed and the groups that are the other way
     /// round.
     pub(super) group: Option<(usize, bool, HashSet<String>)>,
+    /// The group column is Workload, whose groups have rows of their own.
+    pub(super) by_workload: bool,
     pub(super) values: Option<(usize, HashSet<String>)>,
 }
 
@@ -231,6 +267,7 @@ impl Layout {
         let status = server
             .iter()
             .position(|column| &*column.name == STATUS && column.kind == ColumnKind::String);
+        let restarts = server.iter().position(|column| &*column.name == RESTARTS);
         let health = HealthFrom::of(spec.health, &server, joins);
         let number = |name: &str| {
             server
@@ -277,6 +314,15 @@ impl Layout {
         if !placed {
             metric_columns(&mut wire, &mut sources);
         }
+        if spec.is_pods() && !server.is_empty() {
+            wire.push(ipc::Column {
+                name: WORKLOAD.to_owned(),
+                kind: ipc::ColumnKind::Workload,
+                priority: 1,
+                prints_duration: false,
+            });
+            sources.push(Source::Workload);
+        }
         if health.is_some() {
             wire.push(ipc::Column {
                 name: HEALTH.to_owned(),
@@ -294,7 +340,7 @@ impl Layout {
             .iter()
             .enumerate()
             .filter(|(at, column)| {
-                !matches!(sources[*at], Source::Metric(_))
+                matches!(sources[*at], Source::Namespace | Source::Cell(_))
                     && (column.name == NAME
                         || (!spec.name_only
                             && shape
@@ -305,10 +351,10 @@ impl Layout {
             })
             .map(|(at, _)| at)
             .collect();
-        let chosen = shape
-            .sort
-            .as_ref()
-            .and_then(|sort| Some((find(&sort.column)?, sort.descending)));
+        let chosen = shape.sort.as_ref().and_then(|sort| {
+            let at = find(&sort.column).filter(|&at| !matches!(sources[at], Source::Workload))?;
+            Some((at, sort.descending))
+        });
         let (sort, descending) = match chosen {
             Some((at, descending)) => (Some(at), descending),
             None => (find(NAME), false),
@@ -327,22 +373,29 @@ impl Layout {
             .values
             .as_ref()
             .and_then(|(column, values)| Some((find_text(column)?, values.clone())));
+        let by_workload = group
+            .as_ref()
+            .is_some_and(|(at, ..)| matches!(sources[*at], Source::Workload));
+        let captions = spec.annotated && worst && (group.is_none() || by_workload);
         Self {
             server,
             metrics,
             health,
             ratio,
             status,
+            restarts,
             wanted,
             wire,
             sources,
             text,
             sort,
             worst,
+            captions,
             descending,
             sort_metric,
             count,
             group,
+            by_workload,
             values,
         }
     }
@@ -373,6 +426,17 @@ impl Layout {
     }
 
     /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
+    pub(super) fn restarts(&self, pod: &Row) -> u32 {
+        owners::restarts(self.restarts.and_then(|at| pod.cells.get(at)))
+    }
+
+    pub(super) fn status<'a>(&self, row: &'a Row) -> Option<&'a str> {
+        match row.cells.get(self.status?)? {
+            Cell::Text(status) => Some(status),
+            _ => None,
+        }
+    }
+
     pub(super) fn wanted(&self, row: &Row) -> Option<(u64, u64)> {
         let (ready, wanted) = self.wanted?;
         match wanted {
@@ -400,7 +464,7 @@ impl Layout {
         }
     }
 
-    fn cell<'a>(&self, row: &'a Row, joins: Joins<'_>, at: usize) -> Cow<'a, Cell> {
+    fn cell<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, Cell> {
         match self.sources[at] {
             Source::Namespace => Cow::Owned(match &row.meta.namespace {
                 Some(namespace) => Cell::Text(namespace.clone()),
@@ -415,6 +479,11 @@ impl Layout {
                 (Metric::Cpu, Some(sample)) => Cell::Int(sample.cpu),
                 (Metric::Memory, Some(sample)) => Cell::Int(sample.memory),
             }),
+            Source::Workload => Cow::Owned(
+                joins
+                    .workload
+                    .map_or(Cell::Null, |workload| Cell::Text(workload.into())),
+            ),
             Source::Health => Cow::Owned(
                 joins
                     .health
@@ -424,54 +493,42 @@ impl Layout {
     }
 
     /// A metric is no text for the filter, the counts, the groups or the values.
-    pub(super) fn text<'a>(
-        &self,
-        row: &'a Row,
-        health: Option<RowHealth>,
-        at: usize,
-    ) -> Cow<'a, str> {
+    pub(super) fn text<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, str> {
         match self.sources[at] {
             Source::Namespace => row.meta.namespace.as_deref().unwrap_or_default().into(),
             Source::Cell(at) => row.cells.get(at).map_or("".into(), filter::text),
             Source::Metric(_) => "".into(),
-            Source::Health => health.map(health::word).unwrap_or_default().into(),
+            Source::Workload => joins.workload.unwrap_or_default().into(),
+            Source::Health => joins.health.map(health::word).unwrap_or_default().into(),
         }
     }
 
     /// What the row is counted under in the count column: its text, but none for a Health that
     /// is not known.
-    pub(super) fn counted<'a>(
-        &self,
-        row: &'a Row,
-        health: Option<RowHealth>,
-    ) -> Option<Cow<'a, str>> {
+    pub(super) fn counted<'a>(&self, row: &'a Row, joins: Joins<'a>) -> Option<Cow<'a, str>> {
         let at = self.count?;
-        if matches!(self.sources[at], Source::Health) && health.is_none() {
+        if matches!(self.sources[at], Source::Health) && joins.health.is_none() {
             return None;
         }
-        Some(self.text(row, health, at))
+        Some(self.text(row, joins, at))
     }
 
     /// What the text filter reads of a column: of a duration the server
     /// printed, the count only, since its age on screen is no longer the
     /// printed one.
-    pub(super) fn filtered<'a>(
-        &self,
-        row: &'a Row,
-        health: Option<RowHealth>,
-        at: usize,
-    ) -> Cow<'a, str> {
+    pub(super) fn filtered<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, str> {
         match self.cell(row, Joins::default(), at) {
             Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
                 printed::filtered(text).into()
             }
-            _ => self.text(row, health, at),
+            _ => self.text(row, joins, at),
         }
     }
 
-    /// Of a troubled row of a kind with pods, the share of them that are ready, else 1.
-    fn share(&self, row: &Row, health: Option<RowHealth>) -> f64 {
-        match (health, self.wanted(row)) {
+    /// Of a troubled row of a kind with pods, or of a workload's, the share of them that are
+    /// ready, else 1.
+    fn share(&self, row: &Row, joins: Joins<'_>) -> f64 {
+        match (joins.health, joins.wanted.or_else(|| self.wanted(row))) {
             (Some(RowHealth::Failing | RowHealth::Pending), Some((ready, wanted)))
                 if wanted > 0 =>
             {
@@ -485,7 +542,7 @@ impl Layout {
         if self.worst {
             return SortKey::Worst {
                 rank: health::rank(joins.health),
-                share: self.share(row, joins.health),
+                share: self.share(row, joins),
                 name: row.meta.name.clone(),
             };
         }
@@ -520,7 +577,7 @@ impl Layout {
             ),
             generated: row.meta.generated,
             cells,
-            pods: None,
+            pods: joins.pods,
             why: None,
         }
     }

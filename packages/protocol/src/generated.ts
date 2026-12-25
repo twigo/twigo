@@ -1354,8 +1354,8 @@ groups: Array<RowGroup>,
 runs: Array<Run> | null, 
 /**
  * The largest CPU and Memory among the workloads' groups where the list
- * is grouped by Workload, else among its rows; present once the list has
- * metric columns and whenever either changes.
+ * is grouped by Workload, else among its rows; present with the first
+ * sample of any and whenever either changes.
  */
 largest: Largest | null, 
 /**
@@ -2629,7 +2629,7 @@ cells: Array<Cell>,
  */
 pods: PodCounts | null, 
 /**
- * Present where the row has a second line.
+ * Present where the row's second line speaks of a pod.
  */
 why: Why | null, };
 

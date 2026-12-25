@@ -17,7 +17,8 @@
 //!
 //! A list of a kind that owns pods also reads their pods through a [`Join`], drained at each
 //! flush after its rows (ARCHITECTURE 3.4), and says which of its rows have pods that fail or
-//! wait as the Health column. After them, since a change that lands between the two reads is
+//! wait as the Health column; a list of pods reads the ReplicaSets that own them through one,
+//! while it is grouped by workload. After them, since a change that lands between the two reads is
 //! then in what the join read: a ReplicaSet's row never takes its health from a readiness older
 //! than its own.
 //!
@@ -39,6 +40,7 @@ use twigo_ipc::{IpcError, ListBatch, ViewState};
 use crate::flush::{Batches, Running};
 use crate::hub::{Join, Shown, Subscription};
 use crate::metrics::{FIRST_ANSWER, INTERVAL, Opening, Reader};
+use crate::reasons::Reasons;
 use crate::table::Row;
 use crate::view::{QueryView, Shape, Spec};
 
@@ -94,10 +96,12 @@ impl Batcher {
         spec: Spec,
         metrics: Option<Opening>,
         join: Option<Join>,
+        reasons: Option<Box<dyn Reasons>>,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
+        let run = Run::new(source, spec, metrics, join, reasons);
         Self {
-            running: Running::spawn(item, Run::new(source, spec, metrics, join), send),
+            running: Running::spawn(item, run, send),
             newest_view: Mutex::new(0),
         }
     }
@@ -165,10 +169,19 @@ struct Run<S> {
 }
 
 impl<S: Source> Run<S> {
-    fn new(source: S, spec: Spec, opening: Option<Opening>, join: Option<Join>) -> Self {
+    fn new(
+        source: S,
+        spec: Spec,
+        opening: Option<Opening>,
+        join: Option<Join>,
+        reasons: Option<Box<dyn Reasons>>,
+    ) -> Self {
         let mut view = QueryView::new(spec);
         if join.is_some() {
             view.joining();
+        }
+        if let Some(reader) = reasons {
+            view.reasons_from(reader);
         }
         Self {
             source,
@@ -218,14 +231,23 @@ impl<S: Source> Batches for Run<S> {
     }
 
     async fn wake(&mut self) {
-        let Some(at) = self.unanswered else {
-            return std::future::pending().await;
+        let unanswered = self.unanswered;
+        let held = async {
+            match unanswered {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
         };
-        sleep_until(at).await;
-        if let Some(metrics) = &mut self.metrics {
-            metrics.want(HashSet::new());
+        tokio::select! {
+            () = held => {
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.want(HashSet::new());
+                }
+                self.view.unread();
+                self.unanswered = None;
+            }
+            () = self.view.answered() => {}
         }
-        self.unanswered = None;
     }
 
     async fn batch(&mut self, seq: u32) -> Option<ListBatch> {
@@ -252,7 +274,11 @@ impl<S: Source> Batches for Run<S> {
         } = self.source.drain_shown(all);
         self.view.apply(delta);
         if let Some(join) = &mut self.join {
-            self.view.join(join.read());
+            if self.view.reads_join() {
+                self.view.join(join.read());
+            } else {
+                join.rest();
+            }
         }
         let mut settled = true;
         if let Some(metrics) = &mut self.metrics {
@@ -271,11 +297,12 @@ impl<S: Source> Batches for Run<S> {
         }
         let batch = self.view.batch(seq, status, parts)?;
         self.first_order.shown |= batch.total > 0;
-        self.unanswered = self
+        let reads_metrics = self
             .metrics
             .as_ref()
-            .filter(|metrics| !metrics.wants().is_empty())
-            .map(|_| Instant::now() + INTERVAL);
+            .is_some_and(|metrics| !metrics.wants().is_empty());
+        self.unanswered =
+            (reads_metrics || self.view.speaks_of_pods()).then(|| Instant::now() + INTERVAL);
         Some(batch)
     }
 
@@ -300,6 +327,7 @@ mod tests {
     use std::time::Duration;
 
     use crate::flush::FLUSH;
+    use serde_json::json;
     use tokio::sync::mpsc;
     use tokio::time::{Instant, sleep};
     use twigo_ipc::{ErrorCode, Gvr, ListQuery, Part, PartState, Parts, Sort, ViewState};
@@ -308,6 +336,8 @@ mod tests {
     use super::*;
     use crate::fake::Fake;
     use crate::hub::{Hub, Query, RowFormat};
+    use crate::reasons::At;
+    use crate::reasons::testing::Told;
     use crate::request::Selectors;
     use crate::view::window_rows;
     use twigo_kinds::PODS;
@@ -356,7 +386,12 @@ mod tests {
             })
             .await
             .unwrap();
-        let query = ListQuery {
+        let spec = Spec::new("kind-test", &pods_query(namespaces)).unwrap();
+        (fake, (hub, clients), subscription, spec)
+    }
+
+    fn pods_query(namespaces: Vec<String>) -> ListQuery {
+        ListQuery {
             space: "kind-test".to_owned(),
             gvr: Gvr {
                 group: String::new(),
@@ -376,9 +411,66 @@ mod tests {
             group_by: None,
             values: None,
             annotated: false,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_wakes_its_list_and_one_left_unacknowledged_asks_about_no_pod() {
+        let fake = Fake::default();
+        fake.print_pods();
+        fake.put(
+            "",
+            "pods",
+            Some("a"),
+            json!({
+                "kind": "Pod",
+                "apiVersion": "v1",
+                "metadata": { "name": "p1", "namespace": "a", "uid": "p1" },
+                "status": { "printed": "Error" },
+            }),
+        );
+        let (fake, hub, subscription, _) = subscribed_as(fake, &["a"], RowFormat::Table).await;
+        let annotated = ListQuery {
+            annotated: true,
+            ..pods_query(vec!["a".to_owned()])
         };
-        let spec = Spec::new("kind-test", &query).unwrap();
-        (fake, (hub, clients), subscription, spec)
+        let spec = Spec::new("kind-test", &annotated).unwrap();
+        let told = Told::default();
+        let (sender, batches) = mpsc::unbounded_channel();
+        let batcher = Batcher::spawn(
+            "list",
+            subscription,
+            spec,
+            None,
+            None,
+            Some(Box::new(told.clone())),
+            move |batch| sender.send((Instant::now(), batch)).is_ok(),
+        );
+        let mut rig = Rig {
+            fake,
+            _hub: hub,
+            batcher,
+            batches,
+        };
+        rig.batcher.set_window(0, 10, false);
+        rig.until_total(1).await;
+        let asked = [("p1".to_owned(), At::Failing { restarts: 0 })];
+        assert_eq!(told.wanted(), asked);
+
+        told.say("p1", "panic: boom");
+        let answered = tokio::time::timeout(Duration::from_secs(1), rig.batches.recv());
+        let (_, answered) = answered.await.expect("a batch for the answer").unwrap();
+        let why = answered.upserts[0].why.as_ref().unwrap();
+        assert_eq!(why.said.as_deref(), Some("panic: boom"));
+
+        sleep(INTERVAL - Duration::from_secs(1)).await;
+        assert_eq!(told.wanted(), asked, "the batch may still be on its way");
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(told.wanted(), [], "a hidden window reads nothing");
+
+        rig.batcher.ack(answered.seq);
+        sleep(FLUSH * 2).await;
+        assert_eq!(told.wanted(), asked);
     }
 
     async fn unwindowed() -> Rig {
@@ -389,7 +481,7 @@ mod tests {
         (fake, hub, subscription, spec): (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec),
     ) -> Rig {
         let (sender, batches) = mpsc::unbounded_channel();
-        let batcher = Batcher::spawn("list", subscription, spec, None, None, move |batch| {
+        let batcher = Batcher::spawn("list", subscription, spec, None, None, None, move |batch| {
             sender.send((Instant::now(), batch)).is_ok()
         });
         Rig {
@@ -449,6 +541,7 @@ mod tests {
             subscription,
             spec,
             Some(opening),
+            None,
             None,
             move |batch| sender.send(batch).is_ok(),
         );

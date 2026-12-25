@@ -1,9 +1,9 @@
 //! A list read once (ARCHITECTURE 3.4): the rows of a subscription put through the query view
 //! a list's batcher uses, until every part has listed or been refused, and answered as they
 //! stand. The subscription ends with the answer, its upstreams lingering as a closed list's do.
-//! A `group_by` orders the rows by group as a list does and leaves out those of its collapsed
+//! A `group_by` orders the rows by group as a list does and leaves out those of its closed
 //! groups. It joins no metrics, so the answer has no CPU and Memory columns, and a sort by either
-//! is by Name, as by any column the list lacks.
+//! is the list's own order, as by any column the list lacks.
 //!
 //! [`paged_in`] reads a collection once in pages with clients it is given, with no hub and no
 //! watch, each page decoded as a job of a caller's [`Jobs`], [`named`] one object of a collection
