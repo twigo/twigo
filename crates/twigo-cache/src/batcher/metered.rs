@@ -711,7 +711,10 @@ async fn no_batch_has_the_metric_columns_without_the_lists_own_and_they_come_wit
                 assert!(names.contains(&"Name"), "{names:?}");
             }
             if names.contains(&"Name") {
-                assert_eq!(names, ["Name", "Namespace", "CPU", "Memory", "Age"]);
+                assert_eq!(
+                    names,
+                    ["Name", "Namespace", "CPU", "Memory", "Age", "Workload"]
+                );
                 own = true;
             }
             assert!(

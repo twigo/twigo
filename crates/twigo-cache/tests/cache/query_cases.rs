@@ -13,8 +13,8 @@ use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, Item, ListQuery, Parts, PodsJoin,
-    RowGroup, Run, Sort, ValueCount, ViewState,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, Item, Largest, ListQuery, Parts,
+    PodsJoin, RowGroup, Run, Sort, ValueCount, ViewState,
 };
 
 const CASES: &str = include_str!("../cases/query-cases.json");
@@ -26,6 +26,7 @@ struct Cases {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct List {
     name: String,
     #[serde(default)]
@@ -35,7 +36,18 @@ struct List {
     rows: Vec<CaseRow>,
     #[serde(default)]
     pods: Vec<CasePod>,
+    /// The ReplicaSets a list grouped by workload reads, after its rows.
+    #[serde(default)]
+    replica_sets: Vec<CaseReplicaSet>,
     cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct CaseReplicaSet {
+    uid: String,
+    deployment: String,
+    desired: i64,
+    ready: i64,
 }
 
 #[derive(Deserialize)]
@@ -58,9 +70,13 @@ struct CaseRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CaseOwner {
     uid: String,
     controller: bool,
+    api_version: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +118,7 @@ struct Expect {
     groups: Option<Vec<RowGroup>>,
     items: Option<Vec<Item>>,
     runs: Option<Vec<Run>>,
+    largest: Option<Largest>,
 }
 
 fn is_metric(column: &twigo_ipc::Column) -> bool {
@@ -162,10 +179,12 @@ fn row(row: &CaseRow, cells: Vec<&Value>, columns: &[Column], at: usize) -> Row 
                 .owners
                 .iter()
                 .map(|owner| {
+                    let api_version = owner.api_version.as_deref().unwrap_or("apps/v1");
+                    let kind = owner.kind.as_deref().unwrap_or("ReplicaSet");
                     Owner::new(
-                        "apps/v1".into(),
-                        "ReplicaSet".into(),
-                        owner.uid.as_str().into(),
+                        api_version.into(),
+                        kind.into(),
+                        owner.name.as_deref().unwrap_or(&owner.uid).into(),
                         owner.uid.as_str().into(),
                         owner.controller,
                     )
@@ -233,6 +252,57 @@ fn pods(list: &List, refused: &[String]) -> Delta<Row> {
                     Cell::Text(pod.status.as_str().into()),
                 ]),
             }))
+        })
+        .collect();
+    Delta::Reset {
+        rows,
+        columns: Some(columns),
+    }
+}
+
+fn replica_sets(list: &List) -> Delta<Row> {
+    let columns: Arc<[Column]> = [
+        ("Name", ColumnKind::String),
+        ("Desired", ColumnKind::Integer),
+        ("Ready", ColumnKind::Integer),
+    ]
+    .into_iter()
+    .map(|(name, kind)| Column {
+        name: name.into(),
+        kind,
+        format: "".into(),
+        priority: 0,
+        prints_duration: false,
+    })
+    .collect();
+    let rows = list
+        .replica_sets
+        .iter()
+        .map(|replica_set| {
+            Arc::new(Row {
+                meta: Meta {
+                    name: replica_set.uid.as_str().into(),
+                    namespace: None,
+                    uid: Some(replica_set.uid.as_str().into()),
+                    resource_version: "1".into(),
+                    labels: Box::default(),
+                    owners: Box::new([Owner::new(
+                        "apps/v1".into(),
+                        "Deployment".into(),
+                        replica_set.deployment.as_str().into(),
+                        replica_set.deployment.as_str().into(),
+                        true,
+                    )]),
+                    created: None,
+                    received: 0,
+                    generated: None,
+                },
+                cells: Box::new([
+                    Cell::Text(replica_set.uid.as_str().into()),
+                    Cell::Int(replica_set.desired),
+                    Cell::Int(replica_set.ready),
+                ]),
+            })
         })
         .collect();
     Delta::Reset {
@@ -358,6 +428,15 @@ fn the_query_cases_pass() {
                 rows,
                 columns: Some(Arc::clone(&columns)),
             });
+            if !list.replica_sets.is_empty() && view.reads_join() {
+                view.join(JoinRead {
+                    pods: None,
+                    replica_sets: Some(replica_sets(list)),
+                    state: PodsJoin::Read,
+                    status: ViewState::Ready,
+                    settled: true,
+                });
+            }
             if !case.refused_in.is_empty() {
                 view.join(JoinRead {
                     pods: Some(pods(list, &case.refused_in)),
@@ -403,10 +482,13 @@ fn the_query_cases_pass() {
                     .as_ref()
                     .is_some_and(|columns| *columns != names)
                 || expect.counts.is_some() && batch.counts != expect.counts
-                || query.group_by.is_some()
-                    && batch.groups != expect.groups.clone().unwrap_or_default()
+                || expect
+                    .groups
+                    .as_ref()
+                    .is_some_and(|groups| *groups != batch.groups)
                 || expect.items.as_ref().is_some_and(|wanted| wanted != items)
-                || expect.runs.is_some() && batch.runs != expect.runs;
+                || expect.runs.is_some() && batch.runs != expect.runs
+                || expect.largest.is_some() && batch.largest != expect.largest;
             if wrong {
                 failed.push(format!(
                     "{}: {}: total {}, ids {ids:?}, columns {names:?}, counts {:?}, groups {:?}, items {items:?}, runs {:?}",

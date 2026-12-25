@@ -2,6 +2,7 @@
 //! the groups and the rows, those of closed groups aside; the window over them, and the runs
 //! that say the whole of it, so that the webview knows each height before it loads.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -54,13 +55,23 @@ impl QueryView {
             return self.ungrouped();
         };
         let starts = self.groups.starts();
+        let captions = self.captions_groups();
+        let mut last = None;
         let mut sequence = Vec::new();
         for (id, group) in self.groups.shown() {
+            let workload = group.workload.as_ref();
+            if captions
+                && let Some(health) = workload.and_then(|workload| workload.health)
+                && last != Some(health)
+            {
+                sequence.push(Segment::Caption(health));
+                last = Some(health);
+            }
             let open = toggled.contains(&**id) == *closed;
             sequence.push(Segment::Group {
                 id: Arc::clone(id),
                 open,
-                lined: false,
+                lined: self.spec.annotated && workload.is_some_and(|workload| workload.lined()),
             });
             if open {
                 sequence.push(Segment::Rows {
@@ -70,6 +81,19 @@ impl QueryView {
             }
         }
         sequence
+    }
+
+    /// Whether the groups of workloads have two healths or more to caption, every one known.
+    fn captions_groups(&self) -> bool {
+        if !self.layout.captions {
+            return false;
+        }
+        let healths: HashSet<Option<RowHealth>> = self
+            .groups
+            .shown()
+            .map(|(_, group)| group.workload.as_ref().and_then(|workload| workload.health))
+            .collect();
+        healths.len() > 1 && !healths.contains(&None)
     }
 
     /// The rows in one list, those of each health after its caption where the list has them: none

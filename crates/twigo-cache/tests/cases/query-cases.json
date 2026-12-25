@@ -1,5 +1,5 @@
 {
-  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, which without a sort is the worst first of a list with a Health column, then by Name, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued. A Health column, of priority 1, says each row's health as `failing`, `pending`, `healthy` or `finished`, and counts, groups, values and sorts as text: of pods, nodes, events and releases, of `group` `helm.sh`, from the row's own cells, and of a list with `pods`, whose rows each say which row they are `of`, the list of a kind that owns pods, `failing` where a pod of the row fails, `pending` where one waits or the row's Ready is short, `finished` once a Job's Status reads Complete, else `healthy`. A case with `refusedIn` names the namespaces whose pods the cluster refused, after the rows came, while it answered in the others: their pods leave, and their rows' Health comes from their own columns alone, a Ready that is a ratio or a Job's Status that says it ended, and is empty where those say nothing, which no count counts and no value keeps.",
+  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, which without a sort is the worst first of a list with a Health column, then by Name, and the window indexes the captions, the headers of the groups and the rows of the open ones; a case with `groups` expects those groups sent, and one with `items`, `runs` or `largest` those; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued. A Health column, of priority 1, says each row's health as `failing`, `pending`, `healthy` or `finished`, and counts, groups, values and sorts as text: of pods, nodes, events and releases, of `group` `helm.sh`, from the row's own cells, and of a list with `pods`, whose rows each say which row they are `of`, the list of a kind that owns pods, `failing` where a pod of the row fails, `pending` where one waits or the row's Ready is short, `finished` once a Job's Status reads Complete, else `healthy`. A case with `refusedIn` names the namespaces whose pods the cluster refused, after the rows came, while it answered in the others: their pods leave, and their rows' Health comes from their own columns alone, a Ready that is a ratio or a Job's Status that says it ended, and is empty where those say nothing, which no count counts and no value keeps. A pods list, after them, has the Workload column, of priority 1, which says each pod's workload as `{Kind}.{group}/{namespace}/{name}`; grouped by it, a list reads the list's `replicaSets`, each with its Deployment, after its rows, and each group sent has its workload's row.",
   "context": "kind-test",
   "lists": [
     {
@@ -281,6 +281,7 @@
               "Memory",
               "Age",
               "IP",
+              "Workload",
               "Health"
             ],
             "total": 8,
@@ -584,6 +585,7 @@
               "Memory",
               "Age",
               "IP",
+              "Workload",
               "Health"
             ],
             "total": 0,
@@ -999,7 +1001,7 @@
           }
         },
         {
-          "name": "a group column the list lacks groups nothing, and collapses nothing",
+          "name": "a group column the list lacks groups nothing, and closes nothing",
           "query": {
             "groupBy": {
               "column": "Phase",
@@ -1009,6 +1011,7 @@
           },
           "window": [0, 2],
           "expect": {
+            "groups": [],
             "total": 8,
             "ids": ["kind-test/beta/api-1", "kind-test/alpha/web-2"]
           }
@@ -1025,6 +1028,7 @@
           },
           "window": [0, 50],
           "expect": {
+            "groups": [],
             "total": 4,
             "ids": [
               "kind-test/alpha/web-2",
@@ -1077,6 +1081,7 @@
               "Memory",
               "Age",
               "IP",
+              "Workload",
               "Health"
             ],
             "total": 4,
@@ -1262,6 +1267,7 @@
           },
           "window": [0, 1],
           "expect": {
+            "groups": [],
             "total": 8,
             "ids": ["kind-test/beta/api-1"],
             "counts": []
@@ -3470,6 +3476,1107 @@
               "kind-test/alpha/b",
               "kind-test/alpha/a",
               "kind-test/alpha/c"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pods",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Ready",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Status",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Restarts",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": true
+        },
+        {
+          "name": "CPU",
+          "kind": "cpu",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Memory",
+          "kind": "memory",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0,
+          "printsDuration": false
+        },
+        {
+          "name": "Node",
+          "kind": "string",
+          "priority": 1,
+          "printsDuration": false
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "shop",
+          "name": "api-7f9-a",
+          "created": "2026-01-01T10:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "7f9"
+          },
+          "cells": ["api-7f9-a", "1/1", "Running", "0", 10, 100, null, "n1"],
+          "owners": [
+            {
+              "uid": "rs-7f9",
+              "name": "api-7f9",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "api-7f9-b",
+          "created": "2026-01-01T10:05:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "7f9"
+          },
+          "cells": [
+            "api-7f9-b",
+            "0/1",
+            "CrashLoopBackOff",
+            "5 (2m ago)",
+            20,
+            200,
+            null,
+            "n2"
+          ],
+          "owners": [
+            {
+              "uid": "rs-7f9",
+              "name": "api-7f9",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "api-6c4-a",
+          "created": "2026-01-01T09:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "6c4"
+          },
+          "cells": [
+            "api-6c4-a",
+            "1/1",
+            "Running",
+            "1 (1h ago)",
+            null,
+            null,
+            null,
+            "n1"
+          ],
+          "owners": [
+            {
+              "uid": "rs-6c4",
+              "name": "api-6c4",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "web-5d8-x",
+          "created": "2026-01-01T08:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "5d8"
+          },
+          "cells": ["web-5d8-x", "1/1", "Running", "0", 50, 50, null, "n1"],
+          "owners": [
+            {
+              "uid": "rs-5d8",
+              "name": "web-5d8",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "db-0",
+          "created": "2026-01-01T07:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": ["db-0", "1/1", "Running", "0", 5, 500, null, "n2"],
+          "owners": [
+            {
+              "uid": "sts-db",
+              "name": "db",
+              "kind": "StatefulSet",
+              "apiVersion": "apps/v1",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "db-1",
+          "created": "2026-01-01T07:30:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": ["db-1", "0/1", "Pending", "0", null, null, null, "<none>"],
+          "owners": [
+            {
+              "uid": "sts-db",
+              "name": "db",
+              "kind": "StatefulSet",
+              "apiVersion": "apps/v1",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "migrate-abc",
+          "created": "2026-01-01T06:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": [
+            "migrate-abc",
+            "0/1",
+            "Completed",
+            "0",
+            null,
+            null,
+            null,
+            "n1"
+          ],
+          "owners": [
+            {
+              "uid": "job-migrate",
+              "name": "migrate",
+              "kind": "Job",
+              "apiVersion": "batch/v1",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "etcd-cp1",
+          "created": "2026-01-01T05:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": ["etcd-cp1", "1/1", "Running", "0", 30, 300, null, "cp1"],
+          "owners": [
+            {
+              "uid": "node-cp1",
+              "name": "cp1",
+              "kind": "Node",
+              "apiVersion": "v1",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "etcd-cp2",
+          "created": "2026-01-01T05:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": ["etcd-cp2", "1/1", "Running", "0", 30, 300, null, "cp2"],
+          "owners": [
+            {
+              "uid": "node-cp2",
+              "name": "cp2",
+              "kind": "Node",
+              "apiVersion": "v1",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "debug",
+          "created": "2026-01-01T11:00:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {},
+          "cells": ["debug", "1/1", "Running", "0", 1, 1, null, "n1"]
+        },
+        {
+          "namespace": "shop",
+          "name": "worker-abc-new",
+          "created": "2026-01-01T10:30:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "abc"
+          },
+          "cells": ["worker-abc-new", "1/1", "Running", "0", 2, 2, null, "n1"],
+          "owners": [
+            {
+              "uid": "rs-worker",
+              "name": "worker-abc",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "shop",
+          "name": "worker-abc-old",
+          "created": "2026-01-01T09:30:00Z",
+          "received": "2026-01-01T12:00:00Z",
+          "labels": {
+            "pod-template-hash": "abc"
+          },
+          "cells": [
+            "worker-abc-old",
+            "0/1",
+            "Error",
+            "0",
+            null,
+            null,
+            null,
+            "n2"
+          ],
+          "owners": [
+            {
+              "uid": "rs-worker",
+              "name": "worker-abc",
+              "controller": true
+            }
+          ]
+        }
+      ],
+      "replicaSets": [
+        {
+          "uid": "rs-7f9",
+          "deployment": "api",
+          "desired": 2,
+          "ready": 1
+        },
+        {
+          "uid": "rs-6c4",
+          "deployment": "api",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "uid": "rs-worker",
+          "deployment": "worker",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "cases": [
+        {
+          "name": "groups by workload stand the worst first, a caption before the groups of each health",
+          "query": {
+            "annotated": true,
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 12,
+            "ids": [
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-6c4-a",
+              "kind-test/shop/api-7f9-a",
+              "kind-test/shop/db-1",
+              "kind-test/shop/db-0",
+              "kind-test/shop/debug",
+              "kind-test/shop/etcd-cp1",
+              "kind-test/shop/etcd-cp2",
+              "kind-test/shop/web-5d8-x",
+              "kind-test/shop/worker-abc-old",
+              "kind-test/shop/worker-abc-new",
+              "kind-test/shop/migrate-abc"
+            ],
+            "items": [
+              {
+                "caption": "failing"
+              },
+              {
+                "group": "Deployment.apps/shop/api",
+                "open": true
+              },
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-6c4-a",
+              "kind-test/shop/api-7f9-a",
+              {
+                "caption": "pending"
+              },
+              {
+                "group": "StatefulSet.apps/shop/db",
+                "open": true
+              },
+              "kind-test/shop/db-1",
+              "kind-test/shop/db-0",
+              {
+                "caption": "healthy"
+              },
+              {
+                "group": "Pod./shop/debug",
+                "open": true
+              },
+              "kind-test/shop/debug",
+              {
+                "group": "Pod./shop/etcd",
+                "open": true
+              },
+              "kind-test/shop/etcd-cp1",
+              "kind-test/shop/etcd-cp2",
+              {
+                "group": "Deployment.apps/shop/web",
+                "open": true
+              },
+              "kind-test/shop/web-5d8-x",
+              {
+                "group": "Deployment.apps/shop/worker",
+                "open": true
+              },
+              "kind-test/shop/worker-abc-old",
+              "kind-test/shop/worker-abc-new",
+              {
+                "caption": "finished"
+              },
+              {
+                "group": "Job.batch/shop/migrate",
+                "open": true
+              },
+              "kind-test/shop/migrate-abc"
+            ],
+            "runs": [
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 2
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 2
+              },
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "caption",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": false,
+                "count": 1
+              }
+            ],
+            "groups": [
+              {
+                "id": "Deployment.apps/shop/api",
+                "rows": 3,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Deployment.apps/shop/api",
+                    "created": "2026-01-01T10:05:00Z",
+                    "received": "2026-01-01T12:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "api",
+                      "shop",
+                      "2/3",
+                      "CrashLoopBackOff",
+                      "6 (2m ago)",
+                      30,
+                      300,
+                      null,
+                      null,
+                      "Deployment.apps/shop/api",
+                      "failing"
+                    ],
+                    "pods": {
+                      "failing": 1,
+                      "pending": 0,
+                      "healthy": 2,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "Deployment",
+                    "namespace": "shop",
+                    "name": "api"
+                  }
+                }
+              },
+              {
+                "id": "StatefulSet.apps/shop/db",
+                "rows": 2,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "StatefulSet.apps/shop/db",
+                    "created": "2026-01-01T07:30:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "db",
+                      "shop",
+                      "1/2",
+                      "Pending",
+                      "0",
+                      5,
+                      500,
+                      null,
+                      null,
+                      "StatefulSet.apps/shop/db",
+                      "pending"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 1,
+                      "healthy": 1,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "StatefulSet",
+                    "namespace": "shop",
+                    "name": "db"
+                  }
+                }
+              },
+              {
+                "id": "Pod./shop/debug",
+                "rows": 1,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Pod./shop/debug",
+                    "created": "2026-01-01T11:00:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "debug",
+                      "shop",
+                      "1/1",
+                      "Running",
+                      "0",
+                      1,
+                      1,
+                      null,
+                      "n1",
+                      "Pod./shop/debug",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 1,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "",
+                    "version": "v1",
+                    "kind": "Pod",
+                    "namespace": "shop",
+                    "name": "debug"
+                  }
+                }
+              },
+              {
+                "id": "Pod./shop/etcd",
+                "rows": 2,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Pod./shop/etcd",
+                    "created": "2026-01-01T05:00:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "etcd",
+                      "shop",
+                      "2/2",
+                      "Running",
+                      "0",
+                      60,
+                      600,
+                      null,
+                      null,
+                      "Pod./shop/etcd",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 2,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": null
+                }
+              },
+              {
+                "id": "Deployment.apps/shop/web",
+                "rows": 1,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Deployment.apps/shop/web",
+                    "created": "2026-01-01T08:00:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "web",
+                      "shop",
+                      "1/1",
+                      "Running",
+                      "0",
+                      50,
+                      50,
+                      null,
+                      "n1",
+                      "Deployment.apps/shop/web",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 1,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "Deployment",
+                    "namespace": "shop",
+                    "name": "web"
+                  }
+                }
+              },
+              {
+                "id": "Deployment.apps/shop/worker",
+                "rows": 2,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Deployment.apps/shop/worker",
+                    "created": "2026-01-01T10:30:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "worker",
+                      "shop",
+                      "1/1",
+                      "Running",
+                      "0",
+                      2,
+                      2,
+                      null,
+                      null,
+                      "Deployment.apps/shop/worker",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 1,
+                      "finished": 1
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "Deployment",
+                    "namespace": "shop",
+                    "name": "worker"
+                  }
+                }
+              },
+              {
+                "id": "Job.batch/shop/migrate",
+                "rows": 1,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Job.batch/shop/migrate",
+                    "created": "2026-01-01T06:00:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "migrate",
+                      "shop",
+                      "0/0",
+                      "Completed",
+                      "0",
+                      null,
+                      null,
+                      null,
+                      "n1",
+                      "Job.batch/shop/migrate",
+                      "finished"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 0,
+                      "finished": 1
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "batch",
+                    "version": "v1",
+                    "kind": "Job",
+                    "namespace": "shop",
+                    "name": "migrate"
+                  }
+                }
+              }
+            ],
+            "largest": {
+              "cpu": 60,
+              "memory": 600
+            }
+          }
+        },
+        {
+          "name": "a sort by CPU orders the workloads by the sums of their pods, one without a sample last",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            },
+            "sort": {
+              "column": "CPU",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 12,
+            "ids": [
+              "kind-test/shop/etcd-cp1",
+              "kind-test/shop/etcd-cp2",
+              "kind-test/shop/web-5d8-x",
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-7f9-a",
+              "kind-test/shop/api-6c4-a",
+              "kind-test/shop/db-0",
+              "kind-test/shop/db-1",
+              "kind-test/shop/worker-abc-new",
+              "kind-test/shop/worker-abc-old",
+              "kind-test/shop/debug",
+              "kind-test/shop/migrate-abc"
+            ]
+          }
+        },
+        {
+          "name": "a sort by Restarts orders the workloads by the restarts of their pods in all",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": true,
+              "toggled": []
+            },
+            "sort": {
+              "column": "Restarts",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 12,
+            "ids": [],
+            "items": [
+              {
+                "group": "Deployment.apps/shop/api",
+                "open": false
+              },
+              {
+                "group": "Deployment.apps/shop/web",
+                "open": false
+              },
+              {
+                "group": "Deployment.apps/shop/worker",
+                "open": false
+              },
+              {
+                "group": "Job.batch/shop/migrate",
+                "open": false
+              },
+              {
+                "group": "Pod./shop/debug",
+                "open": false
+              },
+              {
+                "group": "Pod./shop/etcd",
+                "open": false
+              },
+              {
+                "group": "StatefulSet.apps/shop/db",
+                "open": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "a sort by Name orders the workloads by their names and the pods within them",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            },
+            "sort": {
+              "column": "Name",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 12,
+            "ids": [
+              "kind-test/shop/worker-abc-old",
+              "kind-test/shop/worker-abc-new",
+              "kind-test/shop/web-5d8-x",
+              "kind-test/shop/migrate-abc",
+              "kind-test/shop/etcd-cp2",
+              "kind-test/shop/etcd-cp1",
+              "kind-test/shop/debug",
+              "kind-test/shop/db-1",
+              "kind-test/shop/db-0",
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-7f9-a",
+              "kind-test/shop/api-6c4-a"
+            ]
+          }
+        },
+        {
+          "name": "closed workloads show their headers, and the toggled one its pods",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": true,
+              "toggled": ["Deployment.apps/shop/api"]
+            }
+          },
+          "window": [0, 6],
+          "expect": {
+            "total": 12,
+            "ids": [
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-6c4-a",
+              "kind-test/shop/api-7f9-a"
+            ],
+            "items": [
+              {
+                "group": "Deployment.apps/shop/api",
+                "open": true
+              },
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/api-6c4-a",
+              "kind-test/shop/api-7f9-a",
+              {
+                "group": "StatefulSet.apps/shop/db",
+                "open": false
+              },
+              {
+                "group": "Pod./shop/debug",
+                "open": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "a workload's row is of its pods, those values drop included",
+          "query": {
+            "annotated": true,
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            },
+            "values": {
+              "column": "Status",
+              "values": ["Error"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/shop/worker-abc-old"],
+            "items": [
+              {
+                "group": "Deployment.apps/shop/worker",
+                "open": true
+              },
+              "kind-test/shop/worker-abc-old"
+            ],
+            "runs": [
+              {
+                "of": "group",
+                "lined": false,
+                "count": 1
+              },
+              {
+                "of": "row",
+                "lined": true,
+                "count": 1
+              }
+            ],
+            "groups": [
+              {
+                "id": "Deployment.apps/shop/worker",
+                "rows": 1,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Deployment.apps/shop/worker",
+                    "created": "2026-01-01T10:30:00Z",
+                    "received": "1970-01-01T00:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "worker",
+                      "shop",
+                      "1/1",
+                      "Running",
+                      "0",
+                      2,
+                      2,
+                      null,
+                      null,
+                      "Deployment.apps/shop/worker",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 1,
+                      "finished": 1
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "Deployment",
+                    "namespace": "shop",
+                    "name": "worker"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "values on Health keep the pods of their own health, whatever their workload's",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            },
+            "values": {
+              "column": "Health",
+              "values": ["failing"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": [
+              "kind-test/shop/api-7f9-b",
+              "kind-test/shop/worker-abc-old"
+            ],
+            "items": [
+              {
+                "group": "Deployment.apps/shop/api",
+                "open": true
+              },
+              "kind-test/shop/api-7f9-b",
+              {
+                "group": "Deployment.apps/shop/worker",
+                "open": true
+              },
+              "kind-test/shop/worker-abc-old"
+            ]
+          }
+        },
+        {
+          "name": "a workload's row is of the pods the text keeps",
+          "query": {
+            "groupBy": {
+              "column": "Workload",
+              "closed": false,
+              "toggled": []
+            },
+            "text": "6c4"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/shop/api-6c4-a"],
+            "groups": [
+              {
+                "id": "Deployment.apps/shop/api",
+                "rows": 1,
+                "counts": [],
+                "workload": {
+                  "row": {
+                    "id": "Deployment.apps/shop/api",
+                    "created": "2026-01-01T09:00:00Z",
+                    "received": "2026-01-01T12:00:00.000Z",
+                    "generated": null,
+                    "cells": [
+                      "api",
+                      "shop",
+                      "1/1",
+                      "Running",
+                      "1 (1h ago)",
+                      null,
+                      null,
+                      null,
+                      "n1",
+                      "Deployment.apps/shop/api",
+                      "healthy"
+                    ],
+                    "pods": {
+                      "failing": 0,
+                      "pending": 0,
+                      "healthy": 1,
+                      "finished": 0
+                    },
+                    "why": null
+                  },
+                  "object": {
+                    "group": "apps",
+                    "version": "v1",
+                    "kind": "Deployment",
+                    "namespace": "shop",
+                    "name": "api"
+                  }
+                }
+              }
             ]
           }
         }

@@ -808,7 +808,8 @@ impl Core {
         let metrics = spec
             .metrics()
             .map(|kind| self.metrics_opening(&context, kind));
-        let through = Through::of(&query.gvr.group, &query.gvr.resource);
+        let through = Through::of(&query.gvr.group, &query.gvr.resource)
+            .or_else(|| spec.is_pods().then_some(Through::Owners));
         let query = rows_of(context, query);
         let rows = self.hub.rows(query.clone()).await?;
         let join = through.map(|through| self.hub.join(&query, through));

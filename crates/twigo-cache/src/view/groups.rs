@@ -1,7 +1,7 @@
 //! The groups of a grouped view. The index keeps the rows of each group together under the
 //! group's id, byte by byte, which never changes, so a group that moves among the shown groups
 //! re-places none of its rows. The order they show in is kept apart, and a group takes its place
-//! in it anew once for all the changes of its rows since it last did.
+//! in it anew, and a workload's its row, once for all the changes of its rows since it last did.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use super::index::{by_key, uncount};
 use super::sort::{SortKey, natural};
+use super::workload::Summary;
+use crate::store::RowKey;
 
 /// Where a group stands among those shown: by a sort key, then by its id.
 #[derive(Debug, Clone)]
@@ -20,6 +22,17 @@ pub(super) struct Place {
 }
 
 impl Place {
+    /// The place by a sort key in the query's direction, an empty one last where `empty_last`
+    /// says so.
+    pub(super) fn new(key: SortKey, id: &Arc<str>, descending: bool, empty_last: bool) -> Self {
+        Self {
+            key,
+            id: Arc::clone(id),
+            descending,
+            empty_last,
+        }
+    }
+
     /// The place of a group of a column's value: in the natural order of the values, the empty
     /// value last.
     pub(super) fn of_value(id: &Arc<str>) -> Self {
@@ -28,12 +41,7 @@ impl Place {
         } else {
             SortKey::Text((**id).into())
         };
-        Self {
-            key,
-            id: Arc::clone(id),
-            descending: false,
-            empty_last: true,
-        }
+        Self::new(key, id, false, true)
     }
 }
 
@@ -65,6 +73,10 @@ pub(super) struct Group {
     /// Those the values keep.
     pub(super) rows: u32,
     pub(super) counts: HashMap<Arc<str>, u32>,
+    /// Of a workload's group, every row of it, the values' aside, of which its row is made.
+    pub(super) members: HashSet<RowKey>,
+    /// A workload's row and what goes with it, once settled.
+    pub(super) workload: Option<Box<Summary>>,
     place: Option<Place>,
 }
 
@@ -91,17 +103,33 @@ impl Groups {
         &self.by_id[id]
     }
 
-    pub(super) fn add(&mut self, id: &Arc<str>, kept: bool, count: Option<&Arc<str>>) {
+    /// Counts a row into the group `id`, and takes it as a `member` of a workload's.
+    pub(super) fn add(
+        &mut self,
+        id: &Arc<str>,
+        kept: bool,
+        count: Option<&Arc<str>>,
+        member: Option<&RowKey>,
+    ) {
         let group = self.by_id.entry(Arc::clone(id)).or_default();
         group.tracked += 1;
         group.rows += u32::from(kept);
         if let Some(count) = count {
             *group.counts.entry(Arc::clone(count)).or_default() += 1;
         }
+        if let Some(member) = member {
+            group.members.insert(member.clone());
+        }
         self.dirty.insert(Arc::clone(id));
     }
 
-    pub(super) fn remove(&mut self, id: &Arc<str>, kept: bool, count: Option<&Arc<str>>) {
+    pub(super) fn remove(
+        &mut self,
+        id: &Arc<str>,
+        kept: bool,
+        count: Option<&Arc<str>>,
+        member: &RowKey,
+    ) {
         let Some(group) = self.by_id.get_mut(id) else {
             return;
         };
@@ -110,17 +138,40 @@ impl Groups {
         if let Some(count) = count {
             uncount(&mut group.counts, count);
         }
+        group.members.remove(member);
         self.dirty.insert(Arc::clone(id));
     }
 
-    /// Takes the groups whose rows changed to their places, which `place` says of one that has
-    /// rows, and drops those that hold none.
-    pub(super) fn settle(&mut self, mut place: impl FnMut(&Arc<str>) -> Place) {
+    /// A row of the group `id` changed where it is, so the group's sums may have.
+    pub(super) fn touch(&mut self, id: &Arc<str>) {
+        self.dirty.insert(Arc::clone(id));
+    }
+
+    /// Every group takes its place anew at the next [`Groups::settle`], in an order whose places
+    /// may compare otherwise than those it had.
+    pub(super) fn unsettle(&mut self) {
+        self.order.clear();
+        for (id, group) in &mut self.by_id {
+            group.place = None;
+            self.dirty.insert(Arc::clone(id));
+        }
+    }
+
+    /// Takes the groups whose rows changed to their places, and a workload's to its row, which
+    /// `place` says of one that has rows, and drops those that hold none.
+    pub(super) fn settle(
+        &mut self,
+        mut place: impl FnMut(&Arc<str>, &Group) -> (Place, Option<Box<Summary>>),
+    ) {
         for id in self.dirty.drain() {
             let Some(group) = self.by_id.get_mut(&id) else {
                 continue;
             };
-            let now = (group.rows > 0).then(|| place(&id));
+            let (now, workload) = match (group.rows > 0).then(|| place(&id, group)) {
+                Some((place, workload)) => (Some(place), workload),
+                None => (None, None),
+            };
+            group.workload = workload;
             if group.place != now {
                 if let Some(held) = group.place.take() {
                     self.order.remove(&held);

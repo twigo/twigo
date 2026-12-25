@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
-use twigo_ipc::{PodsJoin, RowHealth};
+use twigo_ipc::{PodCounts, PodsJoin, RowHealth};
 use twigo_kinds::pod;
 
 use super::QueryView;
-use crate::hub::JoinRead;
-use crate::owners::{Changed, Owners, Standing};
+use crate::hub::{Delta, JoinRead};
+use crate::owners::{Changed, Owners, Standing, controller};
 use crate::store::RowKey;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
@@ -197,13 +197,23 @@ pub(super) struct Pods {
 }
 
 impl QueryView {
-    /// The list joins the pods of its rows, as a Health column laid out when its columns come:
-    /// called on a view that holds none yet.
+    /// The list joins the pods of its rows, as a Health column laid out when its columns come,
+    /// or of a pods list the ReplicaSets of its pods, which it says nothing of: called on a view
+    /// that holds none yet.
     pub fn joining(&mut self) {
+        if self.spec.is_pods() {
+            return;
+        }
         self.pods = Some(Pods {
             owners: Owners::default(),
             state: PodsJoin::Read,
         });
+    }
+
+    /// Whether the list reads what it joins now: a pods list only while it is grouped by
+    /// workload.
+    pub fn reads_join(&self) -> bool {
+        !self.spec.is_pods() || self.spec.groups_by_workload()
     }
 
     /// Whether the list reads the pods of its rows, and why not, as the webview is told.
@@ -248,10 +258,40 @@ impl QueryView {
         }
     }
 
+    /// How the pods of a row of a kind with pods stand: those ready healthy, of the missing as
+    /// many failing as fail, and the rest pending; none where it wants none.
+    pub(super) fn pods_of(&self, row: &Row) -> Option<PodCounts> {
+        let pods = self.pods.as_ref()?;
+        let (ready, wanted) = self.layout.wanted(row)?;
+        if wanted == 0 {
+            return None;
+        }
+        let tally = row
+            .meta
+            .uid
+            .as_deref()
+            .and_then(|uid| pods.owners.tally(uid));
+        let missing = wanted.saturating_sub(ready);
+        let failing = u64::from(tally.map_or(0, |tally| tally.failing)).min(missing);
+        let count = |pods: u64| u32::try_from(pods).unwrap_or(u32::MAX);
+        Some(PodCounts {
+            failing: count(failing),
+            pending: count(missing - failing),
+            healthy: count(ready),
+            finished: 0,
+        })
+    }
+
     /// What its pods and ReplicaSets changed: the rows whose workloads' pods now say another
     /// health are placed again, and every row where whether and where the pods are read changed,
     /// the column coming or going with it.
     pub fn join(&mut self, read: JoinRead) {
+        if self.spec.is_pods() {
+            if let Some(delta) = &read.replica_sets {
+                self.follow(delta);
+            }
+            return;
+        }
         let Some(pods) = &mut self.pods else {
             return;
         };
@@ -268,6 +308,8 @@ impl QueryView {
             self.rebuild();
             return;
         }
+        // A row's pod counts change with its tally, its health and its place staying.
+        self.dirty |= !changed.is_empty();
         for uid in changed {
             let key = RowKey::Uid(uid);
             let Some(tracked) = self.rows.get(&key) else {
@@ -278,11 +320,53 @@ impl QueryView {
             if tracked.health == health && tracked.lined == lined {
                 continue;
             }
-            let row = Arc::clone(&tracked.row);
-            let sample = self.remove(&key);
-            self.insert(row, sample);
-            self.dirty = true;
+            self.place_one(&key);
         }
+    }
+
+    /// Takes in what changed in the ReplicaSets of a pods list grouped by workload: the pods of
+    /// those that came, went, or changed their controller or whether they replace are placed
+    /// again.
+    fn follow(&mut self, delta: &Delta<Row>) {
+        let named: Vec<Box<str>> = match delta {
+            Delta::Reset { .. } => self.made.keys().cloned().collect(),
+            Delta::Changed { upserted, removed } => upserted
+                .iter()
+                .filter_map(|row| row.meta.uid.as_deref())
+                .chain(removed.iter().filter_map(|key| match key {
+                    RowKey::Uid(uid) => Some(&**uid),
+                    RowKey::Name { .. } => None,
+                }))
+                .filter(|uid| self.made.contains_key(*uid))
+                .map(Box::from)
+                .collect(),
+        };
+        let said = |view: &Self, uid: &str| {
+            view.replica_sets.replica_set(uid).map(|row| {
+                let of = controller(&row.meta).map(str::to_owned);
+                (of, view.replica_sets.complete(uid))
+            })
+        };
+        let before: Vec<_> = named.iter().map(|uid| said(self, uid)).collect();
+        self.replica_sets.replica_sets(delta);
+        for (uid, before) in named.iter().zip(before) {
+            if said(self, uid) != before {
+                let keys: Vec<RowKey> = self.made[uid].iter().cloned().collect();
+                for key in keys {
+                    self.place_one(&key);
+                }
+            }
+        }
+    }
+
+    fn place_one(&mut self, key: &RowKey) {
+        let Some(tracked) = self.rows.get(key) else {
+            return;
+        };
+        let row = Arc::clone(&tracked.row);
+        let sample = self.remove(key);
+        self.insert(row, sample);
+        self.dirty = true;
     }
 }
 

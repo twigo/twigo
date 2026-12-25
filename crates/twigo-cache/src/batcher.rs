@@ -17,7 +17,8 @@
 //!
 //! A list of a kind that owns pods also reads their pods through a [`Join`], drained at each
 //! flush after its rows (ARCHITECTURE 3.4), and says which of its rows have pods that fail or
-//! wait as the Health column. After them, since a change that lands between the two reads is
+//! wait as the Health column; a list of pods reads the ReplicaSets that own them through one,
+//! while it is grouped by workload. After them, since a change that lands between the two reads is
 //! then in what the join read: a ReplicaSet's row never takes its health from a readiness older
 //! than its own.
 //!
@@ -252,7 +253,11 @@ impl<S: Source> Batches for Run<S> {
         } = self.source.drain_shown(all);
         self.view.apply(delta);
         if let Some(join) = &mut self.join {
-            self.view.join(join.read());
+            if self.view.reads_join() {
+                self.view.join(join.read());
+            } else {
+                join.rest();
+            }
         }
         let mut settled = true;
         if let Some(metrics) = &mut self.metrics {

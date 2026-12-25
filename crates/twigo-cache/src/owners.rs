@@ -275,6 +275,13 @@ impl Owners {
         self.replica_sets.rows.get(uid).map(|row| &**row)
     }
 
+    /// Whether the ReplicaSet with `uid` says that all the replicas it wants are ready, so that
+    /// it replaced the pods of its that fail.
+    pub fn complete(&self, uid: &str) -> bool {
+        self.replica_set(uid)
+            .is_some_and(|row| self.replica_sets.complete(row))
+    }
+
     /// The revision a Deployment's controller numbered the ReplicaSet of `replica_set` by.
     pub fn revision(&self, replica_set: &Row) -> Option<u64> {
         self.replica_sets.revision(replica_set)
@@ -512,7 +519,7 @@ pub fn controller(meta: &Meta) -> Option<&str> {
     controlling(meta).map(|owner| &*owner.uid)
 }
 
-fn controlling(meta: &Meta) -> Option<&Owner> {
+pub(crate) fn controlling(meta: &Meta) -> Option<&Owner> {
     meta.owners.iter().find(|owner| owner.controller)
 }
 

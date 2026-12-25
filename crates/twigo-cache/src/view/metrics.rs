@@ -1,10 +1,10 @@
 //! The metrics a list of pods or nodes joins to its rows: each row reads the sample of its
 //! namespace and name.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use twigo_ipc::MetricsState;
+use twigo_ipc::{Largest, MetricsState};
 
 use super::QueryView;
 use super::sequence::Shown;
@@ -19,7 +19,69 @@ pub(super) struct Metrics {
     pub(super) names: HashMap<Box<str>, HashMap<Box<str>, RowKey>>,
 }
 
+/// The samples of the kept rows, by how many have each, which say the largest.
+#[derive(Default)]
+pub(super) struct Used {
+    cpu: BTreeMap<i64, u32>,
+    memory: BTreeMap<i64, u32>,
+}
+
+impl Used {
+    pub(super) fn add(&mut self, sample: Option<&Sample>) {
+        if let Some(sample) = sample {
+            *self.cpu.entry(sample.cpu).or_default() += 1;
+            *self.memory.entry(sample.memory).or_default() += 1;
+        }
+    }
+
+    pub(super) fn remove(&mut self, sample: Option<&Sample>) {
+        let Some(sample) = sample else {
+            return;
+        };
+        for (held, value) in [
+            (&mut self.cpu, sample.cpu),
+            (&mut self.memory, sample.memory),
+        ] {
+            if let Some(count) = held.get_mut(&value) {
+                *count -= 1;
+                if *count == 0 {
+                    held.remove(&value);
+                }
+            }
+        }
+    }
+
+    fn largest(&self) -> Option<Largest> {
+        Some(Largest {
+            cpu: *self.cpu.last_key_value()?.0,
+            memory: *self.memory.last_key_value()?.0,
+        })
+    }
+}
+
 impl QueryView {
+    /// The largest CPU and the largest Memory among the workloads of a list grouped by workload,
+    /// else among its rows; none without the metric columns.
+    pub(super) fn largest(&self) -> Option<Largest> {
+        if !self.layout.metrics {
+            return None;
+        }
+        if !self.layout.by_workload {
+            return self.used.largest();
+        }
+        self.groups
+            .shown()
+            .filter_map(|(_, group)| group.workload.as_ref()?.sample.as_ref())
+            .map(|sample| Largest {
+                cpu: sample.cpu,
+                memory: sample.memory,
+            })
+            .reduce(|a, b| Largest {
+                cpu: a.cpu.max(b.cpu),
+                memory: a.memory.max(b.memory),
+            })
+    }
+
     pub fn sorts_by_metric(&self) -> bool {
         self.layout.sort_metric
     }
@@ -56,8 +118,8 @@ impl QueryView {
         self.spec.cluster_wide = false;
     }
 
-    /// The namespaces of the window's rows, or every one of the list when it is sorted by a
-    /// metric, which for a list of all namespaces adds the cluster: one request, with the
+    /// The namespaces of the window's rows and workloads, or every one of the list when it is
+    /// sorted by a metric, which for a list of all namespaces adds the cluster: one request, with the
     /// namespaces to fall back on when it is refused (ARCHITECTURE 3.6).
     pub fn wants(&mut self, reading: bool) -> HashSet<Scope> {
         self.settle();
@@ -77,7 +139,11 @@ impl QueryView {
                 .into_iter()
                 .filter_map(|shown| match shown {
                     Shown::Row(entry) => self.rows[&entry.row].row.meta.namespace.as_deref(),
-                    Shown::Caption(_) | Shown::Group { .. } => None,
+                    Shown::Group { id, .. } => {
+                        let workload = self.groups.get(id).workload.as_ref()?;
+                        workload.row.meta.namespace.as_deref()
+                    }
+                    Shown::Caption(_) => None,
                 })
                 .collect()
         };
@@ -174,6 +240,13 @@ impl QueryView {
             return;
         }
         self.dirty = true;
+        if tracked.kept {
+            self.used.remove(tracked.sample.as_deref());
+            self.used.add(sample.as_deref());
+        }
+        if let Some(group) = &tracked.group {
+            self.groups.touch(group);
+        }
         tracked.sample = sample;
         if !self.layout.sort_metric {
             return;

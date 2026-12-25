@@ -17,16 +17,18 @@ mod layout;
 mod metrics;
 mod sequence;
 mod sort;
+mod workload;
 
 #[cfg(test)]
 use std::cell::Cell as Counter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexset::BTreeSet;
 
 use crate::hub::Delta;
 use crate::metrics::Sample;
+use crate::owners::Owners;
 use crate::store::RowKey;
 use crate::table::Row;
 
@@ -35,7 +37,7 @@ use groups::Groups;
 use health::Pods;
 use index::{Entry, Tracked};
 use layout::Layout;
-use metrics::Metrics;
+use metrics::{Metrics, Used};
 
 pub use filter::{DfaFilter, TextFilter};
 pub use labels::Selector;
@@ -85,6 +87,11 @@ pub struct QueryView {
     metrics: Option<Metrics>,
     /// What a list that joins the pods of its rows knows of them.
     pods: Option<Pods>,
+    /// The ReplicaSets a pods list grouped by workload joins, empty otherwise.
+    replica_sets: Owners,
+    /// By the uid of their ReplicaSet, the rows of a list grouped by workload that have one.
+    made: HashMap<Box<str>, HashSet<RowKey>>,
+    used: Used,
     /// Rows that entered the index without a sample since `sample_entered` last ran.
     entered: Vec<RowKey>,
     /// After a change of text the view holds no row and no index, only the samples its rows had,
@@ -112,6 +119,9 @@ impl QueryView {
             view: 0,
             metrics: None,
             pods: None,
+            replica_sets: Owners::default(),
+            made: HashMap::new(),
+            used: Used::default(),
             entered: Vec::new(),
             awaiting: None,
             dirty: true,
@@ -170,6 +180,9 @@ impl QueryView {
         let again =
             old.text != shape.text || (shape.text.is_some() && old.choices != shape.choices);
         self.spec.shape = shape;
+        if !self.reads_join() {
+            self.replica_sets = Owners::default();
+        }
         let layout = self.layout();
         let held = std::mem::replace(&mut self.layout, layout);
         if again {

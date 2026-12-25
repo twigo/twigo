@@ -5,14 +5,17 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, Item, ListBatch, ListedRows, MetricsState, Parts, PodsJoin, RowGroup, RowHealth,
-    RowId, Run, ValueCount, ViewState,
+    self as ipc, Item, Largest, ListBatch, ListedRows, MetricsState, Parts, PodCounts, PodsJoin,
+    RowGroup, RowHealth, RowId, Run, ValueCount, ViewState,
 };
 
 #[cfg(test)]
 use super::COMPUTES;
 use super::QueryView;
+use super::index::Entry;
+use super::layout::Joins;
 use super::sequence::Shown;
+use super::workload::Workload;
 use crate::table::Row;
 
 /// What the webview holds: the last batches' window, rows, groups and counts.
@@ -26,6 +29,7 @@ pub(super) struct Sent {
     /// Those the window shows.
     pub(super) groups: HashMap<Arc<str>, RowGroup>,
     runs: Option<Vec<Run>>,
+    largest: Option<Largest>,
     pub(super) total: u32,
     status: Option<ViewState>,
     parts: Option<Parts>,
@@ -39,6 +43,9 @@ struct SentRow {
     row: Arc<Row>,
     usage: Option<(i64, i64)>,
     health: Option<RowHealth>,
+    pods: Option<PodCounts>,
+    /// The workload of a pod grouped by it, which its ReplicaSet's row can change.
+    workload: Option<Arc<str>>,
 }
 
 impl QueryView {
@@ -69,8 +76,22 @@ impl QueryView {
             id: id.to_owned(),
             rows: group.rows,
             counts: sorted(&group.counts),
-            workload: None,
+            workload: group.workload.as_ref().map(|workload| ipc::Workload {
+                row: self.layout.wire_row(&workload.row, workload.joins(id), id),
+                object: workload.object.clone(),
+            }),
         }
+    }
+
+    fn wire(&self, entry: &Entry) -> ipc::Row {
+        let tracked = &self.rows[&entry.row];
+        let workload = self.workload_of(&tracked.row);
+        let joins = Joins {
+            workload: workload.as_deref(),
+            pods: self.pods_of(&tracked.row),
+            ..tracked.joins()
+        };
+        self.layout.wire_row(&tracked.row, joins, &entry.id)
     }
 
     /// The matching rows from `range.start` up to `range.end` of those the sequence holds, which
@@ -79,11 +100,7 @@ impl QueryView {
         self.settle();
         self.rows_in(&self.sequence(), range)
             .into_iter()
-            .map(|entry| {
-                let tracked = &self.rows[&entry.row];
-                self.layout
-                    .wire_row(&tracked.row, tracked.joins(), &entry.id)
-            })
+            .map(|entry| self.wire(entry))
             .collect()
     }
 
@@ -126,6 +143,7 @@ impl QueryView {
             .is_none_or(|sent| *sent != self.layout.wire);
         if columns_changed {
             self.sent.rows.clear();
+            self.sent.groups.clear();
         }
         self.settle();
         let sequence = self.sequence();
@@ -162,21 +180,27 @@ impl QueryView {
                 .sample
                 .as_deref()
                 .map(|sample| (sample.cpu, sample.memory));
+            let pods = self.pods_of(&tracked.row);
+            let workload = tracked.group.as_ref().filter(|_| self.layout.by_workload);
             let same = self.sent.rows.get(&entry.id).is_some_and(|sent| {
                 unchanged(&sent.row, &tracked.row)
                     && sent.usage == usage
                     && sent.health == tracked.health
+                    && sent.pods == pods
+                    && sent.workload.as_ref() == workload
+                    && (!self.spec.is_pods()
+                        || Workload::of(&sent.row.meta, &self.replica_sets)
+                            == Workload::of(&tracked.row.meta, &self.replica_sets))
             });
             if !same {
-                upserts.push(
-                    self.layout
-                        .wire_row(&tracked.row, tracked.joins(), &entry.id),
-                );
+                upserts.push(self.wire(entry));
             }
             let sent = SentRow {
                 row: Arc::clone(&tracked.row),
                 usage,
                 health: tracked.health,
+                pods,
+                workload: workload.cloned(),
             };
             rows.insert(Arc::clone(&entry.id), sent);
         }
@@ -186,6 +210,8 @@ impl QueryView {
         let counts = self.counts();
         let counts_changed = first || counts != self.sent.counts;
         let parts_changed = self.sent.parts.as_ref() != Some(&parts);
+        let largest = self.largest();
+        let largest_changed = largest.is_some() && largest != self.sent.largest;
         let metrics = self.metrics_state();
         let metrics_changed = metrics != self.sent.metrics;
         let joined = self.joined().cloned();
@@ -196,6 +222,7 @@ impl QueryView {
             && !counts_changed
             && changed_groups.is_empty()
             && !runs_changed
+            && !largest_changed
             && !parts_changed
             && !metrics_changed
             && !joined_changed
@@ -220,7 +247,7 @@ impl QueryView {
             counts: if counts_changed { counts.clone() } else { None },
             groups: changed_groups,
             runs: runs_changed.then(|| runs.clone()),
-            largest: None,
+            largest: largest.filter(|_| largest_changed),
             metrics: metrics.filter(|_| metrics_changed),
             joined: joined.clone().filter(|_| joined_changed),
         };
@@ -232,6 +259,7 @@ impl QueryView {
             rows,
             groups,
             runs: Some(runs),
+            largest,
             total,
             status: Some(status),
             parts: Some(parts),

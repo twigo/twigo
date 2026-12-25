@@ -126,6 +126,15 @@ impl Rig {
     }
 
     fn reshape(&mut self, view: u32, query: &ListQuery) -> Option<ListBatch> {
+        self.reshape_with(view, query, |_, _| None)
+    }
+
+    fn reshape_with(
+        &mut self,
+        view: u32,
+        query: &ListQuery,
+        held: impl Fn(&str, &str) -> Option<Arc<Sample>>,
+    ) -> Option<ListBatch> {
         let shape = Shape::new(&SetView {
             id: ipc::SubscriptionId(0),
             view,
@@ -138,7 +147,7 @@ impl Rig {
         })
         .unwrap();
         let all = self.view.reshape(view, shape);
-        self.flush_from(all, |_, _| None)
+        self.flush_from(all, held)
     }
 
     fn flush_from(
@@ -383,6 +392,7 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
             "Restarts",
             "Age",
             "IP",
+            "Workload",
             "Health"
         ]
     );
@@ -435,6 +445,7 @@ fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
             "Restarts",
             "Age",
             "IP",
+            "Workload",
             "Health"
         ]
     );
@@ -1222,17 +1233,21 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             continue;
         }
         let health = layout.health.and_then(|from| from.own(row));
-        let texts = layout.text.iter().map(|&at| layout.text(row, health, at));
+        let joins = Joins {
+            health,
+            ..Joins::default()
+        };
+        let texts = layout.text.iter().map(|&at| layout.text(row, joins, at));
         if spec.shape.text.as_ref().is_some_and(|t| !t.keeps(texts)) {
             continue;
         }
         let count = layout
             .count
-            .map(|at| layout.text(row, health, at).into_owned());
+            .map(|at| layout.text(row, joins, at).into_owned());
         let group = layout
             .group
             .as_ref()
-            .map(|(at, ..)| layout.text(row, health, *at).into_owned());
+            .map(|(at, ..)| layout.text(row, joins, *at).into_owned());
         if let Some(count) = &count {
             *counts.entry(count.clone()).or_default() += 1;
         }
@@ -1243,7 +1258,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             }
         }
         if let Some((at, values)) = &layout.values
-            && !values.contains(&*layout.text(row, health, *at))
+            && !values.contains(&*layout.text(row, joins, *at))
         {
             continue;
         }
@@ -1255,10 +1270,6 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             row.meta.namespace.as_deref().unwrap(),
             row.meta.name
         );
-        let joins = Joins {
-            health,
-            ..Joins::default()
-        };
         kept.push((group, layout.sort_key(row, joins), id, health));
     }
     kept.sort_by(|(g, a, x, _), (h, b, y, _)| {
@@ -1361,6 +1372,7 @@ struct Mirror {
     rows: HashMap<String, Vec<ipc::Cell>>,
     groups: HashMap<String, RowGroup>,
     runs: Vec<Run>,
+    largest: Option<ipc::Largest>,
 }
 
 impl Mirror {
@@ -1389,6 +1401,7 @@ impl Mirror {
         if let Some(runs) = batch.runs {
             self.runs = runs;
         }
+        self.largest = batch.largest.or(self.largest);
     }
 }
 
@@ -1560,8 +1573,10 @@ fn random_change_sets(
                 let key = id.trim_start_matches("kind-test/");
                 let row = &rows[key];
                 let health = rig.view.layout.health.and_then(|from| from.own(row));
+                let workload = rig.view.workload_of(row);
                 let joins = Joins {
                     health,
+                    workload: workload.as_deref(),
                     ..Joins::default()
                 };
                 let wire = rig.view.layout.wire_row(row, joins, id);
@@ -1657,6 +1672,7 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
             "Memory",
             "Age",
             "IP",
+            "Workload",
             "Health"
         ],
         "just before Age"
@@ -1990,6 +2006,7 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
                 "Memory",
                 "Age",
                 "IP",
+                "Workload",
                 "Health"
             ],
             "with the server's, just before Age"
@@ -2022,3 +2039,5 @@ fn a_node_list_reads_the_one_scope_of_nodes() {
     rig.view.set_api(served());
     assert_eq!(rig.view.wants(true), HashSet::from([Scope::Cluster]));
 }
+
+mod workloads;

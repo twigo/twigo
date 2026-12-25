@@ -14,6 +14,7 @@ use super::groups::Place;
 use super::health;
 use super::layout::{Joins, Layout};
 use super::sort::{SortKey, natural};
+use super::workload::{Summary, replica_set};
 use crate::metrics::Sample;
 use crate::store::RowKey;
 use crate::table::Row;
@@ -98,10 +99,10 @@ pub(super) struct Tracked {
     pub(super) health: Option<RowHealth>,
     /// What it is counted under, one text for every row counted so.
     count: Option<Arc<str>>,
-    group: Option<Arc<str>>,
+    pub(super) group: Option<Arc<str>>,
     /// It has a second line: an annotated list's row that fails or waits and speaks of it.
     pub(super) lined: bool,
-    kept: bool,
+    pub(super) kept: bool,
     /// Its place in the index, of a kept row in a view that has one.
     pub(super) entry: Option<Box<Entry>>,
 }
@@ -111,6 +112,7 @@ impl Tracked {
         Joins {
             sample: self.sample.as_deref(),
             health: self.health,
+            ..Joins::default()
         }
     }
 }
@@ -125,6 +127,8 @@ impl QueryView {
         self.groups.clear();
         self.healths = Default::default();
         self.lined.clear();
+        self.made.clear();
+        self.used = Default::default();
     }
 
     /// From here on the view keeps its rows in order, and what a window reads of them.
@@ -164,8 +168,10 @@ impl QueryView {
         }
     }
 
-    /// Orders the rows it holds anew, which counts, groups and keeps as before.
+    /// Orders the rows it holds anew, which counts, groups and keeps as before, and the groups
+    /// that stand by the sort.
     pub(super) fn order_again(&mut self) {
+        self.groups.unsettle();
         let Some(index) = &mut self.index else {
             return;
         };
@@ -191,6 +197,12 @@ impl QueryView {
         INSERTS.with(|inserts| inserts.set(inserts.get() + 1));
         let health = self.health_of(&row);
         let lined = self.spec.annotated && self.second_line(&row, health);
+        let workload = self.workload_of(&row);
+        let joins = Joins {
+            health,
+            workload: workload.as_deref(),
+            ..Joins::default()
+        };
         let layout = &self.layout;
         if let Some(labels) = &self.spec.labels
             && !labels.matches(&row.meta.labels)
@@ -211,12 +223,12 @@ impl QueryView {
                 layout
                     .text
                     .iter()
-                    .map(|&at| layout.filtered(&row, health, at)),
+                    .map(|&at| layout.filtered(&row, joins, at)),
             )
         {
             return;
         }
-        let count = layout.counted(&row, health).map(|text| {
+        let count = layout.counted(&row, joins).map(|text| {
             let text = match self.counts.get_key_value(&*text) {
                 Some((held, _)) => Arc::clone(held),
                 None => text.into(),
@@ -225,21 +237,28 @@ impl QueryView {
             text
         });
         let kept = match &layout.values {
-            Some((at, values)) => values.contains(&*layout.text(&row, health, *at)),
+            Some((at, values)) => values.contains(&*layout.text(&row, joins, *at)),
             None => true,
         };
         let group = layout
             .group
             .as_ref()
-            .map(|(at, ..)| self.groups.id(&layout.text(&row, health, *at)));
+            .map(|(at, ..)| self.groups.id(&layout.text(&row, joins, *at)));
+        let key = RowKey::of(&row.meta);
         if let Some(group) = &group {
-            self.groups.add(group, kept, count.as_ref());
+            let member = layout.by_workload.then_some(&key);
+            self.groups.add(group, kept, count.as_ref(), member);
+        }
+        if layout.by_workload
+            && let Some(uid) = replica_set(&row.meta)
+        {
+            self.made.entry(uid.into()).or_default().insert(key.clone());
         }
         self.kept += u32::from(kept);
         if kept {
             self.healths[usize::from(health::rank(health))] += 1;
+            self.used.add(sample.as_deref());
         }
-        let key = RowKey::of(&row.meta);
         let mut tracked = Tracked {
             row,
             sample,
@@ -291,13 +310,22 @@ impl QueryView {
         self.kept -= u32::from(tracked.kept);
         if tracked.kept {
             self.healths[usize::from(health::rank(tracked.health))] -= 1;
+            self.used.remove(tracked.sample.as_deref());
+        }
+        if let Some(uid) = replica_set(&tracked.row.meta)
+            && let Some(keys) = self.made.get_mut(uid)
+        {
+            keys.remove(key);
+            if keys.is_empty() {
+                self.made.remove(uid);
+            }
         }
         if let Some(value) = &tracked.count {
             uncount(&mut self.counts, value);
         }
         if let Some(group) = &tracked.group {
             self.groups
-                .remove(group, tracked.kept, tracked.count.as_ref());
+                .remove(group, tracked.kept, tracked.count.as_ref(), key);
         }
         if let (Some(index), Some(entry)) = (&mut self.index, &tracked.entry) {
             index.remove(&**entry);
@@ -308,9 +336,26 @@ impl QueryView {
         tracked.sample
     }
 
-    /// Takes the groups whose rows changed to their places among those shown.
+    /// Takes the groups whose rows changed to their places among those shown, and makes the
+    /// rows of those of workloads.
     pub(super) fn settle(&mut self) {
-        self.groups.settle(Place::of_value);
+        let Self {
+            groups,
+            rows,
+            replica_sets,
+            layout,
+            ..
+        } = self;
+        groups.settle(|id, group| {
+            if !layout.by_workload {
+                return (Place::of_value(id), None);
+            }
+            let pods: Vec<&Tracked> = group.members.iter().map(|key| &rows[key]).collect();
+            let summary = Summary::of(&pods, replica_sets, &layout.server);
+            let key = layout.sort_key(&summary.row, summary.joins(id));
+            let place = Place::new(key, id, layout.descending, layout.sort_metric);
+            (place, Some(Box::new(summary)))
+        });
     }
 }
 

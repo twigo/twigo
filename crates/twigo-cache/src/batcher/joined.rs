@@ -9,7 +9,7 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
-use twigo_ipc::{ColumnKind, ErrorCode, Gvr, ListQuery, PodsJoin, ValueCount, ViewState};
+use twigo_ipc::{ColumnKind, ErrorCode, Grouping, Gvr, ListQuery, PodsJoin, ValueCount, ViewState};
 use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS};
 use twigo_kube::client::{Budgets, Clients};
 
@@ -17,6 +17,7 @@ use super::*;
 use crate::fake::Fake;
 use crate::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use crate::request::Selectors;
+use crate::view::Shape;
 
 const NAMESPACE: &str = "payments";
 
@@ -215,6 +216,7 @@ struct Joined {
     joined: Option<PodsJoin>,
     status: Option<ViewState>,
     total: u32,
+    groups: Vec<String>,
 }
 
 fn rows_of(query: &ListQuery) -> Query {
@@ -261,7 +263,7 @@ impl Joined {
         rows: Subscription<Row>,
         query: &ListQuery,
     ) -> Self {
-        let through = Through::of(&query.gvr.group, &query.gvr.resource).unwrap();
+        let through = Through::of(&query.gvr.group, &query.gvr.resource).unwrap_or(Through::Owners);
         let (sender, batches) = mpsc::unbounded_channel();
         let batcher = Batcher::spawn(
             "list",
@@ -282,6 +284,7 @@ impl Joined {
             joined: None,
             status: None,
             total: 0,
+            groups: Vec::new(),
         }
     }
 
@@ -295,6 +298,9 @@ impl Joined {
                 self.joined = batch.joined.or(self.joined.take());
                 self.status = Some(batch.status);
                 self.total = batch.total;
+                if !batch.groups.is_empty() {
+                    self.groups = batch.groups.into_iter().map(|group| group.id).collect();
+                }
             }
         };
         tokio::time::timeout(Duration::from_secs(600), waited)
@@ -558,6 +564,40 @@ async fn a_list_shares_the_upstreams_of_its_pods_with_the_list_of_pods() {
     assert_eq!(list.hub.upstreams("pods"), 1);
     assert_eq!(list.hub.subscribers("pods"), 2);
     drop(again);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pods_list_reads_replica_sets_only_while_it_is_grouped_by_workload() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut pods = query("", "pods", &[NAMESPACE]);
+    pods.count_by = None;
+    let mut list = Joined::open(fake, Budgets::default(), pods).await;
+    list.until(|list| list.status == Some(ViewState::Ready) && list.total == 7)
+        .await;
+    assert_eq!(list.hub.subscribers("replicasets"), 0);
+
+    let grouped = Shape::of(|view| {
+        view.group_by = Some(Grouping {
+            column: "Workload".to_owned(),
+            closed: true,
+            toggled: Vec::new(),
+        });
+    });
+    list.batcher.set_view(1, grouped);
+    list.until(|list| {
+        list.groups
+            == [
+                "Deployment.apps/payments/checkout-api",
+                "Deployment.apps/payments/search",
+            ]
+    })
+    .await;
+    assert_eq!(list.hub.subscribers("replicasets"), 1);
+
+    list.batcher.set_view(2, Shape::of(|_| ()));
+    list.until(|list| list.hub.subscribers("replicasets") == 0)
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
