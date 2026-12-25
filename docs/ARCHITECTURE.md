@@ -1856,7 +1856,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   Pod and node lists of a context that serves the Metrics API (3.6) also get CPU and Memory, of priority 0, just before the Age column, whose cells are numbers the webview prints as kubectl does.
   Each kind keeps a preset for every space: the columns the user showed or hid by name from the head of the actions column (a column nobody chose for follows its priority), the widths they dragged or fitted, and the column the rows are grouped by.
 - What a column does is data in `packages/kube`, a rule by kind, then by name, then by `group/resource/column`: its cell, starting width, alignment, whether its text cells are secondary and read in support, whether rows group by it, which way its first click sorts, the tone of its abnormal values, where it goes as the list narrows, and whether a hovered row's icons may lie over it.
-  Columns keep their widths, numbers and ratios aligned to the end; a double click on a header's edge fits the column to what it shows.
+  Columns keep their widths, numbers and ratios aligned to the end; a double click on a header's edge fits the column to what it shows, and never under the room its pods' shares or its track take while it shows them.
   A column of names or of plain texts grows from its width to what the texts it has drawn ask, up to 340 px and a name's to 200 px at least, while the list has free room and the user has not sized it, and is measured anew as the list's text, health, namespaces or grouping change (`packages/kube/src/list/mosts.ts`); a column that fills, an event's Message, takes all the room there is.
   What none takes stays free at the rows' end, before the actions, so a wide window leaves the columns beside the name they speak of.
   As a list editor's grid narrows these columns first give up what they grew, the name's down to its starting width of 160 px, beside the chevron and the icon it may have; then columns leave one at a time, by their rule's drop order, until the rest fit ([decision](decisions/parts-give-way-by-width.md)).
@@ -1964,7 +1964,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   `⌘⌫` deletes the marked rows while there are marks, else the selected one.
   These are ordinary commands with keybindings, so users can remap them.
 - Changed cells flash briefly: the cell's background starts at the `--flash` tint and fades out over 1 s, as the opacity of a layer behind the text, which runs on the compositor and leaves the page asleep ([bench](bench.md#the-visible-window)).
-  Pods flashes for the cells it draws, a workload's Ready and a pod's Status, and for nothing else.
+  Pods flashes as the cells it draws from change, a workload's Ready and a pod's Status and Ready, and for nothing else.
   A batch that changes more than 8 rows flashes nothing, so a rollout does not strobe the table.
   `list.flash` in `settings.json` (4.8) turns it off, and the system's reduced-motion preference cuts it to 0.01 ms, as it cuts every animation (`packages/ui/src/styles/index.css`).
 - CPU and Memory are measures, not states (3.6): a track of 36 px, in the list editor, filled to the measure's share of the largest in the list, `largest` (3.4), so that rows compare at a glance, and end-aligned numbers as `kubectl top` prints them, CPU in whole millicores rounded up (`12m`) and memory in whole Mi rounded down (`34Mi`), and a quiet dash for a row without a sample, never zero.

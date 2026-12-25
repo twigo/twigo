@@ -59,7 +59,7 @@ import { inText, kindIcon, singularTitle } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
-import { cellsOf, objectOfRow } from "../selection";
+import { cellsOf, objectOfRow, type Selected } from "../selection";
 import type { ListServices } from "../services";
 import { objectUri, type ListInput } from "../uri";
 import { useVisible } from "../useVisible";
@@ -102,6 +102,12 @@ const startsShown = ({
   priority: number;
   rule: ColumnRule;
 }) => priority === 0 && !rule.startHidden;
+
+/** The workload a pod's row is of, as the list says it. */
+function workloadOver(selected: Selected): string | undefined {
+  const over = cellsOf(selected)(WORKLOAD_COLUMN);
+  return typeof over === "string" ? over : undefined;
+}
 
 /**
  * A list editor's rows (ARCHITECTURE 4.4): the editor's state and its
@@ -290,7 +296,7 @@ function Grid({
     [every, grouped, tree, chosenByName],
   );
   // A feed's own order is noted nowhere when its column leaves.
-  const podsDrawn = every.some(({ name }) => name === PODS_COLUMN);
+  const podsDrawn = every.some(({ pods }) => pods !== undefined);
   const sort = sortOf();
   const sorted = useMemo(
     () =>
@@ -622,9 +628,11 @@ function Grid({
     if (!changed || !current || another) return;
     const { reveal: _, sought, ...kept } = current;
     const next = { ...kept, columns: snapshot.columns, row: live };
-    const over = sought && cellsOf(next)(WORKLOAD_COLUMN);
-    if (typeof over === "string") states.openWorkload(uri, over);
-    selection.set(uri, next);
+    const over = sought && workloadOver(next);
+    if (over) states.openWorkload(uri, over);
+    // Its pods go to the Rollout that owns it, if one does, once its row is read.
+    const moves = over && over.startsWith("ReplicaSet.apps/");
+    selection.set(uri, { ...next, ...(moves && { sought }) });
   }, [
     changed,
     another,
@@ -720,6 +728,21 @@ function Grid({
       />
     );
 
+  const parent = tree && current ? workloadOver(current) : undefined;
+  const toggle = (group: string) => {
+    if (!sought) {
+      states.toggleGroup(uri, group);
+      return;
+    }
+    // All are open for the pod gone to, which the person waits for no longer.
+    const { sought: _, ...kept } = current;
+    states.openOnly(
+      uri,
+      [...snapshot.groups.keys()].filter((each) => each !== group),
+    );
+    selection.set(uri, kept);
+  };
+
   const Icon = kindIcon(gvr);
   const things = inText(title);
   const filtered = text !== "" || picked !== undefined;
@@ -747,7 +770,7 @@ function Grid({
       onSort={(sort) => {
         states.setSort(
           uri,
-          sort?.column === PODS_COLUMN
+          sort && podsDrawn && sort.column === PODS_COLUMN
             ? { ...sort, column: READY_COLUMN }
             : (sort ?? undefined),
         );
@@ -768,7 +791,7 @@ function Grid({
       )}
       onToggle={(id) => {
         const group = groupOf(id);
-        if (group !== undefined) states.toggleGroup(uri, group);
+        if (group !== undefined) toggle(group);
       }}
       {...(speaks !== undefined && {
         onEnter: (_: string, listed: Listed) => {
@@ -779,15 +802,19 @@ function Grid({
         current &&
         (current.object ? groupItemId(current.row.id) : current.row.id)
       }
+      selectedParent={parent && groupItemId(parent)}
       onSelect={(_, listed) => {
         select(listed);
       }}
       onActivate={(id, listed) => {
         const group = groupOf(id);
         // A row that opens no object, such as static pods of one name, opens.
-        if (group !== undefined && !subjectOf(listed))
-          states.toggleGroup(uri, group);
-        else onActivate();
+        if (group !== undefined && !subjectOf(listed)) toggle(group);
+        else {
+          // One that opened no object when the cursor came to it.
+          if (!current) select(listed);
+          onActivate();
+        }
       }}
       onOpen={(_, listed) => {
         select(listed);

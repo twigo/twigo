@@ -88,10 +88,10 @@ export function changesPods(
   column: string,
   workload: boolean,
 ): boolean {
-  if (column === READY_COLUMN) return true;
-  return isPods(gvr)
-    ? column === STATUS_COLUMN && !workload
-    : column === wanted(gvr)?.over;
+  if (isPods(gvr))
+    return column === READY_COLUMN || (column === STATUS_COLUMN && !workload);
+  const pods = wanted(gvr);
+  return pods !== undefined && [READY_COLUMN, pods.over].includes(column);
 }
 
 function wanted(gvr: Gvr) {

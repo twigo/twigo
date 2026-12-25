@@ -114,6 +114,11 @@ export class ListStates {
     if (!this.#get(uri).toggled.has(group)) this.toggleGroup(uri, group);
   }
 
+  /** These workloads are open and every other is closed. */
+  openOnly(uri: string, groups: Iterable<string>): void {
+    this.#update(uri, { toggled: new Set(groups) });
+  }
+
   detailsTab(uri: string): ObjectTab {
     return this.#get(uri).details;
   }

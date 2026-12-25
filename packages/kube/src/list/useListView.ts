@@ -161,6 +161,7 @@ export function useListView(
   const setReads = useCallback(({ metrics, seen }: ListReads) => {
     reads.current = { metrics, seen };
     newest.current?.setReads(reads.current);
+    current.current?.view.setReads(reads.current);
   }, []);
 
   const snapshot = useSyncExternalStore(

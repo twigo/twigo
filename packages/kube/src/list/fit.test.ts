@@ -182,3 +182,17 @@ test("a Pods column too narrow for its shares holds the ratio alone, and one the
   expect(podsOf(narrow)).toEqual({ width: 88, bare: true });
   expect(narrow.widths).toEqual({ Pods: 88 });
 });
+
+test("a Pods column made wider never leaves a list that a narrower one stays in", () => {
+  const drawn = [100, 219, 221, 237, 238, 260].map(
+    (Pods) => podsOf(fitted(400, { Pods })).width,
+  );
+  expect(drawn).not.toContain(undefined);
+});
+
+test("a fit of a Pods column keeps the room of the shares it shows, and none where it shows the ratio alone", () => {
+  const fits = (room: number) =>
+    fitted(room).gridColumns.find(({ id }) => id === "Pods")?.fits;
+  expect(fits(1000)).toBe(238);
+  expect(fits(300)).toBeUndefined();
+});

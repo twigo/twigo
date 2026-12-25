@@ -31,7 +31,7 @@ function fitColumns<C extends Candidate>(
 } {
   const besideOf = (column: C) => {
     const { beside } = column;
-    return beside && widthOf(column) >= beside.least
+    return beside && widthOf(column) > beside.narrow
       ? {
           name: `beside ${String(beside.drop)}`,
           width: widthOf(column) - beside.narrow,
@@ -72,7 +72,9 @@ function fitColumns<C extends Candidate>(
         column,
         ...(merged && { merged }),
         width: widthOf(column) - left,
-        bare: column.beside !== undefined && (!beside || left > 0),
+        bare:
+          column.beside !== undefined &&
+          (left > 0 || widthOf(column) < column.beside.least),
       };
     });
   return { columns, gone };
@@ -138,6 +140,7 @@ export function fitGrid<C extends ShownColumn>({
       id: column.name,
       title: column.rule.title ?? column.name,
       width: drawn.get(column.name) ?? column.rule.width,
+      ...(column.beside && !column.bare && { fits: column.beside.least }),
       fill: column.rule.grow,
       ...(column.rule.wraps && { wraps: true }),
       align: column.rule.align,

@@ -122,6 +122,8 @@ interface GridProps<R, G> {
   readonly endRoom?: number;
   /** The selected row; the cursor follows it when it changes. */
   readonly selected: string | undefined;
+  /** The row that the selected one is a child of, whether or not the selected one is loaded. */
+  readonly selectedParent?: string | undefined;
   readonly onSelect: (id: string, row: R) => void;
   /** A click or Enter on a row. */
   readonly onActivate: (id: string, row: R) => void;
@@ -245,6 +247,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     tree = false,
     endRoom = 0,
     selected,
+    selectedParent,
     onSelect,
     onActivate,
     onEnter,
@@ -347,6 +350,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   const latest = useRef({
     element,
     cursor,
+    selectedParent,
     length,
     item,
     indexOf,
@@ -368,6 +372,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     latest.current = {
       element,
       cursor,
+      selectedParent,
       length,
       item,
       indexOf,
@@ -489,15 +494,13 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       },
       toggle(id) {
         setWanted(undefined);
-        const { item: at, element: grid, onToggle: toggle } = latest.current;
-        const index = cursorAt();
-        const from = index < 0 ? undefined : at(index);
+        const { element: grid, onToggle: toggle } = latest.current;
+        // As its children go, the selected row among them.
         const parent =
-          from?.type === "row" && from.child
-            ? at(Math.max(reach(latest.current, index, -1, true), 0))
+          latest.current.selectedParent === id
+            ? latest.current.item(latest.current.indexOf(id))
             : undefined;
-        // As its children go, the cursor's row among them.
-        if (parent?.id === id) latest.current.land(parent);
+        if (parent) latest.current.land(parent);
         // The button took the focus, and goes with its row as the window moves on.
         grid?.focus({ preventScroll: true });
         toggle?.(id);
@@ -507,7 +510,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       },
       pressed: (id) => firstPress.current === id,
     }),
-    [cursorAt],
+    [],
   );
 
   const controller = useMemo<ListController>(() => {
@@ -901,7 +904,11 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
               })
             }
             onFit={() => {
-              if (element) onResize?.(column.id, fitWidth(element, column.id));
+              if (element)
+                onResize?.(
+                  column.id,
+                  Math.max(fitWidth(element, column.id), column.fits ?? 0),
+                );
             }}
           />
         ))}

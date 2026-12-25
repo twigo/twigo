@@ -337,25 +337,20 @@ test("no grouping is offered beside Workload, and a person who takes it gets the
   expect(fake.requests("list_set_view").slice(-1)[0]?.groupBy).toBeNull();
 });
 
-test.each([
-  ["", GATEWAY],
-  [
-    ", which only a list that reads the pod's ReplicaSet can name",
-    "ReplicaSet.apps/payments/payment-gateway-7cc94bdd97",
-  ],
-])("going to a pod opens the workload over it%s", async (_, said) => {
-  const fake = grouped();
-  const found = PODS[GATEWAY]?.[0];
-  if (!found) throw new Error("no pod");
+const REPLICA_SET = "ReplicaSet.apps/payments/payment-gateway-7cc94bdd97";
+const under = (workload: string, pod: Row): Row => ({
+  ...pod,
+  cells: pod.cells.map((cell) => (cell === GATEWAY ? workload : cell)),
+});
+
+const [CRASHED] = PODS[GATEWAY] ?? [];
+if (!CRASHED) throw new Error("no pod");
+
+async function goTo(fake: FakeBackend, found: Row) {
   fake.reply("list_query", () => ({
     total: 1,
     columns: [...COLUMNS],
-    rows: [
-      {
-        ...found,
-        cells: found.cells.map((cell) => (cell === GATEWAY ? said : cell)),
-      },
-    ],
+    rows: [found],
     counts: null,
     status: { state: "ready" },
     parts: { count: 1, unready: [], omitted: 0 },
@@ -377,6 +372,85 @@ test.each([
     );
   });
   await settle();
+}
+
+const toggledIn = (fake: FakeBackend) =>
+  fake.requests("list_set_view").slice(-1)[0]?.groupBy;
+
+test("a pod gone to stays in sight as its ReplicaSet turns out to be of a Rollout", async () => {
+  const rollout = "Rollout.argoproj.io/payments/payment-gateway";
+  let over = REPLICA_SET;
+  const fake = serving(createFake());
+  const say = (groupBy: ListQuery["groupBy"]) => {
+    const [group] = GROUPS;
+    if (!group?.workload) throw new Error("no workload");
+    const { object, row: of } = group.workload;
+    const batch = sequence(groupBy, [
+      { ...group, id: over, workload: { object, row: { ...of, id: over } } },
+    ]);
+    const open = groupBy?.closed === groupBy?.toggled.includes(over);
+    const pods = open ? (PODS[GATEWAY] ?? []) : [];
+    fake.stream("list_subscribe").push({
+      ...batch,
+      window: {
+        start: 0,
+        items: [{ group: over, open }, ...pods.map(({ id }) => id)],
+      },
+      upserts: pods.map((each) => under(over, each)),
+      runs: [
+        { of: "group", lined: true, count: 1 },
+        ...(open
+          ? [{ of: "row" as const, lined: false, count: pods.length }]
+          : []),
+      ],
+    });
+  };
+  fake.reply("list_subscribe", ({ groupBy }) => {
+    queueMicrotask(() => {
+      say(groupBy);
+    });
+    return 1;
+  });
+  fake.reply("list_set_view", ({ groupBy }) => {
+    queueMicrotask(() => {
+      say(groupBy);
+    });
+    return null;
+  });
+  fake.reply("list_set_window", () => null);
+  await goTo(fake, under(REPLICA_SET, CRASHED));
+  expect(named("7cc94bdd97-2dffx").getAttribute("aria-selected")).toBe("true");
+  over = rollout;
+  act(() => {
+    say(fake.stream("list_subscribe").request.groupBy);
+  });
+  await settle();
+  expect(named("7cc94bdd97-2dffx").getAttribute("aria-selected")).toBe("true");
+  expect(toggledIn(fake)?.toggled).toContain(rollout);
+});
+
+test("closing a workload while the pod gone to has not come closes it, and leaves the others open", async () => {
+  const fake = grouped();
+  await goTo(
+    fake,
+    pod(GATEWAY, "payments", "payment-gateway-gone", "Running", null),
+  );
+  expect(rows()).toHaveLength(7);
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Collapse" }),
+  );
+  expect(toggledIn(fake)).toEqual({
+    column: "Workload",
+    closed: true,
+    toggled: [APISERVER],
+  });
+});
+
+test.each([
+  ["", GATEWAY],
+  [", which only a list that reads the pod's ReplicaSet can name", REPLICA_SET],
+])("going to a pod opens the workload over it%s", async (_, said) => {
+  await goTo(grouped(), under(said, CRASHED));
   expect(named("7cc94bdd97-2dffx").getAttribute("aria-selected")).toBe("true");
   expect(rows()).toHaveLength(5);
   expect(
@@ -503,6 +577,36 @@ test("closing the workload over the selected pod selects the workload, so the ke
   expect(run.mock.calls[0]?.[0]).toMatchObject({
     targets: [{ gvr: { resource: "deployments" }, name: "payment-gateway" }],
   });
+});
+
+test("closing the workload over the selected pod selects the workload though the pod is out of the loaded rows", async () => {
+  const fake = grouped();
+  await openList(fake);
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Expand" }),
+  );
+  const last = rows()[3];
+  if (!last) throw new Error("no pod");
+  await click(last);
+  act(() => {
+    fake.stream("list_subscribe").push(
+      listBatch({
+        total: 5,
+        window: {
+          start: 0,
+          items: [{ group: GATEWAY, open: true }, CRASHED.id],
+        },
+        upserts: [CRASHED],
+        groups: [...GROUPS],
+      }),
+    );
+  });
+  await settle();
+  expect(cursorName()).toBeUndefined();
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Collapse" }),
+  );
+  expect(cursorName()).toBe("payment-gateway");
 });
 
 test("the arrows pass over a row that opens no object, and Right opens it", async () => {

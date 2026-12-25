@@ -169,4 +169,24 @@ test("Pods flashes for the cells it draws: a workload's ratio and not its status
   );
   expect(daemonSets.of("wants")?.has("Pods")).toBe(true);
   expect(daemonSets.of("has")?.has("Pods")).toBe(false);
+
+  const others = new FlashTracker({
+    group: "example.com",
+    version: "v1",
+    resource: "podsets",
+  });
+  others.record(
+    {
+      ...INITIAL_SNAPSHOT,
+      seq: 1,
+      columns: ["Ready", "Pods"].map((name) => ({
+        name,
+        kind: "string",
+        priority: 0,
+      })),
+      changed: new Map([["set", [0]]]),
+    },
+    0,
+  );
+  expect([...(others.of("set")?.keys() ?? [])]).toEqual(["Ready"]);
 });

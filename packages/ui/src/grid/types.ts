@@ -5,6 +5,8 @@ export interface GridColumn {
   readonly title: string;
   /** The least width in px, and the starting one, until the user drags or fits it. */
   readonly width: number;
+  /** What a double click on its edge leaves it at the least, whatever its cells show. */
+  readonly fits?: number;
   /**
    * The widest it grows to from `width` while the grid has the room: what its
    * content asks, which its owner works out. What no column takes stays free at

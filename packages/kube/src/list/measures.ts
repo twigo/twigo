@@ -69,7 +69,7 @@ export function readColumns(
   }).filter(
     ([name, shown]) =>
       !measured.has(name) &&
-      name !== PODS_COLUMN &&
+      !(name === PODS_COLUMN && pods.length > 0) &&
       !(shown && pods.includes(name)),
   );
   return text !== "" && choices.length > 0 ? Object.fromEntries(choices) : null;

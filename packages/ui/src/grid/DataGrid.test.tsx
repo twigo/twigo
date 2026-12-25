@@ -872,6 +872,14 @@ test("a header is a column header with a button that sorts, and a double click o
   expect(handlers.onResize).toHaveBeenCalledWith("Name", expect.any(Number));
 });
 
+test("a double click on a column's edge leaves it what it fits at the least", () => {
+  const { handlers } = grid({
+    columns: [{ id: "Name", title: "Name", width: 300, fits: 238 }],
+  });
+  fireEvent.doubleClick(screen.getByRole("separator", { name: "Resize Name" }));
+  expect(handlers.onResize).toHaveBeenCalledWith("Name", 238);
+});
+
 test("the titles of a grid that is neither sorted nor sized are words, with no button and no edge", () => {
   render(
     <DataGrid<Pod, string>
@@ -1530,7 +1538,10 @@ test("closing the parent of the cursor's row selects the parent, and closing ano
   const closed = TREE.filter(
     (item) => item.type !== "row" || item.child !== true,
   ).map((item) => (item.id === "web" ? { ...item, open: false } : item));
-  const { handlers, controller, rerender } = tree({ selected: "web-2" });
+  const { handlers, controller, rerender } = tree({
+    selected: "web-2",
+    selectedParent: "web",
+  });
   const close = (name: string, label: string) => {
     fireEvent.click(
       within(rowNamed(name)).getByRole("button", { name: label }),

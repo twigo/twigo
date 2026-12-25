@@ -8,7 +8,7 @@ const NAME_LEAST = 200;
 const MOST = 340;
 
 /** Where the font of the names and that of the other texts is read. */
-const DRAWN = { name: "[data-name]", text: "[role=gridcell]" } as const;
+const DRAWN = { name: "[data-name]", text: "[data-fit]" } as const;
 type Face = keyof typeof DRAWN;
 type Fonts = Readonly<Partial<Record<Face, Font>>>;
 
