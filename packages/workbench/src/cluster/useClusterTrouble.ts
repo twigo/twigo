@@ -17,14 +17,13 @@ export function clusterTrouble(
   const [first, ...more] = active.contexts;
   const own = more.length === 0 ? first : undefined;
   const followed = own !== undefined && credentials.context === own;
-  const { auth, asking } = credentials.forLine;
   return troubleOf({
     auth: followed
       ? credentials.answered
-        ? auth
+        ? credentials.auth
         : undefined
       : { state: "none" },
-    asking: followed && asking,
+    asking: followed && credentials.asking,
     context: own === undefined ? undefined : catalog.find(own),
     failure: spaceStatus.get(space)?.failure,
   });

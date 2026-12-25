@@ -103,7 +103,7 @@ async function lined({
     </ClusterLine>,
     { wrapper: inWorkbench(workbench) },
   );
-  if (opens) await wait(150);
+  if (opens) await settles();
   const reaches = (next: SpaceConnection) => {
     now = next;
     act(() => {
@@ -150,6 +150,7 @@ function held(fake: FakeBackend) {
 }
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const settles = () => wait(200);
 const line = () => screen.queryByRole("region");
 const named = (name: string) => screen.queryByRole("region", { name });
 const button = (name: string) => screen.getByRole("button", { name });
@@ -184,11 +185,12 @@ test("a failed plugin's line is a region named by why, with its fix, which Copy 
 test("a view that opens says what it holds before the line says that it holds nothing", async () => {
   const connection = lost(REFUSED);
   const { workbench, rereads } = await lined({ connection, opens: false });
-  await wait(149);
+  await wait(199);
   expect(line()).toBeNull();
   expect(screen.getByText("said above")).toBeTruthy();
   expect(workbench.spaceStatus.line).toBeDefined();
   rereads("kept");
+  await wait(1);
   expect(
     named("Not signed in. Nothing here is newer than 21:58."),
   ).toBeTruthy();
@@ -208,6 +210,7 @@ test("a plugin asked again leaves the line as it was until its run ends", async 
   act(() => {
     push("prod-eu", using(AWS, exited));
   });
+  await settles();
   expect(named("aws gave no credentials.")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toMatch(/no change\.$/);
 });
@@ -250,8 +253,10 @@ test("over rows that stay the title says how old they are", async () => {
   const { reaches, rereads } = await lined({ auth: { state: "none" } });
   expect(line()).toBeNull();
   reaches(lost(REFUSED));
+  await settles();
   expect(named("The cluster does not accept your credentials.")).toBeTruthy();
   rereads("kept");
+  await settles();
   expect(
     named("Not signed in. Nothing here is newer than 21:58."),
   ).toBeTruthy();
@@ -263,7 +268,8 @@ test("over rows that stay a connection that fails is said once it has lasted 5 s
   await wait(4_900);
   expect(line()).toBeNull();
   expect(screen.getByText("said here")).toBeTruthy();
-  await wait(200);
+  await wait(100);
+  await settles();
   expect(
     named("The cluster does not answer. Nothing here is newer than 21:58."),
   ).toBeTruthy();
@@ -279,6 +285,7 @@ test.each<[string, typeof REFUSED, Holds]>([
 ])("%s is said at once", async (_, failure, holds) => {
   const { reaches } = await lined({ holds });
   reaches(lost(failure));
+  await settles();
   expect(line()).not.toBeNull();
 });
 
@@ -287,8 +294,11 @@ test("the line comes and goes by itself, and the view under it stays as it was",
   const filter = screen.getByRole("textbox", { name: "Filter" });
   fireEvent.change(filter, { target: { value: "api" } });
   reaches(lost(REFUSED));
+  await settles();
+  expect(line()).not.toBeNull();
   expect(screen.getByRole("textbox", { name: "Filter" })).toBe(filter);
   reaches({ tone: "ok", label: "Connected" });
+  await settles();
   expect(line()).toBeNull();
   expect(screen.getByRole("textbox", { name: "Filter" })).toBe(filter);
   expect(filter).toHaveProperty("value", "api");
@@ -298,6 +308,7 @@ test("Try again asks the cluster at once, and says when it tried once the answer
   const { fake, reaches } = await lined();
   const answer = held(fake);
   reaches(lost(UNREACHED));
+  await settles();
   fireEvent.click(button("Try again"));
   expect(fake.requests("context_retry")).toEqual(["prod-eu"]);
   await wait(2_000);
@@ -308,6 +319,7 @@ test("Try again asks the cluster at once, and says when it tried once the answer
   expect(told()).toBe("Tried at 21:58:02, no change.");
   reaches({ tone: "ok", label: "Connected" });
   reaches(lost(UNREACHED));
+  await settles();
   expect(told()).toBe("");
 });
 
@@ -315,6 +327,7 @@ test("a try the cluster takes says nothing of no change while the views catch up
   const { fake, reaches } = await lined();
   const answer = held(fake);
   reaches(lost(UNREACHED));
+  await settles();
   fireEvent.click(button("Try again"));
   answer();
   await wait(1_000);
@@ -326,12 +339,14 @@ test("the line stays while a try is out, though nothing fails for that moment", 
   const { fake, reaches } = await lined();
   const answer = held(fake);
   reaches(lost(UNREACHED));
+  await settles();
   fireEvent.click(button("Try again"));
   reaches({ tone: "warn", label: "Connecting" });
   await wait(5_000);
   expect(line()).not.toBeNull();
   answer();
   await wait(0);
+  await settles();
   expect(line()).toBeNull();
 });
 
@@ -346,16 +361,27 @@ test("the foot says nothing of the credentials while the line does", async () =>
   expect(screen.getByText("Signing in…")).toBeTruthy();
 });
 
-test("a run that gave a credential still reads as running for 500 ms", async () => {
+test("the line says nothing that lasts less than 200 ms", async () => {
   const { push, reaches, workbench } = await lined({
     auth: using(AZURE, running(DEVICE_CODE)),
   });
-  reaches(lost(REFUSED));
+  const says = "Finish signing in in your browser.";
   act(() => {
     push("prod-eu", using(AZURE, ready()));
   });
-  await wait(499);
-  expect(workbench.spaceStatus.line).toBe("Finish signing in in your browser.");
+  await wait(50);
+  reaches(lost(REFUSED));
+  await wait(50);
+  act(() => {
+    push("prod-eu", using(AZURE, running(DEVICE_CODE)));
+  });
+  await wait(1_000);
+  expect(named(says)).toBeTruthy();
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  await wait(199);
+  expect(workbench.spaceStatus.line).toBe(says);
   await wait(1);
   expect(workbench.spaceStatus.line).toBe(
     "The cluster does not accept what kubelogin gave.",
@@ -364,7 +390,7 @@ test("a run that gave a credential still reads as running for 500 ms", async () 
 
 test("a plugin that signs nobody in has a line with Cancel once it has run 5 s", async () => {
   const { fake } = await lined({ auth: using(AWS, running()), opens: false });
-  await wait(4_999);
+  await wait(5_199);
   expect(line()).toBeNull();
   await wait(1);
   expect(named("aws has not answered yet.")?.textContent).toContain(
@@ -377,11 +403,12 @@ test("a plugin that signs nobody in has a line with Cancel once it has run 5 s",
 test("while Try again is busy with such a plugin the line turns into that one after 5 s", async () => {
   const { push, reaches } = await lined({ auth: using(AWS, exited) });
   reaches(lost(wire("credentials.plugin-failed", "aws exited with 255")));
+  await settles();
   fireEvent.click(button("Try again"));
   act(() => {
     push("prod-eu", using(AWS, running()));
   });
-  await wait(4_999);
+  await wait(5_199);
   expect(named("aws gave no credentials.")).toBeTruthy();
   await wait(1);
   expect(named("aws has not answered yet.")).toBeTruthy();
@@ -396,12 +423,13 @@ test("a button of the line that goes hands on the focus it held, and the whole l
   act(() => {
     push("prod-eu", using(AZURE, running(DEVICE_CODE)));
   });
+  await settles();
   expect(left).toHaveBeenCalledTimes(1);
   button("Cancel").focus();
   act(() => {
     push("prod-eu", using(AZURE, ready()));
   });
-  await wait(500);
+  await settles();
   expect(line()).toBeNull();
   expect(left).toHaveBeenCalledTimes(2);
   document.removeEventListener("focusout", left);
@@ -421,7 +449,7 @@ test("there is no line in a hidden editor, and none over a view that reads no cl
       </EditorShownContext.Provider>,
       { wrapper: inWorkbench(workbench) },
     );
-    await wait(150);
+    await settles();
     expect(line()).toBeNull();
     expect(workbench.spaceStatus.line).toBeUndefined();
     cleanup();
@@ -442,4 +470,36 @@ test("a refusal before Rust has told the context's credentials gives no line", a
   reaches(lost(REFUSED));
   await wait(10_000);
   expect(line()).toBeNull();
+});
+
+test("what changes in the moment the line changes is said a moment later", async () => {
+  const { push, reaches } = await lined({ auth: using(AZURE, ready()) });
+  await act(async () => {
+    reaches(lost(REFUSED));
+    await vi.advanceTimersByTimeAsync(200);
+    push("prod-eu", using(AZURE, running(DEVICE_CODE)));
+  });
+  await settles();
+  expect(named("Finish signing in in your browser.")).toBeTruthy();
+});
+
+test("a sign-in over rows that stay never says it without the time they are from", async () => {
+  const { push, reaches, rereads } = await lined({
+    auth: using(AZURE, running(DEVICE_CODE)),
+    connection: lost(REFUSED),
+    holds: "kept",
+  });
+  const says = "Not signed in. Nothing here is newer than 21:58.";
+  expect(named(says)).toBeTruthy();
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  reaches({ tone: "ok", label: "Connected" });
+  rereads("live");
+  await wait(199);
+  expect(named(says)).toBeTruthy();
+  expect(screen.getByText("said above")).toBeTruthy();
+  await wait(1);
+  expect(line()).toBeNull();
+  expect(screen.getByText("said here")).toBeTruthy();
 });

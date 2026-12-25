@@ -4,6 +4,7 @@ import {
   Changes,
   ClusterLine,
   errorOneLine,
+  SETTLES_MS,
   type ErrorLike,
   type SpaceConnection,
   type SpaceCount,
@@ -79,7 +80,7 @@ export function registerKube(workbench: Workbench): void {
   const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
   quickAccess.register(listProvider(workbench, services.discovery));
-  quickAccess.register(namespaceProvider(workbench));
+  quickAccess.register(namespaceProvider(workbench, services.discovery));
   quickAccess.register(resourceProvider(workbench, services));
   [
     { id: "k8s.list.open", title: "Open Resource List…", prefix: ":" },
@@ -377,6 +378,95 @@ function registerSpaceStatus(
     forget(space);
     countAnew();
   });
+  const stands = (space: string): SpaceConnection => {
+    const last = discovery.last(space);
+    const active = workbench.spaces.active?.id === space;
+    const version = discovery.version(space)?.gitVersion;
+    const trouble = counts.get(space);
+    const counted = trouble?.state === "counted";
+    const failed = failureOf(last);
+    const failure = failed && (active || !counted) ? failed : undefined;
+    const pods = failure ? undefined : shownPods(workbench, services, space);
+    const unread = trouble?.state === "failed" && trouble.until === "nextRead";
+    const failing =
+      failure && (counted || unread) ? undefined : failingOf(trouble);
+    const known = {
+      ...(version !== undefined && { version }),
+      ...(pods ? podsStand(pods, trouble) : failing && { failing }),
+    };
+    if (!active) {
+      if (failure) return { ...unreached(failure), ...known };
+      return {
+        tone: "idle",
+        label: last ? "In the background" : "Not connected yet",
+        ...known,
+      };
+    }
+    const lost = connections.lost(space);
+    const cause = failure ?? lost?.error;
+    const stopped = since.get(space);
+    const reached = {
+      ...known,
+      ...(cause && { failure: cause }),
+      ...(stopped !== undefined && { since: stopped }),
+    };
+    const { context, auth, asking } = workbench.credentials;
+    if (
+      // Those of the cluster left are followed for a moment more.
+      context === workbench.spaces.active.contexts[0] &&
+      asking &&
+      auth.state === "plugin" &&
+      auth.plugin.signsIn &&
+      auth.status.state === "running"
+    )
+      return {
+        tone: "warn",
+        label: "Signing in",
+        trouble: "signing in",
+        ...reached,
+      };
+    if (failure) return { ...unreached(failure), ...reached };
+    if (lost) return { ...lostWords(lost), ...reached };
+    const slow = discovery.slow(space);
+    if (last?.state !== "ready" || slow)
+      return {
+        tone: "warn",
+        label: "Connecting",
+        ...(slow && { trouble: "connecting" }),
+        ...reached,
+      };
+    return { tone: "ok", label: "Connected", ...reached };
+  };
+  const troubled = () => {
+    const space = workbench.spaces.active?.id;
+    if (space === undefined) return undefined;
+    const { tone, label, trouble } = stands(space);
+    return trouble === undefined
+      ? undefined
+      : { space, words: { tone, label, trouble } };
+  };
+  // The active one's trouble as its card says it, which goes, or gives way to
+  // another, only once that has stood for a moment: each try of credentials
+  // the cluster refuses takes the refusal back for some milliseconds.
+  let said: ReturnType<typeof troubled>;
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  const settle = () => {
+    const now = troubled();
+    if (
+      said?.space === workbench.spaces.active?.id &&
+      JSON.stringify(now) !== JSON.stringify(said)
+    ) {
+      settling ??= setTimeout(() => {
+        settling = undefined;
+        said = troubled();
+        changes.emit();
+      }, SETTLES_MS);
+      return;
+    }
+    clearTimeout(settling);
+    settling = undefined;
+    said = now;
+  };
   for (const source of [
     workbench.spaces.changes,
     workbench.sideBar.changes,
@@ -388,68 +478,15 @@ function registerSpaceStatus(
   ])
     source.subscribe(() => {
       mark();
+      settle();
       changes.emit();
     });
   workbench.spaceStatus.register({
     changes,
-    status: (space) => {
-      const last = discovery.last(space);
-      const active = workbench.spaces.active?.id === space;
-      const version = discovery.version(space)?.gitVersion;
-      const trouble = counts.get(space);
-      const counted = trouble?.state === "counted";
-      const failed = failureOf(last);
-      const failure = failed && (active || !counted) ? failed : undefined;
-      const pods = failure ? undefined : shownPods(workbench, services, space);
-      const unread =
-        trouble?.state === "failed" && trouble.until === "nextRead";
-      const failing =
-        failure && (counted || unread) ? undefined : failingOf(trouble);
-      const known = {
-        ...(version !== undefined && { version }),
-        ...(pods ? podsStand(pods, trouble) : failing && { failing }),
-      };
-      if (!active) {
-        if (failure) return { ...unreached(failure), ...known };
-        return {
-          tone: "idle",
-          label: last ? "In the background" : "Not connected yet",
-          ...known,
-        };
-      }
-      const lost = connections.lost(space);
-      const cause = failure ?? lost?.error;
-      const stopped = since.get(space);
-      const reached = {
-        ...known,
-        ...(cause && { failure: cause }),
-        ...(stopped !== undefined && { since: stopped }),
-      };
-      const { auth, asking } = workbench.credentials;
-      if (
-        asking &&
-        auth.state === "plugin" &&
-        auth.plugin.signsIn &&
-        auth.status.state === "running"
-      )
-        return {
-          tone: "warn",
-          label: "Signing in",
-          trouble: "signing in",
-          ...reached,
-        };
-      if (failure) return { ...unreached(failure), ...reached };
-      if (lost) return { ...lostWords(lost), ...reached };
-      const slow = discovery.slow(space);
-      if (last?.state !== "ready" || slow)
-        return {
-          tone: "warn",
-          label: "Connecting",
-          ...(slow && { trouble: "connecting" }),
-          ...reached,
-        };
-      return { tone: "ok", label: "Connected", ...reached };
-    },
+    status: (space) =>
+      said?.space === space
+        ? { ...stands(space), ...said.words }
+        : stands(space),
   });
 }
 

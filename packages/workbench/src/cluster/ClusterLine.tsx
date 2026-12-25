@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -24,18 +25,22 @@ import { CopyIcon, SignInBody } from "../parts/credentials/SignIn";
 import { Held } from "../parts/Held";
 import { useHandOnFocus } from "../parts/useHandOnFocus";
 import { useChanges, useEditorShown, useWorkbench } from "../react";
-import { heldBetween, LineContext, type Holds } from "./line";
+import { heldBetween, LineContext, SETTLES_MS, type Holds } from "./line";
 import { SIGN_IN, type ClusterTrouble, type Fix, type Word } from "./trouble";
 import { useClusterTrouble } from "./useClusterTrouble";
 
 /** How long a connection that failed is not said over rows that stay, since it may come back by itself. */
 const PASSES_MS = 5_000;
-/** How long a view that opens may take to say what it holds, before the line says that it holds nothing. */
-const OPENS_MS = 150;
 /** How long Try again shows that it asks, however soon the cluster answers. */
 const TRY_MS = 400;
 /** What of a kubeconfig's path is never cut, its file's name among it. */
 const PATH_FLOOR = 24;
+
+interface Words {
+  readonly trouble: ClusterTrouble;
+  readonly holds: Holds;
+  readonly since: number | undefined;
+}
 
 /**
  * A view of a cluster, with a line along its top that says why no request
@@ -67,15 +72,6 @@ export function ClusterLine({
     });
   }, []);
   const holds = heldBetween([...views.values()]);
-  const [opened, setOpened] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setOpened(true);
-    }, OPENS_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, []);
   const due =
     found?.passes && holds !== "nothing" && since !== undefined
       ? since + PASSES_MS
@@ -93,38 +89,53 @@ export function ClusterLine({
       clearTimeout(timer);
     };
   }, [due]);
-  const { auth } = credentials.forLine;
+  const { auth } = credentials;
   const { trouble, busy, note, start } = useTry(
     due === undefined || passed === due ? found : undefined,
     auth.state === "plugin" && auth.status.state === "running",
   );
   // Where rows still come, a connection failed for one list, which says so itself.
-  const said = trouble?.passes && holds === "live" ? undefined : trouble;
-  const says = said !== undefined;
-  const title = shown && views.size > 0 ? said?.title : undefined;
+  const says = trouble !== undefined && !(trouble.passes && holds === "live");
+  const now = says && views.size > 0 ? { trouble, holds, since } : undefined;
+  const said = useSettled(now);
   // From before it opens, so that the foot does not say it for that moment.
+  const title = shown ? (said ?? now)?.trouble.title : undefined;
   useEffect(
     () => (title === undefined ? undefined : spaceStatus.lineShown(title)),
     [spaceStatus, title],
   );
-  const line = useMemo(() => ({ says, tell }), [says, tell]);
+  const stands = says || said !== undefined;
+  const line = useMemo(() => ({ says: stands, tell }), [stands, tell]);
   return (
     <LineContext.Provider value={line}>
       <div className="flex h-full min-h-0 flex-col">
-        {title !== undefined && said && (holds !== "nothing" || opened) && (
-          <Said
-            trouble={said}
-            holds={holds}
-            since={since}
-            busy={busy}
-            note={note}
-            onTry={start}
-          />
+        {shown && said && (
+          <Said {...said} busy={busy} note={note} onTry={start} />
         )}
         <div className="min-h-0 flex-1">{children}</div>
       </div>
     </LineContext.Provider>
   );
+}
+
+/** What the line says: `now`, once that has been other than what it said for a moment. */
+function useSettled(now: Words | undefined): Words | undefined {
+  const [said, setSaid] = useState<Words>();
+  const latest = useRef(now);
+  useEffect(() => {
+    latest.current = now;
+  });
+  const changed = JSON.stringify(said) !== JSON.stringify(now);
+  useEffect(() => {
+    if (!changed) return;
+    const timer = setTimeout(() => {
+      setSaid(latest.current);
+    }, SETTLES_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [changed, said]);
+  return said;
 }
 
 /**
@@ -174,10 +185,7 @@ function Said({
   busy,
   note,
   onTry,
-}: {
-  trouble: ClusterTrouble;
-  holds: Holds;
-  since: number | undefined;
+}: Words & {
   busy: boolean;
   note: string | undefined;
   onTry: (ask: () => Promise<boolean>) => void;

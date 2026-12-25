@@ -9,6 +9,13 @@ export function heldBetween(parts: readonly Holds[]): Holds {
   return parts.includes("kept") ? "kept" : "nothing";
 }
 
+/**
+ * How long what is said of a cluster goes on as it was once there is something
+ * else to say: it is made of facts that come tens of milliseconds apart, and
+ * would blink.
+ */
+export const SETTLES_MS = 200;
+
 interface Line {
   /** Whether a line over the view says what keeps its cluster from being read. */
   readonly says: boolean;

@@ -119,6 +119,21 @@ function names(resource: Resource): string {
   return [...resource.shortNames, resource.gvr.resource].join(" · ");
 }
 
+/** Why nothing of `space` can be searched: it was never read, and what keeps it from being read is known. */
+function nothingOf(
+  workbench: Workbench,
+  discovery: Discovery,
+  space: string,
+): QuickPickItem | undefined {
+  const trouble = clusterTrouble(workbench, space);
+  if (!trouble || discovery.last(space)?.state === "ready") return undefined;
+  const label = `${trouble.brief} There is nothing to search yet.`;
+  const group = workbench.spaces.get(space)?.name ?? "";
+  return trouble.error
+    ? problemRow("cluster", { code: trouble.error.code, message: label }, group)
+    : { ...notice("cluster", label), group };
+}
+
 /** `:`: opens or focuses a resource list, k9s style (ARCHITECTURE 4.5). */
 export function listProvider(
   workbench: Workbench,
@@ -150,6 +165,8 @@ export function listProvider(
     async items(filter) {
       const space = spaces.active;
       if (!space) return [];
+      const nothing = nothingOf(workbench, discovery, space.id);
+      if (nothing) return [nothing];
       const resources = [
         ...(await discovery.resources(space.id)),
         HELM_RESOURCE,
@@ -268,7 +285,10 @@ const namespaceCount = (count: number) =>
  * namespaces ticked, then the others, and several may be ticked. Whoever may
  * not list namespaces types one in.
  */
-export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
+export function namespaceProvider(
+  workbench: Workbench,
+  discovery: Discovery,
+): QuickAccessProvider {
   const { spaces, backend } = workbench;
   const openings = new WeakMap<QuickAccessContext, Opening>();
   const opening = (space: string, context: QuickAccessContext): Opening => {
@@ -299,6 +319,8 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
     async items(filter, context) {
       const space = spaces.active;
       if (!space) return [];
+      const nothing = nothingOf(workbench, discovery, space.id);
+      if (nothing) return [nothing];
       const { current, listed } = opening(space.id, context);
       const names = await listed;
       const search = filter.trim();
@@ -473,21 +495,6 @@ export function resourceProvider(
       expired.then((): readonly Resource[] => []),
     ]);
 
-  /** Why nothing of `space` can be searched: it was never read, and what keeps it from being read is known. */
-  const nothingOf = (space: string): QuickPickItem | undefined => {
-    const trouble = clusterTrouble(workbench, space);
-    if (!trouble || discovery.last(space)?.state === "ready") return undefined;
-    const label = `${trouble.brief} There is nothing to search yet.`;
-    const group = spaces.get(space)?.name ?? "";
-    return trouble.error
-      ? problemRow(
-          "cluster",
-          { code: trouble.error.code, message: label },
-          group,
-        )
-      : { ...notice("cluster", label), group };
-  };
-
   /** A row that says again what keeps every request from the cluster, while a line on screen says it. */
   const saidAlready = ({ code }: QuickPickItem) =>
     code !== undefined &&
@@ -617,7 +624,7 @@ export function resourceProvider(
             .map((entry) => recentItem(entry, resources, editors)),
           filter,
         );
-      const nothing = nothingOf(space.id);
+      const nothing = nothingOf(workbench, discovery, space.id);
       if (nothing) return [...recentFor([]), nothing];
       if (filter.trim() === "") {
         let timer: ReturnType<typeof setTimeout> | undefined;

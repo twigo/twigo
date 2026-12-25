@@ -100,6 +100,7 @@ test("the active cluster's card says that it connects once its first answer take
   await pending("staging");
   expect(trouble()).toBe("connecting");
   await answer("staging", reached("staging"));
+  await settle();
   expect(trouble()).toBeUndefined();
 
   await pending("moved");
@@ -131,6 +132,7 @@ test("a cluster shown again says that it connects too once it takes long, though
   });
   await push({ state: "ready" });
   await answer("prod-eu", reached("prod-eu"));
+  await settle();
   expect(told(workbench)).toEqual(CONNECTED);
 });
 
@@ -219,6 +221,66 @@ test("a cluster that stops taking the credentials of its open list is not signed
   });
   await settle();
   expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a try of refused credentials that is refused again does not show on the cluster's card", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  const refused = () =>
+    answer("prod-eu", {
+      state: "failed",
+      error: wire("server.unauthorized", "Not accepted"),
+    });
+  await answer("prod-eu", reached("prod-eu"));
+  await refused();
+  const said = told(workbench);
+  expect(said.trouble).toBe("not signed in");
+  for (const pause of [1, 0, 1]) {
+    await answer("prod-eu", {
+      state: "pending",
+      cluster: "https://prod-eu.example:6443",
+    });
+    expect(told(workbench)).toEqual(said);
+    await settle(pause);
+    expect(told(workbench)).toEqual(said);
+    await refused();
+  }
+  await settle();
+  expect(told(workbench)).toEqual(said);
+  await answer("prod-eu", reached("prod-eu"));
+  expect(told(workbench)).toEqual(said);
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("the sign-in of a cluster left behind is not said of the next one", async () => {
+  const { fake } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await act(() => workbench.credentials.start());
+  act(() => {
+    fake.stream("context_auth_watch").push({
+      state: "plugin",
+      plugin: {
+        command: "kubelogin",
+        program: "/usr/bin/kubelogin",
+        args: [],
+        env: [],
+        digest: "d",
+        signsIn: true,
+      },
+      status: {
+        state: "running",
+        since: new Date().toISOString(),
+        output: "Enter the code ABCD",
+      },
+    });
+  });
+  await settle();
+  expect(told(workbench).trouble).toBe("signing in");
+  await select(workbench, "staging");
+  expect(workbench.spaceStatus.get("staging")).toMatchObject({
+    label: "Connecting",
+  });
 });
 
 test("a cluster that only reconnects keeps the count of its failing pods", async () => {

@@ -141,22 +141,29 @@ test("over rows that stay a connection that fails is said after 5 s", async () =
   await push(fake, DOWN);
   expect(named(/does not answer/)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(5_000));
+  await act(() => vi.advanceTimersByTimeAsync(200));
   expect(named(`${UNREACHED} Nothing here is newer than 21:58.`)).toBeTruthy();
 });
 
-test("Go to says in one line why it has nothing to search", async () => {
-  const fake = unreachable();
-  const workbench = await mountKube(fake);
-  const asked = () => fake.requests("list_query");
-  act(() => {
-    workbench.quickAccess.show("");
-  });
-  await settle();
-  expect(
-    screen.getByText(`${UNREACHED} There is nothing to search yet.`),
-  ).toBeTruthy();
-  expect(asked()).toEqual([]);
-});
+test.each(["", ":pods", "ns "])(
+  "Go to with `%s` says in one line why it has nothing to search",
+  async (typed) => {
+    const fake = unreachable();
+    const workbench = await mountKube(fake);
+    const asked = () => [
+      ...fake.requests("list_query"),
+      ...fake.requests("namespaces_list"),
+    ];
+    act(() => {
+      workbench.quickAccess.show(typed);
+    });
+    await settle();
+    expect(
+      screen.getByText(`${UNREACHED} There is nothing to search yet.`),
+    ).toBeTruthy();
+    expect(asked()).toEqual([]);
+  },
+);
 
 test("a part of an object that was never read says only that", async () => {
   const fake = createFake();

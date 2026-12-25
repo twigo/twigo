@@ -14,8 +14,6 @@ import { newest, Watch } from "./watch";
 const ASKS_AFTER_MS = 2000;
 /** How long a plugin that signs nobody in runs before it can be cancelled from the line. */
 const SILENT_AFTER_MS = 5000;
-/** How long a run that gave a credential still reads as running: the views say what they met before it for a moment more. */
-const HELD_MS = 500;
 
 /**
  * How the active space's context gets its credentials (ARCHITECTURE 6.2), as
@@ -43,9 +41,6 @@ export class Credentials {
   #prompt: ExecPlugin | undefined;
   #asking = false;
   #arming: ReturnType<typeof setTimeout> | undefined;
-  /** A run that has just given a credential, as it read while it ran. */
-  #held: { readonly auth: ContextAuth; readonly asking: boolean } | undefined;
-  #holding: ReturnType<typeof setTimeout> | undefined;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
    * follower per page, that of the follow that took its turn last, and two
@@ -83,14 +78,6 @@ export class Credentials {
    */
   get asking(): boolean {
     return this.#asking;
-  }
-
-  /**
-   * What the line over a view reads in place of `auth` and `asking`: a run
-   * that has just given a credential still reads as running.
-   */
-  get forLine(): { readonly auth: ContextAuth; readonly asking: boolean } {
-    return this.#held ?? { auth: this.#auth, asking: this.#asking };
   }
 
   get ready(): number {
@@ -231,19 +218,6 @@ export class Credentials {
     );
   }
 
-  #hold(auth: ContextAuth, asking: boolean): void {
-    this.#held = { auth, asking };
-    this.#holding = setTimeout(() => {
-      this.#held = undefined;
-      this.changes.emit();
-    }, HELD_MS);
-  }
-
-  #release(): void {
-    clearTimeout(this.#holding);
-    this.#held = undefined;
-  }
-
   #follow(): void {
     const contexts = this.spaces.active?.contexts ?? [];
     const context = contexts.length === 1 ? contexts[0] : undefined;
@@ -257,7 +231,6 @@ export class Credentials {
     this.#asking = false;
     this.#prompt = undefined;
     clearTimeout(this.#arming);
-    this.#release();
     this.#prompted = undefined;
     this.changes.emit();
     if (context === undefined) return;
@@ -284,7 +257,6 @@ export class Credentials {
 
   #set(context: string, next: ContextAuth): void {
     const was = this.#auth;
-    const asking = this.#asking;
     this.#auth = next;
     this.#answered = true;
     const status = next.state === "plugin" ? next.status : undefined;
@@ -310,11 +282,6 @@ export class Credentials {
       (was.state === "plugin" && was.plugin.digest !== next.plugin.digest)
     ) {
       this.#settled = undefined;
-      this.#release();
-    } else if (status?.state === "running" || status?.state === "failed") {
-      this.#release();
-    } else if (status?.state === "ready" && previous === "running") {
-      this.#hold(was, asking);
     }
     if (status?.state === "ready") {
       if (this.#settled !== "ready") this.#ready++;
