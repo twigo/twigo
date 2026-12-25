@@ -12,6 +12,10 @@ import { newest, Watch } from "./watch";
 
 /** How long a silent sign-in runs before it is said to wait for the person. */
 const ASKS_AFTER_MS = 2000;
+/** How long a plugin that signs nobody in runs before it can be cancelled from the line. */
+const SILENT_AFTER_MS = 5000;
+/** How long a run that gave a credential still reads as running: the views say what they met before it for a moment more. */
+const HELD_MS = 500;
 
 /**
  * How the active space's context gets its credentials (ARCHITECTURE 6.2), as
@@ -39,6 +43,9 @@ export class Credentials {
   #prompt: ExecPlugin | undefined;
   #asking = false;
   #arming: ReturnType<typeof setTimeout> | undefined;
+  /** A run that has just given a credential, as it read while it ran. */
+  #held: { readonly auth: ContextAuth; readonly asking: boolean } | undefined;
+  #holding: ReturnType<typeof setTimeout> | undefined;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
    * follower per page, that of the follow that took its turn last, and two
@@ -70,11 +77,20 @@ export class Credentials {
   }
 
   /**
-   * Whether the run of a plugin that signs in needs the person: it printed
-   * something, has run for a moment, or was asked for.
+   * Whether the run of a plugin needs the person: one that signs in printed
+   * something, has run for a moment, or was asked for, and one that signs
+   * nobody in has run long.
    */
   get asking(): boolean {
     return this.#asking;
+  }
+
+  /**
+   * What the line over a view reads in place of `auth` and `asking`: a run
+   * that has just given a credential still reads as running.
+   */
+  get forLine(): { readonly auth: ContextAuth; readonly asking: boolean } {
+    return this.#held ?? { auth: this.#auth, asking: this.#asking };
   }
 
   get ready(): number {
@@ -186,7 +202,10 @@ export class Credentials {
 
   /** Runs `context`'s plugin, which the person asked for. */
   async #signIn(context: string): Promise<void> {
-    if (context === this.#context) this.#setAsking(true);
+    const plugin = "plugin" in this.#auth ? this.#auth.plugin : undefined;
+    if (context === this.#context && plugin?.signsIn !== false) {
+      this.#setAsking(true);
+    }
     try {
       await this.backend.invoke("context_sign_in", context);
     } catch (error) {
@@ -200,16 +219,29 @@ export class Credentials {
     this.changes.emit();
   }
 
-  /** Says that the run needs the person once it has gone on for a moment; a switch of space clears it. */
-  #arm(since: string): void {
+  /** Says that the run needs the person once it has gone on for `after`; a switch of space clears it. */
+  #arm(since: string, after: number): void {
     clearTimeout(this.#arming);
-    const left = Date.parse(since) + ASKS_AFTER_MS - Date.now();
+    const left = Date.parse(since) + after - Date.now();
     this.#arming = setTimeout(
       () => {
         this.#setAsking(true);
       },
       Math.max(0, left),
     );
+  }
+
+  #hold(auth: ContextAuth, asking: boolean): void {
+    this.#held = { auth, asking };
+    this.#holding = setTimeout(() => {
+      this.#held = undefined;
+      this.changes.emit();
+    }, HELD_MS);
+  }
+
+  #release(): void {
+    clearTimeout(this.#holding);
+    this.#held = undefined;
   }
 
   #follow(): void {
@@ -225,6 +257,7 @@ export class Credentials {
     this.#asking = false;
     this.#prompt = undefined;
     clearTimeout(this.#arming);
+    this.#release();
     this.#prompted = undefined;
     this.changes.emit();
     if (context === undefined) return;
@@ -251,6 +284,7 @@ export class Credentials {
 
   #set(context: string, next: ContextAuth): void {
     const was = this.#auth;
+    const asking = this.#asking;
     this.#auth = next;
     this.#answered = true;
     const status = next.state === "plugin" ? next.status : undefined;
@@ -258,10 +292,11 @@ export class Credentials {
     const previous = was.state === "plugin" ? was.status.state : undefined;
     if (status?.state === "running") {
       // A plugin that may ask needs the person once it prints, or after a
-      // moment without a credential: a browser flow often prints nothing.
-      if (signsIn) {
-        if (status.output.trim() !== "") this.#asking = true;
-        else if (previous !== "running") this.#arm(status.since);
+      // moment without a credential: a browser flow often prints nothing. One
+      // that signs nobody in does once it runs long, so as to be cancelled.
+      if (signsIn && status.output.trim() !== "") this.#asking = true;
+      else if (previous !== "running") {
+        this.#arm(status.since, signsIn ? ASKS_AFTER_MS : SILENT_AFTER_MS);
       }
     } else {
       clearTimeout(this.#arming);
@@ -275,6 +310,11 @@ export class Credentials {
       (was.state === "plugin" && was.plugin.digest !== next.plugin.digest)
     ) {
       this.#settled = undefined;
+      this.#release();
+    } else if (status?.state === "running" || status?.state === "failed") {
+      this.#release();
+    } else if (status?.state === "ready" && previous === "running") {
+      this.#hold(was, asking);
     }
     if (status?.state === "ready") {
       if (this.#settled !== "ready") this.#ready++;

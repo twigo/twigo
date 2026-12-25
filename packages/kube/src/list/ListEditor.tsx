@@ -63,7 +63,7 @@ export function ListEditor({
     if (title) editors.setTitle(uri, title);
   }, [editors, uri, title]);
   // It has read nothing until its grid says otherwise.
-  const lined = useClusterLine(false);
+  const lined = useClusterLine("nothing");
 
   if (!input) return null;
   const { group, resource: plural } = input.gvr;

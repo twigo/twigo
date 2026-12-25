@@ -31,7 +31,7 @@ import {
   useScopeKeys,
   useWorkbench,
 } from "@twigo/workbench";
-import { lostBy, useLost } from "../connection";
+import { heldBy, lostBy, useLost } from "../connection";
 import { useResources } from "../discovery";
 import { yamlOfObject } from "../edit/object";
 import { ObjectHeader } from "../object/ObjectHeader";
@@ -228,12 +228,14 @@ export function ReleasePage({
     },
     editorShown,
   );
+  const holds = heldBy(snapshot.status);
   useLost(
     services.connections,
     release.space,
     editorShown ? lostBy(snapshot.status, HELM_RELEASES) : undefined,
+    editorShown && holds === "live",
   );
-  const lined = useClusterLine(showsRows(snapshot.status));
+  const lined = useClusterLine(holds);
   const { revision, previous, epoch } = snapshot;
   const shown = states.shown(uri, epoch);
   const marked =

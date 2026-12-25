@@ -189,11 +189,18 @@ export class Discovery {
       }
     }
     switch (discovered.state) {
-      case "pending":
-        if (this.#clusters.get(space) === discovered.cluster) return;
-        this.#spaces.delete(space);
-        this.#clusters.delete(space);
+      case "pending": {
+        if (this.#clusters.get(space) !== discovered.cluster) {
+          this.#spaces.delete(space);
+          this.#clusters.delete(space);
+          break;
+        }
+        // The same cluster is asked anew, so why it failed before goes.
+        const last = this.#spaces.get(space);
+        if (last?.state !== "ready" || !last.failure) return;
+        this.#spaces.set(space, { state: "ready", value: last.value });
         break;
+      }
       case "ready":
         this.#spaces.set(space, {
           state: "ready",

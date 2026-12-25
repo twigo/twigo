@@ -50,7 +50,7 @@ import {
   WORKLOAD_COLUMN,
   type ColumnRule,
 } from "../columns";
-import { lostIn, useLost } from "../connection";
+import { heldIn, lostIn, useLost } from "../connection";
 import { inText, isPods, singularTitle } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
@@ -223,8 +223,9 @@ function Grid({
     setWindow,
     setReads,
   } = useListView(backend, frames, query, true, settings.values["list.flash"]);
-  useLost(connections, input.space, lostIn(snapshot, gvr));
-  const lined = useClusterLine(showsRows(snapshot.status));
+  const holds = heldIn(snapshot);
+  useLost(connections, input.space, lostIn(snapshot, gvr), holds === "live");
+  const lined = useClusterLine(holds);
   const refused = snapshot.textRefused;
   useEffect(() => {
     if (refused) states.refuseText(uri, refused);

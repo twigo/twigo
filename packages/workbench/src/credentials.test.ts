@@ -524,3 +524,42 @@ test("a credential comes after none or a failed run, not after a run its own rej
   run("aws-other-profile", going, done);
   expect(credentials.ready).toBe(counted + 2);
 });
+
+test("a credential reads as the run it ended until another run, a failed one, another plugin or another context", async () => {
+  const { fake, push } = scripted({
+    "prod-eu": using(AZURE, running(DEVICE_CODE)),
+    staging: using(OIDC, ready()),
+  });
+  const workbench = await started(fake);
+  const { credentials } = workbench;
+  const tells = (status: PluginStatus, plugin = AZURE) => {
+    act(() => {
+      push("prod-eu", using(plugin, status));
+    });
+  };
+  const gives = () => {
+    tells(running(DEVICE_CODE));
+    tells(ready());
+    expect(credentials.forLine).toMatchObject({
+      auth: { status: { state: "running" } },
+      asking: true,
+    });
+  };
+  for (const [status, plugin] of [
+    [running(), AZURE],
+    [exited, AZURE],
+    [ready(), { ...AZURE, digest: "another" }],
+  ] as const) {
+    gives();
+    tells(status, plugin);
+    expect(credentials.forLine.auth).toEqual(credentials.auth);
+  }
+
+  gives();
+  await select(workbench, "staging");
+  expect(credentials.forLine.auth).toEqual(credentials.auth);
+  const heard = vi.fn();
+  credentials.changes.subscribe(heard);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(heard).not.toHaveBeenCalled();
+});

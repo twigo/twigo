@@ -104,6 +104,13 @@ test.each<[string, Partial<ClusterFacts>, string, string, string[]]>([
     ["Cancel"],
   ],
   [
+    "a long run of a plugin that signs nobody in",
+    { auth: using(AWS, running()), asking: true },
+    "aws has not answered yet.",
+    "Twigo connects once it gives credentials.",
+    ["Cancel"],
+  ],
+  [
     "a plugin nobody trusts yet",
     { auth: untrusted(AZURE) },
     "Let kubelogin sign you in?",
@@ -232,8 +239,8 @@ test.each<[string, Partial<ClusterFacts>]>([
     { auth: using(AZURE, running()), asking: false },
   ],
   [
-    "a run of a plugin that signs nobody in",
-    { auth: using(AWS, running()), asking: true },
+    "a run of a plugin that signs nobody in that has yet to run long",
+    { auth: using(AWS, running()), asking: false },
   ],
   [
     "a refusal before the context's credentials are known",

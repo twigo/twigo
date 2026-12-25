@@ -14,20 +14,24 @@ import { Changes } from "../changes";
 import {
   AWS,
   AZURE,
+  cancelled,
   credentialed,
   DEVICE_CODE,
   exited,
+  ready,
   running,
   trusted,
   untrusted,
   using,
 } from "../credentials.fake";
 import { testWorkbench, threeSpaces } from "../fake";
+import { Announcer } from "../parts/Announcer";
 import { SideFoot } from "../parts/SideFoot";
+import { EditorShownContext } from "../react";
 import type { SpaceConnection } from "../spaces/status";
 import { inWorkbench } from "../testing";
 import { ClusterLine } from "./ClusterLine";
-import { useClusterLine } from "./line";
+import { useClusterLine, type Holds } from "./line";
 
 const URI = "twigo://prod-eu/list/v1/pods";
 const REFUSED = wire(
@@ -47,8 +51,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function View({ read }: { read: boolean }) {
-  const says = useClusterLine(read);
+function View({ holds }: { holds: Holds }) {
+  const says = useClusterLine(holds);
   const [typed, setTyped] = useState("");
   return (
     <>
@@ -67,13 +71,16 @@ function View({ read }: { read: boolean }) {
 async function lined({
   auth,
   connection = { tone: "ok", label: "Connected" },
-  read = false,
+  holds = "nothing",
   opens = true,
+  answers = true,
 }: {
   auth?: ContextAuth;
   connection?: SpaceConnection;
-  read?: boolean;
+  holds?: Holds;
   opens?: boolean;
+  /** Whether Rust answers the watch of the context's credentials. */
+  answers?: boolean;
 } = {}) {
   const fake = threeSpaces();
   const push = credentialed(fake, {
@@ -83,6 +90,8 @@ async function lined({
   fake.reply("context_sign_in", null);
   fake.reply("context_sign_in_cancel", null);
   fake.reply("url_open", null);
+  if (!answers)
+    fake.reply("context_auth_watch", () => new Promise(() => undefined));
   const workbench = await testWorkbench(fake);
   await act(() => workbench.credentials.start());
   const changes = new Changes();
@@ -90,7 +99,7 @@ async function lined({
   workbench.spaceStatus.register({ changes, status: () => now });
   const view = render(
     <ClusterLine uri={URI}>
-      <View read={read} />
+      <View holds={holds} />
     </ClusterLine>,
     { wrapper: inWorkbench(workbench) },
   );
@@ -101,10 +110,10 @@ async function lined({
       changes.emit();
     });
   };
-  const rereads = (next: boolean) => {
+  const rereads = (next: Holds) => {
     view.rerender(
       <ClusterLine uri={URI}>
-        <View read={next} />
+        <View holds={next} />
       </ClusterLine>,
     );
   };
@@ -179,7 +188,7 @@ test("a view that opens says what it holds before the line says that it holds no
   expect(line()).toBeNull();
   expect(screen.getByText("said above")).toBeTruthy();
   expect(workbench.spaceStatus.line).toBeDefined();
-  rereads(true);
+  rereads("kept");
   expect(
     named("Not signed in. Nothing here is newer than 21:58."),
   ).toBeTruthy();
@@ -242,14 +251,14 @@ test("over rows that stay the title says how old they are", async () => {
   expect(line()).toBeNull();
   reaches(lost(REFUSED));
   expect(named("The cluster does not accept your credentials.")).toBeTruthy();
-  rereads(true);
+  rereads("kept");
   expect(
     named("Not signed in. Nothing here is newer than 21:58."),
   ).toBeTruthy();
 });
 
 test("over rows that stay a connection that fails is said once it has lasted 5 s", async () => {
-  const { reaches } = await lined({ read: true });
+  const { reaches } = await lined({ holds: "kept" });
   reaches(lost(UNREACHED));
   await wait(4_900);
   expect(line()).toBeNull();
@@ -260,15 +269,15 @@ test("over rows that stay a connection that fails is said once it has lasted 5 s
   ).toBeTruthy();
 });
 
-test.each([
+test.each<[string, typeof REFUSED, Holds]>([
   [
     "a connection that fails over a view that has read nothing",
     UNREACHED,
-    false,
+    "nothing",
   ],
-  ["a refused credential over rows", REFUSED, true],
-])("%s is said at once", async (_, failure, read) => {
-  const { reaches } = await lined({ read });
+  ["a refused credential over rows", REFUSED, "kept"],
+])("%s is said at once", async (_, failure, holds) => {
+  const { reaches } = await lined({ holds });
   reaches(lost(failure));
   expect(line()).not.toBeNull();
 });
@@ -335,4 +344,102 @@ test("the foot says nothing of the credentials while the line does", async () =>
   cleanup();
   render(<SideFoot />, { wrapper: inWorkbench(workbench) });
   expect(screen.getByText("Signing in…")).toBeTruthy();
+});
+
+test("a run that gave a credential still reads as running for 500 ms", async () => {
+  const { push, reaches, workbench } = await lined({
+    auth: using(AZURE, running(DEVICE_CODE)),
+  });
+  reaches(lost(REFUSED));
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  await wait(499);
+  expect(workbench.spaceStatus.line).toBe("Finish signing in in your browser.");
+  await wait(1);
+  expect(workbench.spaceStatus.line).toBe(
+    "The cluster does not accept what kubelogin gave.",
+  );
+});
+
+test("a plugin that signs nobody in has a line with Cancel once it has run 5 s", async () => {
+  const { fake } = await lined({ auth: using(AWS, running()), opens: false });
+  await wait(4_999);
+  expect(line()).toBeNull();
+  await wait(1);
+  expect(named("aws has not answered yet.")?.textContent).toContain(
+    "Twigo connects once it gives credentials.",
+  );
+  fireEvent.click(button("Cancel"));
+  expect(fake.requests("context_sign_in_cancel")).toEqual(["prod-eu"]);
+});
+
+test("while Try again is busy with such a plugin the line turns into that one after 5 s", async () => {
+  const { push, reaches } = await lined({ auth: using(AWS, exited) });
+  reaches(lost(wire("credentials.plugin-failed", "aws exited with 255")));
+  fireEvent.click(button("Try again"));
+  act(() => {
+    push("prod-eu", using(AWS, running()));
+  });
+  await wait(4_999);
+  expect(named("aws gave no credentials.")).toBeTruthy();
+  await wait(1);
+  expect(named("aws has not answered yet.")).toBeTruthy();
+  expect(button("Cancel")).toBeTruthy();
+});
+
+test("a button of the line that goes hands on the focus it held, and the whole line does so once", async () => {
+  const { push } = await lined({ auth: using(AZURE, cancelled(AZURE)) });
+  const left = vi.fn();
+  document.addEventListener("focusout", left);
+  button("Sign in").focus();
+  act(() => {
+    push("prod-eu", using(AZURE, running(DEVICE_CODE)));
+  });
+  expect(left).toHaveBeenCalledTimes(1);
+  button("Cancel").focus();
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  await wait(500);
+  expect(line()).toBeNull();
+  expect(left).toHaveBeenCalledTimes(2);
+  document.removeEventListener("focusout", left);
+});
+
+test("there is no line in a hidden editor, and none over a view that reads no cluster", async () => {
+  const { workbench, reaches } = await lined({ holds: "kept" });
+  cleanup();
+  reaches(lost(REFUSED));
+  for (const [shown, child] of [
+    [false, <View holds="kept" />],
+    [true, <p>a diff</p>],
+  ] as const) {
+    render(
+      <EditorShownContext.Provider value={shown}>
+        <ClusterLine uri={URI}>{child}</ClusterLine>
+      </EditorShownContext.Provider>,
+      { wrapper: inWorkbench(workbench) },
+    );
+    await wait(150);
+    expect(line()).toBeNull();
+    expect(workbench.spaceStatus.line).toBeUndefined();
+    cleanup();
+  }
+});
+
+test("the Announcer says the line's title while one is on screen", async () => {
+  const { workbench, reaches } = await lined({ auth: { state: "none" } });
+  render(<Announcer />, { wrapper: inWorkbench(workbench) });
+  reaches(lost(REFUSED));
+  expect(
+    screen.getByText("prod-eu: The cluster does not accept your credentials."),
+  ).toBeTruthy();
+});
+
+test("a refusal before Rust has told the context's credentials gives no line", async () => {
+  const { reaches } = await lined({ answers: false });
+  reaches(lost(REFUSED));
+  await wait(10_000);
+  expect(line()).toBeNull();
 });

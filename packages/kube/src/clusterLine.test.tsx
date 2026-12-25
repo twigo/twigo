@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { IpcError, type ViewState } from "@twigo/protocol";
 import {
   attentionBatch,
   createFake,
@@ -11,7 +12,7 @@ import {
 } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import { serving } from "../test/cluster";
-import { mountKube, openList } from "../test/fake";
+import { kubeWorkbench, mountKube, openList } from "../test/fake";
 import { settle } from "../test/workbench";
 
 withScreenSize(1280);
@@ -199,4 +200,236 @@ test("a release's revision that was never fetched says only that", async () => {
   await openList(fake, "twigo://prod-eu/helm/payments/api");
   expect(screen.getByText("Not read yet.")).toBeTruthy();
   expect(document.body.textContent).not.toContain(REFUSED.message);
+});
+
+test("since when stays until nothing is lost and a view says that rows still come", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  await push(fake, REFUSED);
+  act(() => {
+    fake
+      .stream("list_subscribe")
+      .push(listBatch({ status: { state: "queued" } }));
+  });
+  await settle();
+  vi.setSystemTime(new Date(2026, 11, 25, 22, 0));
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  await push(fake, REFUSED);
+  expect(
+    named("Not signed in. Nothing here is newer than 21:58."),
+  ).toBeTruthy();
+  await push(fake);
+  vi.setSystemTime(new Date(2026, 11, 25, 22, 5));
+  await push(fake, REFUSED);
+  expect(
+    named("Not signed in. Nothing here is newer than 22:05."),
+  ).toBeTruthy();
+});
+
+async function discoveryFails(fake: FakeBackend, error: typeof REFUSED) {
+  act(() => {
+    fake.stream("resources_watch").push({ state: "failed", error });
+  });
+  await settle();
+}
+
+test("over rows that still come a refused credential is not said to make them old", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  await discoveryFails(fake, REFUSED);
+  const said = named("The cluster does not accept your credentials.");
+  expect(said?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe(
+    "warn",
+  );
+});
+
+test("over rows that still come a connection that fails is left to what failed", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  await discoveryFails(fake, DOWN);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(named(/does not answer/)).toBeNull();
+});
+
+test("a list that reads one namespace less still has rows that come", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  act(() => {
+    fake.stream("list_subscribe").push(
+      listBatch({
+        total: 5000,
+        status: { state: "stale", cause: DOWN },
+        parts: {
+          count: 2,
+          omitted: 0,
+          unready: [
+            {
+              part: { kind: "namespace", name: "ledger" },
+              state: { state: "stale", cause: DOWN },
+              shown: true,
+            },
+          ],
+        },
+      }),
+    );
+  });
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(named(/does not answer/)).toBeNull();
+});
+
+test("the home says nothing of a failed connection while one of its counts still comes", async () => {
+  const fake = serving(createFake());
+  await mountKube(fake);
+  const opened = () => fake.streams("list_subscribe");
+  const report = async (status: (resource: string) => ViewState) => {
+    act(() => {
+      for (const list of opened()) {
+        list.push(
+          listBatch({ total: 3, status: status(list.request.gvr.resource) }),
+        );
+      }
+    });
+    await settle();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  };
+  await discoveryFails(fake, DOWN);
+  await report((resource) =>
+    resource === "pods" ? { state: "ready" } : { state: "stale", cause: DOWN },
+  );
+  expect(named(/does not answer/)).toBeNull();
+  await report(() => ({ state: "stale", cause: DOWN }));
+  expect(named(/Nothing here is newer/)).toBeTruthy();
+});
+
+test("Go to leaves out what a line on screen says, and says it where none is", async () => {
+  const fake = serving(createFake());
+  fake.reply("attention_query", () => {
+    throw new IpcError(REFUSED.code, REFUSED.message);
+  });
+  fake.reply("cluster_version", { gitVersion: "v1.33.4" });
+  fake.reply("namespaces_list", []);
+  const workbench = await kubeWorkbench(fake);
+  await discoveryFails(fake, REFUSED);
+  const said = async () => {
+    const resolved = workbench.quickAccess.resolve("");
+    const items = await resolved?.provider.items(resolved.filter, {
+      lookup: () => undefined,
+    });
+    return items?.filter(({ code }) => code === REFUSED.code).length;
+  };
+  expect(await said()).toBe(1);
+  workbench.spaceStatus.lineShown("Not signed in.");
+  expect(await said()).toBe(0);
+});
+
+test("a refusal of one thing stays in its view's words under the line", async () => {
+  const fake = createFake();
+  fake.reply("object_open", (_open, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        objectBatch({
+          status: { state: "stale", cause: REFUSED },
+          exists: true,
+          events: {
+            events: [],
+            listed: false,
+            unavailable: wire("server.forbidden", "You may not list events."),
+          },
+        }),
+      );
+    });
+    return fake.streams("object_open").length;
+  });
+  await openList(fake, POD);
+  fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+  await settle();
+  expect(named(/Not signed in|does not accept/)).toBeTruthy();
+  expect(screen.getByText("You may not list events.")).toBeTruthy();
+});
+
+const CONNECTING = { state: "connecting", cause: DOWN } as const;
+
+test.each<[string, string, (fake: FakeBackend) => void]>([
+  [
+    "a list",
+    "twigo://prod-eu/list/v1/pods",
+    (fake) => {
+      fake.reply("list_subscribe", (_query, stream) => {
+        queueMicrotask(() => {
+          stream.push(listBatch({ status: CONNECTING }));
+        });
+        return fake.streams("list_subscribe").length;
+      });
+    },
+  ],
+  [
+    "an object's page",
+    POD,
+    (fake) => {
+      fake.reply("object_open", (_open, stream) => {
+        queueMicrotask(() => {
+          stream.push(objectBatch({ status: CONNECTING }));
+        });
+        return fake.streams("object_open").length;
+      });
+    },
+  ],
+  [
+    "a release's page",
+    "twigo://prod-eu/helm/payments/api",
+    (fake) => {
+      fake.reply("helm_release_open", (_open, stream) => {
+        queueMicrotask(() => {
+          stream.push(releaseBatch({ status: CONNECTING }));
+        });
+        return fake.streams("helm_release_open").length;
+      });
+    },
+  ],
+])(
+  "%s that has read nothing says only that under the line",
+  async (_, uri, script) => {
+    const fake = createFake();
+    script(fake);
+    await openList(fake, uri);
+    expect(named(UNREACHED)).toBeTruthy();
+    expect(screen.getByText("Not read yet.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(DOWN.message);
+  },
+);
+
+test("a home that read some of its cluster repeats nothing of the line's failure", async () => {
+  const fake = serving(createFake());
+  await mountKube(fake);
+  act(() => {
+    for (const list of fake.streams("list_subscribe")) {
+      list.push(
+        listBatch({
+          total: 3,
+          status:
+            list.request.gvr.resource === "pods"
+              ? { state: "stale", cause: REFUSED }
+              : { state: "unauthorized" },
+        }),
+      );
+    }
+    fake.stream("attention_open").push(
+      attentionBatch({
+        status: { state: "unauthorized" },
+        joined: {
+          state: "refused",
+          error: wire("server.unauthorized", "Unauthorized"),
+        },
+        changes: { state: "refused", error: REFUSED },
+      }),
+    );
+  });
+  await settle();
+  expect(named(/Not signed in/)).toBeTruthy();
+  for (const name of ["Needs attention", "What changed · last hour"]) {
+    expect(named(name)?.textContent, name).toContain("Not read yet.");
+  }
+  expect(named("Counts")).toBeTruthy();
+  expect(document.body.textContent).not.toContain(REFUSED.message);
+  expect(document.body.textContent).not.toContain("Failing pods");
 });

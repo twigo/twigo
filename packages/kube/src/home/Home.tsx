@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import {
-  showsRows,
+  type Attention,
   type ObjectRef,
   type Resource,
   type RowHealth,
@@ -14,6 +14,7 @@ import {
 } from "@twigo/ui";
 import {
   ErrorMessage,
+  heldBetween,
   INTERNAL_ERROR,
   isClusterFailure,
   isInternalError,
@@ -24,8 +25,10 @@ import {
   useFocusTarget,
   useWorkbench,
   type EditorProps,
+  type Holds,
 } from "@twigo/workbench";
 import { byHealth, HEALTH_COLUMN, type Health } from "../columns";
+import { heldBy, lostBy } from "../connection";
 import { useClusterVersion, useResources, type Loaded } from "../discovery";
 import { DEPLOYMENTS, EVENTS, NODES, PODS } from "../kinds";
 import type { ListServices } from "../services";
@@ -118,13 +121,12 @@ function HomeCounts({
   );
   const attention = useAttention(id, scope);
   const version = useClusterVersion(discovery, id)?.gitVersion;
-  const read =
-    [nodes, pods, deployments, events].some(
-      ({ state }) => state === "counted",
-    ) ||
-    showsRows(attention.status) ||
-    attention.changes.state === "read";
-  const unread = useClusterLine(read) && !read;
+  const read = heldBetween([
+    ...[nodes, pods, deployments, events].map(tallied),
+    heldBy(attention.status),
+    written(attention),
+  ]);
+  const unread = useClusterLine(read) && read === "nothing";
 
   const open = (
     tally: Tally,
@@ -321,6 +323,20 @@ function Unwell({ failing, pending }: { failing: number; pending: number }) {
       <Count value={pending} tone={pending > 0 ? "warn" : "quiet"} /> pending
     </>
   );
+}
+
+function tallied(tally: Tally): Holds {
+  if (tally.state !== "counted") return "nothing";
+  return tally.stale ? "kept" : "live";
+}
+
+/** "What changed" is listed now and then, not watched: its writes are kept once the item's own reads are lost, or a list of them failed for the cluster. */
+function written({ changes, status }: Attention): Holds {
+  if (changes.state !== "read") return "nothing";
+  const cut =
+    lostBy(status, DEPLOYMENTS) !== undefined ||
+    (changes.refused !== null && isClusterFailure(changes.refused.code));
+  return cut ? "kept" : "live";
 }
 
 function healthOf(tally: Tally) {

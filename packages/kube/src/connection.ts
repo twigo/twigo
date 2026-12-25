@@ -1,6 +1,17 @@
 import { useEffect, useId } from "react";
-import { refusal, type Gvr, type Parts, type ViewState } from "@twigo/protocol";
-import { Changes, isClusterFailure, type ErrorLike } from "@twigo/workbench";
+import {
+  refusal,
+  showsRows,
+  type Gvr,
+  type Parts,
+  type ViewState,
+} from "@twigo/protocol";
+import {
+  Changes,
+  isClusterFailure,
+  type ErrorLike,
+  type Holds,
+} from "@twigo/workbench";
 import { isServersOwn } from "./kinds";
 import { familyOf } from "./list/errorWords";
 
@@ -72,49 +83,83 @@ export function lostIn(
   return saysWhy(states.flatMap((state) => lostBy(state, gvr) ?? []));
 }
 
+/** What a view in this state holds of its cluster. */
+export function heldBy(state: ViewState): Holds {
+  if (!showsRows(state)) return "nothing";
+  return state.state === "stale" ? "kept" : "live";
+}
+
+/** `heldBy` of a list, whose state is its worst part's while the rows of the ready ones still come. */
+export function heldIn({
+  status,
+  parts: { count, unready },
+}: {
+  readonly status: ViewState;
+  readonly parts: Parts;
+}): Holds {
+  return showsRows(status) && unready.length > 0 && count > unready.length
+    ? "live"
+    : heldBy(status);
+}
+
 /**
  * What the views that read each cluster say is wrong with its connection,
- * which its card says once for them all (ARCHITECTURE 4.2). A view that is
- * closed, or hears no more of the cluster while it does not show, says
- * nothing.
+ * which its card says once for them all (ARCHITECTURE 4.2), and whether what
+ * they hold still comes. A view that is closed, or hears no more of the
+ * cluster while it does not show, says nothing.
  */
 export class Connections {
   readonly changes = new Changes();
-  readonly #lost = new Map<
+  readonly #said = new Map<
     string | object,
-    { readonly space: string; readonly lost: Lost }
+    {
+      readonly space: string;
+      readonly lost: Lost | undefined;
+      readonly comes: boolean;
+    }
   >();
 
-  say(view: string | object, space: string, lost: Lost | undefined): void {
-    const said = lost && { space, lost };
-    if (JSON.stringify(this.#lost.get(view)) === JSON.stringify(said)) return;
-    if (said) this.#lost.set(view, said);
-    else this.#lost.delete(view);
+  say(
+    view: string | object,
+    space: string,
+    lost: Lost | undefined,
+    comes: boolean,
+  ): void {
+    const said = lost || comes ? { space, lost, comes } : undefined;
+    if (JSON.stringify(this.#said.get(view)) === JSON.stringify(said)) return;
+    if (said) this.#said.set(view, said);
+    else this.#said.delete(view);
     this.changes.emit();
   }
 
   lost(space: string): Lost | undefined {
-    return saysWhy(
-      [...this.#lost.values()].flatMap((said) =>
-        said.space === space ? [said.lost] : [],
-      ),
-    );
+    return saysWhy(this.#of(space).flatMap(({ lost }) => lost ?? []));
+  }
+
+  /** Whether a view of the space says that what it holds still comes. */
+  comes(space: string): boolean {
+    return this.#of(space).some(({ comes }) => comes);
+  }
+
+  #of(space: string) {
+    return [...this.#said.values()].filter((said) => said.space === space);
   }
 }
 
-/** Says what the caller's view lost for as long as it is mounted. */
+/** Says what the caller's view lost, and whether what it holds still comes, for as long as it is mounted. */
 export function useLost(
   connections: Connections,
   space: string,
   lost: Lost | undefined,
+  comes: boolean,
 ): void {
   const view = useId();
   useEffect(() => {
-    connections.say(view, space, lost);
+    connections.say(view, space, lost, comes);
   });
   useEffect(
     () => () => {
-      connections.say(view, space, undefined);
+      connections.say(view, space, undefined, false);
     },
     [connections, view, space],
   );

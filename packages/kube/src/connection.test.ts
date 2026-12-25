@@ -111,19 +111,19 @@ test("the views of a cluster are one voice: one that says why comes first, and t
   connections.changes.subscribe(() => {
     heard += 1;
   });
-  connections.say("list", "prod-eu", { retried: true });
-  connections.say("list", "prod-eu", { retried: true });
+  connections.say("list", "prod-eu", { retried: true }, false);
+  connections.say("list", "prod-eu", { retried: true }, false);
   expect(heard).toBe(1);
-  connections.say("home", "prod-eu", { retried: true, error: refused });
+  connections.say("home", "prod-eu", { retried: true, error: refused }, false);
   expect(connections.lost("prod-eu")).toEqual({
     retried: true,
     error: refused,
   });
   expect(connections.lost("staging")).toBeUndefined();
 
-  connections.say("home", "prod-eu", undefined);
+  connections.say("home", "prod-eu", undefined, false);
   expect(connections.lost("prod-eu")).toEqual({ retried: true });
-  connections.say("list", "prod-eu", undefined);
+  connections.say("list", "prod-eu", undefined, false);
   expect(connections.lost("prod-eu")).toBeUndefined();
   expect(heard).toBe(4);
 });

@@ -71,9 +71,6 @@ import {
   openedUri,
 } from "./uri";
 
-/** How long a cluster is quiet before what was read of it counts as current again: a view that closes as another opens says nothing in between. */
-const RECOVERED_MS = 5_000;
-
 /** Kubernetes in the workbench, through its registries only (ARCHITECTURE 2.3). */
 export function registerKube(workbench: Workbench): void {
   workbench.keys.registry.register(KUBE_KEYS);
@@ -362,36 +359,21 @@ function registerSpaceStatus(
     changes.emit();
   };
   const since = new Map<string, number>();
-  const recovering = new Map<string, ReturnType<typeof setTimeout>>();
-  const recovered = (space: string) => {
-    clearTimeout(recovering.get(space));
-    recovering.delete(space);
-    since.delete(space);
-  };
-  // Marks when what was read of the active cluster stopped being newer.
+  // Marks when what was read of the active cluster stopped being newer, until
+  // nothing is lost and a view says that what it holds still comes.
   const mark = () => {
     const space = workbench.spaces.active?.id;
     if (space === undefined) return;
     if (failureOf(discovery.last(space)) || connections.lost(space)) {
-      clearTimeout(recovering.get(space));
-      recovering.delete(space);
       if (!since.has(space)) since.set(space, Date.now());
-    } else if (since.has(space) && !recovering.has(space)) {
-      recovering.set(
-        space,
-        setTimeout(() => {
-          recovered(space);
-          changes.emit();
-        }, RECOVERED_MS),
-      );
-    }
+    } else if (connections.comes(space)) since.delete(space);
   };
   workbench.spaces.onClose((space) => {
-    recovered(space);
+    since.delete(space);
     forget(space);
   });
   discovery.onMoved((space) => {
-    recovered(space);
+    since.delete(space);
     forget(space);
     countAnew();
   });

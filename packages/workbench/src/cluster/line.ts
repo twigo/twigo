@@ -1,27 +1,36 @@
 import { createContext, useContext, useId, useLayoutEffect } from "react";
 
+/** What a view holds of its cluster: nothing, only what it read before, or what still comes. */
+export type Holds = "nothing" | "kept" | "live";
+
+/** What several parts hold between them: what still comes, if any of theirs does, else what any of them read. */
+export function heldBetween(parts: readonly Holds[]): Holds {
+  if (parts.includes("live")) return "live";
+  return parts.includes("kept") ? "kept" : "nothing";
+}
+
 interface Line {
   /** Whether a line over the view says what keeps its cluster from being read. */
   readonly says: boolean;
-  /** A view under the line tells whether it has read anything, and with `undefined` that it says no more. */
-  readonly read: (view: string, read: boolean | undefined) => void;
+  /** A view under the line tells what it holds, and with `undefined` that it says no more. */
+  readonly tell: (view: string, holds: Holds | undefined) => void;
 }
 
 export const LineContext = createContext<Line | undefined>(undefined);
 
 /**
  * Whether the line over the view says why its cluster is not read, so that the
- * view does not repeat it. A view that gives `read` tells the line whether it
- * holds anything of the cluster. Outside a `ClusterLine` there is none.
+ * view does not repeat it. A view that gives `holds` tells the line what it
+ * holds of the cluster. Outside a `ClusterLine` there is none.
  */
-export function useClusterLine(read?: boolean): boolean {
+export function useClusterLine(holds?: Holds): boolean {
   const line = useContext(LineContext);
   const view = useId();
-  const tell = line?.read;
+  const tell = line?.tell;
   useLayoutEffect(() => {
-    if (read === undefined) return;
-    tell?.(view, read);
+    if (holds === undefined) return;
+    tell?.(view, holds);
     return () => tell?.(view, undefined);
-  }, [tell, view, read]);
+  }, [tell, view, holds]);
   return line?.says ?? false;
 }

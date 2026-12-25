@@ -63,7 +63,7 @@ export {
   type ErrorLike,
 } from "./errors";
 export { ClusterLine } from "./cluster/ClusterLine";
-export { useClusterLine } from "./cluster/line";
+export { heldBetween, useClusterLine, type Holds } from "./cluster/line";
 export { isClusterFailure, type ClusterTrouble } from "./cluster/trouble";
 export { clusterTrouble } from "./cluster/useClusterTrouble";
 export { ErrorBanner } from "./ErrorBanner";

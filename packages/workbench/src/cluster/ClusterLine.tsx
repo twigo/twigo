@@ -21,9 +21,10 @@ import {
 import { parseAddress } from "../editors/address";
 import { ErrorCode } from "../ErrorMessage";
 import { CopyIcon, SignInBody } from "../parts/credentials/SignIn";
+import { Held } from "../parts/Held";
 import { useHandOnFocus } from "../parts/useHandOnFocus";
 import { useChanges, useEditorShown, useWorkbench } from "../react";
-import { LineContext } from "./line";
+import { heldBetween, LineContext, type Holds } from "./line";
 import { SIGN_IN, type ClusterTrouble, type Fix, type Word } from "./trouble";
 import { useClusterTrouble } from "./useClusterTrouble";
 
@@ -53,11 +54,11 @@ export function ClusterLine({
   const found = useClusterTrouble(space);
   const since = space === undefined ? undefined : spaceStatus.get(space)?.since;
   const shown = useEditorShown();
-  const [reads, setReads] = useState<ReadonlyMap<string, boolean>>(
+  const [views, setViews] = useState<ReadonlyMap<string, Holds>>(
     () => new Map(),
   );
-  const read = useCallback((view: string, value: boolean | undefined) => {
-    setReads((current) => {
+  const tell = useCallback((view: string, value: Holds | undefined) => {
+    setViews((current) => {
       if (current.get(view) === value) return current;
       const next = new Map(current);
       if (value === undefined) next.delete(view);
@@ -65,7 +66,7 @@ export function ClusterLine({
       return next;
     });
   }, []);
-  const rows = [...reads.values()].some(Boolean);
+  const holds = heldBetween([...views.values()]);
   const [opened, setOpened] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -76,7 +77,7 @@ export function ClusterLine({
     };
   }, []);
   const due =
-    found?.passes && rows && since !== undefined
+    found?.passes && holds !== "nothing" && since !== undefined
       ? since + PASSES_MS
       : undefined;
   const [passed, setPassed] = useState<number>();
@@ -92,26 +93,28 @@ export function ClusterLine({
       clearTimeout(timer);
     };
   }, [due]);
+  const { auth } = credentials.forLine;
   const { trouble, busy, note, start } = useTry(
     due === undefined || passed === due ? found : undefined,
-    credentials.auth.state === "plugin" &&
-      credentials.auth.status.state === "running",
+    auth.state === "plugin" && auth.status.state === "running",
   );
-  const says = trouble !== undefined;
-  const title = shown && reads.size > 0 ? trouble?.title : undefined;
+  // Where rows still come, a connection failed for one list, which says so itself.
+  const said = trouble?.passes && holds === "live" ? undefined : trouble;
+  const says = said !== undefined;
+  const title = shown && views.size > 0 ? said?.title : undefined;
   // From before it opens, so that the foot does not say it for that moment.
   useEffect(
     () => (title === undefined ? undefined : spaceStatus.lineShown(title)),
     [spaceStatus, title],
   );
-  const line = useMemo(() => ({ says, read }), [says, read]);
+  const line = useMemo(() => ({ says, tell }), [says, tell]);
   return (
     <LineContext.Provider value={line}>
       <div className="flex h-full min-h-0 flex-col">
-        {title !== undefined && trouble && (rows || opened) && (
+        {title !== undefined && said && (holds !== "nothing" || opened) && (
           <Said
-            trouble={trouble}
-            rows={rows}
+            trouble={said}
+            holds={holds}
             since={since}
             busy={busy}
             note={note}
@@ -166,14 +169,14 @@ function useTry(found: ClusterTrouble | undefined, running: boolean) {
 
 function Said({
   trouble,
-  rows,
+  holds,
   since,
   busy,
   note,
   onTry,
 }: {
   trouble: ClusterTrouble;
-  rows: boolean;
+  holds: Holds;
   since: number | undefined;
   busy: boolean;
   note: string | undefined;
@@ -184,7 +187,7 @@ function Said({
   const ref = useHandOnFocus<HTMLElement>();
   const id = useId();
   const title =
-    rows && since !== undefined
+    holds === "kept" && since !== undefined
       ? `${trouble.brief} Nothing here is newer than ${clock(since)}.`
       : trouble.title;
   const run = (fix: Fix) => {
@@ -222,13 +225,17 @@ function Said({
     <section ref={ref} aria-labelledby={id} className="flex-none">
       <Banner
         wrap
-        tone={trouble.running || rows ? "warn" : "error"}
+        tone={trouble.running || holds !== "nothing" ? "warn" : "error"}
         icon={trouble.brief === SIGN_IN ? KeyRound : TriangleAlert}
         title={<span id={id}>{title}</span>}
         detail={
           (trouble.error ?? trouble.plugin) && (
             <div className="flex flex-wrap items-center gap-x-3">
-              {trouble.error && <ErrorCode error={trouble.error} />}
+              {trouble.error && (
+                <Held>
+                  <ErrorCode error={trouble.error} />
+                </Held>
+              )}
               {trouble.plugin && <Details plugin={trouble.plugin} />}
             </div>
           )
@@ -246,17 +253,14 @@ function Said({
                   command={fix.value}
                 />
               ) : (
-                <Button
+                <FixButton
                   key={fix.kind}
-                  size="sm"
-                  variant="outline"
-                  isLoading={busy && fix.label === "Try again"}
+                  label={fix.label}
+                  busy={busy && fix.label === "Try again"}
                   onClick={() => {
                     run(fix);
                   }}
-                >
-                  {fix.label}
-                </Button>
+                />
               ),
             )}
           </div>
@@ -290,19 +294,48 @@ function Piece({ word }: { word: Word }) {
           word.mono
         )}
       </code>
-      {word.copy && (
-        <span className="-my-1 ml-1 inline-flex align-middle">
-          <CopyIcon text={word.mono} label="Copy code" />
-        </span>
-      )}
+      {word.copy && <CopyCode text={word.mono} />}
     </>
   );
 }
 
+function CopyCode({ text }: { text: string }) {
+  const ref = useHandOnFocus<HTMLSpanElement>();
+  return (
+    <span ref={ref} className="-my-1 ml-1 inline-flex align-middle">
+      <CopyIcon text={text} label="Copy code" />
+    </span>
+  );
+}
+
+function FixButton({
+  label,
+  busy,
+  onClick,
+}: {
+  label: string;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  const ref = useHandOnFocus<HTMLButtonElement>();
+  return (
+    <Button
+      ref={ref}
+      size="sm"
+      variant="outline"
+      isLoading={busy}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+}
+
 function CopyCommand({ label, command }: { label: string; command: string }) {
+  const ref = useHandOnFocus<HTMLButtonElement>();
   const [result, copy] = useCopy(command);
   return (
-    <Button size="sm" variant="outline" onClick={copy}>
+    <Button ref={ref} size="sm" variant="outline" onClick={copy}>
       {result === "idle"
         ? label
         : result === "copied"
@@ -314,6 +347,7 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
 
 /** The plugin's command, and while it runs or after it failed, what it printed. */
 function Details({ plugin }: { plugin: ExecPlugin }) {
+  const ref = useHandOnFocus<HTMLButtonElement>();
   const { credentials } = useWorkbench();
   useChanges(credentials.changes);
   const { auth } = credentials;
@@ -326,6 +360,7 @@ function Details({ plugin }: { plugin: ExecPlugin }) {
     <Popover>
       <PopoverTrigger asChild>
         <button
+          ref={ref}
           type="button"
           className="mt-1 rounded-sm text-xs text-support underline-offset-2 outline-none hover:text-content hover:underline focus-visible:shadow-[var(--focus-ring)]"
         >

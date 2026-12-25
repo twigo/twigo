@@ -488,11 +488,11 @@ export function resourceProvider(
       : { ...notice("cluster", label), group };
   };
 
-  /** A row that says again what keeps every request from the cluster, which one line says. */
-  const saidAlready = (space: string, { code }: QuickPickItem) =>
+  /** A row that says again what keeps every request from the cluster, while a line on screen says it. */
+  const saidAlready = ({ code }: QuickPickItem) =>
     code !== undefined &&
     isClusterFailure(code) &&
-    clusterTrouble(workbench, space) !== undefined;
+    workbench.spaceStatus.line !== undefined;
 
   const needingAttention = async (
     space: string,
@@ -507,7 +507,7 @@ export function resourceProvider(
     } catch (error) {
       return [
         problemRow("attention:refused", toIpcError(error), NEEDS_ATTENTION),
-      ].filter((row) => !saidAlready(space, row));
+      ].filter((row) => !saidAlready(row));
     }
     const resources = await known;
     const icon = (target: ObjectRef) => {
@@ -551,10 +551,7 @@ export function resourceProvider(
         ),
       ];
     });
-    return [
-      ...causes,
-      ...leftOut(answered).filter((row) => !saidAlready(space, row)),
-    ];
+    return [...causes, ...leftOut(answered).filter((row) => !saidAlready(row))];
   };
 
   const homeLists = async (

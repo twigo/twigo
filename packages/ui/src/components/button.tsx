@@ -55,17 +55,27 @@ function Button({
     isLoading?: boolean;
   }) {
   const Comp = asChild ? Slot.Root : "button";
-  // asChild expects a single child, so the spinner only applies to real buttons.
-  const showSpinner = isLoading && !asChild;
+  // asChild expects a single child, so a load only applies to real buttons.
+  const loading = isLoading && !asChild;
   const button = (
     <Comp
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
-      disabled={asChild ? disabled : isLoading || disabled === true}
+      className={cn(
+        buttonVariants({ variant, size, className }),
+        loading && "pointer-events-none opacity-60 saturate-50",
+      )}
+      disabled={disabled}
       aria-busy={isLoading || undefined}
       {...props}
+      // Not `disabled`, which drops the focus the button holds to the page.
+      {...(loading && {
+        "aria-disabled": true,
+        onClick: (event: React.MouseEvent) => {
+          event.preventDefault();
+        },
+      })}
     >
-      {showSpinner ? (
+      {loading ? (
         <>
           <Loader2 className="animate-spin" />
           {children}

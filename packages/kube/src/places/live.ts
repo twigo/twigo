@@ -6,7 +6,7 @@ import {
   type ListQuery,
   type ValueCount,
 } from "@twigo/protocol";
-import { lostIn, type Connections } from "../connection";
+import { heldIn, lostIn, type Connections } from "../connection";
 import { kindKey } from "../kinds";
 import { Asked, mapOf, type Host } from "./wanted";
 
@@ -131,7 +131,7 @@ export class LiveCounts extends Asked<Counted> {
     for (const [id, open] of this.#open) {
       if (!which(open, id)) continue;
       open.view.close();
-      this.#connections.say(open.view, open.space, undefined);
+      this.#connections.say(open.view, open.space, undefined, false);
       this.#open.delete(id);
     }
   }
@@ -144,7 +144,12 @@ export class LiveCounts extends Asked<Counted> {
     view.subscribe(() => {
       const snapshot = view.getSnapshot();
       const { status, total, counts } = snapshot;
-      this.#connections.say(view, space, lostIn(snapshot, query.gvr));
+      this.#connections.say(
+        view,
+        space,
+        lostIn(snapshot, query.gvr),
+        heldIn(snapshot) === "live",
+      );
       if (showsRows(status)) this.#set(space, id, asked, { total, counts });
       else if (isRefused(status)) this.#set(space, id, asked, null);
     });

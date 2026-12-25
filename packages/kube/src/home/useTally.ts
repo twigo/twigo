@@ -8,7 +8,7 @@ import {
   type ValueCount,
 } from "@twigo/protocol";
 import { useWorkbench, type ErrorLike } from "@twigo/workbench";
-import { lostIn, useLost, type Connections } from "../connection";
+import { heldIn, lostIn, useLost, type Connections } from "../connection";
 import type { Loaded } from "../discovery";
 import { useListView } from "../list/useListView";
 import { viewProblem } from "../viewProblem";
@@ -31,6 +31,8 @@ export type Tally =
       readonly counts: readonly ValueCount[];
       /** By id, the groups of a list grouped by a column; empty otherwise. */
       readonly groups: ReadonlyMap<string, RowGroup>;
+      /** None of its rows come any more: it holds what it read before. */
+      readonly stale: boolean;
     };
 
 /**
@@ -68,7 +70,8 @@ export function useTally(
       groupBy: groupBy ? { column: groupBy, closed: true, toggled: [] } : null,
     });
   const { snapshot, setWindow } = useListView(backend, frames, query);
-  useLost(connections, space, lostIn(snapshot, gvr));
+  const holds = heldIn(snapshot);
+  useLost(connections, space, lostIn(snapshot, gvr), holds === "live");
   useEffect(() => {
     setWindow(0, groupBy ? HEALTH_GROUPS : 0);
   }, [setWindow, groupBy]);
@@ -90,6 +93,7 @@ export function useTally(
       total: snapshot.total,
       counts: snapshot.counts,
       groups: snapshot.groups,
+      stale: holds === "kept",
     };
   const problem = viewProblem(snapshot.status, what);
   return problem

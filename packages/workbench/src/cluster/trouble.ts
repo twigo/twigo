@@ -54,7 +54,7 @@ export interface ClusterTrouble {
 export interface ClusterFacts {
   /** The credentials of the cluster's one context; undefined until Rust has told them. */
   readonly auth: ContextAuth | undefined;
-  /** The run of a plugin that signs in under way needs the person. */
+  /** The run of a plugin under way needs the person. */
   readonly asking: boolean;
   readonly context: Context | undefined;
   /** What the connection to the cluster failed with. */
@@ -171,6 +171,17 @@ function asked(plugin: ExecPlugin, output: string): ClusterTrouble {
   };
 }
 
+function silent(plugin: ExecPlugin): ClusterTrouble {
+  return {
+    title: `${programName(plugin.command)} has not answered yet.`,
+    brief: SIGN_IN,
+    words: ["Twigo connects once it gives credentials."],
+    fixes: [{ kind: "cancel", label: "Cancel" }],
+    running: true,
+    plugin,
+  };
+}
+
 function refused(
   auth: ContextAuth,
   context: Context | undefined,
@@ -267,8 +278,8 @@ export function troubleOf({
     case "plugin": {
       const { plugin, status } = auth;
       if (status.state === "failed") return unfinished(plugin, status);
-      if (status.state === "running" && plugin.signsIn && asking) {
-        return asked(plugin, status.output);
+      if (status.state === "running" && asking) {
+        return plugin.signsIn ? asked(plugin, status.output) : silent(plugin);
       }
       // What the run before met is not yet what this one does.
       if (
