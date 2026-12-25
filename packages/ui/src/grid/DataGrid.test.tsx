@@ -1532,6 +1532,34 @@ test("a lined row holds its second line in a cell under all of its columns, draw
   expect([paddingLeft, width]).toEqual(["78px", ""]);
 });
 
+test("a column that wraps takes a lined row's second line, in place of the line under the row", () => {
+  tree({
+    cell: nameOnly,
+    columns: [
+      { id: "Name", title: "Name", width: 200 },
+      { id: "Message", title: "Message", width: 300, fill: true, wraps: true },
+    ],
+  });
+  expect(screen.queryByText("why web")).toBeNull();
+  const lined = rowNamed("web").querySelector('[data-column="Message"]');
+  expect(lined?.className).toContain("row-span-2");
+  const single = rowNamed("db").querySelector('[data-column="Message"]');
+  expect(single?.className).not.toContain("row-span-2");
+});
+
+test("Enter runs what a row's Enter does where that is not what its click does", () => {
+  const onEnter = vi.fn();
+  const { handlers, controller } = grid({ selected: "a1", onEnter });
+  act(() => {
+    controller()?.activate();
+  });
+  expect(onEnter).toHaveBeenCalledWith("a1", { name: "api-1" });
+  expect(handlers.onActivate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("api-2"));
+  expect(handlers.onActivate).toHaveBeenCalledWith("a2", { name: "api-2" });
+  expect(onEnter).toHaveBeenCalledTimes(1);
+});
+
 test("while the first column is held, a second line stays in the room the grid shows and carries the row's edge", () => {
   tree({
     cell: nameOnly,

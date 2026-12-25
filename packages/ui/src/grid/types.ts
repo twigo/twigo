@@ -13,6 +13,8 @@ export interface GridColumn {
   readonly most?: number;
   /** Takes what is left while the user has not sized it: a message. */
   readonly fill?: boolean;
+  /** A lined row's cell of it takes the second line too and wraps over both, in place of the grid's `line`. */
+  readonly wraps?: boolean;
   /**
    * A first column's: the px its cell draws before its text, such as an icon,
    * which a child's indent and a second line start after.

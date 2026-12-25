@@ -126,6 +126,8 @@ interface GridProps<R, G> {
   readonly onSelect: (id: string, row: R) => void;
   /** A click or Enter on a row. */
   readonly onActivate: (id: string, row: R) => void;
+  /** Enter on a row, where it does something other than a click. */
+  readonly onEnter?: (id: string, row: R) => void;
   /** A double click on a row, after the click that selected and activated it, and not on a control in it. */
   readonly onOpen?: (id: string, row: R) => void;
   /** Marked rows; without it the grid has no marks column. */
@@ -246,6 +248,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     selected,
     onSelect,
     onActivate,
+    onEnter,
     onOpen,
     marked,
     onMark,
@@ -348,6 +351,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     indexOf,
     onSelect,
     onActivate,
+    onEnter,
     onOpen,
     onToggle,
     marked,
@@ -367,6 +371,7 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
       indexOf,
       onSelect,
       onActivate,
+      onEnter,
       onOpen,
       onToggle,
       marked,
@@ -549,7 +554,10 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
         const target = current();
         if (target?.type === "group") latest.current.onToggle?.(target.id);
         else if (target?.type === "row")
-          latest.current.onActivate(target.id, target.data);
+          (latest.current.onEnter ?? latest.current.onActivate)(
+            target.id,
+            target.data,
+          );
       },
       toggleMark() {
         setWanted(undefined);
@@ -658,7 +666,8 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
     () =>
       columns.map((column) =>
         cn(
-          "truncate px-2",
+          "px-2",
+          !column.wraps && "truncate",
           column.align === "end" && "text-right",
           column.numeric && "tabular-nums",
         ),
@@ -1034,6 +1043,7 @@ const GridRow = memo(function GridRow<R>({
         ? CHEVRON_WIDTH
         : 0;
   const markLeft = marking ? MARK_WIDTH : 0;
+  const wraps = lined && columns.some((column) => column.wraps);
   return (
     <DataRow
       id={domId}
@@ -1047,7 +1057,8 @@ const GridRow = memo(function GridRow<R>({
       actions={<RowMenu id={id} data={data} cursor={cursor} />}
       icons={<RowInline id={id} data={data} tint={ends} lined={lined} />}
       line={
-        lined && (
+        lined &&
+        !wraps && (
           <div
             role="gridcell"
             className={cn(
@@ -1142,6 +1153,10 @@ const GridRow = memo(function GridRow<R>({
             }
             className={cn(
               classes[order],
+              column.wraps &&
+                (lined
+                  ? "row-span-2 mt-0.75 line-clamp-2 self-start"
+                  : "truncate"),
               nested && "flex items-center",
               first && held,
               first && !marking && edge,
