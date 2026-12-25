@@ -93,8 +93,8 @@ const rowOf = (listed: Listed): Row => ("row" in listed ? listed.row : listed);
 
 /** A measure's figure and the track before it. */
 const MEASURED_WIDTH = 104;
-/** As wide as the shares of twelve pods and their ratio. */
-const PODS_COLUMN = { title: "Pods", width: 208 } as const;
+/** As wide as the shares of twelve pods and a ratio of up to `1000/1000`. */
+const PODS_COLUMN = { title: "Pods", width: 240 } as const;
 /** A ratio alone, such as `12/12`. */
 const RATIO_WIDTH = 64;
 /** An icon before a name and the gap after it. */
@@ -365,8 +365,8 @@ function Grid({
 
   const lined = useMemo(() => linedIn(snapshot.runs), [snapshot.runs]);
   const runs = useMemo(
-    () => gridRuns(snapshot.runs, tree),
-    [snapshot.runs, tree],
+    () => gridRuns(snapshot.runs, { tree, owning }),
+    [snapshot.runs, tree, owning],
   );
   const decide = useMemo(
     () =>

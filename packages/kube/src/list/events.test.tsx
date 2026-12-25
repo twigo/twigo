@@ -140,10 +140,12 @@ const enter = async () => {
 
 test("a feed reads newest first: when, of what, where, why as many times as it was, and what was said, its types in the control", async () => {
   const { fake } = await openEvents();
-  expect(fake.stream("list_subscribe").request.sort).toEqual({
-    column: "Last Seen",
-    descending: false,
-  });
+  const newest = { column: "Last Seen", descending: false };
+  const sorts = fake
+    .streams("list_subscribe")
+    .filter(({ request }) => request.annotated)
+    .map(({ request }) => request.sort);
+  expect(sorts).toEqual([newest]);
   expect(
     within(grid())
       .getAllByRole("columnheader")

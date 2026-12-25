@@ -34,7 +34,7 @@ export interface ShownColumn {
    * Where the ratio is that stands beside the shares of a row that says how
    * its pods stand: a cell of those ready, over one of those wanted where the
    * first says no total. With no room for the shares the column is `narrow`
-   * px wide and `bare`, its ratio alone.
+   * px wide and `bare`: its cells as their rule draws them.
    */
   readonly pods?: {
     readonly ready: number;
@@ -295,7 +295,7 @@ function Pods({
           {ratio}
         </TonedText>
       ) : (
-        <span className="tabular-nums">{ratio}</span>
+        <span className="text-support tabular-nums">{ratio}</span>
       )}
     </span>
   );

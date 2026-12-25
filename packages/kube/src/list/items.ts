@@ -27,16 +27,22 @@ export function itemId(item: Item): string {
   return "group" in item ? groupItemId(item.group) : `caption:${item.caption}`;
 }
 
-/** The heights of the core's runs: `parents` says that its groups are the parents of a tree. */
-export function gridRuns(runs: readonly Run[], parents: boolean): GridRun[] {
+/**
+ * The heights of the core's runs. In a `tree` the groups are parents, and in a
+ * list of objects `owning` pods each row is one: a parent is the taller.
+ */
+export function gridRuns(
+  runs: readonly Run[],
+  { tree = false, owning = false } = {},
+): GridRun[] {
+  const height = {
+    caption: CAPTION_HEIGHT,
+    group: tree ? PARENT_ROW_HEIGHT : ROW_HEIGHT,
+    row: owning ? PARENT_ROW_HEIGHT : ROW_HEIGHT,
+  };
   return runs.map((run) => ({
     count: run.count,
-    size:
-      (run.of === "caption"
-        ? CAPTION_HEIGHT
-        : run.of === "group" && parents
-          ? PARENT_ROW_HEIGHT
-          : ROW_HEIGHT) + (run.lined ? LINE_HEIGHT : 0),
+    size: height[run.of] + (run.lined ? LINE_HEIGHT : 0),
   }));
 }
 

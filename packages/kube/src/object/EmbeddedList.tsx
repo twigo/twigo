@@ -241,7 +241,7 @@ function Embedded({
           onSort={(next) => {
             states.setSort(kind, id, next);
           }}
-          runs={gridRuns(snapshot.runs, false)}
+          runs={gridRuns(snapshot.runs)}
           query={JSON.stringify(query)}
           item={item}
           indexOf={(id) => {

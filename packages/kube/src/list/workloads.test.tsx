@@ -239,6 +239,9 @@ test("pods group by workload, a workload over its pods, whose names tell them ap
     within(named("kube-apiserver")).getByRole("img", { name: "Pod" }),
   ).toBeDefined();
   expect(textOf(named("kube-apiserver"), "Status")).toBe("2/2");
+  expect(within(named("kube-apiserver")).getByText("2/2").className).toContain(
+    "text-support",
+  );
 
   await click(within(gateway).getByRole("button", { name: "Expand" }));
   const child = named("7cc94bdd97-2dffx");
@@ -435,6 +438,7 @@ test("a kind that wants pods draws its Ready as Pods over the ratio it wants, wi
   ).toEqual(["Name", "Namespace", "Pods", "Age"]);
   const [only] = within(list).getAllByRole("row").slice(1);
   expect(textOf(only, "Ready")).toBe("2/3");
+  expect(only?.style.height).toBe("28px");
   expect(only?.querySelectorAll("[data-fill]")).toHaveLength(3);
   expect(within(list).queryByRole("img")).toBeNull();
 

@@ -19,7 +19,7 @@ export function WhyLine({ why, tone }: { why: Why; tone: Tone }) {
       }}
     >
       {status !== null && (
-        <TonedText tone={tone} className="font-semibold">
+        <TonedText tone={tone} className="mr-1.25 font-semibold">
           {status}
         </TonedText>
       )}{" "}
