@@ -13,7 +13,7 @@ use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, ListQuery, Parts, PodsJoin,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, IpcError, Item, ListQuery, Parts, PodsJoin,
     RowGroup, Sort, ValueCount, ViewState,
 };
 
@@ -28,6 +28,8 @@ struct Cases {
 #[derive(Deserialize)]
 struct List {
     name: String,
+    #[serde(default)]
+    group: String,
     namespaced: bool,
     columns: Vec<twigo_ipc::Column>,
     rows: Vec<CaseRow>,
@@ -116,7 +118,7 @@ fn column(column: &twigo_ipc::Column) -> Option<Column> {
             Wire::Date => ColumnKind::Date,
             Wire::Age => ColumnKind::Age,
             Wire::Other => ColumnKind::Other,
-            Wire::Cpu | Wire::Memory | Wire::Health => return None,
+            Wire::Cpu | Wire::Memory | Wire::Health | Wire::Workload => return None,
         },
         format: "".into(),
         priority: column.priority,
@@ -217,7 +219,14 @@ fn pods(list: &List, refused: &[String]) -> Delta<Row> {
                 meta,
                 cells: Box::new([
                     Cell::Text(format!("pod-{at}").into()),
-                    Cell::Text("0/1".into()),
+                    Cell::Text(
+                        if pod.status == "Running" {
+                            "1/1"
+                        } else {
+                            "0/1"
+                        }
+                        .into(),
+                    ),
                     Cell::Text(pod.status.as_str().into()),
                 ]),
             }))
@@ -244,7 +253,7 @@ fn the_query_cases_pass() {
             let query = ListQuery {
                 space: cases.context.clone(),
                 gvr: Gvr {
-                    group: String::new(),
+                    group: list.group.clone(),
                     version: "v1".to_owned(),
                     resource: list.name.clone(),
                 },
@@ -260,6 +269,7 @@ fn the_query_cases_pass() {
                 count_by: case.query.count_by.clone(),
                 group_by: case.query.group_by.clone(),
                 values: case.query.values.clone(),
+                annotated: false,
             };
             // The hub's upstreams serve only the query's namespaces.
             let rows = list
@@ -371,9 +381,12 @@ fn the_query_cases_pass() {
                 .window
                 .as_ref()
                 .unwrap()
-                .ids
+                .items
                 .iter()
-                .map(|id| id.0.as_str())
+                .filter_map(|item| match item {
+                    Item::Row(id) => Some(id.0.as_str()),
+                    Item::Group { .. } | Item::Caption { .. } => None,
+                })
                 .collect();
             let names: Vec<&str> = batch
                 .columns
@@ -390,7 +403,8 @@ fn the_query_cases_pass() {
                     .as_ref()
                     .is_some_and(|columns| *columns != names)
                 || expect.counts.is_some() && batch.counts != expect.counts
-                || query.group_by.is_some() && batch.groups != expect.groups;
+                || query.group_by.is_some()
+                    && batch.groups != expect.groups.clone().unwrap_or_default();
             if wrong {
                 failed.push(format!(
                     "{}: {}: total {}, ids {ids:?}, columns {names:?}, counts {:?}, groups {:?}",

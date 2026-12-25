@@ -180,3 +180,15 @@ impl QueryView {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn window_rows(window: &twigo_ipc::Window) -> Vec<&str> {
+    window
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            twigo_ipc::Item::Row(id) => Some(id.0.as_str()),
+            _ => None,
+        })
+        .collect()
+}

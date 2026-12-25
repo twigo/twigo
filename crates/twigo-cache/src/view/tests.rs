@@ -7,7 +7,6 @@ use twigo_ipc::{
 };
 use twigo_kinds::REVISION;
 
-use super::health::Health;
 use super::layout::Joins;
 use super::sort::natural;
 use super::*;
@@ -88,6 +87,7 @@ fn query() -> ListQuery {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 
@@ -184,14 +184,7 @@ fn ready() -> Parts {
 }
 
 fn ids(batch: &ListBatch) -> Vec<&str> {
-    batch
-        .window
-        .as_ref()
-        .expect("a window")
-        .ids
-        .iter()
-        .map(|id| id.0.as_str())
-        .collect()
+    window_rows(batch.window.as_ref().expect("a window"))
 }
 
 fn upserts(batch: &ListBatch) -> Vec<(&str, &ipc::Cell)> {
@@ -390,7 +383,8 @@ fn the_first_batch_has_the_columns_and_namespace_comes_after_name() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ]
     );
     let row = &batch.upserts[0];
@@ -441,7 +435,8 @@ fn a_column_the_decoder_keeps_for_itself_is_no_column_of_the_list() {
             "Status",
             "Restarts",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ]
     );
     assert_eq!(batch.upserts[0].cells.len(), names.len());
@@ -479,11 +474,7 @@ fn a_window_that_moves_as_rows_enter_above_it_is_sent() {
     let window = batch.window.expect("the window's start moved");
     assert_eq!(window.start, 1);
     assert_eq!(
-        window
-            .ids
-            .iter()
-            .map(|id| id.0.as_str())
-            .collect::<Vec<_>>(),
+        window_rows(&window),
         ["kind-test/a/web-b", "kind-test/a/web-c"]
     );
 }
@@ -511,7 +502,7 @@ fn columns_the_list_lacks_do_nothing() {
         "by Name, and no empty group to collapse"
     );
     assert_eq!(batch.counts, Some(Vec::new()));
-    assert_eq!(batch.groups, None);
+    assert!(batch.groups.is_empty());
 }
 
 #[test]
@@ -698,17 +689,16 @@ fn the_parts_come_in_the_first_batch_and_when_they_change() {
 fn grouping(column: &str, collapsed: &[&str]) -> Option<Grouping> {
     Some(Grouping {
         column: column.to_owned(),
-        collapsed: collapsed.iter().map(|value| (*value).to_owned()).collect(),
+        closed: false,
+        toggled: collapsed.iter().map(|value| (*value).to_owned()).collect(),
     })
 }
 
 fn groups(batch: &ListBatch) -> Vec<(&str, u32)> {
     batch
         .groups
-        .as_ref()
-        .expect("groups")
         .iter()
-        .map(|group| (group.value.as_str(), group.rows))
+        .map(|group| (group.id.as_str(), group.rows))
         .collect()
 }
 
@@ -778,8 +768,8 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     assert_eq!(
         ids(&batch),
         [
-            "kind-test/a/web-1",
             "kind-test/a/web-2",
+            "kind-test/a/web-1",
             "kind-test/c/web-1",
             "kind-test/c/web-2",
         ]
@@ -790,10 +780,8 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     );
     let shown: Vec<_> = batch
         .groups
-        .as_ref()
-        .unwrap()
         .iter()
-        .map(|group| (group.value.as_str(), group.rows, counts(&group.counts)))
+        .map(|group| (group.id.as_str(), group.rows, counts(&group.counts)))
         .collect();
     assert_eq!(
         shown,
@@ -810,10 +798,10 @@ fn a_collapsed_group_counts_everywhere_but_in_the_window() {
     assert_eq!(window.start, 1);
     assert_eq!(
         ids(&batch),
-        ["kind-test/a/web-2", "kind-test/c/web-1"],
+        ["kind-test/a/web-1", "kind-test/c/web-1"],
         "across the collapsed group"
     );
-    assert_eq!(batch.groups, None, "unchanged");
+    assert!(batch.groups.is_empty(), "unchanged");
 }
 
 #[test]
@@ -882,10 +870,8 @@ fn a_change_to_the_groups_alone_is_a_batch() {
     );
     let shown: Vec<_> = batch
         .groups
-        .as_ref()
-        .unwrap()
         .iter()
-        .map(|group| (group.value.as_str(), group.rows, counts(&group.counts)))
+        .map(|group| (group.id.as_str(), group.rows, counts(&group.counts)))
         .collect();
     assert_eq!(
         shown,
@@ -920,7 +906,7 @@ fn groups_end_empty_once_the_list_loses_their_column() {
         column("Ready", ColumnKind::String, 0),
     ])));
     let batch = rig.flush().unwrap();
-    assert_eq!(batch.groups, Some(Vec::new()));
+    assert!(batch.groups.is_empty());
     assert_eq!(ids(&batch), ["kind-test/a/web-1"], "nothing to collapse");
     assert_eq!(rig.flush(), None);
 }
@@ -1098,20 +1084,18 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         {
             continue;
         }
-        let texts = layout
-            .text
-            .iter()
-            .map(|&at| layout.text(row, Health::default(), at));
+        let health = layout.health.and_then(|from| from.own(row));
+        let texts = layout.text.iter().map(|&at| layout.text(row, health, at));
         if spec.shape.text.as_ref().is_some_and(|t| !t.keeps(texts)) {
             continue;
         }
         let count = layout
             .count
-            .map(|at| layout.text(row, Health::default(), at).into_owned());
+            .map(|at| layout.text(row, health, at).into_owned());
         let group = layout
             .group
             .as_ref()
-            .map(|(at, _)| layout.text(row, Health::default(), *at).into_owned());
+            .map(|(at, ..)| layout.text(row, health, *at).into_owned());
         if let Some(count) = &count {
             *counts.entry(count.clone()).or_default() += 1;
         }
@@ -1122,7 +1106,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             }
         }
         if let Some((at, values)) = &layout.values
-            && !values.contains(&*layout.text(row, Health::default(), *at))
+            && !values.contains(&*layout.text(row, health, *at))
         {
             continue;
         }
@@ -1134,7 +1118,11 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
             row.meta.namespace.as_deref().unwrap(),
             row.meta.name
         );
-        kept.push((group, layout.sort_key(row, Joins::default()), id));
+        let joins = Joins {
+            health,
+            ..Joins::default()
+        };
+        kept.push((group, layout.sort_key(row, joins), id));
     }
     kept.sort_by(|(g, a, x), (h, b, y)| {
         let order = a.cmp(b);
@@ -1150,7 +1138,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         group.then(order).then_with(|| natural(x, y))
     });
     let collapsed = |group: &Option<String>| match (&layout.group, group) {
-        (Some((_, collapsed)), Some(group)) => collapsed.contains(group),
+        (Some((_, closed, toggled)), Some(group)) => *closed != toggled.contains(group),
         _ => false,
     };
     let readable = kept
@@ -1162,13 +1150,14 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         let mut groups: Vec<RowGroup> = groups
             .into_iter()
             .filter(|(_, (rows, _))| *rows > 0)
-            .map(|(value, (rows, within))| RowGroup {
-                value,
+            .map(|(id, (rows, within))| RowGroup {
+                id,
                 rows,
                 counts: sorted(within),
+                workload: None,
             })
             .collect();
-        groups.sort_by(|a, b| by_group(&a.value, &b.value));
+        groups.sort_by(|a, b| by_group(&a.id, &b.id));
         groups
     });
     Expected {
@@ -1192,15 +1181,18 @@ impl Mirror {
     fn apply(&mut self, batch: ListBatch) {
         if let Some(window) = batch.window {
             self.start = window.start;
-            self.ids = window.ids.into_iter().map(|id| id.0).collect();
+            self.ids = window_rows(&window)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
             let shown: HashSet<&String> = self.ids.iter().collect();
             self.rows.retain(|id, _| shown.contains(id));
         }
         for row in batch.upserts {
             self.rows.insert(row.id.0, row.cells);
         }
-        if let Some(groups) = batch.groups {
-            self.groups = groups;
+        if !batch.groups.is_empty() || batch.total == 0 {
+            self.groups = batch.groups;
         }
     }
 }
@@ -1219,7 +1211,8 @@ fn random_shape(random: &mut fastrand::Rng, query: &mut ListQuery) {
     query.count_by = random.bool().then(|| "Status".to_owned());
     query.group_by = random.bool().then(|| Grouping {
         column: ["Status", "Namespace", "Restarts", "Ready", "Phase"][random.usize(..5)].to_owned(),
-        collapsed: COLLAPSIBLE
+        closed: false,
+        toggled: COLLAPSIBLE
             .iter()
             .filter(|_| random.bool())
             .map(|value| (*value).to_owned())
@@ -1346,6 +1339,9 @@ fn random_change_sets(
                 );
             }
             assert_eq!(rig.view.sent.groups, expected.groups, "seed {seed}");
+            if expected.groups.is_none() {
+                mirror.groups.clear();
+            }
             assert_eq!(mirror.start, start, "seed {seed}: the webview's start");
             assert_eq!(mirror.ids, window, "seed {seed}: the webview's window");
             assert_eq!(
@@ -1355,7 +1351,13 @@ fn random_change_sets(
             );
             for id in &mirror.ids {
                 let key = id.trim_start_matches("kind-test/");
-                let wire = rig.view.layout.wire_row(&rows[key], Joins::default(), id);
+                let row = &rows[key];
+                let health = rig.view.layout.health.and_then(|from| from.own(row));
+                let joins = Joins {
+                    health,
+                    ..Joins::default()
+                };
+                let wire = rig.view.layout.wire_row(row, joins, id);
                 assert_eq!(mirror.rows.get(id), Some(&wire.cells), "seed {seed}: {id}");
             }
         }
@@ -1447,7 +1449,8 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
             "CPU",
             "Memory",
             "Age",
-            "IP"
+            "IP",
+            "Health"
         ],
         "just before Age"
     );
@@ -1779,7 +1782,8 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
                 "CPU",
                 "Memory",
                 "Age",
-                "IP"
+                "IP",
+                "Health"
             ],
             "with the server's, just before Age"
         );

@@ -81,6 +81,7 @@ impl List {
             count_by: None,
             group_by: None,
             values: None,
+            annotated: false,
         };
         let (sender, batches) = mpsc::unbounded_channel();
         let id = core
@@ -1494,7 +1495,7 @@ async fn a_release_refused_for_the_credential_runs_no_plugin_by_itself_and_says_
     pods.until(ViewState::Ready, None).await;
     let has_problem = |revision: i64, code: ErrorCode| {
         let (revision, code) = (Cell::Int(revision), Cell::Text(code.wire().to_owned()));
-        move |list: &List| list.last_row.contains(&revision) && list.last_row.last() == Some(&code)
+        move |list: &List| list.last_row.contains(&revision) && list.last_row.contains(&code)
     };
 
     plugin.fail(true);

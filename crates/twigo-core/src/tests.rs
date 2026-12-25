@@ -802,6 +802,7 @@ fn pods(space: &str) -> ListQuery {
         count_by: None,
         group_by: None,
         values: None,
+        annotated: false,
     }
 }
 

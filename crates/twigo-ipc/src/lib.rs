@@ -75,8 +75,9 @@ pub use helm::{
 pub use keyboard::{KeyMapping, KeyboardLayout};
 pub use list::{
     Ack, Cell, Column, ColumnKind, ColumnValues, CountKinds, CountedKind, FirstRows, Grouping, Gvr,
-    KindCount, ListBatch, ListQuery, ListedRows, MetricsState, Part, PartState, Parts, PodsJoin,
-    Row, RowGroup, RowId, SetView, SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Window,
+    Item, ItemKind, KindCount, Largest, ListBatch, ListQuery, ListedRows, MetricsState, Part,
+    PartState, Parts, PodCounts, PodsJoin, Row, RowGroup, RowHealth, RowId, Run, SetView,
+    SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Why, Window, Workload,
 };
 pub use logs::{
     AnsiColor, Bucket, Containers, DownloadLogs, Histogram, Level, LevelFilter, LogAround,

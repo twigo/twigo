@@ -1,5 +1,5 @@
 {
-  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued. A list with `pods`, whose rows each say which row they are `of`, is a list of a kind that owns pods: it has a Health column, of priority 1, whose cells are `failing` where a pod of the row fails, `pending` where one waits or the row's Ready is short, else `healthy`, and which counts, groups, values and sorts as text. A case with `refusedIn` names the namespaces whose pods the cluster refused, after the rows came, while it answered in the others: their pods leave, and their rows' Health comes from their own columns alone, a Ready that is a ratio or a Job's Status that says it ended, and is empty where those say nothing, which no count counts and no value keeps.",
+  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, which without a sort is the worst first of a list with a Health column, then by Name, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued. A Health column, of priority 1, says each row's health as `failing`, `pending`, `healthy` or `finished`, and counts, groups, values and sorts as text: of pods, nodes, events and releases, of `group` `helm.sh`, from the row's own cells, and of a list with `pods`, whose rows each say which row they are `of`, the list of a kind that owns pods, `failing` where a pod of the row fails, `pending` where one waits or the row's Ready is short, `finished` once a Job's Status reads Complete, else `healthy`. A case with `refusedIn` names the namespaces whose pods the cluster refused, after the rows came, while it answered in the others: their pods leave, and their rows' Health comes from their own columns alone, a Ready that is a ratio or a Job's Status that says it ended, and is empty where those say nothing, which no count counts and no value keeps.",
   "context": "kind-test",
   "lists": [
     {
@@ -236,9 +236,9 @@
           "expect": {
             "total": 3,
             "ids": [
-              "kind-test/alpha/web-1",
               "kind-test/alpha/web-2",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/web-1"
             ]
           }
         },
@@ -268,7 +268,7 @@
         },
         {
           "name": "by Name in natural order, with Namespace after Name",
-          "query": {},
+          "query": { "sort": { "column": "Name", "descending": false } },
           "window": [0, 50],
           "expect": {
             "columns": [
@@ -280,7 +280,8 @@
               "CPU",
               "Memory",
               "Age",
-              "IP"
+              "IP",
+              "Health"
             ],
             "total": 8,
             "ids": [
@@ -456,7 +457,7 @@
           }
         },
         {
-          "name": "a sort by a column the list lacks sorts by Name",
+          "name": "a sort by a column the list lacks is the worst first",
           "query": {
             "sort": {
               "column": "Nominated Node",
@@ -468,8 +469,8 @@
             "total": 8,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/beta/api-2",
-              "kind-test/alpha/db-1"
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09"
             ]
           }
         },
@@ -497,9 +498,9 @@
             "total": 4,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/beta/api-2",
+              "kind-test/beta/web-09",
               "kind-test/beta/Web-3",
-              "kind-test/beta/web-09"
+              "kind-test/beta/api-2"
             ]
           }
         },
@@ -515,7 +516,7 @@
           "window": [0, 2],
           "expect": {
             "total": 5,
-            "ids": ["kind-test/alpha/web-1", "kind-test/alpha/web-2"]
+            "ids": ["kind-test/alpha/web-2", "kind-test/beta/web-09"]
           }
         },
         {
@@ -527,10 +528,10 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/db-1",
-              "kind-test/alpha/web-1",
               "kind-test/alpha/web-2",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1"
             ]
           }
         },
@@ -545,9 +546,9 @@
             "total": 4,
             "ids": [
               "kind-test/beta/api-1",
+              "kind-test/alpha/web-10",
               "kind-test/alpha/db-1",
-              "kind-test/alpha/web-1",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-1"
             ]
           }
         },
@@ -582,7 +583,8 @@
               "CPU",
               "Memory",
               "Age",
-              "IP"
+              "IP",
+              "Health"
             ],
             "total": 0,
             "ids": []
@@ -598,9 +600,9 @@
             "total": 4,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/beta/api-2",
+              "kind-test/beta/web-09",
               "kind-test/beta/Web-3",
-              "kind-test/beta/web-09"
+              "kind-test/beta/api-2"
             ]
           }
         },
@@ -613,11 +615,11 @@
           "expect": {
             "total": 5,
             "ids": [
-              "kind-test/alpha/web-1",
               "kind-test/alpha/web-2",
-              "kind-test/beta/Web-3",
               "kind-test/beta/web-09",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/Web-3"
             ]
           }
         },
@@ -631,9 +633,9 @@
             "total": 4,
             "ids": [
               "kind-test/beta/api-1",
+              "kind-test/alpha/web-10",
               "kind-test/alpha/db-1",
-              "kind-test/alpha/web-1",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-1"
             ]
           }
         },
@@ -647,10 +649,10 @@
             "total": 5,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/beta/api-2",
+              "kind-test/beta/web-09",
               "kind-test/alpha/db-1",
               "kind-test/beta/Web-3",
-              "kind-test/beta/web-09"
+              "kind-test/beta/api-2"
             ]
           }
         },
@@ -713,9 +715,9 @@
           "expect": {
             "total": 3,
             "ids": [
-              "kind-test/alpha/web-1",
               "kind-test/alpha/web-2",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/web-1"
             ],
             "counts": [
               {
@@ -750,7 +752,8 @@
           "query": {
             "groupBy": {
               "column": "Restarts",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
@@ -758,8 +761,8 @@
             "total": 8,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/alpha/web-1",
               "kind-test/beta/web-09",
+              "kind-test/alpha/web-1",
               "kind-test/beta/Web-3",
               "kind-test/beta/api-2",
               "kind-test/alpha/web-10",
@@ -768,32 +771,32 @@
             ],
             "groups": [
               {
-                "value": "0",
+                "id": "0",
                 "rows": 3,
                 "counts": []
               },
               {
-                "value": "1 (45s ago)",
+                "id": "1 (45s ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "2",
+                "id": "2",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "3 (1h ago)",
+                "id": "3 (1h ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "3 (5m ago)",
+                "id": "3 (5m ago)",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "12 (5m ago)",
+                "id": "12 (5m ago)",
                 "rows": 1,
                 "counts": []
               }
@@ -805,7 +808,8 @@
           "query": {
             "groupBy": {
               "column": "Namespace",
-              "collapsed": ["alpha", "gamma"]
+              "closed": false,
+              "toggled": ["alpha", "gamma"]
             },
             "countBy": "Status"
           },
@@ -814,9 +818,9 @@
             "total": 8,
             "ids": [
               "kind-test/beta/api-1",
-              "kind-test/beta/api-2",
+              "kind-test/beta/web-09",
               "kind-test/beta/Web-3",
-              "kind-test/beta/web-09"
+              "kind-test/beta/api-2"
             ],
             "counts": [
               {
@@ -842,7 +846,7 @@
             ],
             "groups": [
               {
-                "value": "alpha",
+                "id": "alpha",
                 "rows": 4,
                 "counts": [
                   {
@@ -856,7 +860,7 @@
                 ]
               },
               {
-                "value": "beta",
+                "id": "beta",
                 "rows": 4,
                 "counts": [
                   {
@@ -885,7 +889,8 @@
           "query": {
             "groupBy": {
               "column": "Status",
-              "collapsed": ["CrashLoopBackOff"]
+              "closed": false,
+              "toggled": ["CrashLoopBackOff"]
             }
           },
           "window": [1, 4],
@@ -894,31 +899,31 @@
             "ids": [
               "kind-test/beta/api-1",
               "kind-test/beta/web-09",
-              "kind-test/alpha/db-1"
+              "kind-test/alpha/web-10"
             ],
             "groups": [
               {
-                "value": "Completed",
+                "id": "Completed",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "CrashLoopBackOff",
+                "id": "CrashLoopBackOff",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Error",
+                "id": "Error",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Pending",
+                "id": "Pending",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "Running",
+                "id": "Running",
                 "rows": 4,
                 "counts": []
               }
@@ -930,7 +935,8 @@
           "query": {
             "groupBy": {
               "column": "Namespace",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             },
             "countBy": "Status",
             "values": {
@@ -966,7 +972,7 @@
             ],
             "groups": [
               {
-                "value": "beta",
+                "id": "beta",
                 "rows": 1,
                 "counts": [
                   {
@@ -995,13 +1001,14 @@
           "query": {
             "groupBy": {
               "column": "Phase",
-              "collapsed": [""]
+              "closed": false,
+              "toggled": [""]
             }
           },
           "window": [0, 2],
           "expect": {
             "total": 8,
-            "ids": ["kind-test/beta/api-1", "kind-test/beta/api-2"]
+            "ids": ["kind-test/beta/api-1", "kind-test/alpha/web-2"]
           }
         },
         {
@@ -1010,17 +1017,18 @@
             "namespaces": ["alpha"],
             "groupBy": {
               "column": "Namespace",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/db-1",
-              "kind-test/alpha/web-1",
               "kind-test/alpha/web-2",
-              "kind-test/alpha/web-10"
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1"
             ]
           }
         },
@@ -1030,7 +1038,7 @@
           "window": [2, 4],
           "expect": {
             "total": 8,
-            "ids": ["kind-test/alpha/db-1", "kind-test/alpha/web-1"]
+            "ids": ["kind-test/beta/web-09", "kind-test/alpha/web-10"]
           }
         },
         {
@@ -1039,7 +1047,7 @@
           "window": [7, 20],
           "expect": {
             "total": 8,
-            "ids": ["kind-test/alpha/web-10"]
+            "ids": ["kind-test/beta/api-2"]
           }
         },
         {
@@ -1066,10 +1074,11 @@
               "CPU",
               "Memory",
               "Age",
-              "IP"
+              "IP",
+              "Health"
             ],
             "total": 4,
-            "ids": ["kind-test/alpha/db-1"]
+            "ids": ["kind-test/alpha/web-2"]
           }
         },
         {
@@ -1241,7 +1250,8 @@
             "countBy": "CPU",
             "groupBy": {
               "column": "Memory",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             },
             "values": {
               "column": "CPU",
@@ -1253,6 +1263,24 @@
             "total": 8,
             "ids": ["kind-test/beta/api-1"],
             "counts": []
+          }
+        },
+        {
+          "name": "a pod's health is its Status's, and a pod that runs short of ready waits",
+          "query": {
+            "countBy": "Health",
+            "values": { "column": "Health", "values": ["pending"] }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/beta/web-09", "kind-test/alpha/web-10"],
+            "counts": [
+              { "value": "healthy", "count": 3 },
+              { "value": "failing", "count": 2 },
+              { "value": "pending", "count": 2 },
+              { "value": "finished", "count": 1 }
+            ]
           }
         }
       ]
@@ -1481,10 +1509,11 @@
               "CPU",
               "Memory",
               "Age",
-              "Version"
+              "Version",
+              "Health"
             ],
             "total": 3,
-            "ids": ["kind-test/node-a", "kind-test/node-b", "kind-test/node-c"]
+            "ids": ["kind-test/node-b", "kind-test/node-a", "kind-test/node-c"]
           }
         },
         {
@@ -1538,6 +1567,22 @@
           "expect": {
             "total": 3,
             "ids": ["kind-test/node-c", "kind-test/node-a", "kind-test/node-b"]
+          }
+        },
+        {
+          "name": "a node fails where it is not ready or unknown, whatever else its Status says",
+          "query": {
+            "countBy": "Health",
+            "values": { "column": "Health", "values": ["failing"] }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/node-b"],
+            "counts": [
+              { "value": "healthy", "count": 2 },
+              { "value": "failing", "count": 1 }
+            ]
           }
         }
       ]
@@ -1780,7 +1825,8 @@
           "query": {
             "groupBy": {
               "column": "Claim",
-              "collapsed": []
+              "closed": false,
+              "toggled": []
             }
           },
           "window": [0, 50],
@@ -1795,22 +1841,22 @@
             ],
             "groups": [
               {
-                "value": "alpha/data",
+                "id": "alpha/data",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "alpha/old",
+                "id": "alpha/old",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "beta/logs",
+                "id": "beta/logs",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "",
+                "id": "",
                 "rows": 2,
                 "counts": []
               }
@@ -1822,7 +1868,8 @@
           "query": {
             "groupBy": {
               "column": "StorageClass",
-              "collapsed": [""]
+              "closed": false,
+              "toggled": [""]
             },
             "sort": {
               "column": "Name",
@@ -1835,17 +1882,17 @@
             "ids": ["kind-test/pv-10", "kind-test/pv-2", "kind-test/pv-1"],
             "groups": [
               {
-                "value": "fast",
+                "id": "fast",
                 "rows": 1,
                 "counts": []
               },
               {
-                "value": "standard",
+                "id": "standard",
                 "rows": 2,
                 "counts": []
               },
               {
-                "value": "",
+                "id": "",
                 "rows": 2,
                 "counts": []
               }
@@ -2246,9 +2293,9 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/cache",
               "kind-test/alpha/db",
               "kind-test/alpha/queue",
+              "kind-test/alpha/cache",
               "kind-test/alpha/search"
             ],
             "columns": ["Name", "Ready", "Age", "Health"]
@@ -2264,9 +2311,9 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/cache",
               "kind-test/alpha/db",
               "kind-test/alpha/queue",
+              "kind-test/alpha/cache",
               "kind-test/alpha/search"
             ],
             "counts": [
@@ -2358,8 +2405,8 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/cache",
               "kind-test/alpha/db",
+              "kind-test/alpha/cache",
               "kind-test/alpha/queue",
               "kind-test/alpha/search"
             ],
@@ -2465,10 +2512,10 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/agent",
               "kind-test/alpha/collector",
-              "kind-test/beta/proxy",
-              "kind-test/beta/shipper"
+              "kind-test/beta/shipper",
+              "kind-test/alpha/agent",
+              "kind-test/beta/proxy"
             ],
             "counts": [
               {
@@ -2493,8 +2540,8 @@
           "expect": {
             "total": 4,
             "ids": [
-              "kind-test/alpha/agent",
               "kind-test/alpha/collector",
+              "kind-test/alpha/agent",
               "kind-test/beta/proxy",
               "kind-test/beta/shipper"
             ],
@@ -2524,7 +2571,7 @@
           "window": [0, 50],
           "expect": {
             "total": 2,
-            "ids": ["kind-test/alpha/agent", "kind-test/alpha/collector"],
+            "ids": ["kind-test/alpha/collector", "kind-test/alpha/agent"],
             "counts": [
               {
                 "value": "failing",
@@ -2599,7 +2646,7 @@
       ],
       "cases": [
         {
-          "name": "a Job's Status outranks its pods once it ended: healthy once Complete, failing once Failed though its pods are gone",
+          "name": "a Job's Status outranks its pods once it ended: finished once Complete, failing once Failed though its pods are gone",
           "query": {
             "namespaces": ["alpha"],
             "countBy": "Health"
@@ -2609,18 +2656,13 @@
             "total": 3,
             "ids": [
               "kind-test/alpha/load",
-              "kind-test/alpha/migrate",
-              "kind-test/alpha/seed"
+              "kind-test/alpha/seed",
+              "kind-test/alpha/migrate"
             ],
             "counts": [
-              {
-                "value": "healthy",
-                "count": 2
-              },
-              {
-                "value": "failing",
-                "count": 1
-              }
+              { "value": "failing", "count": 1 },
+              { "value": "finished", "count": 1 },
+              { "value": "healthy", "count": 1 }
             ]
           }
         },
@@ -2640,14 +2682,307 @@
               "kind-test/alpha/seed"
             ],
             "counts": [
-              {
-                "value": "failing",
-                "count": 1
-              },
-              {
-                "value": "healthy",
-                "count": 1
-              }
+              { "value": "failing", "count": 1 },
+              { "value": "finished", "count": 1 }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "releases",
+      "group": "helm.sh",
+      "namespaced": true,
+      "columns": [
+        { "name": "Name", "kind": "string", "priority": 0 },
+        { "name": "Status", "kind": "string", "priority": 0 }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "api",
+          "created": null,
+          "labels": {},
+          "cells": ["api", "deployed"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "cart",
+          "created": null,
+          "labels": {},
+          "cells": ["cart", "failed"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "docs",
+          "created": null,
+          "labels": {},
+          "cells": ["docs", "unreadable"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "edge",
+          "created": null,
+          "labels": {},
+          "cells": ["edge", "pending-upgrade"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "feed",
+          "created": null,
+          "labels": {},
+          "cells": ["feed", "uninstalling"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "gate",
+          "created": null,
+          "labels": {},
+          "cells": ["gate", "unknown"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "hook",
+          "created": null,
+          "labels": {},
+          "cells": ["hook", "superseded"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "iris",
+          "created": null,
+          "labels": {},
+          "cells": ["iris", "uninstalled"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "jobs",
+          "created": null,
+          "labels": {},
+          "cells": ["jobs", "paused-by-a-tool"]
+        }
+      ],
+      "cases": [
+        {
+          "name": "a release's health is its status's, a word Helm does not know waiting",
+          "query": {
+            "countBy": "Health",
+            "values": { "column": "Health", "values": ["pending"] }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/edge",
+              "kind-test/alpha/feed",
+              "kind-test/alpha/gate",
+              "kind-test/alpha/jobs"
+            ],
+            "columns": ["Name", "Namespace", "Status", "Health"],
+            "counts": [
+              { "value": "pending", "count": 4 },
+              { "value": "failing", "count": 2 },
+              { "value": "finished", "count": 2 },
+              { "value": "healthy", "count": 1 }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "events",
+      "namespaced": true,
+      "columns": [
+        { "name": "Name", "kind": "string", "priority": 0 },
+        { "name": "Type", "kind": "string", "priority": 0 },
+        { "name": "Reason", "kind": "string", "priority": 0 }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "e-1",
+          "created": null,
+          "labels": {},
+          "cells": ["e-1", "Normal", "Pulled"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e-2",
+          "created": null,
+          "labels": {},
+          "cells": ["e-2", "Warning", "BackOff"]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e-3",
+          "created": null,
+          "labels": {},
+          "cells": ["e-3", "Warning", "Failed"]
+        }
+      ],
+      "cases": [
+        {
+          "name": "a Warning waits and any other event is healthy",
+          "query": {
+            "countBy": "Health",
+            "values": { "column": "Health", "values": ["pending"] }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/e-2", "kind-test/alpha/e-3"],
+            "columns": ["Name", "Namespace", "Type", "Reason", "Health"],
+            "counts": [
+              { "value": "pending", "count": 2 },
+              { "value": "healthy", "count": 1 }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "statefulsets",
+      "group": "apps",
+      "namespaced": true,
+      "columns": [
+        { "name": "Name", "kind": "string", "priority": 0 },
+        { "name": "Ready", "kind": "string", "priority": 0 },
+        { "name": "Age", "kind": "age", "priority": 0 }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "a",
+          "created": null,
+          "labels": {},
+          "cells": ["a", "2/3", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "b",
+          "created": null,
+          "labels": {},
+          "cells": ["b", "0/3", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "c",
+          "created": null,
+          "labels": {},
+          "cells": ["c", "1/2", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "d",
+          "created": null,
+          "labels": {},
+          "cells": ["d", "0/1", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e",
+          "created": null,
+          "labels": {},
+          "cells": ["e", "3/3", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "f",
+          "created": null,
+          "labels": {},
+          "cells": ["f", "2/2", null]
+        }
+      ],
+      "pods": [
+        { "of": "a", "status": "CrashLoopBackOff" },
+        { "of": "b", "status": "Error" },
+        { "of": "d", "status": "Pending" }
+      ],
+      "cases": [
+        {
+          "name": "the worst first: health, then the smaller share of ready pods where troubled, then Name",
+          "query": { "namespaces": ["alpha"] },
+          "window": [0, 50],
+          "expect": {
+            "total": 6,
+            "ids": [
+              "kind-test/alpha/b",
+              "kind-test/alpha/a",
+              "kind-test/alpha/d",
+              "kind-test/alpha/c",
+              "kind-test/alpha/e",
+              "kind-test/alpha/f"
+            ]
+          }
+        },
+        {
+          "name": "a sort of the user's by a column is no worst first",
+          "query": {
+            "namespaces": ["alpha"],
+            "sort": { "column": "Name", "descending": true }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 6,
+            "ids": [
+              "kind-test/alpha/f",
+              "kind-test/alpha/e",
+              "kind-test/alpha/d",
+              "kind-test/alpha/c",
+              "kind-test/alpha/b",
+              "kind-test/alpha/a"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "daemonsets",
+      "group": "apps",
+      "namespaced": true,
+      "columns": [
+        { "name": "Name", "kind": "string", "priority": 0 },
+        { "name": "Desired", "kind": "integer", "priority": 0 },
+        { "name": "Ready", "kind": "integer", "priority": 0 }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "a",
+          "created": null,
+          "labels": {},
+          "cells": ["a", 4, 3]
+        },
+        {
+          "namespace": "alpha",
+          "name": "b",
+          "created": null,
+          "labels": {},
+          "cells": ["b", 4, 1]
+        },
+        {
+          "namespace": "alpha",
+          "name": "c",
+          "created": null,
+          "labels": {},
+          "cells": ["c", 4, 4]
+        }
+      ],
+      "pods": [
+        { "of": "a", "status": "CrashLoopBackOff" },
+        { "of": "b", "status": "CrashLoopBackOff" }
+      ],
+      "cases": [
+        {
+          "name": "a troubled row's share is its Ready of its Desired where they are numbers",
+          "query": { "namespaces": ["alpha"] },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/b",
+              "kind-test/alpha/a",
+              "kind-test/alpha/c"
             ]
           }
         }

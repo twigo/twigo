@@ -1,7 +1,7 @@
 //! What a pod's status says, which the describers and logs read alike.
 
 use jiff::{SignedDuration, Timestamp};
-use twigo_ipc::Tone;
+use twigo_ipc::{RowHealth, Tone};
 
 /// The tone of a pod's Status column, as the pod list gives it (its
 /// `podStatus` rule in `packages/kube/src/columns.ts`, over the statuses
@@ -34,6 +34,20 @@ pub fn status_tone(status: &str) -> Tone {
         Tone::Neutral
     } else {
         Tone::Danger
+    }
+}
+
+/// The health of a pod, from its Status and from how many of its containers its Ready says are
+/// ready, of how many: [`status_tone`] says which Status fails or waits, a pod that runs with a
+/// container not ready waits too, and any other Status that [`status_tone`] keeps neutral is that
+/// of a pod that ran to completion.
+pub fn health(status: &str, ready: Option<(u64, u64)>) -> RowHealth {
+    match status_tone(status) {
+        Tone::Danger => RowHealth::Failing,
+        Tone::Warning => RowHealth::Pending,
+        _ if status != "Running" => RowHealth::Finished,
+        _ if ready.is_some_and(|(ready, all)| ready < all) => RowHealth::Pending,
+        _ => RowHealth::Healthy,
     }
 }
 
@@ -117,6 +131,27 @@ mod tests {
     struct Case {
         status: String,
         tone: String,
+    }
+
+    #[test]
+    fn a_pod_s_health_is_its_status_s_and_short_of_ready_while_it_runs() {
+        use RowHealth::{Failing, Finished, Healthy, Pending};
+        for (status, ready, expected) in [
+            ("Running", Some((2, 2)), Healthy),
+            ("Running", Some((1, 2)), Pending),
+            ("Running", None, Healthy),
+            ("Completed", Some((0, 1)), Finished),
+            ("Succeeded", Some((0, 1)), Finished),
+            ("ExitCode:0", Some((0, 1)), Finished),
+            ("Pending", Some((0, 1)), Pending),
+            ("Init:1/2", Some((0, 1)), Pending),
+            ("NotReady", Some((1, 1)), Pending),
+            ("CrashLoopBackOff", Some((0, 1)), Failing),
+            ("Error", Some((0, 1)), Failing),
+            ("OOMKilled", Some((1, 2)), Failing),
+        ] {
+            assert_eq!(health(status, ready), expected, "{status} {ready:?}");
+        }
     }
 
     #[test]
