@@ -4,9 +4,10 @@
 //! restarts. A waiting pod is read for what the scheduler says of it, else for its newest Warning
 //! event, else for why it is not ready, and a workload that is short of pods with none to speak of
 //! for the newest Warning event of its owner. An answer holds while the pod is unchanged, what an
-//! event said or that none did for [`AGAIN`] at most, and a refusal for [`KEPT`]. The reads are
-//! futures of the items, which poll them in their own tasks, so a panic in one ends the items that
-//! poll it as any does and nothing runs on its own.
+//! event said or that none did for [`AGAIN`] at most, and where the events are refused for
+//! [`KEPT`] at most; a refused read of a pod or of an owner's events holds for [`KEPT`] whatever
+//! it becomes. The reads are futures of the items, which poll them in their own tasks, so a panic
+//! in one ends the items that poll it as any does and nothing runs on its own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -552,7 +553,7 @@ async fn waiting(hub: &Hub, context: &str, pod: &Pod) -> Result<Answer, Unanswer
             Holds::Until(Instant::now() + AGAIN),
         ),
         Err(class) if passes(class) => Err(Unanswered { found: None }),
-        Err(_) => answer(not_ready(&object), Holds::Refused(Instant::now() + KEPT)),
+        Err(_) => answer(not_ready(&object), Holds::Until(Instant::now() + KEPT)),
     }
 }
 
@@ -1130,6 +1131,35 @@ mod tests {
             read.said(&[waiting_pod("gated")]).await,
             [text("the status of pod readiness gate is not True")]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_whose_events_are_refused_says_what_it_says_of_itself_now() {
+        let mut read = Read::new();
+        read.pod("api", json!({ "phase": "Pending" }));
+        read.fake
+            .state()
+            .forbidden
+            .insert("/apis/events.k8s.io/v1/namespaces/shop/events".to_owned());
+        assert_eq!(read.said(&[waiting_pod("api")]).await, [None]);
+        let containers = "containers with unready status: [api]";
+        read.pod(
+            "api",
+            json!({
+                "phase": "Running",
+                "conditions": [{ "type": "Ready", "status": "False", "message": containers }],
+            }),
+        );
+        show(&mut read, &[waiting_at("api", "2")], Duration::from_secs(1)).await;
+        assert_eq!(read.lines.said(&waiting_pod("api")), text(containers));
+        let asked = read.fake.count("/events");
+        show(
+            &mut read,
+            &[waiting_at("api", "2")],
+            KEPT - Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(read.fake.count("/events"), asked, "the refusal is kept");
     }
 
     #[tokio::test(start_paused = true)]
