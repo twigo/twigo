@@ -136,9 +136,9 @@ interface GridProps<R, G> {
   readonly menu?: ActionGroups;
   /**
    * A row's first actions, as icons over the end of the row once the pointer
-   * rests on it, run on that row; they show only where the columns at the
-   * row's end that may be covered have room for them, and name no keys,
-   * which act on the selected row.
+   * rests on it, run on that row; they show only where the free room at the
+   * row's end and the columns there that may be covered have room for them,
+   * and name no keys, which act on the selected row.
    */
   readonly inline?: (row: R) => readonly Action[];
   /**
@@ -674,6 +674,18 @@ export function DataGrid<R, G>(props: DataGridProps<R, G>) {
   for (const column of [...columns].reverse()) {
     if (column.coverable !== true) break;
     room += widthOf(column);
+  }
+  // Icons lie over the free room at the rows' end too, which is what the
+  // columns leave once those with a `most` have grown to it.
+  if (filler && shown > 0) {
+    const growth = columns.reduce(
+      (sum, column) =>
+        widths[column.id] === undefined && column.most !== undefined
+          ? sum + Math.max(0, column.most - column.width)
+          : sum,
+      0,
+    );
+    room += Math.max(0, shown - minWidth - growth);
   }
   const cellClasses = useMemo(
     () =>

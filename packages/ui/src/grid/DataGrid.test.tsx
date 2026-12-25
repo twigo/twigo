@@ -655,6 +655,33 @@ test("a hovered row's icons show once the pointer rests on it, and only where th
   expect(icons("api-2")).toEqual([]);
 });
 
+test("a hovered row's icons lie over the free room at the rows' end, which the columns leave once grown to their most", async () => {
+  const two = () => [
+    { id: "logs", label: "Logs", icon: Copy, run: vi.fn() },
+    { id: "shell", label: "Shell", icon: Copy, run: vi.fn() },
+  ];
+  vi.useFakeTimers();
+  const hover = async (most: number) => {
+    grid({
+      columns: [
+        { id: "Name", title: "Name", width: 200, most },
+        { id: "Status", title: "Status", width: 120 },
+      ],
+      cell: nameOnly,
+      inline: two,
+    });
+    act(() => {
+      resize();
+    });
+    fireEvent.pointerEnter(rowNamed("api-2"));
+    await act(() => vi.advanceTimersByTimeAsync(70));
+    return within(rowNamed("api-2")).queryByRole("button", { name: "Logs" });
+  };
+  expect(await hover(340)).not.toBeNull();
+  cleanup();
+  expect(await hover(900)).toBeNull();
+});
+
 test("a row's actions mount only while the pointer, the focus or the cursor is on it", () => {
   grid({
     selected: "a1",
