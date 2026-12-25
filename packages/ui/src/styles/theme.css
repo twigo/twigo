@@ -118,6 +118,9 @@
   --warn: oklch(0.72 0.15 75);
   --warn-foreground: oklch(0.51 0.13 70);
   --error: oklch(0.52 0.21 27.325);
+  /* The fills of the shares of a count, 3:1 off a row and the selection. */
+  --share-warn: oklch(0.6 0.15 75);
+  --share-ok: oklch(0.58 0.14 150);
 
   /* Context dots: the only colour a user picks (kubeconfig metadata, 4.2). */
   --context-red: oklch(0.6 0.19 25);
@@ -229,6 +232,8 @@
   --warn: oklch(0.78 0.15 75);
   --warn-foreground: oklch(0.8 0.13 75);
   --error: oklch(0.76 0.16 25);
+  --share-warn: var(--warn);
+  --share-ok: color-mix(in oklab, var(--ok) 60%, transparent);
 
   --context-red: oklch(0.7 0.17 25);
   --context-orange: oklch(0.75 0.14 55);
@@ -321,6 +326,7 @@
   --color-warn: var(--warn);
   --color-warn-foreground: var(--warn-foreground);
   --color-error: var(--error);
+  --color-share-ok: var(--share-ok);
   --color-context-red: var(--context-red);
   --color-context-orange: var(--context-orange);
   --color-context-yellow: var(--context-yellow);

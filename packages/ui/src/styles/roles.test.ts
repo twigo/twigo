@@ -531,6 +531,61 @@ test.each(THEMES)(
   },
 );
 
+const SHARES = "../components/shares.tsx";
+const UNDER_SHARES: readonly Surface[] = [
+  "editor",
+  "selected",
+  ...BANDS.filter((on) => BAND.exec(on)?.[3] === "editor"),
+];
+
+function shareFill(tone: string) {
+  const fill = classOf(
+    SHARES,
+    new RegExp(String.raw`^\s*${tone}: "([^"]+)"`, "m"),
+  );
+  const found = /^bg-([\w-]+?)(?:\/(\d+))?$|var\(--([\w-]+)\)/.exec(fill);
+  const token = found?.[1] ?? found?.[3];
+  if (token === undefined) throw new Error(`no token in ${fill}`);
+  return { token, alpha: Number(found?.[2] ?? 100) / 100 };
+}
+
+test.each(THEMES)(
+  "%s: each fill of the shares of a count stands at 3:1 or more off a row, a problem row's band and a selected row, hovered and unfocused too",
+  (theme) => {
+    const hosts = [
+      ...UNDER_SHARES.map(
+        (on) => [on, surface(on, theme), tinted(on)] as const,
+      ),
+      ...(
+        [
+          ["a hovered row", "row-hover", false],
+          ["an unfocused selection", "selected-unfocused", true],
+        ] as const
+      ).map(
+        ([what, fill, tint]) =>
+          [what, fillOn(fill, theme, "editor"), tint] as const,
+      ),
+    ];
+    const found = ["error", "warn", "ok", "idle"].flatMap((tone) => {
+      const { token, alpha } = shareFill(tone);
+      return hosts.map(([what, host, tint]) => {
+        const fill = colour(
+          `var(--${token})`,
+          theme,
+          tint ? underTint : undefined,
+        );
+        fill.alpha *= alpha;
+        return reading(
+          `${tone} on ${what}`,
+          host.contrast(over(fill, host), "WCAG21"),
+          NON_TEXT,
+        );
+      });
+    });
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
 const UNDER_A_KEYCAP = [
   "well",
   "well-hover",
