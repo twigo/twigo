@@ -18,8 +18,8 @@ Decided 2026-11-14 with the owner; the roles' lightness and the font smoothing s
   On the editor neighbouring roles stand 12.7, 28.2 and 15.9 Lc apart in dark and 2.3, 20.5 and 8.8 in light (colorjs.io 0.7.1 with the resolution of `roles.test.ts`, on the neutrals of 2026-11-17), so of neighbours only content and support in dark part by lightness alone.
   In the light theme content and support are 20.5 Lc apart and support and quiet 8.8, and no light values give both steps 25 Lc while quiet keeps 4.5:1 on the shell, so there the rule rests on the second cue.
   The design keeps a few pairs with neither: the strong name in the row under the cursor beside the row's other cells; a generated name's hash and its last segment, and a log time's unchanged and changed parts, 15.9 Lc apart in dark and 8.8 in light; and in the light theme a value beside text in support that qualifies it, 20.5 Lc apart, as Usage's figure and its limits.
-- Sizes come from the scale in `theme.css`, each a size with its own whole-pixel line height: `2xs` 11 / 16, `xs` 12 / 16, `label` 12 / 18, `body` 13 / 18, `prose` 13 / 20, `sm` 14 / 20, `title` 16 / 22, `base` 16 / 24 and `lg` 18 / 28.
-  `base` is for the device code of a sign-in and `lg` for the name of a space over its Home, and each is Tailwind's own step, as `xs` and `sm` are.
+- Sizes come from the scale in `theme.css`, each a size with its own whole-pixel line height: `2xs` 11 / 16, `xs` 12 / 16, `label` 12 / 18, `body` 13 / 18, `prose` 13 / 20, `sm` 14 / 20, `title` 16 / 22 and `lg` 18 / 28.
+  `lg` is for the name of a space over its Home, and is Tailwind's own step, as `xs` and `sm` are.
   A literal size stays only with a whole-pixel line height and a reason it cannot be a step.
   A new step joins the font sizes that `cn`'s tailwind-merge knows, which otherwise takes it for a colour and drops it beside a role.
 - Two weights, 400 and 600, and never 510.

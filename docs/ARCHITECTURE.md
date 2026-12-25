@@ -549,6 +549,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       The clients may take long to come, as they do while a credential plugin signs the person in, and they, the cluster-wide review or the list of namespaces may fail without a refusal: a 429, a 5xx, a timeout or a connection that broke.
       The hub settles what "all" reads apart from the list's subscription, which returns at once, and tries again with the backoff below: the subscription has no part and says what it waits on, the clients' error while they fail and else `connecting`, never the cluster's refusal.
       A review or the list of namespaces that the cluster answers with a 401 or a failed credential plugin says `unauthorized`, and all is asked again with only the credential the context keeps, as an upstream that the cluster refused asks (below).
+      While they have no answer and the hub holds a whole list of the resource over the cluster, from the same cluster, all namespaces come to that one: clients built anew, as after an edit of the kubeconfig, know no review, and what was read would else be missing where it is opened next.
       Clients that cannot be had say their error, never `unauthorized`, whatever the cause: a plugin that is not trusted yet is one, and no request has left Twigo for the cluster to refuse.
       They are tried again with the backoff, so a list comes by itself once the person trusts the plugin, with nothing run before.
       A review that the server refuses itself, which waiting does not change, leaves all namespaces to the cluster part, which says the server's own answer; it is kept 30 s, as a review's no.
@@ -737,11 +738,17 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   Clients that come anew, as an edit of the kubeconfig makes them, are tried with an ordinary request, since these may name another plugin.
   For the same reason the upstream stays `unauthorized` through the outage, until the plugin has given another credential: from then on a try that fails says why, as any other, so a person who has signed in no longer reads that they should.
   A subscription that holds the upstream anew, as Retry does, ends the wait and tries at once with an ordinary request, which may run the plugin.
+  To the person a list that has listed says through that try that its credentials were rejected (3.7), until the cluster answers, so that what tells them so does not blink; what acts hears that it is being tried.
   This is one rule, `twigo-cache`'s `Rejected`, for all that asks again with nobody asking: an upstream, the reviews of all namespaces (above), a context's resources and its usage (3.6), and a log (4.6).
 - **No clients.**
   An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff.
   Once they are had it shows `connecting`, or `stale` where it has listed, until the cluster answers, as while a plugin that has just been trusted signs the person in.
   A subscription that holds it anew shows that at once and ends the wait, so a forward's proof after the person trusts the plugin (4.6) does not read the error of the try before.
+
+- **The person asks at once.**
+  Try again over a cluster that is not read (6.2) sends `context_retry`, which ends every pause of the context, after whichever failure: its upstreams', that of what all namespaces come to and its discovery's.
+  It answers as a request of its own for the cluster's version ends, so the window can say that nothing changed.
+  It closes nothing: a shell, a log and a port-forward that run go on.
 
 ### 3.3 Three upstream kinds
 
@@ -902,6 +909,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
   - The list reads them for the lined items of its window, the top one first and four at a time, through `twigo_cache::reasons::Reasons`, which the core implements with the reader of the home's attention (4.1), so a restart's log is read once for both.
     A log line holds until its container restarts, any other answer for the pod's `resourceVersion`, and what an event said, or that none did, for 60 s, as a read that failed on its way or by its sign-in.
     A refused read of the pod, or of a workload's events, holds for ten minutes, whatever the pod or the workload becomes, and says nothing; where a waiting pod's events are refused, it says why it is not ready, for ten minutes at most while the pod is unchanged.
+    While the list is `stale` over rejected credentials it keeps the lines it has and reads none.
     It reads nothing while the webview says with its window that nobody sees the list (`seen`: its editor on screen and the document visible), or while a batch has gone unacknowledged for 15 s.
 - Each row says where the generated part of its name starts, when the name is its `generateName`, cut to 58 bytes as the API server cuts it, and the five characters the API server appends: after the `generateName`, less a `pod-template-hash` it ends with, so a Deployment's pod `api-7f9c8d6b5-x2kq9` reads `api-` and a generated `7f9c8d6b5-x2kq9`, which the list draws as a hash and a last segment, and a StatefulSet's `db-0`, whose `generateName` is `db-` but whose controller names it, has none (4.4).
 - Each row carries `received`, the time the core received its cells, beside `created` and in the same form, RFC 3339, to the millisecond, so the webview can count a printed duration back from the moment the server printed it ([decision](decisions/printed-durations.md)).
@@ -1217,12 +1225,17 @@ Each upstream reports one of:
 - `syncing` (with a progress count)
 - `ready`
 - `relisting` (the cluster answers, and what it has is listed again)
-- `stale` (no event or bookmark in time, the stream broke, or a try of a list that has listed waits for its answer; reconnecting)
+- `stale` (no event or bookmark in time, the stream broke, a try of a list that has listed waits for its answer, or the credentials were rejected after a whole list; reconnecting)
 - `forbidden` (verb and resource from the 403)
-- `unauthorized` (a sign-in action is offered)
+- `unauthorized` (the credentials were rejected before a whole list; a sign-in action is offered)
 - `error` (an `IpcError`, with its code and its kind, plus a retry)
 
 `connecting` and `stale` carry `cause`, the last failure that may pass, as an `IpcError`, so a list that waits can say why without turning into an `error` and back at each retry.
+
+An upstream says `unauthorized` whatever it has listed, and who reads it decides what that means ([decision](decisions/cluster-line.md)).
+What a person looks at keeps its rows, `stale` with the cause `server.unauthorized`: a list, its joined kinds, the home, an object's page and a release's.
+What acts or answers for the person hears the refusal: an action's plan and run, an agent's reads, logs, port-forwards and debug containers.
+The rows go once the context reaches another cluster or its clients cannot be had.
 
 A refusal outranks `queued`: a `forbidden` part whose retry waits for a watch says `forbidden`.
 
@@ -1236,8 +1249,8 @@ The core's retries, sign-ins and refusals branch on the `Class` that `twigo_kube
 
 A list reads its upstreams as parts, one per namespace or one for the cluster (`Parts`, `ListBatch.parts`):
 
-- A part's rows are in the list once it has listed and while it is not refused (not `forbidden`, `unauthorized` or `error`), whatever the other parts are.
-  So a part that is `syncing`, `queued` before its first list, `connecting` or refused adds none, and one that has listed and waits for a watch, or is `stale` or `relisting`, keeps its rows.
+- A part's rows are in the list once it has listed and while it is not refused (not `forbidden` or `error`, nor `unauthorized` before its first list), whatever the other parts are.
+  So a part that is `syncing`, `queued` before its first list, `connecting` or refused adds none, and one that has listed and waits for a watch, is `stale` or `relisting`, or whose credentials are rejected, which it says as `stale`, keeps its rows.
 - `status` is the state of the rows shown: the least ready of the parts shown, one that waits for a watch after its whole list counting as `stale`.
   While no part shows, it is the least ready of the parts still on their way, one whose first list broke off counting as `connecting`, and once none is, the worst refusal.
   So `ready`, `relisting` and `stale` say that some part's rows are shown, and a refusal that no part is on its way.
@@ -1247,7 +1260,7 @@ A list reads its upstreams as parts, one per namespace or one for the cluster (`
 - A cluster-wide upstream that serves a narrower selection without being held is the part `Cluster`.
 - A part that starts or stops showing sends every row of the parts shown again (3.4).
 
-What needs the rows of every part, as an object's page and a workload's pods do, reads the least ready state of all of them.
+What needs the rows of every part reads the least ready state of all of them: an object's page as a person sees it, `stale` over rejected credentials, and what acts, as a drain, as the upstreams say it.
 
 ### 3.8 Performance budgets and the benchmark
 
@@ -1329,18 +1342,18 @@ There is no title bar ([decision](decisions/window-top-row.md)) and no status ba
 - What an editor shows is said by its tab, which stands in the window's top row, and by the editor itself.
 - What is so of a list stands before its filter (4.4), and what runs on in the background and has a page, as port-forwards do, is counted on its row in the side bar.
 - What waits for the person, or runs on wherever they look, is at the side bar's foot.
+- Why no request reaches the active cluster, and what to do, is a line along the top of each view of it (6.2, [decision](decisions/cluster-line.md)).
 
 The foot is there only while it has something to say; the places give up its room, and no row of them moves.
 It holds, each a row:
 
 - the sessions of the space while the panel is hidden, `2 sessions`, and a click shows the panel (below) and gives the session the focus;
 - what waits, which is data: a feature registers a source (`waits.register`, `packages/workbench/src/waits/service.ts`), and the row says the first thing in its own words and counts the rest, `Claude Code asks for prod-eu +1`.
-  In their order they are the active context's credentials while they need the person (6.2), the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
+  In their order they are the active context's credentials while they need the person and no line over a view says so (6.2), whose click opens the cluster's home, which has one, the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
   A click on what waits alone does what there is to do about it.
   Where more wait, where one has more to read than its words, or where its action ends something, as Stop waiting does, the click opens a menu with a row for each, its words whole and its actions beside them.
   It is one button either way, so it keeps the focus as more comes to wait and goes, and the editor takes the focus once there is nothing to do.
   A source that throws is reported (4.10) and says nothing until it changes, and the others go on.
-  What a sign-in needs opens in the foot too, above the row that says `Signing in…` (6.2).
 
 While the side bar is hidden the window's top row says what the bar would.
 It starts, after the window's buttons and the button that shows the bar, with Go to as an icon, the cluster by its colour's swatch and its name, its mode and its namespaces.
@@ -1349,7 +1362,7 @@ The row ends with the same sessions, as their number, and the same button for wh
 
 The first key of a chord, while it waits for the next, shows where quick access drops (4.5), so that nothing moves for it.
 
-A screen reader hears from one region that stays (`Announcer`) how the active cluster is reached, `prod-eu: Connected` or `prod-eu: reconnecting`, and what comes to wait, and from one in a list's strip what is wrong with the list (4.4).
+A screen reader hears from one region that stays (`Announcer`) how the active cluster is reached, `prod-eu: Connected` or `prod-eu: reconnecting`, or what the line over its view says, and what comes to wait, and from one in a list's strip what is wrong with the list (4.4).
 
 The side bar is one list and has no switcher: a row opens an editor, so a feature with more to go to adds a row and a page, and nothing else moves ([decision](decisions/side-bar-places.md)).
 What it lists is data: a feature registers a source of places (`views.registerPlaces`), a hook that answers with groups of places for a space, each place the address it opens, its label, its icon, what types it in quick access and its numbers.
@@ -2648,7 +2661,6 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
     - `prose` 13 / 20: event and condition messages and descriptions, and logs and YAML in the monospace;
     - `sm` 14 / 20: buttons and empty states;
     - `title` 16 / 22: the object's title;
-    - `base` 16 / 24: the device code of a sign-in, in the monospace;
     - `lg` 18 / 28: the name of a space over its Home.
   - A literal size stays only with a whole-pixel line height and a reason, each for one place that no step fits: the two letters of a small tile at 9 px, a histogram's axis at 10 px, the confirm dialog's question at 15 px and a stat tile's figure at 22 px.
   - The monospace is JetBrains Mono 2.304, bundled from its release as two WOFF2 faces, 400 and 600, with its licence beside them in `packages/ui/src/styles/fonts`, and first in `--font-mono`: logs and YAML at 13 / 20, the terminal at 12 px.
@@ -2765,6 +2777,9 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
   - the cluster's namespaces are on its card;
   - what waits and a hidden panel's sessions are at the side bar's foot while there are any, and in the row while the bar is hidden;
   - the row keeps its usual colour in every cluster, a production one too.
+- **Settled with the owner** on 2026-12-25, from three variants on a live cluster (3.7, 4.1, 6.2, [decision](decisions/cluster-line.md)): a cluster that is not read is said by one line over each of its views, which revises the sign-in panel of 2026-11-01 and the credentials at the side bar's foot of 2026-12-22:
+  - what was read stays under the line, which says how old it is;
+  - what was never read is not drawn empty, and nothing under the line repeats it.
 
 ### 4.10 Diagnostics
 
@@ -3388,7 +3403,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     An error names no output, since the parser would quote the token.
   - Contexts whose entries name the same plugin share it, keyed as client-go keys its authenticators: the exec config, and the cluster when it is passed.
     Concurrent requests share one run, and its failure too.
-    An unattended plugin that failed runs again for the next request, as in client-go, but its status keeps the failure until that run ends, so the sign-in panel keeps the fix on screen; asking to run it shows the run under way.
+    An unattended plugin that failed runs again for the next request, as in client-go, but its status keeps the failure until that run ends, so the line over the cluster's views keeps the fix on screen.
   - Caches the credential until 60 s before it expires; without an expiry, until the server rejects it.
     One that comes with less left, as a plugin's own cached token does near its end, is kept until it expires, since another run would only return it again.
     A 401 drops it, runs the plugin once more and retries the request once, its body rebuilt from the bytes kube holds; client-go only refreshes for the next request.
@@ -3407,12 +3422,13 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     With a warm cache it answers at once and nobody notices; while the window is in the background, the request waits for it to come back.
   - After a sign-in fails or is cancelled, it runs again only when the person asks, since retrying by itself would open browser after browser.
     A 401 still runs it once more, as any plugin; with its cache warm that run is silent.
-  - The sign-in panel opens beside what says it, `Signing in…` (4.1): above that row in the side bar's foot, or under the end of the window's top row while the side bar is hidden (the owner's choice among a dialog and a corner card, 2026-11-01).
-    It opens once the plugin prints, after 2 s without a credential, since a browser flow often prints nothing, or when a sign-in fails while its space is active.
-    It is no popover: a popover's dismissable layer takes Escape, either from the app's keybindings or from the code the person still needs.
-    So it takes no focus, ignores Escape and clicks elsewhere, and closes from its close button, the item, or a run that succeeds.
-    A run the person closed it on keeps it closed, in any space that shares the plugin, until they open it again or see that run fail, since a failure seen in the space opens it again.
-    It shows the device code and the link, the plugin's output, its elapsed time and Cancel; a failure shows the fix the plugin's message names, such as `aws sso login`.
+  - **A line along the top of each view of the active cluster** says why no request reaches it and what to do (`ClusterLine`, `packages/workbench/src/cluster`, [decision](decisions/cluster-line.md)): over the home, a list, the Helm releases, a release and an object's page, while they are on screen.
+    What the context's credentials need comes first, a plugin to install, to trust, to run again or to finish a sign-in with, a kubeconfig entry that cannot be used, then what the connection failed with, as the views tell it (4.2).
+    A sign-in under way is said once the plugin prints, or after 2 s without a credential, since a browser flow often prints nothing: with the device code, the link to the sign-in page and Cancel.
+    A failure shows the fix the plugin's message names, such as `aws sso login`, with a button that copies it, and Details opens the plugin's command, its output and how long it has run.
+    Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when the window first saw the connection lost, and a connection that failed only once that has lasted 5 s.
+    What is under it does not say it again: a view that has read nothing says `Not read yet.`, and the home shows its header, its recent editors and the keys.
+    Try again runs the plugin where one failed, else sends `context_retry` (3.2), shows that it asks until the answer and the plugin's run end, and says `Tried at 21:59:04, no change.` where the same failure stays.
     Rust opens the link through tauri-plugin-opener, only for https and the plugin's own server on localhost or 127.0.0.1, and never one with a user part.
   - Unattended runs time out at 120 s; sign-ins at 10 min, past int128/kubelogin's and tsh's own 180 s, since a tsh killed mid-login leaves a lock that breaks the cluster until `tsh login`.
 - **Lazy.**
@@ -4188,7 +4204,7 @@ Best effort:
 | Area          | In the MVP                                                                                                                                                                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Catalog       | Kubeconfig source (several files, live reload), kubeconfig metadata, one-context spaces, per-context settings and policy                                                                                                                                                                                     |
-| Auth          | Login-shell environment, the credential runner with interactive sign-in panel, kubeconfig trust, OIDC, certificates, proxies                                                                                                                                                                                 |
+| Auth          | Login-shell environment, the credential runner with interactive sign-in, kubeconfig trust, OIDC, certificates, proxies                                                                                                                                                                                       |
 | Resources     | Every built-in kind from Lens's list plus CRDs from discovery. Table watches, namespace scope (multi-select), label and text filters, wide columns                                                                                                                                                           |
 | Editors       | Overview (core kinds plus generic), YAML with OpenAPI schemas, dry-run diff and SSA apply with conflicts, Events, Related (owners and children), Compare with…, new manifest                                                                                                                                 |
 | Actions       | Delete, scale, rollout restart, rollback to a revision, cordon, uncordon, drain, CronJob trigger, Job suspend                                                                                                                                                                                                |

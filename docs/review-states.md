@@ -328,24 +328,24 @@ done
 
 `date -u -v+2H` is BSD's, which is what this Mac has; the GNU form was not run.
 Keep the script out of the directory of the kubeconfig: `kubectl config set-credentials` writes a command that lies there as a bare name (`plugin.sh`, 2026-12-04), which the host then spawns through `PATH` and does not find (`exec: executable plugin.sh not found`, `credentials.plugin-missing`; not run).
-Never click the link in the sign-in panel: the host opens it with the OS.
+Never click `Open the sign-in page` or the link in Details: the host opens it with the OS.
 
 Stop the run and start it again, so that it is a first start.
 
 - **Asked for review.**
   The page opens on `Trust the credential programs in your kubeconfig?`: each program with the contexts that use it, and `Ask me later` and `Trust all`.
 - **Untrusted.**
-  `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
+  `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and behind it the line `Let plugin.sh sign you in?` with `Review…`.
 - **Device code.**
   `Trust all`, then open `kind-plugin-devicecode`.
-  The side bar's foot says `Signing in…` and the sign-in panel opens above it: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`.
+  The line over the home says `Finish signing in in your browser. Enter the code ABCD1234 on the sign-in page.` with `Open the sign-in page` and `Cancel`; Details has the command, the link `https://microsoft.com/devicelogin`, `Show output` and the elapsed time.
+  The home has only its header, its recent editors and the keys, and the cluster's card says `Not marked · signing in`.
+  Open the Port forwards, which read no cluster: the side bar's foot says `Signing in…`, and a click on it opens the home.
 - **Browser.**
-  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same words at the side bar's foot.
-  A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
+  `kind-plugin-browser`: `If no browser opened, open the sign-in page.` with the same two buttons, and `http://localhost:8000` in Details.
+  A plugin that prints nothing shows `Finish signing in in your browser.` alone; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the side bar's foot says `Sign-in failed`, the cluster's card `Not marked · not signed in`, and each count of the home and the side bar under its places `exec: executable … failed with exit code 1` with `credentials.plugin-failed`.
-  The panel opens by itself where the window sees the sign-in fail, and stays closed where the cluster is opened again after it: click `Sign-in failed` (both 2026-12-22).
-  It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
+  `kind-plugin-failed`: the line says `The sign-in did not finish. Run aws sso login in a terminal, then try again.` with `Copy command`, `Sign in`, `credentials.plugin-failed` and Details, and the card `Not marked · not signed in`.
 
 Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
 
