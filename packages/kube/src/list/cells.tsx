@@ -33,15 +33,24 @@ export interface ShownColumn {
   /**
    * Where the ratio is that stands beside the shares of a row that says how
    * its pods stand: a cell of those ready, over one of those wanted where the
-   * first says no total. With no room for the shares the column is `bare`,
-   * the ratio alone, `narrow` px wide unless the person made it narrower.
+   * first says no total.
    */
-  readonly pods?: {
-    readonly ready: number;
-    readonly wanted?: number;
-    readonly narrow: number;
-    readonly bare?: true;
-  };
+  readonly pods?: { readonly ready: number; readonly wanted?: number };
+  /** What its cells draw beside their figure, which leaves before the column does. */
+  readonly beside?: Beside;
+  /** What stands beside the figure has no room. */
+  readonly bare?: true;
+}
+
+/**
+ * A picture beside the figure of a column's cells: the shares of pods, or a
+ * measure's track. It shows while the column has `least` px and leaves in the
+ * place `drop` gives it, and the figure alone then takes `narrow` px.
+ */
+interface Beside {
+  readonly least: number;
+  readonly narrow: number;
+  readonly drop: number;
 }
 
 /** A cell's text as the server gave it. */
@@ -108,15 +117,15 @@ export function CellView({
   problem?: string | undefined;
   max?: number | undefined;
 }) {
-  const { rule, pods } = column;
+  const { rule, pods, bare = false } = column;
   // Alone, a ratio of none says less than the word its rule draws.
-  if (pods && row.pods && !(pods.bare && live(row.pods) === 0))
+  if (pods && row.pods && !(bare && live(row.pods) === 0))
     return (
       <Pods
         counts={row.pods}
         ratio={ratioOf(row, pods)}
         tone={rowTone}
-        bare={pods.bare === true}
+        bare={bare}
       />
     );
   if (rule.cell === "cpu" || rule.cell === "memory") {
@@ -128,7 +137,7 @@ export function CellView({
       ) : (
         <Quantity text={measured} />
       );
-    return max === undefined ? (
+    return max === undefined || bare ? (
       figure
     ) : (
       <Measure value={typeof value === "number" ? value : undefined} max={max}>

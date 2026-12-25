@@ -1,24 +1,20 @@
 import type { ServedMetrics, Sort } from "@twigo/protocol";
 import { leaving, type GridColumn } from "@twigo/ui";
-import { DROP, type ColumnRule } from "../columns";
+import type { ColumnRule } from "../columns";
 import type { ShownColumn } from "./cells";
 import { metricsNote } from "./metrics";
 
 interface Candidate {
   readonly name: string;
   readonly rule: ColumnRule;
-  readonly pods?: ShownColumn["pods"];
+  readonly beside?: ShownColumn["beside"];
 }
-
-/** The least room the shares of twelve pods and the ratio beside them take, of a workload of a thousand. */
-const SHARES_LEAST = 238;
-/** The shares leave a list as a column does, and their column stays with the ratio. */
-const SHARES = "Pods' shares";
 
 /**
  * The columns a list shows in `room` px, in their order, each with its width
  * and with the one that left into it, and the names of those that left. A
- * primary column never leaves; the rest go by `leaving`.
+ * primary column never leaves; the rest go by `leaving`, and so does what
+ * stands beside the figures of a column, at once in all that give it one place.
  */
 function fitColumns<C extends Candidate>(
   chosen: readonly C[],
@@ -33,27 +29,34 @@ function fitColumns<C extends Candidate>(
   }[];
   gone: ReadonlySet<string>;
 } {
-  const shares = (column: C) =>
-    column.pods && widthOf(column) >= SHARES_LEAST
-      ? widthOf(column) - column.pods.narrow
-      : 0;
+  const besideOf = (column: C) => {
+    const { beside } = column;
+    return beside && widthOf(column) >= beside.least
+      ? {
+          name: `beside ${String(beside.drop)}`,
+          width: widthOf(column) - beside.narrow,
+          drop: beside.drop,
+        }
+      : undefined;
+  };
   const gone = leaving(
     chosen
       .filter((column) => column.rule.primary)
       .reduce((sum, column) => sum + widthOf(column), 0),
     chosen
       .filter((column) => !column.rule.primary)
-      .flatMap((column) => [
-        {
-          name: column.name,
-          width: widthOf(column) - shares(column),
-          drop: column.rule.drop,
-          ...(column.rule.into && { into: column.rule.into }),
-        },
-        ...(shares(column) > 0
-          ? [{ name: SHARES, width: shares(column), drop: DROP.shares }]
-          : []),
-      ]),
+      .flatMap((column) => {
+        const beside = besideOf(column);
+        return [
+          {
+            name: column.name,
+            width: widthOf(column) - (beside?.width ?? 0),
+            drop: column.rule.drop,
+            ...(column.rule.into && { into: column.rule.into }),
+          },
+          ...(beside ? [beside] : []),
+        ];
+      }),
     room,
   );
   const columns = chosen
@@ -63,12 +66,13 @@ function fitColumns<C extends Candidate>(
         (other) =>
           gone.has(other.name) && other.rule.into?.column === column.name,
       );
-      const left = gone.has(SHARES) ? shares(column) : 0;
+      const beside = besideOf(column);
+      const left = beside && gone.has(beside.name) ? beside.width : 0;
       return {
         column,
         ...(merged && { merged }),
         width: widthOf(column) - left,
-        bare: column.pods !== undefined && (left > 0 || shares(column) === 0),
+        bare: column.beside !== undefined && (!beside || left > 0),
       };
     });
   return { columns, gone };
@@ -111,7 +115,7 @@ export function fitGrid<C extends ShownColumn>({
   const columns = fitted.map(({ column, merged, bare }) => ({
     ...column,
     ...(merged && { merged }),
-    ...(column.pods && bare && { pods: { ...column.pods, bare } }),
+    ...(bare && { bare }),
   }));
   const byName = new Map(columns.map((column) => [column.name, column]));
   const mergedRoom = (name: string) =>

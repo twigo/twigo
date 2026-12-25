@@ -125,6 +125,8 @@ export interface ColumnRule {
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
 export const DROP = {
+  /** The tracks beside the measures, which leave their figures alone before any column goes. */
+  tracks: -1,
   node: 1,
   memory: 2,
   cpu: 3,

@@ -1,6 +1,6 @@
 import type { Column, Gvr } from "@twigo/protocol";
 import { CHEVRON_WIDTH } from "@twigo/ui";
-import { columnRule, READY_COLUMN, STATUS_COLUMN } from "../columns";
+import { columnRule, DROP, READY_COLUMN, STATUS_COLUMN } from "../columns";
 import { PODS } from "../kinds";
 import type { ShownColumn } from "./cells";
 
@@ -14,12 +14,15 @@ export const PODS_COLUMN = "Pods";
 
 /** An icon before a name and the gap after it. */
 export const KIND_LEAD = 20;
-/** A measure's figure and the track before it. */
-const MEASURED_WIDTH = 104;
-/** As wide as the shares of twelve pods and a ratio of up to `1000/1000`. */
+/** A measure's track and the gap after it. */
+const TRACK = 44;
 const SHARES = { title: PODS_COLUMN, width: 240 } as const;
-/** As wide as a ratio of up to `1000/1000` alone. */
-const RATIO_WIDTH = 88;
+/** The shares of twelve pods, and beside them, or alone, a ratio of up to `1000/1000`. */
+const besideRatio = (narrow = 88) => ({
+  least: 238,
+  narrow,
+  drop: DROP.shares,
+});
 
 export const isPods = ({ group, resource }: Gvr): boolean =>
   group === PODS.group && resource === PODS.resource;
@@ -35,12 +38,16 @@ export function drawn(
   column: Column,
   index: number,
   tree: boolean,
-): Pick<ShownColumn, "name" | "rule" | "pods" | "times"> {
+): Pick<ShownColumn, "name" | "rule" | "pods" | "beside" | "times"> {
   const at = (name: string) => columns.findIndex((each) => each.name === name);
   const { name } = column;
   const rule = columnRule(gvr, column);
   if (rule.times !== undefined) return { name, rule, times: at(rule.times) };
-  if (rule.metric) return { name, rule: { ...rule, width: MEASURED_WIDTH } };
+  if (rule.metric) {
+    const width = rule.width + TRACK;
+    const beside = { least: width, narrow: rule.width, drop: DROP.tracks };
+    return { name, rule: { ...rule, width }, beside };
+  }
   if (rule.primary && (tree || wanted(gvr))) {
     const lead = KIND_LEAD + (tree ? CHEVRON_WIDTH : 0);
     return { name, rule: { ...rule, width: rule.width + lead } };
@@ -49,7 +56,8 @@ export function drawn(
     return {
       name: PODS_COLUMN,
       rule: { ...rule, ...SHARES },
-      pods: { ready: at(READY_COLUMN), narrow: rule.width },
+      pods: { ready: at(READY_COLUMN) },
+      beside: besideRatio(rule.width),
     };
   if (!rule.pods) return { name, rule };
   const { over } = rule.pods;
@@ -63,11 +71,8 @@ export function drawn(
       figures: true,
       followsRow: true,
     },
-    pods: {
-      ready: index,
-      ...(over !== undefined && { wanted: at(over) }),
-      narrow: RATIO_WIDTH,
-    },
+    pods: { ready: index, ...(over !== undefined && { wanted: at(over) }) },
+    beside: besideRatio(),
   };
 }
 

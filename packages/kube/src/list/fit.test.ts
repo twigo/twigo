@@ -105,7 +105,7 @@ const fitted = (room: number, widths: Readonly<Record<string, number>> = {}) =>
   });
 const podsOf = (grid: ReturnType<typeof fitted>) => ({
   width: grid.gridColumns.find(({ id }) => id === "Pods")?.width,
-  bare: grid.byName.get("Pods")?.pods?.bare === true,
+  bare: grid.byName.get("Pods")?.bare === true,
 });
 
 test("a list of a kind that wants pods gives up the shares of its Pods after Age and Namespace, and a wider room only brings back", () => {
@@ -133,10 +133,12 @@ test("a list of a kind that wants pods gives up the shares of its Pods after Age
   ]);
 });
 
-test("pods grouped by workload give up Restarts before the shares of their Pods", () => {
-  const columns = ["Name", "Ready", "Status", "Restarts"].map((name) =>
-    column(name),
-  );
+test("pods grouped by workload give up the tracks of both measures at once before a column, and Restarts before the shares of their Pods", () => {
+  const columns = [
+    ...["Name", "Ready", "Status", "Restarts"].map((name) => column(name)),
+    column("CPU", "cpu"),
+    column("Memory", "memory"),
+  ];
   const at = (room: number) => {
     const { byName } = fitGrid({
       chosen: columns
@@ -150,11 +152,21 @@ test("pods grouped by workload give up Restarts before the shares of their Pods"
       metrics: null,
       sort: null,
     });
-    return [byName.has("Restarts"), byName.get("Pods")?.pods?.bare !== true];
+    return [...byName.values()]
+      .slice(1)
+      .map(({ name, bare }) => (bare ? `${name} alone` : name))
+      .join();
   };
   const seen = new Set<string>();
-  for (let room = 800; room >= 300; room--) seen.add(at(room).join());
-  expect([...seen]).toEqual(["true,true", "false,true", "false,false"]);
+  for (let room = 900; room >= 380; room--) seen.add(at(room));
+  expect([...seen]).toEqual([
+    "Pods,Restarts,CPU,Memory",
+    "Pods,Restarts,CPU alone,Memory alone",
+    "Pods,Restarts,CPU alone",
+    "Pods,Restarts",
+    "Pods",
+    "Pods alone",
+  ]);
 });
 
 test("a Pods column too narrow for its shares holds the ratio alone, and one the room made so is no wider than that", () => {

@@ -653,14 +653,14 @@ test("the name grows as far as its names ask until an edge's drag sizes it, and 
   const fake = viewing(createFake());
   await openList(fake);
   expect(template()).toBe(
-    "28px minmax(160px, 200px) 120px 56px 168px 132px 104px 104px 64px minmax(0px, 1fr) 32px",
+    "28px minmax(160px, 200px) 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   const edge = screen.getByRole("separator", { name: "Resize Name" });
   fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerUp(edge, { pointerId: 1 });
   expect(template()).toBe(
-    "28px 260px 120px 56px 168px 132px 104px 104px 64px minmax(0px, 1fr) 32px",
+    "28px 260px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px",
   );
   fireEvent.pointerDown(edge, { clientX: 400, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: -1000, pointerId: 1 });
@@ -673,7 +673,7 @@ test("the name grows as far as its names ask until an edge's drag sizes it, and 
   expect(template().startsWith("28px 48px ")).toBe(true);
 });
 
-const GRID_WIDTH_AT_1280_WITH_SIDE_BAR = 972;
+const GRID_WIDTH_AT_1280_WITH_SIDE_BAR = 1024;
 
 test.each([
   ["the pods of every namespace", "prod-eu", "twigo://prod-eu/list/v1/pods"],
@@ -697,6 +697,7 @@ test.each([
       workbench.editors.open(uri);
     });
     await settle();
+    layout.resize(grid(), GRID_WIDTH_AT_1280_WITH_SIDE_BAR);
     for (const name of ["CPU", "Memory", "Age"]) {
       expect(header(name)).toBeTruthy();
     }
@@ -874,7 +875,7 @@ test("a double click on a header's edge fits the column to its widest text or it
     fireEvent.doubleClick(edge);
     await settle(1);
     expect(template()).toBe(
-      `28px ${String(name)}px 120px 56px 168px 132px 104px 104px 64px minmax(0px, 1fr) 32px`,
+      `28px ${String(name)}px 120px 56px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px`,
     );
 
     const ready = Math.max(
@@ -886,7 +887,7 @@ test("a double click on a header's edge fits the column to its widest text or it
     );
     await settle(1);
     expect(template()).toBe(
-      `28px ${String(name)}px 120px 83px 168px 132px 104px 104px 64px minmax(0px, 1fr) 32px`,
+      `28px ${String(name)}px 120px 83px 168px 132px 116px 124px 64px minmax(0px, 1fr) 32px`,
     );
   } finally {
     Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
