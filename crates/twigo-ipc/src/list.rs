@@ -156,6 +156,10 @@ pub struct SetWindow {
     /// while a metric column is drawn or sorted by. Only then are the
     /// namespaces of the window's rows polled (ARCHITECTURE 3.6).
     pub metrics: bool,
+    /// Whether the list is looked at: the document is visible and the list's editor on screen,
+    /// whatever its columns. While it is not, nothing is read of why its items fail or wait, and
+    /// what it holds stays drawn.
+    pub seen: bool,
 }
 
 /// Changes the view of a list in place: the fields of [`ListQuery`] that

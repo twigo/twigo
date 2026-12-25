@@ -2812,7 +2812,13 @@ end: number,
  * while a metric column is drawn or sorted by. Only then are the
  * namespaces of the window's rows polled (ARCHITECTURE 3.6).
  */
-metrics: boolean, };
+metrics: boolean, 
+/**
+ * Whether the list is looked at: the document is visible and the list's editor on screen,
+ * whatever its columns. While it is not, nothing is read of why its items fail or wait, and
+ * what it holds stays drawn.
+ */
+seen: boolean, };
 
 /**
  * Every setting, declared once: Rust reads the file by it, the JSON Schema

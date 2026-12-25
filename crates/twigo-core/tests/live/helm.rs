@@ -236,6 +236,7 @@ impl Releases {
                 start: 0,
                 end: 100,
                 metrics: false,
+                seen: true,
             })
             .unwrap();
         Releases {

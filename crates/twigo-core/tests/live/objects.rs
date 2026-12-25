@@ -676,6 +676,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
             start: 0,
             end: u32::MAX,
             metrics: false,
+            seen: true,
         })
         .unwrap();
     let ids = tokio::time::timeout(WAIT, async {

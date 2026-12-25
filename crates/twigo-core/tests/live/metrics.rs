@@ -83,6 +83,7 @@ impl List {
                 start: 0,
                 end: 200,
                 metrics: true,
+                seen: true,
             })
             .unwrap();
         List {

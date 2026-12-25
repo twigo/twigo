@@ -31,6 +31,14 @@ impl QueryView {
         self.dirty = true;
     }
 
+    /// Nothing is read for a list that is not looked at; what was read stays.
+    pub(crate) fn set_seen(&mut self, seen: bool) {
+        self.seen = seen;
+        if !seen {
+            self.unread();
+        }
+    }
+
     /// The webview holds a batch unacknowledged, so nothing more is read for it.
     pub(crate) fn unread(&mut self) {
         if let Some(reader) = &mut self.reasons {
@@ -39,7 +47,7 @@ impl QueryView {
     }
 
     pub(crate) fn asks_reasons(&self) -> bool {
-        self.reasons.is_some() && !self.ailing.is_empty()
+        self.seen && self.reasons.is_some() && !self.ailing.is_empty()
     }
 
     /// The pod that speaks for each lined row of `shown`, of a list of a kind with pods.

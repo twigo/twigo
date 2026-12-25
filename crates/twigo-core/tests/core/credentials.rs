@@ -146,6 +146,7 @@ impl List {
             start: rows.start,
             end: rows.end,
             metrics,
+            seen: true,
         };
         self.window.list_set_window(window).unwrap();
     }

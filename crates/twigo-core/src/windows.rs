@@ -408,8 +408,9 @@ impl Window {
     }
 
     pub fn list_set_window(&self, request: SetWindow) -> Result<(), IpcError> {
-        self.held::<Batcher>(request.id)?
-            .set_window(request.start, request.end, request.metrics);
+        let list = self.held::<Batcher>(request.id)?;
+        list.set_seen(request.seen);
+        list.set_window(request.start, request.end, request.metrics);
         Ok(())
     }
 

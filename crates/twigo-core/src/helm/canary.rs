@@ -238,6 +238,7 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
         start: 0,
         end: 10,
         metrics: false,
+        seen: true,
     };
     over.window.list_set_window(rows).unwrap();
     loop {
