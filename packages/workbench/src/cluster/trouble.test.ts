@@ -48,7 +48,7 @@ test.each<[string, Partial<ClusterFacts>, string, string, string[]]>([
     "a refusal with no plugin",
     { failure: REFUSED },
     "The cluster does not accept your credentials.",
-    "Put a new token or certificate in ~/.kube/config, and Twigo connects by itself.",
+    "Put a new token or certificate in ~/.kube/config and Twigo connects by itself.",
     ["Try again"],
   ],
   [

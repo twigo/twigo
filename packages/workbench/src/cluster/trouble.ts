@@ -193,7 +193,7 @@ function refused(
     words: [
       "Put a new token or certificate in ",
       fileOf(context),
-      ", and Twigo connects by itself.",
+      " and Twigo connects by itself.",
     ],
     fixes: [TRY],
     error,

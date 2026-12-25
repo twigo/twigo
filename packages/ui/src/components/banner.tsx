@@ -50,26 +50,27 @@ export function Banner({
         TINT[tone],
       )}
     >
-      <span
-        className={cn(
-          "flex h-4 shrink-0 items-center",
-          stacked && "mt-2 self-start",
-        )}
-      >
-        <Icon aria-hidden className={cn("size-3.5", ICON[tone])} />
-      </span>
       <div
         className={cn(
-          "min-w-0",
-          wrap ? "grow basis-72" : "flex-1",
-          stacked && "py-2",
+          "flex min-w-0 items-center gap-2",
+          wrap ? "grow basis-78" : "flex-1",
         )}
       >
-        <div className={wrap ? "wrap-anywhere" : "truncate"}>
-          <span className="font-medium">{title}</span>
-          {children !== undefined && <> {children}</>}
+        <span
+          className={cn(
+            "flex h-4 shrink-0 items-center",
+            stacked && "mt-2 self-start",
+          )}
+        >
+          <Icon aria-hidden className={cn("size-3.5", ICON[tone])} />
+        </span>
+        <div className={cn("min-w-0 flex-1", stacked && "py-2")}>
+          <div className={wrap ? "wrap-anywhere" : "truncate"}>
+            <span className="font-medium">{title}</span>
+            {children !== undefined && <> {children}</>}
+          </div>
+          {detail}
         </div>
-        {detail}
       </div>
       {action}
     </div>
