@@ -165,6 +165,8 @@ Findings that belong to no step yet.
     Chrome 157.0.8103.39, headless, held five to six connections to a forwarded port (kind 1.37, 2026-11-11, ARCHITECTURE 4.6).
   - On Windows a forward binds its ports without `SO_REUSEADDR`, as mio does there, since the option lets a socket in use be bound over (`crates/twigo-sessions/src/forward/listen.rs`).
     Not verified on Windows: whether a port just closed binds again at once there, after connections it served.
+- Kubernetes 1.38 is in neither `bench/cluster.sh` nor the matrix of `.github/workflows/kubernetes.yml`: kind 0.33.0 has no node image for it (2026-12-25).
+  The live tests passed on an image that `kind build node-image --type release v1.38.0` made, with metrics-server 0.9.1 and kwok 0.8.0.
 - Tests that failed once in CI and passed on a rerun:
   - `apply::a_status_write_during_a_preview_does_not_answer_stale` (`crates/twigo-core/tests/live/bus/apply.rs`) answered `Stale` on Kubernetes 1.33 (2026-11-12, on a branch that touches neither) and passed on 1.34 to 1.37 in the same run; the cause was not looked for.
   - `logs::a_restarted_container_ends_its_instance_and_keeps_its_previous` (`crates/twigo-sessions/tests/live/logs.rs`) got no log of the previous instance on Kubernetes 1.36 (run 51127019557, 2026-12-22): the kubelet answered `unable to retrieve container logs for containerd://…`, as it does where the runtime gives it no status of the container ([`GetContainerLogs`](https://github.com/kubernetes/kubernetes/blob/v1.36.4/pkg/kubelet/kuberuntime/kuberuntime_container.go#L1323-L1335)); why it gave none was not found.
