@@ -68,7 +68,7 @@ function releasePlaces({ statuses }: ListServices) {
               label: "Helm releases",
               icon: ShipWheel,
               hint: ":helm",
-              ...(tally && { numbers: tallyNumbers(tally) }),
+              ...(tally && { numbers: tallyNumbers(HELM_RELEASES, tally) }),
             },
           ],
         },

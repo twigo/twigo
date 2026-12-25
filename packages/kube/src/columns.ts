@@ -4,6 +4,7 @@ import type {
   Gvr,
   Row,
   RowHealth,
+  Sort,
   ValueCount,
 } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
@@ -29,6 +30,10 @@ export type CellKind =
   | "cpu"
   /** Measured memory, bytes, as kubectl prints it. */
   | "memory"
+  /** What an event speaks of, `pod/web-0`: its kind's icon and its name. */
+  | "object"
+  /** An event's reason, and how many times it has said it. */
+  | "reason"
   | "text";
 
 /** What a column of a resource's table does, as data. */
@@ -103,8 +108,19 @@ export interface ColumnRule {
    * wanted where its cells do not say it.
    */
   readonly pods?: { readonly over?: string };
-  /** Hidden until the person shows it: another column says the same. */
+  /** Hidden until the person shows it, though the server prints it for every list. */
   readonly startHidden?: boolean;
+  /**
+   * It names what a row is: it never leaves a narrowing list, the column
+   * chooser does not offer it, and a sort by a column that left is noted over it.
+   */
+  readonly primary?: boolean;
+  /** Where it stands among a list's columns, where that is not where the server put it. */
+  readonly place?: number;
+  /** A lined row's cell of it takes the line under the row too and wraps over both. */
+  readonly wraps?: boolean;
+  /** The column of how many times its text has been said. */
+  readonly times?: string;
 }
 
 /** The order columns leave a narrowing list: `ColumnRule.drop`. */
@@ -117,6 +133,7 @@ const DROP = {
   restarts: 6,
   ready: 7,
   health: 8,
+  message: 9,
 } as const;
 
 const BY_KIND: Readonly<Partial<Record<Column["kind"], Partial<ColumnRule>>>> =
@@ -217,7 +234,13 @@ export const IN_FLIGHT = new RegExp(
 
 /** Rules for a column of any kind, by name. */
 const BY_NAME: Readonly<Record<string, Partial<ColumnRule>>> = {
-  Name: { cell: "name", width: 160, grow: true, coverable: false },
+  Name: {
+    cell: "name",
+    width: 160,
+    grow: true,
+    coverable: false,
+    primary: true,
+  },
   Ready: { coverable: false },
   Status: { coverable: false },
   Namespace: {
@@ -258,6 +281,40 @@ const WANTS_PODS: Partial<ColumnRule> = {
 };
 /** One wanted pods' column that its Ready, drawn as Pods, says already. */
 const REPEATS: Partial<ColumnRule> = { startHidden: true };
+
+const EVENT_RESOURCES: readonly string[] = ["/events", "events.k8s.io/events"];
+
+/** An event's columns, as its list reads: when, of what, where, why, and what was said. */
+const EVENT: Readonly<Record<string, Partial<ColumnRule>>> = {
+  "Last Seen": { width: 72, title: "Seen", place: 1, drop: DROP.age },
+  Object: {
+    cell: "object",
+    width: 240,
+    primary: true,
+    place: 2,
+    coverable: false,
+  },
+  Namespace: { place: 3 },
+  Reason: {
+    cell: "reason",
+    width: 180,
+    times: "Count",
+    place: 4,
+    drop: DROP.health,
+  },
+  Message: {
+    width: 240,
+    grow: true,
+    wraps: true,
+    place: 5,
+    drop: DROP.message,
+  },
+  Type: { startHidden: true },
+  Name: { primary: false, startHidden: true, grow: false, width: 240 },
+};
+
+const isEvents = ({ group, resource }: Gvr) =>
+  EVENT_RESOURCES.includes(`${group}/${resource}`);
 
 /** Rules for one resource's column, by `group/resource/column`, over those by name. */
 const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
@@ -326,6 +383,14 @@ const BY_RESOURCE: Readonly<Record<string, Partial<ColumnRule>>> = {
   "apps/replicasets/Ready": { ...WANTS_PODS, pods: { over: "Desired" } },
   "apps/replicasets/Desired": REPEATS,
   "apps/replicasets/Current": REPEATS,
+  ...Object.fromEntries(
+    EVENT_RESOURCES.flatMap((resource) =>
+      Object.entries(EVENT).map(([column, rule]) => [
+        `${resource}/${column}`,
+        rule,
+      ]),
+    ),
+  ),
 };
 
 function key(gvr: Gvr, column: string): string {
@@ -372,6 +437,11 @@ export function columnRule(gvr: Gvr, column: Column): ColumnRule {
     ...BY_RESOURCE[key(gvr, column.name)],
   };
   return { ...rule, figures: numeric || FIGURE_CELLS.has(rule.cell) };
+}
+
+/** The order of a list without a sort of the person's, where it is not the core's: a feed reads newest first. */
+export function ownSort(gvr: Gvr): Sort | undefined {
+  return isEvents(gvr) ? { column: "Last Seen", descending: false } : undefined;
 }
 
 /** The columns of a kind that start hidden. */
@@ -464,6 +534,18 @@ export const HEALTH: Readonly<
   warn: { name: "pending", title: "Pending", values: ["pending"] },
   error: { name: "failing", title: "Failing", values: ["failing"] },
 };
+
+const EVENT_HEALTH = {
+  warn: { name: "warnings", title: "Warnings" },
+  ok: { name: "normal", title: "Normal" },
+} as const;
+
+/** What a kind's list calls the healths it tells apart: an event's is its type. */
+export function healthWords(
+  gvr: Gvr,
+): Readonly<Partial<Record<Health, { name: string; title: string }>>> {
+  return isEvents(gvr) ? EVENT_HEALTH : HEALTH;
+}
 
 /** The rows of each health, from counts by the Health column; a row whose health is not known is in none. */
 export function byHealth(

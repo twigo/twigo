@@ -43,6 +43,8 @@ import {
   byHealth,
   columnRule,
   HEALTH,
+  healthWords,
+  ownSort,
   HEALTH_COLUMN,
   problemColumn,
   problemOf,
@@ -58,7 +60,7 @@ import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
 import { cellsOf, objectOfRow } from "../selection";
 import type { ListServices } from "../services";
-import type { ListInput } from "../uri";
+import { objectUri, type ListInput } from "../uri";
 import { useVisible } from "../useVisible";
 import { useReopen } from "../useReopen";
 import { ViewStatus } from "../ViewStatus";
@@ -80,6 +82,8 @@ import { readsMetrics, sameBesidesMetrics } from "./metrics";
 import { mayListWords, namespacesOf, whereWords } from "./scope";
 import { useListView } from "./useListView";
 import { WhyLine } from "./WhyLine";
+import { SpokenName } from "./spoken";
+import { spokenOf } from "./spokenOf";
 import { KindName, SiblingName, WorkloadName } from "./workload";
 
 /** A row of the grid: one of the list's, or a workload over its pods. */
@@ -116,9 +120,10 @@ function drawn(
   column: Column,
   index: number,
   tree: boolean,
-): Pick<ShownColumn, "rule" | "pods"> {
+): Pick<ShownColumn, "rule" | "pods" | "times"> {
   const at = (name: string) => columns.findIndex((each) => each.name === name);
   const rule = columnRule(gvr, column);
+  if (rule.times !== undefined) return { rule, times: at(rule.times) };
   if (rule.metric) return { rule: { ...rule, width: MEASURED_WIDTH } };
   if (tree && column.name === "Status")
     return {
@@ -239,7 +244,7 @@ function Grid({
       measures.get(input.space, gvr),
       text,
     ),
-    sort: states.sort(uri),
+    sort: states.sort(uri) ?? ownSort(gvr),
     countBy: HEALTH_COLUMN,
     groupBy:
       groupColumn === undefined
@@ -281,12 +286,17 @@ function Grid({
 
   const every = useMemo(
     () =>
-      snapshot.columns.map((column, index) => ({
-        name: column.name,
-        index,
-        priority: column.priority,
-        ...drawn(gvr, snapshot.columns, column, index, tree),
-      })),
+      snapshot.columns
+        .map((column, index) => ({
+          name: column.name,
+          index,
+          priority: column.priority,
+          ...drawn(gvr, snapshot.columns, column, index, tree),
+        }))
+        .sort(
+          ({ rule: a }, { rule: b }) =>
+            (a.place ?? Number.MAX_VALUE) - (b.place ?? Number.MAX_VALUE),
+        ),
     [gvr, snapshot.columns, tree],
   );
   // A kind that wants a number of pods, whose names follow its icon.
@@ -296,7 +306,7 @@ function Grid({
     () =>
       every.filter(
         (column) =>
-          column.name === "Name" ||
+          column.rule.primary === true ||
           (column.name !== grouped &&
             !(tree && column.name === "Ready") &&
             !column.rule.problem &&
@@ -304,7 +314,8 @@ function Grid({
       ),
     [every, grouped, tree, chosenByName],
   );
-  const sorted = shown?.sort;
+  // A feed's own order is noted nowhere when its column leaves.
+  const sorted = states.sort(uri);
   const fitted = useMemo(
     () =>
       fitGrid({
@@ -374,6 +385,13 @@ function Grid({
       const shownColumn = byName.get(column.id);
       if (!shownColumn) return undefined;
       const row = rowOf(listed);
+      if (shownColumn.rule.cell === "object")
+        return (
+          <SpokenName
+            resources={resources}
+            printed={String(row.cells[shownColumn.index] ?? "")}
+          />
+        );
       if (tree) {
         if (column.id === "Name")
           return "row" in listed ? (
@@ -542,6 +560,27 @@ function Grid({
       ...("row" in listed && { object: subject.object }),
     });
   };
+  // Where the cell is of the object that each row of a feed speaks of.
+  const speaks = every.find(({ rule }) => rule.cell === "object")?.index;
+  /** Opens the object a row speaks of, where the cluster serves its kind. */
+  const openSpoken = (listed: Listed) => {
+    if (speaks === undefined) return false;
+    const { id, cells } = rowOf(listed);
+    const spoken = spokenOf(resources, String(cells[speaks] ?? ""));
+    if (!spoken?.resource) return false;
+    const { gvr, namespaced } = spoken.resource;
+    const { namespace } = objectOfRow(id, resource.namespaced);
+    editors.pin(uri);
+    editors.open(
+      objectUri({
+        space: input.space,
+        gvr,
+        ...(namespaced && namespace !== undefined && { namespace }),
+        name: spoken.name,
+      }),
+    );
+    return true;
+  };
   const filter = JSON.stringify([
     text,
     picked ?? null,
@@ -691,11 +730,18 @@ function Grid({
       onRange={onRange}
       cell={cell}
       line={line}
-      group={(group) => <GroupHeader group={group} gvrTitle={title} />}
+      group={(group) => (
+        <GroupHeader group={group} gvr={gvr} gvrTitle={title} />
+      )}
       onToggle={(id) => {
         const group = groupOf(id);
         if (group !== undefined) states.toggleGroup(uri, group);
       }}
+      {...(speaks !== undefined && {
+        onEnter: (_: string, listed: Listed) => {
+          if (!openSpoken(listed)) onActivate();
+        },
+      })}
       selected={
         current &&
         (current.object ? groupItemId(current.row.id) : current.row.id)
@@ -712,7 +758,7 @@ function Grid({
       }}
       onOpen={(_, listed) => {
         select(listed);
-        if (!subjectOf(listed)) return;
+        if (openSpoken(listed) || !subjectOf(listed)) return;
         void commands.execute(
           isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
           lookup,
@@ -760,7 +806,7 @@ function Grid({
             every
               .filter(
                 ({ name, rule }) =>
-                  name !== "Name" &&
+                  !rule.primary &&
                   !(tree && name === "Ready") &&
                   !rule.problem &&
                   !rule.internal,
@@ -832,12 +878,15 @@ function Grid({
 /** A group's value, its rows, and how many fail or wait (ARCHITECTURE 4.4). */
 function GroupHeader({
   group,
+  gvr,
   gvrTitle,
 }: {
   group: RowGroup;
+  gvr: Gvr;
   gvrTitle: string;
 }) {
   const counts = byHealth(group.counts);
+  const words = healthWords(gvr);
   return (
     <>
       <span className="truncate font-semibold text-content">
@@ -851,7 +900,7 @@ function GroupHeader({
         .map((health) => (
           <span key={health} className="inline-flex items-center gap-1.5">
             <StatusDot tone={health} />
-            <Count value={counts[health]} tone={health} /> {HEALTH[health].name}
+            <Count value={counts[health]} tone={health} /> {words[health]?.name}
           </span>
         ))}
     </>

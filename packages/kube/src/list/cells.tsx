@@ -28,6 +28,8 @@ export interface ShownColumn {
   readonly rule: ColumnRule;
   /** A column that left for this one, whose value reads before this one's. */
   readonly merged?: ShownColumn;
+  /** Where the cell is of how many times the column's text has been said. */
+  readonly times?: number;
   /**
    * Where the ratio is that stands beside the shares of a row that says how
    * its pods stand: a cell of those ready, over one of those wanted where the
@@ -217,6 +219,21 @@ export function CellView({
       );
     case "since":
       return <Since text={text} received={row.received} />;
+    case "reason": {
+      const times = Number(cellText(row.cells[column.times ?? -1] ?? null));
+      return (
+        <>
+          {rowTone === undefined ? (
+            text
+          ) : (
+            <TonedText tone={rowTone} className="font-semibold">
+              {text}
+            </TonedText>
+          )}
+          {times > 1 && <span className="text-support"> ×{times}</span>}
+        </>
+      );
+    }
     case "chart": {
       const [, name = text, version] =
         /^(.*?)-(\d+\.\d+\.\d+.*)$/.exec(text) ?? [];
@@ -229,6 +246,8 @@ export function CellView({
         </>
       );
     }
+    // Discovery says which kind it names, which the list draws.
+    case "object":
     case "text": {
       const tabular = !rule.figures && isTabular(text);
       return rule.secondary || rule.identifier || tabular ? (

@@ -133,7 +133,7 @@ export function kindPlaces(services: ListServices) {
       const tally =
         openTally(statuses, listUri({ space, gvr }), namespaces) ??
         (list && live.get(space, list));
-      return tally && tallyNumbers(tally);
+      return tally && tallyNumbers(gvr, tally);
     };
     const numbersOf = (resource: Resource) =>
       tallyOf(resource.gvr) ??

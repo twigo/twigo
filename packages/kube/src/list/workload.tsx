@@ -31,10 +31,7 @@ export function WorkloadName({
   );
 }
 
-/**
- * A name after the icon of what it names. `kind` names the icon where its list
- * holds more kinds than one; elsewhere the list says it.
- */
+/** A name after the icon of what it names. */
 export function KindName({
   gvr,
   kind,
@@ -48,16 +45,29 @@ export function KindName({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 font-semibold">
-      <span
-        {...(kind === undefined
-          ? { "aria-hidden": true }
-          : { role: "img", "aria-label": kind })}
-        className="flex shrink-0"
-      >
-        <KindIcon gvr={gvr} className="size-3.5 text-support" />
-      </span>
+      <KindMark gvr={gvr} kind={kind} />
       {kind !== undefined && " "}
       <ObjectName name={name} generated={generated} />
+    </span>
+  );
+}
+
+/** A kind's icon, which says `kind` where the list holds more kinds than one. */
+export function KindMark({
+  gvr,
+  kind,
+}: {
+  gvr: Gvr;
+  kind?: string | undefined;
+}) {
+  return (
+    <span
+      {...(kind === undefined
+        ? { "aria-hidden": true }
+        : { role: "img", "aria-label": kind })}
+      className="flex shrink-0"
+    >
+      <KindIcon gvr={gvr} className="size-3.5 text-support" />
     </span>
   );
 }

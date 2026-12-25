@@ -80,7 +80,7 @@ export function pinnedPlaces(services: ListServices) {
               ...(detail && { detail }),
               icon: (gvr && KIND_ICONS[iconKey(gvr)]) ?? title.charAt(0),
               ...(tally && {
-                numbers: tallyNumbers(tally, input.health),
+                numbers: tallyNumbers(gvr, tally, input.health),
               }),
             };
           }),

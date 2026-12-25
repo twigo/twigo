@@ -11,7 +11,7 @@ interface Candidate {
 
 /**
  * The columns a list shows in `room` px, in their order, each with the one
- * that left into it, and the names of those that left. The name column never
+ * that left into it, and the names of those that left. A primary column never
  * leaves; the rest go by `leaving`.
  */
 function fitColumns<C extends Candidate>(
@@ -24,10 +24,10 @@ function fitColumns<C extends Candidate>(
 } {
   const gone = leaving(
     chosen
-      .filter((column) => column.name === "Name")
+      .filter((column) => column.rule.primary)
       .reduce((sum, column) => sum + widthOf(column), 0),
     chosen
-      .filter((column) => column.name !== "Name")
+      .filter((column) => !column.rule.primary)
       .map((column) => ({
         name: column.name,
         width: widthOf(column),
@@ -113,12 +113,13 @@ export function fitGrid<C extends ShownColumn>({
   const gridColumns: readonly GridColumn[] = columns.map((column) => {
     const note =
       metricsNote(metrics, column) ??
-      (column.name === "Name" ? sortLost : undefined);
+      (column.rule.primary ? sortLost : undefined);
     return {
       id: column.name,
       title: column.rule.title ?? column.name,
       width: widthOf(column) + mergedRoom(column.name),
       fill: column.rule.grow,
+      ...(column.rule.wraps && { wraps: true }),
       align: column.rule.align,
       numeric: column.rule.figures,
       descendFirst: column.rule.descendFirst,

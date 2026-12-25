@@ -1,6 +1,6 @@
 import { isHelmList, showsRows, type Gvr } from "@twigo/protocol";
 import type { PlaceNumbers, Workbench } from "@twigo/workbench";
-import { byHealth, HEALTH, type Health } from "../columns";
+import { byHealth, healthWords, type Health } from "../columns";
 import { kindKey, PODS } from "../kinds";
 import type { ListStatuses } from "../list/listStatus";
 import type { ListServices } from "../services";
@@ -51,6 +51,7 @@ export function openTally(
  * many of it, a 0 where it has none.
  */
 export function tallyNumbers(
+  gvr: Gvr,
   { total, counts, stale }: Read,
   narrowed?: Health,
 ): PlaceNumbers {
@@ -59,7 +60,7 @@ export function tallyNumbers(
     .map((health) => ({
       tone: health,
       count: by[health],
-      word: HEALTH[health].name,
+      word: healthWords(gvr)[health]?.name ?? health,
     }))
     .find(({ count }) => count > 0);
   return {

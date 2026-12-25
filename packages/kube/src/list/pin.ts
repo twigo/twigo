@@ -1,5 +1,5 @@
 import type { Workbench } from "@twigo/workbench";
-import { HEALTH } from "../columns";
+import { healthWords } from "../columns";
 import type { PinnedList } from "../places/pinned";
 import type { ListServices } from "../services";
 import { listUri, parseListUri } from "../uri";
@@ -31,7 +31,7 @@ export function pinOf(
     }),
     title: statuses.get(uri)?.title ?? input.gvr.resource,
     detail: [
-      health && HEALTH[health].title,
+      health && healthWords(input.gvr)[health]?.title,
       namespaces.join(", "),
       text && `“${text}”`,
       input.labels,

@@ -25,7 +25,7 @@ import {
 import {
   byHealth,
   columnRule,
-  HEALTH,
+  healthWords,
   hasHealth,
   type Health,
 } from "../columns";
@@ -156,6 +156,7 @@ function Actions({
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
 
+  const words = healthWords(gvr);
   const digits = states.countDigits(uri);
   const items: SegmentedItem<Health | "all">[] = counts
     ? [
@@ -166,13 +167,20 @@ function Actions({
           count: list?.counts.reduce((sum, { count }) => sum + count, 0),
           digits: digits.all,
         },
-        ...ORDER.map((health) => ({
-          value: health,
-          label: HEALTH[health].title,
-          count: counts[health],
-          digits: digits[health],
-          ...(health !== "ok" && { tone: health }),
-        })),
+        ...ORDER.flatMap((health) => {
+          const label = words[health]?.title;
+          return label === undefined
+            ? []
+            : [
+                {
+                  value: health,
+                  label,
+                  count: counts[health],
+                  digits: digits[health],
+                  ...(health !== "ok" && { tone: health }),
+                },
+              ];
+        }),
       ]
     : [];
   const choose = (value: Health | "all") => {
