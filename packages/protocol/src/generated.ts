@@ -3180,7 +3180,8 @@ note: Array<Span>, };
  */
 export type Why = { 
 /**
- * The Status of the pod it speaks of; none where the row is that pod.
+ * The Status of the pod it speaks of; none where the row is that pod, or where it speaks of
+ * no pod but of the events of a workload that is short of them.
  */
 status: string | null, 
 /**

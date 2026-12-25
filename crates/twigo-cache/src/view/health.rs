@@ -203,6 +203,8 @@ pub(super) fn word(health: RowHealth) -> &'static str {
 pub(super) struct Pods {
     owners: Owners,
     state: PodsJoin,
+    /// The pods have listed, so that a row with none that fails or waits is known to have none.
+    listed: bool,
 }
 
 impl Pods {
@@ -222,6 +224,7 @@ impl QueryView {
         self.pods = Some(Pods {
             owners: Owners::default(),
             state: PodsJoin::Read,
+            listed: false,
         });
     }
 
@@ -260,7 +263,8 @@ impl QueryView {
     }
 
     /// Whether a row of this health fails or waits and has something to say under its name: of
-    /// itself, or of a pod of its workload.
+    /// itself, of a pod of its workload, or, where its pods are short and none of them fails or
+    /// waits, of its owner's events.
     pub(super) fn second_line(&self, row: &Row, health: Option<RowHealth>) -> bool {
         if !matches!(health, Some(RowHealth::Failing | RowHealth::Pending)) {
             return false;
@@ -268,9 +272,27 @@ impl QueryView {
         match self.layout.health {
             Some(HealthFrom::Pod { .. }) => true,
             Some(HealthFrom::Cell { second_line, .. }) => second_line,
-            Some(HealthFrom::Joined) => self.standing(row).is_some(),
+            Some(HealthFrom::Joined) => {
+                self.standing(row).is_some() || self.short_of_read_pods(row)
+            }
             None => false,
         }
+    }
+
+    /// The row wants more pods than it has ready, and its pods are read.
+    fn short_of_read_pods(&self, row: &Row) -> bool {
+        let read = self.pods.as_ref().is_some_and(|pods| {
+            pods.listed
+                && match &pods.state {
+                    PodsJoin::Read => true,
+                    PodsJoin::RefusedIn { .. } => !refused_in(&pods.state, row),
+                    PodsJoin::PastShare | PodsJoin::Refused { .. } => false,
+                }
+        });
+        read && self
+            .layout
+            .wanted(row)
+            .is_some_and(|(ready, wanted)| ready < wanted)
     }
 
     /// How the pods of a row of a kind with pods stand: those ready healthy, those that fail
@@ -313,12 +335,17 @@ impl QueryView {
         let mut changed = Changed::new();
         if let Some(delta) = &read.replica_sets {
             changed.extend(pods.owners.replica_sets(delta));
+            // Which ReplicaSet is a Deployment's newest says whose events say why it is short.
+            self.dirty |= !matches!(delta, Delta::Changed { upserted, removed }
+                if upserted.is_empty() && removed.is_empty());
         }
         if let Some(delta) = &read.pods {
             changed.extend(pods.owners.pods(delta));
         }
-        if pods.state != read.state {
+        let listed = pods.listed || read.settled;
+        if pods.state != read.state || pods.listed != listed {
             pods.state = read.state;
+            pods.listed = listed;
             self.dirty = true;
             self.rebuild();
             return;

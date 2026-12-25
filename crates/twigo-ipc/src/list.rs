@@ -448,7 +448,8 @@ pub struct PodCounts {
 /// The second line of a row that fails or waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Why {
-    /// The Status of the pod it speaks of; none where the row is that pod.
+    /// The Status of the pod it speaks of; none where the row is that pod, or where it speaks of
+    /// no pod but of the events of a workload that is short of them.
     pub status: Option<String>,
     /// None until it is read, and where it could not be.
     pub said: Option<String>,

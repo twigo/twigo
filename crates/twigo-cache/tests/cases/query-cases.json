@@ -3356,7 +3356,7 @@
           }
         },
         {
-          "name": "an annotated list of workloads lines those with a pod that fails or waits",
+          "name": "an annotated list of workloads lines those that fail or wait",
           "query": {
             "annotated": true
           },
@@ -3407,12 +3407,7 @@
               {
                 "of": "row",
                 "lined": true,
-                "count": 1
-              },
-              {
-                "of": "row",
-                "lined": false,
-                "count": 1
+                "count": 2
               },
               {
                 "of": "caption",

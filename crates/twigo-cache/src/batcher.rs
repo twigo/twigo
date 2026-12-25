@@ -302,7 +302,7 @@ impl<S: Source> Batches for Run<S> {
             .as_ref()
             .is_some_and(|metrics| !metrics.wants().is_empty());
         self.unanswered =
-            (reads_metrics || self.view.speaks_of_pods()).then(|| Instant::now() + INTERVAL);
+            (reads_metrics || self.view.asks_reasons()).then(|| Instant::now() + INTERVAL);
         Some(batch)
     }
 
@@ -458,7 +458,7 @@ mod tests {
             restarts: 0,
             resource_version: "1".into(),
         };
-        let asked = [("p1".to_owned(), at)];
+        let asked = [("p1".to_owned(), Some(at))];
         assert_eq!(told.wanted(), asked);
 
         told.say("p1", "panic: boom");

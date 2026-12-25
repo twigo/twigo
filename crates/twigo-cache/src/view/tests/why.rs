@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use futures::FutureExt;
-use twigo_ipc::{Grouping, ListBatch, ListQuery, PodsJoin, ViewState, Why};
+use twigo_ipc::{ErrorCode, Grouping, IpcError, ListBatch, ListQuery, PodsJoin, ViewState, Why};
 use twigo_kinds::REVISION;
 
 use super::workloads::{of_replica_set, of_stateful_set, owned, replica_set};
 use super::*;
 use crate::hub::{Delta, JoinRead};
 use crate::reasons::At;
-use crate::reasons::testing::Told;
+use crate::reasons::testing::{Told, Wanted};
 
 fn annotated() -> ListQuery {
     ListQuery {
@@ -31,9 +31,9 @@ fn waiting() -> At {
 }
 
 fn asked(told: &Told, wanted: &[(&str, At)]) {
-    let wanted: Vec<(String, At)> = wanted
+    let wanted: Vec<Wanted> = wanted
         .iter()
-        .map(|(name, at)| ((*name).to_owned(), at.clone()))
+        .map(|(name, at)| ((*name).to_owned(), Some(at.clone())))
         .collect();
     assert_eq!(told.wanted(), wanted);
 }
@@ -485,4 +485,107 @@ fn a_waiting_pod_that_changes_in_its_version_alone_is_asked_about_again() {
     view.batch(2, ViewState::Ready, ready());
     let resource_version = "2".into();
     asked(&told, &[("api-new-a", At::Waiting { resource_version })]);
+}
+
+#[test]
+fn a_row_short_of_pods_with_none_to_speak_of_says_what_the_events_of_its_owner_say() {
+    for (resource, _) in OWNING {
+        let mut view = owning(resource);
+        let told = Told::default();
+        view.reasons_from(Box::new(told.clone()));
+        let sets: &[(&str, &str)] = match resource {
+            "deployments" => &[("api-old", "1"), ("api-new", "2")],
+            _ => &[],
+        };
+        joined(&mut view, sets, Vec::new());
+        row_wanting(&mut view, resource, 2, 0);
+        let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, why(None, None), "{resource}");
+        let of = match resource {
+            "deployments" => "api-new",
+            _ => "api",
+        };
+        assert_eq!(told.wanted(), [(of.to_owned(), None)], "{resource}");
+
+        told.say(of, "Error creating: exceeded quota");
+        view.answered().now_or_never().expect("an answer");
+        let batch = view.batch(2, ViewState::Ready, ready()).unwrap();
+        let said = why(None, Some("Error creating: exceeded quota"));
+        assert_eq!(batch.upserts[0].why, said, "{resource}");
+
+        row_wanting(&mut view, resource, 2, 2);
+        let batch = view.batch(3, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, None, "{resource}");
+        assert_eq!(told.wanted(), [], "{resource}");
+    }
+}
+
+#[test]
+fn a_newer_replica_set_is_the_one_a_short_deployment_speaks_of() {
+    let mut view = owning("deployments");
+    let told = Told::default();
+    view.reasons_from(Box::new(told.clone()));
+    joined(&mut view, &[("api-old", "1")], Vec::new());
+    ratio_row(&mut view, "api", "0/2");
+    view.batch(1, ViewState::Ready, ready()).unwrap();
+    assert_eq!(told.wanted(), [("api-old".to_owned(), None)]);
+
+    let mut newer = revisions(&[("api-new", "2")]);
+    let Some(Delta::Reset { rows, .. }) = newer.replica_sets.take() else {
+        panic!("replica sets")
+    };
+    view.join(changed_sets(rows));
+    view.batch(2, ViewState::Ready, ready());
+    assert_eq!(told.wanted(), [("api-new".to_owned(), None)]);
+}
+
+fn changed_sets(upserted: Vec<Arc<Row>>) -> JoinRead {
+    JoinRead {
+        pods: None,
+        replica_sets: Some(Delta::Changed {
+            upserted,
+            removed: Vec::new(),
+        }),
+        state: PodsJoin::Read,
+        status: ViewState::Ready,
+        settled: true,
+    }
+}
+
+#[test]
+fn a_short_row_whose_pods_are_not_read_has_no_second_line() {
+    let refused = PodsJoin::RefusedIn {
+        namespaces: vec!["a".to_owned()],
+        error: IpcError::new(ErrorCode::ServerForbidden, "pods is forbidden"),
+    };
+    for (state, settled) in [
+        (PodsJoin::Read, false),
+        (PodsJoin::PastShare, true),
+        (refused, true),
+    ] {
+        let mut view = owning("deployments");
+        let told = Told::default();
+        view.reasons_from(Box::new(told.clone()));
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: state.clone(),
+            status: ViewState::Ready,
+            settled,
+        });
+        ratio_row(&mut view, "api", "0/2");
+        let batch = view.batch(1, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, None, "{state:?}");
+        assert_eq!(told.wanted(), [], "{state:?}");
+
+        view.join(JoinRead {
+            pods: None,
+            replica_sets: None,
+            state: PodsJoin::Read,
+            status: ViewState::Ready,
+            settled: true,
+        });
+        let batch = view.batch(2, ViewState::Ready, ready()).unwrap();
+        assert_eq!(batch.upserts[0].why, why(None, None), "{state:?}");
+    }
 }

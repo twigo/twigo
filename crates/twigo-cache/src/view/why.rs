@@ -1,7 +1,8 @@
-//! The second line of the lined items (ARCHITECTURE 3.4): which pod each of those in the window
-//! speaks of, and what the list's reader has read of why it fails or waits.
+//! The second line of the lined items (ARCHITECTURE 3.4): which pod, or which owner's events,
+//! each of those in the window speaks of, and what the list's reader has read of it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use twigo_ipc::{RowHealth, Why};
 use twigo_kinds::PODS;
@@ -10,10 +11,10 @@ use super::QueryView;
 use super::index::Tracked;
 use super::sequence::Shown;
 use crate::owners::Spoken;
-use crate::reasons::{Ailing, At, Reasons};
+use crate::reasons::{Ailing, At, Pod, Reasons};
 use crate::table::Row;
 
-/// A pod that an item speaks of, and its Status where the item's row is not that pod.
+/// What an item speaks of, and the Status of a pod that is not the item's row.
 pub(super) type Said<'a> = (Ailing, Option<&'a str>);
 
 impl QueryView {
@@ -37,7 +38,7 @@ impl QueryView {
         }
     }
 
-    pub(crate) fn speaks_of_pods(&self) -> bool {
+    pub(crate) fn asks_reasons(&self) -> bool {
         self.reasons.is_some() && !self.ailing.is_empty()
     }
 
@@ -73,9 +74,26 @@ impl QueryView {
             let restarts = self.layout.restarts(&tracked.row);
             return Some((ailing(&tracked.row, failing, restarts)?, None));
         }
-        let spoken = speakers.get(tracked.row.meta.uid.as_deref()?)?;
+        let Some(spoken) = speakers.get(tracked.row.meta.uid.as_deref()?) else {
+            return Some((self.events_of(&tracked.row)?, None));
+        };
         let pod = ailing(spoken.pod, spoken.failing, spoken.restarts)?;
         Some((pod, Some(spoken.status)))
+    }
+
+    /// Whose events say why the row is short of pods: of a Deployment its newest ReplicaSet's,
+    /// else its own.
+    fn events_of(&self, row: &Row) -> Option<Ailing> {
+        let own = row.meta.uid.as_ref()?;
+        let owners = self.pods.as_ref()?.owners();
+        let newest = owners
+            .replica_sets_of(own)
+            .max_by_key(|set| (owners.revision(set), set.meta.created));
+        let uid = newest.and_then(|set| set.meta.uid.as_ref()).unwrap_or(own);
+        Some(Ailing::Owner {
+            uid: Arc::clone(uid),
+            namespace: row.meta.namespace.clone()?,
+        })
     }
 
     /// Of a lined workload, its speaker: none of its Status where the workload is that pod.
@@ -91,10 +109,10 @@ impl QueryView {
         Some((pod, status))
     }
 
-    /// The second line of an item that speaks of `said`, whose pod joins those of the window.
-    pub(super) fn why(&self, (pod, status): Said<'_>, ailing: &mut Vec<Ailing>) -> Why {
-        let said = self.reasons.as_ref().and_then(|reader| reader.said(&pod));
-        ailing.push(pod);
+    /// The second line of an item that speaks of `of`, which joins what the window speaks of.
+    pub(super) fn why(&self, (of, status): Said<'_>, ailing: &mut Vec<Ailing>) -> Why {
+        let said = self.reasons.as_ref().and_then(|reader| reader.said(&of));
+        ailing.push(of);
         Why {
             status: status.map(str::to_owned),
             said,
@@ -103,7 +121,7 @@ impl QueryView {
 }
 
 fn ailing(pod: &Row, failing: bool, restarts: u32) -> Option<Ailing> {
-    Some(Ailing {
+    Some(Ailing::Pod(Pod {
         uid: pod.meta.uid.clone()?,
         namespace: pod.meta.namespace.clone()?,
         name: pod.meta.name.clone(),
@@ -117,5 +135,5 @@ fn ailing(pod: &Row, failing: bool, restarts: u32) -> Option<Ailing> {
                 resource_version: pod.meta.resource_version.clone(),
             }
         },
-    })
+    }))
 }

@@ -2963,3 +2963,83 @@ async fn a_pods_list_and_its_owners_list_read_a_waiting_pod_that_changed_once_mo
     shown_for(Duration::from_secs(600)).await;
     assert_eq!((first, reads() - first), (1, 1));
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_annotated_list_of_deployments_says_why_no_pod_of_one_could_be_made() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.print_pods();
+    fake.print_replica_sets();
+    fake.print(
+        "apps",
+        "deployments",
+        &[("Name", "string"), ("Ready", "string")],
+        |object| vec![object["metadata"]["name"].clone(), serde_json::json!("0/1")],
+    );
+    let object = |kind: &str, name: &str, uid: &str, owners: serde_json::Value| {
+        serde_json::json!({
+            "kind": kind, "apiVersion": "apps/v1",
+            "metadata": { "name": name, "namespace": "a", "uid": uid, "ownerReferences": owners },
+            "spec": { "replicas": 1 },
+        })
+    };
+    let deployment = object("Deployment", "api", "d-api", serde_json::json!([]));
+    fake.put("apps", "deployments", Some("a"), deployment);
+    let owners = serde_json::json!([{
+        "apiVersion": "apps/v1", "kind": "Deployment",
+        "name": "api", "uid": "d-api", "controller": true,
+    }]);
+    let replica_set = object("ReplicaSet", "api-7f9", "rs-api", owners);
+    fake.put("apps", "replicasets", Some("a"), replica_set);
+    let refused = "Error creating: pods \"api-7f9-\" is forbidden: exceeded quota: compute";
+    fake.put(
+        "events.k8s.io",
+        "events",
+        Some("a"),
+        serde_json::json!({
+            "kind": "Event", "apiVersion": "events.k8s.io/v1",
+            "metadata": { "name": "api-7f9.1", "namespace": "a" },
+            "regarding": { "uid": "rs-api" },
+            "type": "Warning",
+            "reason": "FailedCreate",
+            "note": refused,
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
+    let served = Over::with(hub, clients, dir.path());
+    let mut query = ListQuery {
+        annotated: true,
+        ..pods(&served.space)
+    };
+    query.gvr.group = "apps".to_owned();
+    query.gvr.resource = "deployments".to_owned();
+
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = served
+        .core
+        .list_subscribe(&served.window, query, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    served
+        .window
+        .list_set_window(SetWindow {
+            id,
+            start: 0,
+            end: 40,
+            metrics: false,
+        })
+        .unwrap();
+    let why = tokio::time::timeout(Duration::from_secs(600), async {
+        loop {
+            let batch = batches.recv().await.unwrap();
+            served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+            let read = batch.upserts.into_iter().find_map(|row| row.why?.said);
+            if let Some(said) = read {
+                break said;
+            }
+        }
+    });
+    assert_eq!(why.await.unwrap(), refused);
+}
