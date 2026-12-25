@@ -1,6 +1,6 @@
 # kuberc's credential plugin policy binds Twigo's plugins, a kuberc that cannot be used denies, and trust covers the program a command resolves to
 
-Decided 2026-12-08 (ARCHITECTURE 4.10, 6.2, 6.4).
+Decided 2026-12-08; `v1` and the end of `KUBECTL_KUBERC` with kubectl 1.38 on 2026-12-25 (ARCHITECTURE 4.10, 6.2, 6.4).
 
 ## Context
 
@@ -18,11 +18,13 @@ A Preference it reads is validated whichever file it came from, and an invalid p
 ## Decision
 
 - **Twigo checks kuberc's policy as client-go does**, right before each run and before it hands out a kept credential, with client-go's validation, matching order and words, and the kuberc's path in front of them.
-  It finds the file from the login shell's environment, in kubectl's order: `KUBECTL_KUBERC=false` or `KUBERC=off` turns it off, a `KUBERC` that is set names it, and else it is `$HOME/.kube/kuberc`.
-  It reads the first document that is a Preference of `v1alpha1` or `v1beta1` and decodes, as kubectl does, and only the policy's fields: the others count only for their types, which decide whether a document is one.
+  It finds the file from the login shell's environment, in kubectl's order: `KUBERC=off` turns it off, a `KUBERC` that is set names it, and else it is `$HOME/.kube/kuberc`.
+  `KUBECTL_KUBERC=false` turned it off too up to kubectl 1.37, and 1.38 has no such gate ([1.37's](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/kubectl/pkg/cmd/util/helpers.go#L433), [1.38's](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubectl/pkg/cmd/util/helpers.go#L426-L440)).
+  Twigo does not read it: it cannot tell which kubectl a person runs, and a policy that denies must not be passed over by a variable the latest one ignores.
+  It reads the first document that is a Preference of `v1`, `v1beta1` or `v1alpha1` and decodes, as kubectl does, and only the policy's fields: the others count only for their types, which decide whether a document is one.
   A `v1alpha1` Preference has no policy and allows every plugin, as in kubectl.
-  `v1` is not read until a Kubernetes release tags it.
-- **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a kuberc that is itself a link whose end is missing, a file with a document separator that apimachinery's [`YAMLReader`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/yaml/decoder.go#L403-L439) refuses anywhere in it, one with no usable Preference, a `v1` one among them, an invalid policy, or a file `KUBERC` names that is not there.
+  `v1`, which kubectl 1.38 writes ([`SavePreference`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubectl/pkg/kuberc/marshal.go#L127)), is `v1beta1` without the deprecated `name` of an allowlist's entry, so an entry that has only a `name` there names no command, and the policy is invalid.
+- **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a kuberc that is itself a link whose end is missing, a file with a document separator that apimachinery's [`YAMLReader`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/yaml/decoder.go#L403-L439) refuses anywhere in it, one with no usable Preference, an invalid policy, or a file `KUBERC` names that is not there.
   No file at the default place allows, as in kubectl, and a `~/.kube` that is a link whose end is missing reads as no file, as kubectl reads it.
   kubectl reads the documents one by one, each with the line that ends it, and stops at the first usable Preference, so a separator it refuses fails its read where it comes before that Preference or ends it, and is never read after that, where Twigo denies.
   This is stricter than kubectl for a default file it cannot read or find a usable Preference in, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.

@@ -1334,23 +1334,26 @@ async fn kuberc_binds_only_where_kubectl_in_the_login_shell_reads_it() {
         Registry::new(env(&[]), read(vars), focused(true), Timeouts::default())
             .source(plugin(&script, ""))
     };
-    assert!(matches!(
-        ran(&[("HOME", denying)]).credential().await,
-        Err(CredentialError::Run(RunError::Denied(_)))
-    ));
+    for vars in [
+        &[("HOME", denying)][..],
+        &[("HOME", empty), ("KUBERC", file)],
+    ] {
+        assert!(
+            matches!(
+                ran(vars).credential().await,
+                Err(CredentialError::Run(RunError::Denied(_)))
+            ),
+            "{vars:?}"
+        );
+    }
     for vars in [
         &[("HOME", empty)][..],
         &[("HOME", denying), ("KUBERC", "off")],
-        &[
-            ("HOME", denying),
-            ("KUBERC", file),
-            ("KUBECTL_KUBERC", "False"),
-        ],
     ] {
         let credential = ran(vars).credential().await;
         assert_eq!(token(&credential.unwrap()), "t", "{vars:?}");
     }
-    assert_eq!(plugins.runs(), 3);
+    assert_eq!(plugins.runs(), 2);
 }
 
 #[test]

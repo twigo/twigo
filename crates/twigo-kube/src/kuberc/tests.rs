@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::*;
 
+const STABLE: &str = "apiVersion: kubectl.config.k8s.io/v1\nkind: Preference\n";
 const BETA: &str = "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n";
 
 impl Policy {
@@ -50,7 +51,7 @@ fn the_file_is_where_kubectl_in_the_login_shell_finds_it() {
     let default = Location::Default(PathBuf::from("/home/me/.kube/kuberc"));
     assert_eq!(home(&[]), default);
     assert_eq!(home(&[("KUBERC", "")]), default);
-    assert_eq!(home(&[("KUBECTL_KUBERC", "true")]), default);
+    assert_eq!(home(&[("KUBECTL_KUBERC", "false")]), default);
     assert_eq!(
         home(&[("KUBERC", "/etc/kuberc")]),
         Location::Explicit(PathBuf::from("/etc/kuberc"))
@@ -59,14 +60,7 @@ fn the_file_is_where_kubectl_in_the_login_shell_finds_it() {
         home(&[("KUBERC", "kuberc")]),
         Location::Explicit(std::env::current_dir().unwrap().join("kuberc"))
     );
-    for off in [
-        &[("KUBERC", "off")][..],
-        &[("KUBECTL_KUBERC", "false")],
-        &[("KUBECTL_KUBERC", "False")],
-        &[("KUBECTL_KUBERC", "false"), ("KUBERC", "/etc/kuberc")],
-    ] {
-        assert_eq!(home(off), Location::Off, "{off:?}");
-    }
+    assert_eq!(home(&[("KUBERC", "off")]), Location::Off);
     assert_eq!(
         home(&[("KUBERC", "OFF")]),
         Location::Explicit(std::env::current_dir().unwrap().join("OFF"))
@@ -172,27 +166,43 @@ fn the_policy_is_validated_in_client_go_s_words() {
 fn a_valid_policy_reads_as_itself() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("kuberc");
-    let policy = |text: &str| {
-        std::fs::write(&file, format!("{BETA}{text}")).unwrap();
-        Policy::read(&Location::Explicit(file.clone()))
+    for version in [STABLE, BETA] {
+        let policy = |text: &str| {
+            std::fs::write(&file, format!("{version}{text}")).unwrap();
+            Policy::read(&Location::Explicit(file.clone()))
+        };
+        assert_eq!(policy(""), Policy::AllowAll);
+        assert_eq!(
+            policy("credentialPluginPolicy: AllowAll\n"),
+            Policy::AllowAll
+        );
+        assert_eq!(
+            policy("credentialPluginPolicy: DenyAll\n"),
+            Policy::DenyAll { file: file.clone() }
+        );
+        assert_eq!(
+            policy(
+                "credentialPluginPolicy: Allowlist\ncredentialPluginAllowlist:\n- command: aws\n- command: /opt/bin/tsh\n"
+            ),
+            Policy::Allowlist {
+                file: file.clone(),
+                commands: vec!["aws".to_owned(), "/opt/bin/tsh".to_owned()]
+            }
+        );
+    }
+}
+
+#[test]
+fn a_v1_entry_has_no_name_and_one_that_gives_it_alone_names_no_command() {
+    let allowlist = |entry: &str| {
+        format!("{STABLE}credentialPluginPolicy: Allowlist\ncredentialPluginAllowlist: [{entry}]\n")
     };
-    assert_eq!(policy(""), Policy::AllowAll);
+    assert_eq!(commands(&allowlist("{name: aws, command: tsh}")), ["tsh"]);
     assert_eq!(
-        policy("credentialPluginPolicy: AllowAll\n"),
-        Policy::AllowAll
-    );
-    assert_eq!(
-        policy("credentialPluginPolicy: DenyAll\n"),
-        Policy::DenyAll { file: file.clone() }
-    );
-    assert_eq!(
-        policy(
-            "credentialPluginPolicy: Allowlist\ncredentialPluginAllowlist:\n- command: aws\n- command: /opt/bin/tsh\n"
-        ),
-        Policy::Allowlist {
-            file: file.clone(),
-            commands: vec!["aws".to_owned(), "/opt/bin/tsh".to_owned()]
-        }
+        unusable(&allowlist("{name: aws}")),
+        Unusable::Invalid(
+            "misconfigured credential plugin allowlist: empty allowlist entry #1".to_owned()
+        )
     );
 }
 
@@ -227,7 +237,7 @@ fn the_first_preference_among_the_documents_is_taken() {
     ));
     assert_eq!(read(&format!("{allow}---\n{deny}")), Policy::AllowAll);
     for skipped in [
-        "apiVersion: kubectl.config.k8s.io/v1\nkind: Preference\ncredentialPluginPolicy: AllowAll\n",
+        "apiVersion: kubectl.config.k8s.io/v2\nkind: Preference\ncredentialPluginPolicy: AllowAll\n",
         "apiVersion: kubectl.config.k8s.io/v1beta2\nkind: Preference\n",
         "apiVersion: v1\nkind: ConfigMap\n",
         "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preferences\n",
