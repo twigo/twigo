@@ -69,7 +69,7 @@ import { leavesOut, waitingLine } from "./listStatus";
 import { decideRows } from "./alarm";
 import { CellView, type ShownColumn } from "./cells";
 import { fitGrid } from "./fit";
-import { namesOf, useNameMost } from "./nameWidth";
+import { useMosts } from "./mosts";
 import {
   CAPTIONS,
   gridRuns,
@@ -102,11 +102,6 @@ const RATIO_WIDTH = 88;
 /** An icon before a name and the gap after it. */
 const KIND_LEAD = 20;
 
-/**
- * A column as the list draws it: a measure with room for its track; how many
- * of its wanted pods are ready as Pods; and in pods grouped by workload, the
- * Status as Pods, which on a workload's row says how its pods stand.
- */
 /** Whether a column shows until the person says otherwise. */
 const startsShown = ({
   priority,
@@ -116,6 +111,11 @@ const startsShown = ({
   rule: ColumnRule;
 }) => priority === 0 && !rule.startHidden;
 
+/**
+ * A column as the list draws it: a measure with room for its track; how many
+ * of its wanted pods are ready as Pods; and in pods grouped by workload, the
+ * Status as Pods, which on a workload's row says how its pods stand.
+ */
 function drawn(
   gvr: Gvr,
   columns: readonly Column[],
@@ -341,34 +341,30 @@ function Grid({
     [chosen, savedWidths, width, snapshot.metrics, sorted],
   );
   const { columns, byName, mergedRoom, widened } = fitted;
-  const primary = every.find(({ rule }) => rule.primary);
-  const names = useMemo(
-    () =>
-      primary
-        ? namesOf(primary, {
-            rows: snapshot.rows.values(),
-            groups: tree ? snapshot.groups.values() : [],
-            tree,
-          })
-        : [],
-    [primary, snapshot.rows, snapshot.groups, tree],
-  );
-  const icon = tree || owning || primary?.rule.cell === "object";
-  const nameMost = useNameMost(
+  const icon =
+    tree ||
+    owning ||
+    columns.some(({ rule }) => rule.primary && rule.cell === "object");
+  const mosts = useMosts(
     gridRef,
-    names,
     JSON.stringify([shown?.text, shown?.values, shown?.namespaces]),
-    { before: icon ? KIND_LEAD : 0, tree },
+    {
+      columns,
+      rows: snapshot.rows,
+      groups: snapshot.groups,
+      tree,
+      lead: icon ? KIND_LEAD : 0,
+    },
   );
   const gridColumns = useMemo(
     () =>
       fitted.gridColumns.map((column) => ({
         ...column,
         coverable: byName.get(column.id)?.rule.coverable,
-        ...(byName.get(column.id)?.rule.primary && { most: nameMost }),
+        ...(mosts[column.id] !== undefined && { most: mosts[column.id] }),
         ...((tree || owning) && column.id === "Name" && { lead: KIND_LEAD }),
       })),
-    [fitted, byName, tree, owning, nameMost],
+    [fitted, byName, tree, owning, mosts],
   );
   // While a new subscription has no columns yet, what was drawn stays drawn.
   const [drawnBefore, setDrawnBefore] = useState<readonly string[]>();

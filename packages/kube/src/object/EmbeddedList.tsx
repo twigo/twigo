@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -42,8 +41,8 @@ import { decideRows } from "../list/alarm";
 import { CellView } from "../list/cells";
 import { fitGrid } from "../list/fit";
 import { gridRuns } from "../list/items";
-import { useNameMost } from "../list/nameWidth";
 import { readsMetrics } from "../list/metrics";
+import { useMosts } from "../list/mosts";
 import { whereWords } from "../list/scope";
 import { useListView } from "../list/useListView";
 import { objectOf } from "../selection";
@@ -155,19 +154,16 @@ function Embedded({
     metrics: snapshot.metrics,
     sort,
   });
-  const names = useMemo(() => {
-    const at = snapshot.columns.findIndex(
-      (column) => columnRule(gvr, column).primary,
-    );
-    return Array.from(snapshot.rows.values(), ({ cells }) =>
-      String(cells[at] ?? ""),
-    );
-  }, [gvr, snapshot.columns, snapshot.rows]);
-  const most = useNameMost(
+  const mosts = useMosts(
     boxRef,
-    names,
     JSON.stringify([shown?.namespaces, shown?.fieldSelector, shown?.owners]),
-    { before: 0, tree: false },
+    {
+      columns,
+      rows: snapshot.rows,
+      groups: snapshot.groups,
+      tree: false,
+      lead: 0,
+    },
   );
   const reads = readsMetrics({
     measures:
@@ -266,7 +262,7 @@ function Embedded({
           label={gvr.resource}
           columns={gridColumns.map((column) => ({
             ...column,
-            ...(byName.get(column.id)?.rule.primary && { most }),
+            ...(mosts[column.id] !== undefined && { most: mosts[column.id] }),
           }))}
           widths={{ ...widths, ...widened }}
           onResize={(column, width) => {

@@ -69,3 +69,27 @@ test("the name column is as wide as the names seen ask, up to its most, and shri
   await settle(2);
   expect(nameTrack()).toBe("minmax(160px, 200px)");
 });
+
+test("a column of texts grows to its longest within its most, a short one not at all", async () => {
+  const fake = serving(createFake());
+  const row = podRow("api", { namespace: "n".repeat(40) });
+  fake.reply("list_subscribe", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        listBatch({
+          total: 1,
+          columns: [...METERED_POD_COLUMNS],
+          window: { start: 0, items: [row.id] },
+          upserts: [row],
+          runs: [{ of: "row", lined: false, count: 1 }],
+        }),
+      );
+    });
+    return fake.streams("list_subscribe").length;
+  });
+  fake.reply("list_set_view", () => null);
+  fake.reply("list_set_window", () => null);
+  await openList(fake);
+  const tracks = screen.getAllByRole("row")[0]?.style.gridTemplateColumns;
+  expect(tracks).toContain("minmax(120px, 336px) 56px 168px");
+});
