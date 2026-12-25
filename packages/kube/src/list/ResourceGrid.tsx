@@ -78,6 +78,7 @@ import { readColumns } from "./measures";
 import { readsMetrics, sameBesidesMetrics } from "./metrics";
 import { mayListWords, namespacesOf, whereWords } from "./scope";
 import { useListView } from "./useListView";
+import { WhyLine } from "./WhyLine";
 import { SiblingName, WorkloadName } from "./workload";
 
 /** A row of the grid: one of the list's, or a workload over its pods. */
@@ -371,6 +372,15 @@ function Grid({
     },
     [byName, decide, problemAt, tree, resources, snapshot.largest],
   );
+  const line = useCallback(
+    (listed: Listed) => {
+      const row = rowOf(listed);
+      return (
+        row.why && <WhyLine why={row.why} tone={decide(row).tone ?? "idle"} />
+      );
+    },
+    [decide],
+  );
   const item = (index: number): GridItem<Listed, RowGroup> | undefined => {
     const slot = snapshot.items[index - snapshot.start];
     if (slot === undefined) return undefined;
@@ -634,6 +644,7 @@ function Grid({
       indexOf={indexOf}
       onRange={onRange}
       cell={cell}
+      line={line}
       group={(group) => <GroupHeader group={group} gvrTitle={title} />}
       onToggle={(id) => {
         const group = groupOf(id);

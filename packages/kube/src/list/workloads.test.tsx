@@ -112,7 +112,13 @@ function workload(
           health,
           id,
         ],
-        { pods: { failing: pods - healthy, pending: 0, healthy, finished: 0 } },
+        {
+          pods: { failing: pods - healthy, pending: 0, healthy, finished: 0 },
+          why:
+            health === "failing"
+              ? { status: "CrashLoopBackOff", said: "FATAL config" }
+              : null,
+        },
       ),
       object,
     },
@@ -144,10 +150,14 @@ function sequence(
   const items: Item[] = [];
   const runs: Run[] = [];
   const upserts: Row[] = [];
-  for (const { id } of groups) {
+  for (const { id, workload } of groups) {
     const open = toggled.includes(id);
     items.push({ group: id, open });
-    runs.push({ of: "group", lined: false, count: 1 });
+    runs.push({
+      of: "group",
+      lined: Boolean(workload?.row.why),
+      count: 1,
+    });
     if (!open) continue;
     const pods = PODS[id] ?? [];
     items.push(...pods.map((each) => each.id));
@@ -235,6 +245,20 @@ test("pods group by workload, a workload over its pods, whose names tell them ap
   expect(textOf(child, "Namespace")).toBe("");
   expect(textOf(child, "Status")).toBe("CrashLoopBackOff");
   expect(child.hasAttribute("data-tone")).toBe(false);
+});
+
+test("a troubled workload says why on a second line, whole in a tooltip only where it is cut", async () => {
+  await openList(grouped());
+  const said = () =>
+    within(named("payment-gateway")).getByText("FATAL config").parentElement;
+  expect(said()?.textContent).toBe("CrashLoopBackOff FATAL config");
+  const line = said();
+  if (!line) throw new Error("no line");
+  fireEvent.pointerEnter(line);
+  expect(line.getAttribute("title")).toBeNull();
+  Object.defineProperty(line, "scrollWidth", { value: line.clientWidth + 1 });
+  fireEvent.pointerEnter(line);
+  expect(line.getAttribute("title")).toBe("CrashLoopBackOff FATAL config");
 });
 
 test("a workload's row stands for its object: its details, its access answers and its menu go by the object's kind", async () => {
