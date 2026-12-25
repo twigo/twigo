@@ -91,7 +91,9 @@ impl Hub {
     /// [`Rejected`] says where the cluster took none of the context's
     /// credentials. `waits` hears what it waits on. While it does not answer and the
     /// cluster-wide upstream holds a list of the cluster, that is what it comes to: clients
-    /// built anew forget what the ones before found, and its rows are on screen elsewhere.
+    /// built anew forget what the ones before found, and its rows are on screen elsewhere. Where
+    /// the cluster rejected its credentials, a review is not waited for, which it would reject
+    /// too.
     pub(super) async fn resolved(
         &self,
         query: &Query,
@@ -106,6 +108,10 @@ impl Hub {
             let retried = cluster.retried();
             match self.clients(&query.context).await {
                 Ok(clients) => {
+                    let held = || self.held(query, clients.cluster());
+                    if held().is_some_and(|state| state.rejected()) {
+                        return Resolved::default();
+                    }
                     let build = Some(clients.build());
                     if std::mem::replace(&mut had, build) != build {
                         rejected = None;
@@ -123,9 +129,7 @@ impl Hub {
                     };
                     match answered {
                         Ok(resolved) => return resolved,
-                        Err(_) if self.holds(query, clients.cluster()) => {
-                            return Resolved::default();
-                        }
+                        Err(_) if held().is_some() => return Resolved::default(),
                         Err(ViewState::Unauthorized) => {
                             waits(ViewState::Unauthorized);
                             tokio::select! {

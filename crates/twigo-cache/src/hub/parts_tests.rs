@@ -496,6 +496,39 @@ async fn a_list_asked_again_says_its_credentials_are_rejected_until_the_cluster_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cluster_that_does_not_answer_leaves_its_refusal_standing_until_others_are_tried() {
+    let fake = Fake::default();
+    pods_in(&fake, &["a"]);
+    let first = fake.clients_reaching(Budgets::default(), "one");
+    let (hub, switch) = switching(&first, fake.clients_reaching(Budgets::default(), "one"));
+    let mut list = hub.rows(query(&["a"])).await.unwrap();
+    ready(&mut list).await;
+    fake.state().unauthorized.insert(PODS_A.to_owned());
+    fake.end_watches();
+    until(&mut list, |state| *state == ViewState::Unauthorized).await;
+
+    let unanswered = |state: &ViewState| {
+        matches!(state, ViewState::Stale { cause: Some(cause) }
+            if cause.code == ErrorCode::ConnectRefused)
+    };
+    fake.state().refused = true;
+    first.connections().retire();
+    hub.retry_now("kind-test");
+    until(&mut list, unanswered).await;
+    let mut mirror = Mirror::default();
+    mirror.read(&list);
+    assert_eq!(mirror.status, Some(rejected()));
+    assert_eq!(mirror.names(), ["p-a"]);
+
+    switch();
+    until_shown(&mut list, &mut mirror, |m| {
+        m.status.as_ref().is_some_and(unanswered)
+    })
+    .await;
+    assert_eq!(mirror.names(), ["p-a"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_person_waits_out_no_pause_of_a_list() {
     for namespaces in [&["a"][..], &[]] {
         let fake = Fake::default();
@@ -524,7 +557,8 @@ async fn the_person_waits_out_no_pause_of_a_list() {
 
 #[tokio::test(start_paused = true)]
 async fn all_namespaces_show_the_rows_held_while_new_credentials_are_rejected_too() {
-    for (cluster, shows) in [("one", vec!["p-a"]), ("another", vec![])] {
+    let (one, another) = ((vec!["p-a"], 0), (vec![], 1));
+    for (cluster, (shows, reviews)) in [("one", one), ("another", another)] {
         let fake = Fake::default();
         fake.allow(None, "list", "pods");
         pods_in(&fake, &["a"]);
@@ -539,11 +573,17 @@ async fn all_namespaces_show_the_rows_held_while_new_credentials_are_rejected_to
         switch();
         until(&mut held, |state| *state == ViewState::Unauthorized).await;
 
+        let asked = fake.count("selfsubjectaccessreviews");
         let mut list = hub.rows(query(&[])).await.unwrap();
         until(&mut list, |state| *state == ViewState::Unauthorized).await;
         let mut mirror = Mirror::default();
         mirror.read(&list);
         assert_eq!(mirror.names(), shows, "{cluster}");
+        assert_eq!(
+            fake.count("selfsubjectaccessreviews") - asked,
+            reviews,
+            "{cluster}"
+        );
 
         fake.state().unauthorized.clear();
         fake.state().reviews_fail.clear();
@@ -553,6 +593,29 @@ async fn all_namespaces_show_the_rows_held_while_new_credentials_are_rejected_to
         })
         .await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_namespaces_show_the_rows_of_a_watch_that_outlives_its_credentials() {
+    let fake = Fake::default();
+    fake.allow(None, "list", "pods");
+    pods_in(&fake, &["a"]);
+    let first = fake.clients_reaching(Budgets::default(), "one");
+    let (hub, switch) = switching(&first, fake.clients_reaching(Budgets::default(), "one"));
+    let mut held = hub.rows(query(&[])).await.unwrap();
+    ready(&mut held).await;
+    switch();
+    fake.state()
+        .reviews_fail
+        .insert(None, StatusCode::UNAUTHORIZED);
+    settle().await;
+    ready(&mut held).await;
+
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    ready(&mut list).await;
+    let mut mirror = Mirror::default();
+    mirror.read(&list);
+    assert_eq!(mirror.names(), ["p-a"]);
 }
 
 #[tokio::test(start_paused = true)]

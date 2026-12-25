@@ -163,13 +163,19 @@ impl Hub {
         }
     }
 
-    /// Whether the cluster-wide upstream of `query` holds a whole list of `cluster`.
-    pub(super) fn holds(&self, query: &Query, cluster: &twigo_kube::client::Cluster) -> bool {
-        self.inner
-            .registry()
+    /// What a person reads of the cluster-wide upstream of `query`, if it holds a whole list of
+    /// `cluster`.
+    pub(super) fn held(
+        &self,
+        query: &Query,
+        cluster: &twigo_kube::client::Cluster,
+    ) -> Option<ViewState> {
+        let registry = self.inner.registry();
+        let upstream = registry
             .entries
-            .get(&Key::cluster_wide(query))
-            .is_some_and(|entry| entry.upstream::<Row>().listed_in(cluster))
+            .get(&Key::cluster_wide(query))?
+            .upstream::<Row>();
+        upstream.listed_in(cluster).then(|| upstream.look().0)
     }
 
     pub(super) fn per_namespace<T: Item>(&self, key: &Key, namespaces: &[String]) -> Vec<Part<T>>

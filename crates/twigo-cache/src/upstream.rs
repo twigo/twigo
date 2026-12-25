@@ -169,9 +169,10 @@ struct Status {
     /// The cluster took none of the context's credentials, and has answered
     /// no try since. A failure that may pass says nothing of a credential.
     rejected: Option<Rejected>,
-    /// The try under way follows rejected credentials, which the person reads
-    /// until it ends: what tells them so over the rows would else blink.
-    after_rejected: bool,
+    /// The credentials rejected before the tries since, which the person reads
+    /// until the cluster answers or others are tried: what tells them so over
+    /// the rows would else blink.
+    told: Option<Rejected>,
 }
 
 impl Status {
@@ -180,8 +181,10 @@ impl Status {
     /// is stale until the cluster answers it.
     fn again(&mut self) {
         self.cause = None;
-        self.after_rejected |= self.phase == Phase::Unconnected(ViewState::Unauthorized);
-        self.rejected = None;
+        let rejected = self.rejected.take();
+        if self.phase == Phase::Unconnected(ViewState::Unauthorized) {
+            self.told = rejected;
+        }
         self.phase = if self.listed {
             Phase::Stale
         } else {
@@ -217,7 +220,7 @@ impl<T: Item> Upstream<T> {
                 reached: None,
                 cause: None,
                 rejected: None,
-                after_rejected: false,
+                told: None,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
@@ -248,7 +251,7 @@ impl<T: Item> Upstream<T> {
         let state = self.current();
         let rejected = match &state {
             ViewState::Unauthorized => status.listed,
-            ViewState::Stale { .. } => status.after_rejected,
+            ViewState::Stale { .. } => status.told.is_some(),
             _ => false,
         };
         if rejected {
@@ -347,8 +350,8 @@ impl<T: Item> Upstream<T> {
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
         }
-        if status.phase != Phase::Stale || status.cause.is_some() {
-            status.after_rejected = false;
+        if status.phase != Phase::Stale {
+            status.told = None;
         }
         if matches!(
             status.phase,
@@ -611,17 +614,17 @@ where
                     if quiet {
                         // A server or proxy that ends watches at once must
                         // not have them reopened at once.
-                        self.interrupted(None);
+                        self.interrupted(&clients, None);
                         self.pause(&clients).await;
                     }
                     next
                 }
                 Outcome::Retired(next) => {
-                    self.interrupted(None);
+                    self.interrupted(&clients, None);
                     next
                 }
                 Outcome::Idle { next, connection } => {
-                    self.interrupted(None);
+                    self.interrupted(&clients, None);
                     tokio::select! {
                         () = clients.connections().abandoned() => {}
                         _ = answers(&clients, &connection) => {}
@@ -630,7 +633,7 @@ where
                 }
                 Outcome::NotStreamed => unreachable!("a streaming list is only asked for by list"),
                 Outcome::NoColumns(next) => {
-                    self.interrupted(None);
+                    self.interrupted(&clients, None);
                     self.pause(&clients).await;
                     next
                 }
@@ -658,7 +661,7 @@ where
                             Next::List
                         }
                         Failure::Transient(cause) => {
-                            self.interrupted(Some(cause));
+                            self.interrupted(&clients, Some(cause));
                             self.pause(&clients).await;
                             next
                         }
@@ -971,13 +974,14 @@ where
     /// but the one refused.
     /// `cause` is the failure that broke it, when one did; it replaces the
     /// last one, which stays till then.
-    fn interrupted(&self, cause: Option<IpcError>) {
+    fn interrupted(&self, clients: &Clients, cause: Option<IpcError>) {
         self.upstream.update(|status| {
             if status.rejected.as_ref().is_some_and(|it| !it.replaced()) {
                 return;
             }
             status.phase = Phase::Stale;
             status.cause = cause.or(status.cause.take());
+            status.told.take_if(|it| !it.of(clients) || it.replaced());
         });
     }
 

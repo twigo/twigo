@@ -550,6 +550,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       The hub settles what "all" reads apart from the list's subscription, which returns at once, and tries again with the backoff below: the subscription has no part and says what it waits on, the clients' error while they fail and else `connecting`, never the cluster's refusal.
       A review or the list of namespaces that the cluster answers with a 401 or a failed credential plugin says `unauthorized`, and all is asked again with only the credential the context keeps, as an upstream that the cluster refused asks (below).
       While they have no answer and the hub holds a whole list of the resource over the cluster, from the same cluster, all namespaces come to that one: clients built anew, as after an edit of the kubeconfig, know no review, and what was read would else be missing where it is opened next.
+      Where the cluster rejected that list's credentials no review is asked, which it would reject too.
       Clients that cannot be had say their error, never `unauthorized`, whatever the cause: a plugin that is not trusted yet is one, and no request has left Twigo for the cluster to refuse.
       They are tried again with the backoff, so a list comes by itself once the person trusts the plugin, with nothing run before.
       A review that the server refuses itself, which waiting does not change, leaves all namespaces to the cluster part, which says the server's own answer; it is kept 30 s, as a review's no.
@@ -739,7 +740,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   Clients that come anew, as an edit of the kubeconfig makes them, are tried with an ordinary request, since these may name another plugin.
   For the same reason the upstream stays `unauthorized` through the outage, until the plugin has given another credential: from then on a try that fails says why, as any other, so a person who has signed in no longer reads that they should.
   A subscription that holds the upstream anew, as Retry does, ends the wait and tries at once with an ordinary request, which may run the plugin.
-  To the person a list that has listed says through that try that its credentials were rejected (3.7), until the cluster answers, so that what tells them so does not blink; what acts hears that it is being tried.
+  To the person a list that has listed goes on saying that its credentials were rejected (3.7), until the cluster answers or others are tried, so that what tells them so does not blink; what acts hears that it is being tried, or why a try failed.
   This is one rule, `twigo-cache`'s `Rejected`, for all that asks again with nobody asking: an upstream, the reviews of all namespaces (above), a context's resources and its usage (3.6), and a log (4.6).
 - **No clients.**
   An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff.
