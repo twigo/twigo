@@ -639,8 +639,8 @@ export function DataGrid<R, G>({
       columns.map((column) =>
         cn(
           "px-2",
-          !column.wraps && "truncate",
-          column.align === "end" && "text-right",
+          !column.wraps && "flex items-center",
+          column.align === "end" && "justify-end",
           column.numeric && "tabular-nums",
         ),
       ),

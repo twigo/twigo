@@ -308,6 +308,7 @@ export const GridRow = memo(function GridRow<R>({
               data-inset={first && indent > 0 ? indent : undefined}
               className={cn(
                 "-mx-1 rounded-sm px-1",
+                !column.wraps && "min-w-0 truncate",
                 since !== undefined &&
                   "relative isolate before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:bg-(--flash) before:opacity-0 before:animate-flash",
               )}

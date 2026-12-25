@@ -57,6 +57,18 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   const web = grid.getByRole("row", { name: /Pod web / });
   await expect(ticker).toBeVisible();
   await expect(web).toBeVisible();
+  // A cell taller than its row takes the pointer from the row above.
+  const taller = await grid.locator("[data-column]").evaluateAll(
+    (cells) =>
+      cells.filter((cell) => {
+        const row = cell.closest('[role="row"]') ?? cell;
+        const [inner, outer] = [cell, row].map((box) =>
+          box.getBoundingClientRect(),
+        );
+        return inner && outer && inner.height > outer.height;
+      }).length,
+  );
+  expect(taller).toBe(0);
 
   const filter = page.getByRole("textbox", { name: "Filter rows" });
   await filter.fill("tick");
