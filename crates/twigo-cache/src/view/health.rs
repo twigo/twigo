@@ -251,13 +251,13 @@ impl QueryView {
     }
 
     /// Whether a row of this health fails or waits and has something to say under its name: of
-    /// itself, or of a pod of its workload.
+    /// itself, or of a pod of its workload. A pod under its workload has not, whose line says it.
     pub(super) fn second_line(&self, row: &Row, health: Option<RowHealth>) -> bool {
         if !matches!(health, Some(RowHealth::Failing | RowHealth::Pending)) {
             return false;
         }
         match self.layout.health {
-            Some(HealthFrom::Pod { .. }) => true,
+            Some(HealthFrom::Pod { .. }) => !self.layout.by_workload,
             Some(HealthFrom::Cell { second_line, .. }) => second_line,
             Some(HealthFrom::Joined) => self.standing(row).is_some(),
             None => false,
@@ -331,8 +331,8 @@ impl QueryView {
     }
 
     /// Takes in what changed in the ReplicaSets of a pods list grouped by workload: the pods of
-    /// those that came, went, or changed their controller or whether they replace are placed
-    /// again.
+    /// those that came, went, or changed their controller, their revision or whether they replace
+    /// are placed again.
     fn follow(&mut self, delta: &Delta<Row>) {
         let named: Vec<Box<str>> = match delta {
             Delta::Reset { .. } => self.made.keys().cloned().collect(),
@@ -350,7 +350,8 @@ impl QueryView {
         let said = |view: &Self, uid: &str| {
             view.replica_sets.replica_set(uid).map(|row| {
                 let of = controller(&row.meta).map(str::to_owned);
-                (of, view.replica_sets.complete(uid))
+                let revision = view.replica_sets.revision(row);
+                (of, view.replica_sets.complete(uid), revision)
             })
         };
         let before: Vec<_> = named.iter().map(|uid| said(self, uid)).collect();

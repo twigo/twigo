@@ -234,8 +234,8 @@ pub struct ListBatch {
     /// The whole sequence, present in the first batch and whenever it changes.
     pub runs: Option<Vec<Run>>,
     /// The largest CPU and Memory among the workloads' groups where the list
-    /// is grouped by Workload, else among its rows; present once the list has
-    /// metric columns and whenever either changes.
+    /// is grouped by Workload, else among its rows; present with the first
+    /// sample of any and whenever either changes.
     pub largest: Option<Largest>,
     /// The state of the rows the list shows: the least ready of the parts
     /// whose rows it holds, a part that has listed and waits for a watch

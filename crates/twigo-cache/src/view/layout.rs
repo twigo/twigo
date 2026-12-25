@@ -21,7 +21,7 @@ use crate::owners;
 use crate::printed;
 use crate::table::{Cell, Column, ColumnKind, Row, ratio};
 
-/// The column a list without a sort of its own is sorted by, and which
+/// The column a list whose rows have no health is sorted by without a sort of its own, and which
 /// the text filter always reads.
 pub(super) const NAME: &str = "Name";
 /// The column Rust adds after Name for a namespaced resource shown in
@@ -340,7 +340,7 @@ impl Layout {
             .iter()
             .enumerate()
             .filter(|(at, column)| {
-                !matches!(sources[*at], Source::Metric(_))
+                matches!(sources[*at], Source::Namespace | Source::Cell(_))
                     && (column.name == NAME
                         || (!spec.name_only
                             && shape

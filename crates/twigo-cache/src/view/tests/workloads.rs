@@ -330,6 +330,17 @@ fn a_list_no_longer_grouped_by_workload_forgets_what_its_replica_sets_said() {
 }
 
 #[test]
+fn the_text_filter_reads_no_workload_though_the_column_is_chosen() {
+    let mut query = by_workload(false, &[]);
+    query.columns = Some(BTreeMap::from([("Workload".to_owned(), true)]));
+    query.text = Some("deployment".to_owned());
+    let mut rig = Rig::new(&query);
+    rig.store
+        .upsert(of_replica_set("api-x-a", "api-x", "Running"));
+    assert_eq!(rig.flush().unwrap().total, 0);
+}
+
+#[test]
 fn a_closed_workload_asks_for_its_namespace_s_samples_and_sums_them() {
     let mut rig = Rig::new(&by_workload(true, &[]));
     rig.view.set_api(served());

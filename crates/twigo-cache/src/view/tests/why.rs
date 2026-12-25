@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use futures::FutureExt;
-use twigo_ipc::{Grouping, ListBatch, ListQuery, PodsJoin, ViewState, Why};
+use twigo_ipc::{Grouping, ItemKind, ListBatch, ListQuery, PodsJoin, ViewState, Why};
 use twigo_kinds::REVISION;
 
 use super::workloads::{of_replica_set, of_stateful_set, owned, replica_set};
@@ -151,6 +151,58 @@ fn a_workload_speaks_of_a_failing_pod_of_its_newest_revision_else_of_its_oldest_
             ("db-0", waiting()),
         ],
     );
+}
+
+#[test]
+fn an_open_workload_says_why_once_and_its_pods_nothing_under_their_own_status() {
+    let mut open = annotated();
+    open.group_by = Some(Grouping {
+        column: "Workload".to_owned(),
+        closed: false,
+        toggled: Vec::new(),
+    });
+    let mut rig = Rig::new(&open);
+    let told = read_by(&mut rig);
+    for name in ["api-new-a", "api-new-b"] {
+        rig.store.upsert(of_replica_set(name, "api-new", "Error"));
+    }
+    let batch = rig.flush().unwrap();
+    let lined: Vec<_> = batch
+        .runs
+        .unwrap()
+        .iter()
+        .map(|run| (run.of, run.lined, run.count))
+        .collect();
+    assert_eq!(
+        lined,
+        [(ItemKind::Group, true, 1), (ItemKind::Row, false, 2)]
+    );
+    assert!(batch.upserts.iter().all(|row| row.why.is_none()));
+    asked(&told, &[("api-new-a", failing(0))]);
+}
+
+#[test]
+fn a_replica_set_that_only_gets_a_newer_revision_has_its_pod_speak() {
+    let mut grouped = annotated();
+    grouped.group_by = Some(Grouping {
+        column: "Workload".to_owned(),
+        closed: true,
+        toggled: Vec::new(),
+    });
+    let mut rig = Rig::new(&grouped);
+    let told = read_by(&mut rig);
+    rig.view.join(revisions(&[("api-x", "1"), ("api-y", "2")]));
+    rig.store
+        .upsert(of_replica_set("api-x-a", "api-x", "OOMKilled"));
+    rig.store
+        .upsert(of_replica_set("api-y-a", "api-y", "Error"));
+    rig.flush().unwrap();
+    asked(&told, &[("api-y-a", failing(0))]);
+    rig.view.join(revisions(&[("api-x", "3"), ("api-y", "2")]));
+    let batch = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
+    let workload = batch.groups[0].workload.as_ref().unwrap();
+    assert_eq!(workload.row.why, why(Some("OOMKilled"), None));
+    asked(&told, &[("api-x-a", failing(0))]);
 }
 
 #[test]

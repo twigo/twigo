@@ -3882,13 +3882,8 @@
               },
               {
                 "of": "row",
-                "lined": true,
-                "count": 1
-              },
-              {
-                "of": "row",
                 "lined": false,
-                "count": 2
+                "count": 3
               },
               {
                 "of": "caption",
@@ -3902,13 +3897,8 @@
               },
               {
                 "of": "row",
-                "lined": true,
-                "count": 1
-              },
-              {
-                "of": "row",
                 "lined": false,
-                "count": 1
+                "count": 2
               },
               {
                 "of": "caption",
@@ -3952,13 +3942,8 @@
               },
               {
                 "of": "row",
-                "lined": true,
-                "count": 1
-              },
-              {
-                "of": "row",
                 "lined": false,
-                "count": 1
+                "count": 2
               },
               {
                 "of": "caption",
@@ -4440,7 +4425,7 @@
               },
               {
                 "of": "row",
-                "lined": true,
+                "lined": false,
                 "count": 1
               }
             ],
