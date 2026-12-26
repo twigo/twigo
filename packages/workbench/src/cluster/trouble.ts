@@ -70,6 +70,13 @@ const FAMILIES: ReadonlySet<string> = new Set([
   "kuberc",
 ]);
 
+/** What a run of a plugin that gave no credential ends in. */
+const RUN_FAILED: ReadonlySet<string> = new Set([
+  "credentials.plugin-cancelled",
+  "credentials.plugin-failed",
+  "credentials.plugin-timeout",
+]);
+
 const familyOf = (code: string) => code.slice(0, code.indexOf("."));
 
 /** Whether a failure keeps every request from its cluster, so that one line says it over each view of the cluster. */
@@ -291,9 +298,10 @@ export function troubleOf({
       }
       // What the run before met is not yet what this one does.
       if (
-        status.state === "running" &&
         failure &&
-        familyOf(failure.code) === "credentials"
+        ((status.state === "running" &&
+          familyOf(failure.code) === "credentials") ||
+          (status.state === "ready" && RUN_FAILED.has(failure.code)))
       )
         return undefined;
       break;

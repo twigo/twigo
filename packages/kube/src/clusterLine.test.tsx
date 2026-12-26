@@ -41,6 +41,10 @@ const REFUSED = wire(
   "The cluster does not accept the credentials.",
 );
 const DOWN = wire("connect.refused", "the server did not answer");
+const UNAVAILABLE = wire("server.unavailable", "The server is not ready.");
+const unavailable = () => {
+  throw new IpcError(UNAVAILABLE.code, UNAVAILABLE.message);
+};
 const POD = "twigo://prod-eu/object//v1/pods/payments/api-1";
 const AWS: ExecPlugin = {
   command: "aws",
@@ -197,6 +201,12 @@ test.each([
     await settle();
     const nothing = () => screen.queryByText(/nothing to search yet/);
     expect(nothing()).toBeTruthy();
+    fake.reply("namespaces_list", unavailable);
+    fake.reply("attention_query", unavailable);
+    await discoveryFails(fake, UNAVAILABLE);
+    expect(nothing()).toBeNull();
+    fake.reply("namespaces_list", ["payments"]);
+    fake.reply("attention_query", attention());
     act(() => {
       fake.stream("resources_watch").push({
         state: "ready",

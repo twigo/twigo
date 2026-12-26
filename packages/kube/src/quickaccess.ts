@@ -136,6 +136,8 @@ function nothingOf(
     : { ...notice("cluster", label), group };
 }
 
+const TRYING = "trying";
+
 /**
  * Tells that the active space can be searched, or no more, or why not. A try
  * of other credentials tells nothing until the cluster answers it: what a
@@ -148,9 +150,18 @@ export function searchChanges(
 ): Changes {
   const { spaces, credentials, spaceStatus } = workbench;
   const changes = new Changes();
-  const now = () =>
-    spaces.active && nothingOf(workbench, discovery, spaces.active.id)?.label;
-  let was = now();
+  /** What keeps the active space from being searched, if anything does. */
+  const now = (): string | undefined => {
+    if (!spaces.active) return undefined;
+    const { id } = spaces.active;
+    const nothing = nothingOf(workbench, discovery, id);
+    if (nothing) return nothing.label;
+    const last = discovery.last(id);
+    if (last?.state === "ready") return undefined;
+    const code = last?.state === "failed" ? last.error.code : undefined;
+    return code === undefined || isRefusal(code) ? TRYING : code;
+  };
+  let was: string | undefined;
   let tried = false;
   for (const source of [
     credentials.changes,
@@ -159,12 +170,9 @@ export function searchChanges(
   ])
     source.subscribe(() => {
       const next = now();
-      if (next === undefined && spaces.active) {
-        const last = discovery.last(spaces.active.id);
-        if (!last || (last.state === "failed" && isRefusal(last.error.code))) {
-          tried = true;
-          return;
-        }
+      if (next === TRYING) {
+        tried = true;
+        return;
       }
       // What a palette asked meanwhile was refused too.
       const same = next === was && !(tried && next !== undefined);

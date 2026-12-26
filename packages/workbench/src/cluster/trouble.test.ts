@@ -243,6 +243,13 @@ test.each<[string, Partial<ClusterFacts>]>([
     { auth: using(AWS, running()), asking: false },
   ],
   [
+    "the failure of a run before the one that gave a credential",
+    {
+      auth: using(AWS, ready()),
+      failure: failed("credentials.plugin-failed"),
+    },
+  ],
+  [
     "a refusal before the context's credentials are known",
     { auth: undefined, failure: REFUSED },
   ],

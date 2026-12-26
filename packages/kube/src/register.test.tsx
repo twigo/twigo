@@ -1,6 +1,12 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Discovered, Trouble, ViewState } from "@twigo/protocol";
+import type {
+  Discovered,
+  ExecPlugin,
+  PluginStatus,
+  Trouble,
+  ViewState,
+} from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -154,6 +160,19 @@ test("a cluster whose discovery failed says why, active or not", async () => {
 });
 
 const LOST = wire("connect.lost", "The connection was closed");
+const KUBELOGIN: ExecPlugin = {
+  command: "kubelogin",
+  program: "/usr/bin/kubelogin",
+  args: [],
+  env: [],
+  digest: "d",
+  signsIn: true,
+};
+const SIGNING_IN: PluginStatus = {
+  state: "running",
+  since: "2026-12-25T21:58:00Z",
+  output: "Enter the code ABCD",
+};
 
 /** What the active cluster's card says besides its mode, and its tooltip. */
 const told = ({ spaceStatus }: Workbench) => {
@@ -258,27 +277,43 @@ test("a try of refused credentials that is refused again does not show on the cl
   expect(told(workbench)).toEqual(CONNECTED);
 });
 
+test("the card says a sign-in and its end at once over refused credentials", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  await act(() => workbench.credentials.start());
+  const plugin = (status: PluginStatus) => {
+    act(() => {
+      fake
+        .stream("context_auth_watch")
+        .push({ state: "plugin", plugin: KUBELOGIN, status });
+    });
+  };
+  await answer("prod-eu", reached("prod-eu"));
+  await answer("prod-eu", {
+    state: "failed",
+    error: wire("server.unauthorized", "Not accepted"),
+  });
+  expect(told(workbench).trouble).toBe("not signed in");
+  plugin(SIGNING_IN);
+  await settle();
+  expect(told(workbench).trouble).toBe("signing in");
+  plugin({ state: "ready", expires: null });
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
+  await settle();
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
 test("the sign-in of a cluster left behind is not said of the next one", async () => {
   const { fake } = connecting("staging");
   const workbench = await mountKube(fake);
   await act(() => workbench.credentials.start());
   act(() => {
-    fake.stream("context_auth_watch").push({
-      state: "plugin",
-      plugin: {
-        command: "kubelogin",
-        program: "/usr/bin/kubelogin",
-        args: [],
-        env: [],
-        digest: "d",
-        signsIn: true,
-      },
-      status: {
-        state: "running",
-        since: new Date().toISOString(),
-        output: "Enter the code ABCD",
-      },
-    });
+    fake
+      .stream("context_auth_watch")
+      .push({ state: "plugin", plugin: KUBELOGIN, status: SIGNING_IN });
   });
   await settle();
   expect(told(workbench).trouble).toBe("signing in");
