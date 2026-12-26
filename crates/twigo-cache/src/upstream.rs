@@ -132,6 +132,8 @@ pub(crate) struct Upstream<T> {
     watching: AtomicBool,
     /// A new subscription cuts short the wait of a part that RBAC refused.
     retry: Notify,
+    /// The person cuts short the pause after any failure.
+    now: Notify,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +169,9 @@ struct Status {
     /// The cluster took none of the context's credentials, and has answered
     /// no try since. A failure that may pass says nothing of a credential.
     rejected: Option<Rejected>,
+    /// The credentials rejected before the tries somebody asked for since,
+    /// until the cluster answers.
+    told: Option<Rejected>,
 }
 
 impl Status {
@@ -175,12 +180,24 @@ impl Status {
     /// is stale until the cluster answers it.
     fn again(&mut self) {
         self.cause = None;
-        self.rejected = None;
+        let rejected = self.rejected.take();
+        if self.phase == Phase::Unconnected(ViewState::Unauthorized) {
+            self.told = rejected;
+        }
         self.phase = if self.listed {
             Phase::Stale
         } else {
             Phase::Connecting
         };
+    }
+
+    /// Somebody asks for what waits for its clients, or for credentials the
+    /// cluster takes.
+    fn asked(&mut self) {
+        if matches!(self.phase, Phase::Unconnected(_)) {
+            self.again();
+        }
+        self.rejected = None;
     }
 
     /// The cluster answers, and what it has is still to be listed again.
@@ -189,6 +206,20 @@ impl Status {
             self.phase = Phase::Relisting;
         }
     }
+}
+
+/// What a person sees of an upstream, which outlives credentials the cluster
+/// rejects: its rows stay, and until the cluster answers or the context has
+/// another credential they go on reading the refusal, through each try, since
+/// what tells them so would else blink.
+pub struct Look {
+    pub state: ViewState,
+    /// Whether its rows show.
+    pub shown: bool,
+    /// The cluster rejected the credentials and has answered no try since, so
+    /// a reader sends nothing that nobody asked for: it would be rejected too,
+    /// and may run the credential plugin.
+    pub rejected: bool,
 }
 
 impl<T: Item> Upstream<T> {
@@ -202,10 +233,12 @@ impl<T: Item> Upstream<T> {
                 reached: None,
                 cause: None,
                 rejected: None,
+                told: None,
             }),
             state: watch::Sender::new(ViewState::Connecting { cause: None }),
             watching: AtomicBool::new(false),
             retry: Notify::new(),
+            now: Notify::new(),
         }
     }
 
@@ -222,6 +255,29 @@ impl<T: Item> Upstream<T> {
     pub fn standing(&self) -> (ViewState, bool) {
         let status = self.status();
         (self.current(), status.listed)
+    }
+
+    pub fn look(&self) -> Look {
+        let status = self.status();
+        let rejected = status.rejected.as_ref().or(status.told.as_ref());
+        let refused = rejected.is_some_and(|it| !it.replaced());
+        let state = match self.current() {
+            ViewState::Unauthorized if status.listed => ViewState::Stale {
+                cause: refused.then(|| ViewState::Unauthorized.refusal()).flatten(),
+            },
+            ViewState::Unauthorized if !refused => ViewState::Connecting { cause: None },
+            ViewState::Stale { .. } | ViewState::Queued if refused && status.told.is_some() => {
+                ViewState::Stale {
+                    cause: ViewState::Unauthorized.refusal(),
+                }
+            }
+            state => state,
+        };
+        Look {
+            shown: status.listed && state.refusal().is_none(),
+            state,
+            rejected: rejected.is_some(),
+        }
     }
 
     /// The store has held a whole list of the cluster it reaches since the
@@ -257,13 +313,15 @@ impl<T: Item> Upstream<T> {
     /// about to make, as [`Upstream::restart`] does, and makes it now, so a
     /// plugin trusted since is not read as untrusted again.
     pub fn retry(&self) {
-        self.update(|status| {
-            if matches!(status.phase, Phase::Unconnected(_)) {
-                status.again();
-            }
-            status.rejected = None;
-        });
+        self.update(Status::asked);
         self.retry.notify_waiters();
+    }
+
+    /// [`Upstream::retry`] for a person who does not wait: it ends the pause
+    /// after a failure that may pass too, which new subscriptions leave be.
+    pub fn retry_now(&self) {
+        self.retry();
+        self.now.notify_waiters();
     }
 
     /// The state of a run about to start, set before it does, so nobody
@@ -309,6 +367,9 @@ impl<T: Item> Upstream<T> {
         change(&mut status);
         if !matches!(status.phase, Phase::Connecting | Phase::Stale) {
             status.cause = None;
+        }
+        if status.phase != Phase::Stale {
+            status.told = None;
         }
         if matches!(
             status.phase,
@@ -550,7 +611,10 @@ where
             if before.is_some_and(|before| before != clients.build()) {
                 // Rebuilt clients may reach another server.
                 next = Next::List;
-                self.upstream.update(Status::again);
+                self.upstream.update(|status| {
+                    status.again();
+                    status.told = None;
+                });
             }
             let tried = Rejected::new(&clients);
             // Before the mark is read, so none who asks falls between.
@@ -994,7 +1058,7 @@ where
         });
         tokio::select! {
             biased;
-            () = asked => self.upstream.update(Status::again),
+            () = asked => self.upstream.update(Status::asked),
             () = rejected.wait(clients) => {}
         }
     }
@@ -1008,7 +1072,11 @@ where
     }
 
     async fn pause(&mut self, clients: &Clients) {
-        rest(clients, self.delay()).await;
+        let upstream = Arc::clone(&self.upstream);
+        tokio::select! {
+            () = rest(clients, self.delay()) => {}
+            () = upstream.now.notified() => clients.connections().asked(),
+        }
     }
 
     fn delay(&mut self) -> Duration {

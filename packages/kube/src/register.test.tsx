@@ -1,6 +1,12 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Discovered, Trouble, ViewState } from "@twigo/protocol";
+import type {
+  Discovered,
+  ExecPlugin,
+  PluginStatus,
+  Trouble,
+  ViewState,
+} from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -100,6 +106,7 @@ test("the active cluster's card says that it connects once its first answer take
   await pending("staging");
   expect(trouble()).toBe("connecting");
   await answer("staging", reached("staging"));
+  await settle();
   expect(trouble()).toBeUndefined();
 
   await pending("moved");
@@ -131,6 +138,7 @@ test("a cluster shown again says that it connects too once it takes long, though
   });
   await push({ state: "ready" });
   await answer("prod-eu", reached("prod-eu"));
+  await settle();
   expect(told(workbench)).toEqual(CONNECTED);
 });
 
@@ -152,6 +160,19 @@ test("a cluster whose discovery failed says why, active or not", async () => {
 });
 
 const LOST = wire("connect.lost", "The connection was closed");
+const KUBELOGIN: ExecPlugin = {
+  command: "kubelogin",
+  program: "/usr/bin/kubelogin",
+  args: [],
+  env: [],
+  digest: "d",
+  signsIn: true,
+};
+const SIGNING_IN: PluginStatus = {
+  state: "running",
+  since: "2026-12-25T21:58:00Z",
+  output: "Enter the code ABCD",
+};
 
 /** What the active cluster's card says besides its mode, and its tooltip. */
 const told = ({ spaceStatus }: Workbench) => {
@@ -199,6 +220,8 @@ test("a cluster whose open list loses its connection reconnects, with why once a
     ...RECONNECTING,
     label: "Reconnecting: The connection was closed · connect.lost",
   });
+  await push({ state: "connecting" });
+  expect(told(workbench)).toEqual(CONNECTED);
   await push({ state: "ready" });
   expect(told(workbench)).toEqual(CONNECTED);
 });
@@ -217,8 +240,209 @@ test("a cluster that stops taking the credentials of its open list is not signed
   act(() => {
     workbench.editors.close(uri);
   });
+  await settle(40);
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("a try of refused credentials that is refused again does not show on the cluster's card", async () => {
+  const { fake, answer } = connecting("staging");
+  const workbench = await mountKube(fake);
+  const refused = () =>
+    answer("prod-eu", {
+      state: "failed",
+      error: wire("server.unauthorized", "Not accepted"),
+    });
+  await answer("prod-eu", reached("prod-eu"));
+  await refused();
+  const said = told(workbench);
+  expect(said.trouble).toBe("not signed in");
+  for (const pause of [1, 0, 1, 20]) {
+    await answer("prod-eu", {
+      state: "pending",
+      cluster: "https://prod-eu.example:6443",
+    });
+    expect(told(workbench)).toEqual(said);
+    await settle(pause);
+    expect(told(workbench)).toEqual(said);
+    expect(workbench.spaceStatus.get("staging")?.trouble).toBeUndefined();
+    await refused();
+  }
+  await settle(40);
+  expect(told(workbench)).toEqual(said);
+  await answer("prod-eu", reached("prod-eu"));
+  expect(told(workbench)).toEqual(said);
+  await settle();
+  expect(told(workbench)).toEqual(said);
+  await pushing(fake, "nodes")({ state: "ready" });
+  expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("the card says a sign-in and its end at once over refused credentials", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  await act(() => workbench.credentials.start());
+  const plugin = (status: PluginStatus) => {
+    act(() => {
+      fake
+        .stream("context_auth_watch")
+        .push({ state: "plugin", plugin: KUBELOGIN, status });
+    });
+  };
+  await answer("prod-eu", reached("prod-eu"));
+  await answer("prod-eu", {
+    state: "failed",
+    error: wire("server.unauthorized", "Not accepted"),
+  });
+  expect(told(workbench).trouble).toBe("not signed in");
+  plugin(SIGNING_IN);
+  await settle();
+  expect(told(workbench).trouble).toBe("signing in");
+  plugin({ state: "ready", expires: null });
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
   await settle();
   expect(told(workbench)).toEqual(CONNECTED);
+});
+
+test("the sign-in of a cluster left behind is not said of the next one", async () => {
+  const { fake } = connecting("staging");
+  const workbench = await mountKube(fake);
+  await act(() => workbench.credentials.start());
+  act(() => {
+    fake
+      .stream("context_auth_watch")
+      .push({ state: "plugin", plugin: KUBELOGIN, status: SIGNING_IN });
+  });
+  await settle();
+  expect(told(workbench).trouble).toBe("signing in");
+  await select(workbench, "staging");
+  expect(workbench.spaceStatus.get("staging")).toMatchObject({
+    label: "Connecting",
+  });
+});
+
+test("the card's counts stand with its words as refused credentials are tried", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  const card = () => {
+    const { failure, lostAt, since, ...rest } =
+      workbench.spaceStatus.get("prod-eu") ?? {};
+    return rest;
+  };
+  const count = (failing: number) => {
+    act(() => {
+      fake.stream("trouble_watch").push([
+        {
+          space: "prod-eu",
+          trouble: { state: "counted", failing, refused: [] },
+        },
+      ]);
+    });
+  };
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await answer("prod-eu", reached("prod-eu"));
+  count(2);
+  await answer("prod-eu", {
+    state: "failed",
+    error: wire("server.unauthorized", "Not accepted"),
+  });
+  const said = card();
+  expect(said).toMatchObject({ trouble: "not signed in" });
+  expect(said).not.toHaveProperty("failing");
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
+  expect(card()).toEqual(said);
+  await answer("prod-eu", reached("prod-eu"));
+  await settle(40);
+  expect(card()).toMatchObject({ label: "Connected", failing: { count: 2 } });
+});
+
+test("since when is anew as each list whose rows still came stops, and the connection is lost since the first", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await settle();
+  const since = () => workbench.spaceStatus.get("prod-eu")?.since;
+  await pushing(fake, "pods")({ state: "ready" });
+  await pushing(fake, "configmaps")({ state: "ready" });
+  await pushing(fake, "nodes")({ state: "stale", cause: LOST });
+  const first = since();
+  expect(first).toBeDefined();
+  await settle(10);
+  expect(since()).toBe(first);
+  const now = Date.now();
+  await pushing(fake, "configmaps")({ state: "stale", cause: LOST });
+  expect(since()).toBeGreaterThanOrEqual(now);
+  expect(workbench.spaceStatus.get("prod-eu")?.lostAt).toBe(first);
+});
+
+test("a cluster that a context left takes what was said of it along", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  await answer("prod-eu", {
+    state: "failed",
+    error: wire("server.unauthorized", "Not accepted"),
+  });
+  expect(workbench.spaceStatus.get("prod-eu")?.since).toBeDefined();
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://other.example:6443",
+  });
+  const { trouble, since } = workbench.spaceStatus.get("prod-eu") ?? {};
+  expect([trouble, since]).toEqual([undefined, undefined]);
+});
+
+test("a list that tries other credentials does not show on the card, which counts on", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  const push = pushing(fake, "configmaps");
+  const count = (failing: number) => {
+    act(() => {
+      const trouble: Trouble = { state: "counted", failing, refused: [] };
+      fake.stream("trouble_watch").push([{ space: "prod-eu", trouble }]);
+    });
+  };
+  const card = () => {
+    const { trouble, failing, since } =
+      workbench.spaceStatus.get("prod-eu") ?? {};
+    return { trouble, failing, dated: since !== undefined };
+  };
+  const refused = { state: "unauthorized" } as const;
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await push({ state: "ready" });
+  count(2);
+  await push(refused);
+  count(7);
+  const failing = { count: 7, words: "7 pods failing" };
+  const said = { trouble: "not signed in", failing, dated: true };
+  expect(card()).toEqual(said);
+  for (let tries = 0; tries < 3; tries += 1) {
+    await push({ state: "stale" });
+    expect(card()).toEqual(said);
+    await push(refused);
+    expect(card()).toEqual(said);
+  }
+  const settled = push({ state: "stale", cause: LOST });
+  expect(card()).toEqual(said);
+  expect(workbench.spaceStatus.get("prod-eu")?.failure).toEqual(LOST);
+  await settled;
+  await push(refused);
+  await push({ state: "stale" });
+  await settle(40);
+  expect(card()).toEqual({ ...said, trouble: "reconnecting" });
 });
 
 test("a cluster that only reconnects keeps the count of its failing pods", async () => {
@@ -244,7 +468,7 @@ test("a cluster that only reconnects keeps the count of its failing pods", async
   act(() => {
     workbench.sideBar.show(false);
   });
-  await settle();
+  await settle(40);
   expect(told(workbench)).toEqual(CONNECTED);
 });
 
@@ -255,6 +479,7 @@ test("the home and an object's page tell a lost connection too, each while it sh
   await pushing(fake, "nodes")({ state: "stale" });
   expect(told(workbench)).toEqual(RECONNECTING);
   await show(workbench, OBJECT);
+  await settle(40);
   expect(told(workbench)).toEqual(CONNECTED);
 
   act(() => {
@@ -265,6 +490,7 @@ test("the home and an object's page tell a lost connection too, each while it sh
   await settle();
   expect(told(workbench)).toEqual(RECONNECTING);
   await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  await settle(40);
   expect(told(workbench)).toEqual(CONNECTED);
 });
 

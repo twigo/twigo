@@ -13,7 +13,12 @@ import { Changes, useChanges, type Workbench } from "@twigo/workbench";
 
 export type Loaded<T> =
   | { readonly state: "loading" }
-  | { readonly state: "ready"; readonly value: T }
+  | {
+      readonly state: "ready";
+      readonly value: T;
+      /** Why a later try failed, while the value is the last that came. */
+      readonly failure?: IpcError;
+    }
   | { readonly state: "failed"; readonly error: IpcError };
 
 /** How long the active space's cluster may take to answer before it is said to be waited for. */
@@ -184,11 +189,18 @@ export class Discovery {
       }
     }
     switch (discovered.state) {
-      case "pending":
-        if (this.#clusters.get(space) === discovered.cluster) return;
-        this.#spaces.delete(space);
-        this.#clusters.delete(space);
+      case "pending": {
+        if (this.#clusters.get(space) !== discovered.cluster) {
+          this.#spaces.delete(space);
+          this.#clusters.delete(space);
+          break;
+        }
+        // The same cluster is asked anew, so why it failed before goes.
+        const last = this.#spaces.get(space);
+        if (last?.state !== "ready" || !last.failure) return;
+        this.#spaces.set(space, { state: "ready", value: last.value });
         break;
+      }
       case "ready":
         this.#spaces.set(space, {
           state: "ready",
@@ -197,13 +209,17 @@ export class Discovery {
         this.#clusters.set(space, discovered.cluster);
         this.askVersion(space);
         break;
-      case "failed":
-        this.#spaces.set(space, {
-          state: "failed",
-          error: toIpcError(discovered.error),
-        });
-        this.#clusters.delete(space);
+      case "failed": {
+        const error = toIpcError(discovered.error);
+        const last = this.#spaces.get(space);
+        if (last?.state === "ready") {
+          this.#spaces.set(space, { ...last, failure: error });
+        } else {
+          this.#spaces.set(space, { state: "failed", error });
+          this.#clusters.delete(space);
+        }
         break;
+      }
     }
     if (space === this.#space) {
       if (discovered.state !== "pending") this.#wait(undefined);

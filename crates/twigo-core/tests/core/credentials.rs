@@ -91,10 +91,10 @@ impl List {
         Self::of(window, id, batches)
     }
 
-    async fn releases(core: &Core, window: &Arc<Window>, namespace: &str) -> Self {
+    async fn releases(core: &Core, window: &Arc<Window>, namespaces: &[&str]) -> Self {
         let query = ReleaseListQuery {
             space: "kind-p".to_owned(),
-            namespaces: vec![namespace.to_owned()],
+            namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
             text: None,
             columns: None,
             sort: None,
@@ -181,6 +181,12 @@ impl List {
     async fn says_nothing_more(&mut self) {
         let more = tokio::time::timeout(Duration::from_millis(500), self.batches.recv()).await;
         assert!(more.is_err(), "{more:?}");
+    }
+}
+
+fn rejected() -> ViewState {
+    ViewState::Stale {
+        cause: ViewState::Unauthorized.refusal(),
     }
 }
 
@@ -505,6 +511,10 @@ async fn passes(time: Duration) {
 
 /// Keeps a revision of the release `web` in the namespace `a`, and says where it is read.
 fn release(fake: &Fake, revision: u32) -> String {
+    release_in(fake, "a", revision)
+}
+
+fn release_in(fake: &Fake, namespace: &str, revision: u32) -> String {
     let name = format!("sh.helm.release.v1.web.v{revision}");
     let version = revision.to_string();
     let labels =
@@ -513,10 +523,15 @@ fn release(fake: &Fake, revision: u32) -> String {
         "kind": "Secret",
         "apiVersion": "v1",
         "type": "helm.sh/release.v1",
-        "metadata": { "name": name, "namespace": "a", "uid": name, "labels": labels },
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "uid": format!("{namespace}/{name}"),
+            "labels": labels,
+        },
     });
-    fake.put("", "secrets", Some("a"), secret);
-    format!("{SECRETS}/{name}")
+    fake.put("", "secrets", Some(namespace), secret);
+    format!("/api/v1/namespaces/{namespace}/secrets/{name}")
 }
 
 /// Waits until the plugin is as `wanted`.
@@ -754,6 +769,14 @@ async fn a_server_that_refuses_again_once_it_answers_runs_the_plugin_only_for_wh
     secrets.until(ViewState::Unauthorized, None).await;
     let mut everywhere = List::open(&core, &main, "configmaps", &[]).await;
     everywhere.until(ViewState::Unauthorized, None).await;
+    let mut last = None;
+    while let Ok(next) = tokio::time::timeout(Duration::from_secs(1), resources.recv()).await {
+        last = next;
+    }
+    assert!(
+        !matches!(last, Some(Discovered::Pending { .. })),
+        "{last:?}"
+    );
     let runs = plugin.runs();
 
     for the_outage_came_first in [false, true] {
@@ -1500,7 +1523,7 @@ async fn a_release_refused_for_the_credential_runs_no_plugin_by_itself_and_says_
     };
 
     plugin.fail(true);
-    let mut releases = List::releases(&core, &main, "a").await;
+    let mut releases = List::releases(&core, &main, &["a"]).await;
     releases
         .says(has_problem(1, ErrorCode::CredentialsPluginFailed))
         .await;
@@ -1642,7 +1665,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     secrets.until(ViewState::Ready, None).await;
     fake.state().unauthorized.insert(path.clone());
     fake.end_watches();
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     let runs = plugin.runs();
 
     let asked = fake.count(&path);
@@ -1656,14 +1679,17 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
         state.no_endpoints.insert(path.clone());
     }
     testing::wake(&core);
-    let breaks = |list: &List| matches!(list.status, Some(ViewState::Stale { cause: Some(_) }));
+    let breaks = |list: &List| {
+        matches!(&list.status, Some(ViewState::Stale { cause: Some(cause) })
+            if cause.code == ErrorCode::ServerUnavailable)
+    };
     secrets.says(breaks).await;
     {
         let mut state = fake.state();
         state.no_endpoints.clear();
         state.unauthorized.insert(path.clone());
     }
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     assert_eq!(plugin.runs(), runs + 1, "the person's");
 
     fake.state().unauthorized.clear();
@@ -1671,7 +1697,7 @@ async fn a_wake_runs_no_plugin_for_what_the_cluster_refused_and_the_next_refusal
     secrets.until(ViewState::Ready, None).await;
     fake.state().unauthorized.insert(path);
     fake.end_watches();
-    secrets.until(ViewState::Unauthorized, None).await;
+    secrets.until(rejected(), None).await;
     assert_eq!(plugin.runs(), runs + 3, "the person's two, and one more");
 }
 
@@ -1703,6 +1729,204 @@ async fn resources_say_why_the_sign_in_failed_until_one_succeeds() {
 }
 
 #[tokio::test]
+async fn a_cluster_asked_again_answers_whatever_waited_and_says_whether_it_takes_requests() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.state().serve("", "pods", "Pod");
+    fake.add("pods", Some("a"), "p1");
+    let paths = [RESOURCES, SECRETS, "/api/v1/namespaces/a/pods", "/version"];
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut listed = List::open(&core, &main, "secrets", &["a"]).await;
+    listed.until(ViewState::Ready, None).await;
+    answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    listed.until(rejected(), None).await;
+    let mut resources = follow(&core, &main).await;
+    assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
+    let mut unlisted = List::open(&core, &main, "pods", &["a"]).await;
+    unlisted.until(ViewState::Unauthorized, None).await;
+
+    let refused = core.retry("kind-p").await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ServerUnauthorized);
+    unlisted.until(ViewState::Unauthorized, None).await;
+
+    answer(fake, &paths, None);
+    core.retry("kind-p").await.unwrap();
+    listed.until(ViewState::Ready, None).await;
+    unlisted.until(ViewState::Ready, None).await;
+    serves(&mut resources, "pods").await;
+}
+
+#[tokio::test]
+async fn a_list_over_rejected_credentials_reads_no_usage_until_the_cluster_takes_them() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    fake.serve_metrics("v1beta1");
+    fake.state().serve("", "pods", "Pod");
+    fake.add("pods", Some("a"), "p1");
+    fake.pod_usage("a", "p1", &[("main", "1m", "1Mi")]);
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut pods = List::open(&core, &main, "pods", &["a"]).await;
+    pods.shows(0..40, true);
+    pods.until(ViewState::Ready, Some(MetricsState::Ready))
+        .await;
+    let memory = Cell::Int(1 << 20);
+    pods.says(|list| list.last_row.contains(&memory)).await;
+
+    let paths = ["/api/v1/namespaces/a/pods", USAGE];
+    answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    pods.says(|list| list.status == Some(rejected())).await;
+    pods.says(|list| !list.last_row.contains(&memory)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = (plugin.runs(), fake.count(USAGE));
+    for _ in 0..3 {
+        a_minute_of_watches(fake).await;
+    }
+    assert_eq!((plugin.runs(), fake.count(USAGE)), before);
+
+    answers_in(fake, Duration::from_secs(1));
+    core.retry("kind-p").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.count(USAGE), before.1, "nor while it is asked again");
+
+    answer(fake, &paths, None);
+    tried(fake, &[USAGE], async {
+        core.retry("kind-p").await.unwrap();
+        pods.says(|list| list.status == Some(ViewState::Ready))
+            .await;
+    })
+    .await;
+    pods.says(|list| list.last_row.contains(&memory)).await;
+}
+
+#[tokio::test]
+async fn a_list_says_no_more_that_a_credential_was_rejected_once_the_plugin_gave_another() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
+    secrets.until(ViewState::Ready, None).await;
+    answer(fake, &[SECRETS], Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    secrets.until(rejected(), None).await;
+
+    answer(fake, &[SECRETS], Some(StatusCode::SERVICE_UNAVAILABLE));
+    tried(fake, &[SECRETS], async {
+        core.retry("kind-p").await.unwrap();
+    })
+    .await;
+    signs_in(&core, &main).await;
+    let unavailable = |list: &List| {
+        matches!(&list.status, Some(ViewState::Stale { cause: Some(cause) })
+            if cause.code == ErrorCode::ServerUnavailable)
+    };
+    secrets.says(unavailable).await;
+
+    plugin.fail(true);
+    let ended = sign_in(&core, &main).await;
+    assert!(matches!(ended, PluginStatus::Failed { .. }), "{ended:?}");
+    tried(fake, &[SECRETS], async {}).await;
+    secrets.says_nothing_more().await;
+    assert!(unavailable(&secrets), "{:?}", secrets.status);
+}
+
+#[tokio::test]
+async fn releases_over_rejected_credentials_are_read_once_the_cluster_takes_them() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let failed = release(fake, 1);
+    answer(fake, &[&failed], Some(StatusCode::SERVICE_UNAVAILABLE));
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut releases = List::releases(&core, &main, &["a", "b"]).await;
+    releases
+        .says(|list| list.status == Some(ViewState::Ready) && list.total == 1)
+        .await;
+
+    answer(fake, &[SECRETS, &failed], Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    releases.says(|list| list.status == Some(rejected())).await;
+    let new = release_in(fake, "b", 1);
+    releases.says(|list| list.total == 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = || (plugin.runs(), fake.count(&failed), fake.count(&new));
+    let before = asked();
+    for _ in 0..3 {
+        a_minute_of_watches(fake).await;
+    }
+    assert_eq!(asked(), before);
+
+    answer(fake, &[], None);
+    tried(fake, &[&failed, &new], signs_in(&core, &main)).await;
+}
+
+#[tokio::test]
+async fn lists_say_no_refusal_of_a_credential_while_the_cluster_is_asked_with_the_next() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let paths = [
+        SECRETS,
+        "/api/v1/namespaces/a/configmaps",
+        "/api/v1/namespaces/b/secrets",
+    ];
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut listed = List::open(&core, &main, "secrets", &["a"]).await;
+    listed.until(ViewState::Ready, None).await;
+    answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    listed.until(rejected(), None).await;
+    let mut unlisted = List::open(&core, &main, "configmaps", &["a"]).await;
+    unlisted.until(ViewState::Unauthorized, None).await;
+    let mut everywhere = List::open(&core, &main, "configmaps", &[]).await;
+    everywhere.until(ViewState::Unauthorized, None).await;
+
+    answers_in(fake, Duration::from_millis(500));
+    for another_list_asks in [false, true] {
+        let _asks = if another_list_asks {
+            Some(List::open(&core, &main, "secrets", &["b"]).await)
+        } else {
+            signs_in(&core, &main).await;
+            None
+        };
+        listed.until(ViewState::Stale { cause: None }, None).await;
+        for list in [&mut unlisted, &mut everywhere] {
+            list.until(ViewState::Connecting { cause: None }, None)
+                .await;
+        }
+        listed.until(rejected(), None).await;
+        for list in [&mut unlisted, &mut everywhere] {
+            list.until(ViewState::Unauthorized, None).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn resources_say_once_that_the_cluster_refuses_what_the_plugin_gave() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = refusing(RESOURCES);
+    answers_in(&cluster.fake, Duration::from_millis(200));
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut resources = follow(&core, &main).await;
+    let first = testing::next(&mut resources).await;
+    assert!(matches!(first, Discovered::Pending { .. }), "{first:?}");
+    let then = testing::next(&mut resources).await;
+    assert!(matches!(then, Discovered::Failed { .. }), "{then:?}");
+    let more = tokio::time::timeout(Duration::from_secs(1), resources.recv()).await;
+    assert!(more.is_err(), "{more:?}");
+}
+
+#[tokio::test]
 async fn resources_say_why_they_were_refused_where_the_next_credential_has_run_out() {
     let plugin = Plugin::new(r#"{"token":"t","expirationTimestamp":"2020-01-01T00:00:00Z"}"#);
     let cluster = refusing(RESOURCES);
@@ -1712,6 +1936,9 @@ async fn resources_say_why_they_were_refused_where_the_next_credential_has_run_o
     assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
 
     signs_in(&core, &main).await;
+    let next = testing::next(&mut resources).await;
+    assert!(matches!(next, Discovered::Pending { .. }), "{next:?}");
+    assert_eq!(failed(&mut resources).await, ErrorCode::ServerUnauthorized);
     let more = tokio::time::timeout(Duration::from_secs(1), resources.recv()).await;
     assert!(more.is_err(), "{more:?}");
 }
@@ -1765,7 +1992,12 @@ async fn what_takes_a_credential_for_one_request_and_not_for_another_runs_the_pl
             pods.until(ViewState::Ready, None).await;
             (case.refuse)(&cluster.fake);
         }
-        pods.until(ViewState::Unauthorized, None).await;
+        let refused = if case.listed_first {
+            rejected()
+        } else {
+            ViewState::Unauthorized
+        };
+        pods.until(refused, None).await;
 
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(

@@ -715,6 +715,15 @@ impl Core {
         self.bus.cancel(window, id);
     }
 
+    /// Asks the context's cluster again at once, for a person who does not wait: whatever waits
+    /// out a failure tries now, and how a request of its own ends says whether the cluster takes
+    /// them again.
+    pub async fn retry(&self, context: &str) -> Result<(), IpcError> {
+        self.hub.retry_now(context);
+        self.followers.retry_now(context);
+        self.cluster_version(context).await.map(drop)
+    }
+
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
         let read = |clients: Arc<Clients>| async move {
             let info = clients

@@ -83,12 +83,13 @@ test("the active space is followed again once a credential comes, whatever it an
       message: "no credentials",
     },
   });
-  await expect(discovery.resources("prod-eu")).rejects.toMatchObject({
-    kind: "unauthorized",
+  expect(discovery.get("prod-eu")).toMatchObject({
+    state: "ready",
+    failure: { code: "server.unauthorized" },
   });
   signedIn();
   await vi.waitFor(() => {
-    expect(discovery.get("prod-eu").state).toBe("ready");
+    expect(discovery.get("prod-eu")).not.toHaveProperty("failure");
   });
   expect(watched()).toEqual(["prod-eu", "prod-eu", "prod-eu"]);
 });
@@ -161,4 +162,29 @@ test("a space shown again keeps its resources while its cluster is the same, and
     resources: [...PODS],
   });
   expect(discovery.get("prod-eu")).toEqual({ state: "ready", value: PODS });
+});
+
+test("a cluster asked anew keeps its resources and drops why a try before it failed", async () => {
+  const { discovery, push } = await following();
+  await discovery.resources("prod-eu");
+  const cluster = "https://prod-eu.example:6443";
+  push("prod-eu", ready("prod-eu"));
+  push("prod-eu", {
+    state: "failed",
+    error: {
+      code: "connect.refused",
+      kind: "unavailable",
+      message: "refused",
+    },
+  });
+  expect(discovery.get("prod-eu")).toHaveProperty("failure");
+  const heard = vi.fn();
+  discovery.changes.subscribe(heard);
+  push("prod-eu", { state: "pending", cluster });
+  expect(discovery.get("prod-eu")).toEqual({
+    state: "ready",
+    value: RESOURCES,
+  });
+  push("prod-eu", { state: "pending", cluster });
+  expect(heard).toHaveBeenCalledTimes(1);
 });

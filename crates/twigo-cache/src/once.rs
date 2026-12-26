@@ -46,6 +46,7 @@ pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<List
                 delta,
                 status,
                 parts,
+                ..
             } = if passed {
                 subscription.drain_shown(true)
             } else {

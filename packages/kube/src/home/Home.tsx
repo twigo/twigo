@@ -1,5 +1,10 @@
 import { useCallback, useMemo, type ReactNode } from "react";
-import type { ObjectRef, Resource, RowHealth } from "@twigo/protocol";
+import {
+  type Attention,
+  type ObjectRef,
+  type Resource,
+  type RowHealth,
+} from "@twigo/protocol";
 import {
   Count,
   KeyHints,
@@ -9,16 +14,21 @@ import {
 } from "@twigo/ui";
 import {
   ErrorMessage,
+  heldBetween,
   INTERNAL_ERROR,
+  isClusterFailure,
   isInternalError,
   SpaceTile,
   useChanges,
+  useClusterLine,
   useEditorShown,
   useFocusTarget,
   useWorkbench,
   type EditorProps,
+  type Holds,
 } from "@twigo/workbench";
 import { byHealth, HEALTH_COLUMN, type Health } from "../columns";
+import { heldBy, lostBy } from "../connection";
 import { useClusterVersion, useResources, type Loaded } from "../discovery";
 import { DEPLOYMENTS, EVENTS, NODES, PODS } from "../kinds";
 import type { ListServices } from "../services";
@@ -111,6 +121,12 @@ function HomeCounts({
   );
   const attention = useAttention(id, scope);
   const version = useClusterVersion(discovery, id)?.gitVersion;
+  const read = heldBetween([
+    ...[nodes, pods, deployments, events].map(tallied),
+    heldBy(attention.status),
+    written(attention),
+  ]);
+  const unread = useClusterLine(read) && read === "nothing";
 
   const open = (
     tally: Tally,
@@ -197,98 +213,102 @@ function HomeCounts({
               .join(" · ")}
           </p>
         </header>
-        <section
-          aria-label="Counts"
-          className="grid grid-cols-2 gap-2.5 @3xl:grid-cols-4"
-        >
-          <Tile
-            label="Nodes"
-            onReopen={onReopen}
-            tally={nodes}
-            onOpen={open(nodes, notReady > 0 ? { health: "error" } : {})}
+        {!unread && (
+          <section
+            aria-label="Counts"
+            className="grid grid-cols-2 gap-2.5 @3xl:grid-cols-4"
           >
-            {notReady > 0 ? (
-              <>
-                <Count value={notReady} tone="error" /> not ready
-              </>
-            ) : (
-              <span className="text-support">All ready</span>
-            )}
-          </Tile>
-          <Tile
-            label="Pods"
-            onReopen={onReopen}
-            tally={pods}
-            segments={[
-              { tone: "error", value: failing },
-              { tone: "warn", value: pending },
-            ]}
-            onOpen={open(
-              pods,
-              failing > 0
-                ? { health: "error" }
-                : pending > 0
-                  ? { health: "warn" }
-                  : {},
-            )}
-          >
-            {failing + pending > 0 ? (
-              <Unwell failing={failing} pending={pending} />
-            ) : (
-              <span className="text-support">None failing or pending</span>
-            )}
-          </Tile>
-          <Tile
-            label="Deployments"
-            onReopen={onReopen}
-            tally={deployments}
-            onOpen={open(
-              deployments,
-              failingDeployments > 0
-                ? { health: "error" }
-                : pendingDeployments > 0
-                  ? { health: "warn" }
-                  : {},
-            )}
-          >
-            {failingDeployments + pendingDeployments > 0 ? (
-              <Unwell
-                failing={failingDeployments}
-                pending={pendingDeployments}
-              />
-            ) : (
-              <span className="text-support">All ready</span>
-            )}
-          </Tile>
-          <Tile
-            label="Warning events"
-            onReopen={onReopen}
-            tally={events}
-            value={warnings}
-            onOpen={open(events, warnings > 0 ? { health: "warn" } : {})}
-          >
-            {events.state === "counted" && (
-              <span className="text-support">
-                of <Count value={events.total} />{" "}
-                {unit(events.total, "event", "events")}
-              </span>
-            )}
-          </Tile>
-        </section>
+            <Tile
+              label="Nodes"
+              onReopen={onReopen}
+              tally={nodes}
+              onOpen={open(nodes, notReady > 0 ? { health: "error" } : {})}
+            >
+              {notReady > 0 ? (
+                <>
+                  <Count value={notReady} tone="error" /> not ready
+                </>
+              ) : (
+                <span className="text-support">All ready</span>
+              )}
+            </Tile>
+            <Tile
+              label="Pods"
+              onReopen={onReopen}
+              tally={pods}
+              segments={[
+                { tone: "error", value: failing },
+                { tone: "warn", value: pending },
+              ]}
+              onOpen={open(
+                pods,
+                failing > 0
+                  ? { health: "error" }
+                  : pending > 0
+                    ? { health: "warn" }
+                    : {},
+              )}
+            >
+              {failing + pending > 0 ? (
+                <Unwell failing={failing} pending={pending} />
+              ) : (
+                <span className="text-support">None failing or pending</span>
+              )}
+            </Tile>
+            <Tile
+              label="Deployments"
+              onReopen={onReopen}
+              tally={deployments}
+              onOpen={open(
+                deployments,
+                failingDeployments > 0
+                  ? { health: "error" }
+                  : pendingDeployments > 0
+                    ? { health: "warn" }
+                    : {},
+              )}
+            >
+              {failingDeployments + pendingDeployments > 0 ? (
+                <Unwell
+                  failing={failingDeployments}
+                  pending={pendingDeployments}
+                />
+              ) : (
+                <span className="text-support">All ready</span>
+              )}
+            </Tile>
+            <Tile
+              label="Warning events"
+              onReopen={onReopen}
+              tally={events}
+              value={warnings}
+              onOpen={open(events, warnings > 0 ? { health: "warn" } : {})}
+            >
+              {events.state === "counted" && (
+                <span className="text-support">
+                  of <Count value={events.total} />{" "}
+                  {unit(events.total, "event", "events")}
+                </span>
+              )}
+            </Tile>
+          </section>
+        )}
         <div className="grid items-start gap-6 @3xl:grid-cols-[1.6fr_1fr]">
-          <NeedsAttention
-            attention={attention}
-            nodes={nodesNotReady}
-            waiting={podsWaiting}
-            onShow={show}
-          />
+          {!unread && (
+            <NeedsAttention
+              attention={attention}
+              nodes={nodesNotReady}
+              waiting={podsWaiting}
+              onShow={show}
+            />
+          )}
           <aside className="grid gap-2">
             <Recent space={id} resources={resources} />
             <h2 className="text-2xs font-semibold text-support">Keys</h2>
             <Keys />
           </aside>
         </div>
-        <WhatChanged changes={attention.changes} />
+        {!unread && <WhatChanged changes={attention.changes} />}
       </div>
     </div>
   );
@@ -303,6 +323,20 @@ function Unwell({ failing, pending }: { failing: number; pending: number }) {
       <Count value={pending} tone={pending > 0 ? "warn" : "quiet"} /> pending
     </>
   );
+}
+
+function tallied(tally: Tally): Holds {
+  if (tally.state !== "counted") return "nothing";
+  return tally.stale ? "kept" : "live";
+}
+
+/** "What changed" is listed now and then, not watched: its writes are kept once the item's own reads are lost, or a list of them failed for the cluster. */
+function written({ changes, status }: Attention): Holds {
+  if (changes.state !== "read") return "nothing";
+  const cut =
+    lostBy(status, DEPLOYMENTS) !== undefined ||
+    (changes.refused !== null && isClusterFailure(changes.refused.code));
+  return cut ? "kept" : "live";
 }
 
 function healthOf(tally: Tally) {
@@ -328,7 +362,11 @@ function Tile({
   onReopen: () => void;
   children: ReactNode;
 }) {
+  const lined = useClusterLine();
   if (tally.state === "missing") {
+    // The line over the home says what keeps every request from the cluster.
+    if (lined && tally.error && isClusterFailure(tally.error.code))
+      return <StatTile label={label} value={undefined} />;
     const stopped = tally.error !== undefined && isInternalError(tally.error);
     return (
       <StatTile label={label} value={undefined}>

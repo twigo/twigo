@@ -5,7 +5,7 @@ A state the base cluster does not show is reached by one of the recipes below, n
 
 The recipes were first run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench/cluster.sh` makes it (kwok 0.8.0, metrics-server 0.9.1), with the page in Google Chrome 158 headless, driven by Playwright 1.65.2 (`channel: "chrome"`), before the host's and the page's start-up changes.
 On 2026-12-04 these were run again on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
-They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
+They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list that nothing answers, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
 Apply, Shells, Forwards and A keyboard layout were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day.
 An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
@@ -113,7 +113,7 @@ Open the cluster `kind-slow` and `:pods`, as a new run: a cluster whose list was
 The list says `Loading · 907` before its filter as it opens and `Loading · 4,881` at 5.9 s, over skeleton rows, and shows its rows and `All 5,031` at 6.2 s (polled every 0.25 s from the list's opening, 2.5 s after the cluster's, whose home counts the pods meanwhile; run once, 2026-12-22).
 Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
 
-### A list connecting: `Connecting · unreachable`, `Connecting · timed out`
+### A list that nothing answers
 
 Pause the control plane before a kind is listed for the first time.
 
@@ -122,8 +122,9 @@ docker pause twigo-$name-control-plane
 ```
 
 Open `:services` (any kind the page has not listed).
-The list shows a line over no rows, `Connecting · unreachable` and then `Connecting · timed out`: first seen 42 s and 72 s after the list opened (polled every second; the pause came 1 to 2 s before the list opened; run once, 2026-12-22).
-Its strip says nothing, and the cluster's card says `reconnecting` in the mode's place, as the side bar's lists had connected before.
+The list says `Not read yet.` under a line over it, `The cluster does not answer. The connection to 127.0.0.1:<port> was lost.` with `connect.lost` and then `No answer came from 127.0.0.1:<port> in time.` with `connect.timeout`: first seen 37 s and 68 s after the list opened (polled every second; the pause came 2 s before the list opened; run once, 2026-12-26).
+The cluster's card says `reconnecting` in the mode's place, as the side bar's lists had connected before.
+About 2 s after the undo the line goes.
 Undo: `docker unpause twigo-$name-control-plane`.
 
 ## The side bar
@@ -199,16 +200,16 @@ Undo: `docker unpause twigo-$name-control-plane`, and their own numbers come und
 ## Refused and unreachable
 
 Each recipe adds a context to the copy and opens its cluster.
-The home shows the failure on each count and the side bar once.
-On all but `forbidden`, quick access shows the failure instead of the kinds, since discovery fails, so the home is where to look.
+On all but `forbidden` a line over the view says why and what to do, with Try again; the home shows its header, its recent editors and the keys, a list says `Not read yet.` under its toolbar, and quick access shows one row with the failure, since discovery fails.
+On `forbidden` there is no line: the home says it for each part.
 
-| State                                              | Home and list say                                                                                                                                       |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forbidden`                                        | `You may not watch pods.` with `server.forbidden`; a pod list: `Access denied · You may not list pods in every namespace at once.`, `Choose namespaces` |
-| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the side bar and each count                                                                               |
-| a wrong CA                                         | `The cluster's certificate cannot be verified: UnknownIssuer` with `connect.certificate`                                                                |
-| an unreachable server                              | `The cluster refused the connection: Connection refused (os error 61)` with `connect.refused`                                                           |
-| a kubeconfig that cannot be read or parsed (below) | `The kubeconfig file could not be read`, the file and why, `kubeconfig.unreadable` or `kubeconfig.unparsable`                                           |
+| State                                              | The line, or the home and a list, say                                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`                                        | `Not read: deployments.apps is forbidden…` for each part of the home; a pod list: `Access denied · You may not list pods in every namespace at once.`, `Choose namespaces`               |
+| `unauthorized`                                     | `The cluster does not accept your credentials. Put a new token or certificate in <file> and Twigo connects by itself.` with `server.unauthorized`; the card `Not marked · not signed in` |
+| a wrong CA                                         | `The cluster's certificate is not trusted. The authority in <file> did not sign it.` with `connect.certificate`; the card `unreachable`                                                  |
+| an unreachable server                              | `The cluster does not answer. Nothing listens at 127.0.0.1:1: the VPN or tunnel may be off.` with `connect.refused`; the card `unreachable`                                              |
+| a kubeconfig that cannot be read or parsed (below) | `The kubeconfig file could not be read`, the file and why, `kubeconfig.unreadable` or `kubeconfig.unparsable`                                                                            |
 
 ### Forbidden
 
@@ -328,24 +329,24 @@ done
 
 `date -u -v+2H` is BSD's, which is what this Mac has; the GNU form was not run.
 Keep the script out of the directory of the kubeconfig: `kubectl config set-credentials` writes a command that lies there as a bare name (`plugin.sh`, 2026-12-04), which the host then spawns through `PATH` and does not find (`exec: executable plugin.sh not found`, `credentials.plugin-missing`; not run).
-Never click the link in the sign-in panel: the host opens it with the OS.
+Never click `Open the sign-in page` or the link in Details: the host opens it with the OS.
 
 Stop the run and start it again, so that it is a first start.
 
 - **Asked for review.**
   The page opens on `Trust the credential programs in your kubeconfig?`: each program with the contexts that use it, and `Ask me later` and `Trust all`.
 - **Untrusted.**
-  `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
+  `Ask me later`, then open the cluster `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and behind it the line `Let plugin.sh sign you in?` with `Review…`.
 - **Device code.**
   `Trust all`, then open `kind-plugin-devicecode`.
-  The side bar's foot says `Signing in…` and the sign-in panel opens above it: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`.
+  The line over the home says `Finish signing in in your browser. Enter the code ABCD1234 on the sign-in page.` with `Open the sign-in page` and `Cancel`; Details has the command, the link `https://microsoft.com/devicelogin`, `Show output` and the elapsed time.
+  The home has only its header, its recent editors and the keys, and the cluster's card says `Not marked · signing in`.
+  Open the Port forwards, which read no cluster: the side bar's foot says `Signing in…`, and a click on it opens the home.
 - **Browser.**
-  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same words at the side bar's foot.
-  A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
+  `kind-plugin-browser`: `If no browser opened, open the sign-in page.` with the same two buttons, and `http://localhost:8000` in Details.
+  A plugin that prints nothing shows `Finish signing in in your browser.` alone; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the side bar's foot says `Sign-in failed`, the cluster's card `Not marked · not signed in`, and each count of the home and the side bar under its places `exec: executable … failed with exit code 1` with `credentials.plugin-failed`.
-  The panel opens by itself where the window sees the sign-in fail, and stays closed where the cluster is opened again after it: click `Sign-in failed` (both 2026-12-22).
-  It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
+  `kind-plugin-failed`: the line says `The sign-in did not finish. Run aws sso login in a terminal, then try again.` with `Copy command`, `Sign in`, `credentials.plugin-failed` and Details, and the card `Not marked · not signed in`.
 
 Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
 

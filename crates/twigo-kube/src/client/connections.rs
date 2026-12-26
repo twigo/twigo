@@ -39,6 +39,7 @@ use hyper_util::client::legacy::connect::{
     CaptureConnection, Connected, Connection, HttpInfo, capture_connection,
 };
 use tokio::sync::{OwnedMutexGuard, watch};
+use tokio::time::Instant;
 use tower::{BoxError, Layer, Service, ServiceExt};
 
 use super::watches::watched;
@@ -63,6 +64,8 @@ struct State {
     /// Connections dialled before this id are retired.
     floor: u64,
     open: HashMap<u64, Open>,
+    /// When [`Connections::asked`] was last called.
+    asked: Option<Instant>,
 }
 
 /// Which client a connection is dialled for.
@@ -234,6 +237,16 @@ impl Connections {
     pub fn abandon(&self) {
         self.0.abandoned.send_replace(true);
         self.retire();
+    }
+
+    /// A person asks again: a watch connection that could not be dialled
+    /// before is dialled again at once, and not said to have failed.
+    pub fn asked(&self) {
+        self.state().asked = Some(Instant::now());
+    }
+
+    pub(super) fn last_asked(&self) -> Option<Instant> {
+        self.state().asked
     }
 
     /// Whether the clients were abandoned.

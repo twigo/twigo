@@ -14,14 +14,14 @@ use twigo_ipc::ViewState;
 use twigo_kinds::Scope;
 
 use super::subscription::{Part, SubscriptionInner, move_off};
-use super::{ContextName, Hub, Inner, Key, LINGER, failed};
+use super::{ContextName, Hub, Inner, Key, LINGER, Query, failed};
 use crate::decode::Decode;
 use crate::meta::MetaDecoder;
 use crate::object::{Object, ObjectDecoder};
 use crate::request::Format;
 use crate::store::Item;
 use crate::table::{Row, TableDecoder};
-use crate::upstream::{self, Env, Upstream, Wait};
+use crate::upstream::{self, Env, Look, Upstream, Wait};
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -93,12 +93,17 @@ impl Entry {
 /// What the registry asks of an upstream, whatever its items.
 trait Running: Send + Sync {
     fn watching(&self) -> bool;
+    fn retry_now(&self);
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
 }
 
 impl<T: Item> Running for Upstream<T> {
     fn watching(&self) -> bool {
         Upstream::watching(self)
+    }
+
+    fn retry_now(&self) {
+        Upstream::retry_now(self);
     }
 
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
@@ -143,6 +148,35 @@ impl Hub {
             .keys()
             .filter(|key| key.resource.resource == resource)
             .count()
+    }
+
+    /// Asks the context's cluster again at once for each list that waits out a failure, for a
+    /// person who does not wait.
+    pub fn retry_now(&self, context: &str) {
+        let context = ContextName::new(context);
+        self.inner.cluster(&context).retry_now();
+        let registry = self.inner.registry();
+        for (key, entry) in &registry.entries {
+            if key.context == context {
+                entry.upstream.retry_now();
+            }
+        }
+    }
+
+    /// What a person sees of the cluster-wide upstream of `query`, if it shows them a whole list
+    /// of `cluster`.
+    pub(super) fn held(
+        &self,
+        query: &Query,
+        cluster: &twigo_kube::client::Cluster,
+    ) -> Option<Look> {
+        let registry = self.inner.registry();
+        let upstream = registry
+            .entries
+            .get(&Key::cluster_wide(query))?
+            .upstream::<Row>();
+        let look = upstream.listed_in(cluster).then(|| upstream.look())?;
+        look.shown.then_some(look)
     }
 
     pub(super) fn per_namespace<T: Item>(&self, key: &Key, namespaces: &[String]) -> Vec<Part<T>>

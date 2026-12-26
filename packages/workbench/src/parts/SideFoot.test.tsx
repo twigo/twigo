@@ -8,14 +8,6 @@ import {
 import { Bot } from "lucide-react";
 import { afterEach, expect, test } from "vitest";
 import { Changes } from "../changes";
-import {
-  AZURE,
-  credentialed,
-  DEVICE_CODE,
-  running,
-  trusted,
-  using,
-} from "../credentials.fake";
 import type { SessionState } from "../editors/registry";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench, nameOf } from "../testing";
@@ -135,26 +127,4 @@ test("the foot is there only while something waits, which it says whole", async 
     changes.emit();
   });
   expect(container.childElementCount).toBe(0);
-});
-
-test("what a sign-in needs opens in the foot, above the words that show and hide it", async () => {
-  const fake = threeSpaces();
-  credentialed(fake, {
-    ...trusted(),
-    "prod-eu": using(AZURE, running(DEVICE_CODE)),
-  });
-  const workbench = await testWorkbench(fake);
-  await act(() => workbench.credentials.start());
-  render(<SideFoot />, { wrapper: inWorkbench(workbench) });
-  const panel = () => screen.queryByRole("region", { name: "Sign in" });
-  const words = screen.getByRole("button", { name: /Signing in/ });
-  expect(panel()?.textContent).toContain("F3JQ7K9PL");
-  expect(
-    (panel()?.compareDocumentPosition(words) ?? 0) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
-  fireEvent.click(words);
-  expect(panel()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Signing in/ }));
-  expect(panel()).not.toBeNull();
 });

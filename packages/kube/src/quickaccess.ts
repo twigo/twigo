@@ -21,7 +21,11 @@ import { fuzzyMatch, type TextRange } from "@twigo/ui";
 import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
+  Changes,
+  clusterTrouble,
   filtered,
+  isClusterFailure,
+  isRefusal,
   NAMESPACE,
   problemRow,
   scopeNames,
@@ -117,10 +121,73 @@ function names(resource: Resource): string {
   return [...resource.shortNames, resource.gvr.resource].join(" · ");
 }
 
+/** Why nothing of `space` can be searched: it was never read, and what keeps it from being read is known. */
+function nothingOf(
+  workbench: Workbench,
+  discovery: Discovery,
+  space: string,
+): QuickPickItem | undefined {
+  const trouble = clusterTrouble(workbench, space);
+  if (!trouble || discovery.last(space)?.state === "ready") return undefined;
+  const label = `${trouble.brief} There is nothing to search yet.`;
+  const group = workbench.spaces.get(space)?.name ?? "";
+  return trouble.error
+    ? problemRow("cluster", { code: trouble.error.code, message: label }, group)
+    : { ...notice("cluster", label), group };
+}
+
+const TRYING = "trying";
+
+/**
+ * Tells that the active space can be searched, or no more, or why not. A try
+ * of other credentials tells nothing until the cluster answers it: what a
+ * provider then asked would run the credential plugin, and what that gives is
+ * tried in its turn.
+ */
+export function searchChanges(
+  workbench: Workbench,
+  discovery: Discovery,
+): Changes {
+  const { spaces, credentials, spaceStatus } = workbench;
+  const changes = new Changes();
+  /** What keeps the active space from being searched, if anything does. */
+  const now = (): string | undefined => {
+    if (!spaces.active) return undefined;
+    const { id } = spaces.active;
+    const nothing = nothingOf(workbench, discovery, id);
+    if (nothing) return nothing.label;
+    const last = discovery.last(id);
+    if (last?.state === "ready") return undefined;
+    const code = last?.state === "failed" ? last.error.code : undefined;
+    return code === undefined || isRefusal(code) ? TRYING : code;
+  };
+  let was: string | undefined;
+  let tried = false;
+  for (const source of [
+    credentials.changes,
+    spaceStatus.changes,
+    discovery.changes,
+  ])
+    source.subscribe(() => {
+      const next = now();
+      if (next === TRYING) {
+        tried = true;
+        return;
+      }
+      // What a palette asked meanwhile was refused too.
+      const same = next === was && !(tried && next !== undefined);
+      was = next;
+      tried = false;
+      if (!same) changes.emit();
+    });
+  return changes;
+}
+
 /** `:`: opens or focuses a resource list, k9s style (ARCHITECTURE 4.5). */
 export function listProvider(
   workbench: Workbench,
   discovery: Discovery,
+  changes: Changes,
 ): QuickAccessProvider {
   const { spaces, editors, catalog, colors } = workbench;
   const titled = (
@@ -140,6 +207,7 @@ export function listProvider(
   };
   return {
     prefix: ":",
+    changes,
     placeholder:
       "A resource, then a namespace, /filter, label=value or @context",
     help: "Open a resource list, k9s style",
@@ -148,6 +216,8 @@ export function listProvider(
     async items(filter) {
       const space = spaces.active;
       if (!space) return [];
+      const nothing = nothingOf(workbench, discovery, space.id);
+      if (nothing) return [nothing];
       const resources = [
         ...(await discovery.resources(space.id)),
         HELM_RESOURCE,
@@ -266,7 +336,11 @@ const namespaceCount = (count: number) =>
  * namespaces ticked, then the others, and several may be ticked. Whoever may
  * not list namespaces types one in.
  */
-export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
+export function namespaceProvider(
+  workbench: Workbench,
+  discovery: Discovery,
+  changes: Changes,
+): QuickAccessProvider {
   const { spaces, backend } = workbench;
   const openings = new WeakMap<QuickAccessContext, Opening>();
   const opening = (space: string, context: QuickAccessContext): Opening => {
@@ -289,6 +363,7 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
   };
   return {
     prefix: "ns ",
+    changes,
     placeholder: "Scope the cluster to namespaces",
     help: "Set the namespace scope",
     acceptLabel: "Select",
@@ -297,6 +372,8 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
     async items(filter, context) {
       const space = spaces.active;
       if (!space) return [];
+      const nothing = nothingOf(workbench, discovery, space.id);
+      if (nothing) return [nothing];
       const { current, listed } = opening(space.id, context);
       const names = await listed;
       const search = filter.trim();
@@ -450,6 +527,7 @@ const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
 export function resourceProvider(
   workbench: Workbench,
   { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
+  changes: Changes,
 ): QuickAccessProvider {
   const { spaces, backend, editors, recent } = workbench;
   const picks = new WeakMap<
@@ -471,6 +549,12 @@ export function resourceProvider(
       expired.then((): readonly Resource[] => []),
     ]);
 
+  /** A row that says again what keeps every request from the cluster, while a line on screen says it. */
+  const saidAlready = ({ code }: QuickPickItem) =>
+    code !== undefined &&
+    isClusterFailure(code) &&
+    workbench.spaceStatus.line !== undefined;
+
   const needingAttention = async (
     space: string,
     known: Promise<readonly Resource[]>,
@@ -484,7 +568,7 @@ export function resourceProvider(
     } catch (error) {
       return [
         problemRow("attention:refused", toIpcError(error), NEEDS_ATTENTION),
-      ];
+      ].filter((row) => !saidAlready(row));
     }
     const resources = await known;
     const icon = (target: ObjectRef) => {
@@ -528,7 +612,7 @@ export function resourceProvider(
         ),
       ];
     });
-    return [...causes, ...leftOut(answered)];
+    return [...causes, ...leftOut(answered).filter((row) => !saidAlready(row))];
   };
 
   const homeLists = async (
@@ -580,6 +664,7 @@ export function resourceProvider(
 
   return {
     prefix: "",
+    changes,
     placeholder: "Go to a recent editor or a pod by name",
     help: "Go to a resource",
     tip: "Type to find a pod by name; /regex/ and !name work too.",
@@ -594,6 +679,8 @@ export function resourceProvider(
             .map((entry) => recentItem(entry, resources, editors)),
           filter,
         );
+      const nothing = nothingOf(workbench, discovery, space.id);
+      if (nothing) return [...recentFor([]), nothing];
       if (filter.trim() === "") {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const expired = new Promise<undefined>((resolve) => {

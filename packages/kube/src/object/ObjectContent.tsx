@@ -1,6 +1,7 @@
 import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import {
   isRefused,
+  showsRows,
   type History,
   type ObjectRef,
   type ObjectSnapshot,
@@ -8,8 +9,9 @@ import {
   type RelatedObject,
 } from "@twigo/protocol";
 import { cn, EmptyState, LinkButton, Skeleton } from "@twigo/ui";
-import { ErrorMessage } from "@twigo/workbench";
-import { ViewStatus } from "../ViewStatus";
+import { ErrorMessage, useClusterLine } from "@twigo/workbench";
+import { useSaidAbove } from "../useSaidAbove";
+import { NotRead, ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
 import { Events, Overview, type OverviewProps } from "./Overview";
@@ -193,6 +195,7 @@ function Shown({
   onReopen: (() => void) | undefined;
   children: ReactNode;
 }) {
+  const lined = useClusterLine();
   const { status } = snapshot;
   const found = objectProblem(snapshot);
   if (kept && (found || !has)) return kept(found);
@@ -205,6 +208,7 @@ function Shown({
       />
     );
   if (found) return <EmptyState title="The object does not exist" />;
+  if (!has && lined && !showsRows(status)) return <NotRead />;
   if (!has)
     return (
       <div className="flex flex-col gap-2 p-3">
@@ -223,6 +227,7 @@ export function RelatedView({
   related: Related;
   onOpen: (target: ObjectRef) => void;
 }) {
+  const saidAbove = useSaidAbove(related.unavailable);
   return (
     <div className="flex flex-col gap-4">
       <RelatedList title="Owners" objects={related.owners} onOpen={onOpen} />
@@ -231,9 +236,13 @@ export function RelatedView({
       ) : (
         <section aria-label="Owns">
           <h3 className="mb-1 text-xs font-semibold text-support">Owns</h3>
-          <p className="text-error">
-            <ErrorMessage error={related.unavailable} />
-          </p>
+          {saidAbove ? (
+            <p className="text-support">Not read yet.</p>
+          ) : (
+            <p className="text-error">
+              <ErrorMessage error={related.unavailable} />
+            </p>
+          )}
         </section>
       )}
     </div>

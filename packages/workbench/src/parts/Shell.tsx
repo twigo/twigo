@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
-import { cn, Toaster } from "@twigo/ui";
+import { Toaster } from "@twigo/ui";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import { useChanges, useWorkbench } from "../react";
-import { SignInPanel } from "./credentials/SignInPanel";
 import { ReviewDialog, TrustDialog } from "./credentials/TrustDialog";
 import { AgentsHost } from "../agents/AgentsHost";
 import { ApprovalHost } from "../approvals/ApprovalHost";
@@ -13,22 +12,13 @@ import { Announcer } from "./Announcer";
 import type { Docks } from "./dockTop";
 import { EditorArea } from "./EditorArea";
 import { ChordHint } from "./ChordHint";
-import {
-  PanelBoundary,
-  PanelCrash,
-  PartCrash,
-  type Crash,
-} from "./PanelBoundary";
+import { PanelBoundary, PanelCrash, type Crash } from "./PanelBoundary";
 import { PanelArea } from "./PanelArea";
 import { SideBarArea } from "./SideBarArea";
 import { TopRow } from "./TopRow";
 
 /** The window's top row, as tall as the strips at its top (`[data-top]` in `styles.css`), the side bar's top and `TopRow` beside them. */
 const TOP_ROW = 36;
-
-/** What the window's top row lets hang under its right end. */
-const FLOATING =
-  "absolute top-10 right-2 z-50 rounded-lg border border-border bg-popover/90 text-popover-foreground shadow-lg backdrop-blur-xl";
 
 /** A crashed part at the window's top, under a row that still drags the window. */
 const crashedAtTop = (crash: Crash) => (
@@ -114,7 +104,7 @@ export function Shell() {
           {sideBar.shown && <SideBarArea />}
         </Allotment.Pane>
         <Allotment.Pane minSize={320} priority={LayoutPriority.High}>
-          <div className="relative h-full">
+          <div className="h-full">
             <Allotment
               key={space?.id}
               ref={split}
@@ -171,21 +161,6 @@ export function Shell() {
                 </PanelBoundary>
               </Allotment.Pane>
             </Allotment>
-            {!sideBar.shown && (
-              <PanelBoundary
-                label="Sign in"
-                fallback={(crash) => (
-                  <PartCrash
-                    crash={crash}
-                    className={cn(FLOATING, "h-7 px-3.5")}
-                  />
-                )}
-              >
-                <SignInPanel
-                  className={cn(FLOATING, "w-96 max-w-[calc(100%-1rem)] p-3")}
-                />
-              </PanelBoundary>
-            )}
           </div>
         </Allotment.Pane>
       </Allotment>

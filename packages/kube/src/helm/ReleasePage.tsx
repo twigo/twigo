@@ -4,6 +4,7 @@ import { CircleAlert, TriangleAlert } from "lucide-react";
 import {
   HELM_RELEASES,
   isRefused,
+  showsRows,
   type HelmPart,
   type ObjectRef,
   type PlanRequest,
@@ -24,12 +25,13 @@ import {
   ErrorMessage,
   type ErrorLike,
   useChanges,
+  useClusterLine,
   useEditorShown,
   useFocusTarget,
   useScopeKeys,
   useWorkbench,
 } from "@twigo/workbench";
-import { lostBy, useLost } from "../connection";
+import { heldBy, lostBy, useLost } from "../connection";
 import { useResources } from "../discovery";
 import { yamlOfObject } from "../edit/object";
 import { ObjectHeader } from "../object/ObjectHeader";
@@ -50,7 +52,8 @@ import { foundTone } from "../object/verdict";
 import { Vitals } from "../object/Vitals";
 import type { ListServices } from "../services";
 import type { ReleaseInput } from "../uri";
-import { ViewStatus } from "../ViewStatus";
+import { useSaidAbove } from "../useSaidAbove";
+import { NotRead, ViewStatus } from "../ViewStatus";
 import { HistoryList } from "./HistoryList";
 import { printsCommand, releaseSubject } from "./commands";
 import {
@@ -225,11 +228,14 @@ export function ReleasePage({
     },
     editorShown,
   );
+  const holds = heldBy(snapshot.status);
   useLost(
     services.connections,
     release.space,
     editorShown ? lostBy(snapshot.status, HELM_RELEASES) : undefined,
+    editorShown && holds === "live",
   );
+  const lined = useClusterLine(holds);
   const { revision, previous, epoch } = snapshot;
   const shown = states.shown(uri, epoch);
   const marked =
@@ -480,6 +486,8 @@ export function ReleasePage({
               onRetry={onReopen}
               releases={{ where: release.namespace }}
             />
+          ) : lined && !showsRows(snapshot.status) ? (
+            <NotRead />
           ) : !exists ? (
             <EmptyState
               icon={CircleAlert}
@@ -665,6 +673,8 @@ function RevisionProblem({
   revision: number | undefined;
   onRetry: () => void;
 }) {
+  const saidAbove = useSaidAbove(problem);
+  if (saidAbove) return <NotRead />;
   if (isUnreadable(problem.code)) {
     return (
       <EmptyState

@@ -7,14 +7,27 @@ import {
   ReportButton,
   ReportLink,
 } from "@twigo/workbench";
+import { useSaidAbove } from "./useSaidAbove";
 import { viewProblem, type ReleasesIn } from "./viewProblem";
+
+/** What a view shows in place of what it has never read, while the line over it says why. */
+export function NotRead({ inline = false }: { inline?: boolean }) {
+  return inline ? (
+    <EmptyState density="inline" className="px-3">
+      Not read yet.
+    </EmptyState>
+  ) : (
+    <EmptyState title="Not read yet." className="flex-1 py-16" />
+  );
+}
 
 /**
  * What a view shows when Rust cannot give it rows, an object or the
  * cluster's kinds (ARCHITECTURE 3.7): one rendering for lists, the side
  * bar, details and object editors; the home words the same problems in its
- * tiles through `viewProblem`. Other states draw nothing here;
- * their view shows a skeleton or its content.
+ * tiles through `viewProblem`. What keeps every request from the cluster is
+ * said by the line over the view, where there is one. Other states draw
+ * nothing here; their view shows a skeleton or its content.
  */
 export function ViewStatus({
   status,
@@ -38,7 +51,9 @@ export function ViewStatus({
 }): ReactNode {
   const everyNamespace = onChoose !== undefined && status.state === "forbidden";
   const shown = viewProblem(status, what, everyNamespace, releases);
+  const saidAbove = useSaidAbove(shown?.error);
   if (!shown) return null;
+  if (saidAbove) return <NotRead inline={inline} />;
   const internal = isInternalError(shown.error);
   const retry = everyNamespace
     ? { label: "Choose namespaces", onClick: onChoose }

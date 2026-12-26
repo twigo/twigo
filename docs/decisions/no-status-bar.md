@@ -21,15 +21,16 @@ The variants were no bar, a footer at the bottom of the side bar, and a capsule 
   - **A list**: before its filter, `79 config maps`, `Forbidden · 2 of 3 namespaces`, `Loading · 2,625`.
   - **What waits for the person, or runs on wherever they look**: the side bar's foot, or the end of the window's top row while the side bar is hidden, only while there is any.
     The sessions of a hidden panel stand there on their own, and the first key of a chord where quick access drops.
-    All else is a `Wait` of a registered source: credentials that need the person, a login shell's environment that did not load, an agent's ask or draft, what an agent opened, a port-forward that failed while the side bar is hidden, a deletion that waits.
+    All else is a `Wait` of a registered source: credentials that need the person while no line over a view says so (revised 2026-12-25, [decision](cluster-line.md)), a login shell's environment that did not load, an agent's ask or draft, what an agent opened, a port-forward that failed while the side bar is hidden, a deletion that waits.
     The first is said in its own words and the rest are counted, so that a new source needs no room of its own.
 - **What runs on and has a page** is counted on its row in the side bar, as port-forwards are.
 - **Silence means that all is well.**
   Nothing in the window says `Connected` but a tooltip, and the `ctx ` picker until it knows the cluster's version, so every view that reads a cluster has to say that its connection is lost, and says it to one place (`Connections`, `packages/kube/src/connection.ts`), which the card reads.
   A stream that broke off counts before any try has failed: after a sleep or a change of network a try fails only as it times out, and until then the card would be silent over old rows.
   A cluster that takes more than 2 s to answer once its space is shown is said too, rows of the last time or not.
+  Why the cluster is not read, and what to do, is the line's over its views ([decision](cluster-line.md)).
   And what is said must end by itself: the resources, the lists, the usage and the releases that a refused credential stopped go on once the cluster takes one, whoever asked for it (ARCHITECTURE 3.2, 3.6), or the card would say `not signed in` after the person has signed in.
-  Getting a credential stays the person's or a view's: with nobody asking, no plugin runs and no token is refreshed, so a plugin that failed for a moment, as before the network is back after a sleep, leaves `not signed in` until a Retry, a Sign In or another view asks.
+  Getting a credential stays the person's or a view's: with nobody asking, no plugin runs and no token is refreshed, so a plugin that failed for a moment, as before the network is back after a sleep, leaves `not signed in` until Try again, Sign in or another view asks.
 
 ## Why
 

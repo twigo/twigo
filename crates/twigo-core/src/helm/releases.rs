@@ -40,6 +40,8 @@ pub(super) struct Releases {
     columns: Arc<[Column]>,
     held: Held,
     fetches: Fetches,
+    /// As [`Shown::rejected`] says, of the Secrets.
+    rejected: bool,
 }
 
 impl Releases {
@@ -54,6 +56,7 @@ impl Releases {
                 running: JoinSet::new(),
                 permits: Arc::new(Semaphore::new(AT_ONCE)),
             },
+            rejected: false,
         }
     }
 }
@@ -64,7 +67,9 @@ impl Source for Releases {
             delta,
             status,
             parts,
+            rejected,
         } = self.secrets.drain_shown(false);
+        let answered = std::mem::replace(&mut self.rejected, rejected) && !rejected;
         let held = &mut self.held;
         let (reset, mut touched) = match delta {
             Delta::Reset { rows, .. } => {
@@ -73,11 +78,20 @@ impl Source for Releases {
             }
             Delta::Changed { upserted, removed } => (false, held.change(upserted, &removed)),
         };
+        let mut asks = if rejected {
+            HashSet::new()
+        } else {
+            touched.clone()
+        };
+        if answered {
+            held.reads.relisted();
+            asks = held.releases.keys().cloned().collect();
+        }
         // Asked before the answers are taken, so that one for a revision
         // that is no longer its release's newest is not.
-        let mut unread: Vec<Unread> = touched
-            .iter()
-            .filter_map(|release| held.unread(release.clone()))
+        let mut unread: Vec<Unread> = asks
+            .into_iter()
+            .filter_map(|release| held.unread(release))
             .collect();
         for (release, stamp, read) in self.fetches.answers() {
             touched.extend(held.answered(release, stamp, read));
@@ -97,7 +111,7 @@ impl Source for Releases {
             }
             Delta::Changed { upserted, removed }
         };
-        let due: Vec<Release> = held.reads.due().cloned().collect();
+        let due: Vec<Release> = held.reads.due().filter(|_| !rejected).cloned().collect();
         unread.extend(due.into_iter().filter_map(|release| held.unread(release)));
         for unread in unread {
             self.fetches.fetch(unread);
@@ -106,6 +120,7 @@ impl Source for Releases {
             delta,
             status,
             parts,
+            rejected,
         }
     }
 

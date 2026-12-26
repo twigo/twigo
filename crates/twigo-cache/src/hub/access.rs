@@ -25,6 +25,15 @@ use crate::upstream::{self, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
+
+/// What all namespaces are until it is known what they come to.
+pub(super) enum Unsettled {
+    /// They wait on this.
+    Waits(ViewState),
+    /// The cluster-wide upstream shows a list of the cluster to read meanwhile.
+    Held,
+}
+
 /// The seam of a renewal of the kept namespaces, as `TWIGO_PANIC` names it.
 const RENEWAL: &str = "namespaces renewal";
 
@@ -89,22 +98,32 @@ impl Hub {
     /// What all namespaces of the query's resource come to, asked until it
     /// answers: again with the hub's backoff while it fails, and as
     /// [`Rejected`] says where the cluster took none of the context's
-    /// credentials. `waits` hears what it waits on.
+    /// credentials. `hears` is told what it waits on, and that the cluster-wide upstream shows a
+    /// list of the cluster to read meanwhile: clients built anew forget what the ones before
+    /// found, and those rows are on screen elsewhere.
     pub(super) async fn resolved(
         &self,
         query: &Query,
-        mut waits: impl FnMut(ViewState),
+        mut hears: impl FnMut(Unsettled),
     ) -> Resolved {
         let mut backoff = backoff();
         let mut had = None;
         let mut rejected: Option<Rejected> = None;
+        let cluster = self.inner.cluster(&ContextName::new(&query.context));
         loop {
+            // Before the try, so none who asks while it is under way falls between.
+            let retried = cluster.retried();
             match self.clients(&query.context).await {
                 Ok(clients) => {
+                    let held = || self.held(query, clients.cluster());
                     let build = Some(clients.build());
                     if std::mem::replace(&mut had, build) != build {
                         rejected = None;
-                        waits(ViewState::Connecting { cause: None });
+                        hears(Unsettled::Waits(ViewState::Connecting { cause: None }));
+                    }
+                    // The review would be rejected too, and may take long to say so.
+                    if held().is_some_and(|look| look.rejected) {
+                        hears(Unsettled::Held);
                     }
                     let tried = Rejected::new(&clients);
                     let asks = match rejected {
@@ -116,31 +135,43 @@ impl Hub {
                         () = clients.connections().abandoned() => continue,
                         answered = self.resolve(query, asks) => answered,
                     };
+                    if answered.is_err() && held().is_some() {
+                        hears(Unsettled::Held);
+                    }
                     match answered {
                         Ok(resolved) => return resolved,
                         Err(ViewState::Unauthorized) => {
-                            waits(ViewState::Unauthorized);
-                            rejected.insert(tried).wait(&clients).await;
+                            hears(Unsettled::Waits(ViewState::Unauthorized));
+                            tokio::select! {
+                                () = rejected.insert(tried).wait(&clients) => {}
+                                () = retried => rejected = None,
+                            }
+                            if rejected.as_ref().is_none_or(Rejected::replaced) {
+                                hears(Unsettled::Waits(ViewState::Connecting { cause: None }));
+                            }
                             continue;
                         }
                         Err(waiting) => {
                             if rejected.as_ref().is_none_or(Rejected::replaced) {
-                                waits(waiting);
+                                hears(Unsettled::Waits(waiting));
                             }
                         }
                     }
                 }
                 Err(cause) => {
                     had = None;
-                    waits(ViewState::Error {
+                    hears(Unsettled::Waits(ViewState::Error {
                         error: cause.into_error(),
-                    });
+                    }));
                 }
             }
             let pause = backoff
                 .next()
                 .expect("the backoff has no maximum of attempts");
-            tokio::time::sleep(pause).await;
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = retried => rejected = None,
+            }
         }
     }
 

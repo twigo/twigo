@@ -26,8 +26,6 @@ export interface Wait {
 export interface WaitAction {
   readonly label: string;
   readonly run: () => void;
-  /** Set when `run` shows or hides something. */
-  readonly expanded?: boolean;
   /** It ends something, so only its button runs it: a click on the words opens the menu. */
   readonly ends?: boolean;
 }

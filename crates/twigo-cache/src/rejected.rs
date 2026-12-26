@@ -3,6 +3,7 @@
 //! log, waits and says alike.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::watch;
 use twigo_ipc::{ErrorCode, IpcError};
@@ -20,6 +21,8 @@ pub(crate) struct Rejected {
     clients: Build,
     /// The context's plugin, as it stood before the try that was refused.
     plugin: Option<watch::Receiver<Status>>,
+    /// [`Self::replaced`] was true, which another run of the plugin does not undo.
+    replaced: Arc<AtomicBool>,
 }
 
 impl Rejected {
@@ -29,6 +32,7 @@ impl Rejected {
         Self {
             clients: clients.build(),
             plugin: clients.plugin_status(),
+            replaced: Arc::default(),
         }
     }
 
@@ -48,7 +52,10 @@ impl Rejected {
     pub fn replaced(&self) -> bool {
         let gives =
             |plugin: &watch::Receiver<Status>| matches!(*plugin.borrow(), Status::Ready { .. });
-        self.ran() && self.plugin.as_ref().is_some_and(gives)
+        if self.ran() && self.plugin.as_ref().is_some_and(gives) {
+            self.replaced.store(true, Ordering::Relaxed);
+        }
+        self.replaced.load(Ordering::Relaxed)
     }
 
     /// The wait before the next try: until the plugin gives another, `clients` are abandoned, or
@@ -61,6 +68,7 @@ impl Rejected {
             loop {
                 plugin.changed().await.expect("the clients hold the plugin");
                 if matches!(*plugin.borrow_and_update(), Status::Ready { .. }) {
+                    self.replaced.store(true, Ordering::Relaxed);
                     return;
                 }
             }
@@ -120,6 +128,14 @@ impl Refusal {
         why
     }
 
+    /// Whether what the reader `said` last is this refusal and the plugin has given another
+    /// credential since.
+    pub fn lapsed(&self, said: &IpcError) -> bool {
+        self.stands
+            .as_ref()
+            .is_some_and(|(refused, why)| why == said && refused.rejected.replaced())
+    }
+
     /// Whether the last try was refused, so that the next waits as [`Refusal::wait`] does.
     pub fn waits(&self) -> bool {
         self.waits
@@ -132,5 +148,31 @@ impl Refusal {
             refused.rejected.wait(&refused.clients).await;
         }
         self.waits = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use twigo_kube::client::Budgets;
+
+    use super::*;
+    use crate::fake::Fake;
+
+    #[tokio::test]
+    async fn a_credential_that_ended_a_wait_replaced_the_one_before_though_the_plugin_runs_again() {
+        let clients = Fake::default().clients(Budgets::default());
+        let (plugin, status) = watch::channel(Status::Idle);
+        let rejected = Rejected {
+            plugin: Some(status),
+            ..Rejected::new(&clients)
+        };
+        let wait = rejected.wait(&clients);
+        let gives = async {
+            tokio::task::yield_now().await;
+            plugin.send_replace(Status::Ready { expires: None });
+        };
+        tokio::join!(wait, gives);
+        plugin.send_replace(Status::Waiting);
+        assert!(rejected.replaced());
     }
 }

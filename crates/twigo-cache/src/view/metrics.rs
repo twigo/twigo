@@ -122,7 +122,7 @@ impl QueryView {
     /// sorted by a metric, which for a list of all namespaces adds the cluster: one request, with the
     /// namespaces to fall back on when it is refused (ARCHITECTURE 3.6).
     pub fn wants(&mut self, reading: bool) -> HashSet<Scope> {
-        if !reading {
+        if !reading || self.rejected {
             return HashSet::new();
         }
         let sequence = self.sequence();
@@ -159,6 +159,9 @@ impl QueryView {
     }
 
     pub fn samples(&mut self, update: metrics::Update) {
+        if self.rejected {
+            return;
+        }
         let Some(metrics) = &mut self.metrics else {
             return;
         };
@@ -232,6 +235,17 @@ impl QueryView {
                 .map(|key| (namespace.clone(), name.clone(), key.clone()))
                 .into_iter()
                 .collect(),
+        }
+    }
+
+    /// Nothing says how old a figure is, so one that is read no more goes.
+    pub(super) fn forget_samples(&mut self) {
+        if let Some(awaiting) = &mut self.awaiting {
+            awaiting.clear();
+        }
+        let sampled = self.rows.iter().filter(|(_, row)| row.sample.is_some());
+        for key in sampled.map(|(key, _)| key.clone()).collect::<Vec<_>>() {
+            self.set_sample(&key, None);
         }
     }
 

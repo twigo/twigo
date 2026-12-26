@@ -139,6 +139,7 @@ macro_rules! commands {
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
             $crate::command::ContextAuthWatch,
+            $crate::command::ContextRetry,
             $crate::command::ContextSignIn,
             $crate::command::ContextSignInCancel,
             $crate::command::ExecReviewGet,
@@ -798,6 +799,17 @@ impl Command for ContextAuthWatch {
     type Request = String;
     type Response = ContextAuth;
     type Message = ContextAuth;
+}
+
+/// Asks a context's cluster again at once, by the context's name, whatever waits out a failure,
+/// and answers once a request of its own has, with why it failed if it did.
+pub struct ContextRetry;
+
+impl Command for ContextRetry {
+    const NAME: &'static str = "context_retry";
+    type Request = String;
+    type Response = ();
+    type Message = NoChannel;
 }
 
 /// Runs a context's plugin now, by the context's name: how the person signs

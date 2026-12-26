@@ -375,20 +375,12 @@ test("a list of all namespaces that is refused says so and offers to choose name
   expect(screen.getByText("You may not watch nodes.")).toBeTruthy();
 });
 
-test.each([
-  [{ state: "unauthorized" }, "Sign-in needed"],
-  [
-    {
-      state: "error",
-      error: wire(
-        "server.invalid",
-        "field label not supported: spec.containers",
-      ),
-    },
-    "Could not load pods",
-  ],
-] as const)("%o shows its own panel with a retry", async (state, title) => {
-  const fake = refusing(state);
+test("an error of the list's own shows its panel with a retry", async () => {
+  const title = "Could not load pods";
+  const fake = refusing({
+    state: "error",
+    error: wire("server.invalid", "field label not supported: spec.containers"),
+  });
   await openList(fake);
   expect(screen.getByText(title)).toBeTruthy();
   const lists = () => fake.streams("list_subscribe").length;

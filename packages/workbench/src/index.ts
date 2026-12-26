@@ -62,6 +62,19 @@ export {
   errorText,
   type ErrorLike,
 } from "./errors";
+export { ClusterLine } from "./cluster/ClusterLine";
+export {
+  heldBetween,
+  settlesIn,
+  useClusterLine,
+  type Holds,
+} from "./cluster/line";
+export {
+  isClusterFailure,
+  isRefusal,
+  type ClusterTrouble,
+} from "./cluster/trouble";
+export { clusterTrouble } from "./cluster/useClusterTrouble";
 export { ErrorBanner } from "./ErrorBanner";
 export { ErrorMessage } from "./ErrorMessage";
 export { INTERNAL_ERROR, isInternalError } from "./internalError";

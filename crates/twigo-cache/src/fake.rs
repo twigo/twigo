@@ -1075,7 +1075,7 @@ impl Fake {
         };
         let mut state = self.state();
         state.requests.push((Instant::now(), uri.to_string()));
-        if path == "/version" {
+        if path == "/version" && !state.unauthorized.contains(&path) {
             if state.version_body_hangs {
                 let (sender, receiver) = mpsc::unbounded();
                 state.silent.push(sender);

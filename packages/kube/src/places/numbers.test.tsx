@@ -591,7 +591,10 @@ test("once a context reaches another cluster nothing the one before said stands:
   };
   await reach("pending");
   expect(source.result.current.loading).toBe(true);
-  expect(card()).toEqual({ tone: "warn", label: "Connecting" });
+  expect(card()).toEqual({
+    tone: "warn",
+    label: "Connecting",
+  });
   expect(fake.requests("trouble_watch")).toEqual([counting, counting]);
   await reach("ready");
   expect(source.result.current.loading).toBe(true);

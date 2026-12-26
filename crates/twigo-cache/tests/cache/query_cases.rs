@@ -421,6 +421,7 @@ fn the_query_cases_pass() {
                     state: PodsJoin::Read,
                     status: ViewState::Ready,
                     settled: true,
+                    rejected: false,
                 });
             }
             view.apply(Delta::Reset {
@@ -434,6 +435,7 @@ fn the_query_cases_pass() {
                     state: PodsJoin::Read,
                     status: ViewState::Ready,
                     settled: true,
+                    rejected: false,
                 });
             }
             if !case.refused_in.is_empty() {
@@ -446,6 +448,7 @@ fn the_query_cases_pass() {
                     },
                     status: ViewState::Ready,
                     settled: true,
+                    rejected: false,
                 });
             }
             view.samples(Update {

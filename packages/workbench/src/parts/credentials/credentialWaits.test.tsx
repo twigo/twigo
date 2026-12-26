@@ -6,7 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ContextAuth } from "@twigo/protocol";
+import type { ContextAuth, PluginStatus } from "@twigo/protocol";
 import { wire, type FakeBackend } from "@twigo/protocol/testing";
 import {
   AWS,
@@ -42,6 +42,12 @@ const DEVICE = { "prod-eu": using(AZURE, running(DEVICE_CODE)) };
 
 async function show(fake: FakeBackend) {
   const workbench = await testWorkbench(fake);
+  workbench.editors.register({
+    kind: "home",
+    title: () => "Home",
+    permanent: (space) => `twigo://${space}/home`,
+    component: () => null,
+  });
   await act(() => workbench.credentials.start());
   render(
     <>
@@ -59,32 +65,26 @@ test("ready credentials show nothing", async () => {
   expect(document.body.textContent).toBe("");
 });
 
-test("the panel shows the device code and the link to enter it at", async () => {
-  await show(scripted(DEVICE).fake);
-  expect(await screen.findByText("F3JQ7K9PL")).toBeTruthy();
-  expect(screen.getByText("https://microsoft.com/devicelogin")).toBeTruthy();
-  expect(screen.getByText("Sign in to prod-eu")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Signing in…" })).toBeTruthy();
+test("a run under way is said in the foot, whose words open the cluster's home", async () => {
+  const workbench = await show(scripted(DEVICE).fake);
+  const open = vi.spyOn(workbench.editors, "open");
+  fireEvent.click(await screen.findByRole("button", { name: "Signing in…" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("twigo://prod-eu/home");
 });
 
-test("a failed plugin names its fix and tries again", async () => {
-  const { fake, push } = scripted({ "prod-eu": using(AWS, exited) });
-  fake.reply("context_sign_in", (context) => {
-    push(context, using(AWS, running()));
-    return null;
+test("the foot says nothing of the credentials while a line is on screen", async () => {
+  const workbench = await show(scripted(DEVICE).fake);
+  const words = () => screen.queryByRole("button", { name: "Signing in…" });
+  expect(words()).not.toBeNull();
+  let off: (() => void) | undefined;
+  act(() => {
+    off = workbench.spaceStatus.lineShown("Finish signing in.");
   });
-  await show(fake);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "No credentials" }),
-  );
-  expect(
-    screen.getByText("exec: executable aws failed with exit code 255"),
-  ).toBeTruthy();
-  expect(screen.getByText("aws sso login --profile dev-admin")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(
-    await screen.findByRole("button", { name: "Running aws…" }),
-  ).toBeTruthy();
+  expect(words()).toBeNull();
+  act(() => {
+    off?.();
+  });
+  expect(words()).not.toBeNull();
 });
 
 test("the trust prompt shows the whole command before anything runs", async () => {
@@ -103,46 +103,34 @@ test("the trust prompt names the program a bare command runs", async () => {
   expect(await screen.findByText("runs /opt/homebrew/bin/aws")).toBeTruthy();
 });
 
-test("a command that is not found says so with its install hint and asks no trust", async () => {
-  await show(
-    scripted({
-      "prod-eu": {
-        state: "missing",
-        command: "aws",
-        error: wire(
-          "credentials.plugin-missing",
-          "exec: executable aws not found",
-        ),
-        installHint: "brew install awscli",
-      },
-    }).fake,
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "aws not found" }));
-  expect(screen.getByRole("dialog", { name: "Waiting" }).textContent).toContain(
-    "brew install awscli",
-  );
-  expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
-});
-
 const DENY_ALL = wire(
   "credentials.plugin-denied",
   '/home/kuberc: plugin "aws" not allowed: policy set to "DenyAll"',
 );
 
-test("a plugin kuberc denies says why and asks no trust", async () => {
-  await show(
-    scripted({
-      "prod-eu": { state: "denied", command: "aws", error: DENY_ALL },
-    }).fake,
-  );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "aws denied by kuberc" }),
-  );
-  expect(screen.getByRole("dialog", { name: "Waiting" }).textContent).toContain(
-    DENY_ALL.message,
-  );
-  expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
-});
+const MISSING: ContextAuth = {
+  state: "missing",
+  command: "aws",
+  error: wire("credentials.plugin-missing", "exec: executable aws not found"),
+  installHint: "brew install awscli",
+};
+
+test.each<[string, ContextAuth, string]>([
+  ["a command that is not found", MISSING, "aws not found"],
+  [
+    "a plugin kuberc denies",
+    { state: "denied", command: "aws", error: DENY_ALL },
+    "aws denied by kuberc",
+  ],
+  ["a plugin that failed", using(AWS, exited), "No credentials"],
+])(
+  "%s is said in the foot by name and asks no trust",
+  async (_, auth, name) => {
+    await show(scripted({ "prod-eu": auth }).fake);
+    expect(await screen.findByRole("button", { name })).toBeTruthy();
+    expect(screen.queryByText("Run this command for prod-eu?")).toBeNull();
+  },
+);
 
 async function reviewing(plugins: boolean) {
   const fake = threeSpaces();
@@ -194,93 +182,6 @@ test("a review of denied plugins alone has nothing to trust", async () => {
   ).toBeNull();
 });
 
-test("the link opens through Rust and is no anchor the webview could follow", async () => {
-  const { fake } = scripted(DEVICE);
-  fake.reply("url_open", null);
-  await show(fake);
-  const link = await screen.findByRole("button", {
-    name: "https://microsoft.com/devicelogin",
-  });
-  expect(document.querySelector("a[href]")).toBeNull();
-  fireEvent.click(link);
-  expect(fake.requests("url_open")).toEqual([
-    "https://microsoft.com/devicelogin",
-  ]);
-});
-
-test("Escape and clicks go to the app and leave the panel, and the focus, where they were", async () => {
-  await show(scripted(DEVICE).fake);
-  expect(await screen.findByText("F3JQ7K9PL")).toBeTruthy();
-  const field = document.createElement("input");
-  document.body.append(field);
-  fireEvent.pointerDown(field);
-  fireEvent.mouseDown(field);
-  fireEvent.click(field);
-  field.focus();
-  expect(screen.getByText("F3JQ7K9PL")).toBeTruthy();
-  const escape = new KeyboardEvent("keydown", {
-    key: "Escape",
-    bubbles: true,
-    cancelable: true,
-  });
-  field.dispatchEvent(escape);
-  expect(escape.defaultPrevented).toBe(false);
-  expect(screen.getByText("F3JQ7K9PL")).toBeTruthy();
-  expect(document.activeElement).toBe(field);
-  fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-  expect(screen.queryByText("F3JQ7K9PL")).toBeNull();
-  expect(document.activeElement).toBe(field);
-  field.remove();
-});
-
-test("the focus the panel holds goes to the editor as it closes", async () => {
-  const workbench = await show(scripted(DEVICE).fake);
-  const hide = await screen.findByRole("button", { name: "Hide" });
-  const panel = screen.getByRole("region", { name: "Sign in" });
-  const release = vi.spyOn(workbench.editors, "releaseFocus");
-  hide.focus();
-  fireEvent.click(hide);
-  expect(release).toHaveBeenCalledExactlyOnceWith(panel);
-});
-
-test("the elapsed time counts from the run's start", async () => {
-  const workbench = await show(scripted(DEVICE).fake);
-  await screen.findByText("F3JQ7K9PL");
-  const { auth } = workbench.credentials;
-  if (auth.state !== "plugin" || auth.status.state !== "running") {
-    throw new Error("a run under way");
-  }
-  cleanup();
-  render(
-    <SignInBody
-      plugin={auth.plugin}
-      context="prod-eu"
-      status={{
-        ...auth.status,
-        since: new Date(Date.now() - 65_000).toISOString(),
-      }}
-    />,
-    { wrapper: inWorkbench(workbench) },
-  );
-  expect(await screen.findByText("1:05")).toBeTruthy();
-});
-
-test("the output opens when the run fails after it printed", async () => {
-  const { fake, push } = scripted(DEVICE);
-  fake.reply("context_sign_in_cancel", (context) => {
-    push(context, using(AZURE, cancelled(AZURE, DEVICE_CODE)));
-    return null;
-  });
-  const workbench = await show(fake);
-  expect(
-    await screen.findByRole("button", { name: "Show output" }),
-  ).toBeTruthy();
-  await act(() => workbench.credentials.cancel());
-  expect(
-    await screen.findByRole("button", { name: "Hide output" }),
-  ).toBeTruthy();
-});
-
 test("a plugin that waits is named by its command's name, not its path", async () => {
   const auths = {
     "prod-eu": untrusted(AZURE),
@@ -306,29 +207,86 @@ test("a plugin that waits is named by its command's name, not its path", async (
   ).toBeTruthy();
 });
 
+async function details(
+  status: Extract<PluginStatus, { state: "running" | "failed" }>,
+  plugin = AZURE,
+) {
+  const { fake } = scripted();
+  fake.reply("url_open", null);
+  const workbench = await testWorkbench(fake);
+  const view = render(<SignInBody plugin={plugin} status={status} />, {
+    wrapper: inWorkbench(workbench),
+  });
+  return { fake, workbench, view };
+}
+
+const RUN = running(DEVICE_CODE) as Extract<PluginStatus, { state: "running" }>;
+
+test("Details shows the whole command, and its link opens through Rust and is no anchor the webview could follow", async () => {
+  const { fake } = await details(RUN);
+  expect(document.body.textContent).toContain(
+    "--server-id 6dae42f8-4368-4678-94ff-3960e28e3630",
+  );
+  const link = screen.getByRole("button", {
+    name: "https://microsoft.com/devicelogin",
+  });
+  expect(document.querySelector("a[href]")).toBeNull();
+  fireEvent.click(link);
+  expect(fake.requests("url_open")).toEqual([
+    "https://microsoft.com/devicelogin",
+  ]);
+});
+
+test("the elapsed time counts from the run's start", async () => {
+  await details({
+    ...RUN,
+    since: new Date(Date.now() - 65_000).toISOString(),
+  });
+  expect(await screen.findByText("1:05")).toBeTruthy();
+});
+
+test("the output opens when the run fails after it printed", async () => {
+  const { view } = await details(RUN);
+  expect(screen.getByRole("button", { name: "Show output" })).toBeTruthy();
+  view.rerender(
+    <SignInBody
+      plugin={AZURE}
+      status={
+        cancelled(AZURE, DEVICE_CODE) as Extract<
+          PluginStatus,
+          { state: "failed" }
+        >
+      }
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Hide output" })).toBeTruthy();
+});
+
+test("Details of a failed run say why it failed and its install hint", async () => {
+  await details(
+    {
+      ...(exited as Extract<PluginStatus, { state: "failed" }>),
+      installHint: "brew install awscli",
+    },
+    AWS,
+  );
+  expect(
+    screen.getByText("exec: executable aws failed with exit code 255"),
+  ).toBeTruthy();
+  expect(screen.getByText("brew install awscli")).toBeTruthy();
+});
+
 test("a copy the clipboard refuses is reported", async () => {
   const writeText = vi.fn(() => Promise.reject(new Error("denied")));
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText },
   });
-  const workbench = await show(scripted(DEVICE).fake);
+  const { workbench } = await details(RUN);
   const report = vi.spyOn(workbench, "report");
-  fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
   await vi.waitFor(() => {
     expect(report).toHaveBeenCalledWith(new Error("denied"));
   });
-  expect(writeText).toHaveBeenCalledWith("F3JQ7K9PL");
-});
-
-test("a click on the words of a sign-in hides its panel and shows it, and the words say whether it shows", async () => {
-  await show(scripted(DEVICE).fake);
-  const panel = () => screen.queryByRole("region", { name: "Sign in" });
-  const words = await screen.findByRole("button", { name: "Signing in…" });
-  const state = () => [words.getAttribute("aria-expanded"), panel() !== null];
-  expect(state()).toEqual(["true", true]);
-  fireEvent.click(words);
-  expect(state()).toEqual(["false", false]);
-  fireEvent.click(words);
-  expect(state()).toEqual(["true", true]);
+  expect(writeText).toHaveBeenCalledWith("https://microsoft.com/devicelogin");
 });

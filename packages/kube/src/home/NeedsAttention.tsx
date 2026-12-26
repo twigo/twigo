@@ -7,7 +7,11 @@ import {
   type ObjectRef,
 } from "@twigo/protocol";
 import { Button, cn, Count, TonedText, type Tone } from "@twigo/ui";
-import { ErrorMessage } from "@twigo/workbench";
+import {
+  ErrorMessage,
+  isClusterFailure,
+  useClusterLine,
+} from "@twigo/workbench";
 import { viewProblem } from "../viewProblem";
 import { TONE } from "../object/tone";
 import { Sentence } from "../object/values";
@@ -56,6 +60,7 @@ export const NeedsAttention = memo(function NeedsAttention({
   waiting: PodsWaiting | undefined;
   onShow: (workload: ObjectRef) => void;
 }) {
+  const lined = useClusterLine();
   const { causes, replaced } = attention;
   const rows =
     causes.length +
@@ -66,6 +71,7 @@ export const NeedsAttention = memo(function NeedsAttention({
     attention,
     rows,
     nodes !== undefined && waiting !== undefined,
+    lined,
   );
   return (
     <section aria-label="Needs attention" className="grid gap-2">
@@ -116,15 +122,20 @@ export const NeedsAttention = memo(function NeedsAttention({
           {`The first ${String(causes.length)} of ${attention.total.toLocaleString("en")} are shown.`}
         </p>
       )}
-      {unread && (
-        <p className="text-xs text-support">
-          {unread.state === "pastShare" ? (
-            unreadLead(unread)
-          ) : (
-            <ErrorMessage error={unread.error} lead={unreadLead(unread)} />
-          )}
-        </p>
-      )}
+      {unread &&
+        !(
+          lined &&
+          unread.state !== "pastShare" &&
+          isClusterFailure(unread.error.code)
+        ) && (
+          <p className="text-xs text-support">
+            {unread.state === "pastShare" ? (
+              unreadLead(unread)
+            ) : (
+              <ErrorMessage error={unread.error} lead={unreadLead(unread)} />
+            )}
+          </p>
+        )}
       {replaced > 0 && (
         <p className="text-xs text-support">
           {`${replaced.toLocaleString("en")} failed ${unit(replaced, "pod was", "pods were")} replaced by ${unit(replaced, "its ReplicaSet", "their ReplicaSets")}.`}
@@ -146,9 +157,12 @@ function noteOf(
   { joined, status, replaced }: Attention,
   rows: number,
   counted: boolean,
+  lined: boolean,
 ) {
   if (isRefused(status)) {
     const problem = viewProblem(status, "what needs attention");
+    if (problem && lined && isClusterFailure(problem.error.code))
+      return "Not read yet.";
     return (
       problem && <ErrorMessage error={problem.error} message={problem.body} />
     );

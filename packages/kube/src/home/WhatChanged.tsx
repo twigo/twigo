@@ -1,7 +1,11 @@
 import { memo, useState } from "react";
 import type { Change, Changes, ObjectRef } from "@twigo/protocol";
 import { cn, STAGE_COPIES, useClientWidth } from "@twigo/ui";
-import { ErrorMessage } from "@twigo/workbench";
+import {
+  ErrorMessage,
+  isClusterFailure,
+  useClusterLine,
+} from "@twigo/workbench";
 import { useFits } from "../object/pageStage";
 import { Age } from "../object/values";
 
@@ -26,6 +30,7 @@ export const WhatChanged = memo(function WhatChanged({
 }: {
   changes: Changes;
 }) {
+  const lined = useClusterLine();
   const [room, setRoom] = useState<HTMLElement | null>(null);
   const [widest, setWidest] = useState<HTMLElement | null>(null);
   const natural = useClientWidth(widest);
@@ -79,20 +84,26 @@ export const WhatChanged = memo(function WhatChanged({
             : "No workload was written in the last hour."}
         </p>
       )}
-      {changes.state === "read" && changes.refused && (
-        <p className="text-xs text-support">
-          <ErrorMessage
-            error={changes.refused}
-            lead="Some writes may be missing: "
-          />
-        </p>
-      )}
+      {changes.state === "read" &&
+        changes.refused &&
+        !(lined && isClusterFailure(changes.refused.code)) && (
+          <p className="text-xs text-support">
+            <ErrorMessage
+              error={changes.refused}
+              lead="Some writes may be missing: "
+            />
+          </p>
+        )}
       {changes.state === "reading" && (
         <p className="text-xs text-support">Not read yet.</p>
       )}
       {changes.state === "refused" && (
         <p className="text-xs text-support">
-          <ErrorMessage error={changes.error} lead="Not read: " />
+          {lined && isClusterFailure(changes.error.code) ? (
+            "Not read yet."
+          ) : (
+            <ErrorMessage error={changes.error} lead="Not read: " />
+          )}
         </p>
       )}
     </section>

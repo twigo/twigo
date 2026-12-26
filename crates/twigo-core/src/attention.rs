@@ -92,6 +92,8 @@ pub(crate) struct Reading {
     /// The pods and the ReplicaSets have listed, in every namespace or in those the cluster did
     /// not refuse, so a pod's workload is known.
     pods_read: bool,
+    /// As [`Shown::rejected`] says, of what it reads.
+    rejected: bool,
     settled: bool,
     folded: Folded,
     /// The reads of the lines under the causes, which only an open attention makes.
@@ -131,6 +133,7 @@ impl Reading {
             status: ViewState::Connecting { cause: None },
             joined: PodsJoin::Read,
             pods_read: false,
+            rejected: false,
             settled: false,
             folded: Folded::default(),
             lines,
@@ -168,6 +171,8 @@ impl Reading {
         {
             changes.answered();
         }
+        let rejected = deployments.rejected || read.rejected;
+        let turned = std::mem::replace(&mut self.rejected, rejected) != rejected;
         self.status = status;
         self.joined = read.state;
         self.pods_read = pods_read;
@@ -188,11 +193,17 @@ impl Reading {
             );
             started = folded.started != self.folded.started;
             self.folded = folded;
-            if let Some(lines) = &mut self.lines {
-                let chosen: Vec<_> = self.folded.chosen.iter().flatten().cloned().collect();
-                lines.want(&chosen);
-                lines.fill(&mut self.folded);
-            }
+        }
+        if let Some(lines) = &mut self.lines
+            && (fold || turned)
+        {
+            let chosen: Vec<_> = if rejected {
+                Vec::new()
+            } else {
+                self.folded.chosen.iter().flatten().cloned().collect()
+            };
+            lines.want(&chosen);
+            lines.fill(&mut self.folded);
         }
         if let Some(changes) = &mut self.changes
             && (changes.take_fresh() || started || replica_sets)

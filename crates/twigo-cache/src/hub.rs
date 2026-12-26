@@ -27,6 +27,9 @@
 //!   whatever the others are ([`Subscription::drain_shown`]); what needs
 //!   every part, such as an object's page, reads their least ready state
 //!   ([`combine`]).
+//! - Rejected credentials refuse what acts or answers for a person
+//!   ([`Subscription::state`], [`Subscription::whole`]) and leave in place
+//!   what they look at, `stale` ([`Subscription::shown_state`]).
 
 mod access;
 mod join;
@@ -116,6 +119,20 @@ struct Key {
 }
 
 impl Key {
+    /// The upstream that reads `query` in every namespace.
+    fn cluster_wide(query: &Query) -> Self {
+        Key {
+            context: ContextName::new(&query.context),
+            resource: query.resource.clone(),
+            format: match query.format {
+                RowFormat::Table => Format::Table,
+                RowFormat::Metadata => Format::Metadata,
+            },
+            scope: Scope::Cluster,
+            selectors: query.selectors.clone(),
+        }
+    }
+
     fn with_scope(&self, scope: Scope) -> Self {
         Key {
             scope,
@@ -212,17 +229,7 @@ impl Hub {
         for namespace in &query.namespaces {
             segment(namespace)?;
         }
-        let format = match query.format {
-            RowFormat::Table => Format::Table,
-            RowFormat::Metadata => Format::Metadata,
-        };
-        let key = Key {
-            context: ContextName::new(&query.context),
-            resource: query.resource.clone(),
-            format,
-            scope: Scope::Cluster,
-            selectors: query.selectors.clone(),
-        };
+        let key = Key::cluster_wide(&query);
         // A cluster-scoped resource has no namespaces to filter by, and a
         // namespace named twice gets one part.
         let mut namespaces = if query.resource.namespaced {

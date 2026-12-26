@@ -596,6 +596,34 @@ async fn a_relist_asks_a_failed_revision_again_at_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_release_whose_credentials_are_rejected_keeps_what_it_shows_and_says_only_that_it_is_old()
+{
+    let fake = Fake::default();
+    revision(&fake, 1, "deployed");
+    let mut rig = Rig::open(fake, None, OVERVIEW).await;
+    rig.until("the overview", |shown| shown.overview.is_some())
+        .await;
+
+    rig.fake.state().unauthorized_watches = true;
+    rig.fake.end_watches();
+    let rejected = ViewState::Stale {
+        cause: ViewState::Unauthorized.refusal(),
+    };
+    rig.until("the refusal", |shown| {
+        shown.status.as_ref() == Some(&rejected)
+    })
+    .await;
+    let shown = &rig.watched.shown;
+    assert!(shown.exists && shown.problem.is_none());
+    assert_eq!(notes(shown), Some("Revision 1 of app"));
+
+    rig.fake.state().unauthorized_watches = false;
+    rig.until("ready", |shown| shown.status == Some(ViewState::Ready))
+        .await;
+    assert_eq!(rig.gets(1), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_overview_waits_through_a_status_change_for_the_page_it_brings() {
     let fake = Fake::default();
     revision(&fake, 1, "pending-install");

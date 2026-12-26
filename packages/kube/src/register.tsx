@@ -1,8 +1,11 @@
 import { Bot, FileCode, GitCompare, House, ShipWheel } from "lucide-react";
-import type { Trouble, TroubleQuery } from "@twigo/protocol";
+import type { IpcError, Trouble, TroubleQuery } from "@twigo/protocol";
 import {
   Changes,
+  ClusterLine,
   errorOneLine,
+  isRefusal,
+  settlesIn,
   type ErrorLike,
   type SpaceConnection,
   type SpaceCount,
@@ -14,6 +17,7 @@ import { RequestDetail } from "./approvals/RequestDetail";
 import type { Lost } from "./connection";
 import { KUBE_KEYS } from "./contextKeys";
 import { createDebugTabs, registerDebug } from "./debug/register";
+import type { Loaded } from "./discovery";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
 import { DraftEditor } from "./edit/DraftEditor";
@@ -37,6 +41,7 @@ import {
   listProvider,
   namespaceProvider,
   resourceProvider,
+  searchChanges,
 } from "./quickaccess";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerForwards } from "./forward/register";
@@ -76,9 +81,11 @@ export function registerKube(workbench: Workbench): void {
   const { editors, commands, keybindings, quickAccess, menus } = workbench;
   const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
-  quickAccess.register(listProvider(workbench, services.discovery));
-  quickAccess.register(namespaceProvider(workbench));
-  quickAccess.register(resourceProvider(workbench, services));
+  const { discovery } = services;
+  const searchable = searchChanges(workbench, discovery);
+  quickAccess.register(listProvider(workbench, discovery, searchable));
+  quickAccess.register(namespaceProvider(workbench, discovery, searchable));
+  quickAccess.register(resourceProvider(workbench, services, searchable));
   [
     { id: "k8s.list.open", title: "Open Resource List…", prefix: ":" },
     { id: "k8s.namespace.select", title: "Select Namespace…", prefix: "ns " },
@@ -116,7 +123,11 @@ export function registerKube(workbench: Workbench): void {
       workbench.spaces.get(space)?.contexts.length === 1
         ? homeUri({ space })
         : undefined,
-    component: ({ uri }) => <Home uri={uri} services={services} />,
+    component: ({ uri }) => (
+      <ClusterLine uri={uri}>
+        <Home uri={uri} services={services} />
+      </ClusterLine>
+    ),
   });
   editors.register({
     kind: LIST_KIND,
@@ -128,7 +139,11 @@ export function registerKube(workbench: Workbench): void {
     scope: (uri) => listScope(services.discovery, uri),
     scopeChanges: services.discovery.changes,
     icon: ListIcon,
-    component: ({ uri }) => <ListEditor uri={uri} services={services} />,
+    component: ({ uri }) => (
+      <ClusterLine uri={uri}>
+        <ListEditor uri={uri} services={services} />
+      </ClusterLine>
+    ),
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
   });
   editors.register({
@@ -138,7 +153,11 @@ export function registerKube(workbench: Workbench): void {
     scope: (uri) => listScope(services.discovery, uri),
     scopeChanges: services.discovery.changes,
     icon: ListIcon,
-    component: ({ uri }) => <ListEditor uri={uri} services={services} />,
+    component: ({ uri }) => (
+      <ClusterLine uri={uri}>
+        <ListEditor uri={uri} services={services} />
+      </ClusterLine>
+    ),
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
   });
   editors.register({
@@ -152,7 +171,11 @@ export function registerKube(workbench: Workbench): void {
     titleEndTells: true,
     tooltip: (uri) => paths.release(uri.href),
     icon: ({ className }) => <ShipWheel className={className} />,
-    component: ({ uri }) => <ReleaseEditor uri={uri} services={services} />,
+    component: ({ uri }) => (
+      <ClusterLine uri={uri}>
+        <ReleaseEditor uri={uri} services={services} />
+      </ClusterLine>
+    ),
   });
 
   const objectTabs = new ObjectTabs();
@@ -164,18 +187,20 @@ export function registerKube(workbench: Workbench): void {
     tooltip: (uri) => paths.object(uri.href),
     icon: ObjectIcon,
     component: ({ uri }) => (
-      <ObjectEditor
-        uri={uri}
-        discovery={services.discovery}
-        connections={services.connections}
-        overviews={services.overviews}
-        pages={services.pages}
-        tabs={objectTabs}
-        edits={services.edits}
-        marks={services.marks}
-        capabilities={services.capabilities}
-        fullPages={fullPages}
-      />
+      <ClusterLine uri={uri}>
+        <ObjectEditor
+          uri={uri}
+          discovery={services.discovery}
+          connections={services.connections}
+          overviews={services.overviews}
+          pages={services.pages}
+          tabs={objectTabs}
+          edits={services.edits}
+          marks={services.marks}
+          capabilities={services.capabilities}
+          fullPages={fullPages}
+        />
+      </ClusterLine>
     ),
   });
 
@@ -332,17 +357,134 @@ function registerSpaceStatus(
   let counts = new Map<string, Trouble>();
   const countAnew = followTrouble(workbench, (next) => {
     counts = next;
+    settle();
     changes.emit();
   });
+  const outages = new Map<string, { lostAt: number; since: number }>();
   const forget = (space: string) => {
+    outages.delete(space);
     counts.delete(space);
+    if (said?.space === space) said = undefined;
     changes.emit();
+  };
+  // Marks when the active cluster was first lost, and when the last of what
+  // was read of it stopped being newer, until nothing is lost and a view says
+  // that what it holds still comes.
+  const mark = () => {
+    const space = workbench.spaces.active?.id;
+    if (space === undefined) return;
+    if (failureOf(discovery.last(space)) || connections.lost(space)) {
+      const lostAt = outages.get(space)?.lostAt ?? Date.now();
+      const since = Math.max(lostAt, connections.stopped(space) ?? 0);
+      outages.set(space, { lostAt, since });
+    } else if (connections.comes(space)) outages.delete(space);
   };
   workbench.spaces.onClose(forget);
   discovery.onMoved((space) => {
     forget(space);
     countAnew();
   });
+  const stands = (space: string): SpaceConnection => {
+    const last = discovery.last(space);
+    const active = workbench.spaces.active?.id === space;
+    const version = discovery.version(space)?.gitVersion;
+    const trouble = counts.get(space);
+    const counted = trouble?.state === "counted";
+    const failed = failureOf(last);
+    const failure = failed && (active || !counted) ? failed : undefined;
+    const pods = failure ? undefined : shownPods(workbench, services, space);
+    const unread = trouble?.state === "failed" && trouble.until === "nextRead";
+    const failing =
+      failure && (counted || unread) ? undefined : failingOf(trouble);
+    const known = {
+      ...(version !== undefined && { version }),
+      ...(pods ? podsStand(pods, trouble) : failing && { failing }),
+    };
+    if (!active) {
+      if (failure) return { ...unreached(failure), ...known };
+      return {
+        tone: "idle",
+        label: last ? "In the background" : "Not connected yet",
+        ...known,
+      };
+    }
+    const lost = connections.lost(space);
+    const cause = failure ?? lost?.error;
+    const reached = {
+      ...known,
+      ...(cause && { failure: cause }),
+      ...outages.get(space),
+    };
+    const { context, auth, asking } = workbench.credentials;
+    if (
+      // Those of the cluster left are followed for a moment more.
+      context === workbench.spaces.active.contexts[0] &&
+      asking &&
+      auth.state === "plugin" &&
+      auth.plugin.signsIn &&
+      auth.status.state === "running"
+    )
+      return {
+        tone: "warn",
+        label: "Signing in",
+        trouble: SIGNING_IN,
+        ...reached,
+      };
+    if (failure) return { ...unreached(failure), ...reached };
+    if (lost) return { ...lostWords(lost), ...reached };
+    const slow = discovery.slow(space);
+    if (last?.state !== "ready" || slow)
+      return {
+        tone: "warn",
+        label: "Connecting",
+        ...(slow && { trouble: "connecting" }),
+        ...reached,
+      };
+    return { tone: "ok", label: "Connected", ...reached };
+  };
+  const troubled = () => {
+    const space = workbench.spaces.active?.id;
+    if (space === undefined) return undefined;
+    const { failure, lostAt, since, ...card } = stands(space);
+    if (card.trouble === undefined) return undefined;
+    const code = card.trouble === SIGNING_IN ? undefined : failure?.code;
+    return { space, card, code };
+  };
+  const wordsOf = (at: ReturnType<typeof troubled>) =>
+    at && JSON.stringify([at.card.tone, at.card.label, at.card.trouble]);
+  // The active one's card while it says a trouble, which goes, or gives way to
+  // another, only once that has stood for a while: each try of credentials the
+  // cluster refuses takes the refusal back until the cluster answers.
+  let said: ReturnType<typeof troubled>;
+  let settling:
+    { wait: number; timer: ReturnType<typeof setTimeout> } | undefined;
+  const settle = () => {
+    const now = troubled();
+    const space = workbench.spaces.active?.id;
+    if (
+      space === undefined ||
+      said?.space !== space ||
+      wordsOf(said) === wordsOf(now)
+    ) {
+      clearTimeout(settling?.timer);
+      settling = undefined;
+      said = now;
+      return;
+    }
+    // A list that tries other credentials reconnects, with no word of why.
+    const says = now?.code !== undefined || now?.card.trouble === SIGNING_IN;
+    const wait = settlesIn(says, isRefusal(said.code) && outages.has(space));
+    if (settling?.wait === wait) return;
+    clearTimeout(settling?.timer);
+    settling = {
+      wait,
+      timer: setTimeout(() => {
+        settling = undefined;
+        said = troubled();
+        changes.emit();
+      }, wait),
+    };
+  };
   for (const source of [
     workbench.spaces.changes,
     workbench.sideBar.changes,
@@ -350,51 +492,34 @@ function registerSpaceStatus(
     connections.changes,
     statuses.changes,
     live.changes,
+    workbench.credentials.changes,
   ])
     source.subscribe(() => {
+      mark();
+      settle();
       changes.emit();
     });
   workbench.spaceStatus.register({
     changes,
     status: (space) => {
-      const last = discovery.last(space);
-      const active = workbench.spaces.active?.id === space;
-      const version = discovery.version(space)?.gitVersion;
-      const trouble = counts.get(space);
-      const counted = trouble?.state === "counted";
-      const failure =
-        last?.state === "failed" && (active || !counted)
-          ? last.error
-          : undefined;
-      const pods = failure ? undefined : shownPods(workbench, services, space);
-      const unread =
-        trouble?.state === "failed" && trouble.until === "nextRead";
-      const failing =
-        failure && (counted || unread) ? undefined : failingOf(trouble);
-      const known = {
-        ...(version !== undefined && { version }),
-        ...(pods ? podsStand(pods, trouble) : failing && { failing }),
+      const now = stands(space);
+      if (!settling || said?.space !== space) return now;
+      const { failure } = now;
+      return {
+        ...said.card,
+        ...(failure && { failure }),
+        ...outages.get(space),
       };
-      if (failure) return { ...unreached(failure), ...known };
-      if (!active)
-        return {
-          tone: "idle",
-          label: last ? "In the background" : "Not connected yet",
-          ...known,
-        };
-      const lost = connections.lost(space);
-      if (lost) return { ...lostWords(lost), ...known };
-      const slow = discovery.slow(space);
-      if (last?.state !== "ready" || slow)
-        return {
-          tone: "warn",
-          label: "Connecting",
-          ...(slow && { trouble: "connecting" }),
-          ...known,
-        };
-      return { tone: "ok", label: "Connected", ...known };
     },
   });
+}
+
+const SIGNING_IN = "signing in";
+
+/** Why discovery failed last, whether or not resources from before stand. */
+function failureOf(loaded: Loaded<unknown> | undefined): IpcError | undefined {
+  if (loaded?.state === "failed") return loaded.error;
+  return loaded?.state === "ready" ? loaded.failure : undefined;
 }
 
 const unreached = (error: ErrorLike): SpaceConnection => ({

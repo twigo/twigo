@@ -14,7 +14,7 @@ use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS};
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
-use crate::fake::Fake;
+use crate::fake::{Fake, switching};
 use crate::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use crate::request::Selectors;
 use crate::view::Shape;
@@ -702,6 +702,44 @@ async fn a_list_of_all_namespaces_weighs_its_share_only_once_the_cluster_takes_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_joins_the_pods_held_while_the_reviews_reject_the_credentials() {
+    let fake = cluster();
+    checkout(&fake);
+    for resource in ["pods", "replicasets", "deployments"] {
+        fake.allow(None, "list", resource);
+    }
+    let first = fake.clients_reaching(Budgets::default(), "one");
+    let (hub, switch) = switching(&first, fake.clients_reaching(Budgets::default(), "one"));
+    let listed = query("apps", "deployments", &[]);
+    let of = |group, resource| hub.rows(rows_of(&query(group, resource, &[])));
+    let rows = of("apps", "deployments").await.unwrap();
+    let pods = of("", "pods").await.unwrap();
+    let replica_sets = of("apps", "replicasets").await.unwrap();
+    let ready = async || {
+        for held in [&rows, &pods, &replica_sets] {
+            while held.state() != ViewState::Ready {
+                sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+    ready().await;
+    {
+        let mut state = fake.state();
+        state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
+        state.unauthorized.insert("/api/v1/namespaces".to_owned());
+    }
+    switch();
+    sleep(Duration::from_secs(1)).await;
+    ready().await;
+
+    let again = of("apps", "deployments").await.unwrap();
+    let mut list = Joined::spawn(fake, hub.clone(), Arc::clone(&first), again, &listed);
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_that_shows_rows_says_its_pods_are_not_read_until_the_cluster_takes_the_credentials()
 {
     let fake = cluster();
@@ -736,6 +774,52 @@ async fn a_list_that_shows_rows_says_its_pods_are_not_read_until_the_cluster_tak
     list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
         .await;
     assert_eq!(list.joined, Some(PodsJoin::Read));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_keeps_the_health_of_its_rows_while_the_cluster_rejects_the_credentials() {
+    let fake = cluster();
+    checkout(&fake);
+    let mut list = Joined::open(
+        fake,
+        Budgets::default(),
+        query("apps", "deployments", &[NAMESPACE]),
+    )
+    .await;
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+
+    list.fake.state().unauthorized.extend([
+        format!("/api/v1/namespaces/{NAMESPACE}/pods"),
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"),
+        format!("/apis/apps/v1/namespaces/{NAMESPACE}/deployments"),
+    ]);
+    list.fake.end_watches();
+    list.until(|list| {
+        list.status
+            == Some(ViewState::Stale {
+                cause: ViewState::Unauthorized.refusal(),
+            })
+    })
+    .await;
+    sleep(Duration::from_secs(5)).await;
+    let more = list.batches.try_recv();
+    assert!(more.is_err(), "it says nothing more: {more:?}");
+    assert_eq!(list.counted(), [("failing", 1), ("healthy", 1)]);
+    assert_eq!(list.joined, Some(PodsJoin::Read));
+    assert_eq!(list.total, 2);
+
+    for at in 0..2 {
+        pod(
+            &list.fake,
+            &format!("checkout-api-4-{at}"),
+            ("ReplicaSet", "checkout-api-4"),
+            "Running",
+        );
+    }
+    list.fake.state().unauthorized.clear();
+    list.until(counts_are(&[("healthy", 1), ("pending", 1)]))
+        .await;
 }
 
 #[tokio::test(start_paused = true)]

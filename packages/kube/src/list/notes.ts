@@ -1,4 +1,5 @@
 import {
+  refusal,
   showsRows,
   type Gvr,
   type Parts,
@@ -6,7 +7,11 @@ import {
   type ViewState,
 } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
-import { errorOneLine } from "@twigo/workbench";
+import {
+  errorOneLine,
+  isClusterFailure,
+  type ErrorLike,
+} from "@twigo/workbench";
 import { hasHealth } from "../columns";
 import { lostBy, lostIn } from "../connection";
 import { inText, singularTitle } from "../kinds";
@@ -30,16 +35,28 @@ export type NotesFold = (typeof NOTES_FOLDS)[number];
 export const isTrouble = ({ tone }: ListNote): boolean =>
   tone === "warn" || tone === "error";
 
+/** Whether a line over the view says it, where one is on screen. */
+const lineSays = (lined: boolean, cause: ErrorLike | undefined): boolean =>
+  lined && cause !== undefined && isClusterFailure(cause.code);
+
 /**
  * What a list says of itself before its filter (ARCHITECTURE 4.4), the worst
  * first: what keeps it from being whole or up to date, and what it leaves
- * out. What its body says in the rows' place it leaves to the body, and a
- * connection that is lost to the cluster's card.
+ * out. What its body says in the rows' place it leaves to the body, a
+ * connection that is lost to the cluster's card, and why its cluster is not
+ * read to the line over it, where `lined` says there is one.
  */
-export function listNotes(list: ListStatus, gvr: Gvr): readonly ListNote[] {
+export function listNotes(
+  list: ListStatus,
+  gvr: Gvr,
+  lined = false,
+): readonly ListNote[] {
   const shows = showsRows(list.status);
-  const state = stateNote(list, gvr);
-  const unread = shows ? unreadPods(list.joined) : undefined;
+  const state = stateNote(list, gvr, lined);
+  const { joined } = list;
+  const said =
+    joined !== null && "error" in joined && lineSays(lined, joined.error);
+  const unread = shows && !said ? unreadPods(joined) : undefined;
   return [
     ...(state ? [state] : shows ? leftOut(list) : []),
     ...(unread === undefined
@@ -48,14 +65,20 @@ export function listNotes(list: ListStatus, gvr: Gvr): readonly ListNote[] {
   ];
 }
 
-function stateNote(list: ListStatus, gvr: Gvr): ListNote | undefined {
-  const line = partsLine(toldParts(list, gvr));
+function stateNote(
+  list: ListStatus,
+  gvr: Gvr,
+  lined: boolean,
+): ListNote | undefined {
+  const line = partsLine(toldParts(list, gvr, lined));
   if (line) return line;
   const state = spoken(list);
   const says =
     state.state === "queued" ||
     (state.state === "syncing" && state.loaded > 0) ||
-    (state.state === "stale" && !lostIn(list, gvr));
+    (state.state === "stale" &&
+      !lostIn(list, gvr) &&
+      !lineSays(lined, state.cause));
   if (!says) return undefined;
   const cause = state.state === "stale" ? state.cause : undefined;
   return {
@@ -70,16 +93,29 @@ function stateNote(list: ListStatus, gvr: Gvr): ListNote | undefined {
  * connection keeps its rows, and the card says the connection; one that
  * connects along with the whole list shows as the skeleton.
  */
-function toldParts({ status, parts }: ListStatus, gvr: Gvr): Parts {
+function toldParts(
+  { status, parts }: ListStatus,
+  gvr: Gvr,
+  lined: boolean,
+): Parts {
   const connects = status.state === "connecting";
   return {
     ...parts,
-    unready: parts.unready.filter((part) =>
-      part.shown
-        ? part.state.state !== "relisting" && !lostBy(part.state, gvr)
-        : !connects || asSeen(part).state.state !== "connecting",
+    unready: parts.unready.filter(
+      (part) =>
+        !lineSays(lined, causeOf(part.state)) &&
+        (part.shown
+          ? part.state.state !== "relisting" && !lostBy(part.state, gvr)
+          : !connects || asSeen(part).state.state !== "connecting"),
     ),
   };
+}
+
+function causeOf(state: ViewState): ErrorLike | undefined {
+  if (state.state === "stale" || state.state === "connecting")
+    return state.cause;
+  if (state.state === "unauthorized") return refusal(state);
+  return state.state === "error" ? state.error : undefined;
 }
 
 /**

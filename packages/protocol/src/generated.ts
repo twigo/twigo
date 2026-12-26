@@ -3164,7 +3164,8 @@ export type ViewState = { "state": "queued" } | { "state": "connecting",
  */
 cause?: IpcError, } | { "state": "syncing", loaded: number, } | { "state": "ready" } | { "state": "relisting" } | { "state": "stale", 
 /**
- * The last failure that may pass, which each retry meets.
+ * The last failure that may pass, which each retry meets:
+ * `server.unauthorized` for rejected credentials.
  */
 cause?: IpcError, } | { "state": "forbidden", verb: string, resource: string, } | { "state": "unauthorized" } | { "state": "error", error: IpcError, };
 
@@ -3298,6 +3299,7 @@ export type Commands = {
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };
+  context_retry: { request: string; response: null; message: null };
   context_sign_in: { request: string; response: null; message: null };
   context_sign_in_cancel: { request: string; response: null; message: null };
   exec_review: { request: null; response: ExecReview; message: null };

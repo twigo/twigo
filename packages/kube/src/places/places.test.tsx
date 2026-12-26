@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import { createFake, wire, type FakeBackend } from "@twigo/protocol/testing";
 import type { PlaceGroup } from "@twigo/workbench";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { kubeWorkbench } from "../../test/fake";
@@ -89,16 +89,19 @@ test("while the cluster's kinds are on their way the places that need none are t
   }
 });
 
-test("kinds that could not be read say why under the rows", async () => {
+test.each([
+  ["say why under the rows", "server.unavailable", true],
+  [
+    "leave what keeps every request from the cluster to the line over its views",
+    "connect.refused",
+    false,
+  ],
+] as const)("kinds that could not be read %s", async (_, code, said) => {
   const fake = createFake();
   fake.reply("resources_watch", (_space, stream) => {
     stream.push({
       state: "failed",
-      error: {
-        code: "connect.refused",
-        kind: "unavailable",
-        message: "the server did not answer",
-      },
+      error: wire(code, "the server did not answer"),
     });
     return null;
   });
@@ -107,7 +110,9 @@ test("kinds that could not be read say why under the rows", async () => {
     .current;
   expect(groups).toEqual([]);
   const shown = render(<>{notice}</>, { wrapper: inWorkbench(workbench) });
-  expect(shown.container.textContent).toContain("the server did not answer");
+  expect(
+    shown.container.textContent.includes("the server did not answer"),
+  ).toBe(said);
 });
 
 test("each kind the cluster serves comes under its caption, open but Storage and Access Control, with its icon or its letter and the word that types it", async () => {

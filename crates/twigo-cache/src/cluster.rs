@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
 use tokio::time::Instant;
 
 use twigo_ipc::{Access, IpcError, ViewState};
@@ -63,6 +65,8 @@ type Review = Shared<BoxFuture<'static, Result<bool, Failure>>>;
 #[derive(Default)]
 pub(crate) struct Cluster {
     facts: Mutex<Facts>,
+    /// The person cuts short the pauses of what all namespaces come to.
+    now: Notify,
 }
 
 #[derive(Default)]
@@ -84,6 +88,15 @@ struct Facts {
 }
 
 impl Cluster {
+    pub fn retry_now(&self) {
+        self.now.notify_waiters();
+    }
+
+    /// Until the person asks again at once.
+    pub fn retried(&self) -> Notified<'_> {
+        self.now.notified()
+    }
+
     /// Whether a list of the group-version asks for a stream: until one
     /// failed to give it (ARCHITECTURE 3.2, "Initial list").
     pub fn streams(&self, clients: &Clients, group: &str, version: &str) -> bool {

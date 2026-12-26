@@ -10,6 +10,7 @@ import {
 } from "@twigo/ui";
 import {
   useChanges,
+  useClusterLine,
   useScopeKeys,
   useWorkbench,
   type EditorProps,
@@ -19,7 +20,7 @@ import {
   type Asked,
   type Capabilities,
 } from "../capabilities";
-import { lostBy, useLost, type Connections } from "../connection";
+import { heldBy, lostBy, useLost, type Connections } from "../connection";
 import {
   hasStatusSubresource,
   servedAs,
@@ -162,11 +163,14 @@ function ObjectPage({
     },
     visible,
   );
+  const holds = heldBy(snapshot.status);
   useLost(
     connections,
     input?.space ?? "",
     visible && input ? lostBy(snapshot.status, input.gvr) : undefined,
+    visible && holds === "live",
   );
+  useClusterLine(holds);
   const reveal = useSecretReveal(id);
   const page = tab === "overview";
   const filtered = useFiltered(pages, uri) && page;

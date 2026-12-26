@@ -1,4 +1,4 @@
-//! One retry of a request the server never processed (ARCHITECTURE 3.2).
+//! Retries of a request the server never processed (ARCHITECTURE 3.2).
 //! RFC 9113 8.7 lets a client retry those, whatever their method: streams
 //! above the last one a GOAWAY names, and streams refused with
 //! REFUSED_STREAM. hyper retries neither.
@@ -13,6 +13,11 @@ use kube::client::Body;
 use tower::{BoxError, Layer, Service, ServiceExt};
 
 use crate::errors::find;
+
+/// How often a request goes again on a new connection after a GOAWAY. The API
+/// server closes the connection of each credential it rejects, so requests
+/// that go together may meet a few in a row.
+const AFTER_GOAWAY: usize = 5;
 
 #[derive(Clone, Copy)]
 pub struct RetryLayer;
@@ -47,13 +52,16 @@ where
     fn call(&mut self, request: Request<Body>) -> Self::Future {
         let inner = self.0.clone();
         Box::pin(async move {
-            let again = copy(&request);
-            match inner.clone().oneshot(request).await.map_err(Into::into) {
-                Err(error) if unprocessed(&*error) => match again {
-                    Some(request) => inner.oneshot(request).await.map_err(Into::into),
-                    None => Err(error),
-                },
-                done => done,
+            let mut request = request;
+            let mut tried = 0;
+            loop {
+                let again = copy(&request);
+                let error = match inner.clone().oneshot(request).await.map_err(Into::into) {
+                    Err(error) if tried < retries(&*error) => error,
+                    done => return done,
+                };
+                request = again.ok_or(error)?;
+                tried += 1;
             }
         })
     }
@@ -71,12 +79,14 @@ pub(super) fn copy(request: &Request<Body>) -> Option<Request<Body>> {
     Some(copy)
 }
 
-/// h2 gives the GOAWAY as their error only to the streams above its last
-/// stream id, whatever its code, and to those opened after it; the streams
-/// below run on until they end or the connection closes under them.
-fn unprocessed(error: &(dyn std::error::Error + 'static)) -> bool {
-    find::<h2::Error>(error).is_some_and(|h2| {
-        h2.is_remote()
-            && (h2.is_go_away() || (h2.is_reset() && h2.reason() == Some(Reason::REFUSED_STREAM)))
-    })
+/// How often a request that failed so may go again: never, unless the server
+/// did not process it. h2 gives the GOAWAY as their error only to the streams
+/// above its last stream id, whatever its code, and to those opened after it;
+/// the streams below run on until they end or the connection closes under them.
+fn retries(error: &(dyn std::error::Error + 'static)) -> usize {
+    match find::<h2::Error>(error).filter(|h2| h2.is_remote()) {
+        Some(h2) if h2.is_go_away() => AFTER_GOAWAY,
+        Some(h2) if h2.is_reset() && h2.reason() == Some(Reason::REFUSED_STREAM) => 1,
+        _ => 0,
+    }
 }
