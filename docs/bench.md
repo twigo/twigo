@@ -1155,5 +1155,5 @@ Measured on 2026-11-07 with WebKit 22625.2.8.11.9, on the commits before a row's
 - **What the runs on the fixture left open and what the bench does not measure**, 200,000 pods, a WAN, a Linux desktop, a slower machine and a 120 Hz display: each with its reason in [TODO](../TODO.md).
 - **CI, with the release work.**
   The harness needs a logged-in, unlocked GUI session; whether GitHub's macOS runners give one is not verified.
-  Linux needs the sampler's WebKitGTK branch and a display, as `bench/ipc/linux.sh` gets from Xvfb in Docker, whose numbers say nothing about a Linux desktop.
+  Linux needs the sampler's WebKitGTK branch and a display; under Xvfb in Docker its numbers would say nothing about a Linux desktop.
   A workflow would build once, run the harness per pod count, fail when it fails, and keep `report.json` as an artifact.

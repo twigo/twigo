@@ -4,15 +4,6 @@ members = [
     "apps/desktop/src-tauri",
     "apps/devhost",
     "bench/harness",
-    "bench/ipc",
-    "bench/ipc/brownfield",
-    "bench/ipc/isolation",
-    "crates/*",
-]
-default-members = [
-    "apps/desktop/src-tauri",
-    "apps/devhost",
-    "bench/harness",
     "crates/*",
 ]
 
@@ -30,7 +21,6 @@ publish = false
 
 [workspace.dependencies]
 twigo-apply = { path = "crates/twigo-apply" }
-twigo-bench-ipc = { path = "bench/ipc" }
 twigo-cache = { path = "crates/twigo-cache" }
 twigo-commands = { path = "crates/twigo-commands" }
 twigo-core = { path = "crates/twigo-core" }
