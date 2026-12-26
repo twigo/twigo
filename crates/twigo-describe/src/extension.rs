@@ -120,7 +120,11 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                 } else {
                     format!("{}.{}", read.resource, read.group)
                 };
-                unavailable.push(trouble(kind, &format!("read {resource}"), message));
+                unavailable.push(trouble(
+                    kind,
+                    &format!("could not read {resource}"),
+                    message,
+                ));
                 Vec::new()
             }
         };
@@ -150,10 +154,12 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
         });
     }
     described.findings.append(&mut unavailable);
-    described.findings.extend(page.faults.iter().map(|fault| {
-        let at = fault.at.as_deref().unwrap_or("overview");
-        trouble(kind, &format!("say `{at}`"), &fault.message)
-    }));
+    if !page.faults.is_empty() {
+        let faults: Vec<String> = page.faults.iter().map(ToString::to_string).collect();
+        described
+            .findings
+            .push(trouble(kind, "failed on this object", &faults.join("\n")));
+    }
     described
         .sections
         .extend(page.sections.into_iter().map(|said| {
@@ -203,13 +209,10 @@ pub(crate) fn distinct(added: &mut [Section], page: &[Section]) {
 }
 
 /// A warning of what the extension of `kind` could not do.
-fn trouble(kind: &Kind, could_not: &str, message: &str) -> Finding {
+fn trouble(kind: &Kind, what: &str, message: &str) -> Finding {
     Finding {
         tone: Tone::Warning,
-        title: format!(
-            "The {} extension could not {could_not}",
-            kind.extension_title
-        ),
+        title: format!("The {} extension {what}", kind.extension_title),
         detail: Vec::new(),
         message: Some(message.to_owned()),
         logs: None,

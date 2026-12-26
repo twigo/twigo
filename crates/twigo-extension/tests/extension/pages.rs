@@ -67,12 +67,14 @@ fn what_is_computed_reads_as_text() {
 #[test]
 fn what_fails_is_left_out_and_said_where_it_is() {
     let page = page(
-        "overview:\n  vitals:\n    - { label: A, value: \"${object.missing}\" }\n    - { label: B, value: 2 }\n  findings:\n    - { when: \"${object.name}\", tone: warning, title: C }\n  sections:\n    - title: D\n      summary: \"${object.missing}\"\n      fields:\n        - { label: E, value: { code: \"${object.missing}\" } }\n        - { label: F, value: 1 }",
+        "overview:\n  vitals:\n    - { label: A, value: \"${object.missing}\" }\n    - { label: B, value: 2 }\n  findings:\n    - { when: \"${object.name}\", tone: warning, title: C }\n  sections:\n    - title: D\n      summary: \"${object.missing}\"\n      fields:\n        - { label: E, value: { code: \"${object.missing}\" } }\n        - { label: F, value: 1 }\n    - { title: G, fields: [{ label: H, value: \"${object.missing}\" }] }",
         &json!({"name": "a"}),
     );
     assert_eq!(values(&page), texts(["2"]).iter().collect::<Vec<_>>());
     assert_eq!(page.findings, []);
-    let section = &page.sections[0];
+    let [section] = &page.sections[..] else {
+        panic!("a section with no field left goes: {:?}", page.sections);
+    };
     assert_eq!(section.summary, None);
     assert!(matches!(&section.body, Body::Fields(fields) if fields.len() == 1));
     assert_eq!(
@@ -82,6 +84,7 @@ fn what_fails_is_left_out_and_said_where_it_is() {
             "overview.findings[0].when",
             "overview.sections[0].summary",
             "overview.sections[0].fields[0].value.code",
+            "overview.sections[1].fields[0].value",
         ]
     );
 }
@@ -306,7 +309,7 @@ fn a_map_that_is_no_value_is_a_fault() {
 
 #[test]
 fn a_tone_may_be_nothing_on_a_section() {
-    let fields = "overview:\n  sections:\n    - { title: A, tone: \"${object.n > 1 ? 'danger' : ''}\", fields: [] }";
+    let fields = "overview:\n  sections:\n    - { title: A, tone: \"${object.n > 1 ? 'danger' : ''}\", fields: [{ label: B, value: 1 }] }";
     for (n, tone) in [(1, None), (2, Some(Severity::Danger))] {
         let page = page(fields, &json!({"n": n}));
         assert_eq!((page.sections[0].tone, page.faults), (tone, vec![]));

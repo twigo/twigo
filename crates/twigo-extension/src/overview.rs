@@ -202,12 +202,18 @@ impl Section {
                 .flatten()
         });
         let body = match &self.body {
-            Body::Fields(fields) => page::Body::Fields(evaluation.entries(
-                fields,
-                item,
-                &format!("{at}.fields"),
-                |evaluation, field, item, at| field.read(evaluation, item, at, namespace),
-            )),
+            Body::Fields(fields) => {
+                let fields = evaluation.entries(
+                    fields,
+                    item,
+                    &format!("{at}.fields"),
+                    |evaluation, field, item, at| field.read(evaluation, item, at, namespace),
+                );
+                if fields.is_empty() {
+                    return None;
+                }
+                page::Body::Fields(fields)
+            }
             Body::Table { columns, rows } => page::Body::Table(table(
                 evaluation,
                 columns,

@@ -3123,7 +3123,7 @@ It is a folder of declarations in `~/.config/twigo/extensions`, and what it has 
 | `variables`, `overview` | The object, the lists read and the time                           | The page's sentence, vitals, findings and sections, after the describer's or before the generic ones (4.3), for the window and for an agent alike (6.6) |
 
 - **A failure stays in its place.**
-  An expression that fails on an object is a warning finding that names its place in the file and quotes the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list says how many and why.
+  The expressions of an extension that fail on an object are one warning finding, a line each with the place in the file and the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list says how many and why.
   A rule that ran out of its budget is not asked again for that list until the extension changes.
 - **Another version of the kind** than those its expressions were written for gets the page Twigo has without the extension, whose Summary, or Metadata where the core describes the kind, says so, and no health.
 - **An agent** gets what the object's page shows, evaluated over the object and lists as they are masked for it (6.6), so an expression cannot carry a value past the masks.

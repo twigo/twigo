@@ -213,8 +213,8 @@ fn a_kind_without_a_describer_takes_the_extensions_page_first() {
         (fault.tone, fault.title.as_str(), fault.message.as_deref()),
         (
             Tone::Warning,
-            "The Widgets extension could not say `overview.findings[1].title`",
-            Some("No such key: missing"),
+            "The Widgets extension failed on this object",
+            Some("overview.findings[1].title: No such key: missing"),
         )
     );
 
@@ -349,7 +349,7 @@ fn extensions_that_speak_of_one_kind_add_up_and_the_first_by_name_says_the_sente
             name,
             name,
             &format!(
-                "- group: example.com\n  kind: Widget\n  resource: widgets\n  versions: [v1]\n  overview:\n    sentence: {sentence}\n    findings:\n      - {{ tone: warning, title: {sentence} }}\n    sections:\n      - {{ title: Same, fields: [] }}\n      - {{ title: same, fields: [] }}"
+                "- group: example.com\n  kind: Widget\n  resource: widgets\n  versions: [v1]\n  overview:\n    sentence: {sentence}\n    findings:\n      - {{ tone: warning, title: {sentence} }}\n    sections:\n      - {{ title: Same, fields: [{{ label: A, value: 1 }}] }}\n      - {{ title: same, fields: [{{ label: A, value: 1 }}] }}"
             ),
         )
     };

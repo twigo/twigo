@@ -205,6 +205,7 @@ overview:
   What is under way and not wrong belongs in a section.
 - `sections`: each a `title`, an optional `summary` beside it, an optional `tone`, and either `fields` (a list of `label` and `value`) or a `table`.
   A table's `rows` are a list of entries with `cells`, or one expression that gives a list of rows.
+  A section with no field left is not shown, while a table with no rows keeps its columns.
 
 The object's own spec and status follow whatever the extension says.
 

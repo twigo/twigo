@@ -172,13 +172,13 @@ async fn an_open_object_says_what_the_set_in_use_says_of_its_kind() {
     page.take(vec![widgets("gadgets: ${lists.gadgets.size()}")]);
     page.until(|overview| said(overview) == "gadgets: 2").await;
 
-    let could_not = "The widgets extension could not say `overview.sentence`";
+    let failed = "The widgets extension failed on this object";
     page.take(vec![widgets("${object.spec.missing}")]);
-    page.until(|overview| found(overview) == [could_not]).await;
+    page.until(|overview| found(overview) == [failed]).await;
     page.take(vec![widgets("${lists.gadgets.size()}")]);
     page.until(|overview| found(overview).is_empty()).await;
     page.take(vec![widgets("${lists.range(1000000).all(i, i >= 0)}")]);
-    page.until(|overview| found(overview) == [could_not]).await;
+    page.until(|overview| found(overview) == [failed]).await;
 
     page.take(Vec::new());
     let gone = page.until(|overview| found(overview).is_empty()).await;
