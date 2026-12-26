@@ -19,6 +19,7 @@ import {
   cause,
   context,
   createFake,
+  extensions,
   listBatch,
   REPORT,
   RESOURCES,
@@ -30,7 +31,7 @@ import {
 import { withScreenSize } from "@twigo/ui/testing";
 import { carriesCode, tabOf, tabsIn } from "@twigo/workbench/testing";
 import { POD_STATUSES, POD_TOTAL } from "../../test/cluster";
-import { mountKube } from "../../test/fake";
+import { mountKube, spoken, used } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { useFits } from "../object/pageStage";
 import { podsUnread } from "./attention";
@@ -524,6 +525,41 @@ test("the home lists the space's recent editors, each opening again", async () =
   fireEvent.click(within(recent).getByRole("button", { name: /^Pods/ }));
   await settle(2);
   expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
+});
+
+test("a recent list is called as an extension places its kind, whatever it was called when it was open", async () => {
+  const fake = counting();
+  const workbench = await mountKube(fake);
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      recent: [
+        {
+          uri: "twigo://prod-eu/list/kwok.x-k8s.io/v1alpha1/stages",
+          title: "Scenes",
+        },
+      ],
+    }));
+  });
+  await settle(2);
+  const recent = () =>
+    within(screen.getByRole("region", { name: "Recent" })).getByRole("button")
+      .textContent;
+  expect(recent()).toContain("Stages");
+  act(() => {
+    fake.stream("extensions_watch").push(
+      extensions(
+        used("simulation", [
+          spoken("kwok.x-k8s.io", "Stage", "stages", {
+            group: "Simulation",
+            title: "Acts",
+          }),
+        ]),
+      ),
+    );
+  });
+  await settle(2);
+  expect(recent()).toContain("Acts");
 });
 
 test("a recent editor has its tab's icon, a list's by its kind and a page's its own", async () => {

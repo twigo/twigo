@@ -289,14 +289,10 @@ test("a list says how many of its rows an extension could not tell the health of
       );
     });
     await settle();
-    return screen.getAllByRole("status").map((each) => each.textContent);
+    return screen.queryAllByText(/^Health unknown/)[0]?.textContent;
   };
-  expect(await said(3)).toContainEqual(
-    expect.stringContaining("Health unknown for 3 rows"),
-  );
-  expect(await said(0)).not.toContainEqual(
-    expect.stringContaining("Health unknown"),
-  );
+  expect(await said(3)).toBe("Health unknown for 3 rows");
+  expect(await said(0)).toBeUndefined();
 });
 
 test("All on a list whose URI picks a health asks for every row", async () => {

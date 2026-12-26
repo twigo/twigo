@@ -51,7 +51,7 @@ import {
   type ColumnRule,
 } from "../columns";
 import { heldIn, lostIn, useLost } from "../connection";
-import { inText, isPods, singularTitle } from "../kinds";
+import { inWords, isPods } from "../kinds";
 import { refResource } from "../object/useObject";
 import { groupedBy } from "../presets";
 import { rowState } from "../rowState";
@@ -675,7 +675,7 @@ function Grid({
     return (
       <ViewStatus
         status={snapshot.status}
-        what={inText(title)}
+        what={inWords(resource)}
         onRetry={onRetry}
         {...(resource.namespaced &&
           query.namespaces.length === 0 && {
@@ -748,7 +748,7 @@ function Grid({
         <GroupHeader
           group={group}
           gvr={gvr}
-          what={group.rows === 1 ? singularTitle(resource.kind) : inText(title)}
+          what={inWords(resource, group.rows)}
         />
       )}
       onToggle={(id) => {
@@ -832,8 +832,7 @@ function Grid({
       waiting={waitingLine(snapshot.status)}
       empty={
         <EmptyList
-          gvr={gvr}
-          title={title}
+          resource={resource}
           space={input.space}
           scope={resource.namespaced ? query.namespaces : []}
           parts={snapshot.parts}

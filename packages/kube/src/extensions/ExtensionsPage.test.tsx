@@ -154,6 +154,14 @@ test("with none installed the page says where they go and how to write one, and 
   expect(content.queryByText("No extension is installed")).toBeNull();
 });
 
+test("where the folder could not be read the page says so, not that none is installed", async () => {
+  const fake = createFake();
+  fake.refuse("extensions_watch", "internal.panic");
+  const { content } = await page(fake);
+  expect(content.getByText(/internal\.panic/)).toBeDefined();
+  expect(content.queryByText("No extension is installed")).toBeNull();
+});
+
 test("with no space open the command says it needs one and offers to show the folder", async () => {
   const warning = vi.spyOn(notify, "warning");
   const fake = createFake();

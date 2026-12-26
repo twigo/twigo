@@ -69,11 +69,8 @@ export function pinnedPlaces(services: ListServices) {
           places: pins.map(({ uri, title, detail }): Place => {
             const input = parseListUri(uri);
             const gvr = input?.gvr;
-            // The title the pin was made with stands until the kind's own is known.
-            const resource =
-              input && extensions.current && servedAs(served, input.gvr);
-            const label = resource
-              ? extensions.title(resource.gvr, resource.kind)
+            const label = gvr
+              ? extensions.listTitle(gvr, served, title)
               : title;
             const list = counted.find(({ id }) => id === uri);
             const tally =

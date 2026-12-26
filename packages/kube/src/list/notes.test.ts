@@ -4,6 +4,7 @@ import {
   type Gvr,
   type Parts,
   type PartState,
+  type Resource,
   type ViewState,
 } from "@twigo/protocol";
 import { wire } from "@twigo/protocol/testing";
@@ -167,7 +168,7 @@ test("a list of every namespace that may not read some says of how many it is", 
   );
 });
 
-test("rows whose health an extension could not tell are counted in amber, before what a list only leaves out, until every row is told", () => {
+test("rows whose health an extension could not tell are counted, before what a list only leaves out, until every row is told", () => {
   const healthUnread = {
     rows: 3,
     extension: "Cluster API",
@@ -177,7 +178,6 @@ test("rows whose health an extension could not tell are counted in amber, before
   expect(says({ healthUnread, parts })).toEqual([
     {
       text: "Health unknown for 3 rows",
-      tone: "warn",
       tooltip: "Cluster API: no such key: phase",
     },
     expect.objectContaining({ text: "1 of 12 namespaces" }),
@@ -217,9 +217,21 @@ test("pods the cluster refused are named by its words", () => {
   );
 });
 
-test("the rows are counted in the kind's words, one by what discovery calls it, and not where the list's health counts them", () => {
+test("the rows are counted in the kind's words, not in the list's title, and not where the list's health counts them", () => {
+  const resource = (gvr: Gvr, kind: string): Resource => ({
+    gvr,
+    kind,
+    singular: "",
+    shortNames: [],
+    subresources: [],
+    namespaced: true,
+  });
+  const CONFIG_MAPS = { group: "", version: "v1", resource: "configmaps" };
   const maps = (rest: Partial<ListStatus>) =>
-    rowsOf(list({ title: "Config Maps", ...rest }), "ConfigMap");
+    rowsOf(
+      list({ title: "Settings", ...rest }),
+      resource(CONFIG_MAPS, "ConfigMap"),
+    );
   expect(maps({ total: 5000 })).toEqual({
     total: "5,000",
     things: "config maps",
@@ -229,7 +241,7 @@ test("the rows are counted in the kind's words, one by what discovery calls it, 
   expect(
     rowsOf(
       list({ columns: [{ name: "Health", kind: "health", priority: 1 }] }),
-      "Pod",
+      resource(PODS, "Pod"),
     ),
   ).toBeUndefined();
 });

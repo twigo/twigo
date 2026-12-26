@@ -35,7 +35,12 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { isHelmList, type ExtensionPlace, type Gvr } from "@twigo/protocol";
+import {
+  isHelmList,
+  type ExtensionPlace,
+  type Gvr,
+  type Resource,
+} from "@twigo/protocol";
 
 /** Lucide icons for the built-in kinds, by resource (ARCHITECTURE 4.9). */
 export const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -273,12 +278,22 @@ const kindWords = (kind: string) =>
   kind.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(" ");
 
 /** A title inside a sentence: lower case, but for Helm, a name. */
-export const inText = (title: string): string =>
+const inText = (title: string): string =>
   title.toLowerCase().replace(/^helm\b/, "Helm");
 
-/** One object of a kind as its list's title says the kind: `NetworkPolicy` → `network policy`. */
+/** One object of a kind: `NetworkPolicy` → `network policy`. */
 export const singularTitle = (kind: string): string =>
   inText(kindWords(kind).join(" "));
+
+/**
+ * Objects of a kind inside a sentence, `network policies`, in the kind's own
+ * words whatever title an extension gives it: one and many are then named alike.
+ */
+export const inWords = (
+  { kind, gvr }: Pick<Resource, "kind" | "gvr">,
+  count?: number,
+): string =>
+  count === 1 ? singularTitle(kind) : inText(pluralTitle(kind, gvr.resource));
 
 /**
  * A list's title from its kind's words and its resource, the plural that

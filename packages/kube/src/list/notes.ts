@@ -4,6 +4,7 @@ import {
   type Gvr,
   type Parts,
   type PodsJoin,
+  type Resource,
   type ViewState,
 } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
@@ -14,7 +15,7 @@ import {
 } from "@twigo/workbench";
 import { hasHealth } from "../columns";
 import { lostBy, lostIn } from "../connection";
-import { inText, singularTitle } from "../kinds";
+import { inWords } from "../kinds";
 import { stateLabel, stateTone, type ListStatus } from "./listStatus";
 import { asSeen, partsLine } from "./partsLine";
 import { namespaceWords } from "./scope";
@@ -41,10 +42,10 @@ const lineSays = (lined: boolean, cause: ErrorLike | undefined): boolean =>
 
 /**
  * What a list says of itself before its filter (ARCHITECTURE 4.4), the worst
- * first: what keeps it from being whole or up to date, what it cannot tell,
- * and what it leaves out. What its body says in the rows' place it leaves to the body, a
- * connection that is lost to the cluster's card, and why its cluster is not
- * read to the line over it, where `lined` says there is one.
+ * first: what keeps it from being whole or up to date, whose health it cannot
+ * tell, and what it leaves out. What its body says in the rows' place it
+ * leaves to the body, a connection that is lost to the cluster's card, and why
+ * its cluster is not read to the line over it, where `lined` says there is one.
  */
 export function listNotes(
   list: ListStatus,
@@ -58,12 +59,13 @@ export function listNotes(
     joined !== null && "error" in joined && lineSays(lined, joined.error);
   const unread = shows && !said ? unreadPods(joined) : undefined;
   return [
-    ...(state ? [state] : shows ? leftOut(list) : []),
+    ...(state ? [state] : []),
     ...(shows ? unknownHealth(list) : []),
+    ...(shows && !state ? leftOut(list) : []),
     ...(unread === undefined
       ? []
       : [{ text: "Pods not read", tooltip: unread }]),
-  ].sort((a, b) => Number(isTrouble(b)) - Number(isTrouble(a)));
+  ];
 }
 
 function stateNote(
@@ -145,7 +147,6 @@ function unknownHealth({ healthUnread }: ListStatus): ListNote[] {
   return [
     {
       text: `Health unknown for ${rows.toLocaleString("en")} ${rows === 1 ? "row" : "rows"}`,
-      tone: "warn",
       tooltip: `${extension}: ${message}`,
     },
   ];
@@ -172,15 +173,14 @@ export interface RowCount {
   readonly things: string;
 }
 
-/** The rows of a list whose health does not count them; `kind` is what discovery calls one. */
+/** The rows of a list whose health does not count them. */
 export function rowsOf(
-  { status, title, total, columns }: ListStatus,
-  kind: string | undefined,
+  { status, total, columns }: ListStatus,
+  resource: Resource,
 ): RowCount | undefined {
   if (!showsRows(status) || hasHealth(columns)) return undefined;
   return {
     total: total.toLocaleString("en"),
-    things:
-      total === 1 && kind !== undefined ? singularTitle(kind) : inText(title),
+    things: inWords(resource, total),
   };
 }

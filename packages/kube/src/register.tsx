@@ -136,9 +136,16 @@ export function registerKube(workbench: Workbench): void {
   });
   editors.register({
     kind: LIST_KIND,
-    title: (uri) => {
-      const resource = parseListUri(uri.href)?.gvr.resource ?? uri.href;
-      return resource.charAt(0).toUpperCase() + resource.slice(1);
+    title: ({ href }) => {
+      const input = parseListUri(href);
+      if (!input) return href;
+      const { gvr, space } = input;
+      const found = services.discovery.last(space);
+      return services.extensions.listTitle(
+        gvr,
+        found?.state === "ready" ? found.value : [],
+        gvr.resource.charAt(0).toUpperCase() + gvr.resource.slice(1),
+      );
     },
     tooltip: (uri) => paths.list(uri.href),
     scope: (uri) => listScope(services.discovery, uri),

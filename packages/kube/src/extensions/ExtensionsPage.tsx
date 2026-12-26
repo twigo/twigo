@@ -15,6 +15,7 @@ import {
 } from "@twigo/workbench";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
+import { ViewStatus } from "../ViewStatus";
 
 const REFERENCE = "https://github.com/twigo/twigo/blob/main/docs/extensions.md";
 
@@ -65,7 +66,13 @@ export function ExtensionsPage({
             </Button>
           )}
         </div>
-        {set?.installed.length === 0 && (
+        {extensions.failure && (
+          <ViewStatus
+            status={{ state: "error", error: extensions.failure }}
+            what="extensions"
+          />
+        )}
+        {set?.installed.length === 0 && !extensions.failure && (
           <EmptyState
             icon={Blocks}
             title="No extension is installed"
@@ -84,7 +91,9 @@ export function ExtensionsPage({
               </LinkButton>
             }
           >
-            <p className="font-mono text-xs text-support">{set.folder}</p>
+            <p className="font-mono text-xs wrap-anywhere text-support">
+              {set.folder}
+            </p>
           </EmptyState>
         )}
         {set && set.installed.length > 0 && (
@@ -121,7 +130,7 @@ function Installed({
   return (
     <li className="flex items-start gap-3 border-t border-border-subtle py-4 first:border-t-0 first:pt-0">
       <Logo icon={icon} />
-      <div className="grid min-w-0 flex-1 gap-1">
+      <div className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
         {file.state === "used" ? (
           <>
             <h2>
@@ -156,7 +165,7 @@ function Installed({
         ) : (
           <>
             <h2 className="font-semibold text-strong">{name}</h2>
-            <p className="break-words">
+            <p>
               <TonedText tone="error">
                 {file.at !== null && (
                   <>

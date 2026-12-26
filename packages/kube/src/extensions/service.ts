@@ -1,10 +1,14 @@
-import type {
-  Extension,
-  ExtensionPlace,
-  Extensions,
-  Gvr,
+import {
+  toIpcError,
+  type Extension,
+  type ExtensionPlace,
+  type Extensions,
+  type Gvr,
+  type IpcError,
+  type Resource,
 } from "@twigo/protocol";
 import { Changes, newest, Watch, type Workbench } from "@twigo/workbench";
+import { servedAs } from "../discovery";
 import { isSectioned, kindKey, pluralTitle } from "../kinds";
 
 /**
@@ -15,6 +19,7 @@ import { isSectioned, kindKey, pluralTitle } from "../kinds";
 export class UserExtensions {
   readonly changes = new Changes();
   #current: Extensions | undefined;
+  #failure: IpcError | undefined;
   #places: ReadonlyMap<string, ExtensionPlace> = new Map();
 
   constructor(
@@ -26,6 +31,11 @@ export class UserExtensions {
   /** The set, none until the core has answered. */
   get current(): Extensions | undefined {
     return this.#current;
+  }
+
+  /** Why the set is empty, where the core could not say it. */
+  get failure(): IpcError | undefined {
+    return this.#failure;
   }
 
   /**
@@ -45,6 +55,17 @@ export class UserExtensions {
     return this.place(gvr)?.title ?? pluralTitle(kind, gvr.resource);
   }
 
+  /**
+   * What a list is called of which only the address is at hand: `otherwise`
+   * until the cluster has said the kind and the core the set.
+   */
+  listTitle(gvr: Gvr, served: readonly Resource[], otherwise: string): string {
+    const resource = this.#current && servedAs(served, gvr);
+    return resource
+      ? this.title(resource.gvr, resource.kind)
+      : (this.place(gvr)?.title ?? otherwise);
+  }
+
   /** Shows an extension's folder, or with none the folder that holds them all. */
   reveal(name: string | null): void {
     this.workbench.backend
@@ -55,8 +76,9 @@ export class UserExtensions {
   }
 
   async #watch(): Promise<void> {
-    const take = (next: Extensions) => {
+    const take = (next: Extensions, failure?: IpcError) => {
       this.#current = next;
+      this.#failure = failure;
       this.#places = placesOf(next.installed);
       this.changes.emit();
     };
@@ -69,7 +91,8 @@ export class UserExtensions {
     } catch (error) {
       this.workbench.report(error);
       // Nothing waits for a set that may not come.
-      if (!this.#current) take({ folder: "", installed: [] });
+      if (!this.#current)
+        take({ folder: "", installed: [] }, toIpcError(error));
     }
   }
 }

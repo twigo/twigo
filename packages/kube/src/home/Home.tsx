@@ -303,7 +303,11 @@ function HomeCounts({
             />
           )}
           <aside className="grid gap-2">
-            <Recent space={id} resources={resources} />
+            <Recent
+              space={id}
+              resources={resources}
+              extensions={services.extensions}
+            />
             <h2 className="text-2xs font-semibold text-support">Keys</h2>
             <Keys />
           </aside>
@@ -403,12 +407,15 @@ function Tile({
 function Recent({
   space,
   resources,
+  extensions,
 }: {
   space: string;
   resources: Loaded<readonly Resource[]>;
+  extensions: ListServices["extensions"];
 }) {
   const { recent, editors } = useWorkbench();
   useChanges(recent.changes);
+  useChanges(extensions.changes);
   const entries = recent.list(space).slice(0, 5);
   if (entries.length === 0) return null;
   const known = resources.state === "ready" ? resources.value : [];
@@ -417,7 +424,7 @@ function Recent({
       <h2 className="text-2xs font-semibold text-support">Recent</h2>
       <ul className="grid">
         {entries.map((entry) => {
-          const row = recentRow(entry, known);
+          const row = recentRow(entry, known, extensions);
           const Icon = editors.resolve(entry.uri)?.icon;
           const detail = [row.kind, row.description]
             .filter(Boolean)
