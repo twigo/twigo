@@ -1,0 +1,62 @@
+use serde_json::{Value as Json, json};
+use twigo_extension::{Health, HealthFault, Kind};
+
+use crate::widget;
+
+fn health(kind: &Kind, cells: &[(&str, Json)]) -> Result<Health, HealthFault> {
+    kind.health(cells.iter().map(|(column, cell)| (*column, cell)))
+}
+
+#[test]
+fn a_row_is_told_by_its_cells() {
+    let kind = widget(
+        "health: \"${cells.Ready == 'True' ? 'healthy' : cells.Replicas == null ? 'pending' : cells.Replicas > 1 ? 'failing' : 'finished'}\"",
+    );
+    let cases = [
+        ("True", Json::Null, Health::Healthy),
+        ("False", Json::Null, Health::Pending),
+        ("False", json!(3), Health::Failing),
+        ("False", json!(1), Health::Finished),
+    ];
+    for (ready, replicas, told) in cases {
+        let cells = [("Ready", json!(ready)), ("Replicas", replicas)];
+        assert_eq!(health(&kind, &cells), Ok(told), "{cells:?}");
+    }
+}
+
+#[test]
+fn of_two_columns_with_one_name_the_first_counts() {
+    let kind = widget("health: \"${cells.Available == 'False' ? 'failing' : 'healthy'}\"");
+    let cells = [("Available", json!("False")), ("Available", json!(3))];
+    assert_eq!(health(&kind, &cells), Ok(Health::Failing));
+}
+
+#[test]
+fn a_rule_that_fails_says_why() {
+    let cases = [
+        (
+            "\"${cells.Missing == 'True' ? 'healthy' : 'pending'}\"",
+            "No such key: Missing",
+        ),
+        (
+            "\"${cells.Name}\"",
+            "\"a\" is not failing, pending, healthy or finished",
+        ),
+    ];
+    for (rule, message) in cases {
+        let kind = widget(&format!("health: {rule}"));
+        assert_eq!(
+            health(&kind, &[("Name", json!("a"))]),
+            Err(HealthFault {
+                message: message.to_owned(),
+                spent: false
+            })
+        );
+    }
+}
+
+#[test]
+fn a_rule_that_runs_out_of_its_budget_is_spent() {
+    let kind = widget("health: \"${lists.range(1000000).all(i, i >= 0) ? 'healthy' : 'failing'}\"");
+    assert!(health(&kind, &[]).unwrap_err().spent);
+}

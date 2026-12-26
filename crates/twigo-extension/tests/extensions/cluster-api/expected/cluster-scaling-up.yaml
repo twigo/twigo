@@ -1,0 +1,61 @@
+health: pending
+page:
+  sentence: Waiting for 2 machines
+  vitals:
+    - label: Control plane
+      value: 1 of 3
+      note: available
+    - label: Workers
+      value: 3 of 3
+      note: available
+    - label: Kubernetes
+      value: v1.37.0
+  sections:
+    - title: Machines
+      summary: 2 not available
+      table:
+        columns:
+          - Group
+          - Role
+          - Version
+          - Available
+        rows:
+          - - link:
+                group: controlplane.cluster.x-k8s.io
+                kind: KubeadmControlPlane
+                namespace: fleet
+                name: payments-p87pq
+              text: payments-p87pq
+            - Control plane
+            - v1.37.0
+            - 1 of 3
+          - - link:
+                group: cluster.x-k8s.io
+                kind: MachineDeployment
+                namespace: fleet
+                name: payments-md-0-clqgs
+              text: payments-md-0-clqgs
+            - Workers
+            - v1.37.0
+            - 3 of 3
+    - title: Cluster
+      fields:
+        - label: API server
+          value:
+            code: 10.244.0.11:20000
+        - label: Class
+          value:
+            link:
+              group: cluster.x-k8s.io
+              kind: ClusterClass
+              namespace: fleet
+              name: in-memory
+            text: in-memory
+        - label: Infrastructure
+          value:
+            link:
+              group: infrastructure.cluster.x-k8s.io
+              kind: DevCluster
+              namespace: fleet
+              name: payments-l6fmv
+            text: DevCluster payments-l6fmv

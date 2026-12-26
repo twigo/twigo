@@ -1,0 +1,31 @@
+[package]
+name = "twigo-extension"
+description = "An extension's file: parsed, checked and evaluated, and the checker of its examples"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "twigo-extension"
+path = "src/main.rs"
+# The library has its name.
+doc = false
+
+[dependencies]
+cel.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+schemars.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+tempfile.workspace = true

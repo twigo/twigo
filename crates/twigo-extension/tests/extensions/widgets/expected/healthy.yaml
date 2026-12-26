@@ -1,0 +1,67 @@
+health: healthy
+page:
+  sentence: A SMALL widget with 1 of 1 gadgets ready
+  vitals:
+    - label: Gadgets
+      value: "1"
+      note: of 1
+    - label: Phase
+      value:
+        text: Running
+        tone: success
+    - label: Created
+      value:
+        time: "2026-12-26T11:00:00Z"
+  sections:
+    - title: Settings
+      fields:
+        - label: Class
+          value:
+            link:
+              group: example.com
+              kind: WidgetClass
+              namespace: demo
+              name: small
+            text: small
+        - label: Address
+          value:
+            code: cog.demo.svc:8080
+        - label: Port
+          value: "8080"
+        - label: Paused
+          value: "true"
+        - label: Protocol
+          value:
+            text: HTTP
+            tone: neutral
+        - label: Basic auth
+          value: Y29n
+        - label: Zones
+          value: b
+    - title: Gadgets
+      summary: 1 of 1
+      table:
+        columns:
+          - Gadget
+          - Ready
+          - Image
+          - Settings
+        rows:
+          - - link:
+                group: example.com
+                kind: Gadget
+                namespace: demo
+                name: cog-1
+              text: cog-1
+            - "true"
+            - code: registry.example.com/gadget:1.1
+            - link:
+                group: ""
+                kind: ConfigMap
+                namespace: demo
+                name: gadget-settings
+              text: gadget-settings
+    - title: Zone b
+      fields:
+        - label: Gadgets
+          value: "1"

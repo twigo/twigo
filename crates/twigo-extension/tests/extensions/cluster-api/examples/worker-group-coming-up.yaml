@@ -1,0 +1,164 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: MachineDeployment
+  metadata:
+    annotations:
+      machinedeployment.clusters.x-k8s.io/revision: "1"
+    creationTimestamp: "2026-12-26T19:59:16Z"
+    finalizers:
+      - cluster.x-k8s.io/machinedeployment
+    generation: 1
+    labels:
+      cluster.x-k8s.io/cluster-name: billing
+      topology.cluster.x-k8s.io/deployment-name: md-0
+      topology.cluster.x-k8s.io/owned: ""
+    name: billing-md-0-7whsn
+    namespace: fleet
+    ownerReferences:
+      - apiVersion: cluster.x-k8s.io/v1beta2
+        kind: Cluster
+        name: billing
+        uid: 27d72ad7-7f17-4cc2-975a-099e12fab039
+    resourceVersion: "2887"
+    uid: 46105ba6-45fe-4866-886e-39953c13bf55
+  spec:
+    clusterName: billing
+    replicas: 3
+    rollout:
+      strategy:
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+        type: RollingUpdate
+    selector:
+      matchLabels:
+        cluster.x-k8s.io/cluster-name: billing
+        topology.cluster.x-k8s.io/deployment-name: md-0
+        topology.cluster.x-k8s.io/owned: ""
+    template:
+      metadata:
+        labels:
+          cluster.x-k8s.io/cluster-name: billing
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+      spec:
+        bootstrap:
+          configRef:
+            apiGroup: bootstrap.cluster.x-k8s.io
+            kind: KubeadmConfigTemplate
+            name: billing-md-0-njs9g
+        clusterName: billing
+        infrastructureRef:
+          apiGroup: infrastructure.cluster.x-k8s.io
+          kind: DevMachineTemplate
+          name: billing-md-0-jh9lv
+        version: v1.37.0
+  status:
+    availableReplicas: 0
+    conditions:
+      - lastTransitionTime: "2026-12-26T19:59:21Z"
+        message:
+          0 available replicas, at least 3 required (spec.strategy.rollout.maxUnavailable
+          is 0, spec.replicas is 3)
+        observedGeneration: 1
+        reason: NotAvailable
+        status: "False"
+        type: Available
+      - lastTransitionTime: "2026-12-26T19:59:18Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotRollingOut
+        status: "False"
+        type: RollingOut
+      - lastTransitionTime: "2026-12-26T19:59:18Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotRemediating
+        status: "False"
+        type: Remediating
+      - lastTransitionTime: "2026-12-26T19:59:18Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotScalingDown
+        status: "False"
+        type: ScalingDown
+      - lastTransitionTime: "2026-12-26T19:59:39Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotScalingUp
+        status: "False"
+        type: ScalingUp
+      - lastTransitionTime: "2026-12-26T19:59:39Z"
+        message: |-
+          * Machines billing-md-0-7whsn-8wlp9-f9tgf, billing-md-0-7whsn-8wlp9-gf5fd, billing-md-0-7whsn-8wlp9-xbpzw:
+            * InfrastructureReady:
+              * VMProvisioned: WaitingForStartupTimeout
+              * NodeProvisioned: WaitingForVMProvisioned
+            * NodeHealthy: Waiting for DevMachine to report spec.providerID
+        observedGeneration: 1
+        reason: NotReady
+        status: "False"
+        type: MachinesReady
+      - lastTransitionTime: "2026-12-26T19:59:18Z"
+        message: ""
+        observedGeneration: 1
+        reason: UpToDate
+        status: "True"
+        type: MachinesUpToDate
+      - lastTransitionTime: "2026-12-26T19:59:17Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotPaused
+        status: "False"
+        type: Paused
+      - lastTransitionTime: "2026-12-26T19:59:18Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotDeleting
+        status: "False"
+        type: Deleting
+    deprecated:
+      v1beta1:
+        availableReplicas: 0
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:59:18Z"
+            message: Minimum availability requires 3 replicas, current 0 available
+            reason: WaitingForAvailableMachines
+            severity: Warning
+            status: "False"
+            type: Ready
+          - lastTransitionTime: "2026-12-26T19:59:18Z"
+            message: Minimum availability requires 3 replicas, current 0 available
+            reason: WaitingForAvailableMachines
+            severity: Warning
+            status: "False"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:59:39Z"
+            message: Scaling up MachineSet to 3 replicas (actual 0)
+            reason: ScalingUp
+            severity: Warning
+            status: "False"
+            type: MachineSetReady
+        readyReplicas: 0
+        unavailableReplicas: 3
+        updatedReplicas: 3
+    observedGeneration: 1
+    phase: Running
+    readyReplicas: 0
+    replicas: 3
+    selector: cluster.x-k8s.io/cluster-name=billing,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+    upToDateReplicas: 3
+    versions:
+      - replicas: 3
+        version: v1.37.0
+cells:
+  Name: billing-md-0-7whsn
+  Cluster: billing
+  Available: "False"
+  Desired: 3
+  Current: 3
+  Ready: 0
+  Up-to-date: 3
+  Paused: "False"
+  Phase: Running
+  Version: v1.37.0

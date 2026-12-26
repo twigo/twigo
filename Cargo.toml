@@ -36,6 +36,7 @@ twigo-commands = { path = "crates/twigo-commands" }
 twigo-core = { path = "crates/twigo-core" }
 twigo-describe = { path = "crates/twigo-describe" }
 twigo-env = { path = "crates/twigo-env" }
+twigo-extension = { path = "crates/twigo-extension" }
 twigo-helm = { path = "crates/twigo-helm" }
 twigo-ipc = { path = "crates/twigo-ipc" }
 twigo-keyboard = { path = "crates/twigo-keyboard", default-features = false }
@@ -58,6 +59,7 @@ aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-
 backon = { version = "1.6.0", default-features = false, features = ["std"] }
 base64 = "0.23.1"
 bytes = "1.12.1"
+cel = "0.16.1"
 dhat = "0.3.3"
 dirs = "7.0.0"
 dispatch2 = "0.3.1"
@@ -108,6 +110,7 @@ rustls = { version = "0.23.48", default-features = false }
 # The major rmcp derives its tools' schemas with.
 schemars = "1.2.3"
 secrecy = "0.10.3"
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 serde_json_path = "0.7.2"
@@ -145,3 +148,9 @@ windows-core = "0.62.2"
 x11rb = { version = "0.14.0", features = ["allow-unsafe-code", "xkb"] }
 xkbcommon = { version = "0.9.0", default-features = false, features = ["wayland", "x11"] }
 yaml-edit = "0.3.6"
+
+# Their parser recurses with each parenthesis and each call of an expression, and unoptimized
+# it overflows a thread's 2 MiB stack at a dozen, which aborts the process.
+[profile.dev.package]
+antlr4rust.opt-level = 2
+cel.opt-level = 2

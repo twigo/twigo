@@ -1,0 +1,60 @@
+health: healthy
+page:
+  sentence: Paused, so nothing in it is reconciled
+  vitals:
+    - label: Control plane
+      value: 1 of 1
+      note: available
+    - label: Workers
+      value: 2 of 2
+      note: available
+    - label: Kubernetes
+      value: v1.37.0
+  sections:
+    - title: Machines
+      table:
+        columns:
+          - Group
+          - Role
+          - Version
+          - Available
+        rows:
+          - - link:
+                group: controlplane.cluster.x-k8s.io
+                kind: KubeadmControlPlane
+                namespace: fleet
+                name: search-4v4ld
+              text: search-4v4ld
+            - Control plane
+            - v1.37.0
+            - 1 of 1
+          - - link:
+                group: cluster.x-k8s.io
+                kind: MachineDeployment
+                namespace: fleet
+                name: search-md-0-8hfwf
+              text: search-md-0-8hfwf
+            - Workers
+            - v1.37.0
+            - 2 of 2
+    - title: Cluster
+      fields:
+        - label: API server
+          value:
+            code: 10.244.0.11:20001
+        - label: Class
+          value:
+            link:
+              group: cluster.x-k8s.io
+              kind: ClusterClass
+              namespace: fleet
+              name: in-memory
+            text: in-memory
+        - label: Infrastructure
+          value:
+            link:
+              group: infrastructure.cluster.x-k8s.io
+              kind: DevCluster
+              namespace: fleet
+              name: search-7qnkm
+            text: DevCluster search-7qnkm

@@ -1,0 +1,154 @@
+//! One kind of an extension, compiled: what a row's health and an object's page are said by.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cel::Deadline;
+use cel::common::types::{CelList, CelMap, CelMapKey, CelString};
+use cel::common::value::Val;
+use serde_json::{Map, Value as Json};
+
+use crate::eval::{Evaluation, Variable};
+use crate::expression::{self, bind};
+use crate::overview::Overview;
+use crate::page::{self, Health, Page};
+use crate::source::Place;
+use crate::template::Template;
+
+/// What the expressions of one page have together.
+const PAGE: Duration = Duration::from_millis(100);
+/// What one row's `health` has.
+const ROW: Duration = Duration::from_millis(5);
+
+/// What an extension says of one kind.
+#[derive(Debug)]
+pub struct Kind {
+    /// The name of the extension it is of.
+    pub extension: Arc<str>,
+    /// That extension's title.
+    pub extension_title: Arc<str>,
+    /// Empty for the core group.
+    pub group: String,
+    pub kind: String,
+    /// The kind's plural.
+    pub resource: String,
+    /// The served versions it was written for.
+    pub versions: Vec<String>,
+    pub place: Option<Place>,
+    /// The types of conditions that tell a state, so that neither status is news.
+    pub states: Vec<String>,
+    /// The types of conditions whose True is the bad news.
+    pub bad_when_true: Vec<String>,
+    /// Other objects the page needs, in the file's order.
+    pub reads: Vec<Read>,
+    pub(crate) health: Option<Template>,
+    pub(crate) variables: Vec<Variable>,
+    pub(crate) overview: Option<Overview>,
+    pub(crate) uses_now: bool,
+}
+
+/// A list the page needs, which its expressions see as `lists.<name>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub name: String,
+    /// Empty for the core group.
+    pub group: String,
+    pub version: String,
+    /// The kind's plural.
+    pub resource: String,
+    /// Read in the object's namespace; a resource that is not namespaced is read whole.
+    pub namespaced: bool,
+}
+
+/// Why a row has no health.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthFault {
+    pub message: String,
+    /// The rule ran out of its time or its steps, as it would for the rows that follow.
+    pub spent: bool,
+}
+
+impl Kind {
+    /// Whether its expressions were written for this served version.
+    pub fn speaks(&self, version: &str) -> bool {
+        self.versions.iter().any(|written| written == version)
+    }
+
+    pub fn tells_health(&self) -> bool {
+        self.health.is_some()
+    }
+
+    pub fn tells_page(&self) -> bool {
+        self.overview.is_some()
+    }
+
+    /// Whether the page reads the time, so that it says something else later.
+    pub fn uses_now(&self) -> bool {
+        self.uses_now
+    }
+
+    /// The health of the row with these cells, each under its column's name and in the columns'
+    /// order: of two columns with one name the first counts.
+    pub fn health<'a>(
+        &self,
+        cells: impl IntoIterator<Item = (&'a str, &'a Json)>,
+    ) -> Result<Health, HealthFault> {
+        let Some(rule) = &self.health else {
+            return Err(HealthFault {
+                message: "the kind has no `health`".to_owned(),
+                spent: false,
+            });
+        };
+        let mut row = HashMap::new();
+        for (column, cell) in cells {
+            row.entry(CelMapKey::from(column))
+                .or_insert_with(|| bind(cell));
+        }
+        let deadline = Deadline::after(ROW);
+        let mut evaluation = Evaluation::new(&deadline, ROW, &[]);
+        evaluation.bind("cells", Box::new(CelMap::from(row)));
+        match evaluation.read(rule, None, "health", page::health) {
+            Some(health) => Ok(health),
+            None => Err(HealthFault {
+                message: evaluation.faults.swap_remove(0).message,
+                spent: evaluation.over_budget,
+            }),
+        }
+    }
+
+    /// What the page of `object` says. `lists` holds what each of `reads` found, under its name;
+    /// one that is not there is empty.
+    pub fn page(&self, object: &Json, lists: &Map<String, Json>, now: jiff::Timestamp) -> Page {
+        let Some(overview) = &self.overview else {
+            return Page::default();
+        };
+        let namespace = object.pointer("/metadata/namespace").and_then(Json::as_str);
+        let lists: HashMap<_, _> = self
+            .reads
+            .iter()
+            .map(|read| {
+                let list = lists
+                    .get(&read.name)
+                    .map_or_else(|| Box::new(CelList::from(Vec::new())) as Box<dyn Val>, bind);
+                (CelMapKey::from(read.name.as_str()), list)
+            })
+            .collect();
+        let object = bind(object);
+        let deadline = Deadline::after(PAGE);
+        let mut evaluation = Evaluation::new(&deadline, PAGE, &self.variables);
+        evaluation.bind("object", object);
+        evaluation.bind("lists", Box::new(CelMap::from(lists)));
+        evaluation.bind("now", time(now));
+        let mut page = overview.page(&mut evaluation, namespace);
+        page.faults = evaluation.faults;
+        page
+    }
+}
+
+/// `now` as CEL holds a time, by way of CEL's own `timestamp()`.
+fn time(now: jiff::Timestamp) -> Box<dyn Val> {
+    expression::call("timestamp", Box::new(CelString::from(now.to_string())))
+        .and_then(|time| Box::<dyn Val>::try_from(time).map_err(|error| error.to_string()))
+        .expect("CEL reads the RFC 3339 that jiff writes")
+}

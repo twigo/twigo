@@ -1,0 +1,52 @@
+object:
+  apiVersion: example.com/v1
+  kind: Widget
+  metadata:
+    name: sprocket
+    namespace: demo
+    creationTimestamp: "2026-12-01T10:00:00Z"
+    labels:
+      tier: backend
+      app: sprocket
+  spec:
+    replicas: 3
+    className: standard
+    address: sprocket.demo.svc:8080
+    zones: [a, c]
+  status:
+    phase: Degrading
+    conditions:
+      - type: Ready
+        status: "False"
+        lastTransitionTime: "2026-12-01T10:05:00Z"
+      - type: Degraded
+        status: "True"
+        lastTransitionTime: "2026-12-01T10:06:00Z"
+        message: no gadget answered
+cells:
+  Name: sprocket
+  Ready: "False"
+  Phase: Degrading
+lists:
+  gadgets:
+    - metadata: { name: sprocket-1, namespace: demo }
+      spec:
+        widget: sprocket
+        zone: a
+        image: registry.example.com/gadget:1.0
+        config: gadget-settings
+      status: { ready: false }
+    - metadata: { name: sprocket-2, namespace: demo }
+      spec:
+        widget: sprocket
+        zone: c
+        image: registry.example.com/gadget:1.1
+        config: gadget-settings
+    - metadata: { name: sprocket-probe, namespace: demo }
+      spec: { widget: sprocket, zone: a, hidden: true }
+    - metadata: { name: other-1, namespace: demo }
+      spec: { widget: other, zone: a }
+  classes:
+    - metadata: { name: standard }
+      spec: { title: Standard widgets }
+now: 2026-12-26T12:00:00Z

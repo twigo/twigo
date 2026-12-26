@@ -1,0 +1,281 @@
+use serde_json::{Map, Value as Json, json};
+use twigo_extension::{Body, Link, Page, Severity, Value};
+
+use crate::widget;
+
+fn page(fields: &str, object: &Json) -> Page {
+    widget(fields).page(object, &Map::new(), "2026-12-26T12:00:00Z".parse().unwrap())
+}
+
+fn sentence(expression: &str, object: &Json) -> Page {
+    page(
+        &format!("overview:\n  sentence: |-\n    {expression}"),
+        object,
+    )
+}
+
+fn places(page: &Page) -> Vec<&str> {
+    page.faults
+        .iter()
+        .filter_map(|fault| fault.at.as_deref())
+        .collect()
+}
+
+fn values(page: &Page) -> Vec<&Value> {
+    page.vitals.iter().map(|vital| &vital.value).collect()
+}
+
+fn texts<const N: usize>(texts: [&str; N]) -> Vec<Value> {
+    texts.map(|text| Value::Text(text.to_owned())).to_vec()
+}
+
+#[test]
+fn a_whole_number_of_an_object_is_an_int() {
+    let page = sentence(
+        "${object.spec.replicas - 1}",
+        &json!({"spec": {"replicas": 3}}),
+    );
+    assert_eq!((page.sentence.as_deref(), page.faults), (Some("2"), vec![]));
+}
+
+#[test]
+fn what_is_computed_reads_as_text() {
+    let cases = [
+        ("${3.0}", "3"),
+        ("${2.5}", "2.5"),
+        ("${18446744073709551615u}", "18446744073709551615"),
+        ("${true}", "true"),
+        ("a${null}b", "ab"),
+        ("${object.?missing}|", "|"),
+        ("${now}", "2026-12-26T12:00:00Z"),
+        ("${duration('90s')}", "90s"),
+        ("${optional.of('set')}", "set"),
+        ("${lists.range(3).size()}", "3"),
+    ];
+    for (expression, shown) in cases {
+        let page = sentence(expression, &json!({}));
+        assert_eq!(page.faults, vec![], "{expression}");
+        assert_eq!(page.sentence.as_deref(), Some(shown), "{expression}");
+    }
+    for expression in ["${b'a'}", "a ${[1]}", "${object}"] {
+        let page = sentence(expression, &json!({}));
+        assert_eq!(page.sentence, None, "{expression}");
+        assert_eq!(places(&page), ["overview.sentence"], "{expression}");
+    }
+}
+
+#[test]
+fn what_fails_is_left_out_and_said_where_it_is() {
+    let page = page(
+        "overview:\n  vitals:\n    - { label: A, value: \"${object.missing}\" }\n    - { label: B, value: 2 }\n  findings:\n    - { when: \"${object.name}\", tone: warning, title: C }\n  sections:\n    - title: D\n      summary: \"${object.missing}\"\n      fields:\n        - { label: E, value: { code: \"${object.missing}\" } }\n        - { label: F, value: 1 }",
+        &json!({"name": "a"}),
+    );
+    assert_eq!(values(&page), texts(["2"]).iter().collect::<Vec<_>>());
+    assert_eq!(page.findings, []);
+    let section = &page.sections[0];
+    assert_eq!(section.summary, None);
+    assert!(matches!(&section.body, Body::Fields(fields) if fields.len() == 1));
+    assert_eq!(
+        places(&page),
+        [
+            "overview.vitals[0].value",
+            "overview.findings[0].when",
+            "overview.sections[0].summary",
+            "overview.sections[0].fields[0].value.code",
+        ]
+    );
+}
+
+#[test]
+fn a_place_that_fails_for_each_element_is_said_once() {
+    let page = page(
+        "overview:\n  sections:\n    - title: A\n      table:\n        columns: [Name, B]\n        rows:\n          - each: \"${object.items}\"\n            cells: [\"${item.name}\", \"${item.missing}\"]\n          - cells: [kept, 1]",
+        &json!({"items": [{"name": "a"}, {"name": "b"}]}),
+    );
+    let Body::Table(table) = &page.sections[0].body else {
+        panic!("{page:?}");
+    };
+    assert_eq!(table.rows, [texts(["kept", "1"])]);
+    assert_eq!(
+        places(&page),
+        ["overview.sections[0].table.rows[0].cells[1]"]
+    );
+}
+
+#[test]
+fn rows_may_come_from_one_expression() {
+    let page = page(
+        "overview:\n  sections:\n    - title: A\n      table:\n        columns: [Name, Count]\n        rows: \"${object.items}\"\n    - title: B\n      table:\n        columns: [Name]\n        rows: \"${object.missing}\"",
+        &json!({"items": [["a", 1], ["short"], ["b", 2]]}),
+    );
+    let [section] = page.sections.as_slice() else {
+        panic!("{page:?}");
+    };
+    let Body::Table(table) = &section.body else {
+        panic!("{page:?}");
+    };
+    assert_eq!(table.rows, [texts(["a", "1"]), texts(["b", "2"])]);
+    assert_eq!(
+        places(&page),
+        [
+            "overview.sections[0].table.rows",
+            "overview.sections[1].table.rows"
+        ]
+    );
+}
+
+#[test]
+fn a_variable_that_fails_is_said_once_where_it_is_written() {
+    let page = page(
+        "variables:\n  unused: \"${object.other}\"\n  broken: \"${object.missing}\"\n  built: [\"${vars.broken}\"]\noverview:\n  sentence: \"${vars.built[0]}\"\n  vitals:\n    - { label: A, value: \"${vars.?broken}\" }\n    - { label: B, value: 1 }",
+        &json!({}),
+    );
+    assert_eq!(page.sentence, None);
+    assert_eq!(values(&page), texts(["1"]).iter().collect::<Vec<_>>());
+    assert_eq!(places(&page), ["variables.broken"]);
+}
+
+#[test]
+fn variables_use_each_other_in_any_order() {
+    let page = page(
+        "variables:\n  c: \"${vars.b + vars.a}\"\n  b: \"${vars.a * 10}\"\n  a: \"${object.n}\"\n  d: { sum: \"${vars.c}\", list: [{ each: \"${[1, 2, 3]}\", when: \"${item != 2}\", n: \"${item}\" }] }\noverview:\n  sentence: \"${vars.d.sum} ${vars.?d.list.orValue([]).map(e, e.n)[1]}\"",
+        &json!({"n": 2}),
+    );
+    assert_eq!(
+        (page.sentence.as_deref(), page.faults),
+        (Some("22 3"), vec![])
+    );
+}
+
+#[test]
+fn a_chain_of_variables_needs_no_stack_of_its_length() {
+    let chain: String = (1..500)
+        .map(|n| format!("\n  v{n}: \"${{vars.v{}}}\"", n - 1))
+        .collect();
+    let kind = widget(&format!(
+        "variables:\n  v0: \"${{1}}\"{chain}\noverview:\n  sentence: \"${{vars.v499}}\""
+    ));
+    let page = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn_scoped(scope, || {
+                let now = "2026-12-26T12:00:00Z".parse().unwrap();
+                kind.page(&json!({}), &Map::new(), now)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    assert_eq!((page.sentence.as_deref(), page.faults), (Some("1"), vec![]));
+}
+
+#[test]
+fn a_comprehension_may_bind_the_name_an_each_gives() {
+    let page = page(
+        "overview:\n  vitals:\n    - { each: \"${[1]}\", label: A, value: \"${[5].map(item, item)[0] + item}\" }",
+        &json!({}),
+    );
+    assert_eq!(values(&page), texts(["6"]).iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_link_takes_the_objects_namespace_and_reads_as_the_name() {
+    let fields = "overview:\n  vitals:\n    - { label: A, value: { link: { kind: ConfigMap, name: \"${object.spec.map}\" } } }\n    - { label: B, value: { link: { group: example.com, kind: Gadget, namespace: other, name: g }, text: the gadget } }\n    - { label: C, value: \"${{'link': {'kind': 'Pod', 'name': 'p', 'namespace': ''}}}\" }";
+    let page = page(
+        fields,
+        &json!({"metadata": {"namespace": "demo"}, "spec": {"map": "settings"}}),
+    );
+    let link = |group: &str, kind: &str, namespace: &str, name: &str, text: &str| Value::Link {
+        link: Link {
+            group: group.to_owned(),
+            kind: kind.to_owned(),
+            namespace: Some(namespace.to_owned()),
+            name: name.to_owned(),
+        },
+        text: text.to_owned(),
+    };
+    assert_eq!(
+        values(&page),
+        [
+            &link("", "ConfigMap", "demo", "settings", "settings"),
+            &link("example.com", "Gadget", "other", "g", "the gadget"),
+            &link("", "Pod", "demo", "p", "p"),
+        ]
+    );
+}
+
+#[test]
+fn a_map_that_is_no_value_is_a_fault() {
+    let cases = [
+        "{'text': 'a'}",
+        "{'time': 'now'}",
+        "{'link': {'kind': 'Pod'}}",
+        "{'link': {'kind': 'Pod', 'name': 'p', 'version': 'v1'}}",
+        "{'code': 'a', 'tone': 'danger'}",
+        "[1]",
+    ];
+    for map in cases {
+        let page = page(
+            &format!("overview:\n  vitals:\n    - label: A\n      value: |-\n        ${{{map}}}"),
+            &json!({}),
+        );
+        assert_eq!(page.vitals, [], "{map}");
+        assert_eq!(places(&page), ["overview.vitals[0].value"], "{map}");
+    }
+}
+
+#[test]
+fn a_tone_may_be_nothing_on_a_section() {
+    let fields = "overview:\n  sections:\n    - { title: A, tone: \"${object.n > 1 ? 'danger' : ''}\", fields: [] }";
+    for (n, tone) in [(1, None), (2, Some(Severity::Danger))] {
+        let page = page(fields, &json!({"n": n}));
+        assert_eq!((page.sections[0].tone, page.faults), (tone, vec![]));
+    }
+}
+
+#[test]
+fn a_page_out_of_time_stops_and_says_so_once() {
+    let page = page(
+        "overview:\n  sentence: \"${lists.range(99999).all(i, !object.blob.contains('b'))}\"\n  vitals:\n    - { label: A, value: \"${object.missing}\" }\n    - { label: B, value: 1 }",
+        &json!({"blob": "a".repeat(1 << 20)}),
+    );
+    assert_eq!(places(&page), ["overview.sentence"]);
+    assert_eq!(
+        page.faults[0].message,
+        "stopped: the 100 ms for this ran out"
+    );
+    assert_eq!(values(&page), texts(["1"]).iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn what_reads_the_time_is_computed_again() {
+    let timed = widget("variables:\n  age: \"${now}\"\noverview:\n  sentence: \"${vars.age}\"");
+    let still = widget("overview:\n  sentence: \"${object.metadata.name}\"");
+    assert!(timed.uses_now());
+    assert!(!still.uses_now());
+}
+
+#[test]
+fn a_list_that_was_not_read_is_empty() {
+    let kind = widget(
+        "reads:\n  gadgets: { group: example.com, version: v1, resource: gadgets }\noverview:\n  sentence: \"${lists.gadgets.size()}\"",
+    );
+    let now = "2026-12-26T12:00:00Z".parse().unwrap();
+    let mut lists = Map::new();
+    assert_eq!(
+        kind.page(&json!({}), &lists, now).sentence.as_deref(),
+        Some("0")
+    );
+    lists.insert("gadgets".to_owned(), json!([{}, {}]));
+    assert_eq!(
+        kind.page(&json!({}), &lists, now).sentence.as_deref(),
+        Some("2")
+    );
+}
+
+#[test]
+fn an_expression_nested_deep_fits_a_threads_stack() {
+    let nested = format!("${{{}object.n{}}}", "(".repeat(60), ")".repeat(60));
+    let page = sentence(&nested, &json!({"n": 7}));
+    assert_eq!((page.sentence.as_deref(), page.faults), (Some("7"), vec![]));
+}

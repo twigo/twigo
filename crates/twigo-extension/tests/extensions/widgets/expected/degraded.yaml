@@ -1,0 +1,113 @@
+health: failing
+page:
+  sentence: A STANDARD widget with 0 of 3 gadgets ready
+  vitals:
+    - label: Gadgets
+      value: "0"
+      note: of 3
+    - label: Phase
+      value:
+        text: Degrading
+        tone: warning
+    - label: Created
+      value:
+        time: "2026-12-01T10:00:00Z"
+  findings:
+    - tone: warning
+      title: 3 of 3 gadgets are not ready
+      explains:
+        - Ready
+    - tone: danger
+      title: The widget is degraded
+      detail: since 2026-12-01T10:06:00Z
+      message: no gadget answered
+      explains:
+        - Degraded
+    - tone: warning
+      title: No gadget has been ready for an hour
+  sections:
+    - title: Settings
+      fields:
+        - label: Class
+          value:
+            link:
+              group: example.com
+              kind: WidgetClass
+              namespace: demo
+              name: standard
+            text: Standard widgets
+        - label: Address
+          value:
+            code: sprocket.demo.svc:8080
+        - label: Port
+          value: "8080"
+        - label: Paused
+          value: "false"
+        - label: Protocol
+          value:
+            text: HTTP
+            tone: neutral
+        - label: Basic auth
+          value: c3Byb2NrZXQ=
+        - label: Zones
+          value: a, c
+        - label: Zone c
+          value:
+            text: not one the class has
+            tone: warning
+    - title: Gadgets
+      summary: 0 of 3
+      tone: warning
+      table:
+        columns:
+          - Gadget
+          - Ready
+          - Image
+          - Settings
+        rows:
+          - - link:
+                group: example.com
+                kind: Gadget
+                namespace: demo
+                name: sprocket-1
+              text: sprocket-1
+            - "false"
+            - code: registry.example.com/gadget:1.0
+            - link:
+                group: ""
+                kind: ConfigMap
+                namespace: demo
+                name: gadget-settings
+              text: gadget-settings
+          - - link:
+                group: example.com
+                kind: Gadget
+                namespace: demo
+                name: sprocket-2
+              text: sprocket-2
+            - "false"
+            - code: registry.example.com/gadget:1.1
+            - link:
+                group: ""
+                kind: ConfigMap
+                namespace: demo
+                name: gadget-settings
+              text: gadget-settings
+    - title: Labels
+      table:
+        columns:
+          - Label
+          - Value
+        rows:
+          - - app
+            - sprocket
+          - - tier
+            - backend
+    - title: Zone a
+      fields:
+        - label: Gadgets
+          value: "2"
+    - title: Zone c
+      fields:
+        - label: Gadgets
+          value: "1"

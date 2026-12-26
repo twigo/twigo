@@ -106,6 +106,7 @@ An expression sees these names:
 | `item`   | beside an `each` | The element                                                                     |
 
 The language is CEL with optional values (`object.?status.phase.orValue('')`) and the extension libraries `strings`, `lists`, `encoders`, `math`, `sets` and two-variable comprehensions.
+A map has no order, so a list made from one, such as of an object's labels, is sorted (`.sort()`) before it is shown.
 
 In every list of the page an entry can carry two more fields:
 
@@ -141,6 +142,7 @@ With it the list gets the Health column, its order from the worst and its counts
 It sees only `cells`, because Twigo keeps lists as the server prints them and not as whole objects.
 `kubectl get <resource> -o wide` prints the same columns.
 An empty cell is `null`, and the columns that print an age are left out.
+Of two columns with one name the first counts.
 
 ## Conditions
 
@@ -207,12 +209,15 @@ The object's own spec and status follow whatever the extension says.
 
 A vital's, a field's and a cell's value is a text, a number or a bool, or one of these:
 
-| Value                                                       | Shown as                                                  |
-| ----------------------------------------------------------- | --------------------------------------------------------- |
-| `{ text, tone }`                                            | A text in `neutral`, `success`, `warning` or `danger`     |
-| `{ time }`                                                  | The age of an RFC 3339 time, with its date on hover       |
-| `{ code }`                                                  | Code, such as an image or an address                      |
-| `{ link: { group, version, kind, namespace, name }, text }` | A link to an object, `text` its name where it is left out |
+| Value                                              | Shown as                                              |
+| -------------------------------------------------- | ----------------------------------------------------- |
+| `{ text, tone }`                                   | A text in `neutral`, `success`, `warning` or `danger` |
+| `{ time }`                                         | The age of an RFC 3339 time, with its date on hover   |
+| `{ code }`                                         | Code, such as an image or an address                  |
+| `{ link: { group, kind, namespace, name }, text }` | A link to an object                                   |
+
+A link needs no version: Twigo opens the one the cluster serves.
+Without a `namespace` it is in the object's own, and without a `text` it reads as the name.
 
 An expression can give the same as a map: `${{'text': item.phase, 'tone': 'warning'}}`.
 
