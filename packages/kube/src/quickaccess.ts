@@ -43,14 +43,7 @@ import {
   STILL_LISTING,
   unreadLead,
 } from "./home/attention";
-import {
-  DEPLOYMENTS,
-  EVENTS,
-  kindIcon,
-  NODES,
-  PODS,
-  pluralTitle,
-} from "./kinds";
+import { DEPLOYMENTS, EVENTS, kindIcon, NODES, PODS } from "./kinds";
 import { namespaceWords } from "./list/scope";
 import { refResource, refUri } from "./object/useObject";
 import type { ListServices } from "./services";
@@ -186,7 +179,7 @@ export function searchChanges(
 /** `:`: opens or focuses a resource list, k9s style (ARCHITECTURE 4.5). */
 export function listProvider(
   workbench: Workbench,
-  discovery: Discovery,
+  { discovery, extensions }: Pick<ListServices, "discovery" | "extensions">,
   changes: Changes,
 ): QuickAccessProvider {
   const { spaces, editors, catalog, colors } = workbench;
@@ -195,7 +188,7 @@ export function listProvider(
     extra?: string,
     search?: string,
   ): QuickPickItem => {
-    const label = pluralTitle(resource.kind, resource.gvr.resource);
+    const label = extensions.title(resource.gvr, resource.kind);
     const match = search === undefined ? undefined : fuzzyMatch(label, search);
     return {
       id: gvrId(resource),
@@ -526,7 +519,11 @@ const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
  */
 export function resourceProvider(
   workbench: Workbench,
-  { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
+  {
+    selection,
+    discovery,
+    extensions,
+  }: Pick<ListServices, "selection" | "discovery" | "extensions">,
   changes: Changes,
 ): QuickAccessProvider {
   const { spaces, backend, editors, recent } = workbench;
@@ -646,7 +643,7 @@ export function resourceProvider(
         ]);
         const item: QuickPickItem = {
           id: `${LIST}${gvrId(resource)}`,
-          label: pluralTitle(resource.kind, resource.gvr.resource),
+          label: extensions.title(resource.gvr, resource.kind),
           description: [
             total?.toLocaleString("en"),
             `:${resource.shortNames[0] ?? resource.gvr.resource}`,

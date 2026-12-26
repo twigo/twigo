@@ -108,6 +108,9 @@
      surface that stands out: white on light, darkest on dark. */
   --shell: oklch(0.975 0.008 250);
   --editor: oklch(1 0 0);
+  /* What a product's logo stands on: paper in both themes, since a logo is
+     drawn for it. */
+  --logo-plate: oklch(1 0 0);
 
   --sidebar: oklch(0.975 0.008 250);
   --sidebar-border: oklch(0.915 0.003 250);
@@ -188,6 +191,7 @@
      and popover 0.27 float above both. */
   --shell: oklch(0.218 0.008 250);
   --editor: oklch(0.185 0.008 250);
+  --logo-plate: oklch(0.95 0.004 250);
   --background: oklch(0.218 0.008 250);
   --card: oklch(0.25 0.008 250);
   --popover: oklch(0.27 0.008 250);
@@ -322,6 +326,7 @@
   --color-brand: var(--brand);
   --color-brand-fill: var(--brand-fill);
   --color-brand-foreground: var(--brand-foreground);
+  --color-logo-plate: var(--logo-plate);
   --color-sidebar: var(--sidebar);
   --color-sidebar-border: var(--sidebar-border);
   --color-panel: var(--panel);

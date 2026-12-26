@@ -9,6 +9,7 @@ import { LiveCounts } from "./places/live";
 import { PinnedLists } from "./places/pinned";
 import { KindTotals } from "./places/totals";
 import { createEdits, type EditServices } from "./edit/services";
+import { UserExtensions } from "./extensions/service";
 import { OverviewStates } from "./object/overviewStates";
 import { PageStates } from "./object/pageStates";
 import { ReleaseStates } from "./helm/states";
@@ -48,6 +49,8 @@ export interface ListServices {
   readonly releases: ReleaseStates;
   /** The revisions marked in each workload's History. */
   readonly marks: RevisionMarks;
+  /** The extensions of the person's folder. */
+  readonly extensions: UserExtensions;
 }
 
 export function createServices(workbench: Workbench): ListServices {
@@ -90,5 +93,6 @@ export function createServices(workbench: Workbench): ListServices {
     edits: createEdits(workbench),
     releases,
     marks,
+    extensions: new UserExtensions(workbench),
   };
 }

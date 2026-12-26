@@ -15,7 +15,7 @@
 export const PAGES = [
   "settings",
   "keybindings",
-  "extension",
+  "extensions",
   "agents",
 ] as const;
 

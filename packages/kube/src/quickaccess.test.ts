@@ -12,6 +12,7 @@ import {
   cause,
   context,
   createFake,
+  extensions,
   podRow,
   POD_COLUMNS,
   RESOURCES,
@@ -22,6 +23,7 @@ import type { QuickAccessContext, QuickPickItem } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
 import { DEPLOYMENTS, kindIcon, PODS } from "./kinds";
+import { spoken, used } from "../test/fake";
 import { registerKube } from "./register";
 import { namespacesOf } from "./quickaccess";
 import { listUri, objectUri } from "./uri";
@@ -148,6 +150,31 @@ test(": suggests resources while the name is typed", async () => {
     matches: [{ start: 0, end: 5 }],
     description: "deploy · deployments",
   });
+});
+
+test(": calls a kind as an extension places it, and still finds it by its own name", async () => {
+  const simulation = used("simulation", [
+    spoken("kwok.x-k8s.io", "Stage", "stages", {
+      group: "Simulation",
+      title: "Scenes",
+    }),
+  ]);
+  const { fake, run } = await kube();
+  const { provider, items } = await run(":stag");
+  expect(items[0]).toMatchObject({ label: "Stages" });
+  const changed = vi.fn();
+  provider.changes?.subscribe(changed);
+  fake.stream("extensions_watch").push(extensions(simulation));
+  await vi.waitFor(() => {
+    expect(changed).toHaveBeenCalled();
+  });
+  expect((await run(":stag")).items[0]).toMatchObject({ label: "Scenes" });
+  expect((await run(":stage payments")).items).toMatchObject([
+    { label: "Scenes" },
+  ]);
+  expect((await run(":  ")).items).toContainEqual(
+    expect.objectContaining({ label: "Scenes" }),
+  );
 });
 
 test(": opens the list that the query names", async () => {

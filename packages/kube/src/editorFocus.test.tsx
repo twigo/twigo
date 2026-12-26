@@ -436,6 +436,14 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
       keys: () => ({ "userFile.name": "keybindings" }),
     },
   },
+  extensions: {
+    open: (workbench) => opening(workbench, "twigo:///extensions"),
+    press: {
+      on: (content) =>
+        within(content).getByRole("heading", { name: "Extensions" }),
+      keys: () => ({}),
+    },
+  },
 };
 
 async function mounted(fake: FakeBackend) {
@@ -502,7 +510,9 @@ test("every editor that kube and the workbench register has a fixture here", asy
   const covered = Object.entries(FIXTURES).map(
     ([name, fixture]) => fixture.kind ?? name,
   );
-  expect([...new Set(covered)].sort()).toEqual([...kinds, ...pages].sort());
+  expect([...new Set(covered)].sort()).toEqual(
+    [...new Set([...kinds, ...pages])].sort(),
+  );
 });
 
 test.each(Object.entries(FIXTURES))(

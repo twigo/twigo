@@ -18,13 +18,15 @@ import { useWanted } from "./wanted";
 
 /** The lists the person pinned to a space, each with what it holds of its own filters. */
 export function pinnedPlaces(services: ListServices) {
-  const { pinned, discovery, presets, measures, statuses, live } = services;
+  const { pinned, discovery, presets, measures, statuses, live, extensions } =
+    services;
   return function usePinnedPlaces(space: string, folds: Folds): Places {
     const { spaces } = useWorkbench();
     useChanges(pinned.changes);
     useChanges(presets.changes);
     useChanges(measures.changes);
     useChanges(statuses.changes);
+    useChanges(extensions.changes);
     const resources = useResources(discovery, space);
     const pins = pinned.list(space);
     const open = folds.isOpen("pinned", true);
@@ -67,6 +69,12 @@ export function pinnedPlaces(services: ListServices) {
           places: pins.map(({ uri, title, detail }): Place => {
             const input = parseListUri(uri);
             const gvr = input?.gvr;
+            // The title the pin was made with stands until the kind's own is known.
+            const resource =
+              input && extensions.current && servedAs(served, input.gvr);
+            const label = resource
+              ? extensions.title(resource.gvr, resource.kind)
+              : title;
             const list = counted.find(({ id }) => id === uri);
             const tally =
               gvr &&
@@ -76,9 +84,9 @@ export function pinnedPlaces(services: ListServices) {
                 (list && live.get(space, list)));
             return {
               uri,
-              label: title,
+              label,
               ...(detail && { detail }),
-              icon: (gvr && KIND_ICONS[iconKey(gvr)]) ?? title.charAt(0),
+              icon: (gvr && KIND_ICONS[iconKey(gvr)]) ?? label.charAt(0),
               ...(tally && {
                 numbers: tallyNumbers(gvr, tally, input.health),
               }),

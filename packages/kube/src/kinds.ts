@@ -35,7 +35,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { isHelmList, type Gvr } from "@twigo/protocol";
+import { isHelmList, type ExtensionPlace, type Gvr } from "@twigo/protocol";
 
 /** Lucide icons for the built-in kinds, by resource (ARCHITECTURE 4.9). */
 export const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -101,7 +101,8 @@ export const DEPLOYMENTS: Gvr = {
 export const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
 
 /** A resource by its group and name, whichever version of it is meant: `apps/deployments`, `/pods`. */
-export const kindKey = ({ group, resource }: Gvr) => `${group}/${resource}`;
+export const kindKey = ({ group, resource }: Pick<Gvr, "group" | "resource">) =>
+  `${group}/${resource}`;
 
 /** True for the groups Kubernetes itself serves; a custom group holds a dot outside k8s.io. */
 export function isBuiltIn(gvr: Gvr): boolean {
@@ -196,6 +197,14 @@ const SECTIONS: readonly {
   },
 ];
 
+const SECTIONED: ReadonlySet<string> = new Set(
+  SECTIONS.flatMap(({ resources }) => resources),
+);
+
+/** Whether a kind has its row in the built-in sections, which no extension moves or renames. */
+export const isSectioned = (gvr: Pick<Gvr, "group" | "resource">): boolean =>
+  SECTIONED.has(kindKey(gvr));
+
 export interface Section<T> {
   /** A stable name: what a person folded is kept by it. */
   readonly id: string;
@@ -206,12 +215,14 @@ export interface Section<T> {
 }
 
 /**
- * The side bar's sections: the built-in ones in Lens's order, then Custom
- * Resources by API group. Other built-in resources stay out of the side bar;
- * quick access still opens them.
+ * The side bar's sections: the captions of the extensions' `places`, in their
+ * order, the built-in ones in Lens's order, then Custom Resources by API
+ * group. Other built-in resources stay out of the side bar; quick access still
+ * opens them. A place names no kind of the built-in sections.
  */
 export function sections<T extends { readonly gvr: Gvr }>(
   resources: readonly T[],
+  places: ReadonlyMap<string, ExtensionPlace>,
 ): Section<T>[] {
   const byKey = new Map(
     resources.map((resource) => [kindKey(resource.gvr), resource]),
@@ -222,9 +233,15 @@ export function sections<T extends { readonly gvr: Gvr }>(
     items: keys.flatMap((key) => byKey.get(key) ?? []),
     groups: [],
   }));
+  const captions = new Map<string, T[]>();
+  for (const [key, { group }] of places) {
+    const resource = byKey.get(key);
+    if (resource)
+      captions.set(group, [...(captions.get(group) ?? []), resource]);
+  }
   const custom = new Map<string, T[]>();
   for (const resource of resources) {
-    if (isBuiltIn(resource.gvr)) continue;
+    if (isBuiltIn(resource.gvr) || places.has(kindKey(resource.gvr))) continue;
     custom.set(resource.gvr.group, [
       ...(custom.get(resource.gvr.group) ?? []),
       resource,
@@ -239,6 +256,12 @@ export function sections<T extends { readonly gvr: Gvr }>(
       groups: [],
     }));
   return [
+    ...[...captions].map(([title, items]) => ({
+      id: `extension:${title}`,
+      title,
+      items,
+      groups: [],
+    })),
     ...builtIn.filter((section) => section.items.length > 0),
     ...(groups.length > 0
       ? [{ id: "custom", title: "Custom Resources", items: [], groups }]

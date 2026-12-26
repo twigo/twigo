@@ -491,6 +491,7 @@ function Grid({
       columns: snapshot.columns,
       counts: snapshot.counts,
       joined: snapshot.joined,
+      healthUnread: snapshot.healthUnread,
     });
   }, [statuses, uri, title, shown, snapshot]);
   useEffect(

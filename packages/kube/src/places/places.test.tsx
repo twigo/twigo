@@ -1,9 +1,15 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createFake, wire, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  extensions,
+  wire,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import type { Extension } from "@twigo/protocol";
 import type { PlaceGroup } from "@twigo/workbench";
 import { inWorkbench } from "@twigo/workbench/testing";
-import { kubeWorkbench } from "../../test/fake";
+import { installing, kubeWorkbench, spoken, used } from "../../test/fake";
 import { discovering, kind, renderPlaces, toggled } from "../../test/places";
 import { PinnedLists } from "./pinned";
 
@@ -39,6 +45,65 @@ const customKinds = (count: number) =>
   );
 
 const labels = ({ places }: PlaceGroup) => places.map(({ label }) => label);
+
+const PROVIDERS = [
+  ...SMALL,
+  kind("Gadget", "example.com", "gadgets"),
+  kind("Cluster", "cluster.x-k8s.io", "clusters"),
+  kind("Machine", "cluster.x-k8s.io", "machines"),
+  kind("HTTPRoute", "gateway.networking.k8s.io", "httproutes"),
+];
+
+const inCaption = (group: string, title: string) => ({ group, title });
+
+const CLUSTER_API = used("cluster-api", [
+  spoken(
+    "cluster.x-k8s.io",
+    "Machine",
+    "machines",
+    inCaption("Cluster API", "Machines"),
+  ),
+  spoken(
+    "cluster.x-k8s.io",
+    "Cluster",
+    "clusters",
+    inCaption("Cluster API", "Workload Clusters"),
+  ),
+  spoken("", "Pod", "pods", inCaption("Cluster API", "Provider Pods")),
+]);
+
+const GATEWAY = used("gateway", [
+  spoken(
+    "gateway.networking.k8s.io",
+    "HTTPRoute",
+    "httproutes",
+    inCaption("Traffic", "Routes"),
+  ),
+  spoken(
+    "cluster.x-k8s.io",
+    "Machine",
+    "machines",
+    inCaption("Traffic", "Hosts"),
+  ),
+  spoken(
+    "example.com",
+    "Widget",
+    "widgets",
+    inCaption("Cluster API", "Provider Widgets"),
+  ),
+]);
+
+const rowsOf = (groups: readonly PlaceGroup[]) =>
+  groups.map((group) => [group.caption, labels(group)]);
+
+const AS_DISCOVERED = [
+  ["Workloads", ["Pods", "Deployments"]],
+  ["Config", ["Config Maps", "Secrets"]],
+  ["Storage", ["Persistent Volume Claims"]],
+  ["Access Control", ["Service Accounts"]],
+  ["Cluster", ["Nodes"]],
+  ["Custom Resources", ["Clusters", "Machines", "Widgets", "Gadgets"]],
+];
 
 const waited = () => act(() => vi.advanceTimersByTimeAsync(1000));
 
@@ -202,6 +267,76 @@ test("custom kinds come flat up to ten, and past that by their API groups, each 
   expect(custom()?.groups?.map(({ open }) => open)).toEqual([false, true]);
 });
 
+test("a kind an extension places stands under its caption with the title it gives, those captions first, and a kind of the built-in sections keeps its own", async () => {
+  const { groups } = await kindsOf(
+    installing([CLUSTER_API, GATEWAY], discovering(PROVIDERS)),
+  );
+  expect(rowsOf(groups)).toEqual([
+    ["Cluster API", ["Machines", "Workload Clusters", "Provider Widgets"]],
+    ["Traffic", ["Routes"]],
+    ...AS_DISCOVERED.slice(0, -1),
+    ["Custom Resources", ["Gadgets"]],
+  ]);
+  expect(groups[0]).toMatchObject({
+    id: "extension:Cluster API",
+    open: true,
+  });
+});
+
+test("no kind shows until the extensions have said where it stands", async () => {
+  const fake = discovering(PROVIDERS);
+  const held = fake.hold("extensions_watch");
+  const workbench = await kubeWorkbench(fake);
+  const source = renderPlaces(workbench, "kube.kinds");
+  await waited();
+  expect(source.result.current).toEqual({ groups: [], loading: true });
+
+  held.release(extensions(CLUSTER_API));
+  await waited();
+  expect(source.result.current.groups[0]?.caption).toBe("Cluster API");
+});
+
+test("extensions that come, change and go while the window is open move their kinds", async () => {
+  const fake = discovering(PROVIDERS);
+  const workbench = await kubeWorkbench(fake);
+  const source = renderPlaces(workbench, "kube.kinds");
+  await waited();
+  const pushed = async (...installed: Extension[]) => {
+    fake.stream("extensions_watch").push(extensions(...installed));
+    await waited();
+    return rowsOf(source.result.current.groups);
+  };
+  expect(rowsOf(source.result.current.groups)).toEqual(AS_DISCOVERED);
+  expect(await pushed(GATEWAY)).toEqual([
+    ["Traffic", ["Routes", "Hosts"]],
+    ["Cluster API", ["Provider Widgets"]],
+    ...AS_DISCOVERED.slice(0, -1),
+    ["Custom Resources", ["Clusters", "Gadgets"]],
+  ]);
+  expect((await pushed(CLUSTER_API, GATEWAY))[0]).toEqual([
+    "Cluster API",
+    ["Machines", "Workload Clusters", "Provider Widgets"],
+  ]);
+  expect(await pushed()).toEqual(AS_DISCOVERED);
+});
+
+test("an extension's caption a person folded stays folded", async () => {
+  const workbench = await kubeWorkbench(
+    installing([CLUSTER_API], discovering(PROVIDERS)),
+  );
+  const { result } = renderPlaces(
+    workbench,
+    "kube.kinds",
+    "prod-eu",
+    toggled("extension:Cluster API"),
+  );
+  await waited();
+  expect(result.current.groups[0]).toMatchObject({
+    caption: "Cluster API",
+    open: false,
+  });
+});
+
 test("the person's own choice of a caption stands over how it starts", async () => {
   const workbench = await kubeWorkbench(discovering(SMALL));
   const { result } = renderPlaces(
@@ -215,6 +350,26 @@ test("the person's own choice of a caption stands over how it starts", async () 
     result.current.groups.map((group) => [group.id, group.open]),
   );
   expect(open).toMatchObject({ config: false, storage: true, access: false });
+});
+
+test("a pinned list is called as the side bar calls its kind now, not as when it was pinned", async () => {
+  const fake = discovering(PROVIDERS);
+  const workbench = await kubeWorkbench(fake);
+  const source = renderPlaces(workbench, "kube.pinned");
+  const pins = new PinnedLists(workbench.spaces);
+  await act(async () => {
+    pins.pin("prod-eu", {
+      uri: "twigo://prod-eu/list/gateway.networking.k8s.io/v1/httproutes",
+      title: "Httproutes",
+      detail: "",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const label = () => source.result.current.groups[0]?.places[0]?.label;
+  expect(label()).toBe("Httproutes");
+  fake.stream("extensions_watch").push(extensions(GATEWAY));
+  await waited();
+  expect(label()).toBe("Routes");
 });
 
 test("the pinned lists come under their own caption, each with what narrows it, and none without any", async () => {

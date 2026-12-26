@@ -48,14 +48,11 @@ test("a query and a path segment that holds a slash survive a round trip", () =>
 });
 
 test("an app page has an empty authority and no space", () => {
-  const text = formatAddress({
-    kind: "extension",
-    rest: rest(["acme.tools"]),
-  });
-  expect(text).toBe("twigo:///extension/acme.tools");
+  const text = formatAddress({ kind: "extensions", rest: rest([]) });
+  expect(text).toBe("twigo:///extensions");
   expect(plain(parseAddress(text))).toEqual({
-    kind: "extension",
-    rest: { path: ["acme.tools"], query: {} },
+    kind: "extensions",
+    rest: { path: [], query: {} },
   });
   expect(parseAddress("twigo:///settings")?.kind).toBe("settings");
   expect(parseAddress("twigo:///keybindings")?.kind).toBe("keybindings");
@@ -107,7 +104,7 @@ test("share is no kind, and the app's pages are bound to no space", () => {
   for (const text of [
     "twigo://prod/share/object/a",
     "twigo://prod/settings",
-    "twigo://prod/extension/acme",
+    "twigo://prod/extensions",
     "twigo:///share",
     "twigo:///share/object/a",
     "twigo:///share/object/a?context=prod",

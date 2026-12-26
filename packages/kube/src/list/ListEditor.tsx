@@ -27,7 +27,6 @@ import {
 import { rowState } from "../rowState";
 import { cellsOf, LIST_URI, objectOf, objectOfRow } from "../selection";
 import { servedAs, useResources } from "../discovery";
-import { pluralTitle } from "../kinds";
 import type { ListServices } from "../services";
 import { helmUri, parseListUri, type ListInput } from "../uri";
 import { NotRead, ViewStatus } from "../ViewStatus";
@@ -50,6 +49,8 @@ export function ListEditor({
   services,
 }: EditorProps & { services: ListServices }) {
   const { editors } = useWorkbench();
+  const { extensions } = services;
+  useChanges(extensions.changes);
   const input = useMemo(() => parseListUri(uri), [uri]);
   const resources = useResources(services.discovery, input?.space ?? "");
   const resource =
@@ -57,7 +58,7 @@ export function ListEditor({
       ? servedAs(resources.value, input.gvr)
       : undefined;
   const title = resource
-    ? pluralTitle(resource.kind, resource.gvr.resource)
+    ? extensions.title(resource.gvr, resource.kind)
     : undefined;
   useEffect(() => {
     if (title) editors.setTitle(uri, title);

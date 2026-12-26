@@ -44,6 +44,7 @@ import {
   searchChanges,
 } from "./quickaccess";
 import { createExecTabs, registerExec } from "./exec/register";
+import { registerExtensions } from "./extensions/register";
 import { registerForwards } from "./forward/register";
 import { Forwards } from "./forward/service";
 import { registerLogs } from "./logs/register";
@@ -83,7 +84,10 @@ export function registerKube(workbench: Workbench): void {
 
   const { discovery } = services;
   const searchable = searchChanges(workbench, discovery);
-  quickAccess.register(listProvider(workbench, discovery, searchable));
+  services.extensions.changes.subscribe(() => {
+    searchable.emit();
+  });
+  quickAccess.register(listProvider(workbench, services, searchable));
   quickAccess.register(namespaceProvider(workbench, discovery, searchable));
   quickAccess.register(resourceProvider(workbench, services, searchable));
   [
@@ -109,6 +113,7 @@ export function registerKube(workbench: Workbench): void {
 
   registerKubePlaces(workbench, services);
   registerSpaceStatus(workbench, services);
+  registerExtensions(workbench, services);
 
   editors.register({
     kind: HOME_KIND,

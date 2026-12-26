@@ -22,6 +22,7 @@ const list = (rest: Partial<ListStatus> = {}): ListStatus => ({
   columns: [],
   counts: [],
   joined: null,
+  healthUnread: null,
   ...rest,
 });
 
@@ -164,6 +165,29 @@ test("a list of every namespace that may not read some says of how many it is", 
   expect(says({ ...omitted(1, 11), status: { state: "connecting" } })).toEqual(
     [],
   );
+});
+
+test("rows whose health an extension could not tell are counted in amber, before what a list only leaves out, until every row is told", () => {
+  const healthUnread = {
+    rows: 3,
+    extension: "Cluster API",
+    message: "no such key: phase",
+  };
+  const parts: Parts = { count: 1, omitted: 11, unready: [] };
+  expect(says({ healthUnread, parts })).toEqual([
+    {
+      text: "Health unknown for 3 rows",
+      tone: "warn",
+      tooltip: "Cluster API: no such key: phase",
+    },
+    expect.objectContaining({ text: "1 of 12 namespaces" }),
+  ]);
+  const counted = (rows: number) =>
+    says({ healthUnread: { ...healthUnread, rows } }).map(({ text }) => text);
+  expect(counted(1)).toEqual(["Health unknown for 1 row"]);
+  expect(counted(1200)).toEqual(["Health unknown for 1,200 rows"]);
+  expect(counted(0)).toEqual([]);
+  expect(says({ healthUnread, status: { state: "connecting" } })).toEqual([]);
 });
 
 test("a list whose pods were not read says so beside what else it says, once its rows show", () => {

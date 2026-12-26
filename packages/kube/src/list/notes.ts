@@ -41,8 +41,8 @@ const lineSays = (lined: boolean, cause: ErrorLike | undefined): boolean =>
 
 /**
  * What a list says of itself before its filter (ARCHITECTURE 4.4), the worst
- * first: what keeps it from being whole or up to date, and what it leaves
- * out. What its body says in the rows' place it leaves to the body, a
+ * first: what keeps it from being whole or up to date, what it cannot tell,
+ * and what it leaves out. What its body says in the rows' place it leaves to the body, a
  * connection that is lost to the cluster's card, and why its cluster is not
  * read to the line over it, where `lined` says there is one.
  */
@@ -59,10 +59,11 @@ export function listNotes(
   const unread = shows && !said ? unreadPods(joined) : undefined;
   return [
     ...(state ? [state] : shows ? leftOut(list) : []),
+    ...(shows ? unknownHealth(list) : []),
     ...(unread === undefined
       ? []
       : [{ text: "Pods not read", tooltip: unread }]),
-  ];
+  ].sort((a, b) => Number(isTrouble(b)) - Number(isTrouble(a)));
 }
 
 function stateNote(
@@ -134,6 +135,18 @@ function leftOut({ title, parts: { count, omitted } }: ListStatus): ListNote[] {
     {
       text: `${String(count)} of ${namespaceWords(count + omitted)}`,
       tooltip: `${title} in the ${namespaceWords(count)} these credentials may list; ${String(omitted)} ${omitted === 1 ? "other is" : "others are"} left out`,
+    },
+  ];
+}
+
+function unknownHealth({ healthUnread }: ListStatus): ListNote[] {
+  if (!healthUnread || healthUnread.rows === 0) return [];
+  const { rows, extension, message } = healthUnread;
+  return [
+    {
+      text: `Health unknown for ${rows.toLocaleString("en")} ${rows === 1 ? "row" : "rows"}`,
+      tone: "warn",
+      tooltip: `${extension}: ${message}`,
     },
   ];
 }
