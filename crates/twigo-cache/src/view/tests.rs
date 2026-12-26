@@ -135,18 +135,7 @@ impl Rig {
         query: &ListQuery,
         held: impl Fn(&str, &str) -> Option<Arc<Sample>>,
     ) -> Option<ListBatch> {
-        let shape = Shape::new(&SetView {
-            id: ipc::SubscriptionId(0),
-            view,
-            text: query.text.clone(),
-            columns: query.columns.clone(),
-            sort: query.sort.clone(),
-            count_by: query.count_by.clone(),
-            group_by: query.group_by.clone(),
-            values: query.values.clone(),
-        })
-        .unwrap();
-        let all = self.view.reshape(view, shape);
+        let all = self.view.reshape(view, shape_of(view, query));
         self.flush_from(all, held)
     }
 
@@ -181,6 +170,20 @@ impl Rig {
         self.view.sample_entered(held);
         self.view.batch(1, ViewState::Ready, ready())
     }
+}
+
+fn shape_of(view: u32, query: &ListQuery) -> Shape {
+    Shape::new(&SetView {
+        id: ipc::SubscriptionId(0),
+        view,
+        text: query.text.clone(),
+        columns: query.columns.clone(),
+        sort: query.sort.clone(),
+        count_by: query.count_by.clone(),
+        group_by: query.group_by.clone(),
+        values: query.values.clone(),
+    })
+    .unwrap()
 }
 
 fn ready() -> Parts {
@@ -1706,6 +1709,33 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
         Some(ipc::Cell::Null),
         "no data, no zero"
     );
+}
+
+#[test]
+fn rejected_credentials_take_the_samples_along_whatever_comes_with_them() {
+    let id = "kind-test/a/web-1";
+    let mut asked = query();
+    let mut rig = Rig::new(&asked);
+    rig.view.set_api(served());
+    rig.store.upsert(pod("a", "web-1", "Running", "0"));
+    rig.flush();
+    let sample = |cpu| samples("a", "web-1", used(cpu, 7));
+    let read = |rig: &mut Rig| rig.view.batch(1, ViewState::Ready, ready());
+    rig.view.samples(sample(50));
+    read(&mut rig);
+    rig.view.set_rejected(true);
+    rig.view.samples(sample(60));
+    let batch = read(&mut rig).unwrap();
+    assert_eq!(cpu_of(&batch, id), Some(ipc::Cell::Null));
+
+    rig.view.set_rejected(false);
+    rig.view.samples(sample(70));
+    read(&mut rig);
+    asked.text = Some("web".to_owned());
+    let all = rig.view.reshape(1, shape_of(1, &asked));
+    rig.view.set_rejected(true);
+    let batch = rig.flush_from(all, |_, _| None).unwrap();
+    assert_eq!(cpu_of(&batch, id), Some(ipc::Cell::Null));
 }
 
 #[test]

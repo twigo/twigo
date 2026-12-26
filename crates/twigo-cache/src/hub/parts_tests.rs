@@ -696,6 +696,12 @@ async fn all_namespaces_of_rejected_credentials_are_asked_at_once_for_the_person
         .insert(None, StatusCode::UNAUTHORIZED);
     let mut list = hub.rows(query(&[])).await.unwrap();
     until(&mut list, |state| *state == ViewState::Unauthorized).await;
+    fake.state().reviews_take = Duration::from_secs(1);
+    hub.retry_now("kind-test");
+    let asked = ViewState::Connecting { cause: None };
+    until(&mut list, |state| *state == asked).await;
+    until(&mut list, |state| *state == ViewState::Unauthorized).await;
+    fake.state().reviews_take = Duration::ZERO;
     fake.state().reviews_fail.clear();
 
     let start = Instant::now();

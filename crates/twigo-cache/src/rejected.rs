@@ -150,3 +150,29 @@ impl Refusal {
         self.waits = false;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use twigo_kube::client::Budgets;
+
+    use super::*;
+    use crate::fake::Fake;
+
+    #[tokio::test]
+    async fn a_credential_that_ended_a_wait_replaced_the_one_before_though_the_plugin_runs_again() {
+        let clients = Fake::default().clients(Budgets::default());
+        let (plugin, status) = watch::channel(Status::Idle);
+        let rejected = Rejected {
+            plugin: Some(status),
+            ..Rejected::new(&clients)
+        };
+        let wait = rejected.wait(&clients);
+        let gives = async {
+            tokio::task::yield_now().await;
+            plugin.send_replace(Status::Ready { expires: None });
+        };
+        tokio::join!(wait, gives);
+        plugin.send_replace(Status::Waiting);
+        assert!(rejected.replaced());
+    }
+}
