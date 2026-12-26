@@ -269,6 +269,22 @@ pub struct ListBatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub joined: Option<PodsJoin>,
+    /// The rows an extension's rule could not tell the health of, present
+    /// whenever that changes, with no rows once it told every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub health_unread: Option<HealthUnread>,
+}
+
+/// How many rows have no health since an extension's rule failed on them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HealthUnread {
+    pub rows: u32,
+    /// The extension's title.
+    pub extension: String,
+    /// What the rule failed with on one of them, or that it took too long
+    /// and is not asked again.
+    pub message: String,
 }
 
 /// Whether a list of a kind that owns pods reads their pods (ARCHITECTURE 3.4).

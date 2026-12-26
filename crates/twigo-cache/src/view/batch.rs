@@ -310,6 +310,7 @@ impl QueryView {
             largest: None,
             metrics: None,
             joined: None,
+            health_unread: None,
         }
     }
 }

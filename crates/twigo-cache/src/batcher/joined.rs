@@ -283,6 +283,7 @@ impl Joined {
             columns: Vec::new(),
             counts: Vec::new(),
             joined: None,
+            health_unread: None,
             status: None,
             total: 0,
             groups: Vec::new(),

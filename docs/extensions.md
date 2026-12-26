@@ -1,0 +1,233 @@
+# Writing an extension
+
+An extension tells Twigo about the kinds of one product: where they stand in the side bar, how their objects are doing, and what an object's page says first.
+It is a folder of declarations.
+Where a fact has to be computed, it is a [CEL](https://cel.dev) expression that Twigo evaluates over what it has already read.
+An extension runs no code, reads nothing by itself and changes nothing in a cluster.
+
+[Cluster API's extension](../crates/twigo-extension/tests/extensions/cluster-api/extension.yaml) in Twigo's own tests is a whole one to start from.
+
+## Where it lives
+
+`~/.config/twigo/extensions/<name>/`, or under `$XDG_CONFIG_HOME/twigo` where that is set.
+A folder that is there is in use, and Twigo follows its files, so a save shows at once.
+
+| File                   | What                                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| `extension.yaml`       | What the extension says                                                                       |
+| `icon.svg`             | Its logo, optional; drawn as a picture, so nothing in it runs or loads                        |
+| `examples/<name>.yaml` | Objects to check it against, optional ([Examples and the checker](#examples-and-the-checker)) |
+| `expected/<name>.yaml` | What it says of each of them, written by the checker                                          |
+
+The folder's name is the extension's name.
+A folder whose name begins with a dot is passed over.
+
+The palette's "Extensions" lists what is installed, and for a file Twigo cannot use says why and where.
+
+## The file
+
+`extension.yaml` is checked against [a JSON Schema](extension.schema.json), which an editor completes from with this first line:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/twigo/twigo/main/docs/extension.schema.json
+```
+
+A field the schema does not have is an error, not a warning.
+
+```yaml
+title: Cluster API
+version: 0.1.0
+twigo: ">=0.1"
+homepage: https://cluster-api.sigs.k8s.io
+summary: Whether each cluster's control plane and workers are available, and what holds it back.
+kinds: []
+```
+
+| Field      | What                                                                                                                    |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `title`    | The product's name as it writes it                                                                                      |
+| `version`  | The extension's own version, by [semver](https://semver.org)                                                            |
+| `twigo`    | The lowest Twigo it was written for, always as `>=`; an older Twigo says which one it needs instead of reading the rest |
+| `summary`  | One sentence: what the person sees with it                                                                              |
+| `homepage` | The product's site, optional                                                                                            |
+| `kinds`    | What it says of each kind                                                                                               |
+
+## A kind
+
+```yaml
+kinds:
+  - group: cluster.x-k8s.io
+    kind: Cluster
+    resource: clusters
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Clusters }
+    health: "${cells.Available == 'True' ? 'healthy' : 'pending'}"
+```
+
+| Field                       | What                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `group`, `kind`, `resource` | The kind it speaks of, as `kubectl api-resources` prints it; the core group is `""`                                       |
+| `versions`                  | The served versions its expressions were written for; on another one the kind is shown as any other, and the page says so |
+| `place`                     | Its row in the side bar: the caption it stands under and its title                                                        |
+| `health`                    | The health of a list's row ([Health](#health))                                                                            |
+| `conditions`                | Which of its conditions are no news, and which are bad news while True ([Conditions](#conditions))                        |
+| `reads`                     | Other objects the page needs ([Reads](#reads))                                                                            |
+| `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                        |
+| `overview`                  | What the object's page says ([The page](#the-page))                                                                       |
+
+All but the first four are optional.
+
+An extension can speak of a kind that Twigo or another extension already describes, as a service mesh adds a line to Pods.
+What it lists is added: vitals, findings, sections, conditions.
+What has one answer is Twigo's where Twigo has one, and otherwise the first extension's by name: the place, the health and the sentence.
+
+No extension sees a Secret: one that names Secrets, as a kind or in `reads`, is refused.
+
+## Expressions
+
+Every computed value is written `${…}`.
+A string that is one `${…}` takes the expression's own type; in any other string each `${…}` is replaced with its text.
+
+```yaml
+label: Workers
+value: "${vars.workers.size()}" # a number
+note: "of ${string(vars.wanted)}" # text
+```
+
+An expression sees these names:
+
+| Name     | Where            | What                                                                            |
+| -------- | ---------------- | ------------------------------------------------------------------------------- |
+| `cells`  | `health`         | The row's cells as the server prints them, by the column's name                 |
+| `object` | the page         | The object                                                                      |
+| `lists`  | the page         | What [`reads`](#reads) found, by name                                           |
+| `vars`   | the page         | The [variables](#variables)                                                     |
+| `now`    | the page         | The time, as a CEL timestamp; a page that uses it is computed again each minute |
+| `item`   | beside an `each` | The element                                                                     |
+
+The language is CEL with optional values (`object.?status.phase.orValue('')`) and the extension libraries `strings`, `lists`, `encoders`, `math`, `sets` and two-variable comprehensions.
+
+In every list of the page an entry can carry two more fields:
+
+- `when`: the entry is there only where it is true.
+- `each`: the entry is repeated for each element of a list, which its other fields see as `item`; `when` is asked of each.
+
+```yaml
+findings:
+  - each: "${object.?status.conditions.orValue([])}"
+    when: "${item.type == 'TopologyReconciled' && item.status == 'False'}"
+    tone: warning
+    title: The topology is not applied
+    message: "${item.message}"
+    explains: ["${item.type}"]
+```
+
+### What is checked, and when
+
+As the file is read, Twigo checks its shape, that each expression parses, and that it names only what it can see: the names above, a variable the kind has, a list it reads.
+A file with a fault is not used at all, and the "Extensions" page says the fault and its place.
+
+What an expression finds in an object is known only then.
+One that fails is a warning on the object's page that names its place in the file and quotes the error, and the rest of the page stays.
+A row whose `health` fails has none, and the list says how many do and why.
+
+A page's expressions have 100 ms together and a row's `health` 5 ms; past that they stop, and for a list the rule is not asked again.
+
+## Health
+
+`health` is one of `failing`, `pending`, `healthy` and `finished`.
+With it the list gets the Health column, its order from the worst and its counts.
+
+It sees only `cells`, because Twigo keeps lists as the server prints them and not as whole objects.
+`kubectl get <resource> -o wide` prints the same columns.
+An empty cell is `null`, and the columns that print an age are left out.
+
+## Conditions
+
+An object's conditions are on its page without a word from the extension: True is good news, and False is a warning.
+
+```yaml
+conditions:
+  states: [RollingOut, ScalingUp, ScalingDown]
+  badWhenTrue: [Remediating]
+```
+
+`states` are the types that tell a state, so neither status is news; of `badWhenTrue` True is the bad news.
+
+## Reads
+
+```yaml
+reads:
+  deployments: { group: cluster.x-k8s.io, version: v1beta2, resource: machinedeployments }
+```
+
+Each is a list of the object's namespace, or of all of them for an object that has none, which the page's expressions see as `lists.deployments`.
+A resource that is not namespaced is read whole with `namespaced: false`.
+Twigo reads them with the person's own rights while the page is open and follows their changes.
+One that cannot be read is an empty list, and a warning on the page says why.
+
+## Variables
+
+```yaml
+variables:
+  workers: "${lists.deployments.filter(d, d.spec.clusterName == object.metadata.name)}"
+  behind: "${vars.workers.filter(d, d.?status.availableReplicas.orValue(0) < d.spec.replicas)}"
+```
+
+They may use each other in any order; a circle among them is a fault of the file.
+
+## The page
+
+```yaml
+overview:
+  sentence: "Kubernetes ${object.spec.topology.version}, ${string(vars.workers.size())} groups of workers"
+  vitals:
+    - { label: Control plane, value: "${object.status.controlPlane.availableReplicas}", note: available }
+  findings: []
+  sections:
+    - title: Workers
+      summary: "${string(vars.workers.size())}"
+      table:
+        columns: [Name, Available]
+        rows:
+          - each: "${vars.workers}"
+            cells: ["${item.metadata.name}", "${item.?status.availableReplicas.orValue(0)}"]
+```
+
+- `sentence`: one line under the object's name that says how it stands.
+- `vitals`: the few numbers beside it, each a `label`, a `value` and an optional `note`.
+- `findings`: what is wrong and nothing else, each a `tone` (`warning` or `danger`), a `title`, and optionally a `detail`, a `message` quoted from the object, and the types of the conditions it `explains`, which the page then does not repeat.
+  What is under way and not wrong belongs in a section.
+- `sections`: each a `title`, an optional `summary` beside it, an optional `tone`, and either `fields` (a list of `label` and `value`) or a `table`.
+  A table's `rows` are a list of entries with `cells`, or one expression that gives a list of rows.
+
+The object's own spec and status follow whatever the extension says.
+
+### Values
+
+A vital's, a field's and a cell's value is a text, a number or a bool, or one of these:
+
+| Value                                                       | Shown as                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------- |
+| `{ text, tone }`                                            | A text in `neutral`, `success`, `warning` or `danger`     |
+| `{ time }`                                                  | The age of an RFC 3339 time, with its date on hover       |
+| `{ code }`                                                  | Code, such as an image or an address                      |
+| `{ link: { group, version, kind, namespace, name }, text }` | A link to an object, `text` its name where it is left out |
+
+An expression can give the same as a map: `${{'text': item.phase, 'tone': 'warning'}}`.
+
+## Examples and the checker
+
+`examples/<name>.yaml` is what Twigo would have in hand for one object:
+
+```yaml
+object: {} # as `kubectl get -o yaml` prints it
+cells: {} # its row's cells, for `health`
+lists: {} # what each of `reads` found
+now: 2026-12-26T12:00:00Z # for a page that uses `now`
+```
+
+Take them from a live cluster: a field guessed from a type is often not there.
+
+`cargo run -p twigo-extension -- check <folder>` evaluates the extension over each and compares what it says with `expected/<name>.yaml`; `--update` writes those files.
+It fails on a fault of the file, on an expression that fails, on a difference, and on a kind with a `health` or an `overview` that no example is of.
