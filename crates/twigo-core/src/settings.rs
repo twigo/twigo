@@ -118,7 +118,7 @@ impl UserFiles {
         let reporter = reporter.clone();
         let started = Watch::start(
             "settings watch",
-            FILES.map(|file| self.path(file)).to_vec(),
+            files::fixed(FILES.map(|file| self.path(file)).to_vec()),
             move |reading| {
                 let Some(files) = this.upgrade() else {
                     return Read::Ended;
@@ -378,7 +378,7 @@ fn name(file: UserFile) -> &'static str {
 
 /// Why a file that is there could not be read.
 #[derive(Debug)]
-enum Unread {
+pub(crate) enum Unread {
     /// A symbolic link on the way to it names nothing, as dotfiles that are
     /// not mounted or are checked out halfway leave it.
     LinkEnd,
@@ -396,7 +396,7 @@ impl fmt::Display for Unread {
 
 /// A user file's bytes, none where there is no file, or why it could not
 /// be read.
-fn load(path: &Path) -> Result<Option<Vec<u8>>, Unread> {
+pub(crate) fn load(path: &Path) -> Result<Option<Vec<u8>>, Unread> {
     match bytes(path) {
         Ok(None) if dangles(path) => Err(Unread::LinkEnd),
         read => read.map_err(|error| Unread::Io(error.kind())),
@@ -437,7 +437,7 @@ fn text_of(content: &Option<Content>) -> UserFileText {
 }
 
 /// Puts `next` in `held`, and says whether it changed it.
-fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
+pub(crate) fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
     if *held == next {
         return false;
     }

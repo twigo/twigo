@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use twigo_kube::files::{Error, Read, Reading, Settling, Watch};
+use twigo_kube::files::{self, Error, Read, Reading, Settling, Watch};
 use twigo_kube::kubeconfig::{Names, Reach};
 
 use super::offers::{Offers, Source};
@@ -47,7 +47,7 @@ pub(super) fn watch(
     };
     let (watch, unseen) = Watch::start(
         "terminal kubeconfig watch",
-        vec![source.file.clone()],
+        files::fixed(vec![source.file.clone()]),
         move |reading| follower.change(&reading, &told, &followed),
         || {},
     )?;

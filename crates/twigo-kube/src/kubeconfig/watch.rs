@@ -1,5 +1,5 @@
 use super::{Catalog, Sources};
-use crate::files::{Error, Read, Reading, Watch};
+use crate::files::{self, Error, Read, Reading, Watch};
 
 /// Follows the source files: calls `on_change` with the catalog before it
 /// returns, then on the watch's thread with every catalog that differs from
@@ -17,7 +17,7 @@ pub fn watch(
     let files = sources.files().to_vec();
     Watch::start(
         "kubeconfig watch",
-        files,
+        files::fixed(files),
         move |Reading { first, unseen }| {
             let next = sources.load().unwatched(&sources, unseen);
             if last.as_ref() != Some(&next) {
