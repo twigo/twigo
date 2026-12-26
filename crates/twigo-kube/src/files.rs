@@ -99,6 +99,18 @@ pub enum Read {
     Ended,
 }
 
+impl Read {
+    /// What a follower made of two reads: torn where either is, for the
+    /// shorter wait of the two.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Read::Ended, _) | (_, Read::Ended) => Read::Ended,
+            (Read::Torn(one), Read::Torn(other)) => Read::Torn(one.min(other)),
+            (torn @ Read::Torn(_), Read::Taken) | (Read::Taken, torn) => torn,
+        }
+    }
+}
+
 /// Why a follower reads, and what of its files the watch cannot see.
 pub struct Reading<'a> {
     /// The read as the watch starts; every later one follows a change.
