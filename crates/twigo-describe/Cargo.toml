@@ -22,4 +22,4 @@ twigo-kinds.workspace = true
 twigo-redact.workspace = true
 
 [dev-dependencies]
-semver.workspace = true
+twigo-extension = { workspace = true, features = ["test-util"] }

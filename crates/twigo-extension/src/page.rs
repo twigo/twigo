@@ -6,29 +6,26 @@ use cel::Value as Computed;
 use cel::common::value::Val;
 use cel::objects::{Key, Map, OptionalValue};
 use serde::Serialize;
+use twigo_ipc::{RowHealth, Tone};
 
 use crate::expression;
 use crate::fault::Fault;
-use crate::source::{HEALTHS, SEVERITIES, TONES};
 
-/// The health of a list's row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Health {
-    Failing,
-    Pending,
-    Healthy,
-    Finished,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Tone {
-    Neutral,
-    Success,
-    Warning,
-    Danger,
-}
+/// The words a file writes, each with what it means.
+pub(crate) const HEALTHS: [(&str, RowHealth); 4] = [
+    ("failing", RowHealth::Failing),
+    ("pending", RowHealth::Pending),
+    ("healthy", RowHealth::Healthy),
+    ("finished", RowHealth::Finished),
+];
+pub(crate) const TONES: [(&str, Tone); 4] = [
+    ("neutral", Tone::Neutral),
+    ("success", Tone::Success),
+    ("warning", Tone::Warning),
+    ("danger", Tone::Danger),
+];
+pub(crate) const SEVERITIES: [(&str, Severity); 2] =
+    [("warning", Severity::Warning), ("danger", Severity::Danger)];
 
 /// How wrong a finding is, or what a section holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -166,33 +163,16 @@ pub(crate) fn list(value: &Computed) -> Result<Arc<Vec<Computed>>, String> {
     }
 }
 
-pub(crate) fn health(value: &Computed) -> Result<Health, String> {
-    Ok(
-        match word(value, &HEALTHS, "failing, pending, healthy or finished")? {
-            0 => Health::Failing,
-            1 => Health::Pending,
-            2 => Health::Healthy,
-            _ => Health::Finished,
-        },
-    )
+pub(crate) fn health(value: &Computed) -> Result<RowHealth, String> {
+    word(value, &HEALTHS)
 }
 
 pub(crate) fn tone(value: &Computed) -> Result<Tone, String> {
-    Ok(
-        match word(value, &TONES, "neutral, success, warning or danger")? {
-            0 => Tone::Neutral,
-            1 => Tone::Success,
-            2 => Tone::Warning,
-            _ => Tone::Danger,
-        },
-    )
+    word(value, &TONES)
 }
 
 pub(crate) fn severity(value: &Computed) -> Result<Severity, String> {
-    Ok(match word(value, &SEVERITIES, "warning or danger")? {
-        0 => Severity::Warning,
-        _ => Severity::Danger,
-    })
+    word(value, &SEVERITIES)
 }
 
 /// A vital's, a field's or a cell's value, for an object of `namespace`.
@@ -204,15 +184,17 @@ pub(crate) fn value(value: &Computed, namespace: Option<&str>) -> Result<Value, 
     }
 }
 
-/// Which of `words` the value is.
-fn word(value: &Computed, words: &[&str], named: &str) -> Result<usize, String> {
+/// What the value means, one of `words`.
+fn word<T: Copy>(value: &Computed, words: &[(&str, T)]) -> Result<T, String> {
     let text = text(value)?;
     // A block of YAML, `health: >`, ends with a line break.
     let text = text.trim();
-    words
-        .iter()
-        .position(|&word| word == text)
-        .ok_or_else(|| format!("\"{text}\" is not {named}"))
+    if let Some((_, meaning)) = words.iter().find(|(word, _)| *word == text) {
+        return Ok(*meaning);
+    }
+    let words: Vec<&str> = words.iter().map(|(word, _)| *word).collect();
+    let (last, others) = words.split_last().expect("there are words");
+    Err(format!("\"{text}\" is not {} or {last}", others.join(", ")))
 }
 
 fn rich(map: &Map, namespace: Option<&str>) -> Result<Value, String> {

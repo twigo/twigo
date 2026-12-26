@@ -8,11 +8,13 @@ use std::time::Duration;
 use cel::common::types::{CelList, CelMap, CelMapKey, CelString};
 use cel::common::value::Val;
 use serde_json::Value as Json;
+use twigo_ipc::RowHealth;
+use twigo_kinds::Resource;
 
 use crate::eval::{Allowance, Evaluation, Variable};
 use crate::expression::{self, bind};
 use crate::overview::Overview;
-use crate::page::{self, Health, Page};
+use crate::page::{self, Page};
 use crate::source::Place;
 use crate::template::Template;
 
@@ -40,9 +42,9 @@ pub struct Kind {
     pub states: Vec<String>,
     /// The types of conditions whose True is the bad news.
     pub bad_when_true: Vec<String>,
-    /// Other objects the page needs, in the file's order.
+    /// Other objects the page needs.
     pub reads: Vec<Read>,
-    pub(crate) health: Option<Template>,
+    pub health: Option<Arc<HealthRule>>,
     pub(crate) variables: Vec<Variable>,
     pub(crate) overview: Option<Overview>,
     pub(crate) uses_now: bool,
@@ -52,13 +54,16 @@ pub struct Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub name: String,
-    /// Empty for the core group.
-    pub group: String,
-    pub version: String,
-    /// The kind's plural.
-    pub resource: String,
-    /// Read in the object's namespace; a resource that is not namespaced is read whole.
-    pub namespaced: bool,
+    /// Read in the object's namespace; one that is not namespaced is read whole.
+    pub resource: Resource,
+}
+
+/// What tells the health of a kind's rows.
+#[derive(Debug)]
+pub struct HealthRule {
+    /// The title of the extension it is of.
+    pub extension_title: Arc<str>,
+    pub(crate) rule: Template,
 }
 
 /// Why a row has no health.
@@ -69,14 +74,35 @@ pub struct HealthFault {
     pub spent: bool,
 }
 
+impl HealthRule {
+    /// The health of the row with these cells, each under its column's name and in the columns'
+    /// order: of two columns with one name the first counts.
+    pub fn of<'a>(
+        &self,
+        cells: impl IntoIterator<Item = (&'a str, &'a Json)>,
+    ) -> Result<RowHealth, HealthFault> {
+        let mut row = HashMap::new();
+        for (column, cell) in cells {
+            row.entry(CelMapKey::from(column))
+                .or_insert_with(|| bind(cell));
+        }
+        let allowance = Allowance::new(ROW);
+        let mut evaluation = Evaluation::new(&allowance, &[]);
+        evaluation.bind("cells", Box::new(CelMap::from(row)));
+        match evaluation.read(&self.rule, None, "health", page::health) {
+            Some(health) => Ok(health),
+            None => Err(HealthFault {
+                message: evaluation.faults.swap_remove(0).message,
+                spent: evaluation.over_budget,
+            }),
+        }
+    }
+}
+
 impl Kind {
     /// Whether its expressions were written for this served version.
     pub fn speaks(&self, version: &str) -> bool {
         self.versions.iter().any(|written| written == version)
-    }
-
-    pub fn tells_health(&self) -> bool {
-        self.health.is_some()
     }
 
     pub fn tells_page(&self) -> bool {
@@ -86,35 +112,6 @@ impl Kind {
     /// Whether the page reads the time, so that it says something else later.
     pub fn uses_now(&self) -> bool {
         self.uses_now
-    }
-
-    /// The health of the row with these cells, each under its column's name and in the columns'
-    /// order: of two columns with one name the first counts.
-    pub fn health<'a>(
-        &self,
-        cells: impl IntoIterator<Item = (&'a str, &'a Json)>,
-    ) -> Result<Health, HealthFault> {
-        let Some(rule) = &self.health else {
-            return Err(HealthFault {
-                message: "the kind has no `health`".to_owned(),
-                spent: false,
-            });
-        };
-        let mut row = HashMap::new();
-        for (column, cell) in cells {
-            row.entry(CelMapKey::from(column))
-                .or_insert_with(|| bind(cell));
-        }
-        let allowance = Allowance::new(ROW);
-        let mut evaluation = Evaluation::new(&allowance, &[]);
-        evaluation.bind("cells", Box::new(CelMap::from(row)));
-        match evaluation.read(rule, None, "health", page::health) {
-            Some(health) => Ok(health),
-            None => Err(HealthFault {
-                message: evaluation.faults.swap_remove(0).message,
-                spent: evaluation.over_budget,
-            }),
-        }
     }
 
     /// What the page of `object` says. `lists` holds what each of `reads` found, under its name;

@@ -17,14 +17,14 @@ mod page;
 mod read;
 mod source;
 mod template;
+#[cfg(feature = "test-util")]
+pub mod testing;
 
 use std::sync::Arc;
 
 pub use fault::Fault;
-pub use kind::{HealthFault, Kind, Read};
-pub use page::{
-    Body, Field, Finding, Health, Link, Page, Section, Severity, Table, Tone, Value, Vital,
-};
+pub use kind::{HealthFault, HealthRule, Kind, Read};
+pub use page::{Body, Field, Finding, Link, Page, Section, Severity, Table, Value, Vital};
 pub use read::Extension;
 pub use source::{Place, schema};
 
@@ -55,18 +55,13 @@ impl Extensions {
             .filter(move |said| said.group == group && said.kind == kind)
     }
 
-    /// Who tells the health of the resource's rows at this served version: the first extension
-    /// that does.
-    pub fn health(&self, group: &str, resource: &str, version: &str) -> Option<Arc<Kind>> {
+    /// What tells the health of the resource's rows at this served version: the rule of the first
+    /// extension that has one.
+    pub fn health(&self, group: &str, resource: &str, version: &str) -> Option<Arc<HealthRule>> {
         self.iter()
             .flat_map(|extension| &extension.kinds)
-            .find(|kind| {
-                kind.group == group
-                    && kind.resource == resource
-                    && kind.tells_health()
-                    && kind.speaks(version)
-            })
-            .cloned()
+            .filter(|kind| kind.group == group && kind.resource == resource && kind.speaks(version))
+            .find_map(|kind| kind.health.clone())
     }
 }
 

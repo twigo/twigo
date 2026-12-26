@@ -19,6 +19,11 @@ impl Fault {
     }
 }
 
+/// What another library says of a fault, which it may lay out over several lines.
+pub(crate) fn one_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl fmt::Display for Fault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.at {

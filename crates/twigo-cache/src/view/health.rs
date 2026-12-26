@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use twigo_extension::{Health, Kind};
+use twigo_extension::HealthRule;
 use twigo_ipc::{HealthUnread, PodCounts, PodsJoin, RowHealth};
 
 use super::QueryView;
@@ -34,7 +34,7 @@ pub(super) enum Rule {
     /// which some kinds count a pod that stops.
     Wants { wanted: Wanted, stopping: bool },
     /// An extension says it, of a kind the core has no rule for.
-    Told(Arc<Kind>),
+    Told(Arc<HealthRule>),
 }
 
 /// Where a row says how many pods it wants and how many of them are ready.
@@ -127,7 +127,7 @@ pub(super) enum HealthFrom {
     Joined,
     /// An extension's rule over the cells of these columns, each under its name.
     Told {
-        kind: Arc<Kind>,
+        rule: Arc<HealthRule>,
         cells: Arc<[(Box<str>, usize)]>,
     },
 }
@@ -168,8 +168,8 @@ impl HealthFrom {
                 (Some(PodsJoin::PastShare | PodsJoin::Refused { .. }), _) => {
                     counted.then_some(HealthFrom::Joined)
                 }
-                (None, Some(Rule::Told(kind))) => Some(HealthFrom::Told {
-                    kind: Arc::clone(kind),
+                (None, Some(Rule::Told(rule))) => Some(HealthFrom::Told {
+                    rule: Arc::clone(rule),
                     cells: named(server),
                 }),
                 (None, _) => None,
@@ -219,7 +219,7 @@ pub(super) struct Told {
 impl Told {
     pub(super) fn ask(
         &mut self,
-        kind: &Kind,
+        rule: &HealthRule,
         cells: &[(Box<str>, usize)],
         row: &Row,
     ) -> Option<RowHealth> {
@@ -229,15 +229,8 @@ impl Told {
                 .map(|&(_, at)| row.cells.get(at).map_or(Value::Null, json))
                 .collect();
             let named = cells.iter().map(|(name, _)| &**name).zip(&values);
-            match kind.health(named) {
-                Ok(health) => {
-                    return Some(match health {
-                        Health::Failing => RowHealth::Failing,
-                        Health::Pending => RowHealth::Pending,
-                        Health::Healthy => RowHealth::Healthy,
-                        Health::Finished => RowHealth::Finished,
-                    });
-                }
+            match rule.of(named) {
+                Ok(health) => return Some(health),
                 Err(fault) if fault.spent => {
                     self.spent = true;
                     self.message = Some(format!(
@@ -342,17 +335,17 @@ impl QueryView {
     /// Takes the rule that the extensions in use give the list's rows, where it is another one
     /// and the core has none for them: every row's health is told anew, and the Health column
     /// comes or goes with it.
-    pub fn told_by(&mut self, kind: Option<Arc<Kind>>) {
-        let same = match (&self.spec.health, &kind) {
-            (Some(Rule::Told(held)), Some(kind)) => Arc::ptr_eq(held, kind),
+    pub fn told_by(&mut self, rule: Option<Arc<HealthRule>>) {
+        let same = match (&self.spec.health, &rule) {
+            (Some(Rule::Told(held)), Some(rule)) => Arc::ptr_eq(held, rule),
             (Some(Rule::Told(_)), None) => false,
             (Some(_), _) => true,
-            (None, kind) => kind.is_none(),
+            (None, rule) => rule.is_none(),
         };
         if same {
             return;
         }
-        self.spec.health = kind.map(Rule::Told);
+        self.spec.health = rule.map(Rule::Told);
         self.told = Told::default();
         for tracked in self.rows.values_mut() {
             tracked.told = false;
@@ -363,12 +356,12 @@ impl QueryView {
 
     /// What the extension's rule could not tell, none where it told every row.
     pub(super) fn health_unread(&self) -> Option<HealthUnread> {
-        let Some(Rule::Told(kind)) = &self.spec.health else {
+        let Some(Rule::Told(rule)) = &self.spec.health else {
             return None;
         };
         (self.told.unread > 0).then(|| HealthUnread {
             rows: self.told.unread,
-            extension: kind.extension_title.to_string(),
+            extension: rule.extension_title.to_string(),
             message: self.told.message.clone().unwrap_or_default(),
         })
     }
@@ -380,10 +373,10 @@ impl QueryView {
         row: &Row,
         answered: Option<Option<RowHealth>>,
     ) -> (Option<RowHealth>, bool) {
-        let Some(HealthFrom::Told { kind, cells }) = &self.layout.health else {
+        let Some(HealthFrom::Told { rule, cells }) = &self.layout.health else {
             return (self.health_of(row), false);
         };
-        let health = answered.unwrap_or_else(|| self.told.ask(kind, cells, row));
+        let health = answered.unwrap_or_else(|| self.told.ask(rule, cells, row));
         self.told.unread += u32::from(health.is_none());
         (health, true)
     }

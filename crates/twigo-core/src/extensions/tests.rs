@@ -1,15 +1,16 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::time::Duration;
 
 use twigo_kube::files::Read;
 
 use super::*;
+use crate::testing::until;
 
 fn file(title: &str) -> String {
-    format!(
-        "title: {title}\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: x.\nkinds:\n  - group: example.com\n    kind: Widget\n    resource: widgets\n    versions: [v1]\n    health: healthy\n"
+    twigo_extension::testing::file(
+        title,
+        "- group: example.com\n  kind: Widget\n  resource: widgets\n  versions: [v1]\n  health: healthy",
     )
 }
 
@@ -39,17 +40,6 @@ fn used(extensions: &UserExtensions) -> Vec<String> {
 
 fn one(name: &str, title: Option<&str>) -> (String, Option<String>) {
     (name.to_owned(), title.map(str::to_owned))
-}
-
-async fn until(what: &str, done: impl Fn() -> bool) {
-    let waited = async {
-        while !done() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), waited)
-        .await
-        .unwrap_or_else(|_| panic!("never saw {what}"));
 }
 
 #[tokio::test]

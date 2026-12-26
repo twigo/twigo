@@ -278,7 +278,7 @@ pub struct ListBatch {
 }
 
 /// How many rows have no health since an extension's rule failed on them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct HealthUnread {
     pub rows: u32,
     /// The extension's title.

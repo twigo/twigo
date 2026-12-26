@@ -276,13 +276,7 @@ impl QueryView {
             largest: largest.filter(|_| largest_changed),
             metrics: metrics.filter(|_| metrics_changed),
             joined: joined.clone().filter(|_| joined_changed),
-            health_unread: unread_changed.then(|| {
-                health_unread.clone().unwrap_or_else(|| HealthUnread {
-                    rows: 0,
-                    extension: String::new(),
-                    message: String::new(),
-                })
-            }),
+            health_unread: unread_changed.then(|| health_unread.clone().unwrap_or_default()),
         };
         self.sent = Sent {
             view: self.view,

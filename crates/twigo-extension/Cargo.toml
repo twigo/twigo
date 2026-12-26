@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What other crates' tests write their extensions with.
+test-util = []
+
 [[bin]]
 name = "twigo-extension"
 path = "src/main.rs"
@@ -26,8 +30,11 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
+twigo-ipc.workspace = true
+twigo-kinds.workspace = true
 twigo-redact.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
 tempfile.workspace = true
+twigo-extension = { workspace = true, features = ["test-util"] }

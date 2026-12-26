@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
-use twigo_extension::{Extensions, Kind};
+use twigo_extension::{Extensions, HealthRule};
 use twigo_ipc::{Gvr, IpcError, ListBatch, ViewState};
 
 use crate::flush::{Batches, Running};
@@ -75,11 +75,21 @@ pub struct Extended {
 }
 
 impl Extended {
-    /// The kind of the set in use that tells the health of the rows, if any.
-    pub fn rule(&mut self) -> Option<Arc<Kind>> {
+    /// What tells the health of the rows in the set in use, if anything does.
+    pub fn rule(&mut self) -> Option<Arc<HealthRule>> {
         let set = self.set.borrow_and_update();
         set.health(&self.gvr.group, &self.gvr.resource, &self.gvr.version)
     }
+}
+
+/// What a list reads beside its rows, each where it reads any.
+#[derive(Default)]
+pub struct Lent {
+    pub metrics: Option<Opening>,
+    pub join: Option<Join>,
+    pub reasons: Option<Box<dyn Reasons>>,
+    /// Followed: the list takes the rule of each set that comes.
+    pub extended: Option<Extended>,
 }
 
 /// A running list: dropping it ends its task and its subscription.
@@ -95,7 +105,6 @@ struct Pending {
     window: Option<Window>,
     seen: Option<bool>,
     view: Option<(u32, Shape)>,
-    extended: Option<Extended>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,22 +121,14 @@ impl Batcher {
         item: &'static str,
         source: impl Source,
         spec: Spec,
-        metrics: Option<Opening>,
-        join: Option<Join>,
-        reasons: Option<Box<dyn Reasons>>,
+        lent: Lent,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
-        let run = Run::new(source, spec, metrics, join, reasons);
+        let run = Run::new(source, spec, lent);
         Self {
             running: Running::spawn(item, run, send),
             newest_view: Mutex::new(0),
         }
-    }
-
-    /// Takes the rule the set of `extended` gives the list's rows from now on, as it changes.
-    pub fn follow(&self, extended: Extended) {
-        self.running
-            .ask(|pending| pending.extended = Some(extended));
     }
 
     /// The rows from `start` up to `end`, exclusive, flushed without
@@ -199,13 +200,13 @@ struct Run<S> {
 }
 
 impl<S: Source> Run<S> {
-    fn new(
-        source: S,
-        spec: Spec,
-        opening: Option<Opening>,
-        join: Option<Join>,
-        reasons: Option<Box<dyn Reasons>>,
-    ) -> Self {
+    fn new(source: S, spec: Spec, lent: Lent) -> Self {
+        let Lent {
+            metrics: opening,
+            join,
+            reasons,
+            mut extended,
+        } = lent;
         let mut view = QueryView::new(spec);
         if join.is_some() {
             view.joining();
@@ -213,13 +214,16 @@ impl<S: Source> Run<S> {
         if let Some(reader) = reasons {
             view.reasons_from(reader);
         }
+        if let Some(extended) = &mut extended {
+            view.told_by(extended.rule());
+        }
         Self {
             source,
             view,
             opening,
             metrics: None,
             join,
-            extended: None,
+            extended,
             range: None,
             reading: false,
             reshaped: None,
@@ -233,17 +237,7 @@ impl<S: Source> Batches for Run<S> {
     type Asked = Pending;
     type Batch = ListBatch;
 
-    fn take(&mut self, asked: Pending) -> bool {
-        let Pending {
-            window,
-            seen,
-            view,
-            extended,
-        } = asked;
-        if let Some(mut extended) = extended {
-            self.view.told_by(extended.rule());
-            self.extended = Some(extended);
-        }
+    fn take(&mut self, Pending { window, seen, view }: Pending) -> bool {
         if let Some(seen) = seen {
             self.view.set_seen(seen);
         }
@@ -387,7 +381,7 @@ mod tests {
     use serde_json::json;
     use tokio::sync::{mpsc, watch};
     use tokio::time::{Instant, sleep};
-    use twigo_extension::{Extension, Extensions};
+    use twigo_extension::{Extension, Extensions, testing};
     use twigo_ipc::{ErrorCode, Gvr, ListQuery, Part, PartState, Parts, Sort, ViewState};
     use twigo_kube::client::{Budgets, Clients};
 
@@ -444,7 +438,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let spec = Spec::new("kind-test", &pods_query(namespaces), None).unwrap();
+        let spec = Spec::new("kind-test", &pods_query(namespaces)).unwrap();
         (fake, (hub, clients), subscription, spec)
     }
 
@@ -491,16 +485,17 @@ mod tests {
             annotated: true,
             ..pods_query(vec!["a".to_owned()])
         };
-        let spec = Spec::new("kind-test", &annotated, None).unwrap();
+        let spec = Spec::new("kind-test", &annotated).unwrap();
         let told = Told::default();
         let (sender, batches) = mpsc::unbounded_channel();
         let batcher = Batcher::spawn(
             "list",
             subscription,
             spec,
-            None,
-            None,
-            Some(Box::new(told.clone())),
+            Lent {
+                reasons: Some(Box::new(told.clone())),
+                ..Lent::default()
+            },
             move |batch| sender.send((Instant::now(), batch)).is_ok(),
         );
         let rig = Rig {
@@ -568,10 +563,10 @@ mod tests {
     }
 
     fn extension(name: &str, resource: &str, health: &str) -> Arc<Extension> {
-        let file = format!(
-            "title: Widgets\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: Widgets.\nkinds:\n  - group: example.com\n    kind: Widget\n    resource: {resource}\n    versions: [v1]\n    health: {health}\n"
+        let kinds = format!(
+            "- group: example.com\n  kind: Widget\n  resource: {resource}\n  versions: [v1]\n  health: {health}"
         );
-        Arc::new(Extension::read(name, &file, &semver::Version::new(0, 1, 0)).unwrap())
+        testing::extension(name, "Widgets", &kinds)
     }
 
     #[tokio::test(start_paused = true)]
@@ -607,11 +602,14 @@ mod tests {
             gvr: gvr.clone(),
             ..pods_query(vec!["a".to_owned()])
         };
-        let spec = Spec::new("kind-test", &query, None).unwrap();
-        let mut rig = unwindowed_over((fake, (hub, clients), subscription, spec));
+        let spec = Spec::new("kind-test", &query).unwrap();
         let widgets = extension("widgets", "widgets", "failing");
         let (set, followed) = watch::channel(Arc::new(Extensions::new([Arc::clone(&widgets)])));
-        rig.batcher.follow(Extended { set: followed, gvr });
+        let lent = Lent {
+            extended: Some(Extended { set: followed, gvr }),
+            ..Lent::default()
+        };
+        let mut rig = lent_over((fake, (hub, clients), subscription, spec), lent);
         rig.batcher.set_window(0, 10, false);
         let health = |batch: &ListBatch| {
             let columns = batch.columns.as_ref().expect("the columns");
@@ -620,11 +618,7 @@ mod tests {
         };
         let said = |word: &str| twigo_ipc::Cell::Text(word.to_owned());
         let (_, first) = rig.until_total(1).await;
-        assert_eq!(
-            health(&first),
-            Some(said("failing")),
-            "read as it starts to follow"
-        );
+        assert_eq!(health(&first), Some(said("failing")));
 
         set.send_replace(Arc::new(Extensions::new([
             widgets,
@@ -653,11 +647,15 @@ mod tests {
         unwindowed_over(subscribed().await)
     }
 
-    fn unwindowed_over(
-        (fake, hub, subscription, spec): (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec),
-    ) -> Rig {
+    type Subscribed = (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec);
+
+    fn unwindowed_over(subscribed: Subscribed) -> Rig {
+        lent_over(subscribed, Lent::default())
+    }
+
+    fn lent_over((fake, hub, subscription, spec): Subscribed, lent: Lent) -> Rig {
         let (sender, batches) = mpsc::unbounded_channel();
-        let batcher = Batcher::spawn("list", subscription, spec, None, None, None, move |batch| {
+        let batcher = Batcher::spawn("list", subscription, spec, lent, move |batch| {
             sender.send((Instant::now(), batch)).is_ok()
         });
         Rig {
@@ -716,9 +714,10 @@ mod tests {
             "list",
             subscription,
             spec,
-            Some(opening),
-            None,
-            None,
+            Lent {
+                metrics: Some(opening),
+                ..Lent::default()
+            },
             move |batch| sender.send(batch).is_ok(),
         );
         batcher.set_window(0, 100, false);

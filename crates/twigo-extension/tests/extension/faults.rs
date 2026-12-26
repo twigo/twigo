@@ -1,6 +1,3 @@
-use semver::Version;
-use twigo_extension::Extension;
-
 use crate::{file, read, widget_file};
 
 #[test]
@@ -226,6 +223,11 @@ fn what_the_reader_of_yaml_says_is_placed_by_its_line() {
             "duplicate mapping key `kind`",
         ),
         (
+            widget_file("variables:\n  a: 1\n  a: 2"),
+            "line 12",
+            "duplicate mapping key `a`",
+        ),
+        (
             widget_file("overview:\n  vitals:\n    - { label: A, value: { text: a } }"),
             "line 12",
             "this map is not a value",
@@ -250,19 +252,14 @@ fn what_the_reader_of_yaml_says_is_placed_by_its_line() {
 #[test]
 fn a_file_for_a_newer_twigo_says_only_which_it_needs() {
     for fields in ["", "surprise: \"${\""] {
-        let yaml = widget_file(fields).replace("\">=0.1\"", "\">=0.4\"");
+        let yaml = widget_file(fields).replace("\">=0.1\"", "\">=99.4\"");
         let fault = read(&yaml).expect_err(&yaml);
+        let this = env!("CARGO_PKG_VERSION");
         assert_eq!(
-            (fault.at, fault.message.as_str()),
-            (None, "needs Twigo 0.4 or newer; this is 0.1.0")
+            fault.to_string(),
+            format!("needs Twigo 99.4 or newer; this is {this}")
         );
     }
-}
-
-#[test]
-fn a_pre_release_counts_as_its_release() {
-    let running = Version::parse("0.1.0-dev").unwrap();
-    Extension::read("widgets", &widget_file(""), &running).unwrap();
 }
 
 #[test]

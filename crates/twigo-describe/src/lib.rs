@@ -394,25 +394,18 @@ pub fn describe(input: Input<'_>) -> Overview {
         section.summary = named(finding);
     }
     let mut own = own.into_iter();
-    if layout.order.is_empty() && !told_first {
+    if told_first {
+        sections.append(&mut added.sections);
+    } else if layout.order.is_empty() {
         sections.extend(own.next());
     }
     let said = (spoken.states.as_slice(), spoken.bad_when_true.as_slice());
     sections.extend(conditions(object, layout, own_found > 0, &explained, said));
     sections.extend(own);
+    sections.append(&mut added.sections);
     sections.push(events::section(input.events));
     sections.push(metadata::section(object, metadata, labels_apart));
     layout.arrange(&mut sections);
-    extension::distinct(&mut added.sections, &sections);
-    let at = if told_first {
-        usize::from(sections.first().is_some_and(|s| s.id == "core.diagnostics"))
-    } else {
-        let last = sections
-            .iter()
-            .rposition(|s| !matches!(s.id.as_str(), "core.events" | "core.metadata"));
-        last.map_or(0, |last| last + 1)
-    };
-    sections.splice(at..at, added.sections);
     layout.settle(&mut sections, first.as_deref());
     Overview {
         header: Header {

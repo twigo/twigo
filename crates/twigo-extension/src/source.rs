@@ -4,13 +4,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::marker::PhantomData;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Number, Value as Json};
+
+use crate::page;
 
 /// The JSON Schema of `extension.yaml`, which an editor completes and checks it with.
 pub fn schema() -> Json {
@@ -62,11 +63,11 @@ pub(crate) struct Kind {
     /// Other objects the page needs, by the name its expressions read them under, as
     /// `lists.<name>`.
     #[serde(default)]
-    pub reads: Ordered<Read>,
+    pub reads: BTreeMap<String, Read>,
     /// Values that the page's expressions share, as `vars.<name>`. They may use each other in any
     /// order.
     #[serde(default)]
-    pub variables: Ordered<Json>,
+    pub variables: BTreeMap<String, Json>,
     /// What the object's page says.
     pub overview: Option<Overview>,
 }
@@ -392,72 +393,22 @@ impl JsonSchema for Rows {
     }
 }
 
-/// A map in the order the file writes it, which the YAML reader has checked for repeated keys.
-pub(crate) struct Ordered<T>(pub Vec<(String, T)>);
-
-impl<T> Default for Ordered<T> {
-    fn default() -> Self {
-        Ordered(Vec::new())
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(OrderedVisitor(PhantomData))
-    }
-}
-
-struct OrderedVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for OrderedVisitor<T> {
-    type Value = Ordered<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a map")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
-        let mut entries = Vec::new();
-        while let Some(entry) = map.next_entry()? {
-            entries.push(entry);
-        }
-        Ok(Ordered(entries))
-    }
-}
-
-impl<T: JsonSchema> JsonSchema for Ordered<T> {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        BTreeMap::<String, T>::schema_name()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        BTreeMap::<String, T>::json_schema(generator)
-    }
-}
-
 /// One of `words` as written, which an editor completes, or a text that computes it.
-fn word_or_template(words: &[&str]) -> Schema {
+fn word_or_template<T>(words: &[(&str, T)]) -> Schema {
+    let words: Vec<&str> = words.iter().map(|(word, _)| *word).collect();
     json_schema!({
         "anyOf": [{ "enum": words }, { "type": "string", "pattern": "\\$\\{" }]
     })
 }
 
-pub(crate) const HEALTHS: [&str; 4] = ["failing", "pending", "healthy", "finished"];
-pub(crate) const TONES: [&str; 4] = ["neutral", "success", "warning", "danger"];
-pub(crate) const SEVERITIES: [&str; 2] = ["warning", "danger"];
-
 fn health(_: &mut SchemaGenerator) -> Schema {
-    word_or_template(&HEALTHS)
+    word_or_template(&page::HEALTHS)
 }
 
 fn tone(_: &mut SchemaGenerator) -> Schema {
-    word_or_template(&TONES)
+    word_or_template(&page::TONES)
 }
 
 fn severity(_: &mut SchemaGenerator) -> Schema {
-    word_or_template(&SEVERITIES)
+    word_or_template(&page::SEVERITIES)
 }

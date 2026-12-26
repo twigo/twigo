@@ -1,10 +1,12 @@
 use serde_json::{Value as Json, json};
-use twigo_extension::{Health, HealthFault, Kind};
+use twigo_extension::{HealthFault, Kind};
+use twigo_ipc::RowHealth;
 
 use crate::widget;
 
-fn health(kind: &Kind, cells: &[(&str, Json)]) -> Result<Health, HealthFault> {
-    kind.health(cells.iter().map(|(column, cell)| (*column, cell)))
+fn health(kind: &Kind, cells: &[(&str, Json)]) -> Result<RowHealth, HealthFault> {
+    let rule = kind.health.as_ref().expect("a rule");
+    rule.of(cells.iter().map(|(column, cell)| (*column, cell)))
 }
 
 #[test]
@@ -13,10 +15,10 @@ fn a_row_is_told_by_its_cells() {
         "health: \"${cells.Ready == 'True' ? 'healthy' : cells.Replicas == null ? 'pending' : cells.Replicas > 1 ? 'failing' : 'finished'}\"",
     );
     let cases = [
-        ("True", Json::Null, Health::Healthy),
-        ("False", Json::Null, Health::Pending),
-        ("False", json!(3), Health::Failing),
-        ("False", json!(1), Health::Finished),
+        ("True", Json::Null, RowHealth::Healthy),
+        ("False", Json::Null, RowHealth::Pending),
+        ("False", json!(3), RowHealth::Failing),
+        ("False", json!(1), RowHealth::Finished),
     ];
     for (ready, replicas, told) in cases {
         let cells = [("Ready", json!(ready)), ("Replicas", replicas)];
@@ -28,7 +30,7 @@ fn a_row_is_told_by_its_cells() {
 fn of_two_columns_with_one_name_the_first_counts() {
     let kind = widget("health: \"${cells.Available == 'False' ? 'failing' : 'healthy'}\"");
     let cells = [("Available", json!("False")), ("Available", json!(3))];
-    assert_eq!(health(&kind, &cells), Ok(Health::Failing));
+    assert_eq!(health(&kind, &cells), Ok(RowHealth::Failing));
 }
 
 #[test]

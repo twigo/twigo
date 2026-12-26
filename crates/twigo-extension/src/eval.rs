@@ -13,7 +13,7 @@ use cel::{Context, ExecutionError, Interrupt, Value as Computed};
 use nix::time::{ClockId, clock_gettime};
 
 use crate::expression::{ENV, Expression};
-use crate::fault::Fault;
+use crate::fault::{Fault, one_line};
 use crate::page;
 use crate::template::{Entry, Part, Template};
 
@@ -358,7 +358,7 @@ fn shallow(value: Computed, depth: usize) -> Result<Computed, String> {
 
 /// On one line, and no longer than it can be read.
 fn brief(message: &str) -> String {
-    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = one_line(message);
     match line.char_indices().nth(MESSAGE) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,

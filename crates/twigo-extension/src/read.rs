@@ -10,11 +10,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use serde_saphyr::{MessageFormatter, UserMessageFormatter};
+use twigo_kinds::Resource;
 
 use crate::eval::Variable;
 use crate::expression::Names;
-use crate::fault::Fault;
-use crate::kind::{Kind, Read};
+use crate::fault::{Fault, one_line};
+use crate::kind::{HealthRule, Kind, Read};
 use crate::overview::{Body, Field, Finding, Overview, Rows, Section, Vital};
 use crate::page;
 use crate::source;
@@ -33,13 +34,14 @@ pub struct Extension {
 }
 
 impl Extension {
-    /// The `extension.yaml` of the folder `name`, for the Twigo of version `twigo`.
-    pub fn read(name: &str, yaml: &str, twigo: &Version) -> Result<Self, Fault> {
+    /// The `extension.yaml` of the folder `name`, for this Twigo.
+    pub fn read(name: &str, yaml: &str) -> Result<Self, Fault> {
+        let twigo = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo's version is semver");
         // A newer Twigo may write what this one does not know, and then that is all there is
         // to say of the file.
         let file: source::File =
-            parse(yaml).map_err(|fault| newer(yaml, twigo).unwrap_or(fault))?;
-        requirement(&file.twigo, twigo)?;
+            parse(yaml).map_err(|fault| newer(yaml, &twigo).unwrap_or(fault))?;
+        requirement(&file.twigo, &twigo)?;
         let version = Version::parse(&file.version).map_err(|error| {
             Fault::new("version", format!("is not a version by semver: {error}"))
         })?;
@@ -124,7 +126,7 @@ fn parse<T: DeserializeOwned>(yaml: &str) -> Result<T, Fault> {
             at: error
                 .location()
                 .map(|location| format!("line {}", location.line())),
-            message: message.split_whitespace().collect::<Vec<_>>().join(" "),
+            message: one_line(&message),
         }
     })
 }
@@ -140,17 +142,11 @@ fn kind(
     }
     let reads = file
         .reads
-        .0
         .into_iter()
         .map(|(name, written)| read(name, written, at))
         .collect::<Result<Vec<_>, _>>()?;
     let read_names: Vec<String> = reads.iter().map(|read| read.name.clone()).collect();
-    let variable_names: Vec<String> = file
-        .variables
-        .0
-        .iter()
-        .map(|(name, _)| name.clone())
-        .collect();
+    let variable_names: Vec<String> = file.variables.keys().cloned().collect();
     let names = || Names {
         health: false,
         item: false,
@@ -167,16 +163,20 @@ fn kind(
                 health: true,
                 ..names()
             };
-            held(
+            let rule = held(
                 Template::text(&written, &mut names, &at)?,
                 &at,
                 page::health,
-            )
+            )?;
+            Ok(Arc::new(HealthRule {
+                extension_title: Arc::clone(title),
+                rule,
+            }))
         })
         .transpose()?;
     let mut uses_now = false;
     let mut variables = Vec::new();
-    for (name, value) in &file.variables.0 {
+    for (name, value) in &file.variables {
         let mut names = names();
         let template = Template::value(value, &mut names, &format!("{at}.variables.{name}"))?;
         uses_now |= names.now;
@@ -242,10 +242,12 @@ fn read(name: String, file: source::Read, at: &str) -> Result<Read, Fault> {
     }
     Ok(Read {
         name,
-        group: file.group,
-        version: file.version,
-        resource: file.resource,
-        namespaced: file.namespaced,
+        resource: Resource {
+            group: file.group,
+            version: file.version,
+            resource: file.resource,
+            namespaced: file.namespaced,
+        },
     })
 }
 
@@ -488,4 +490,19 @@ fn table_body(file: source::Table, names: &mut Names<'_>, at: &str) -> Result<Bo
         )?),
     };
     Ok(Body::Table { columns, rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pre_release_counts_as_its_release() {
+        let needed = |twigo: &str| requirement(">=0.4", &Version::parse(twigo).unwrap());
+        assert_eq!(needed("0.4.0-dev"), Ok(()));
+        assert_eq!(
+            needed("0.3.9").unwrap_err().to_string(),
+            "needs Twigo 0.4 or newer; this is 0.3.9"
+        );
+    }
 }

@@ -119,15 +119,16 @@ async fn open(
 ) -> (Batcher, mpsc::UnboundedReceiver<(Instant, ListBatch)>) {
     let namespaces: Vec<&str> = query.namespaces.iter().map(String::as_str).collect();
     let subscription = hub.rows(rows(&namespaces)).await.unwrap();
-    let spec = Spec::new("kind-test", query, None).unwrap();
+    let spec = Spec::new("kind-test", query).unwrap();
     let (sender, batches) = mpsc::unbounded_channel();
     let batcher = Batcher::spawn(
         "list",
         subscription,
         spec,
-        Some(opening(poller, followers)),
-        None,
-        None,
+        Lent {
+            metrics: Some(opening(poller, followers)),
+            ..Lent::default()
+        },
         move |batch| sender.send((Instant::now(), batch)).is_ok(),
     );
     (batcher, batches)

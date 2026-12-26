@@ -268,10 +268,11 @@ impl Joined {
         let batcher = Batcher::spawn(
             "list",
             rows,
-            Spec::new("kind-test", query, None).unwrap(),
-            None,
-            Some(hub.join(&rows_of(query), through)),
-            None,
+            Spec::new("kind-test", query).unwrap(),
+            Lent {
+                join: Some(hub.join(&rows_of(query), through)),
+                ..Lent::default()
+            },
             move |batch| sender.send(batch).is_ok(),
         );
         Self {

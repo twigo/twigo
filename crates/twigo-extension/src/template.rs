@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cel::Value as Computed;
 use serde_json::Value as Json;
 
-use crate::expression::{Expression, Names};
+use crate::expression::{Expression, Names, bind};
 use crate::fault::Fault;
 
 #[derive(Debug)]
@@ -70,9 +70,10 @@ impl Template {
     /// Any value of the file at `at`.
     pub(crate) fn value(value: &Json, names: &mut Names<'_>, at: &str) -> Result<Self, Fault> {
         Ok(match value {
-            Json::Null => Template::Constant(Computed::Null),
-            Json::Bool(flag) => Template::Constant(Computed::Bool(*flag)),
-            Json::Number(number) => Template::Constant(number_value(number)),
+            Json::Null | Json::Bool(_) | Json::Number(_) => Template::Constant(
+                Computed::try_from(bind(value).as_ref())
+                    .map_err(|error| Fault::new(at, error.to_string()))?,
+            ),
             Json::String(text) => Template::text(text, names, at)?,
             Json::Array(items) => Template::List(
                 items
@@ -126,16 +127,6 @@ impl Template {
                 .map(Computed::Map),
             Template::Expression(_) | Template::Text(_) | Template::List(_) => None,
         }
-    }
-}
-
-fn number_value(number: &serde_json::Number) -> Computed {
-    if let Some(int) = number.as_i64() {
-        Computed::Int(int)
-    } else if let Some(uint) = number.as_u64() {
-        Computed::UInt(uint)
-    } else {
-        Computed::Float(number.as_f64().unwrap_or(f64::NAN))
     }
 }
 

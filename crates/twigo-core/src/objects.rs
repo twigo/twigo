@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, join_all};
 use futures::stream::{FuturesUnordered, StreamExt};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -356,7 +356,7 @@ struct PodRows {
 }
 
 /// What the page tells its describer of the pods of its namespace.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Pods {
     controlled: Vec<Controlled>,
     /// Why they were not read: the refusal's message.
@@ -383,10 +383,10 @@ struct Open {
     exists: bool,
     dirty: Dirty,
     current: Option<Arc<Object>>,
-    parsed: Option<Value>,
+    parsed: Option<Arc<Value>>,
     columns: Option<Arc<[Column]>>,
     around: Option<Around>,
-    events: EventList,
+    events: Arc<EventList>,
     related: Related,
     facts: Vec<Fact>,
     /// The pods of its workload's namespace that fail or wait once they are read, or why they
@@ -433,7 +433,7 @@ impl Open {
             parsed: None,
             columns: None,
             around: None,
-            events: EventList::default(),
+            events: Arc::default(),
             related: Related::default(),
             facts: Vec::new(),
             pods: Pods::default(),
@@ -534,7 +534,8 @@ impl Batches for Open {
             self.parsed = self
                 .current
                 .as_deref()
-                .and_then(|object| serde_json::from_str(object.json.get()).ok());
+                .and_then(|object| serde_json::from_str(object.json.get()).ok())
+                .map(Arc::new);
             self.dirty = Dirty {
                 events: self.dirty.events,
                 related: self.dirty.related,
@@ -550,7 +551,7 @@ impl Batches for Open {
             .and_then(|object| object.meta.uid.clone());
         if self.around.as_ref().map(|held| &held.uid) != uid.as_ref() {
             self.around = None;
-            self.events = EventList::default();
+            self.events = Arc::default();
             self.related = Related::default();
             self.facts = Vec::new();
             self.pods = Pods::default();
@@ -593,11 +594,11 @@ impl Batches for Open {
                         .map(|event: Value| twigo_describe::event(&event))
                         .collect();
                     twigo_describe::newest_first(&mut listed);
-                    self.events = EventList {
+                    self.events = Arc::new(EventList {
                         events: listed,
                         listed: whole,
                         unavailable,
-                    };
+                    });
                     self.dirty.overview = true;
                     self.dirty.events = true;
                 }
@@ -852,9 +853,9 @@ fn restarts(pod: &Value, container: &str) -> u64 {
 struct Shown<'a> {
     parts: ObjectParts,
     dirty: &'a Dirty,
-    object: Option<&'a Value>,
+    object: Option<&'a Arc<Value>>,
     printed: &'a [Printed],
-    events: &'a EventList,
+    events: &'a Arc<EventList>,
     related: &'a Related,
     facts: &'a [Fact],
     pods: &'a Pods,
@@ -880,18 +881,9 @@ impl Shown<'_> {
             extensions,
         } = self;
         let shown = match object {
-            Some(object) if parts.overview && dirty.overview => Some(
-                page(
-                    object,
-                    printed,
-                    events,
-                    facts,
-                    &pods.controlled,
-                    pods.unread.as_deref(),
-                    extensions,
-                )
-                .await,
-            ),
+            Some(object) if parts.overview && dirty.overview => {
+                Some(page(object, printed, events, facts, pods, extensions).await)
+            }
             _ => None,
         };
         ObjectBatch {
@@ -901,8 +893,8 @@ impl Shown<'_> {
             overview: shown,
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
-                .map(|object| twigo_redact::for_view(object.clone()).to_string()),
-            events: (parts.events && dirty.events).then(|| (*events).clone()),
+                .map(|object| twigo_redact::for_view(Value::clone(object)).to_string()),
+            events: (parts.events && dirty.events).then(|| EventList::clone(events)),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),
             history: history.filter(|_| parts.history && dirty.history).cloned(),
@@ -935,39 +927,26 @@ pub(crate) fn overview(
     overview
 }
 
-/// [`overview`] for the object page. The expressions of an extension that tells the page may
-/// take 100 ms of their thread and more, so such a page is made on the blocking pool.
+/// [`overview`] for the object page, made on the blocking pool, since the expressions of an
+/// extension may take 100 ms of their thread and more.
 async fn page(
-    object: &Value,
+    object: &Arc<Value>,
     printed: &[Printed],
-    events: &EventList,
+    events: &Arc<EventList>,
     facts: &[Fact],
-    pods: &[Controlled],
-    pods_unread: Option<&str>,
+    pods: &Pods,
     extensions: &Arc<Extensions>,
 ) -> Overview {
-    if !twigo_describe::speaking(object, extensions).any(|kind| kind.tells_page()) {
-        return overview(
-            object,
-            printed,
-            events,
-            facts,
-            pods,
-            pods_unread,
-            extensions,
-        );
-    }
-    let (object, printed, events) = (object.clone(), printed.to_vec(), events.clone());
-    let (facts, pods) = (facts.to_vec(), pods.to_vec());
-    let (pods_unread, extensions) = (pods_unread.map(str::to_owned), Arc::clone(extensions));
+    let (object, printed, events) = (Arc::clone(object), printed.to_vec(), Arc::clone(events));
+    let (facts, pods, extensions) = (facts.to_vec(), pods.clone(), Arc::clone(extensions));
     twigo_panic::blocking(move || {
         overview(
             &object,
             &printed,
             &events,
             &facts,
-            &pods,
-            pods_unread.as_deref(),
+            &pods.controlled,
+            pods.unread.as_deref(),
             &extensions,
         )
     })
@@ -1295,40 +1274,43 @@ fn facts_of(needs: &[Held]) -> Vec<Fact> {
 }
 
 /// Reads what each need found since the last look, saying whether any
+/// changed.
+async fn found(needs: &mut [Held]) -> bool {
+    join_all(needs.iter_mut().map(look)).await.contains(&true)
+}
+
+/// Reads what one need found since the last look, saying whether that
 /// changed: its objects once listed, or why they cannot be. They are parsed on the blocking pool,
 /// since what an extension reads may be all the pods of a cluster.
-async fn found(needs: &mut [Held]) -> bool {
-    let mut changed = false;
-    for held in needs {
-        let Ok(objects) = &held.objects else {
-            continue;
-        };
-        let moved = drained(objects);
-        let found = if let Some(message) = objects.shown_state().refusal() {
-            Some(Found::Unavailable {
-                message: message.message,
-            })
-        } else if objects.listed() {
-            if !moved && matches!(held.found, Some(Found::Listed { .. })) {
-                continue;
-            }
-            let items = objects.items();
-            let parsed = twigo_panic::blocking(move || {
-                let parsed = items
-                    .iter()
-                    .filter_map(|object| serde_json::from_str(object.json.get()).ok());
-                by_name(parsed.collect())
-            });
-            Some(Found::Listed {
-                objects: Arc::new(parsed.await),
-            })
-        } else {
-            None
-        };
-        if found != held.found {
-            held.found = found;
-            changed = true;
+async fn look(held: &mut Held) -> bool {
+    let Ok(objects) = &held.objects else {
+        return false;
+    };
+    let moved = drained(objects);
+    let found = if let Some(message) = objects.shown_state().refusal() {
+        Some(Found::Unavailable {
+            message: message.message,
+        })
+    } else if objects.listed() {
+        if !moved && matches!(held.found, Some(Found::Listed { .. })) {
+            return false;
         }
+        let items = objects.items();
+        let parsed = twigo_panic::blocking(move || {
+            let parsed = items
+                .iter()
+                .filter_map(|object| serde_json::from_str(object.json.get()).ok());
+            by_name(parsed.collect())
+        });
+        Some(Found::Listed {
+            objects: Arc::new(parsed.await),
+        })
+    } else {
+        None
+    };
+    let changed = found != held.found;
+    if changed {
+        held.found = found;
     }
     changed
 }
@@ -1823,12 +1805,12 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&secret),
+            object: Some(&Arc::new(secret)),
             printed: &[Printed {
                 column: "Type".to_owned(),
                 value: "Opaque".to_owned(),
             }],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),
@@ -1869,9 +1851,9 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&pod),
+            object: Some(&Arc::new(pod)),
             printed: &[],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),
@@ -1937,9 +1919,9 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&release),
+            object: Some(&Arc::new(release.clone())),
             printed: &[],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),

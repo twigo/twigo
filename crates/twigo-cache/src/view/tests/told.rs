@@ -2,8 +2,7 @@
 
 use std::sync::Arc;
 
-use semver::Version;
-use twigo_extension::{Extension, Extensions, Kind};
+use twigo_extension::{HealthRule, testing};
 use twigo_ipc::{Gvr, HealthUnread, ListBatch, ListQuery, ViewState};
 
 use super::*;
@@ -11,14 +10,12 @@ use crate::store::RowKey;
 
 const BY_PHASE: &str = "cells.Ready == 'True' ? 'healthy' : cells.Phase";
 
-fn rule_of(resource: &str, rule: &str) -> Arc<Kind> {
-    let file = format!(
-        "title: Widgets\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: Widgets.\nkinds:\n  - group: example.com\n    kind: Widget\n    resource: {resource}\n    versions: [v1]\n    health: >-\n      ${{{rule}}}\n"
+fn rule_of(rule: &str) -> Arc<HealthRule> {
+    let kinds = format!(
+        "- group: example.com\n  kind: Widget\n  resource: widgets\n  versions: [v1]\n  health: >-\n    ${{{rule}}}"
     );
-    let extension = Extension::read("widgets", &file, &Version::new(0, 1, 0)).unwrap();
-    Extensions::new([Arc::new(extension)])
-        .health("example.com", resource, "v1")
-        .unwrap()
+    let extension = testing::extension("widgets", "Widgets", &kinds);
+    extension.kinds[0].health.clone().expect("a rule")
 }
 
 fn widgets() -> ListQuery {
@@ -45,8 +42,9 @@ fn widget(name: &str, ready: &str, phase: &str) -> Row {
     row
 }
 
-fn listed(rule: Option<Arc<Kind>>, rows: &[Row]) -> QueryView {
-    let mut view = QueryView::new(Spec::new("kind-test", &widgets(), rule).unwrap());
+fn listed(rule: Option<Arc<HealthRule>>, rows: &[Row]) -> QueryView {
+    let mut view = QueryView::new(Spec::new("kind-test", &widgets()).unwrap());
+    view.told_by(rule);
     reset(&mut view, rows);
     view.set_window(0, 100);
     view
@@ -118,7 +116,7 @@ fn a_rule_that_comes_changes_and_goes_brings_and_takes_the_health_column() {
     batch(&mut view).unwrap();
     assert_eq!(healths(&mut view), None);
 
-    let by_phase = rule_of("widgets", BY_PHASE);
+    let by_phase = rule_of(BY_PHASE);
     view.told_by(Some(Arc::clone(&by_phase)));
     assert!(batch(&mut view).unwrap().columns.is_some());
     assert_eq!(
@@ -130,7 +128,7 @@ fn a_rule_that_comes_changes_and_goes_brings_and_takes_the_health_column() {
     view.told_by(Some(by_phase));
     assert_eq!((take_inserts(), batch(&mut view)), (0, None));
 
-    view.told_by(Some(rule_of("widgets", "'finished'")));
+    view.told_by(Some(rule_of("'finished'")));
     assert_eq!(batch(&mut view).unwrap().upserts.len(), 2);
     assert_eq!(
         healths(&mut view),
@@ -146,7 +144,7 @@ fn a_rule_that_comes_changes_and_goes_brings_and_takes_the_health_column() {
 fn a_rule_sees_every_cell_the_server_prints_but_the_ages_an_empty_one_as_null() {
     let rule = "cells.size() == 4 && cells.Name == 'a' && cells.Ready == 'True' \
                 && cells.Phase == null && cells.Replicas == 2 ? 'healthy' : 'failing'";
-    let mut view = listed(Some(rule_of("widgets", rule)), &[widget("a", "True", "")]);
+    let mut view = listed(Some(rule_of(rule)), &[widget("a", "True", "")]);
     assert_eq!(healths(&mut view), said(&[("a", "healthy")]));
 }
 
@@ -157,7 +155,7 @@ fn the_rows_a_rule_fails_on_have_no_health_and_the_list_says_how_many_until_it_t
         widget("b", "False", "odd"),
         widget("c", "False", "odder"),
     ];
-    let mut view = listed(Some(rule_of("widgets", BY_PHASE)), &rows);
+    let mut view = listed(Some(rule_of(BY_PHASE)), &rows);
     let first = r#""odd" is not failing, pending, healthy or finished"#;
     assert_eq!(batch(&mut view).unwrap().health_unread, unread(2, first));
     assert_eq!(
@@ -188,16 +186,11 @@ fn the_rows_a_rule_fails_on_have_no_health_and_the_list_says_how_many_until_it_t
         upserted: Vec::new(),
         removed: vec![RowKey::of(&rows[2].meta)],
     });
-    assert_eq!(batch(&mut view).unwrap().health_unread, unread_none());
+    assert_eq!(
+        batch(&mut view).unwrap().health_unread,
+        Some(HealthUnread::default())
+    );
     assert_eq!(batch(&mut view), None);
-}
-
-fn unread_none() -> Option<HealthUnread> {
-    Some(HealthUnread {
-        rows: 0,
-        extension: String::new(),
-        message: String::new(),
-    })
 }
 
 #[test]
@@ -209,7 +202,7 @@ fn a_rule_that_runs_out_of_its_budget_is_asked_of_no_further_row_until_it_change
         widget("b", "False", "slow"),
         widget("c", "True", "quick"),
     ];
-    let mut view = listed(Some(rule_of("widgets", rule)), &rows);
+    let mut view = listed(Some(rule_of(rule)), &rows);
     let said_of = batch(&mut view).unwrap().health_unread.unwrap();
     assert_eq!(said_of.rows, 2, "{said_of:?}");
     assert!(
@@ -234,8 +227,11 @@ fn a_rule_that_runs_out_of_its_budget_is_asked_of_no_further_row_until_it_change
         said(&[("a", "healthy"), ("b", ""), ("c", "")])
     );
 
-    view.told_by(Some(rule_of("widgets", "'healthy'")));
-    assert_eq!(batch(&mut view).unwrap().health_unread, unread_none());
+    view.told_by(Some(rule_of("'healthy'")));
+    assert_eq!(
+        batch(&mut view).unwrap().health_unread,
+        Some(HealthUnread::default())
+    );
     assert_eq!(
         healths(&mut view),
         said(&[("a", "healthy"), ("b", "healthy"), ("c", "healthy")])
@@ -244,13 +240,14 @@ fn a_rule_that_runs_out_of_its_budget_is_asked_of_no_further_row_until_it_change
 
 #[test]
 fn a_kind_the_core_has_a_rule_for_and_a_list_that_joins_pods_take_no_extensions_rule() {
-    let finished = || Some(rule_of("widgets", "'finished'"));
+    let finished = || Some(rule_of("'finished'"));
     let mut pods = Rig::new(&query());
     pods.view.told_by(finished());
     pods.store.upsert(pod("a", "p", "Running", "0"));
     pods.flush();
     assert_eq!(healths(&mut pods.view), said(&[("p", "healthy")]));
-    let mut view = QueryView::new(Spec::new("kind-test", &query(), finished()).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", &query()).unwrap());
+    view.told_by(finished());
     view.apply(Delta::Reset {
         rows: vec![Arc::new(pod("a", "p", "Running", "0"))],
         columns: Some(pod_columns()),
@@ -266,7 +263,8 @@ fn a_kind_the_core_has_a_rule_for_and_a_list_that_joins_pods_take_no_extensions_
         },
         ..query()
     };
-    let mut view = QueryView::new(Spec::new("kind-test", &jobs, finished()).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", &jobs).unwrap());
+    view.told_by(finished());
     view.joining();
     view.apply(Delta::Reset {
         rows: vec![Arc::new(pod("a", "job", "", ""))],

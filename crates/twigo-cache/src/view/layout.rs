@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use twigo_extension::Kind as Extended;
 use twigo_ipc::{
     self as ipc, ColumnValues, Grouping, IpcError, ListQuery, PodCounts, PodsJoin, RowHealth,
     RowId, SetView,
@@ -60,13 +59,8 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// Refuses a label selector or a regex that does not parse. `told` is the extension's kind
-    /// that tells the rows' health, taken where the core has no rule for them.
-    pub fn new(
-        context: &str,
-        query: &ListQuery,
-        told: Option<Arc<Extended>>,
-    ) -> Result<Self, IpcError> {
+    /// Refuses a label selector or a regex that does not parse.
+    pub fn new(context: &str, query: &ListQuery) -> Result<Self, IpcError> {
         Ok(Self {
             context: context.to_owned(),
             namespace_column: query.namespaced
@@ -90,8 +84,7 @@ impl Spec {
                 query.values.as_ref(),
             )?,
             metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
-            health: health::rule(&query.gvr.group, &query.gvr.resource)
-                .or_else(|| told.map(Rule::Told)),
+            health: health::rule(&query.gvr.group, &query.gvr.resource),
             annotated: query.annotated,
             cluster_wide: query.namespaced && query.namespaces.is_empty(),
         })

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use semver::Version;
 use serde_json::{Value, json};
+use twigo_extension::testing::extension;
 use twigo_extension::{Extension, Extensions};
 use twigo_ipc::{
     Block, Condition, EventList, Finding, Fold, ObjectRef, Overview, Section, Span, Tone,
@@ -9,15 +9,6 @@ use twigo_ipc::{
 };
 
 use crate::{Fact, Found, Input, Printed, describe, needs};
-
-fn extension(name: &str, title: &str, kinds: &str) -> Arc<Extension> {
-    let indented: String = kinds.lines().map(|line| format!("  {line}\n")).collect();
-    let file = format!(
-        "title: {title}\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: {title}.\nkinds:\n{indented}"
-    );
-    let read = Extension::read(name, &file, &Version::new(0, 1, 0));
-    Arc::new(read.unwrap_or_else(|fault| panic!("{fault}")))
-}
 
 fn widgets() -> Arc<Extension> {
     extension(
@@ -177,8 +168,8 @@ fn a_kind_without_a_describer_takes_the_extensions_page_first() {
         ids(&overview),
         [
             "core.diagnostics",
-            "widgets.gadgets-ready",
-            "widgets.more",
+            "extension.widgets.gadgets-ready",
+            "extension.widgets.more",
             "core.conditions",
             "core.spec",
             "core.status",
@@ -218,7 +209,7 @@ fn a_kind_without_a_describer_takes_the_extensions_page_first() {
         )
     );
 
-    let table = of(&overview, "widgets.gadgets-ready");
+    let table = of(&overview, "extension.widgets.gadgets-ready");
     assert_eq!(
         (table.title.as_str(), &table.summary, table.fold),
         ("Gadgets, ready!", &text("1"), Fold::Open)
@@ -245,7 +236,7 @@ fn a_kind_without_a_describer_takes_the_extensions_page_first() {
             ]],
         }]
     );
-    let more = of(&overview, "widgets.more");
+    let more = of(&overview, "extension.widgets.more");
     assert_eq!((more.tone, more.fold), (Some(Tone::Danger), Fold::Folded));
     assert_eq!(
         fields(more),
@@ -326,7 +317,7 @@ fn a_described_kinds_page_takes_what_extensions_add_after_its_own() {
     let mut expected = ids(&bare);
     let at = expected.len() - 1;
     assert_eq!(expected[at], "core.metadata");
-    expected.insert(at, "mesh.proxy");
+    expected.insert(at, "extension.mesh.proxy");
     assert_eq!(ids(&overview), expected);
     let own = titles(&bare);
     assert!(!own.is_empty());
@@ -363,7 +354,12 @@ fn extensions_that_speak_of_one_kind_add_up_and_the_first_by_name_says_the_sente
     assert_eq!(titles(&overview), ["First", "Last"]);
     assert_eq!(
         ids(&overview)[1..5],
-        ["alpha.same", "alpha.same-2", "zeta.same", "zeta.same-2"]
+        [
+            "extension.alpha.same",
+            "extension.alpha.same-2",
+            "extension.zeta.same",
+            "extension.zeta.same-2"
+        ]
     );
 }
 
@@ -374,7 +370,7 @@ fn a_list_still_to_come_holds_the_page_of_its_kind_and_one_refused_is_empty_and_
     let waiting = page(&object, &[], &set);
     assert_eq!(waiting.header.vitals, []);
     assert!(titles(&waiting).is_empty());
-    assert!(!ids(&waiting).iter().any(|id| id.starts_with("widgets.")));
+    assert!(!ids(&waiting).iter().any(|id| id.starts_with("extension.")));
     let Block::Conditions { conditions } = &of(&waiting, "core.conditions").blocks[0] else {
         panic!("the conditions");
     };

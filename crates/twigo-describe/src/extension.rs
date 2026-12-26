@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use twigo_extension::{self as extension, Extensions, Kind, Read, Severity};
 use twigo_ipc::{Block, Field, Finding, ObjectRef, Section, Span, Tone, Value as Shown, Vital};
-use twigo_kinds::{Resource, group_version};
+use twigo_kinds::group_version;
 
 use crate::show::{plain, section};
 use crate::{Described, Found, Input, Need};
@@ -37,13 +37,9 @@ pub(crate) fn needs<'a>(object: &'a Value, set: &'a Extensions) -> impl Iterator
 
 fn need(read: &Read, object: &Value) -> Need {
     Need {
-        resource: Resource {
-            group: read.group.clone(),
-            version: read.version.clone(),
-            resource: read.resource.clone(),
-            namespaced: read.namespaced,
-        },
-        namespace: crate::text(&object["metadata"]["namespace"]).filter(|_| read.namespaced),
+        resource: read.resource.clone(),
+        namespace: crate::text(&object["metadata"]["namespace"])
+            .filter(|_| read.resource.namespaced),
         field_selector: None,
         label_selector: None,
     }
@@ -65,40 +61,29 @@ pub(crate) struct Spoken {
 }
 
 pub(crate) fn spoken(input: &Input<'_>) -> Spoken {
-    let (group, version) = group_version(input.object);
-    let kind = input.object["kind"].as_str().unwrap_or_default();
+    let (_, version) = group_version(input.object);
     let mut spoken = Spoken::default();
-    for extension in input.extensions.iter() {
-        let of: Vec<&Arc<Kind>> = extension
-            .kinds
-            .iter()
-            .filter(|said| said.group == group && said.kind == kind)
-            .collect();
-        if !of.is_empty() && !of.iter().any(|said| said.speaks(version)) {
-            let written: Vec<&str> = of
-                .iter()
-                .flat_map(|said| &said.versions)
-                .map(String::as_str)
-                .collect();
+    for said in kinds(input.object, input.extensions) {
+        if !said.speaks(version) {
             spoken.unwritten.push(Field {
                 default: false,
                 label: "Extension".to_owned(),
                 value: plain(format!(
                     "{} describes {} of this kind",
-                    extension.title,
-                    written.join(", ")
+                    said.extension_title,
+                    said.versions.join(", ")
                 )),
             });
+            continue;
         }
-        for said in of.into_iter().filter(|said| said.speaks(version)) {
-            spoken.states.extend_from_slice(&said.states);
-            spoken.bad_when_true.extend_from_slice(&said.bad_when_true);
-            if said.tells_page() {
-                spoken.tells = true;
-                page(input, said, &mut spoken.described);
-            }
+        spoken.states.extend_from_slice(&said.states);
+        spoken.bad_when_true.extend_from_slice(&said.bad_when_true);
+        if said.tells_page() {
+            spoken.tells = true;
+            page(input, said, &mut spoken.described);
         }
     }
+    distinct(&mut spoken.described.sections);
     spoken
 }
 
@@ -117,16 +102,8 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                 lists.insert(read.name.as_str(), objects.as_slice());
             }
             Found::Unavailable { message } => {
-                let resource = if read.group.is_empty() {
-                    read.resource.clone()
-                } else {
-                    format!("{}.{}", read.resource, read.group)
-                };
-                unavailable.push(trouble(
-                    kind,
-                    &format!("could not read {resource}"),
-                    message,
-                ));
+                let what = format!("could not read {}", read.resource.name());
+                unavailable.push(trouble(kind, &what, message));
             }
         }
     }
@@ -183,7 +160,7 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                         .collect(),
                 },
             }];
-            let id = format!("{}.{}", kind.extension, slug(&said.title));
+            let id = format!("extension.{}.{}", kind.extension, slug(&said.title));
             Section {
                 summary: words(said.summary),
                 tone: said.tone.map(severity),
@@ -192,11 +169,10 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
         }));
 }
 
-/// Numbers the ids of `added` that another section of the page has, since folding is kept by
-/// them.
-pub(crate) fn distinct(added: &mut [Section], page: &[Section]) {
-    let mut taken: HashSet<String> = page.iter().map(|section| section.id.clone()).collect();
-    for section in added {
+/// Numbers the ids that several of `sections` have, since folding is kept by them.
+fn distinct(sections: &mut [Section]) {
+    let mut taken = HashSet::new();
+    for section in sections {
         let mut id = section.id.clone();
         for number in 2.. {
             if taken.insert(id.clone()) {
@@ -243,15 +219,7 @@ fn severity(severity: Severity) -> Tone {
 fn shown(value: extension::Value) -> Shown {
     match value {
         extension::Value::Text(text) => Shown::Text { text },
-        extension::Value::Toned { text, tone } => Shown::Toned {
-            text,
-            tone: match tone {
-                extension::Tone::Neutral => Tone::Neutral,
-                extension::Tone::Success => Tone::Success,
-                extension::Tone::Warning => Tone::Warning,
-                extension::Tone::Danger => Tone::Danger,
-            },
-        },
+        extension::Value::Toned { text, tone } => Shown::Toned { text, tone },
         extension::Value::Time { time } => Shown::Time { at: time },
         extension::Value::Code { code } => Shown::Code { text: code },
         extension::Value::Link { link, text } => Shown::Link {

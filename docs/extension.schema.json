@@ -181,6 +181,7 @@
         },
         "variables": {
           "additionalProperties": true,
+          "default": {},
           "description": "Values that the page's expressions share, as `vars.<name>`. They may use each other in any\norder.",
           "type": "object"
         },

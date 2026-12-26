@@ -11,9 +11,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
-use semver::Version;
 use tokio::sync::watch;
 use twigo_extension::{Extension, Extensions, Fault};
 use twigo_ipc::{ErrorCode, ExtensionFile, ExtensionKind, ExtensionPlace, IpcError};
@@ -22,8 +20,9 @@ use twigo_kube::kubeconfig;
 use twigo_panic::Reporter;
 
 use crate::Core;
+use crate::follow::follow_value;
 use crate::settings::{load, replace};
-use crate::windows::{Follows, Unfollow, Window};
+use crate::windows::{Follows, Window};
 
 const FILE: &str = "extension.yaml";
 const ICON: &str = "icon.svg";
@@ -137,14 +136,14 @@ impl UserExtensions {
                 return Read::Taken;
             }
         };
-        let found = BTreeMap::from_iter(found);
-        let mut torn: Option<Duration> = None;
+        let mut all = Read::Taken;
         folders.retain(|name, folder| {
             if found.contains_key(name) {
                 return true;
             }
-            if let Read::Torn(wait) = folder.settling.read(None, false) {
-                torn = Some(torn.map_or(wait, |held| held.min(wait)));
+            let gone = folder.settling.read(None, false);
+            if let Read::Torn(_) = gone {
+                all = all.and(gone);
                 return true;
             }
             tracing::info!(path = %folder.path.display(), "an extension is gone");
@@ -155,12 +154,10 @@ impl UserExtensions {
                 path,
                 ..Folder::default()
             });
-            if let Some(wait) = folder.read(&name) {
-                torn = Some(torn.map_or(wait, |held| held.min(wait)));
-            }
+            all = all.and(folder.read(&name));
         }
         self.publish(&folders);
-        torn.map_or(Read::Taken, Read::Torn)
+        all
     }
 
     fn publish(&self, folders: &BTreeMap<String, Folder>) {
@@ -221,9 +218,8 @@ impl UserExtensions {
 
 impl Folder {
     /// Reads the folder's files and takes what they say, but for an
-    /// `extension.yaml` that is not whole yet, for which it answers how long
-    /// to wait before it reads it again.
-    fn read(&mut self, name: &str) -> Option<Duration> {
+    /// `extension.yaml` that is not whole yet.
+    fn read(&mut self, name: &str) -> Read {
         self.icon = fs::read_to_string(self.path.join(ICON)).ok();
         let (settled, found) = match load(&self.path.join(FILE)) {
             Ok(Some(bytes)) => {
@@ -240,12 +236,11 @@ impl Folder {
                 Err(refused(format!("extension.yaml cannot be read ({why})"))),
             ),
         };
-        if let Read::Torn(wait) = settled {
-            return Some(wait);
+        if settled == Read::Taken {
+            self.log(&found);
+            self.taken = Some(found);
         }
-        self.log(&found);
-        self.taken = Some(found);
-        None
+        settled
     }
 
     fn parse(&mut self, name: &str, bytes: Vec<u8>) -> Given {
@@ -254,10 +249,9 @@ impl Folder {
         {
             return found.clone();
         }
-        let twigo = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo's version is semver");
         let found = std::str::from_utf8(&bytes)
             .map_err(|_| refused("extension.yaml is not UTF-8".to_owned()))
-            .and_then(|text| Extension::read(name, text, &twigo).map(Arc::new));
+            .and_then(|text| Extension::read(name, text).map(Arc::new));
         self.parsed = Some((bytes, found.clone()));
         found
     }
@@ -319,8 +313,8 @@ fn refused(message: String) -> Fault {
 fn follows(dir: &Path) -> Vec<Follow> {
     let files = found(dir)
         .unwrap_or_default()
-        .into_iter()
-        .flat_map(|(_, path)| [path.join(FILE), path.join(ICON)])
+        .into_values()
+        .flat_map(|path| [path.join(FILE), path.join(ICON)])
         .map(Follow::File);
     std::iter::once(Follow::Entries(dir.to_owned()))
         .chain(files)
@@ -330,12 +324,12 @@ fn follows(dir: &Path) -> Vec<Follow> {
 /// The entries of `dir` that are or may become extensions: folders, links to
 /// folders and links whose end is not there, whose names begin with no dot;
 /// none where `dir` does not exist.
-fn found(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+fn found(dir: &Path) -> io::Result<BTreeMap<String, PathBuf>> {
+    let mut found = BTreeMap::new();
     let entries = match fs::read_dir(dir) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(found),
         entries => entries?,
     };
-    let mut found = Vec::new();
     for entry in entries {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
@@ -343,7 +337,7 @@ fn found(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
         };
         let path = entry.path();
         if !name.starts_with('.') && (path.is_dir() || path.is_symlink() && !path.exists()) {
-            found.push((name, path));
+            found.insert(name, path);
         }
     }
     Ok(found)
@@ -355,21 +349,11 @@ impl Core {
     pub async fn follow_extensions(
         &self,
         window: &Window,
-        mut send: impl FnMut(twigo_ipc::Extensions) -> bool + Send + 'static,
+        send: impl FnMut(twigo_ipc::Extensions) -> bool + Send + 'static,
     ) -> twigo_ipc::Extensions {
-        let turn = window.id().turn();
-        let mut extensions = self.extensions.wire.subscribe();
-        let current = extensions.borrow_and_update().clone();
-        let follower = async move {
-            while extensions.changed().await.is_ok() {
-                let installed = extensions.borrow_and_update().clone();
-                if !send(installed) {
-                    return;
-                }
-            }
-        };
-        window.follow(Follows::Extensions, Unfollow::spawn(turn, follower));
-        current
+        let wire = self.extensions.wire.subscribe();
+        let kind = Follows::Extensions;
+        follow_value(window, kind, wire, twigo_ipc::Extensions::clone, send).await
     }
 
     /// What Reveal shows of the extensions: the folder of the one of `name`,

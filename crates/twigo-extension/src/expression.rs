@@ -11,6 +11,8 @@ use cel::common::value::{CowVal, Val};
 use cel::{Env, Program, RuntimeOptions, Value as Computed, extensions};
 use serde_json::Value as Json;
 
+use crate::fault::one_line;
+
 /// The comprehension steps one evaluation may take.
 const STEPS: u64 = 100_000;
 
@@ -82,10 +84,10 @@ pub(crate) struct Expression {
 impl Expression {
     pub(crate) fn compile(source: &str, names: &mut Names<'_>) -> Result<Self, String> {
         let program = ENV.compile(source).map_err(|errors| {
-            errors.errors.first().map_or_else(
-                || "does not parse".to_owned(),
-                |error| error.msg.split_whitespace().collect::<Vec<_>>().join(" "),
-            )
+            errors
+                .errors
+                .first()
+                .map_or_else(|| "does not parse".to_owned(), |error| one_line(&error.msg))
         })?;
         let mut walk = Walk {
             names,

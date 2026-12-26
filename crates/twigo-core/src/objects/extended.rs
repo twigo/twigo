@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use semver::Version;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, timeout_at};
@@ -28,11 +27,10 @@ const OVERVIEW: ObjectParts = ObjectParts {
 
 fn extension(name: &str, kind: &str, sentence: &str) -> Arc<Extension> {
     let resource = format!("{}s", kind.to_lowercase());
-    let file = format!(
-        "title: {name}\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: {name}.\nkinds:\n  - group: example.com\n    kind: {kind}\n    resource: {resource}\n    versions: [v1]\n    reads:\n      gadgets: {{ group: example.com, version: v1, resource: gadgets }}\n    overview:\n      sentence: \"{sentence}\"\n"
+    let kinds = format!(
+        "- group: example.com\n  kind: {kind}\n  resource: {resource}\n  versions: [v1]\n  reads:\n    gadgets: {{ group: example.com, version: v1, resource: gadgets }}\n  overview:\n    sentence: \"{sentence}\""
     );
-    let read = Extension::read(name, &file, &Version::new(0, 1, 0));
-    Arc::new(read.unwrap_or_else(|fault| panic!("{fault}")))
+    twigo_extension::testing::extension(name, name, &kinds)
 }
 
 fn widgets(sentence: &str) -> Arc<Extension> {

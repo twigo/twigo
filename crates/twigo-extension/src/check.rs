@@ -6,12 +6,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use semver::Version;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
+use twigo_ipc::RowHealth;
+use twigo_kinds::split_api_version;
 
-use crate::{Extension, Health, Kind, Page};
+use crate::{Extension, Kind, Page};
 
 /// What Twigo would have in hand for one object.
 #[derive(Deserialize)]
@@ -29,7 +30,7 @@ struct Example {
 #[derive(Serialize)]
 struct Said {
     #[serde(skip_serializing_if = "Option::is_none")]
-    health: Option<Health>,
+    health: Option<RowHealth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<Page>,
 }
@@ -78,7 +79,7 @@ pub fn folder(folder: &Path, update: bool) -> Vec<String> {
         }
     }
     for (index, kind) in extension.kinds.iter().enumerate() {
-        if (kind.tells_health() || kind.tells_page()) && !covered.contains(&index) {
+        if (kind.health.is_some() || kind.tells_page()) && !covered.contains(&index) {
             failures.push(format!("kinds[{index}]: no example is of {}", kind.kind));
         }
     }
@@ -89,9 +90,7 @@ fn read(folder: &Path) -> Result<Extension, String> {
     let yaml = fs::read_to_string(folder.join("extension.yaml"))
         .map_err(|error| format!("extension.yaml: {error}"))?;
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let twigo =
-        Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo's version is one by semver");
-    Extension::read(&name, &yaml, &twigo).map_err(|fault| format!("extension.yaml: {fault}"))
+    Extension::read(&name, &yaml).map_err(|fault| format!("extension.yaml: {fault}"))
 }
 
 /// The `examples/*.yaml` of `folder`, in their names' order.
@@ -123,7 +122,7 @@ fn say(
     let (Some(api), Some(kind)) = (field("apiVersion"), field("kind")) else {
         return Err("`object` has no `apiVersion` and `kind`".to_owned());
     };
-    let (group, version) = api.split_once('/').unwrap_or(("", api));
+    let (group, version) = split_api_version(api);
     let (index, said) = extension
         .kinds
         .iter()
@@ -146,12 +145,12 @@ fn say(
 
 fn evaluate(kind: &Kind, example: &Example) -> (Said, Vec<String>) {
     let mut faults = Vec::new();
-    let health = kind.tells_health().then(|| {
+    let health = kind.health.as_ref().map(|rule| {
         let cells = example
             .cells
             .iter()
             .map(|(column, cell)| (column.as_str(), cell));
-        kind.health(cells)
+        rule.of(cells)
             .map_err(|fault| faults.push(format!("health: {}", fault.message)))
             .ok()
     });
