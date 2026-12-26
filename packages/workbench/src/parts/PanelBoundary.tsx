@@ -20,7 +20,7 @@ interface State {
   error: Error | undefined;
 }
 
-/** Contains a render crash to one part, view or editor, from legacy `PanelBoundary`. */
+/** Contains a render crash to one part, view or editor. */
 export class PanelBoundary extends Component<Props, State> {
   override state: State = { error: undefined };
 

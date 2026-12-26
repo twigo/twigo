@@ -6,7 +6,6 @@ This document fixes the architecture; the M0 spikes in `docs/spikes/` correct it
 
 - Status: M2 in progress, its last step, the budgets at 5k pods (3.8), under way, 2026-11-26
 - Stack: Tauri 2 (2.12.x), Rust with kube-rs (5.1.x, k8s-openapi 0.29), React 19 + TypeScript, Tailwind 4, shadcn/ui, pnpm monorepo
-- Reference code: the retired NATS IDE at `6ee327f`, whose history survives only in a local checkout; section 1 maps what carries over
 
 ## 0. Context
 
@@ -21,9 +20,9 @@ This document fixes the architecture; the M0 spikes in `docs/spikes/` correct it
 | D5  | The core is an MCP server first (MVP). An agent panel over ACP that runs existing agents (Claude Code, Codex, Gemini CLI) comes later. Twigo has no LLM client of its own and needs no model keys.                                                                                                    | One policy layer covers the UI, extensions and agents. Section 6.6.                                                                                                                 |
 | D6  | One space per cluster, which the interface calls a cluster. The opened ones are named rows at the top of the side bar; each holds one context, or a group of contexts for multi-cluster tables, with their own places, editors and layout. Comparing across spaces takes an explicit Compare command. | The active cluster's card in the side bar, or the start of the window's top row while the side bar is hidden, always says which cluster you are in and its namespaces. Section 4.2. |
 | D7  | Lists come from server-side Table watches (`as=Table`, `includeObject=Metadata`). Metadata-only watchers serve only as indexes (owners, CRDs). The full object is fetched when it is opened.                                                                                                          | **This replaces the brief's "metadata-only watchers for lists"**: `PartialObjectMetadata` has no Ready, Status, Restarts or Node. Section 3.                                        |
-| D8  | Good design is a requirement. The legacy design language (tokens, density, restraint) carries over.                                                                                                                                                                                                   | Section 4.9.                                                                                                                                                                        |
+| D8  | Good design is a requirement: one design language of tokens, density and restraint.                                                                                                                                                                                                                   | Section 4.9.                                                                                                                                                                        |
 | D9  | Licence: Apache-2.0.                                                                                                                                                                                                                                                                                  | A patent grant for contributors and extension authors, and the CNCF default. `LICENSE` sits at the repository root.                                                                 |
-| D10 | Bundle identifier `io.twigo.ide`. The repository and its releases live at github.com/twigo/twigo, which replaced the legacy repository.                                                                                                                                                               | A new updater key; the endpoint stays that repository's `latest.json`. Section 1.                                                                                                   |
+| D10 | Bundle identifier `io.twigo.ide`. The repository and its releases live at github.com/twigo/twigo.                                                                                                                                                                                                     | A new updater key; the endpoint is that repository's `latest.json`. Section 6.7.                                                                                                    |
 | D11 | Extension manifests are `extension.json`, checked against a published JSON Schema.                                                                                                                                                                                                                    | Validation and completion in any editor. Section 5.4.                                                                                                                               |
 | D12 | Kubernetes 1.33 and later. 1.32 left upstream support on 2026-02-28 and will be out of date by the time Twigo ships; older releases come back only if users ask.                                                                                                                                      | The test matrix runs from 1.33 to the newest release kind ships. Section 3.2.                                                                                                       |
 
@@ -89,57 +88,6 @@ Worth taking:
 - JET Pilot shared watch hub and credential broker.
 - kftray port-forward ergonomics.
 - Headlamp capability-gated native commands and per-plugin secure storage.
-
-## 1. Reuse map from `legacy/`
-
-The legacy repository already has a domain-free shell.
-Its views, status bar, domains, watermark and commands go through registries, and an ESLint boundary rule keeps NATS code out of `shell/`.
-That is the part worth carrying over.
-Everything NATS-specific goes.
-
-### Keep (move, rename paths)
-
-| Legacy                                                                                                                                                                                                                                                                          | New home                                | Notes                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Monorepo tooling: `pnpm-workspace.yaml`, `tsconfig.base.json`, `eslint.config.js` (incl. the boundary rule), Prettier, husky + commitlint, `cliff.toml`, Dependabot, `.github/workflows/ci.yml` and `pr-title.yml`, issue/PR templates, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT | root                                    | The boundary rule changes its target: the workbench must not import `packages/kube`.                                                                                                                                                                                                            |
-| `.github/workflows/release.yml`, `RELEASING.md`, `apps/twigo/scripts/set-version.mjs`                                                                                                                                                                                           | root, `apps/desktop/scripts`            | The tauri-action matrix (macOS arm64 and x64, Linux on ubuntu-22.04), notarization secrets, updater signing, a draft release with `latest.json`. **Use the bundle identifier `io.twigo.ide` and a new updater key (D10)**, so the two apps share no app-data directory or single-instance lock. |
-| Tauri plugin set (`src-tauri/src/lib.rs`): single-instance (registered first) and window-state now; updater, process, opener and dialog with the features that call them                                                                                                        | `apps/desktop/src-tauri`                | Window chrome stays: `titleBarStyle: Overlay`, `trafficLightPosition`, and the strict CSP.                                                                                                                                                                                                      |
-| `libs/ui` (shadcn components, `theme.css` tokens, `cn`)                                                                                                                                                                                                                         | `packages/ui`                           | It is the base of the design system (4.9). The sparkline was not carried over. `code-viewer` (CodeMirror) is replaced by Monaco.                                                                                                                                                                |
-| `apps/twigo/src/index.css`: typography (Inter `cv01`/`ss03`, weights 510/590, 13 px base, tabular numbers) and the dockview tab skin (selected-tab chip, no underline)                                                                                                          | `packages/ui`, `packages/workbench`     | Replaced, not carried over: the platform's UI font, with `ss06` for identifiers on macOS, weights 400 and 600, 13 px body text and the bundled JetBrains Mono, and a connected active tab (4.9).                                                                                                |
-| `ErrorBoundary`, `PanelBoundary`, `store/zoom.ts`, `store/commandHistory.ts`, `lib/updater.ts` + `store/updateCheck.ts`, `shell/menu.ts` (native menu built from commands), `lib/appVersion.ts`                                                                                 | `packages/workbench`                    | `menu.ts` changes: it is built from the menu registry (5.1), not a hand-written list. `store/zoom.ts` became `src/zoom.ts`, which keeps the factor in the app's state while `apps/desktop` applies it (4.1).                                                                                    |
-| Typed IPC errors: Rust `Error::kind` + TS `IpcError` (`lib/api.ts`, `nats/error.rs`)                                                                                                                                                                                            | `crates/twigo-ipc`, `packages/protocol` | Error codes and kinds are generated from Rust instead of written by hand ([decision](decisions/error-codes.md)).                                                                                                                                                                                |
-| Bounded coalescing with a `dropped` counter (`nats/subscription.rs`)                                                                                                                                                                                                            | `twigo-sessions` (logs)                 | The same rule holds: never lose data silently, show the gap.                                                                                                                                                                                                                                    |
-
-### Adapt
-
-| Legacy                                                                                                   | Becomes                                                                     | Change                                                                                                                                                                                                                                                                  |
-| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/commands.ts` (static commands plus providers; `when` is a closure; one keybinding string)           | Command service, menu registry, keybinding service, context keys (5.1, 5.2) | `when` becomes a data expression evaluated against context keys. Handlers can live in the frontend, the backend or an extension. Keybindings get weights, chords, platform variants and user overrides.                                                                 |
-| `shell/views.ts`, `shell/statusBar.ts`, `shell/watermark.tsx`, `shell/domains.ts`                        | Contribution registries: the side bar's places, what waits, editors, menus  | One registry per contribution point. Core features register through the same registries that extensions use, so the API gets dogfooded. `domains.ts` goes (D1).                                                                                                         |
-| `shell/editorHost.ts` + `components/editor/EditorArea.tsx` (dockview)                                    | Editor service (4.3)                                                        | Panels are keyed by `EditorInput` URIs and opened through a resolver. Adds preview tabs, dirty working copies and one layout per space. Keep the `withReplacingLayout` guard: bulk swaps must not count as user closes.                                                 |
-| `store/spaces.ts`, `components/workbench/SpaceTabs.tsx`                                                  | Spaces (4.2)                                                                | Space = a context, or a group of contexts, instead of a domain × target. Each space remembers its views and layout. ⌘1..9, a raw keydown listener in legacy, becomes commands. Legacy hides the strip when only one domain exists; here the clusters are always listed. |
-| `store/workspace.ts` (dockview layout per connection)                                                    | Per-space state                                                             | Keyed by space ID. Holds layout, open inputs, what the side bar folds and namespace scope.                                                                                                                                                                              |
-| `components/editor/InspectorSplit.tsx`                                                                   | Row details over a list                                                     | The inspector becomes a drawer that slides in over its list from the right, as Lens's (4.3).                                                                                                                                                                            |
-| `store/readonly.ts` + `ConnState.readonly` (frontend-owned, synced to Rust by `conn_sync_readonly`)      | `twigo-policy` (6.4)                                                        | **Rust owns the lock.** The frontend only displays it. Three modes, several policy sources, timed unlock.                                                                                                                                                               |
-| Diff before apply (`lib/diff.ts`, `diffStreamPatch` in `StreamFormDialog`, `RawConfigDialog`)            | Server-side apply dry-run + Monaco diff editor (6.5)                        | The diff now compares live state with the server's dry-run result, so it includes webhook and defaulting changes. A local diff guesses.                                                                                                                                 |
-| `lib/persist-storage.ts` (tauri-plugin-store)                                                            | Settings files + state store (4.8)                                          | Settings are user-editable JSONC files with layers. UI state (layouts, history) goes to `twigo-core`'s state store, one JSON file written atomically, not tauri-plugin-store.                                                                                           |
-| `components/views/VirtualTree.tsx`, `components/editor/MessageTable.tsx` (TanStack Virtual)              | The kinds and the resource table                                            | The table becomes window-driven: Rust sends only the visible window (3.4).                                                                                                                                                                                              |
-| `store/connScoped.ts` (teardown registry)                                                                | Space and context teardown registry                                         | Same pattern, keyed by context.                                                                                                                                                                                                                                         |
-| Connection manager UX (`ConnectionPicker`, `ConnectionSwitcher`, import and write-back of NATS contexts) | Cluster catalog (5.5)                                                       | Same promise: **read what the CLI already has**, here the kubeconfig. Twigo never writes the kubeconfig except through explicit commands.                                                                                                                               |
-| `emit.rs` (global events)                                                                                | Channels per subscription and per follower                                  | Tauri documents its events as "not designed for low latency or high throughput", so Twigo uses none.                                                                                                                                                                    |
-| `components/workbench/Toaster.tsx` + `store/toasts.ts`                                                   | `Toast` and `notify` in `packages/ui`; the shell mounts `<Toaster>`         | sonner positions, stacks and times the toasts, so the hand-written store goes; the look and the lifetimes stay, and a repeat with the same key replaces its toast                                                                                                       |
-
-### Drop
-
-- The NATS domain: `src-tauri/src/nats/*`, `src/modules/nats`, every NATS view, editor and store (subjects, stream, jetstream, kv, objstore, monitor, services, responder, codecs, series), `libs/utils` subject-tree and message helpers.
-- NATS dependencies: async-nats, protox, prost, prost-reflect, rmp-serde, ciborium.
-  reqwest stays: the extension host's `host-http` needs a client.
-- QuickJS-WASM and the `'wasm-unsafe-eval'` CSP entry.
-  Extension code runs in wasmtime in Rust, not in the webview.
-- CodeMirror.
-  Monaco is the only code editor (4.6).
-- `docker-compose.yml`, `nats.conf`, the traffic generator.
-  The dev and bench environment becomes kind + kwok (3.8).
 
 ## 2. Processes and modules
 
@@ -346,7 +294,7 @@ twigo/
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
 ├─ packages/
-│  ├─ ui/                     design system (from legacy libs/ui)
+│  ├─ ui/                     design system
 │  ├─ workbench/              parts, registries, commands, keybindings, context keys, quick access, settings UI
 │  ├─ kube/                   the side bar's places, resource tables, resource editors, YAML/diff, logs, terminal views
 │  ├─ protocol/               generated TS types + typed invoke/channel client, its socket backend, and a scripted fake for tests
@@ -416,7 +364,7 @@ It serves the command table over Tauri's IPC, with the dialog and the opener plu
 | `apps/desktop/bench` | The bench mode's entry and driver, built only by `vite build --mode bench` ([bench](bench.md))                                                                                                                                                                                                                                                                                                                                                                                                                                               | all                           |
 
 Every package may import `utils`.
-The ESLint boundary rule from legacy now enforces the whole table; above all, `workbench` must not import `kube`.
+An ESLint boundary rule enforces the whole table; above all, `workbench` must not import `kube`.
 The workbench only learns about Kubernetes through registries.
 Contributions are data that the workbench renders, menus become `ui` actions through `workbench.actions`, and outside `ui` and the workbench's parts class names only lay things out ([decision](decisions/frontend-architecture.md)).
 
@@ -2010,7 +1958,7 @@ One input, with providers registered by prefix (VS Code `QuickAccessRegistry` me
 | Prefix        | Provider                                                                                                                                                                                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(none)_ ⌘P   | Go to resource: with the field empty what needs attention, the recent editors and the home's lists; typed, the recent editors that match and the pods by name from the space's live upstreams                                                                 |
-| `>` ⌘⇧P       | Commands. Shows only commands that are not internal and are enabled where it was opened; recently used first (legacy `commandHistory`)                                                                                                                        |
+| `>` ⌘⇧P       | Commands. Shows only commands that are not internal and are enabled where it was opened; recently used first                                                                                                                                                  |
 | `:`           | k9s grammar: `:deploy`, `:po payments /api app=web @prod-eu`, a kind by its plural, singular, kind or short name, matched fuzzily while it is the only word; user-defined aliases (`fred: pod fred app=blee`) are not built. Opens or focuses a `list` editor |
 | `@`           | Symbols of the current editor: the documents of a Helm release's Manifest view, the only editor that publishes them (4.3)                                                                                                                                     |
 | `ctx `, `ns ` | Switch or create a space; set the namespace scope                                                                                                                                                                                                             |
@@ -2640,8 +2588,7 @@ It stays until the person shows that editor, from there or by its tab, or for te
 
 ### 4.9 Design language (D8)
 
-The legacy app had a deliberate design language.
-It lives in `packages/ui`: the tokens, and primitives that draw every recurring pattern, so a feature says what to show and the primitives decide how it looks ([decision](decisions/frontend-architecture.md)).
+The design language lives in `packages/ui`: the tokens, and primitives that draw every recurring pattern, so a feature says what to show and the primitives decide how it looks ([decision](decisions/frontend-architecture.md)).
 
 - **Tokens (`theme.css`).**
   - An azure brand pair (`--brand` at oklch hue ≈245).
@@ -2999,7 +2946,7 @@ interface Command extends CommandDescriptor {
   - `space/context` (a cluster's row in the side bar, 4.2)
   - `menubar/file`, `menubar/edit`, `menubar/view`, `menubar/go`, `menubar/window`, `menubar/help` (the native menu bar)
 
-  The native macOS menu is generated from the registry, replacing legacy `menu.ts`'s hand-written list.
+  The native macOS menu is generated from the registry.
 
 - **Commands on an object** take their subject from their argument, else from `object.subject` where an object editor runs them, else from the list's selected row (`list.uri`), which for a workload's row is the object it stands for (4.4).
   - Their keys work while `listFocus`, and while an object editor's Overview holds the focus outside a text field, where `pageFocus && !inputFocus && object.subject` stands for the list's focus, so a key typed into the page's filter is the field's.
@@ -3129,14 +3076,13 @@ interface Command extends CommandDescriptor {
     Letter shortcuts follow the character on Latin layouts (QWERTZ, AZERTY, Dvorak) and fall back to the US key position on non-Latin layouts such as Ukrainian.
   - Labels show what is printed on the key.
 - **Bare keys** fire only in `listFocus` or `pageFocus` and never inside inputs or Monaco.
-  This keeps legacy `isTypingTarget`.
   Quick access's input is the one exception, for ↑, ↓ and Enter under `inQuickOpen`: they edit no line of text, and drive its list as in VS Code's quick input.
   On macOS ⌃N and ⌃P move the cursor down and up too, as VS Code binds them under the same `inQuickOpen` ([`quickOpenSelectNext` and `quickOpenSelectPrevious`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/workbench/browser/actions/quickAccessActions.ts#L245-L279)); the footer names ↑ and ↓.
   Space is the same under `inQuickOpen && quickOpenCanPickMany`, where the open provider takes ticked rows: what is picked is never a name that holds a space, so Space ticks the row under the cursor and types nothing, while the space that ends the `ns ` prefix is still typed, since the input resolves to the provider with no prefix until it is.
 - **A keybindings editor**, which shows conflicts and the source of every binding, is later (7.2).
 - **Keymaps** are to ship as contributions (5.4): Default (VS Code-like) and k9s (`:` mode on bare `:` in `listFocus`); none is built yet, and the core's `list.*` bindings already take vim's `j`, `k` and `⇧G` (4.4).
 - **macOS native menu accelerators** come from the same table.
-  The OS consumes them before the webview does, as legacy's menu already relied on.
+  The OS consumes them before the webview does.
   An accelerator names a key, and muda 0.22.2 turns the name into the character a US keyboard types there (`code_key_equivalent`) for the menu item's key equivalent.
   So a chord gets one only where the key its press lands on types that character, unshifted, whether the chord names a character or a physical key, in the layer the press is read in: with ⌘ held on macOS when the press holds ⌘, plain for any other press.
   ⌘+ on a German layout fires on the key that types `+`, where a US keyboard has `]`, and has none, and the key still runs the command; ⌘K on a Ukrainian layout keeps its accelerator, since the key that types `л` types `k` with ⌘ held.
@@ -3553,7 +3499,6 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 - `authorize(context, attributes, actor)` runs before the request leaves the process.
   The attributes are a verb, resource, subresource, namespace, name and class, read from a request as the API server reads it ([`NewRequestInfo`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/request/requestinfo.go#L127-L274)), `%2F` decoded, or from what a command says it will do.
 - The frontend only displays the lock.
-  Legacy kept the lock in a frontend store synced to Rust, and that model is reversed.
 - **What the layer sees, and what commands add.**
   The layer classifies each request before it is sent, by HTTP method, resource, subresource, the `dryRun` and `includeObject` parameters, and the `Accept` header:
   - read: GET, LIST, WATCH, plus the POSTs that only ask questions (`authorization.k8s.io` self-subject access and rules reviews, `authentication.k8s.io` self-subject reviews);
@@ -4203,6 +4148,7 @@ Best effort:
   - No frame gets `allow-same-origin`, and the host relays only data, from messages whose `event.source` is that extension's frame.
   - The page's CSP has no `frame-src` yet: tier-2 frames need `twigo-ext:` there, and Windows serves custom schemes as `http://<scheme>.localhost` (`https://` with `useHttpsScheme`) and needs that form.
 - **Releases.**
+  - A tauri-action matrix builds macOS arm64 and x64, and Linux on ubuntu-22.04, into a draft release with `latest.json`.
   - Signed updater artifacts (minisign, new key).
   - macOS notarization; Linux AppImage, deb and rpm.
     Flatpak is excluded, since exec plugins are host binaries.
