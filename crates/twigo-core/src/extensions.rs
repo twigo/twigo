@@ -64,7 +64,6 @@ impl UserExtensions {
         let folders = found(&dir)
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, path)| path.is_dir())
             .map(|(name, path)| {
                 let text = fs::read(path.join(FILE)).ok();
                 let text = text.as_deref().map(String::from_utf8_lossy);
@@ -126,7 +125,8 @@ impl UserExtensions {
     }
 
     /// Reads every folder after a change, waiting out an `extension.yaml`
-    /// that is not whole, as `settings.json` is waited out.
+    /// that is not whole and a folder that is gone, as `settings.json` is
+    /// waited out.
     fn read(&self) -> Read {
         let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
         let found = match found(&self.dir) {
@@ -137,18 +137,19 @@ impl UserExtensions {
                 return Read::Taken;
             }
         };
-        let found: BTreeMap<String, PathBuf> = found
-            .into_iter()
-            .filter(|(_, path)| path.is_dir())
-            .collect();
-        folders.retain(|name, folder| {
-            let there = found.contains_key(name);
-            if !there && folder.taken.is_some() {
-                tracing::info!(path = %folder.path.display(), "an extension is gone");
-            }
-            there
-        });
+        let found = BTreeMap::from_iter(found);
         let mut torn: Option<Duration> = None;
+        folders.retain(|name, folder| {
+            if found.contains_key(name) {
+                return true;
+            }
+            if let Read::Torn(wait) = folder.settling.read(None, false) {
+                torn = Some(torn.map_or(wait, |held| held.min(wait)));
+                return true;
+            }
+            tracing::info!(path = %folder.path.display(), "an extension is gone");
+            false
+        });
         for (name, path) in found {
             let folder = folders.entry(name.clone()).or_insert_with(|| Folder {
                 path,

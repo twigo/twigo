@@ -123,28 +123,48 @@ fn a_file_written_halfway_is_waited_out_and_one_left_broken_is_refused() {
 }
 
 #[test]
-fn a_link_whose_end_goes_for_a_moment_keeps_its_extension_and_one_whose_end_is_gone_does_not() {
+fn what_goes_for_a_moment_keeps_its_extension_and_what_is_gone_does_not() {
     let root = tempfile::tempdir().unwrap();
-    let elsewhere = root.path().join("dotfiles.yaml");
-    fs::write(&elsewhere, file("Widgets")).unwrap();
+    let dotfiles = root.path().join("dotfiles");
+    let held = dotfiles.join("extensions");
+    write(&held.join("folder"), FILE, &file("Folder"));
+    write(&dotfiles.join("linked"), FILE, &file("Linked"));
+    symlink(dotfiles.join("linked"), held.join("linked")).unwrap();
+    write(&dotfiles, "one.yaml", &file("One"));
+    fs::create_dir(held.join("one")).unwrap();
+    symlink(dotfiles.join("one.yaml"), held.join("one").join(FILE)).unwrap();
     let dir = root.path().join("extensions");
-    fs::create_dir_all(dir.join("widgets")).unwrap();
-    symlink(&elsewhere, dir.join("widgets").join(FILE)).unwrap();
-    let extensions = UserExtensions::open(dir);
-    assert_eq!(used(&extensions), ["Widgets"]);
+    symlink(&held, &dir).unwrap();
+    let extensions = UserExtensions::open(dir.clone());
+    let all = ["Folder", "Linked", "One"];
+    assert_eq!(used(&extensions), all);
 
-    fs::remove_file(&elsewhere).unwrap();
-    assert!(matches!(extensions.read(), Read::Torn(_)));
-    assert_eq!(installed(&extensions), [one("widgets", Some("Widgets"))]);
-    fs::write(&elsewhere, file("Widgets")).unwrap();
-    assert!(matches!(extensions.read(), Read::Taken));
-    assert_eq!(used(&extensions), ["Widgets"]);
+    let aside = root.path().join("aside");
+    let parts = [
+        held.join("folder"),
+        dotfiles.join("linked"),
+        dotfiles.join("one.yaml"),
+    ];
+    for part in parts.iter().chain([&dir]) {
+        fs::rename(part, &aside).unwrap();
+        assert!(matches!(extensions.read(), Read::Torn(_)), "{part:?}");
+        assert_eq!(used(&extensions), all, "{part:?}");
+        fs::rename(&aside, part).unwrap();
+        assert!(matches!(extensions.read(), Read::Taken), "{part:?}");
+        assert_eq!(used(&extensions), all, "{part:?}");
+    }
 
-    fs::remove_file(&elsewhere).unwrap();
+    fs::create_dir(&aside).unwrap();
+    for part in &parts {
+        fs::rename(part, aside.join(part.file_name().unwrap())).unwrap();
+    }
     while let Read::Torn(wait) = extensions.read() {
         std::thread::sleep(wait);
     }
-    assert_eq!(installed(&extensions), [one("widgets", None)]);
+    assert_eq!(
+        installed(&extensions),
+        [one("linked", None), one("one", None)]
+    );
 }
 
 #[test]
