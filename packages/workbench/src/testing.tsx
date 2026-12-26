@@ -126,10 +126,8 @@ export function firstPresses(
   layout: KeyboardLayout,
 ): { command: string; press: string }[] {
   const mapper = new KeyboardMapper(layout, workbench.platform);
-  return (["core", "builtin", "extension"] as const).flatMap((weight) =>
-    workbench.keybindings.rules(weight).flatMap(({ command, chords }) => {
-      const press = chords && mapper.press(chords[0]);
-      return press ? [{ command, press: pressId(press) }] : [];
-    }),
-  );
+  return workbench.keybindings.rules("core").flatMap(({ command, chords }) => {
+    const press = chords && mapper.press(chords[0]);
+    return press ? [{ command, press: pressId(press) }] : [];
+  });
 }

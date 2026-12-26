@@ -66,22 +66,20 @@ describe("weights", () => {
   test("a heavier source wins whatever the registration order", () => {
     const target = resolver(
       { weight: "user", rules: [{ key: "mod+k", command: "user" }] },
-      { weight: "extension", rules: [{ key: "mod+k", command: "extension" }] },
       { weight: "core", rules: [{ key: "mod+k", command: "core" }] },
-      { weight: "builtin", rules: [{ key: "mod+k", command: "builtin" }] },
     );
     expect(resolve(target, [K])).toBe("user");
   });
 
   test.each([
     [{}, "core"],
-    [{ editorFocus: true }, "extension"],
+    [{ editorFocus: true }, "user"],
   ])("the last rule whose when holds wins in %o", (context, expected) => {
     const target = resolver(
       { weight: "core", rules: [{ key: "mod+k", command: "core" }] },
       {
-        weight: "extension",
-        rules: [{ key: "mod+k", command: "extension", when: "editorFocus" }],
+        weight: "user",
+        rules: [{ key: "mod+k", command: "user", when: "editorFocus" }],
       },
     );
     expect(resolve(target, [K], context)).toBe(expected);

@@ -371,28 +371,6 @@ test("a user rule that names no command is reported until the command exists, an
   expect(unknown()).toEqual([]);
 });
 
-test("an extension's rule that names no command is reported and takes nothing from the rules under it, until the command exists", () => {
-  const { keybindings, commands } = setup();
-  const extension = keybindings.register("extension", [
-    { key: "mod+shift+p", command: "later", place: "a" },
-  ]);
-  const unknown = () =>
-    keybindings.problems(extension).map(({ place, code }) => [place, code]);
-  expect(unknown()).toEqual([["a", "keybindings.unknown-command"]]);
-  expect(keybindings.keysOf("palette")?.label).toBe("⇧⌘P");
-  const changed = vi.fn();
-  keybindings.problemsChanged.subscribe(changed);
-  commands.register({
-    id: "later",
-    title: "Later",
-    category: "Test",
-    run: () => undefined,
-  });
-  expect(changed).toHaveBeenCalledTimes(1);
-  expect(unknown()).toEqual([]);
-  expect(keybindings.keysOf("palette")).toBeUndefined();
-});
-
 test("a user rule that names no command takes nothing from the rules under it, until the command exists", async () => {
   const { keybindings, commands, ran } = setup();
   const press = () =>
@@ -572,7 +550,7 @@ test("a rule whose when is too large is a problem of its own, and a built-in one
   });
   expect(problem?.message).toContain("too large");
   expect(() =>
-    keybindings.register("builtin", [
+    keybindings.register("core", [
       { key: "mod+j", command: "logs", when: large },
     ]),
   ).toThrow("when-invalid");
@@ -603,7 +581,7 @@ test("a built-in rule that cannot be taken throws where the registry is strict, 
   const bad = [{ key: "mod+", command: "palette" }];
   expect(() => keybindings.register("core", bad)).toThrow("key-invalid");
   expect(() =>
-    keybindings.register("builtin", [
+    keybindings.register("core", [
       { key: "mod+k", command: "palette", when: "a &&" },
     ]),
   ).toThrow("when-invalid");
@@ -611,5 +589,4 @@ test("a built-in rule that cannot be taken throws where the registry is strict, 
   expect(keybindings.problems(source).map(({ code }) => code)).toEqual([
     "keybindings.key-invalid",
   ]);
-  keybindings.register("extension", bad);
 });
