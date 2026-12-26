@@ -146,13 +146,23 @@ kinds:
         }]
     );
 
-    let query: ListQuery = serde_json::from_value(json!({
-        "space": space,
-        "gvr": gvr,
-        "namespaced": true,
-        "namespaces": [namespace],
-    }))
-    .unwrap();
+    let query = ListQuery {
+        space: space.clone(),
+        gvr: gvr.clone(),
+        namespaced: true,
+        namespaces: vec![namespace.clone()],
+        label_selector: None,
+        field_selector: None,
+        owners: None,
+        text: None,
+        name_only: false,
+        columns: None,
+        sort: None,
+        count_by: None,
+        group_by: None,
+        values: None,
+        annotated: false,
+    };
     let listed = core
         .list_query(FirstRows { query, rows: 10 })
         .await
