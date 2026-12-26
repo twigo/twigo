@@ -234,9 +234,7 @@ function Said({
         });
         break;
       case "signIn":
-        if (fix.label === "Try again")
-          onTry(() => credentials.signIn().then(() => false));
-        else void credentials.signIn();
+        onTry(() => credentials.signIn().then(() => false));
         break;
       case "cancel":
         void credentials.cancel();
@@ -286,7 +284,9 @@ function Said({
                 <FixButton
                   key={fix.kind}
                   label={fix.label}
-                  busy={busy && fix.label === "Try again"}
+                  busy={
+                    busy && (fix.kind === "tryAgain" || fix.kind === "signIn")
+                  }
                   onClick={() => {
                     run(fix);
                   }}

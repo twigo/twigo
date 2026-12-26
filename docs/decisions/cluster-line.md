@@ -24,6 +24,7 @@ The variants were a line over the view, a page in the view's place, and a card i
   Over rows that still come it is not said at all: one list failed, and says so itself.
   Refused credentials are said at once, and so is anything over a view that has read nothing.
 - **Try again asks for what the context's lists and its discovery wait for**, at once and with one command (`context_retry`), and says `Tried at 21:59:04, no change.` where the try failed as before.
+  Sign in says so too: a plugin that cannot sign in without a terminal fails at once, and a press that shows nothing reads as a dead button.
 - **A refusal of one thing is not the line's**: a `403`, and a failure of an API that the cluster's own server does not serve, stay with the view they concern.
 
 This revises:

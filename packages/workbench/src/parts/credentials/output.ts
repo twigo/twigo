@@ -72,7 +72,9 @@ export function remedy(output: string, plugin: ExecPlugin): string | undefined {
   }
   if (/'az login'/i.test(text)) return "az login";
   if (/tsh login/i.test(text)) return "tsh login";
-  return undefined;
+  const name = plugin.command.split("/").pop() ?? "";
+  const own = /\b[Rr]un:? ['"`]?((\S+)(?: [a-z][a-z-]*)* login)\b/.exec(text);
+  return own?.[2] === name ? own[1] : undefined;
 }
 
 function flag(args: readonly string[], name: string): string | undefined {
