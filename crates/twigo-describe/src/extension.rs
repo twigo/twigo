@@ -1,7 +1,6 @@
 //! What the extensions in use say of an object, as its page shows it
 //! ([the format](../../../docs/extensions.md)).
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -113,8 +112,10 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
         let Some(fact) = input.facts.iter().find(|fact| fact.need == need) else {
             return;
         };
-        let objects = match &fact.found {
-            Found::Listed { objects } => objects.iter().map(seen).collect(),
+        match &fact.found {
+            Found::Listed { objects } => {
+                lists.insert(read.name.as_str(), objects.as_slice());
+            }
             Found::Unavailable { message } => {
                 let resource = if read.group.is_empty() {
                     read.resource.clone()
@@ -126,19 +127,10 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                     &format!("could not read {resource}"),
                     message,
                 ));
-                Vec::new()
             }
-        };
-        lists.insert(read.name.as_str(), objects);
+        }
     }
-    let object = seen(input.object);
-    let lists = lists
-        .iter()
-        .map(|(name, objects): (_, &Vec<Cow<'_, Value>>)| {
-            (*name, objects.iter().map(AsRef::as_ref).collect())
-        })
-        .collect();
-    let page = kind.page(&object, &lists, input.now);
+    let page = kind.page(input.object, &lists, input.now);
     if described.sentence.is_empty()
         && let Some(sentence) = page.sentence
     {
@@ -198,16 +190,6 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                 ..section(&id, &said.title, blocks)
             }
         }));
-}
-
-/// `object` as an expression sees it: a ConfigMap that holds a Helm release without what a view
-/// never shows of it.
-fn seen(object: &Value) -> Cow<'_, Value> {
-    if twigo_redact::holds_helm_release(object) {
-        Cow::Owned(twigo_redact::for_view(object.clone()))
-    } else {
-        Cow::Borrowed(object)
-    }
 }
 
 /// Numbers the ids of `added` that another section of the page has, since folding is kept by

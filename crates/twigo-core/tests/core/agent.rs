@@ -1320,6 +1320,7 @@ async fn an_extension_says_to_an_agent_only_what_is_masked_for_it() {
             "apiVersion": "example.com/v1",
             "kind": kind,
             "metadata": {"name": "w", "namespace": "a", "uid": resource, "annotations": annotations},
+            "spec": {"url": "postgres://app:hunter22@db:5432/app"},
         });
         cluster.fake.put("example.com", resource, Some("a"), object);
     }
@@ -1348,6 +1349,8 @@ kinds:
       vitals:
         - { label: Own, value: "${object.metadata.annotations['kapp.k14s.io/original']}" }
         - { label: Read, value: "${lists.gadgets[0].metadata.annotations['kapp.k14s.io/original']}" }
+        - { label: Cut, value: "${object.spec.url.split('://')[1].split('@')[0]}" }
+        - { label: Read and cut, value: "${lists.gadgets[0].spec.url.split('://')[1].split('@')[0]}" }
   - group: ""
     kind: ConfigMap
     resource: configmaps
@@ -1366,28 +1369,29 @@ kinds:
         .unwrap();
     let agent = agent(&core, mine, 1);
 
-    for (kind, name, labels) in [
-        ("widgets", "w", &["Own", "Read"][..]),
-        ("configmaps", "r", &["Release"]),
+    let widget = [
+        ("Own", "<8 bytes>"),
+        ("Read", "<8 bytes>"),
+        ("Cut", "<12 bytes>"),
+        ("Read and cut", "<12 bytes>"),
+    ];
+    for (kind, name, masked) in [
+        ("widgets", "w", &widget[..]),
+        ("configmaps", "r", &[("Release", "<8 bytes>")]),
     ] {
         let described = agent
             .describe(describe(kind, Some("a"), name))
             .await
             .unwrap();
         let vitals = described.overview["header"]["vitals"].as_array().unwrap();
-        let said: Vec<(&Value, &Value)> = vitals
+        let said: Vec<(&str, &str)> = vitals
             .iter()
-            .map(|vital| (&vital["label"], &vital["value"]["text"]))
+            .map(|vital| {
+                let text = &vital["value"]["text"];
+                (vital["label"].as_str().unwrap(), text.as_str().unwrap())
+            })
             .collect();
-        let masked: Vec<(Value, Value)> = labels
-            .iter()
-            .map(|label| (json!(label), json!("<8 bytes>")))
-            .collect();
-        assert_eq!(
-            said,
-            masked.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>(),
-            "{kind}"
-        );
+        assert_eq!(said, masked, "{kind}");
         let text = serde_json::to_string(&described).unwrap();
         assert!(!text.contains("hunter22"), "{text}");
     }

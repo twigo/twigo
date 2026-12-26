@@ -129,7 +129,7 @@ As the file is read, Twigo checks its shape, that each expression parses, and th
 A file with a fault is not used at all, and the "Extensions" page says the fault and its place.
 
 What an expression finds in an object is known only then.
-One that fails is a warning on the object's page that names its place in the file and quotes the error, and the rest of the page stays: a finding without a `message` that failed is still a finding.
+Those that fail are one warning on the object's page, a line each with the place in the file and the error, and the rest of the page stays: a finding without a `message` that failed is still a finding.
 A row whose `health` fails has none, and the list says how many do and why.
 
 A page's expressions have 100 ms of the processor's time together and a row's `health` 5 ms, and one expression may take 100,000 steps of `map`, `filter` and the like.

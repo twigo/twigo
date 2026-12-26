@@ -375,7 +375,7 @@ fn a_list_that_was_not_read_is_empty() {
         kind.page(&json!({}), &lists, now).sentence.as_deref(),
         Some("0")
     );
-    lists.insert("gadgets", gadgets.iter().collect());
+    lists.insert("gadgets", gadgets.as_slice());
     assert_eq!(
         kind.page(&json!({}), &lists, now).sentence.as_deref(),
         Some("2")

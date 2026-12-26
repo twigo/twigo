@@ -900,7 +900,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
     So where `Ready` is `Desired`, every replica it wants is an active pod that is ready, and a pod that fails beside them is one the ReplicaSet already replaced or is about to delete; where it is short, its row cannot say whether the pod is why, and the pod stays a pod that fails.
   - `joined` in a list's batch says whether the pods are read: `read`, `pastShare`, `refused` with the error of the pods or ReplicaSets the cluster refused, or of what keeps the list from knowing whether they are within its share, while it is an error, as credentials the cluster does not take (3.2), or `internal.panic` where their opening panicked, or `refusedIn` with the namespaces where it refused them while it answered in the others, and the first such error, the pods' before the ReplicaSets'.
     In a namespace whose ReplicaSets it refused the join leaves the pods out too, since it cannot say whose they are, so the rows of those namespaces read as where no pods are read; a ReplicaSets list, whose own rows there are refused as well, names that namespace among those whose pods were not read.
-    A row of a namespace that `refusedIn` names takes its health from its own columns alone: `pending` where they say that fewer pods are ready than wanted, `healthy` where they say that none are missing, a Job's from a Status that says it ended, and else an empty cell, which no count counts and no filter of a health keeps, as a Job's that still runs.
+    A row of a namespace that `refusedIn` names takes its health from its own columns alone: `pending` where they say that fewer pods are ready than wanted, `healthy` where they say that none are missing, a Job's from a Status that says it ended, and else an empty cell, counted under an empty value, which no filter of a health keeps, as a Job's that still runs.
     Where they are not read the list has a Health column only if its rows say how many pods are ready of how many are wanted, and then it says `pending` where they are short and nothing worse; else it has none and counts nothing, as before.
     The list says `Pods not read` before its filter, and why in the tooltip, so that a list with nothing failing to count says it too (4.4).
 - `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts, groups, captions and runs, those of Health and Workload among them.
@@ -3096,6 +3096,7 @@ It is a folder of declarations in `~/.config/twigo/extensions`, and what it has 
   A folder that is there is in use, and there is no switch beside it, since an extension only shows.
   `twigo_core::extensions` reads the folder as the core starts and follows it with the one watch of the files a person writes (`twigo_kube::files`), on the thread `extensions watch` under the supervisor.
   A file that did not change keeps the extension it gave, so nothing that holds it is computed again.
+  A file, a folder or the end of a link that is gone is waited out for 2 s, as `settings.json` is (4.8), so a checkout of dotfiles takes nothing away.
 - **Read whole or not at all.**
   `twigo-extension` reads the lowest Twigo first, so an older one says which it needs instead of a list of unknown fields; then the shape, with the line of a fault; then it compiles every expression and checks each name it uses, with the fault's place in the file.
   A file with a fault is not used, and the Extensions page says why.
@@ -3107,7 +3108,7 @@ It is a folder of declarations in `~/.config/twigo/extensions`, and what it has 
   What is a list adds up; what has one answer, the place, the health and the sentence, is the core's where it has one and else the first extension's by name.
 - **No Secret.**
   One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
-  A ConfigMap that Helm keeps a release in shows its `release` to them as a size, as it shows it to the person (3.6).
+  `twigo-extension` shows them the `release` of a ConfigMap that Helm keeps one in as its size, as every view does (3.6).
 - **Bounds.**
   Expressions have 100 ms of their thread's time for a page together and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
   The time is looked at between expressions and between a comprehension's steps, so one slow call runs to its end.
@@ -3127,7 +3128,7 @@ It is a folder of declarations in `~/.config/twigo/extensions`, and what it has 
   The expressions of an extension that fail on an object are one warning finding, a line each with the place in the file and the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list says how many and why.
   A rule that ran out of its budget is not asked again for that list until the extension changes.
 - **Another version of the kind** than those its expressions were written for gets the page Twigo has without the extension, whose Summary, or Metadata where the core describes the kind, says so, and no health.
-- **An agent** gets what the object's page shows, evaluated over the object and lists as they are masked for it (6.6), so an expression cannot carry a value past the masks.
+- **An agent** gets what the object's page shows, evaluated over the object and lists as they are masked for it, the credentials in their texts too (6.6), so an expression cannot carry a value past the masks.
 
 ### 5.5 The catalog of contexts
 

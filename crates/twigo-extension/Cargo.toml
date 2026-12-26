@@ -26,6 +26,7 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
+twigo-redact.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true

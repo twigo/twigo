@@ -1,5 +1,6 @@
 //! One kind of an extension, compiled: what a row's health and an object's page are said by.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -117,30 +118,35 @@ impl Kind {
     }
 
     /// What the page of `object` says. `lists` holds what each of `reads` found, under its name;
-    /// one that is not there is empty.
-    pub fn page<'a>(
+    /// one that is not there is empty. The expressions see the release that Helm keeps in a
+    /// ConfigMap as its size, as every view shows it.
+    pub fn page(
         &self,
-        object: &'a Json,
-        lists: &HashMap<&str, Vec<&'a Json>>,
+        object: &Json,
+        lists: &HashMap<&str, &[Json]>,
         now: jiff::Timestamp,
     ) -> Page {
         let Some(overview) = &self.overview else {
             return Page::default();
         };
         let namespace = object.pointer("/metadata/namespace").and_then(Json::as_str);
-        let lists: HashMap<_, _> = self
+        let object = seen(object);
+        let lists: Vec<(&str, Vec<Cow<'_, Json>>)> = self
             .reads
             .iter()
             .map(|read| {
-                let found = lists.get(read.name.as_str()).into_iter().flatten();
-                let list = CelList::from(found.map(|object| bind(object)).collect::<Vec<_>>());
-                (
-                    CelMapKey::from(read.name.as_str()),
-                    Box::new(list) as Box<dyn Val>,
-                )
+                let found = lists.get(read.name.as_str()).copied().unwrap_or_default();
+                (read.name.as_str(), found.iter().map(seen).collect())
             })
             .collect();
-        let object = bind(object);
+        let lists: HashMap<_, _> = lists
+            .iter()
+            .map(|(name, found)| {
+                let list = CelList::from(found.iter().map(|one| bind(one)).collect::<Vec<_>>());
+                (CelMapKey::from(*name), Box::new(list) as Box<dyn Val>)
+            })
+            .collect();
+        let object = bind(&object);
         let allowance = Allowance::new(PAGE);
         let mut evaluation = Evaluation::new(&allowance, &self.variables);
         evaluation.bind("object", object);
@@ -149,6 +155,14 @@ impl Kind {
         let mut page = overview.page(&mut evaluation, namespace);
         page.faults = evaluation.faults;
         page
+    }
+}
+
+fn seen(object: &Json) -> Cow<'_, Json> {
+    if twigo_redact::holds_helm_release(object) {
+        Cow::Owned(twigo_redact::for_view(object.clone()))
+    } else {
+        Cow::Borrowed(object)
     }
 }
 
