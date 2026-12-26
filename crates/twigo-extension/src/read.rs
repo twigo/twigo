@@ -43,19 +43,22 @@ impl Extension {
         let version = Version::parse(&file.version).map_err(|error| {
             Fault::new("version", format!("is not a version by semver: {error}"))
         })?;
+        // Nothing else opens from Twigo.
+        if let Some(homepage) = &file.homepage
+            && !homepage.starts_with("https://")
+        {
+            return Err(Fault::new("homepage", "is not an https address"));
+        }
         let extension: Arc<str> = name.into();
         let title: Arc<str> = file.title.as_str().into();
         let mut kinds: Vec<Arc<Kind>> = Vec::new();
         for (index, written) in file.kinds.into_iter().enumerate() {
             let at = format!("kinds[{index}]");
-            if kinds
-                .iter()
-                .any(|kind| kind.group == written.group && kind.resource == written.resource)
-            {
-                return Err(Fault::new(
-                    at,
-                    "another entry speaks of this group and resource",
-                ));
+            if kinds.iter().any(|kind| {
+                kind.group == written.group
+                    && (kind.resource == written.resource || kind.kind == written.kind)
+            }) {
+                return Err(Fault::new(at, "another entry speaks of this kind"));
             }
             kinds.push(Arc::new(kind(written, &at, &extension, &title)?));
         }

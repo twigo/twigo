@@ -207,9 +207,11 @@ pub(crate) fn value(value: &Computed, namespace: Option<&str>) -> Result<Value, 
 /// Which of `words` the value is.
 fn word(value: &Computed, words: &[&str], named: &str) -> Result<usize, String> {
     let text = text(value)?;
+    // A block of YAML, `health: >`, ends with a line break.
+    let text = text.trim();
     words
         .iter()
-        .position(|word| *word == text)
+        .position(|&word| word == text)
         .ok_or_else(|| format!("\"{text}\" is not {named}"))
 }
 
@@ -228,7 +230,9 @@ fn rich(map: &Map, namespace: Option<&str>) -> Result<Value, String> {
             return Ok(Value::Text(time));
         }
         return match time.parse::<jiff::Timestamp>() {
-            Ok(_) => Ok(Value::Time { time }),
+            Ok(time) => Ok(Value::Time {
+                time: time.to_string(),
+            }),
             Err(_) => Err(format!("\"{time}\" is not an RFC 3339 time")),
         };
     }

@@ -127,7 +127,7 @@ fn rows_may_come_from_one_expression() {
 #[test]
 fn a_variable_that_fails_is_said_once_where_it_is_written() {
     let page = page(
-        "variables:\n  unused: \"${object.other}\"\n  broken: \"${object.missing}\"\n  built: [\"${vars.broken}\"]\noverview:\n  sentence: \"${vars.built[0]}\"\n  vitals:\n    - { label: A, value: \"${vars.?broken}\" }\n    - { label: B, value: 1 }",
+        "variables:\n  unused: \"${object.other}\"\n  broken: \"${object.missing}\"\n  built: [\"${vars.broken}\"]\noverview:\n  sentence: \"${vars.built[0]}\"\n  vitals:\n    - { label: A, value: \"${vars.broken}\" }\n    - { label: B, value: 1 }",
         &json!({}),
     );
     assert_eq!(page.sentence, None);
@@ -136,9 +136,89 @@ fn a_variable_that_fails_is_said_once_where_it_is_written() {
 }
 
 #[test]
+fn a_variable_that_fails_fails_only_what_reads_it() {
+    let fields = "variables:\n  phase: \"${object.status.phase}\"\noverview:\n  sentence: \"${has(object.status) ? vars.phase : 'not reported yet'}\"";
+    let unread = page(fields, &json!({}));
+    assert_eq!(
+        (unread.sentence.as_deref(), unread.faults),
+        (Some("not reported yet"), vec![])
+    );
+    assert_eq!(
+        places(&page(fields, &json!({"status": {}}))),
+        ["variables.phase"]
+    );
+}
+
+#[test]
+fn a_finding_stays_without_the_parts_that_fail() {
+    let page = page(
+        "overview:\n  vitals:\n    - { label: A, value: 1, note: \"${object.missing}\" }\n  findings:\n    - { tone: danger, title: The node is lost, message: \"${object.missing}\", explains: [Ready, \"${object.missing}\"] }",
+        &json!({}),
+    );
+    let [finding] = page.findings.as_slice() else {
+        panic!("{page:?}");
+    };
+    assert_eq!(finding.title, "The node is lost");
+    assert_eq!(finding.message, None);
+    assert_eq!(finding.explains, ["Ready"]);
+    assert_eq!(page.vitals.len(), 1);
+    assert_eq!(
+        places(&page),
+        [
+            "overview.vitals[0].note",
+            "overview.findings[0].message",
+            "overview.findings[0].explains[1]"
+        ]
+    );
+}
+
+#[test]
+fn a_time_is_said_as_rfc_3339_however_it_was_written() {
+    for written in [
+        "2026-12-26T12:00:00Z",
+        "2026-12-26T14:00:00+02",
+        "20261226T120000Z",
+    ] {
+        let page = page(
+            "overview:\n  vitals:\n    - { label: A, value: { time: \"${object.at}\" } }",
+            &json!({"at": written}),
+        );
+        let time = "2026-12-26T12:00:00Z".to_owned();
+        assert_eq!(values(&page), [&Value::Time { time }], "{written}");
+    }
+}
+
+#[test]
+fn a_faults_message_is_one_short_line() {
+    let page = sentence("${object + 1}", &json!({"text": "a line\n".repeat(1000)}));
+    let message = &page.faults[0].message;
+    assert!(
+        message.starts_with("Unsupported binary operator"),
+        "{message}"
+    );
+    assert!(message.chars().count() <= 301 && !message.contains('\n'));
+}
+
+#[test]
+fn a_variable_nested_too_deep_is_a_fault() {
+    let nested = |inner: &str| format!("\"${{{}{inner}{}}}\"", "[".repeat(90), "]".repeat(90));
+    let chain: String = (1..28)
+        .map(|n| format!("\n  v{n}: {}", nested(&format!("vars.v{}", n - 1))))
+        .collect();
+    let page = page(
+        &format!(
+            "variables:\n  v0: {}{chain}\noverview:\n  sentence: \"${{vars.v27.size()}}\"",
+            nested("1")
+        ),
+        &json!({}),
+    );
+    assert_eq!(places(&page), ["variables.v2"]);
+}
+
+#[test]
 fn variables_use_each_other_in_any_order() {
     let page = page(
-        "variables:\n  c: \"${vars.b + vars.a}\"\n  b: \"${vars.a * 10}\"\n  a: \"${object.n}\"\n  d: { sum: \"${vars.c}\", list: [{ each: \"${[1, 2, 3]}\", when: \"${item != 2}\", n: \"${item}\" }] }\noverview:\n  sentence: \"${vars.d.sum} ${vars.?d.list.orValue([]).map(e, e.n)[1]}\"",
+        "variables:\n  c: \"${vars.b + vars.a}\"\n  b: \"${vars.a * 10}\"\n  a: \"${object.n}\"\n  d: { sum: \"${vars.c}\", list: [{ each: \"${[1, 2, 3]}\", when: \"${item != 2}\", n: \"${item}\" }] }\noverview:\n  sentence: \"${vars.d.sum} ${vars.d.list.map(e, e.n)[1]}\"",
         &json!({"n": 2}),
     );
     assert_eq!(
@@ -245,6 +325,25 @@ fn a_page_out_of_time_stops_and_says_so_once() {
         "stopped: the 100 ms for this ran out"
     );
     assert_eq!(values(&page), texts(["1"]).iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_call_that_took_the_time_is_out_of_it() {
+    let page = sentence("${lists.range(20000).distinct().size()}", &json!({}));
+    assert_eq!(page.sentence, None);
+    assert_eq!(
+        page.faults[0].message,
+        "stopped: the 100 ms for this ran out"
+    );
+}
+
+#[test]
+fn an_each_ends_with_the_time() {
+    let page = page(
+        "overview:\n  vitals:\n    - { each: \"${lists.range(1000000)}\", when: \"${item < 0}\", label: A, value: 1 }",
+        &json!({}),
+    );
+    assert_eq!(places(&page).len(), 1);
 }
 
 #[test]

@@ -157,7 +157,34 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
                 "- { group: example.com, kind: Widget, resource: widgets, versions: [v1] }\n- { group: example.com, kind: Widget, resource: widgets, versions: [v2] }",
             ),
             "kinds[1]",
-            "another entry speaks of this group and resource",
+            "another entry speaks of this kind",
+        ),
+        (
+            file(
+                "- { group: example.com, kind: Widget, resource: widgets, versions: [v1] }\n- { group: example.com, kind: Widget, resource: gadgets, versions: [v1] }",
+            ),
+            "kinds[1]",
+            "another entry speaks of this kind",
+        ),
+        (
+            widget_file("overview:\n  sentence: \"${Widget{a: 1}.a}\""),
+            "kinds[0].overview.sentence",
+            "there is no type `Widget`",
+        ),
+        (
+            widget_file("variables:\n  a: 1\noverview:\n  sentence: \"${.vars.a}\""),
+            "kinds[0].overview.sentence",
+            "there is no `.vars`",
+        ),
+        (
+            widget_file("variables:\n  a: 1\noverview:\n  sentence: \"${vars.?a.orValue(0)}\""),
+            "kinds[0].overview.sentence",
+            "a variable is read by its name, as `vars.<name>`",
+        ),
+        (
+            widget_file("").replace("kinds:", "homepage: http://example.com\nkinds:"),
+            "homepage",
+            "is not an https address",
         ),
         (
             widget_file("").replace("0.1.0", "one"),
@@ -252,8 +279,7 @@ fn what_an_expression_may_name_is_read() {
         "[1].all(item, item > 0)",
         "{'a': 1}.all(key, value, key != string(value))",
         "has(object.status)",
-        "has(vars.a)",
-        "vars.?a.orValue(0)",
+        "vars.a",
         "has(lists.gadgets)",
         "lists.?gadgets.hasValue()",
         "lists['gadgets']",

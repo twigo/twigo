@@ -31,7 +31,7 @@ pub(crate) struct File {
     pub twigo: String,
     /// One sentence: what the person sees with it.
     pub summary: String,
-    /// The product's site.
+    /// The product's site, `https://` alone.
     pub homepage: Option<String>,
     /// What it says of each kind.
     pub kinds: Vec<Kind>,

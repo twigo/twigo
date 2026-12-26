@@ -67,11 +67,12 @@ impl Overview {
         evaluation: &mut Evaluation<'_>,
         namespace: Namespace<'_>,
     ) -> page::Page {
-        let sentence = self
-            .sentence
-            .as_ref()
-            .and_then(|sentence| evaluation.read(sentence, None, "overview.sentence", page::text))
-            .filter(|sentence| !sentence.is_empty());
+        let sentence = optional(
+            evaluation,
+            self.sentence.as_ref(),
+            None,
+            "overview.sentence",
+        );
         let vitals = evaluation.entries(
             &self.vitals,
             None,
@@ -100,20 +101,16 @@ impl Overview {
     }
 }
 
-/// A part that may be left out: `None` where it failed, `Some(None)` where there is nothing to
-/// say.
+/// A part that may be left out, as it is where it has nothing to say or fails.
 fn optional(
     evaluation: &mut Evaluation<'_>,
     template: Option<&Template>,
     item: Option<&dyn Val>,
     at: &str,
-) -> Option<Option<String>> {
-    match template {
-        Some(template) => evaluation
-            .read(template, item, at, page::text)
-            .map(|text| Some(text).filter(|text| !text.is_empty())),
-        None => Some(None),
-    }
+) -> Option<String> {
+    evaluation
+        .read(template?, item, at, page::text)
+        .filter(|text| !text.is_empty())
 }
 
 impl Vital {
@@ -132,7 +129,7 @@ impl Vital {
         Some(page::Vital {
             label: label?,
             value: value?,
-            note: note?,
+            note,
         })
     }
 }
@@ -158,11 +155,11 @@ impl Finding {
             item,
             &format!("{at}.message"),
         );
-        let explains: Vec<_> = self
+        let explains = self
             .explains
             .iter()
             .enumerate()
-            .map(|(index, condition)| {
+            .filter_map(|(index, condition)| {
                 let at = format!("{at}.explains[{index}]");
                 evaluation.read(condition, item, &at, page::text)
             })
@@ -170,9 +167,9 @@ impl Finding {
         Some(page::Finding {
             tone: tone?,
             title: title?,
-            detail: detail?,
-            message: message?,
-            explains: explains.into_iter().collect::<Option<_>>()?,
+            detail,
+            message,
+            explains,
         })
     }
 }
@@ -191,8 +188,7 @@ impl Section {
             self.summary.as_ref(),
             item,
             &format!("{at}.summary"),
-        )
-        .flatten();
+        );
         let tone = self.tone.as_ref().and_then(|tone| {
             evaluation
                 .read(tone, item, &format!("{at}.tone"), |value| {

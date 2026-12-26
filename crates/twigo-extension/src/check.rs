@@ -136,6 +136,10 @@ fn say(
     if said.uses_now() && example.now.is_none() {
         return Err("the page reads `now`, so the example needs one".to_owned());
     }
+    let read = |list: &String| said.reads.iter().any(|read| read.name == *list);
+    if let Some(list) = example.lists.keys().find(|list| !read(list)) {
+        return Err(format!("`lists` has `{list}`, which `reads` does not"));
+    }
     covered.insert(index);
     Ok(evaluate(said, &example))
 }

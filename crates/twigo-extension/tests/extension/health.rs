@@ -57,6 +57,11 @@ fn a_rule_that_fails_says_why() {
 
 #[test]
 fn a_rule_that_runs_out_of_its_budget_is_spent() {
-    let kind = widget("health: \"${lists.range(1000000).all(i, i >= 0) ? 'healthy' : 'failing'}\"");
-    assert!(health(&kind, &[]).unwrap_err().spent);
+    for rule in [
+        "lists.range(1000000).all(i, i >= 0)",
+        "lists.range(20000).distinct().size() > 0",
+    ] {
+        let kind = widget(&format!("health: \"${{{rule} ? 'healthy' : 'failing'}}\""));
+        assert!(health(&kind, &[]).unwrap_err().spent, "{rule}");
+    }
 }

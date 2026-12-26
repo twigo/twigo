@@ -20,6 +20,7 @@ doc = false
 [dependencies]
 cel.workspace = true
 jiff = { workspace = true, features = ["serde"] }
+nix = { workspace = true, features = ["time"] }
 schemars.workspace = true
 semver.workspace = true
 serde.workspace = true

@@ -49,7 +49,7 @@ kinds: []
 | `version`  | The extension's own version, by [semver](https://semver.org)                                                            |
 | `twigo`    | The lowest Twigo it was written for, always as `>=`; an older Twigo says which one it needs instead of reading the rest |
 | `summary`  | One sentence: what the person sees with it                                                                              |
-| `homepage` | The product's site, optional                                                                                            |
+| `homepage` | The product's site by `https://`, optional                                                                              |
 | `kinds`    | What it says of each kind                                                                                               |
 
 ## A kind
@@ -129,10 +129,12 @@ As the file is read, Twigo checks its shape, that each expression parses, and th
 A file with a fault is not used at all, and the "Extensions" page says the fault and its place.
 
 What an expression finds in an object is known only then.
-One that fails is a warning on the object's page that names its place in the file and quotes the error, and the rest of the page stays.
+One that fails is a warning on the object's page that names its place in the file and quotes the error, and the rest of the page stays: a finding without a `message` that failed is still a finding.
 A row whose `health` fails has none, and the list says how many do and why.
 
-A page's expressions have 100 ms together and a row's `health` 5 ms; past that they stop, and for a list the rule is not asked again.
+A page's expressions have 100 ms of the processor's time together and a row's `health` 5 ms, and one expression may take 100,000 steps of `map`, `filter` and the like.
+Past that they stop, and for a list the rule is not asked again.
+The time is looked at between expressions and between such steps, so one call over a very long text or list runs to its end.
 
 ## Health
 
@@ -177,6 +179,7 @@ variables:
 ```
 
 They may use each other in any order; a circle among them is a fault of the file.
+One that fails fails only what reads it, so a guard such as `has(object.status) ? vars.phase : 'not reported yet'` does what it says.
 
 ## The page
 

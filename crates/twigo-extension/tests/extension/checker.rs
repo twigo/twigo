@@ -74,6 +74,16 @@ fn an_expression_that_fails_fails_the_check() {
 }
 
 #[test]
+fn a_list_that_is_not_read_fails_the_check() {
+    let folder = widgets();
+    change(&folder, "examples/healthy.yaml", "gadgets:", "gadgetz:");
+    assert_eq!(
+        check::folder(folder.path(), true),
+        ["examples/healthy.yaml: `lists` has `gadgetz`, which `reads` does not"]
+    );
+}
+
+#[test]
 fn a_kind_that_says_something_needs_an_example() {
     let folder = widgets();
     fs::remove_file(folder.path().join("examples/pod.yaml")).unwrap();

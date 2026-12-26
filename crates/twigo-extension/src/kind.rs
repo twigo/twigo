@@ -4,19 +4,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cel::Deadline;
 use cel::common::types::{CelList, CelMap, CelMapKey, CelString};
 use cel::common::value::Val;
 use serde_json::{Map, Value as Json};
 
-use crate::eval::{Evaluation, Variable};
+use crate::eval::{Allowance, Evaluation, Variable};
 use crate::expression::{self, bind};
 use crate::overview::Overview;
 use crate::page::{self, Health, Page};
 use crate::source::Place;
 use crate::template::Template;
 
-/// What the expressions of one page have together.
+/// What the expressions of one page have together of the thread's time.
 const PAGE: Duration = Duration::from_millis(100);
 /// What one row's `health` has.
 const ROW: Duration = Duration::from_millis(5);
@@ -105,8 +104,8 @@ impl Kind {
             row.entry(CelMapKey::from(column))
                 .or_insert_with(|| bind(cell));
         }
-        let deadline = Deadline::after(ROW);
-        let mut evaluation = Evaluation::new(&deadline, ROW, &[]);
+        let allowance = Allowance::new(ROW);
+        let mut evaluation = Evaluation::new(&allowance, &[]);
         evaluation.bind("cells", Box::new(CelMap::from(row)));
         match evaluation.read(rule, None, "health", page::health) {
             Some(health) => Ok(health),
@@ -135,8 +134,8 @@ impl Kind {
             })
             .collect();
         let object = bind(object);
-        let deadline = Deadline::after(PAGE);
-        let mut evaluation = Evaluation::new(&deadline, PAGE, &self.variables);
+        let allowance = Allowance::new(PAGE);
+        let mut evaluation = Evaluation::new(&allowance, &self.variables);
         evaluation.bind("object", object);
         evaluation.bind("lists", Box::new(CelMap::from(lists)));
         evaluation.bind("now", time(now));

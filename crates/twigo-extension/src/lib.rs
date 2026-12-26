@@ -2,10 +2,10 @@
 //! (`docs/extensions.md` is its contract).
 //!
 //! Text and JSON go in and a checked [`Extension`] and its answers come out; only [`check`] reads
-//! files. What an expression may cost is bounded in part: a page's expressions share 100 ms, a
-//! row's `health` has 5 ms, and one evaluation takes at most 100,000 comprehension steps. CEL
-//! looks at both only between those steps, so one call that is slow by itself runs to its end,
-//! and nothing bounds the memory an expression takes.
+//! files. What an expression may cost is bounded in part: a page's expressions share 100 ms of
+//! their thread's time, a row's `health` has 5 ms, and one evaluation takes at most 100,000
+//! comprehension steps. The time is looked at between expressions and between those steps, so one
+//! call that is slow by itself runs to its end, and nothing bounds the memory an expression takes.
 
 pub mod check;
 mod eval;

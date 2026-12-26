@@ -75,10 +75,8 @@ pub(crate) struct Names<'a> {
 #[derive(Debug)]
 pub(crate) struct Expression {
     pub program: Program,
-    /// The variables it reads, by their place in the kind's list.
+    /// The variables it names, by their place in the kind's list.
     pub variables: Vec<usize>,
-    /// It reads one through the map `vars` itself, as `vars.?name` does.
-    pub vars_map: bool,
 }
 
 impl Expression {
@@ -93,15 +91,13 @@ impl Expression {
             names,
             bound: Vec::new(),
             variables: BTreeSet::new(),
-            vars_map: false,
         };
         walk.expression(program.expression())?;
-        let (variables, vars_map) = (walk.variables, walk.vars_map);
+        let variables = walk.variables;
         names.used.extend(&variables);
         Ok(Expression {
             program,
             variables: variables.into_iter().collect(),
-            vars_map,
         })
     }
 }
@@ -112,7 +108,6 @@ struct Walk<'a, 'n, 'e> {
     /// What the comprehensions around the node bind.
     bound: Vec<&'e str>,
     variables: BTreeSet<usize>,
-    vars_map: bool,
 }
 
 impl<'e> Walk<'_, '_, 'e> {
@@ -122,8 +117,7 @@ impl<'e> Walk<'_, '_, 'e> {
             Expr::Ident(name) => self.name(name),
             Expr::Select(select) => {
                 match self.free(&select.operand) {
-                    Some("vars") if !self.names.health => {
-                        self.vars_map |= select.test;
+                    Some("vars") if !self.names.health && !select.test => {
                         return self.variable(&select.field);
                     }
                     Some("lists") if !self.names.health => return self.read(&select.field),
@@ -138,8 +132,14 @@ impl<'e> Walk<'_, '_, 'e> {
             }
             Expr::Call(call) => self.call(call),
             Expr::List(list) => self.all(&list.elements),
-            Expr::Map(map) => self.entries(map.entries.iter().map(|entry| &entry.expr)),
-            Expr::Struct(fields) => self.entries(fields.entries.iter().map(|entry| &entry.expr)),
+            Expr::Map(map) => map.entries.iter().try_for_each(|entry| match &entry.expr {
+                EntryExpr::MapEntry(entry) => {
+                    self.expression(&entry.key)?;
+                    self.expression(&entry.value)
+                }
+                EntryExpr::StructField(field) => self.expression(&field.value),
+            }),
+            Expr::Struct(written) => Err(format!("there is no type `{}`", written.type_name)),
             Expr::Comprehension(comprehension) => {
                 self.expression(&comprehension.iter_range)?;
                 self.expression(&comprehension.accu_init)?;
@@ -158,28 +158,19 @@ impl<'e> Walk<'_, '_, 'e> {
 
     fn call(&mut self, call: &'e CallExpr) -> Result<(), String> {
         let name = call.func_name.as_str();
-        // `vars.?name` and `lists['name']`.
+        // `lists['name']` and `lists.?name`.
         if let [operand, key] = call.args.as_slice()
             && let Expr::Literal(LiteralValue::String(key)) = &key.expr
+            && !self.names.health
+            && self.free(operand) == Some("lists")
+            && [
+                operators::OPT_SELECT,
+                operators::INDEX,
+                operators::OPT_INDEX,
+            ]
+            .contains(&name)
         {
-            match self.free(operand) {
-                Some("vars") if name == operators::OPT_SELECT && !self.names.health => {
-                    self.vars_map = true;
-                    return self.variable(key.inner());
-                }
-                Some("lists")
-                    if !self.names.health
-                        && [
-                            operators::OPT_SELECT,
-                            operators::INDEX,
-                            operators::OPT_INDEX,
-                        ]
-                        .contains(&name) =>
-                {
-                    return self.read(key.inner());
-                }
-                _ => {}
-            }
+            return self.read(key.inner());
         }
         match &call.target {
             Some(target) => {
@@ -202,25 +193,10 @@ impl<'e> Walk<'_, '_, 'e> {
         nodes.iter().try_for_each(|node| self.expression(node))
     }
 
-    fn entries(&mut self, entries: impl Iterator<Item = &'e EntryExpr>) -> Result<(), String> {
-        for entry in entries {
-            match entry {
-                EntryExpr::MapEntry(entry) => {
-                    self.expression(&entry.key)?;
-                    self.expression(&entry.value)?;
-                }
-                EntryExpr::StructField(field) => self.expression(&field.value)?,
-            }
-        }
-        Ok(())
-    }
-
     /// The name `node` is, where it is an identifier that no comprehension binds.
     fn free(&self, node: &'e IdedExpr) -> Option<&'e str> {
         match &node.expr {
-            Expr::Ident(name) if !self.bound.contains(&name.as_str()) => {
-                Some(name.strip_prefix('.').unwrap_or(name))
-            }
+            Expr::Ident(name) if !self.bound.contains(&name.as_str()) => Some(name),
             _ => None,
         }
     }
@@ -230,7 +206,6 @@ impl<'e> Walk<'_, '_, 'e> {
         if name.starts_with('@') || self.bound.contains(&name) {
             return Ok(());
         }
-        let name = name.strip_prefix('.').unwrap_or(name);
         match name {
             "cells" if self.names.health => Ok(()),
             "object" | "lists" if !self.names.health => Ok(()),

@@ -2,14 +2,15 @@
 //! used, and a fault for each place that failed.
 
 use std::collections::HashMap;
+use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cel::common::types::{CelMap, CelMapKey};
 use cel::common::value::{CowVal, Val};
 use cel::context::VariableResolver;
 use cel::objects::Map;
-use cel::{Context, Deadline, ExecutionError, Interrupt, Value as Computed};
+use cel::{Context, ExecutionError, Interrupt, Value as Computed};
+use nix::time::{ClockId, clock_gettime};
 
 use crate::expression::{ENV, Expression};
 use crate::fault::Fault;
@@ -24,13 +25,47 @@ pub(crate) struct Variable {
     pub uses: Vec<usize>,
 }
 
+/// How deep a variable's value may nest. Each may build on another, and what reads a value
+/// recurses with its depth.
+const DEPTH: usize = 200;
+
+/// The longest message of a fault, in characters: an error may quote the whole object.
+const MESSAGE: usize = 300;
+
+/// What an evaluation may take of its thread's own time, so that a busy machine is not held
+/// against an expression.
+pub(crate) struct Allowance {
+    time: Duration,
+    until: Duration,
+}
+
+impl Allowance {
+    pub(crate) fn new(time: Duration) -> Self {
+        Allowance {
+            time,
+            until: thread_time() + time,
+        }
+    }
+}
+
+impl Interrupt for Allowance {
+    fn is_interrupted(&self) -> bool {
+        thread_time() >= self.until
+    }
+}
+
+fn thread_time() -> Duration {
+    clock_gettime(ClockId::CLOCK_THREAD_CPUTIME_ID)
+        .expect("a thread has a clock of its own")
+        .into()
+}
+
 pub(crate) struct Evaluation<'a> {
     context: Context<'a, 'a>,
-    deadline: &'a Deadline,
-    time: Duration,
+    allowance: &'a Allowance,
     variables: &'a [Variable],
-    /// Whether each variable that has been asked for came out.
-    evaluated: Vec<Option<bool>>,
+    /// What failed in each variable that has been evaluated, nothing where it came out.
+    evaluated: Vec<Option<Vec<Fault>>>,
     /// The time ran out: nothing more is evaluated, and nothing more is said.
     spent: bool,
     /// An evaluation ran out of its time or of its steps.
@@ -50,14 +85,12 @@ impl VariableResolver for Item<'_> {
 }
 
 impl<'a> Evaluation<'a> {
-    /// `deadline` stands `time` from now.
-    pub(crate) fn new(deadline: &'a Deadline, time: Duration, variables: &'a [Variable]) -> Self {
+    pub(crate) fn new(allowance: &'a Allowance, variables: &'a [Variable]) -> Self {
         let mut context = Context::with_env(Arc::clone(&ENV));
-        context.set_interrupt(deadline);
+        context.set_interrupt(allowance);
         Evaluation {
             context,
-            deadline,
-            time,
+            allowance,
             variables,
             evaluated: vec![None; variables.len()],
             spent: false,
@@ -147,6 +180,9 @@ impl<'a> Evaluation<'a> {
                 continue;
             };
             for element in elements.iter() {
+                if self.is_spent(&place) {
+                    break;
+                }
                 let element = Box::<dyn Val>::try_from(element.clone());
                 let Some(element) = self.said(element, &place) else {
                     continue;
@@ -175,24 +211,22 @@ impl<'a> Evaluation<'a> {
         item: Option<&dyn Val>,
         at: &str,
     ) -> Option<Computed> {
-        // A variable that failed has its own fault, so what uses it adds none.
-        let ready = expression
-            .variables
-            .iter()
-            .all(|&variable| self.variable(variable));
-        if !ready || self.spent {
-            self.failures += 1;
+        for &variable in &expression.variables {
+            self.variable(variable);
+        }
+        if self.is_spent(at) {
             return None;
         }
-        if self.deadline.is_interrupted() {
-            return self.spend(at);
+        let result = self.execute(expression, item);
+        // CEL looks at the time between a comprehension's steps alone.
+        if self.is_spent(at) {
+            return None;
         }
-        match self.execute(expression, item) {
+        match result {
             Ok(value) => Some(value),
-            Err(ExecutionError::Interrupted) => self.spend(at),
             Err(error) => {
                 self.over_budget |= matches!(error, ExecutionError::IterationBudgetExceeded { .. });
-                self.fail(at, error.to_string());
+                self.failed(expression, &error, at);
                 None
             }
         }
@@ -203,32 +237,37 @@ impl<'a> Evaluation<'a> {
         expression: &Expression,
         item: Option<&dyn Val>,
     ) -> Result<Computed, ExecutionError> {
-        if item.is_none() && !expression.vars_map {
+        let Some(item) = item.map(Item) else {
             return expression.program.execute(&self.context);
-        }
-        let item = item.map(Item);
+        };
         let mut scope = self.context.new_inner_scope();
-        if let Some(item) = &item {
-            scope.set_variable_resolver(item);
-        }
-        if expression.vars_map {
-            let vars: HashMap<CelMapKey<'_>, Box<dyn Val + '_>> = expression
-                .variables
-                .iter()
-                .filter_map(|&variable| {
-                    let name = &self.variables[variable].name;
-                    let value = self.context.get_variable(format!("vars.{name}"))?;
-                    Some((CelMapKey::from(name.as_str()), value.clone_as_boxed()))
-                })
-                .collect();
-            scope.add_variable_as_val("vars", Box::new(CelMap::from(vars)));
-        }
+        scope.set_variable_resolver(&item);
         expression.program.execute(&scope)
     }
 
-    /// Whether the variable came out, evaluating it, and first what it uses, the first time it
-    /// is asked for. The reader refuses a circle among them.
-    fn variable(&mut self, index: usize) -> bool {
+    /// The fault of an expression, or, where it read a variable that did not come out, that
+    /// variable's: a name was checked as the file was read, so only such a one is not there.
+    fn failed(&mut self, expression: &Expression, error: &ExecutionError, at: &str) {
+        let faults: Vec<_> = match error {
+            ExecutionError::UndeclaredReference(_) => expression
+                .variables
+                .iter()
+                .filter_map(|&variable| self.evaluated[variable].clone())
+                .flatten()
+                .collect(),
+            _ => Vec::new(),
+        };
+        if faults.is_empty() {
+            self.fail(at, &error.to_string());
+        } else {
+            self.failures += 1;
+            faults.into_iter().for_each(|fault| self.report(fault));
+        }
+    }
+
+    /// Evaluates the variable, and first what it uses, the first time it is asked for. The
+    /// reader refuses a circle among them.
+    fn variable(&mut self, index: usize) {
         let variables = self.variables;
         // A stack of its own, so that no chain of variables is too long for the thread's.
         let mut pending = vec![index];
@@ -244,44 +283,99 @@ impl<'a> Evaluation<'a> {
             }
             pending.pop();
         }
-        self.evaluated[index] == Some(true)
     }
 
+    /// Its faults are kept for what reads it: an expression may name a variable where it does
+    /// not need it, as after `has(object.status) ?`.
     fn compute(&mut self, variable: &Variable, index: usize) {
         let at = format!("variables.{}", variable.name);
+        let (faults, failures) = (mem::take(&mut self.faults), self.failures);
         let value = self
             .render(&variable.template, None, &at)
+            .and_then(|value| self.said(shallow(value, DEPTH), &at))
             .and_then(|value| self.said(Box::<dyn Val>::try_from(value), &at));
-        self.evaluated[index] = Some(value.is_some());
+        let own = mem::replace(&mut self.faults, faults);
+        self.failures = failures;
+        if self.spent {
+            self.faults.extend(own);
+            self.evaluated[index] = Some(Vec::new());
+            return;
+        }
+        self.evaluated[index] = Some(own);
         if let Some(value) = value {
             self.context
                 .add_variable_as_val(format!("vars.{}", variable.name), value);
         }
     }
 
-    fn spend(&mut self, at: &str) -> Option<Computed> {
-        self.spent = true;
-        self.over_budget = true;
-        let time = self.time.as_millis();
-        self.fail(at, format!("stopped: the {time} ms for this ran out"));
-        None
+    /// Whether the time ran out, which is said once, at the first place that finds it so.
+    fn is_spent(&mut self, at: &str) -> bool {
+        if !self.spent && self.allowance.is_interrupted() {
+            self.spent = true;
+            self.over_budget = true;
+            let time = self.allowance.time.as_millis();
+            self.fail(at, &format!("stopped: the {time} ms for this ran out"));
+        } else if self.spent {
+            self.failures += 1;
+        }
+        self.spent
     }
 
     pub(crate) fn said<T, E: ToString>(&mut self, result: Result<T, E>, at: &str) -> Option<T> {
         result
-            .map_err(|error| self.fail(at, error.to_string()))
+            .map_err(|error| self.fail(at, &error.to_string()))
             .ok()
     }
 
-    /// One fault for a place, however many elements of an `each` fail there.
-    fn fail(&mut self, at: &str, message: String) {
+    fn fail(&mut self, at: &str, message: &str) {
         self.failures += 1;
-        if !self
-            .faults
-            .iter()
-            .any(|fault| fault.at.as_deref() == Some(at))
-        {
-            self.faults.push(Fault::new(at, message));
+        self.report(Fault::new(at, brief(message)));
+    }
+
+    /// One fault for a place, however many elements of an `each` fail there.
+    fn report(&mut self, fault: Fault) {
+        if !self.faults.iter().any(|said| said.at == fault.at) {
+            self.faults.push(fault);
         }
+    }
+}
+
+/// `value`, unless it nests more than `depth` levels.
+fn shallow(value: Computed, depth: usize) -> Result<Computed, String> {
+    fn fits(value: &Computed, depth: usize) -> bool {
+        match value {
+            Computed::List(items) => depth > 0 && items.iter().all(|item| fits(item, depth - 1)),
+            Computed::Map(map) => depth > 0 && map.map.values().all(|item| fits(item, depth - 1)),
+            _ => true,
+        }
+    }
+    if fits(&value, depth) {
+        Ok(value)
+    } else {
+        Err(format!("nests more than {depth} levels deep"))
+    }
+}
+
+/// On one line, and no longer than it can be read.
+fn brief(message: &str) -> String {
+    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(MESSAGE) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_takes_nothing_of_an_allowance() {
+        let time = Duration::from_millis(5);
+        let allowance = Allowance::new(time);
+        std::thread::sleep(time * 4);
+        assert!(!allowance.is_interrupted());
+        while thread_time() < allowance.until {}
+        assert!(allowance.is_interrupted());
     }
 }

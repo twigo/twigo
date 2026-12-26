@@ -537,7 +537,7 @@
   "description": "What an extension says of the kinds of one product.",
   "properties": {
     "homepage": {
-      "description": "The product's site.",
+      "description": "The product's site, `https://` alone.",
       "type": ["string", "null"]
     },
     "kinds": {

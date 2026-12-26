@@ -6158,6 +6158,7 @@ dependencies = [
  "cel",
  "jiff 0.2.46",
  "jsonschema",
+ "nix",
  "schemars 1.2.3",
  "semver",
  "serde",
