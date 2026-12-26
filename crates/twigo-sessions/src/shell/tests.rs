@@ -11,7 +11,7 @@ use futures::{FutureExt, StreamExt};
 use http_body_util::Full;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::TerminalSize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, split};
 use tokio::time::advance;
 use twigo_cache::fake::Fake as Cluster;
 use twigo_cache::hub::{Hub, Subscription};
@@ -60,6 +60,10 @@ fn spec(tty: bool, stdin: bool) -> Spec {
         stdin,
         tty,
     }
+}
+
+fn simplex(size: usize) -> (ReadHalf<SimplexStream>, WriteHalf<SimplexStream>) {
+    split(SimplexStream::new_unsplit(size))
 }
 
 fn connected(tty: bool) -> (Connected, Process) {

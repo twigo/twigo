@@ -2,8 +2,8 @@
 //! opens, a list, a logs tab, an open object or release, with flow control.
 //!
 //! One task per item flushes on a 50 ms interval that each batch restarts, or sooner when the item
-//! says it moved, and keeps at most one batch unacknowledged: while one waits the interval is not
-//! polled, so a hidden window, which acknowledges nothing, wakes nothing; an ack that comes after
+//! says it moved, and keeps at most one batch unacknowledged: while one waits no timer runs, so
+//! a hidden window, which acknowledges nothing, wakes nothing; an ack that comes after
 //! the tick flushes at once, and what the owner asked meanwhile goes out with it, but for an item
 //! that [drains](Batches::DRAINS), whose late ack waits for the next tick. The batches are
 //! numbered from 1, each one more than the last, the one that ends an item that panicked included.
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::Notify;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, sleep_until};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_panic::contain;
 
@@ -166,13 +166,12 @@ async fn run<B: Batches>(
     seq: &mut u32,
     send: &mut impl FnMut(B::Batch) -> bool,
 ) {
-    let mut interval = tokio::time::interval(FLUSH);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut due = Instant::now();
     let mut unacked = None;
     let mut moved = false;
     loop {
         let ticked = tokio::select! {
-            _ = interval.tick(), if unacked.is_none() || B::DRAINS => true,
+            () = sleep_until(due), if unacked.is_none() || B::DRAINS => true,
             () = asks.wake.notified() => false,
             () = item.wake() => false,
         };
@@ -183,6 +182,7 @@ async fn run<B: Batches>(
             item.acked();
         }
         if ticked {
+            due = Instant::now() + FLUSH;
             item.tick();
         }
         if !item.ready() || unacked.is_some() || !(ticked || moved) {
@@ -198,7 +198,7 @@ async fn run<B: Batches>(
             return;
         }
         if !B::DRAINS {
-            interval.reset();
+            due = Instant::now() + FLUSH;
         }
     }
 }
@@ -208,7 +208,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::sync::mpsc;
-    use tokio::time::{Instant, sleep};
+    use tokio::time::sleep;
 
     use super::*;
 
@@ -463,15 +463,29 @@ mod tests {
         });
         asks.ask(|asked| asked.changes += 1);
         batches.recv().await.expect("the first batch");
-        sleep(Duration::from_millis(1)).await;
+        waits_unwoken(&polls, &seen).await;
 
-        let (polled, ticked) = (
-            polls.load(Ordering::Relaxed),
-            seen.ticks.load(Ordering::Relaxed),
-        );
+        asks.ack(1);
+        sleep(Duration::from_millis(1)).await;
+        asks.ask(|asked| {
+            asked.changes += 1;
+            asked.moved = true;
+        });
+        batches.recv().await.expect("the batch of the move");
+        waits_unwoken(&polls, &seen).await;
+    }
+
+    async fn waits_unwoken(polls: &AtomicUsize, seen: &Seen) {
+        sleep(Duration::from_millis(1)).await;
+        let counts = || {
+            (
+                polls.load(Ordering::Relaxed),
+                seen.ticks.load(Ordering::Relaxed),
+            )
+        };
+        let before = counts();
         sleep(FLUSH * 10).await;
-        assert_eq!(polls.load(Ordering::Relaxed), polled);
-        assert_eq!(seen.ticks.load(Ordering::Relaxed), ticked);
+        assert_eq!(counts(), before);
     }
 
     #[tokio::test(start_paused = true)]
