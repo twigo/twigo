@@ -3,6 +3,7 @@
 //! log, waits and says alike.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::watch;
 use twigo_ipc::{ErrorCode, IpcError};
@@ -20,6 +21,8 @@ pub(crate) struct Rejected {
     clients: Build,
     /// The context's plugin, as it stood before the try that was refused.
     plugin: Option<watch::Receiver<Status>>,
+    /// [`Self::replaced`] was true, which another run of the plugin does not undo.
+    replaced: Arc<AtomicBool>,
 }
 
 impl Rejected {
@@ -29,6 +32,7 @@ impl Rejected {
         Self {
             clients: clients.build(),
             plugin: clients.plugin_status(),
+            replaced: Arc::default(),
         }
     }
 
@@ -48,7 +52,10 @@ impl Rejected {
     pub fn replaced(&self) -> bool {
         let gives =
             |plugin: &watch::Receiver<Status>| matches!(*plugin.borrow(), Status::Ready { .. });
-        self.ran() && self.plugin.as_ref().is_some_and(gives)
+        if self.ran() && self.plugin.as_ref().is_some_and(gives) {
+            self.replaced.store(true, Ordering::Relaxed);
+        }
+        self.replaced.load(Ordering::Relaxed)
     }
 
     /// The wait before the next try: until the plugin gives another, `clients` are abandoned, or
@@ -61,6 +68,7 @@ impl Rejected {
             loop {
                 plugin.changed().await.expect("the clients hold the plugin");
                 if matches!(*plugin.borrow_and_update(), Status::Ready { .. }) {
+                    self.replaced.store(true, Ordering::Relaxed);
                     return;
                 }
             }

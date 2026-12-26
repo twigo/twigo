@@ -283,6 +283,8 @@ async fn other_clients_say_nothing_of_the_credential_of_those_before() {
 
     fake.state().refused = true;
     rebuild(&current, Ok(fake.clients(Budgets::default())));
+    let first = timeout(Duration::from_secs(1), follower.next()).await;
+    assert!(matches!(first, Ok(Discovered::Pending { .. })), "{first:?}");
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unavailable);
 }
 

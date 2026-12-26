@@ -536,9 +536,13 @@ async fn the_person_waits_out_no_pause_of_a_list() {
         fake.allow(None, "list", "pods");
         pods_in(&fake, &["a"]);
         fake.state().refused = true;
-        let (hub, _clients) = fake.hub(Budgets::default());
+        let (hub, clients) = fake.hub(Budgets::default());
         let mut list = hub.rows(query(namespaces)).await.unwrap();
         sleep(Duration::from_secs(60)).await;
+        let dialled = clients.connections().dialled();
+        while clients.connections().dialled() == dialled {
+            sleep(Duration::from_millis(10)).await;
+        }
         fake.state().refused = false;
         let start = Instant::now();
         hub.retry_now("another");

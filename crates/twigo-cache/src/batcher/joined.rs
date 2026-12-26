@@ -14,7 +14,7 @@ use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS};
 use twigo_kube::client::{Budgets, Clients};
 
 use super::*;
-use crate::fake::Fake;
+use crate::fake::{Fake, switching};
 use crate::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use crate::request::Selectors;
 use crate::view::Shape;
@@ -699,6 +699,44 @@ async fn a_list_of_all_namespaces_weighs_its_share_only_once_the_cluster_takes_t
     list.until(|list| list.joined == Some(PodsJoin::PastShare))
         .await;
     assert_eq!(list.hub.upstreams("pods"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_joins_the_pods_held_while_the_reviews_reject_the_credentials() {
+    let fake = cluster();
+    checkout(&fake);
+    for resource in ["pods", "replicasets", "deployments"] {
+        fake.allow(None, "list", resource);
+    }
+    let first = fake.clients_reaching(Budgets::default(), "one");
+    let (hub, switch) = switching(&first, fake.clients_reaching(Budgets::default(), "one"));
+    let listed = query("apps", "deployments", &[]);
+    let of = |group, resource| hub.rows(rows_of(&query(group, resource, &[])));
+    let rows = of("apps", "deployments").await.unwrap();
+    let pods = of("", "pods").await.unwrap();
+    let replica_sets = of("apps", "replicasets").await.unwrap();
+    let ready = async || {
+        for held in [&rows, &pods, &replica_sets] {
+            while held.state() != ViewState::Ready {
+                sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+    ready().await;
+    {
+        let mut state = fake.state();
+        state.reviews_fail.insert(None, StatusCode::UNAUTHORIZED);
+        state.unauthorized.insert("/api/v1/namespaces".to_owned());
+    }
+    switch();
+    sleep(Duration::from_secs(1)).await;
+    ready().await;
+
+    let again = of("apps", "deployments").await.unwrap();
+    let mut list = Joined::spawn(fake, hub.clone(), Arc::clone(&first), again, &listed);
+    list.until(counts_are(&[("failing", 1), ("healthy", 1)]))
+        .await;
+    assert_eq!(list.joined, Some(PodsJoin::Read));
 }
 
 #[tokio::test(start_paused = true)]

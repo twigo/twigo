@@ -1774,17 +1774,25 @@ async fn a_list_over_rejected_credentials_reads_no_usage_until_the_cluster_takes
     pods.shows(0..40, true);
     pods.until(ViewState::Ready, Some(MetricsState::Ready))
         .await;
+    let memory = Cell::Int(1 << 20);
+    pods.says(|list| list.last_row.contains(&memory)).await;
 
     let paths = ["/api/v1/namespaces/a/pods", USAGE];
     answer(fake, &paths, Some(StatusCode::UNAUTHORIZED));
     fake.end_watches();
     pods.says(|list| list.status == Some(rejected())).await;
+    pods.says(|list| !list.last_row.contains(&memory)).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let before = (plugin.runs(), fake.count(USAGE));
     for _ in 0..3 {
         a_minute_of_watches(fake).await;
     }
     assert_eq!((plugin.runs(), fake.count(USAGE)), before);
+
+    answers_in(fake, Duration::from_secs(1));
+    core.retry("kind-p").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.count(USAGE), before.1, "nor while it is asked again");
 
     answer(fake, &paths, None);
     tried(fake, &[USAGE], async {
@@ -1793,6 +1801,40 @@ async fn a_list_over_rejected_credentials_reads_no_usage_until_the_cluster_takes
             .await;
     })
     .await;
+    pods.says(|list| list.last_row.contains(&memory)).await;
+}
+
+#[tokio::test]
+async fn a_list_says_no_more_that_a_credential_was_rejected_once_the_plugin_gave_another() {
+    let plugin = Plugin::new(r#"{"token":"t"}"#);
+    let cluster = Cluster::default();
+    let fake = &cluster.fake;
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows, main) = trusting(&plugin, &cluster, data.path()).await;
+    let mut secrets = List::open(&core, &main, "secrets", &["a"]).await;
+    secrets.until(ViewState::Ready, None).await;
+    answer(fake, &[SECRETS], Some(StatusCode::UNAUTHORIZED));
+    fake.end_watches();
+    secrets.until(rejected(), None).await;
+
+    answer(fake, &[SECRETS], Some(StatusCode::SERVICE_UNAVAILABLE));
+    tried(fake, &[SECRETS], async {
+        core.retry("kind-p").await.unwrap();
+    })
+    .await;
+    signs_in(&core, &main).await;
+    let unavailable = |list: &List| {
+        matches!(&list.status, Some(ViewState::Stale { cause: Some(cause) })
+            if cause.code == ErrorCode::ServerUnavailable)
+    };
+    secrets.says(unavailable).await;
+
+    plugin.fail(true);
+    let ended = sign_in(&core, &main).await;
+    assert!(matches!(ended, PluginStatus::Failed { .. }), "{ended:?}");
+    tried(fake, &[SECRETS], async {}).await;
+    secrets.says_nothing_more().await;
+    assert!(unavailable(&secrets), "{:?}", secrets.status);
 }
 
 #[tokio::test]
@@ -1845,6 +1887,8 @@ async fn lists_say_no_refusal_of_a_credential_while_the_cluster_is_asked_with_th
     listed.until(rejected(), None).await;
     let mut unlisted = List::open(&core, &main, "configmaps", &["a"]).await;
     unlisted.until(ViewState::Unauthorized, None).await;
+    let mut everywhere = List::open(&core, &main, "configmaps", &[]).await;
+    everywhere.until(ViewState::Unauthorized, None).await;
 
     answers_in(fake, Duration::from_millis(500));
     for another_list_asks in [false, true] {
@@ -1855,11 +1899,14 @@ async fn lists_say_no_refusal_of_a_credential_while_the_cluster_is_asked_with_th
             None
         };
         listed.until(ViewState::Stale { cause: None }, None).await;
-        unlisted
-            .until(ViewState::Connecting { cause: None }, None)
-            .await;
+        for list in [&mut unlisted, &mut everywhere] {
+            list.until(ViewState::Connecting { cause: None }, None)
+                .await;
+        }
         listed.until(rejected(), None).await;
-        unlisted.until(ViewState::Unauthorized, None).await;
+        for list in [&mut unlisted, &mut everywhere] {
+            list.until(ViewState::Unauthorized, None).await;
+        }
     }
 }
 

@@ -137,8 +137,8 @@ impl Follower {
     /// they say of the Metrics API does, which a stale version and an absent
     /// group both leave out of the resources, with the cluster named first
     /// again whenever an edit moves the context to another, its clients are
-    /// had after they could not be, or its plugin gave another credential
-    /// after the cluster rejected one.
+    /// had after they could not be or come anew after a failure, or its plugin
+    /// gave another credential after the cluster rejected one.
     pub async fn next(&mut self) -> Discovered {
         let mut wait = !matches!(self.last, None | Some(Discovered::Pending { .. }));
         loop {
@@ -268,8 +268,8 @@ impl Follower {
         }
     }
 
-    /// The cluster when the clients reach another than the one named last,
-    /// else discovery; none when an edit or other clients came while it was
+    /// The cluster when the clients reach another than the one named last, or
+    /// replace those that failed, else discovery; none when an edit or other clients came while it was
     /// asked.
     async fn fetch(&mut self) -> Option<Discovered> {
         if self.heard.borrow_and_update().has_changed() {
@@ -285,9 +285,12 @@ impl Follower {
                 return Some(self.failure(error.into_error()));
             }
         };
-        self.over = Some(clients.connections().clone());
+        let before = self.over.replace(clients.connections().clone());
+        let anew = before.is_some_and(|before| before.are_abandoned());
         let cluster = clients.cluster().to_owned();
-        if self.named.as_ref() != Some(&cluster) {
+        // What other clients met says nothing of these.
+        let lapsed = anew && matches!(self.last, Some(Discovered::Failed { .. }));
+        if lapsed || self.named.as_ref() != Some(&cluster) {
             self.named = Some(cluster.clone());
             return Some(Discovered::Pending {
                 cluster: cluster.as_str().to_owned(),

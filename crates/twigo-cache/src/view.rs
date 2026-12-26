@@ -146,6 +146,9 @@ impl QueryView {
     }
 
     pub fn set_rejected(&mut self, rejected: bool) {
+        if rejected && !self.rejected {
+            self.forget_samples();
+        }
         self.rejected = rejected;
     }
 

@@ -2013,49 +2013,50 @@ fn rejected() -> ViewState {
 #[tokio::test(start_paused = true)]
 async fn an_attention_whose_credentials_are_rejected_keeps_its_causes_and_reads_their_lines_later()
 {
-    let fake = cluster();
-    fake.log(stamped(PANIC));
-    let log = format!("/api/v1/namespaces/{NAMESPACE}/pods/batch-0/log");
-    fake.state().unauthorized.insert(log);
-    errored(&fake, "batch-0");
-    let mut attended = Attended::open(&fake).await;
-    attended
-        .until("its cause", |attention| {
-            attention.status == ViewState::Ready && cause_of(attention, "batch-0").is_some()
-        })
-        .await;
-    attended.drain_for(Duration::from_secs(5)).await;
-    let read = attended.said.last().unwrap().clone();
-
-    fake.state().unauthorized.extend([
+    for refused in [
         format!("/api/v1/namespaces/{NAMESPACE}/pods"),
-        format!("/apis/apps/v1/namespaces/{NAMESPACE}/replicasets"),
         format!("/apis/apps/v1/namespaces/{NAMESPACE}/deployments"),
-    ]);
-    fake.end_watches();
-    let kept = attended
-        .until("the refusal", |attention| attention.status == rejected())
-        .await;
-    assert_eq!(kept.causes, read.causes);
-    assert_eq!(kept.joined, PodsJoin::Read);
-    let reads = (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0"));
-    attended.drain_for(Duration::from_secs(600)).await;
-    assert_eq!(attended.said.last().unwrap().causes, read.causes);
-    assert_eq!(
-        (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
-        reads
-    );
+    ] {
+        let fake = cluster();
+        fake.log(stamped(PANIC));
+        let log = format!("/api/v1/namespaces/{NAMESPACE}/pods/batch-0/log");
+        fake.state().unauthorized.insert(log);
+        errored(&fake, "batch-0");
+        let mut attended = Attended::open(&fake).await;
+        attended
+            .until("its cause", |attention| {
+                attention.status == ViewState::Ready && cause_of(attention, "batch-0").is_some()
+            })
+            .await;
+        attended.drain_for(Duration::from_secs(5)).await;
+        let read = attended.said.last().unwrap().clone();
 
-    fake.state().unauthorized.clear();
-    attended
-        .until("its line", |attention| {
-            attention.status == ViewState::Ready
-                && cause_of(attention, "batch-0")
-                    .and_then(logs_of)
-                    .and_then(|logs| logs.last_line.as_deref())
-                    == Some(PANIC[0])
-        })
-        .await;
+        fake.state().unauthorized.insert(refused);
+        fake.end_watches();
+        let kept = attended
+            .until("the refusal", |attention| attention.status == rejected())
+            .await;
+        assert_eq!(kept.causes, read.causes);
+        assert_eq!(kept.joined, PodsJoin::Read);
+        let reads = (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0"));
+        attended.drain_for(Duration::from_secs(600)).await;
+        assert_eq!(attended.said.last().unwrap().causes, read.causes);
+        assert_eq!(
+            (pod_reads(&fake, "batch-0"), log_reads(&fake, "batch-0")),
+            reads
+        );
+
+        fake.state().unauthorized.clear();
+        attended
+            .until("its line", |attention| {
+                attention.status == ViewState::Ready
+                    && cause_of(attention, "batch-0")
+                        .and_then(logs_of)
+                        .and_then(|logs| logs.last_line.as_deref())
+                        == Some(PANIC[0])
+            })
+            .await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

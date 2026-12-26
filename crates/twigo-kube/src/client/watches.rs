@@ -527,7 +527,8 @@ impl Pool {
     }
 
     /// Dials a connection, unless another dial made one meanwhile; a dial
-    /// that failed within [`REDIAL`] answers for this one.
+    /// that failed within [`REDIAL`] answers for this one, unless a person
+    /// asked since.
     async fn dial<A>(self: &Arc<Self>, tracked: &Tracked<A>, uri: &Uri) -> Result<(), BoxError>
     where
         A: Service<Uri> + Clone + Send + Sync + 'static,
@@ -536,6 +537,7 @@ impl Pool {
         A::Error: Into<BoxError>,
     {
         let _dialling = self.dialling.lock().await;
+        let asked = self.connections.last_asked();
         {
             let lines = self.lines();
             if !matches!(lines.choose(), Choice::Dial) {
@@ -543,6 +545,7 @@ impl Pool {
             }
             if let Some(failed) = &lines.failed
                 && failed.at.elapsed() < REDIAL
+                && asked.is_none_or(|asked| asked < failed.at)
             {
                 return Err(DialFailed(Arc::clone(&failed.cause)).into());
             }
@@ -984,6 +987,27 @@ mod tests {
         tokio::time::sleep(REDIAL).await;
         watch(&clients).await.expect("a later watch dials again");
         assert_eq!(dials.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_person_who_asks_waits_out_no_failed_dial() {
+        let dials = AtomicUsize::new(0);
+        let pipe =
+            Pipe::new(server()).dialling(move || match dials.fetch_add(1, Ordering::SeqCst) {
+                0 | 1 => Err("refused".into()),
+                _ => Ok(()),
+            });
+        let clients = Clients::over(pipe, Budgets::default());
+        watch(&clients).await.expect_err("the first dial fails");
+        tokio::time::advance(REDIAL / 5).await;
+        clients.connections().asked();
+        tokio::time::advance(REDIAL / 5).await;
+        watch(&clients).await.expect_err("the second fails too");
+        watch(&clients).await.expect_err("and answers for the next");
+        clients.connections().asked();
+        watch(&clients)
+            .await
+            .expect("a watch asked for dials again");
     }
 
     #[tokio::test(start_paused = true)]

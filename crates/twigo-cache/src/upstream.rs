@@ -1075,7 +1075,7 @@ where
         let upstream = Arc::clone(&self.upstream);
         tokio::select! {
             () = rest(clients, self.delay()) => {}
-            () = upstream.now.notified() => {}
+            () = upstream.now.notified() => clients.connections().asked(),
         }
     }
 

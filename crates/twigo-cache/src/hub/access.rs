@@ -146,6 +146,9 @@ impl Hub {
                                 () = rejected.insert(tried).wait(&clients) => {}
                                 () = retried => rejected = None,
                             }
+                            if rejected.as_ref().is_none_or(Rejected::replaced) {
+                                hears(Unsettled::Waits(ViewState::Connecting { cause: None }));
+                            }
                             continue;
                         }
                         Err(waiting) => {
