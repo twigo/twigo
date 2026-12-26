@@ -417,6 +417,19 @@ test("while Try again is busy with such a plugin the line turns into that one af
   expect(button("Cancel")).toBeTruthy();
 });
 
+test("Sign in says when it tried once the plugin failed as before", async () => {
+  const { fake } = await lined({ auth: using(AZURE, cancelled(AZURE)) });
+  await settles();
+  fireEvent.click(button("Sign in"));
+  expect(fake.requests("context_sign_in")).toEqual(["prod-eu"]);
+  expect(button("Sign in").getAttribute("aria-disabled")).toBe("true");
+  await wait(400);
+  expect(button("Sign in").getAttribute("aria-disabled")).toBeNull();
+  expect(screen.getByRole("status").textContent).toMatch(
+    /^Tried at .*, no change\.$/,
+  );
+});
+
 test("a button of the line that goes hands on the focus it held, and the whole line does so once", async () => {
   const { push } = await lined({ auth: using(AZURE, cancelled(AZURE)) });
   const left = vi.fn();

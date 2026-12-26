@@ -102,9 +102,9 @@ const UNUSABLE = "This context cannot be used.";
 const TRY: Fix = { kind: "tryAgain", label: "Try again" };
 
 /** Running the plugin: signing in, or only asking it again where it signs nobody in. */
-const run = (plugin: ExecPlugin): Fix => ({
+const run = (plugin: ExecPlugin, elsewhere = false): Fix => ({
   kind: "signIn",
-  label: plugin.signsIn ? "Sign in" : "Try again",
+  label: plugin.signsIn && !elsewhere ? "Sign in" : "Try again",
 });
 
 /** What the code says of a connection that failed, around the server it did not reach. */
@@ -152,7 +152,7 @@ function unfinished(
       ...(fix
         ? [{ kind: "copy", label: "Copy command", value: fix } as const]
         : []),
-      run(plugin),
+      run(plugin, fix !== undefined),
     ],
     error: status.error,
     plugin,

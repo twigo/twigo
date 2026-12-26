@@ -346,7 +346,7 @@ Stop the run and start it again, so that it is a first start.
   `kind-plugin-browser`: `If no browser opened, open the sign-in page.` with the same two buttons, and `http://localhost:8000` in Details.
   A plugin that prints nothing shows `Finish signing in in your browser.` alone; that form was not run.
 - **Failed.**
-  `kind-plugin-failed`: the line says `The sign-in did not finish. Run aws sso login in a terminal, then try again.` with `Copy command`, `Sign in`, `credentials.plugin-failed` and Details, and the card `Not marked · not signed in`.
+  `kind-plugin-failed`: the line says `The sign-in did not finish. Run aws sso login in a terminal, then try again.` with `Copy command`, `Try again`, `credentials.plugin-failed` and Details, and the card `Not marked · not signed in`.
 
 Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
 

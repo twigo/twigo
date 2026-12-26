@@ -50,3 +50,15 @@ test("a failed plugin's own fix is named, with its profile", () => {
   ).toBe("aws sso login --profile ops");
   expect(remedy("exit 1", AWS)).toBeUndefined();
 });
+
+test("a failed plugin's own login is its fix, whatever the plugin, and no other program's", () => {
+  const acme = { ...AWS, command: "/opt/acme/bin/acme", args: ["token"] };
+  const ended = "error: your session has ended\n  ";
+  expect(
+    remedy(`${ended}\u001b[2mRun acme auth login, then try again.`, acme),
+  ).toBe("acme auth login");
+  expect(remedy("please run: `acme login`", acme)).toBe("acme login");
+  expect(remedy("Run curl example.com login", acme)).toBeUndefined();
+  expect(remedy("Run other login", acme)).toBeUndefined();
+  expect(remedy("acme could not login", acme)).toBeUndefined();
+});

@@ -80,6 +80,20 @@ test.each<[string, Partial<ClusterFacts>, string, string, string[]]>([
     ["Copy command", "Try again"],
   ],
   [
+    "a sign-in that takes a terminal",
+    {
+      auth: using(OIDC, {
+        state: "failed",
+        error: wire("credentials.plugin-failed", "exit code 4"),
+        output: "Run kubectl auth login, then try again.",
+        installHint: null,
+      }),
+    },
+    "The sign-in did not finish.",
+    "Run kubectl auth login in a terminal, then try again.",
+    ["Copy command", "Try again"],
+  ],
+  [
     "a run that needs the person and printed a code",
     { auth: using(AZURE, running(DEVICE_CODE)), asking: true },
     "Finish signing in in your browser.",

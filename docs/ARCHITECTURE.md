@@ -3437,11 +3437,11 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     What the context's credentials need comes first, a plugin to install, to trust, to run again or to finish a sign-in with, a kubeconfig entry that cannot be used, then what the connection failed with, as the views tell it (4.2).
     A sign-in under way is said once the plugin prints, or after 2 s without a credential, since a browser flow often prints nothing: with the device code, the link to the sign-in page and Cancel.
     A plugin that signs nobody in, such as `aws eks get-token`, has a line once it has run for 5 s, with Cancel.
-    A failure shows the fix the plugin's message names, such as `aws sso login`, with a button that copies it, and Details opens the plugin's command, its output and how long it has run.
+    A failure shows the fix the plugin's message names, such as `aws sso login` or the plugin's own `login` command, with a button that copies it and Try again in place of Sign in, since that sign-in takes a terminal, and Details opens the plugin's command, its output and how long it has run.
     Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when a list of it last stopped, with the day where that was before today, and a connection that failed only once that has lasted 5 s.
     Over rows that still come it says neither: a connection that failed there failed for one list, which says so itself, and refused credentials have their full title.
     What is under it does not say it again: a view that has read nothing says `Not read yet.`, and the home shows its header, its recent editors and the keys.
-    Try again runs the plugin where one failed, else sends `context_retry` (3.2), shows that it asks until the answer and the plugin's run end, and says `Tried at 21:59:04, no change.` where that try failed as before.
+    Try again and Sign in run the plugin where one failed, and Try again sends `context_retry` (3.2) where none did; the button shows that it asks until the answer and the plugin's run end, and says `Tried at 21:59:04, no change.` where that try failed as before.
     It comes, goes and changes its words 200 ms after there is something else to say, or nothing, since what it says is made of facts that come tens of milliseconds apart.
     A refusal of the credentials goes only after 2 s, unless this view's rows come: each credential a plugin gives takes back what the one before was refused with until the cluster answers, some round trips later.
     Rust opens the link through tauri-plugin-opener, only for https and the plugin's own server on localhost or 127.0.0.1, and never one with a user part.
