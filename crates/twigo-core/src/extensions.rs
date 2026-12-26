@@ -235,7 +235,7 @@ impl Folder {
                 Err(refused("has no extension.yaml".to_owned())),
             ),
             Err(why) => (
-                self.settling.unread(),
+                self.settling.read(None, false),
                 Err(refused(format!("extension.yaml cannot be read ({why})"))),
             ),
         };

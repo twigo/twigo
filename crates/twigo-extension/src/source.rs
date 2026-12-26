@@ -46,8 +46,8 @@ pub(crate) struct Kind {
     pub kind: String,
     /// The resource, the kind's plural, as `kubectl api-resources` prints it.
     pub resource: String,
-    /// The served versions the expressions were written for. On another one the kind is shown as
-    /// any other, and the page says so.
+    /// The served versions the expressions were written for. Of another one Twigo keeps its place
+    /// and shows the rest as of any kind, and the page says so.
     pub versions: Vec<String>,
     /// Its row in the side bar.
     pub place: Option<Place>,

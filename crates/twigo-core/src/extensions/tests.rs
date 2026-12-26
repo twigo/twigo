@@ -123,6 +123,31 @@ fn a_file_written_halfway_is_waited_out_and_one_left_broken_is_refused() {
 }
 
 #[test]
+fn a_link_whose_end_goes_for_a_moment_keeps_its_extension_and_one_whose_end_is_gone_does_not() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("dotfiles.yaml");
+    fs::write(&elsewhere, file("Widgets")).unwrap();
+    let dir = root.path().join("extensions");
+    fs::create_dir_all(dir.join("widgets")).unwrap();
+    symlink(&elsewhere, dir.join("widgets").join(FILE)).unwrap();
+    let extensions = UserExtensions::open(dir);
+    assert_eq!(used(&extensions), ["Widgets"]);
+
+    fs::remove_file(&elsewhere).unwrap();
+    assert!(matches!(extensions.read(), Read::Torn(_)));
+    assert_eq!(installed(&extensions), [one("widgets", Some("Widgets"))]);
+    fs::write(&elsewhere, file("Widgets")).unwrap();
+    assert!(matches!(extensions.read(), Read::Taken));
+    assert_eq!(used(&extensions), ["Widgets"]);
+
+    fs::remove_file(&elsewhere).unwrap();
+    while let Read::Torn(wait) = extensions.read() {
+        std::thread::sleep(wait);
+    }
+    assert_eq!(installed(&extensions), [one("widgets", None)]);
+}
+
+#[test]
 fn reveal_shows_the_folder_of_an_extension_and_makes_the_one_that_holds_them() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("extensions");

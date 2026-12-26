@@ -1166,8 +1166,8 @@ export type HealthUnread = { rows: number,
  */
 extension: string, 
 /**
- * What the rule failed with on one of them, or that it took too long
- * and is not asked again.
+ * What the rule failed with on the first row it failed on, which may be
+ * told by now, or that it took too long and is not asked again.
  */
 message: string, };
 

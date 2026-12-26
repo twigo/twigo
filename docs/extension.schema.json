@@ -185,7 +185,7 @@
           "type": "object"
         },
         "versions": {
-          "description": "The served versions the expressions were written for. On another one the kind is shown as\nany other, and the page says so.",
+          "description": "The served versions the expressions were written for. Of another one Twigo keeps its place\nand shows the rest as of any kind, and the page says so.",
           "items": {
             "type": "string"
           },
