@@ -508,12 +508,12 @@ impl Layout {
     /// What the text filter reads of a column: of a duration the server
     /// printed, the count only, since its age on screen is no longer the
     /// printed one.
-    pub(super) fn filtered<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, str> {
+    pub(super) fn filtered<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
         match self.cell(row, Joins::default(), at) {
             Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
                 printed::filtered(text).into()
             }
-            _ => self.text(row, joins, at),
+            _ => self.text(row, Joins::default(), at),
         }
     }
 

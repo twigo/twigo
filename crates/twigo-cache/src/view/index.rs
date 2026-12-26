@@ -224,12 +224,7 @@ impl QueryView {
             return;
         }
         if let Some(text) = &self.spec.shape.text
-            && !text.keeps(
-                layout
-                    .text
-                    .iter()
-                    .map(|&at| layout.filtered(&row, Joins::default(), at)),
-            )
+            && !text.keeps(layout.text.iter().map(|&at| layout.filtered(&row, at)))
         {
             return;
         }
