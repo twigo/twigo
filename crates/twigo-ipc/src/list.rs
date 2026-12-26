@@ -252,7 +252,8 @@ pub struct ListBatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parts: Option<Parts>,
-    /// With `count_by`: the matching rows per value of that column, present
+    /// With `count_by`: the matching rows per value of that column, an empty
+    /// one for a Health that is not known, so they sum to every row; present
     /// in the first batch and whenever a count changes.
     pub counts: Option<Vec<ValueCount>>,
     /// For a list with metric columns: whether their samples arrive,

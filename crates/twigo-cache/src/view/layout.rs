@@ -499,14 +499,10 @@ impl Layout {
         }
     }
 
-    /// What the row is counted under in the count column: its text, but none for a Health that
-    /// is not known.
+    /// What the row is counted under in the count column: its text, an empty one for a Health
+    /// that is not known.
     pub(super) fn counted<'a>(&self, row: &'a Row, joins: Joins<'a>) -> Option<Cow<'a, str>> {
-        let at = self.count?;
-        if matches!(self.sources[at], Source::Health) && joins.health.is_none() {
-            return None;
-        }
-        Some(self.text(row, joins, at))
+        Some(self.text(row, joins, self.count?))
     }
 
     /// What the text filter reads of a column: of a duration the server

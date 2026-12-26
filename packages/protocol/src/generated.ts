@@ -1430,7 +1430,8 @@ status: ViewState,
  */
 parts?: Parts, 
 /**
- * With `count_by`: the matching rows per value of that column, present
+ * With `count_by`: the matching rows per value of that column, an empty
+ * one for a Health that is not known, so they sum to every row; present
  * in the first batch and whenever a count changes.
  */
 counts: Array<ValueCount> | null, 
