@@ -69,7 +69,11 @@ export {
   useClusterLine,
   type Holds,
 } from "./cluster/line";
-export { isClusterFailure, type ClusterTrouble } from "./cluster/trouble";
+export {
+  isClusterFailure,
+  isRefusal,
+  type ClusterTrouble,
+} from "./cluster/trouble";
 export { clusterTrouble } from "./cluster/useClusterTrouble";
 export { ErrorBanner } from "./ErrorBanner";
 export { ErrorMessage } from "./ErrorMessage";

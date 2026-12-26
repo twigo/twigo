@@ -4,6 +4,7 @@ import {
   Changes,
   ClusterLine,
   errorOneLine,
+  isRefusal,
   settlesIn,
   type ErrorLike,
   type SpaceConnection,
@@ -356,34 +357,30 @@ function registerSpaceStatus(
   let counts = new Map<string, Trouble>();
   const countAnew = followTrouble(workbench, (next) => {
     counts = next;
+    settle();
     changes.emit();
   });
+  const outages = new Map<string, { lostAt: number; since: number }>();
   const forget = (space: string) => {
+    outages.delete(space);
     counts.delete(space);
+    if (said?.space === space) said = undefined;
     changes.emit();
   };
-  const since = new Map<string, number>();
-  /** The active space, while a view of it says that what it holds still comes. */
-  let coming: string | undefined;
-  // Marks when what was read of the active cluster stopped being newer, as
-  // the last view whose rows still came lost them too, until nothing is lost
-  // and a view says that what it holds still comes.
+  // Marks when the active cluster was first lost, and when the last of what
+  // was read of it stopped being newer, until nothing is lost and a view says
+  // that what it holds still comes.
   const mark = () => {
     const space = workbench.spaces.active?.id;
     if (space === undefined) return;
-    const comes = connections.comes(space);
-    const stopped = coming === space && !comes;
     if (failureOf(discovery.last(space)) || connections.lost(space)) {
-      if (stopped || !since.has(space)) since.set(space, Date.now());
-    } else if (comes) since.delete(space);
-    coming = comes ? space : undefined;
+      const lostAt = outages.get(space)?.lostAt ?? Date.now();
+      const since = Math.max(lostAt, connections.stopped(space) ?? 0);
+      outages.set(space, { lostAt, since });
+    } else if (connections.comes(space)) outages.delete(space);
   };
-  workbench.spaces.onClose((space) => {
-    since.delete(space);
-    forget(space);
-  });
+  workbench.spaces.onClose(forget);
   discovery.onMoved((space) => {
-    since.delete(space);
     forget(space);
     countAnew();
   });
@@ -413,11 +410,10 @@ function registerSpaceStatus(
     }
     const lost = connections.lost(space);
     const cause = failure ?? lost?.error;
-    const stopped = since.get(space);
     const reached = {
       ...known,
       ...(cause && { failure: cause }),
-      ...(stopped !== undefined && { since: stopped }),
+      ...outages.get(space),
     };
     const { context, auth, asking } = workbench.credentials;
     if (
@@ -431,7 +427,7 @@ function registerSpaceStatus(
       return {
         tone: "warn",
         label: "Signing in",
-        trouble: "signing in",
+        trouble: SIGNING_IN,
         ...reached,
       };
     if (failure) return { ...unreached(failure), ...reached };
@@ -449,8 +445,10 @@ function registerSpaceStatus(
   const troubled = () => {
     const space = workbench.spaces.active?.id;
     if (space === undefined) return undefined;
-    const { failure, since, ...card } = stands(space);
-    return card.trouble === undefined ? undefined : { space, card };
+    const { failure, lostAt, since, ...card } = stands(space);
+    if (card.trouble === undefined) return undefined;
+    const code = card.trouble === SIGNING_IN ? undefined : failure?.code;
+    return { space, card, code };
   };
   const wordsOf = (at: ReturnType<typeof troubled>) =>
     at && JSON.stringify([at.card.tone, at.card.label, at.card.trouble]);
@@ -473,7 +471,9 @@ function registerSpaceStatus(
       said = now;
       return;
     }
-    const wait = settlesIn(now !== undefined, since.has(space));
+    // A list that tries other credentials reconnects, with no word of why.
+    const says = now?.code !== undefined || now?.card.trouble === SIGNING_IN;
+    const wait = settlesIn(says, isRefusal(said.code) && outages.has(space));
     if (settling?.wait === wait) return;
     clearTimeout(settling?.timer);
     settling = {
@@ -504,15 +504,17 @@ function registerSpaceStatus(
     status: (space) => {
       const now = stands(space);
       if (!settling || said?.space !== space) return now;
-      const { failure, since: stopped } = now;
+      const { failure } = now;
       return {
         ...said.card,
         ...(failure && { failure }),
-        ...(stopped !== undefined && { since: stopped }),
+        ...outages.get(space),
       };
     },
   });
 }
+
+const SIGNING_IN = "signing in";
 
 /** Why discovery failed last, whether or not resources from before stand. */
 function failureOf(loaded: Loaded<unknown> | undefined): IpcError | undefined {

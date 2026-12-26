@@ -127,6 +127,7 @@ const lost = (
   tone: "error",
   label: failure.message,
   failure,
+  lostAt: Date.now(),
   since: Date.now(),
   ...more,
 });
@@ -605,13 +606,62 @@ test("the focus inside Details goes to the editor as the line goes", async () =>
   expect(editor).toHaveBeenCalled();
 });
 
-test("a connection said over rows that stay goes on being said as more of them stop", async () => {
+test("a connection that goes on failing is said 5 s after it first did, however late the last rows came, and the next one waits anew", async () => {
   const { reaches } = await lined({ holds: "kept" });
-  reaches(lost(UNREACHED));
-  await wait(5_000);
+  const lostAt = Date.now();
+  for (let second = 0; second < 5; second += 1) {
+    reaches(lost(UNREACHED, { lostAt }));
+    await wait(second === 4 ? 999 : 1_000);
+    expect(line()).toBeNull();
+  }
+  await wait(1);
   await settles();
   expect(line()).not.toBeNull();
-  reaches(lost(UNREACHED));
+  reaches(lost(UNREACHED, { lostAt }));
   await wait(1_000);
   expect(line()).not.toBeNull();
+
+  reaches({ tone: "ok", label: "Connected" });
+  await settles();
+  expect(line()).toBeNull();
+  reaches(lost(UNREACHED));
+  await wait(4_900);
+  expect(line()).toBeNull();
+});
+
+test("what is no refusal goes 200 ms after it ends, though nothing was read since", async () => {
+  const since = Date.now();
+  const unread = { tone: "warn", label: "Connecting", since } as const;
+  const { push, reaches, rereads } = await lined({
+    auth: untrusted(AWS),
+    connection: unread,
+  });
+  const goes = async () => {
+    expect(line()).not.toBeNull();
+    await wait(199);
+    expect(line()).not.toBeNull();
+    await wait(1);
+    expect(line()).toBeNull();
+  };
+  expect(named("Let aws sign you in?")).toBeTruthy();
+  act(() => {
+    push("prod-eu", using(AWS, running()));
+  });
+  await goes();
+
+  act(() => {
+    push("prod-eu", using(AZURE, running(DEVICE_CODE)));
+  });
+  await settles();
+  act(() => {
+    push("prod-eu", using(AZURE, ready()));
+  });
+  await goes();
+
+  reaches(lost(REFUSED));
+  rereads("kept");
+  await settles();
+  reaches(unread);
+  rereads("live");
+  await goes();
 });

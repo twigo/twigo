@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { IpcError, type ViewState } from "@twigo/protocol";
+import {
+  IpcError,
+  type ExecPlugin,
+  type PluginStatus,
+  type ViewState,
+} from "@twigo/protocol";
 import {
   attention,
   attentionBatch,
@@ -37,6 +42,14 @@ const REFUSED = wire(
 );
 const DOWN = wire("connect.refused", "the server did not answer");
 const POD = "twigo://prod-eu/object//v1/pods/payments/api-1";
+const AWS: ExecPlugin = {
+  command: "aws",
+  program: "/usr/bin/aws",
+  args: [],
+  env: [],
+  digest: "d",
+  signsIn: false,
+};
 
 const named = (name: string | RegExp) => screen.queryByRole("region", { name });
 const grid = () => screen.queryByRole("grid", { name: "Pods" });
@@ -363,6 +376,89 @@ test("Go to leaves out what a line on screen says, and says it where none is", a
   workbench.spaceStatus.lineShown("Not signed in.");
   expect(await said()).toBe(0);
 });
+
+test.each(["", "ns "])(
+  "Go to with `%s` asks nothing of a cluster that goes on refusing",
+  async (typed) => {
+    const fake = serving(createFake());
+    fake.reply("resources_watch", () => null);
+    const refused = () => {
+      throw new IpcError(REFUSED.code, REFUSED.message);
+    };
+    fake.reply("attention_query", refused);
+    fake.reply("namespaces_list", refused);
+    const workbench = await mountKube(fake);
+    const asked = () =>
+      fake.requests("attention_query").length +
+      fake.requests("namespaces_list").length;
+    const nothing = () => screen.queryByText(/nothing to search yet/);
+    const opens = () => {
+      act(() => {
+        workbench.quickAccess.show(typed);
+      });
+      return settle();
+    };
+    const tries = async () => {
+      act(() => {
+        fake.stream("resources_watch").push({
+          state: "pending",
+          cluster: "https://prod-eu.example:6443",
+        });
+      });
+      await settle();
+    };
+    await discoveryFails(fake, REFUSED);
+    await opens();
+    expect(nothing()).toBeTruthy();
+    for (let i = 0; i < 3; i += 1) {
+      await tries();
+      expect(nothing()).toBeTruthy();
+      await discoveryFails(fake, REFUSED);
+    }
+    const runs = (status: PluginStatus) => {
+      act(() => {
+        fake
+          .stream("context_auth_watch")
+          .push({ state: "plugin", plugin: AWS, status });
+      });
+      return settle();
+    };
+    const error = wire("credentials.plugin-failed", "aws stopped");
+    await act(() => workbench.credentials.start());
+    await discoveryFails(fake, error);
+    const since = new Date().toISOString();
+    for (let i = 0; i < 3; i += 1) {
+      await runs({ state: "failed", error, output: "", installHint: null });
+      expect(nothing()).toBeTruthy();
+      await runs({ state: "running", since, output: "" });
+    }
+    expect(asked()).toBe(0);
+
+    act(() => {
+      workbench.quickAccess.hide();
+    });
+    await tries();
+    await opens();
+    const once = asked();
+    expect(once).toBeGreaterThan(0);
+    await discoveryFails(fake, REFUSED);
+    expect(nothing()).toBeTruthy();
+    expect(asked()).toBe(once);
+
+    act(() => {
+      fake.stream("resources_watch").push({
+        state: "ready",
+        cluster: "https://prod-eu.example:6443",
+        resources: [...RESOURCES],
+      });
+    });
+    await settle();
+    const read = asked();
+    expect(read).toBeGreaterThan(once);
+    await runs({ state: "failed", error, output: "", installHint: null });
+    expect(asked()).toBe(read);
+  },
+);
 
 test("a refusal of one thing stays in its view's words under the line", async () => {
   const fake = createFake();

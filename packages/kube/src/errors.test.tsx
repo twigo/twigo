@@ -182,6 +182,7 @@ test("a space whose discovery failed says why and its code on its connection", a
         "The cluster refused the connection: Connection refused (os error 61) · connect.refused",
       trouble: "unreachable",
       failure: expect.objectContaining({ code: "connect.refused" }) as unknown,
+      lostAt: expect.any(Number) as unknown,
       since: expect.any(Number) as unknown,
     });
   });

@@ -593,7 +593,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
       A later SETTINGS that changes the limit resizes the watches the same way: a lowered size takes back the free watches at once and the others as they end.
     - Until a limit is read the counter admits at most 24 watches, though `Usage.capacity` is the bound, and a watch that waits meanwhile is not `queued`, since the limit may make room for it.
     - A watch goes on the usable connection with the most watches that has room, so the others empty: one that carries no watch closes, but the last over HTTP/2, which stays for the next.
-    - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms.
+    - Another is dialled once every usable one is full, one dial at a time, and a failed dial answers every watch that would dial within the next 500 ms, unless the person has asked again since (3.2).
       A connection that fails a watch before the pool has recorded an answer of its is a failed dial too, with that watch's error, whatever the failure, a reset of its stream included.
       So is one that hands a watch back unsent before then.
       A connection that answers a watch ends the window it opened.
@@ -744,6 +744,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   To the person a list that has listed goes on saying that its credentials were rejected (3.7), through every try, until the cluster answers or the context has another credential, so that what tells them so does not blink; what acts hears that it is being tried, or why a try failed.
   Once the plugin has given another, no list says to the person that the one before was rejected: one that has listed is `stale` and any other `connecting`, until the cluster answers.
   What a list reads beside its rows with nobody asking, which is their usage, the reasons of the pods and the releases behind the Secrets, waits until the cluster has answered (`Shown::rejected`): the cluster would reject it too, and each of its requests may run the plugin.
+  The CPU and Memory it showed go, since nothing would say how old they are.
   This is one rule, `twigo-cache`'s `Rejected`, for all that asks again with nobody asking: an upstream, the reviews of all namespaces (above), a context's resources and its usage (3.6), and a log (4.6).
 - **No clients.**
   An upstream whose context's clients cannot be had, a plugin not trusted yet among the causes, shows the error and tries again with the backoff.
@@ -751,7 +752,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   A subscription that holds it anew shows that at once and ends the wait, so a forward's proof after the person trusts the plugin (4.6) does not read the error of the try before.
 
 - **The person asks at once.**
-  Try again over a cluster that is not read (6.2) sends `context_retry`, which ends the pauses of the context's upstreams, of what all namespaces come to and of its discovery, after whichever failure.
+  Try again over a cluster that is not read (6.2) sends `context_retry`, which ends the pauses of the context's upstreams, of what all namespaces come to and of its discovery, after whichever failure, and dials anew where a dial has just failed.
   What it leaves to its own pause: a `forbidden` part that never listed, which asks at most every 5 s, a join that could not open, usage, which is polled, and the reads of a release's page.
   It answers as a request of its own for the cluster's version ends, so the window can say that nothing changed.
   It closes nothing: a shell, a log and a port-forward that run go on.
@@ -1198,7 +1199,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
     On kind 1.37 a CRD came with the first of these, 0.52 to 0.54 s after its creation, in four runs of `a_crd_created_while_followed_comes_without_a_restart` (2026-11-02).
   - Users who may not list CRDs or may not list APIServices poll discovery with its ETags every minute, the interval at which kube-aggregator refreshes an aggregated server's discovery ([`discoveryRefreshInterval`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L58)).
     An aggregated server whose resources change while its APIService does not is seen with the next change, or once the space is followed again after nobody followed it.
-  - A follower first sends the name of the cluster its context reaches, as soon as its clients are built from the kubeconfig and before it asks for discovery, and again whenever an edit moves the context to another cluster or its clients are had after they could not be.
+  - A follower first sends the name of the cluster its context reaches, as soon as its clients are built from the kubeconfig and before it asks for discovery, and again whenever an edit moves the context to another cluster, its clients are had after they could not be or come anew after a failure, or its plugin gave another credential after the cluster rejected one: what failed before is then said no more.
     An edit drops a discovery request under way, which may wait on the old cluster's timeout or sign-in, and so do clients that replace its own.
     A space keeps its last resources in the side bar while that name is the same, so a switch shows it at once, and shows a placeholder until the new cluster answers when the name changed.
   - A failed fetch keeps the resources the server last answered to the follower, and is tried again after 5 s, the hub's longest backoff.
@@ -2033,6 +2034,7 @@ Extensions add commands, not prefixes.
   Lists is the home's kinds, nodes, pods, Deployments and events, as the cluster serves them, each with its total in the space's scope, from a `list_query` that asks for no row, and the word `:` opens it by, the first short name discovery gives it, `:po`, `:deploy`; a row opens its list, and its total is left out where it cannot be had.
   Under the rows a quiet tip says how to search: a provider's `tip` shows there while the field is empty, and goes once a value is typed.
   Of a cluster that was never read, while what keeps it from being read is known (6.2), every one of no prefix, after the recent editors, `:` and `ns ` says so in one row, `The cluster does not answer. There is nothing to search yet.`, and once it can be, the open palette shows its rows (`QuickAccessProvider.changes`).
+  It asks nothing while other credentials are tried: a request of its own would run the credential plugin again, and what that gives would be tried in its turn.
   The empty field waits for the space's discovery, which gives the lists, the causes' icons and the recent editors their kinds, so a palette opened before it came shows them all once it has.
   It asks for the causes at once and gives discovery 3 s from the open at most, so that while a credential plugin signs the person in, or toward a server that does not answer, the palette still shows the causes and the recent editors; where discovery failed or did not come in that time the lists are left out, and the causes' icons and the editors' kinds with them.
   The causes and the totals are read once as the palette opens, the upstreams the home holds while it shows serve them and a cold one lingers for the home as a closed list's does.
@@ -3436,12 +3438,12 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A sign-in under way is said once the plugin prints, or after 2 s without a credential, since a browser flow often prints nothing: with the device code, the link to the sign-in page and Cancel.
     A plugin that signs nobody in, such as `aws eks get-token`, has a line once it has run for 5 s, with Cancel.
     A failure shows the fix the plugin's message names, such as `aws sso login`, with a button that copies it, and Details opens the plugin's command, its output and how long it has run.
-    Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when the window saw the last of its lists stop, with the day where that was before today, and a connection that failed only once that has lasted 5 s.
+    Over what was read it says how old that is, `Not signed in. Nothing here is newer than 21:58.`, by when a list of it last stopped, with the day where that was before today, and a connection that failed only once that has lasted 5 s.
     Over rows that still come it says neither: a connection that failed there failed for one list, which says so itself, and refused credentials have their full title.
     What is under it does not say it again: a view that has read nothing says `Not read yet.`, and the home shows its header, its recent editors and the keys.
     Try again runs the plugin where one failed, else sends `context_retry` (3.2), shows that it asks until the answer and the plugin's run end, and says `Tried at 21:59:04, no change.` where that try failed as before.
-    It comes and changes its words once that has stood for 200 ms, since what it says is made of facts that come tens of milliseconds apart.
-    It goes 200 ms after a view's rows come again, and without that once there has been nothing to say for 2 s: each try, and each credential a plugin gives, takes back what the one before failed with until the cluster answers, some round trips later.
+    It comes, goes and changes its words 200 ms after there is something else to say, or nothing, since what it says is made of facts that come tens of milliseconds apart.
+    A refusal of the credentials goes only after 2 s, unless this view's rows come: each credential a plugin gives takes back what the one before was refused with until the cluster answers, some round trips later.
     Rust opens the link through tauri-plugin-opener, only for https and the plugin's own server on localhost or 127.0.0.1, and never one with a user part.
   - Unattended runs time out at 120 s; sign-ins at 10 min, past int128/kubelogin's and tsh's own 180 s, since a tsh killed mid-login leaves a lock that breaks the cluster until `tsh login`.
 - **Lazy.**

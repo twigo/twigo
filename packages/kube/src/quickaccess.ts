@@ -25,6 +25,7 @@ import {
   clusterTrouble,
   filtered,
   isClusterFailure,
+  isRefusal,
   NAMESPACE,
   problemRow,
   scopeNames,
@@ -135,7 +136,12 @@ function nothingOf(
     : { ...notice("cluster", label), group };
 }
 
-/** Tells that the active space can be searched, or no more, or why not. */
+/**
+ * Tells that the active space can be searched, or no more, or why not. A try
+ * of other credentials tells nothing until the cluster answers it: what a
+ * provider then asked would run the credential plugin, and what that gives is
+ * tried in its turn.
+ */
 export function searchChanges(
   workbench: Workbench,
   discovery: Discovery,
@@ -145,6 +151,7 @@ export function searchChanges(
   const now = () =>
     spaces.active && nothingOf(workbench, discovery, spaces.active.id)?.label;
   let was = now();
+  let tried = false;
   for (const source of [
     credentials.changes,
     spaceStatus.changes,
@@ -152,9 +159,18 @@ export function searchChanges(
   ])
     source.subscribe(() => {
       const next = now();
-      if (next === was) return;
+      if (next === undefined && spaces.active) {
+        const last = discovery.last(spaces.active.id);
+        if (!last || (last.state === "failed" && isRefusal(last.error.code))) {
+          tried = true;
+          return;
+        }
+      }
+      // What a palette asked meanwhile was refused too.
+      const same = next === was && !(tried && next !== undefined);
       was = next;
-      changes.emit();
+      tried = false;
+      if (!same) changes.emit();
     });
   return changes;
 }

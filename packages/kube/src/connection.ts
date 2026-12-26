@@ -119,6 +119,9 @@ export class Connections {
     }
   >();
 
+  /** By space, when a view last stopped saying that what it holds still comes, its connection lost. */
+  readonly #stopped = new Map<string, number>();
+
   say(
     view: string | object,
     space: string,
@@ -126,7 +129,10 @@ export class Connections {
     comes: boolean,
   ): void {
     const said = lost || comes ? { space, lost, comes } : undefined;
-    if (JSON.stringify(this.#said.get(view)) === JSON.stringify(said)) return;
+    const before = this.#said.get(view);
+    if (JSON.stringify(before) === JSON.stringify(said)) return;
+    if (before?.comes && before.space === space && lost && !comes)
+      this.#stopped.set(space, Date.now());
     if (said) this.#said.set(view, said);
     else this.#said.delete(view);
     this.changes.emit();
@@ -139,6 +145,10 @@ export class Connections {
   /** Whether a view of the space says that what it holds still comes. */
   comes(space: string): boolean {
     return this.#of(space).some(({ comes }) => comes);
+  }
+
+  stopped(space: string): number | undefined {
+    return this.#stopped.get(space);
   }
 
   #of(space: string) {

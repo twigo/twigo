@@ -31,7 +31,13 @@ import {
   useWorkbench,
 } from "../react";
 import { heldBetween, LineContext, settlesIn, type Holds } from "./line";
-import { SIGN_IN, type ClusterTrouble, type Fix, type Word } from "./trouble";
+import {
+  isRefusal,
+  SIGN_IN,
+  type ClusterTrouble,
+  type Fix,
+  type Word,
+} from "./trouble";
 import { useClusterTrouble } from "./useClusterTrouble";
 
 /** How long a connection that failed is not said over rows that stay, since it may come back by itself. */
@@ -62,7 +68,8 @@ export function ClusterLine({
   const space = parseAddress(uri)?.space;
   const { spaceStatus, credentials } = useWorkbench();
   const found = useClusterTrouble(space);
-  const since = space === undefined ? undefined : spaceStatus.get(space)?.since;
+  const { lostAt, since } =
+    (space === undefined ? undefined : spaceStatus.get(space)) ?? {};
   const shown = useEditorShown();
   const [views, setViews] = useState<ReadonlyMap<string, Holds>>(
     () => new Map(),
@@ -78,8 +85,8 @@ export function ClusterLine({
   }, []);
   const holds = heldBetween([...views.values()]);
   const due =
-    found?.passes && holds !== "nothing" && since !== undefined
-      ? since + PASSES_MS
+    found?.passes && holds !== "nothing" && lostAt !== undefined
+      ? lostAt + PASSES_MS
       : undefined;
   const [passed, setPassed] = useState(false);
   if (passed && due === undefined) setPassed(false);
@@ -108,7 +115,12 @@ export function ClusterLine({
   // A view that hides takes back what it told, and the line stands as it comes again.
   const changed =
     !(says && views.size === 0) && JSON.stringify(said) !== JSON.stringify(now);
-  const wait = settlesIn(now !== undefined, since !== undefined);
+  const wait = settlesIn(
+    now !== undefined,
+    isRefusal(said?.trouble.error?.code) &&
+      since !== undefined &&
+      holds !== "live",
+  );
   const latest = useRef(now);
   useEffect(() => {
     latest.current = now;

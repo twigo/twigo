@@ -11,16 +11,16 @@ export function heldBetween(parts: readonly Holds[]): Holds {
 
 /** What is said of a cluster is made of facts that come tens of milliseconds apart, and would blink. */
 const SETTLES_MS = 200;
-/** A try of what failed takes the failure back until the cluster answers, some round trips later. */
+/** A try of other credentials takes the refusal of those before back until the cluster answers, some round trips later. */
 const ANSWERS_MS = 2_000;
 
 /**
- * How long what is said of a cluster goes on as it was: until something else
- * has stood for a moment, and where there is nothing to say though nothing was
- * read since (`unread`), until the cluster has had time to answer.
+ * How long what is said of a cluster goes on after there is something else to
+ * say, or nothing: where a refusal was said and nothing was read since
+ * (`refused`), until the cluster has had time to answer the next credentials.
  */
-export const settlesIn = (says: boolean, unread: boolean): number =>
-  !says && unread ? ANSWERS_MS : SETTLES_MS;
+export const settlesIn = (says: boolean, refused: boolean): number =>
+  !says && refused ? ANSWERS_MS : SETTLES_MS;
 
 interface Line {
   /** Whether a line over the view says what keeps its cluster from being read. */

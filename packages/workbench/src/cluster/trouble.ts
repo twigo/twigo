@@ -77,6 +77,14 @@ export function isClusterFailure(code: string): boolean {
   return code === "server.unauthorized" || FAMILIES.has(familyOf(code));
 }
 
+/** Whether a failure is of the credentials, which a try of others takes back before the cluster answers it. */
+export function isRefusal(code: string | undefined): boolean {
+  return (
+    code === "server.unauthorized" ||
+    (code !== undefined && familyOf(code) === "credentials")
+  );
+}
+
 export const programName = (command: string): string =>
   command.split("/").pop() ?? command;
 

@@ -201,6 +201,8 @@ test("a cluster whose open list loses its connection reconnects, with why once a
     ...RECONNECTING,
     label: "Reconnecting: The connection was closed · connect.lost",
   });
+  await push({ state: "connecting" });
+  expect(told(workbench)).toEqual(CONNECTED);
   await push({ state: "ready" });
   expect(told(workbench)).toEqual(CONNECTED);
 });
@@ -290,7 +292,7 @@ test("the card's counts stand with its words as refused credentials are tried", 
   const { fake, answer } = connecting();
   const workbench = await mountKube(fake);
   const card = () => {
-    const { failure, since, ...rest } =
+    const { failure, lostAt, since, ...rest } =
       workbench.spaceStatus.get("prod-eu") ?? {};
     return rest;
   };
@@ -326,7 +328,7 @@ test("the card's counts stand with its words as refused credentials are tried", 
   expect(card()).toMatchObject({ label: "Connected", failing: { count: 2 } });
 });
 
-test("since when is anew as the last list whose rows still came stops", async () => {
+test("since when is anew as each list whose rows still came stops, and the connection is lost since the first", async () => {
   const fake = createFake();
   const workbench = await mountKube(fake);
   await show(workbench, "twigo://prod-eu/list/v1/configmaps");
@@ -335,6 +337,7 @@ test("since when is anew as the last list whose rows still came stops", async ()
   });
   await settle();
   const since = () => workbench.spaceStatus.get("prod-eu")?.since;
+  await pushing(fake, "pods")({ state: "ready" });
   await pushing(fake, "configmaps")({ state: "ready" });
   await pushing(fake, "nodes")({ state: "stale", cause: LOST });
   const first = since();
@@ -344,6 +347,67 @@ test("since when is anew as the last list whose rows still came stops", async ()
   const now = Date.now();
   await pushing(fake, "configmaps")({ state: "stale", cause: LOST });
   expect(since()).toBeGreaterThanOrEqual(now);
+  expect(workbench.spaceStatus.get("prod-eu")?.lostAt).toBe(first);
+});
+
+test("a cluster that a context left takes what was said of it along", async () => {
+  const { fake, answer } = connecting();
+  const workbench = await mountKube(fake);
+  await answer("prod-eu", reached("prod-eu"));
+  await answer("prod-eu", {
+    state: "failed",
+    error: wire("server.unauthorized", "Not accepted"),
+  });
+  expect(workbench.spaceStatus.get("prod-eu")?.since).toBeDefined();
+  await answer("prod-eu", {
+    state: "pending",
+    cluster: "https://other.example:6443",
+  });
+  const { trouble, since } = workbench.spaceStatus.get("prod-eu") ?? {};
+  expect([trouble, since]).toEqual([undefined, undefined]);
+});
+
+test("a list that tries other credentials does not show on the card, which counts on", async () => {
+  const fake = createFake();
+  const workbench = await mountKube(fake);
+  await show(workbench, "twigo://prod-eu/list/v1/configmaps");
+  const push = pushing(fake, "configmaps");
+  const count = (failing: number) => {
+    act(() => {
+      const trouble: Trouble = { state: "counted", failing, refused: [] };
+      fake.stream("trouble_watch").push([{ space: "prod-eu", trouble }]);
+    });
+  };
+  const card = () => {
+    const { trouble, failing, since } =
+      workbench.spaceStatus.get("prod-eu") ?? {};
+    return { trouble, failing, dated: since !== undefined };
+  };
+  const refused = { state: "unauthorized" } as const;
+  act(() => {
+    workbench.sideBar.show(true);
+  });
+  await push({ state: "ready" });
+  count(2);
+  await push(refused);
+  count(7);
+  const failing = { count: 7, words: "7 pods failing" };
+  const said = { trouble: "not signed in", failing, dated: true };
+  expect(card()).toEqual(said);
+  for (let tries = 0; tries < 3; tries += 1) {
+    await push({ state: "stale" });
+    expect(card()).toEqual(said);
+    await push(refused);
+    expect(card()).toEqual(said);
+  }
+  const settled = push({ state: "stale", cause: LOST });
+  expect(card()).toEqual(said);
+  expect(workbench.spaceStatus.get("prod-eu")?.failure).toEqual(LOST);
+  await settled;
+  await push(refused);
+  await push({ state: "stale" });
+  await settle(40);
+  expect(card()).toEqual({ ...said, trouble: "reconnecting" });
 });
 
 test("a cluster that only reconnects keeps the count of its failing pods", async () => {

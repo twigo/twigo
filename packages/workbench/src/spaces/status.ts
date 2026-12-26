@@ -45,6 +45,8 @@ export interface SpaceConnection {
   readonly health?: SpaceHealth;
   /** What the connection to the cluster failed with, while it does. */
   readonly failure?: ErrorLike;
+  /** When the connection was first lost, while it is. */
+  readonly lostAt?: number;
   /** When what was read of the cluster stopped being newer, while it has. */
   readonly since?: number;
 }
