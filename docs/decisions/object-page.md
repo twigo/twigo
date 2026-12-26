@@ -29,8 +29,8 @@ The inspector follows the selection, so a person holding ↓ in a list reads one
   - Each line of the header that is drawn has a height of its own and the vitals strip a fixed height, whatever the object, the state of its usage or the stage a line is at.
   - Before the object comes the pill's word is the row's, and the strip's places are those of the last object of its kind that this header showed, as dashes.
     The held places cover that time only: once the object has come the cells are its own, whatever the held places were.
-    An object editor holds nothing, so it has no word, no strip and no third line before its first batch.
-  - The third line is drawn where the object has the word its list's rule names (`wordColumn`), where its strip has cells, or where it has a sentence, and before the object comes where the row had a word, or the last object of its kind that this header showed had cells or a sentence (ARCHITECTURE 4.3).
+    An object editor holds nothing, so it has no word and no strip before its first batch.
+  - The third line is always drawn for a kind that has a health word (`wordColumn`) or vitals, even before its object, whatever the row prints: the actions are under it, so a line that came with the object moved Forward between the press and the release, and the click was lost (a run of the smoke, 2026-12-26).
     A kind with no health column and no vitals, a Job, a Service, an Ingress, a claim or a ConfigMap, has it only while the object has a sentence, which the core gives only with a finding, and the held line stands until the object comes and no longer.
   - A line that has to come later is drawn at its height with a stand-in, a dash or an empty meter, never left out.
   - Nothing is measured per row: a line reads hidden copies of its stages once per header, and a part's stage is a function of its room (the [decision](parts-give-way-by-width.md)).
