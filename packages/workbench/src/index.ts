@@ -21,6 +21,7 @@ export {
   type Rest,
   type Shared,
 } from "./editors/address";
+export { openPage } from "./editors/openPage";
 export type {
   EditorProps,
   EditorProvider,

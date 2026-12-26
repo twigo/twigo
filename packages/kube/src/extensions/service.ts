@@ -46,13 +46,11 @@ export class UserExtensions {
     return this.#places;
   }
 
-  place(gvr: Pick<Gvr, "group" | "resource">): ExtensionPlace | undefined {
-    return this.#places.get(kindKey(gvr));
-  }
-
   /** What a kind is called: as its row where an extension places it, else by its plural. */
   title(gvr: Pick<Gvr, "group" | "resource">, kind: string): string {
-    return this.place(gvr)?.title ?? pluralTitle(kind, gvr.resource);
+    return (
+      this.#places.get(kindKey(gvr))?.title ?? pluralTitle(kind, gvr.resource)
+    );
   }
 
   /**
@@ -63,7 +61,7 @@ export class UserExtensions {
     const resource = this.#current && servedAs(served, gvr);
     return resource
       ? this.title(resource.gvr, resource.kind)
-      : (this.place(gvr)?.title ?? otherwise);
+      : (this.#places.get(kindKey(gvr))?.title ?? otherwise);
   }
 
   /** Shows an extension's folder, or with none the folder that holds them all. */

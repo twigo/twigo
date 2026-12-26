@@ -13,6 +13,7 @@ import {
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
+import { kindKey } from "../kinds";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
 import { ViewStatus } from "../ViewStatus";
@@ -141,11 +142,10 @@ function Installed({
             <ul className="flex flex-wrap gap-x-3 gap-y-1">
               {file.kinds.map(({ group, kind, resource }) => {
                 const title = extensions.title({ group, resource }, kind);
-                const found = served.find(
-                  ({ gvr }) => gvr.group === group && gvr.resource === resource,
-                );
+                const key = kindKey({ group, resource });
+                const found = served.find(({ gvr }) => kindKey(gvr) === key);
                 return (
-                  <li key={`${group}/${resource}`}>
+                  <li key={key}>
                     {found ? (
                       <LinkButton
                         onClick={() => {
