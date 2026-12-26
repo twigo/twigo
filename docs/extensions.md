@@ -64,16 +64,16 @@ kinds:
     health: "${cells.Available == 'True' ? 'healthy' : 'pending'}"
 ```
 
-| Field                       | What                                                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `group`, `kind`, `resource` | The kind it speaks of, as `kubectl api-resources` prints it; the core group is `""`                                       |
-| `versions`                  | The served versions its expressions were written for; on another one the kind is shown as any other, and the page says so |
-| `place`                     | Its row in the side bar: the caption it stands under and its title                                                        |
-| `health`                    | The health of a list's row ([Health](#health))                                                                            |
-| `conditions`                | Which of its conditions are no news, and which are bad news while True ([Conditions](#conditions))                        |
-| `reads`                     | Other objects the page needs ([Reads](#reads))                                                                            |
-| `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                        |
-| `overview`                  | What the object's page says ([The page](#the-page))                                                                       |
+| Field                       | What                                                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `group`, `kind`, `resource` | The kind it speaks of, as `kubectl api-resources` prints it; the core group is `""`                                                                |
+| `versions`                  | The served versions its expressions were written for; of another one Twigo keeps its place and shows the rest as of any kind, and the page says so |
+| `place`                     | Its row in the side bar: the caption it stands under and its title                                                                                 |
+| `health`                    | The health of a list's row ([Health](#health))                                                                                                     |
+| `conditions`                | Which of its conditions are no news, and which are bad news while True ([Conditions](#conditions))                                                 |
+| `reads`                     | Other objects the page needs ([Reads](#reads))                                                                                                     |
+| `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                                                 |
+| `overview`                  | What the object's page says ([The page](#the-page))                                                                                                |
 
 All but the first four are optional.
 
@@ -169,6 +169,7 @@ Each is a list of the object's namespace, or of all of them for an object that h
 A resource that is not namespaced is read whole with `namespaced: false`.
 Twigo reads them with the person's own rights while the page is open and follows their changes.
 One that cannot be read is an empty list, and a warning on the page says why.
+The page holds every object it reads while it is open, so read a kind that a namespace has few of.
 
 ## Variables
 

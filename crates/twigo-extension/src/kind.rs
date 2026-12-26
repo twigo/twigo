@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cel::common::types::{CelList, CelMap, CelMapKey, CelString};
 use cel::common::value::Val;
-use serde_json::{Map, Value as Json};
+use serde_json::Value as Json;
 
 use crate::eval::{Allowance, Evaluation, Variable};
 use crate::expression::{self, bind};
@@ -118,7 +118,12 @@ impl Kind {
 
     /// What the page of `object` says. `lists` holds what each of `reads` found, under its name;
     /// one that is not there is empty.
-    pub fn page(&self, object: &Json, lists: &Map<String, Json>, now: jiff::Timestamp) -> Page {
+    pub fn page<'a>(
+        &self,
+        object: &'a Json,
+        lists: &HashMap<&str, Vec<&'a Json>>,
+        now: jiff::Timestamp,
+    ) -> Page {
         let Some(overview) = &self.overview else {
             return Page::default();
         };
@@ -127,10 +132,12 @@ impl Kind {
             .reads
             .iter()
             .map(|read| {
-                let list = lists
-                    .get(&read.name)
-                    .map_or_else(|| Box::new(CelList::from(Vec::new())) as Box<dyn Val>, bind);
-                (CelMapKey::from(read.name.as_str()), list)
+                let found = lists.get(read.name.as_str()).into_iter().flatten();
+                let list = CelList::from(found.map(|object| bind(object)).collect::<Vec<_>>());
+                (
+                    CelMapKey::from(read.name.as_str()),
+                    Box::new(list) as Box<dyn Val>,
+                )
             })
             .collect();
         let object = bind(object);

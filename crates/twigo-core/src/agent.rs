@@ -707,7 +707,7 @@ impl Agent {
         let json = self
             .run(move || {
                 let mut json = parsed(json.get())?;
-                mask(&mut json);
+                twigo_redact::mask_for_agent(&mut json);
                 Ok::<_, IpcError>(json)
             })
             .await?;
@@ -735,9 +735,9 @@ impl Agent {
                     found: match read {
                         Ok(read) => {
                             let mut objects = values(read);
-                            objects.iter_mut().for_each(mask);
+                            objects.iter_mut().for_each(twigo_redact::mask_for_agent);
                             Found::Listed {
-                                objects: objects::by_name(objects),
+                                objects: Arc::new(objects::by_name(objects)),
                             }
                         }
                         Err(error) => Found::Unavailable {
@@ -1609,16 +1609,6 @@ fn values(objects: Vec<Object>) -> Vec<Value> {
         .iter()
         .filter_map(|object| serde_json::from_str(object.json.get()).ok())
         .collect()
-}
-
-/// Masks what the describer reads of `object` for an agent: an extension's expressions print
-/// what they see, the release of a ConfigMap that Helm keeps one in among it.
-fn mask(object: &mut Value) {
-    if twigo_redact::holds_helm_release(object) {
-        *object = twigo_redact::for_agent(object.take());
-    } else {
-        twigo_redact::mask_for_agent(object);
-    }
 }
 
 /// The events read as the object page lists them, newest first.

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -667,7 +668,7 @@ fn replica_set<'a>(recorded: &'a mut Recorded, revision: &str) -> &'a mut Value 
     let Found::Listed { objects } = &mut recorded.facts[0].found else {
         panic!("listed ReplicaSets");
     };
-    objects
+    Arc::make_mut(objects)
         .iter_mut()
         .find(|rs| {
             rs["metadata"]["ownerReferences"][0]["uid"] == deployment
@@ -1091,7 +1092,7 @@ fn a_crash_beside_pods_of_several_revisions_says_which_are_earlier() {
     let Found::Listed { objects } = &mut recorded.facts[0].found else {
         panic!("listed ReplicaSets");
     };
-    objects.push(third);
+    Arc::make_mut(objects).push(third);
     run(replica_set(&mut recorded, "2"), 2, 2, 2);
     run(replica_set(&mut recorded, "1"), 3, 3, 3);
     let overview = edited_with(recorded, &[failing("rs-3", 5, "CrashLoopBackOff", 5)]);
@@ -1699,7 +1700,7 @@ fn an_ingress_backend_no_ready_pod_serves_is_a_finding() {
     let ingress = edited("ingress", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -1771,7 +1772,7 @@ fn an_ingress_whose_default_backend_alone_is_unserved_tones_its_own_section() {
                 let mut api = objects[0].clone();
                 api["metadata"]["name"] = "api".into();
                 api["spec"]["ports"] = serde_json::json!([{ "port": 80 }]);
-                objects.push(api);
+                Arc::make_mut(objects).push(api);
             }
         }
     });
@@ -2027,7 +2028,7 @@ fn a_backend_no_pod_is_meant_to_serve_is_no_finding() {
     let ingress = edited("ingress", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for object in objects.iter_mut() {
+                for object in Arc::make_mut(objects) {
                     if object["kind"] == "Service" || object["metadata"]["name"] == "web" {
                         object["spec"]["type"] = "ExternalName".into();
                         object["spec"]["externalName"] = "web.example.test".into();
@@ -2060,17 +2061,19 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
             .find(|fact| fact.need.resource.resource == "resourceslices")
             .unwrap();
         fact.found = Found::Listed {
-            objects: (0..12)
-                .flat_map(|pool| {
-                    (0..2).map(move |_| {
-                        serde_json::json!({ "spec": {
+            objects: Arc::new(
+                (0..12)
+                    .flat_map(|pool| {
+                        (0..2).map(move |_| {
+                            serde_json::json!({ "spec": {
                             "driver": "gpu.example.com",
                             "pool": { "name": format!("pool-{pool:02}") },
                             "devices": [{ "name": "a" }, { "name": "b" }, { "name": "c" }],
                         } })
+                        })
                     })
-                })
-                .collect(),
+                    .collect(),
+            ),
         };
         recorded.object["status"]["conditions"][0]["lastHeartbeatTime"] =
             "2026-11-03T10:00:00Z".into();
@@ -2102,7 +2105,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
     assert_eq!(shown(field(&node, "Lease acquired")), "unset");
     assert!(shown(field(&node, "Lease renewed")).starts_with("2026-"));
     let none = lease(Found::Listed {
-        objects: Vec::new(),
+        objects: Arc::default(),
     });
     assert_eq!(shown(field(fields(&none, "core.system"), "Lease")), "none");
     let refused = lease(Found::Unavailable {
@@ -2113,7 +2116,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
         "You may not list them."
     );
     let unset = lease(Found::Listed {
-        objects: vec![serde_json::json!({ "spec": {} })],
+        objects: Arc::new(vec![serde_json::json!({ "spec": {} })]),
     });
     assert_eq!(
         shown(field(fields(&unset, "core.system"), "Lease holder")),
@@ -2695,7 +2698,7 @@ fn a_section_holding_a_finding_names_it_and_a_fold_opens_over_what_diagnostics_d
     let unserved = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -2821,7 +2824,9 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
         direct(vec![Fact {
             need: need.clone(),
             found: Found::Listed {
-                objects: vec![serde_json::json!({ "metadata": { "name": replica_set } })]
+                objects: Arc::new(vec![
+                    serde_json::json!({ "metadata": { "name": replica_set } })
+                ])
             }
         }]),
         ("ReplicaSet".to_owned(), replica_set.to_owned()),
@@ -2864,7 +2869,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
     let facts = vec![Fact {
         need: need.clone(),
         found: Found::Listed {
-            objects: vec![serde_json::json!({
+            objects: Arc::new(vec![serde_json::json!({
                 "metadata": {
                     "name": "report-29",
                     "ownerReferences": [{
@@ -2872,7 +2877,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
                         "uid": "cron-uid", "controller": true,
                     }],
                 },
-            })],
+            })]),
         },
     }];
     let overview = describe(Input {
@@ -3936,7 +3941,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     let unserved = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -3956,7 +3961,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     let bare = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             fact.found = Found::Listed {
-                objects: Vec::new(),
+                objects: Arc::default(),
             };
         }
     });

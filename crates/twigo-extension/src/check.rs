@@ -1,7 +1,7 @@
 //! Holds an extension's folder to its examples (`docs/extensions.md`, "Examples and the
 //! checker"). The one module of this crate that reads and writes files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -21,7 +21,7 @@ struct Example {
     #[serde(default)]
     cells: Map<String, Json>,
     #[serde(default)]
-    lists: Map<String, Json>,
+    lists: BTreeMap<String, Vec<Json>>,
     now: Option<jiff::Timestamp>,
 }
 
@@ -158,7 +158,12 @@ fn evaluate(kind: &Kind, example: &Example) -> (Said, Vec<String>) {
     let page = kind.tells_page().then(|| {
         // A page that does not read the time says the same at any.
         let now = example.now.unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-        let page = kind.page(&example.object, &example.lists, now);
+        let lists = example
+            .lists
+            .iter()
+            .map(|(name, objects)| (name.as_str(), objects.iter().collect()))
+            .collect();
+        let page = kind.page(&example.object, &lists, now);
         faults.extend(page.faults.iter().map(ToString::to_string));
         page
     });

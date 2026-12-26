@@ -628,6 +628,8 @@ pub(crate) fn writers(object: &Value) -> Option<Section> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use serde_json::json;
 
     use super::*;
@@ -1539,7 +1541,9 @@ mod tests {
     }
 
     fn listed(objects: Vec<Value>) -> Option<Found> {
-        Some(Found::Listed { objects })
+        Some(Found::Listed {
+            objects: Arc::new(objects),
+        })
     }
 
     #[test]

@@ -967,7 +967,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - **Secret-grade data** is anything that can carry Secret values: Secret data, and of a Helm release its values, the chart's defaults, the Secrets of its manifest and of its hooks, its notes and its revisions' descriptions (below).
     The UI shows it masked, and revealing it follows the Reveal row of the policy table (6.4).
     Twigo's MCP tools return it masked or leave it out (6.6).
-    Reading Secrets through the policy proxy or `host-kube` is its own policy class, `secret-read` (6.4).
+    Reading Secrets through the policy proxy is its own policy class, `secret-read` (6.4).
 - **A Helm release.**
   Helm 3 and 4 keep each revision of a release in a Secret of its own, `sh.helm.release.v1.<release>.v<revision>`, labelled `owner=helm`, `name`, `status` and `version`, whose `data.release` is base64 of gzip of the release's JSON, so the wire holds base64 twice ([`util.go`](https://github.com/helm/helm/blob/v4.3.2/pkg/storage/driver/util.go#L38-L91)).
   The format has not changed since v3.0.0; Helm 4 only added fields, and Helm 3.22.1 and 4.3.2 read each other's releases.
@@ -3107,6 +3107,7 @@ It is a folder of declarations in `~/.config/twigo/extensions`, and what it has 
   What is a list adds up; what has one answer, the place, the health and the sentence, is the core's where it has one and else the first extension's by name.
 - **No Secret.**
   One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
+  A ConfigMap that Helm keeps a release in shows its `release` to them as a size, as it shows it to the person (3.6).
 - **Bounds.**
   Expressions have 100 ms of their thread's time for a page together and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
   The time is looked at between expressions and between a comprehension's steps, so one slow call runs to its end.
@@ -3422,7 +3423,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     `<id>` is `[a-z0-9]+`, from the context's name and its connection, so kubectl's discovery cache, a directory per server URL, never answers for another context or for another cluster the name moves to ([`computeDiscoverCacheDir`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L514-L522)).
   - A token is 32 random bytes, one per process and context, kept only by its SHA-256 digest.
     It maps to the process, its context and the context's connection when it was given, the page that may ask, and the process's label; nothing writes it to stderr or the audit log.
-    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the UI's gate is for the core's own requests and lets a write through only for a plan a person confirmed, or the apply preview's dry run that it takes for one; `helm` and agent sessions get one when they come, an MCP client never, as it reads only through clients of its own that its grants bound, nor an extension, which reaches clusters through `host-kube`.
+    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the UI's gate is for the core's own requests and lets a write through only for a plan a person confirmed, or the apply preview's dry run that it takes for one; `helm` and agent sessions get one when they come, an MCP client never, as it reads only through clients of its own that its grants bound, nor an extension, which runs no code (5.3).
   - What a request meets, in order: a `Host` other than the endpoint's or any `Origin`, `403`, as kubectl proxy guards against DNS rebinding; no token, an unknown one or another context's path prefix, `401`; an empty, `.` or `..` segment, `400`; a context that names another cluster than when the token was given, `403`, so a token never reaches the new one; an `Upgrade` header on anything but an upgrade (below), `400`; then the gate's decision.
     Every refusal is a Kubernetes `Status` whose message starts with `Twigo: `, in the gate's words where the gate refused, which kubectl prints.
     Nothing goes out once the process's handle has dropped: every send races the process's end, the read of the APIService that says whether a dry run is one and the reads an ask makes to show what a request would do included, so a request accepted before it, its body still coming or its ask answered at that moment, gets a `403` instead of the server's answer, and no ask is shown for a process that has ended.

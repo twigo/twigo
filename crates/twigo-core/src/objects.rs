@@ -607,7 +607,9 @@ impl Batches for Open {
                 needs.extend(twigo_describe::pod_needs(json));
                 needs
             });
-            if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
+            if let Some(found) =
+                follow_needs(&mut held.facts, wanted, &self.hub, &self.target).await
+            {
                 self.facts = found;
                 self.dirty.overview = true;
             }
@@ -629,7 +631,7 @@ impl Batches for Open {
                     .into_iter()
                     .collect()
             });
-            let listed = follow_needs(&mut held.revisions, source, &self.hub, &self.target);
+            let listed = follow_needs(&mut held.revisions, source, &self.hub, &self.target).await;
             if let Some(revisions) = held
                 .revisions
                 .as_deref()
@@ -1258,7 +1260,7 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
 /// does on every view, None letting them go, and reads what they found: the
 /// facts when they changed, or when the needs are held anew, so what a need the
 /// hub refused already says goes out at once.
-fn follow_needs(
+async fn follow_needs(
     held: &mut Option<Vec<Held>>,
     wanted: Option<Vec<Need>>,
     hub: &Hub,
@@ -1276,7 +1278,7 @@ fn follow_needs(
         *held = Some(needs_of(hub, target, wanted));
     }
     let needs = held.as_mut()?;
-    (found(needs) || anew).then(|| facts_of(needs))
+    (found(needs).await || anew).then(|| facts_of(needs))
 }
 
 /// What the needs found so far, for the describer.
@@ -1293,8 +1295,9 @@ fn facts_of(needs: &[Held]) -> Vec<Fact> {
 }
 
 /// Reads what each need found since the last look, saying whether any
-/// changed: its objects once listed, or why they cannot be.
-fn found(needs: &mut [Held]) -> bool {
+/// changed: its objects once listed, or why they cannot be. They are parsed on the blocking pool,
+/// since what an extension reads may be all the pods of a cluster.
+async fn found(needs: &mut [Held]) -> bool {
     let mut changed = false;
     for held in needs {
         let Ok(objects) = &held.objects else {
@@ -1309,14 +1312,15 @@ fn found(needs: &mut [Held]) -> bool {
             if !moved && matches!(held.found, Some(Found::Listed { .. })) {
                 continue;
             }
+            let items = objects.items();
+            let parsed = twigo_panic::blocking(move || {
+                let parsed = items
+                    .iter()
+                    .filter_map(|object| serde_json::from_str(object.json.get()).ok());
+                by_name(parsed.collect())
+            });
             Some(Found::Listed {
-                objects: by_name(
-                    objects
-                        .items()
-                        .iter()
-                        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
-                        .collect(),
-                ),
+                objects: Arc::new(parsed.await),
             })
         } else {
             None
@@ -1982,6 +1986,7 @@ mod tests {
         };
         let mut held = None;
         let facts = follow_needs(&mut held, Some(vec![need.clone()]), &hub, &target)
+            .await
             .expect("the refusal goes out when the need is held");
         let [
             Fact {
@@ -1995,11 +2000,11 @@ mod tests {
         assert_eq!(found_for, &need);
         assert!(message.contains("a/b"), "{message}");
         assert_eq!(
-            follow_needs(&mut held, Some(vec![need]), &hub, &target),
+            follow_needs(&mut held, Some(vec![need]), &hub, &target).await,
             None,
             "nothing new the next time"
         );
-        assert_eq!(follow_needs(&mut held, None, &hub, &target), None);
+        assert_eq!(follow_needs(&mut held, None, &hub, &target).await, None);
         assert!(held.is_none(), "let go once the Overview hides");
     }
 

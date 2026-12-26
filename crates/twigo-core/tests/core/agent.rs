@@ -4225,7 +4225,7 @@ async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cance
 }
 
 #[tokio::test]
-async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_size() {
+async fn a_describe_says_the_release_that_helm_keeps_in_a_config_map_masked_at_its_size() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
@@ -4235,46 +4235,51 @@ async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_s
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
-    let release = STANDARD.encode("a release, gzipped as Helm 2 keeps it");
-    cluster.fake.put(
-        "",
-        "configmaps",
-        Some("a"),
-        json!({
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": {
-                "name": "web.v1",
-                "namespace": "a",
-                "uid": "web.v1-uid",
-                "labels": {"NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1"},
-            },
-            "data": {"release": release},
-        }),
-    );
+    let release = STANDARD.encode("a release, gzipped as Helm keeps it");
+    let tiller = json!({"NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1"});
+    let helm = json!({"name": "web", "owner": "helm", "status": "deployed", "version": "1"});
+    for (name, labels) in [("tiller", tiller), ("helm", helm)] {
+        cluster.fake.put(
+            "",
+            "configmaps",
+            Some("a"),
+            json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": name,
+                    "namespace": "a",
+                    "uid": format!("{name}-uid"),
+                    "labels": labels,
+                },
+                "data": {"release": release},
+            }),
+        );
 
-    let described = agent(&core, mine, 1)
-        .describe(describe("configmaps", Some("a"), "web.v1"))
-        .await
-        .unwrap();
-    let blocks: Vec<&Value> = described.overview["sections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|section| section["blocks"].as_array().unwrap())
-        .filter(|block| block["type"] == "data")
-        .collect();
-    assert_eq!(
-        blocks,
-        [&json!({
-            "type": "data",
-            "entries": [{"key": "release", "bytes": release.len(), "binary": false}],
-            "readable": false,
-        })]
-    );
+        let described = agent(&core, mine, 1)
+            .describe(describe("configmaps", Some("a"), name))
+            .await
+            .unwrap();
+        let blocks: Vec<&Value> = described.overview["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|section| section["blocks"].as_array().unwrap())
+            .filter(|block| block["type"] == "data")
+            .collect();
+        assert_eq!(
+            blocks,
+            [&json!({
+                "type": "data",
+                "entries": [{"key": "release", "bytes": release.len(), "binary": false}],
+                "readable": false,
+            })],
+            "{name}"
+        );
+    }
     let masked: Vec<Value> = audited_by(data.path(), "mcp", mine)
         .into_iter()
         .map(|line| line["masked"].clone())
         .collect();
-    assert_eq!(masked, [json!(1)]);
+    assert_eq!(masked, [json!(1), json!(1)]);
 }

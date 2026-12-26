@@ -38,6 +38,8 @@ mod usage;
 mod volumes;
 mod workloads;
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use twigo_extension::Extensions;
@@ -132,7 +134,7 @@ pub struct Fact {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Found {
     Listed {
-        objects: Vec<Value>,
+        objects: Arc<Vec<Value>>,
     },
     /// Why they cannot be listed, as when the person may not list them.
     Unavailable {

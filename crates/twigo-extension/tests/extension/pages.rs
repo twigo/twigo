@@ -1,10 +1,16 @@
-use serde_json::{Map, Value as Json, json};
+use std::collections::HashMap;
+
+use serde_json::{Value as Json, json};
 use twigo_extension::{Body, Link, Page, Severity, Value};
 
 use crate::widget;
 
 fn page(fields: &str, object: &Json) -> Page {
-    widget(fields).page(object, &Map::new(), "2026-12-26T12:00:00Z".parse().unwrap())
+    widget(fields).page(
+        object,
+        &HashMap::new(),
+        "2026-12-26T12:00:00Z".parse().unwrap(),
+    )
 }
 
 fn sentence(expression: &str, object: &Json) -> Page {
@@ -243,7 +249,7 @@ fn a_chain_of_variables_needs_no_stack_of_its_length() {
             .stack_size(256 * 1024)
             .spawn_scoped(scope, || {
                 let now = "2026-12-26T12:00:00Z".parse().unwrap();
-                kind.page(&json!({}), &Map::new(), now)
+                kind.page(&json!({}), &HashMap::new(), now)
             })
             .unwrap()
             .join()
@@ -363,12 +369,13 @@ fn a_list_that_was_not_read_is_empty() {
         "reads:\n  gadgets: { group: example.com, version: v1, resource: gadgets }\noverview:\n  sentence: \"${lists.gadgets.size()}\"",
     );
     let now = "2026-12-26T12:00:00Z".parse().unwrap();
-    let mut lists = Map::new();
+    let gadgets = [json!({}), json!({})];
+    let mut lists = HashMap::new();
     assert_eq!(
         kind.page(&json!({}), &lists, now).sentence.as_deref(),
         Some("0")
     );
-    lists.insert("gadgets".to_owned(), json!([{}, {}]));
+    lists.insert("gadgets", gadgets.iter().collect());
     assert_eq!(
         kind.page(&json!({}), &lists, now).sentence.as_deref(),
         Some("2")

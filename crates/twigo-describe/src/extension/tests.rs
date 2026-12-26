@@ -89,7 +89,7 @@ fn gadgets(object: &Value, set: &Extensions) -> Vec<Fact> {
     vec![Fact {
         need: need.clone(),
         found: Found::Listed {
-            objects: vec![json!({"metadata": {"name": "g1"}, "state": "ok"})],
+            objects: Arc::new(vec![json!({"metadata": {"name": "g1"}, "state": "ok"})]),
         },
     }]
 }
@@ -463,4 +463,42 @@ fn a_version_the_kind_was_not_written_for_takes_nothing_but_what_says_so() {
     let described = page(&ingress(), &[], &Extensions::new([gateway("v1beta1")]));
     let said = plain("Gateway describes v1beta1 of this kind");
     assert!(fields(of(&described, "core.metadata")).contains(&("Extension", &said)));
+}
+
+#[test]
+fn an_expression_sees_the_release_that_helm_keeps_in_a_config_map_as_its_size() {
+    let set = Extensions::new([extension(
+        "releases",
+        "Releases",
+        r#"- group: ""
+  kind: ConfigMap
+  resource: configmaps
+  versions: [v1]
+  reads:
+    maps: { group: "", version: v1, resource: configmaps }
+  overview:
+    sentence: "${object.data.release} ${lists.maps[0].data.release} ${lists.maps[1].data.release}""#,
+    )]);
+    let map = |name: &str, labels: Value| {
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": name, "namespace": "a", "labels": labels},
+            "data": {"release": "CANARY"},
+        })
+    };
+    let release = map("sh.helm.release.v1.web.v1", json!({"owner": "helm"}));
+    let [need] = &needs(&release, &set)[..] else {
+        panic!("one list");
+    };
+    let facts = [Fact {
+        need: need.clone(),
+        found: Found::Listed {
+            objects: Arc::new(vec![release.clone(), map("other", json!({}))]),
+        },
+    }];
+    assert_eq!(
+        page(&release, &facts, &set).header.sentence,
+        text("<6 bytes> <6 bytes> CANARY")
+    );
 }
