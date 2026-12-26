@@ -1,5 +1,6 @@
 import type { Gvr, Header, ShownUsage } from "@twigo/protocol";
 import type { Tone } from "@twigo/ui";
+import { wordColumn } from "../columns";
 import { verdictOf, type Verdict } from "./verdict";
 import {
   labelsOf,
@@ -8,6 +9,12 @@ import {
   vitalCells,
   type VitalCell,
 } from "./vitalCells";
+
+/** The kinds whose objects always have vitals, though their lists print no health word. */
+const VITALS_ALONE: ReadonlySet<string> = new Set([
+  "apps/daemonsets",
+  "apps/statefulsets",
+]);
 
 export const printedOf =
   (header: Header | undefined) =>
@@ -18,10 +25,10 @@ export const printedOf =
  * What the header and the vitals of an object say, the header the same on
  * every view and the vitals on the Overview: the verdict, from the cells the object printed
  * once it has come, and from the list row until then; the strip, whose places
- * the last object of its kind holds; and whether the third line is drawn: where
- * there is a verdict, a strip or a sentence, the strip's places and whether
- * there is a sentence being the last object's of its kind until the next comes,
- * so that the header does not move meanwhile.
+ * the last object of its kind holds; and whether the third line is drawn:
+ * always for a kind with a health word or vitals, since one that came with the
+ * object would move the actions under a press, and for any other while there is
+ * a sentence, the last object's of its kind until the next comes.
  */
 export function useHeader({
   gvr,
@@ -62,6 +69,9 @@ export function useHeader({
   return {
     verdict,
     strip,
-    line: verdict !== undefined || strip.length > 0 || sentenced,
+    line:
+      (gvr !== undefined && wordColumn(gvr) !== undefined) ||
+      VITALS_ALONE.has(kind) ||
+      sentenced,
   };
 }
