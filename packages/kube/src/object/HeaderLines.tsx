@@ -190,6 +190,14 @@ export function TitleLine({
   );
 }
 
+interface TitleCopiesProps {
+  copies: (box: HTMLElement | null) => void;
+  settled: boolean;
+  kind: string;
+  name: string;
+  generated: number | null;
+}
+
 /**
  * The stages of the first line at their narrowest, which each cut reads its
  * font to draw: drawn again only for another name once every copy is
@@ -197,18 +205,7 @@ export function TitleLine({
  * could not be read waits for one.
  */
 const TitleCopies = memo(
-  function TitleCopies({
-    copies,
-    kind,
-    name,
-    generated,
-  }: {
-    copies: (box: HTMLElement | null) => void;
-    settled: boolean;
-    kind: string;
-    name: string;
-    generated: number | null;
-  }) {
+  function TitleCopies({ copies, kind, name, generated }: TitleCopiesProps) {
     return (
       <div aria-hidden inert ref={copies} className={STAGE_COPIES}>
         {TITLE_STAGES.map((each, index) => (
@@ -433,16 +430,15 @@ const samePlace = (a: Place, b: Place) =>
   a.node === b.node &&
   a.created === b.created;
 
+interface PlaceCopiesProps {
+  copies: (box: HTMLElement | null) => void;
+  settled: boolean;
+  place: Place;
+}
+
 /** The stages of the second line at their narrowest, drawn again as `TitleCopies` is, for another place. */
 const PlaceCopies = memo(
-  function PlaceCopies({
-    copies,
-    place,
-  }: {
-    copies: (box: HTMLElement | null) => void;
-    settled: boolean;
-    place: Place;
-  }) {
+  function PlaceCopies({ copies, place }: PlaceCopiesProps) {
     return (
       <div aria-hidden inert ref={copies} className={STAGE_COPIES}>
         {PLACE_STAGES.map((each, index) => (
