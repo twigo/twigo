@@ -1627,7 +1627,10 @@ fn page_of(
             ..Default::default()
         },
         None,
-        Arc::clone(&kept.last_lines),
+        crate::objects::Lent {
+            last_lines: Arc::clone(&kept.last_lines),
+            ..Default::default()
+        },
         move |batch| sender.send(batch).is_ok(),
     );
     (opened, batches)

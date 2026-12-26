@@ -268,7 +268,7 @@ impl Joined {
         let batcher = Batcher::spawn(
             "list",
             rows,
-            Spec::new("kind-test", query).unwrap(),
+            Spec::new("kind-test", query, None).unwrap(),
             None,
             Some(hub.join(&rows_of(query), through)),
             None,
@@ -283,7 +283,6 @@ impl Joined {
             columns: Vec::new(),
             counts: Vec::new(),
             joined: None,
-            health_unread: None,
             status: None,
             total: 0,
             groups: Vec::new(),

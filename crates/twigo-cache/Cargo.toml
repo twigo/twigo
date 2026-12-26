@@ -40,6 +40,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tower = { workspace = true, optional = true }
 tracing.workspace = true
+twigo-extension.workspace = true
 twigo-ipc.workspace = true
 twigo-kinds.workspace = true
 twigo-kube.workspace = true
@@ -51,6 +52,7 @@ dhat.workspace = true
 fastrand.workspace = true
 http-body.workspace = true
 kube = { workspace = true, features = ["runtime"] }
+semver.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
 tower.workspace = true

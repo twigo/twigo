@@ -132,6 +132,36 @@ async fn a_settings_watch_that_panics_is_followed_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_extensions_watch_that_panics_is_followed_again() {
+    inject::arm("extensions watch", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let test = TestCore::new(dir.path());
+    let folder = test.config_dir().join("extensions/widgets");
+    let (core, windows) = test.start();
+    let window = windows.open("main");
+    let (sent, mut extensions) = mpsc::unbounded_channel();
+    let first = core
+        .follow_extensions(&window, move |read| sent.send(read).is_ok())
+        .await;
+    assert!(first.installed.is_empty());
+
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("extension.yaml"), "title: Widgets").unwrap();
+    assert_eq!(
+        next(&mut extensions).await.installed.len(),
+        1,
+        "the watch started again reads the folder"
+    );
+    assert_eq!(inject::armed("extensions watch"), 0, "it panicked");
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(
+        next(&mut extensions).await.installed.is_empty(),
+        "the new watch"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_kuberc_watch_that_panics_is_followed_again() {
     inject::arm("kuberc watch", 2);
     let dir = tempfile::tempdir().unwrap();

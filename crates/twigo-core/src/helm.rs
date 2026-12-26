@@ -77,6 +77,7 @@ pub(crate) async fn list(
             values: query.values,
             annotated: false,
         },
+        None,
     )?;
     let secrets = hub.rows(secrets(context.clone(), query.namespaces)).await?;
     Ok(Batcher::spawn(

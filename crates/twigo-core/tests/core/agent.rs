@@ -1301,6 +1301,99 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
 }
 
 #[tokio::test]
+async fn an_extension_says_to_an_agent_only_what_is_masked_for_it() {
+    let cluster = Cluster::new();
+    cluster.fake.state().served.insert(
+        "example.com".to_owned(),
+        Group {
+            version: "v1".to_owned(),
+            stale: false,
+            resources: [("widgets", "Widget"), ("gadgets", "Gadget")]
+                .map(|(resource, kind)| (resource.to_owned(), kind.to_owned(), true))
+                .to_vec(),
+            verbs: vec!["get", "list", "watch"],
+        },
+    );
+    let annotations = json!({"kapp.k14s.io/original": "hunter22"});
+    for (resource, kind) in [("widgets", "Widget"), ("gadgets", "Gadget")] {
+        let object = json!({
+            "apiVersion": "example.com/v1",
+            "kind": kind,
+            "metadata": {"name": "w", "namespace": "a", "uid": resource, "annotations": annotations},
+        });
+        cluster.fake.put("example.com", resource, Some("a"), object);
+    }
+    let release = json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "r", "namespace": "a", "uid": "r", "labels": {"owner": "helm"}},
+        "data": {"release": "hunter22"},
+    });
+    cluster.fake.put("", "configmaps", Some("a"), release);
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("settings/extensions/widgets");
+    std::fs::create_dir_all(&folder).unwrap();
+    let extension = r#"title: Widgets
+version: 0.1.0
+twigo: ">=0.1"
+summary: Widgets.
+kinds:
+  - group: example.com
+    kind: Widget
+    resource: widgets
+    versions: [v1]
+    reads:
+      gadgets: { group: example.com, version: v1, resource: gadgets }
+    overview:
+      vitals:
+        - { label: Own, value: "${object.metadata.annotations['kapp.k14s.io/original']}" }
+        - { label: Read, value: "${lists.gadgets[0].metadata.annotations['kapp.k14s.io/original']}" }
+  - group: ""
+    kind: ConfigMap
+    resource: configmaps
+    versions: [v1]
+    overview:
+      vitals:
+        - { label: Release, value: "${object.data.release}" }
+"#;
+    std::fs::write(folder.join("extension.yaml"), extension).unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let agent = agent(&core, mine, 1);
+
+    for (kind, name, labels) in [
+        ("widgets", "w", &["Own", "Read"][..]),
+        ("configmaps", "r", &["Release"]),
+    ] {
+        let described = agent
+            .describe(describe(kind, Some("a"), name))
+            .await
+            .unwrap();
+        let vitals = described.overview["header"]["vitals"].as_array().unwrap();
+        let said: Vec<(&Value, &Value)> = vitals
+            .iter()
+            .map(|vital| (&vital["label"], &vital["value"]["text"]))
+            .collect();
+        let masked: Vec<(Value, Value)> = labels
+            .iter()
+            .map(|label| (json!(label), json!("<8 bytes>")))
+            .collect();
+        assert_eq!(
+            said,
+            masked.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>(),
+            "{kind}"
+        );
+        let text = serde_json::to_string(&described).unwrap();
+        assert!(!text.contains("hunter22"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

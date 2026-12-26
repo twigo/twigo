@@ -386,7 +386,7 @@ fn the_query_cases_pass() {
                     Arc::new(row(case_row, cells, &columns, at))
                 })
                 .collect();
-            let spec = Spec::new(&cases.context, &query);
+            let spec = Spec::new(&cases.context, &query, None);
             if let Some(kind) = case.expect.refused {
                 let error = spec.as_ref().err();
                 if error.map(|error| error.kind) != Some(kind)

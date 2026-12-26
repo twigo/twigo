@@ -110,7 +110,7 @@ impl Rig {
         let store = Store::default();
         store.set_columns(Some(&pod_columns()));
         let feed = store.feed();
-        let view = QueryView::new(Spec::new("kind-test", query).unwrap());
+        let view = QueryView::new(Spec::new("kind-test", query, None).unwrap());
         Self { store, feed, view }
     }
 
@@ -1222,7 +1222,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
         counts
     }
-    let spec = Spec::new("kind-test", query).unwrap();
+    let spec = Spec::new("kind-test", query, None).unwrap();
     let layout = Layout::new(&spec, pod_columns(), false, None);
     let mut kept = Vec::new();
     let mut counts: HashMap<String, u32> = HashMap::new();
@@ -1235,7 +1235,7 @@ fn naive(rows: &HashMap<String, Row>, query: &ListQuery) -> Expected {
         {
             continue;
         }
-        let health = layout.health.and_then(|from| from.own(row));
+        let health = layout.health.as_ref().and_then(|from| from.own(row));
         let joins = Joins {
             health,
             ..Joins::default()
@@ -1575,7 +1575,12 @@ fn random_change_sets(
             for id in window_items(&mirror.items) {
                 let key = id.trim_start_matches("kind-test/");
                 let row = &rows[key];
-                let health = rig.view.layout.health.and_then(|from| from.own(row));
+                let health = rig
+                    .view
+                    .layout
+                    .health
+                    .as_ref()
+                    .and_then(|from| from.own(row));
                 let workload = rig.view.workload_of(row);
                 let joins = Joins {
                     health,
@@ -2005,7 +2010,7 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
             Some(MetricsState::Unavailable),
         ),
     ] {
-        let mut view = QueryView::new(Spec::new("kind-test", &query()).unwrap());
+        let mut view = QueryView::new(Spec::new("kind-test", &query(), None).unwrap());
         view.set_window(0, 100);
         view.set_api(api);
         let connecting = Parts {
@@ -2070,5 +2075,6 @@ fn a_node_list_reads_the_one_scope_of_nodes() {
     assert_eq!(rig.view.wants(true), HashSet::from([Scope::Cluster]));
 }
 
+mod told;
 mod why;
 mod workloads;

@@ -57,7 +57,7 @@ pub(crate) fn describe(input: &Input<'_>) -> Described {
     Described {
         sentence: sentence(input, &restarts),
         vitals: vitals(input, &restarts, crashed(&pod["status"])),
-        explained,
+        explained: explained.into_iter().map(str::to_owned).collect(),
         node: text(&spec["nodeName"]),
         metadata: metadata.0,
         findings,

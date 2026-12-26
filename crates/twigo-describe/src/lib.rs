@@ -13,6 +13,8 @@
 //! trees. A describer may need other objects, such as a
 //! Deployment its ReplicaSets: it names them, and twigo-core lists and
 //! follows them while the Overview is shown.
+//!
+//! The extensions in use add to the page of the kinds they speak of, and take nothing from it.
 
 mod batch;
 mod changes;
@@ -20,6 +22,7 @@ mod containers;
 mod crash;
 mod data;
 mod events;
+mod extension;
 mod header;
 mod layout;
 mod metadata;
@@ -37,6 +40,7 @@ mod workloads;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use twigo_extension::Extensions;
 pub use twigo_ipc::Printed;
 use twigo_ipc::{
     Block, Condition, EventList, Field, Finding, Header, Overview, Section, Span, Tone,
@@ -50,6 +54,7 @@ use show::{Summary, named};
 pub use crash::{failing_pods, running_pods};
 pub use data::withheld;
 pub use events::{event, newest_first, newness};
+pub use extension::{kinds, speaking};
 pub use pod::exited;
 pub use show::{counted, section};
 pub use usage::{Figures, Subject, Used, absent, usage, waiting};
@@ -61,7 +66,7 @@ pub struct Input<'a> {
     /// The server's printer columns for it, Name, Namespace and Age left out.
     pub printed: &'a [Printed],
     pub events: &'a EventList,
-    /// The objects its describer [`needs`], each once it is listed.
+    /// The objects it [`needs`], each once it is listed.
     pub facts: &'a [Fact],
     /// The pods of its namespace by controller, those that fail or wait and for a Deployment's page
     /// the uids of the others, once the page reads them; none until it does, or where it cannot,
@@ -71,6 +76,10 @@ pub struct Input<'a> {
     /// ReplicaSets that say whose they are: the refusal's message, which the Diagnostics leave out
     /// where a need the describer prints says the same.
     pub pods_unread: Option<&'a str>,
+    /// The extensions in use.
+    pub extensions: &'a Extensions,
+    /// The time the extensions' expressions see as `now`.
+    pub now: jiff::Timestamp,
 }
 
 /// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
@@ -145,7 +154,7 @@ pub(crate) struct Described {
     pub vitals: Vec<Vital>,
     /// The condition types whose cause its findings say in their own words,
     /// which the layout does not take as stated by any finding.
-    pub explained: Vec<&'static str>,
+    pub explained: Vec<String>,
     pub node: Option<String>,
     /// Rows for the Metadata section, after the object's age.
     pub metadata: Vec<Field>,
@@ -274,8 +283,19 @@ const DESCRIBERS: &[Describer] = &[
     },
 ];
 
-/// The objects the describer of `object`'s kind reads besides it.
-pub fn needs(object: &Value) -> Vec<Need> {
+/// The objects that the describer of `object`'s kind and the pages of `extensions` read besides
+/// it, each once.
+pub fn needs(object: &Value, extensions: &Extensions) -> Vec<Need> {
+    let mut needs = describer_needs(object);
+    for need in extension::needs(object, extensions) {
+        if !needs.contains(&need) {
+            needs.push(need);
+        }
+    }
+    needs
+}
+
+fn describer_needs(object: &Value) -> Vec<Need> {
     describer(object).map_or_else(Vec::new, |describer| (describer.needs)(object))
 }
 
@@ -289,24 +309,45 @@ pub fn describe(input: Input<'_>) -> Overview {
     let object = input.object;
     let found = describer(object);
     let layout = found.map_or(&layout::OTHER, |found| found.layout);
+    let mut spoken = extension::spoken(&input);
     let described = match found {
         Some(describer) => (describer.describe)(&input),
-        None => Described {
-            sections: generic(object, input.printed),
-            ..Described::default()
-        },
+        None => {
+            let printed = if spoken.tells { &[] } else { input.printed };
+            Described {
+                sections: generic(object, printed, std::mem::take(&mut spoken.unwritten)),
+                ..Described::default()
+            }
+        }
     };
     let Described {
-        findings,
+        mut findings,
         sections: mut own,
-        sentence,
+        mut sentence,
         leads,
-        vitals,
-        explained,
+        mut vitals,
+        mut explained,
         node,
-        metadata,
+        mut metadata,
         labels_apart,
     } = described;
+    let mut added = spoken.described;
+    if !leads {
+        sentence = header::sentence(&findings, sentence);
+    }
+    if sentence.is_empty() {
+        sentence = if added.sentence.is_empty() {
+            header::sentence(&added.findings, Vec::new())
+        } else {
+            added.sentence
+        };
+    }
+    let worst_own = layout::worst(&findings);
+    let own_found = findings.len();
+    findings.append(&mut added.findings);
+    vitals.append(&mut added.vitals);
+    explained.append(&mut added.explained);
+    metadata.append(&mut spoken.unwritten);
     let worst = layout::worst(&findings);
     let mut sections = Vec::new();
     let mut triage = Vec::new();
@@ -335,23 +376,41 @@ pub fn describe(input: Input<'_>) -> Overview {
             ..section("core.diagnostics", "Diagnostics", triage)
         });
     }
-    let first = own.first().map(|first| first.id.clone());
+    // What the extensions tell of a kind without a describer comes first.
+    let told_first = found.is_none() && spoken.tells;
+    let first = added
+        .sections
+        .first()
+        .filter(|_| told_first)
+        .or(own.first())
+        .map(|first| first.id.clone());
     if layout.order.is_empty()
         && own.iter().all(|section| section.tone.is_none())
-        && let (Some(section), Some(finding)) = (own.first_mut(), findings.first())
+        && let (Some(section), Some(finding)) = (own.first_mut(), findings[..own_found].first())
     {
-        section.tone = worst;
+        section.tone = worst_own;
         section.summary = named(finding);
     }
     let mut own = own.into_iter();
-    if layout.order.is_empty() {
+    if layout.order.is_empty() && !told_first {
         sections.extend(own.next());
     }
-    sections.extend(conditions(object, layout, !findings.is_empty(), &explained));
+    let said = (spoken.states.as_slice(), spoken.bad_when_true.as_slice());
+    sections.extend(conditions(object, layout, own_found > 0, &explained, said));
     sections.extend(own);
     sections.push(events::section(input.events));
     sections.push(metadata::section(object, metadata, labels_apart));
     layout.arrange(&mut sections);
+    extension::distinct(&mut added.sections, &sections);
+    let at = if told_first {
+        usize::from(sections.first().is_some_and(|s| s.id == "core.diagnostics"))
+    } else {
+        let last = sections
+            .iter()
+            .rposition(|s| !matches!(s.id.as_str(), "core.events" | "core.metadata"));
+        last.map_or(0, |last| last + 1)
+    };
+    sections.splice(at..at, added.sections);
     layout.settle(&mut sections, first.as_deref());
     Overview {
         header: Header {
@@ -360,11 +419,7 @@ pub fn describe(input: Input<'_>) -> Overview {
             created: text(&object["metadata"]["creationTimestamp"]),
             generated: None,
             printed: input.printed.to_vec(),
-            sentence: if leads {
-                sentence
-            } else {
-                header::sentence(&findings, sentence)
-            },
+            sentence,
             vitals,
         },
         sections,
@@ -375,7 +430,7 @@ pub fn describe(input: Input<'_>) -> Overview {
 /// with `message`, as a Deployment's Rollout says of its ReplicaSets; the needs read beside the
 /// pods are printed only with them.
 fn refused(object: &Value, facts: &[Fact], message: &str) -> bool {
-    let printed = needs(object);
+    let printed = describer_needs(object);
     facts
         .iter()
         .filter(|fact| printed.contains(&fact.need))
@@ -398,27 +453,27 @@ pub(crate) fn printed<'a>(printed: &'a [Printed], column: &str) -> Option<&'a st
         .map(|cell| cell.value.as_str())
 }
 
-/// For a kind without a describer: what the server prints for it, then its
-/// spec, its other fields and its status, as kubectl's generic describer
-/// shows the whole object.
-fn generic(object: &Value, printed: &[Printed]) -> Vec<Section> {
+/// For a kind without a describer: what the server prints for it and `more` rows with that,
+/// then its spec, its other fields and its status, as kubectl's generic describer shows the
+/// whole object.
+fn generic(object: &Value, printed: &[Printed], more: Vec<Field>) -> Vec<Section> {
     let mut sections = Vec::new();
-    if !printed.is_empty() {
+    let fields: Vec<Field> = printed
+        .iter()
+        .map(|cell| Field {
+            default: false,
+            label: cell.column.clone(),
+            value: Shown::Text {
+                text: cell.value.clone(),
+            },
+        })
+        .chain(more)
+        .collect();
+    if !fields.is_empty() {
         sections.push(section(
             "core.summary",
             "Summary",
-            vec![Block::Fields {
-                fields: printed
-                    .iter()
-                    .map(|cell| Field {
-                        default: false,
-                        label: cell.column.clone(),
-                        value: Shown::Text {
-                            text: cell.value.clone(),
-                        },
-                    })
-                    .collect(),
-            }],
+            vec![Block::Fields { fields }],
         ));
     }
     let fields = object.as_object();
@@ -496,28 +551,37 @@ const STATES: &[&str] = &[
     "NamespaceFinalizersRemaining",
 ];
 
+/// The object's conditions, read by the core's lists of types and by `states` and
+/// `bad_when_true` of the extensions.
 fn conditions(
     object: &Value,
     layout: &Layout,
     findings: bool,
-    explained: &[&str],
+    explained: &[String],
+    (states, bad_when_true): (&[String], &[String]),
 ) -> Option<Section> {
     let finished = !layout.follows.is_empty()
         && matches!(
             object["status"]["phase"].as_str(),
             Some("Succeeded" | "Failed")
         );
-    let state = |kind: &str| STATES.contains(&kind) || (finished && layout.follows.contains(&kind));
+    let listed = |list: &[String], kind: &str| list.iter().any(|listed| listed == kind);
+    let state = |kind: &str| {
+        STATES.contains(&kind)
+            || listed(states, kind)
+            || (finished && layout.follows.contains(&kind))
+    };
     let conditions: Vec<Condition> = object["status"]["conditions"]
         .as_array()?
         .iter()
         .filter_map(|condition| {
             let kind = condition["type"].as_str()?.to_owned();
             let status = condition["status"].as_str().unwrap_or("Unknown").to_owned();
-            let bad_when_true = match layout.good_when_true {
-                Some(good) => !good(&kind),
-                None => TRUE_IS_BAD.contains(&kind.as_str()),
-            };
+            let bad_when_true = listed(bad_when_true, &kind)
+                || match layout.good_when_true {
+                    Some(good) => !good(&kind),
+                    None => TRUE_IS_BAD.contains(&kind.as_str()),
+                };
             let tone = match (status.as_str(), bad_when_true) {
                 _ if state(&kind) => Tone::Neutral,
                 ("True", false) | ("False", true) => Tone::Success,
@@ -527,7 +591,7 @@ fn conditions(
             };
             Some(Condition {
                 explained: layout::wrong(tone).is_some()
-                    && (explained.contains(&kind.as_str())
+                    && (listed(explained, &kind)
                         || (findings && layout.explains.contains(&kind.as_str()))),
                 kind,
                 status,

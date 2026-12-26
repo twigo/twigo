@@ -87,7 +87,7 @@ fn the_window_asks_about_its_pods_top_first_and_says_what_is_read_as_it_comes() 
 fn an_event_that_warns_is_lined_and_asks_about_no_pod() {
     let mut events = annotated();
     events.gvr.resource = "events".to_owned();
-    let mut view = QueryView::new(Spec::new("kind-test", &events).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", &events, None).unwrap());
     let told = Told::default();
     view.reasons_from(Box::new(told.clone()));
     let mut warning = pod("a", "api.1", "", "");
@@ -253,7 +253,7 @@ fn owning(resource: &str) -> QueryView {
     query.gvr.group = "apps".to_owned();
     query.gvr.resource = resource.to_owned();
     query.namespaces = vec!["a".to_owned()];
-    let mut view = QueryView::new(Spec::new("kind-test", &query).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", &query, None).unwrap());
     view.joining();
     view.set_window(0, 10);
     view

@@ -94,7 +94,7 @@ fn a_row_is_sent_again_as_the_pods_it_wants_change_though_its_health_stays() {
     let mut deployments = query();
     deployments.gvr.group = "apps".to_owned();
     deployments.gvr.resource = "deployments".to_owned();
-    let mut view = QueryView::new(Spec::new("kind-test", &deployments).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", &deployments, None).unwrap());
     view.joining();
     let pods = |statuses: &[&str]| -> Vec<Arc<Row>> {
         let named = statuses.iter().enumerate();
@@ -406,7 +406,7 @@ fn anew(
     replica_sets: &HashMap<String, Arc<Row>>,
     usage: &HashMap<String, (i64, i64)>,
 ) -> Mirror {
-    let mut view = QueryView::new(Spec::new("kind-test", query).unwrap());
+    let mut view = QueryView::new(Spec::new("kind-test", query, None).unwrap());
     view.set_api(served());
     view.set_window(window.0, window.1);
     if view.reads_join() {

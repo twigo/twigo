@@ -2043,7 +2043,11 @@ export type ObjectRef = {
 /**
  * Empty for the core group.
  */
-group: string, version: string, kind: string, 
+group: string, 
+/**
+ * Empty in a link an extension makes, which names a kind at no version.
+ */
+version: string, kind: string, 
 /**
  * The namespace of the object that points at it, which the webview
  * drops when discovery says the kind is cluster-scoped.

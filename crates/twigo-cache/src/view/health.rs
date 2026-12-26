@@ -2,11 +2,13 @@
 //! say it, and for the kinds that own pods from the pods of the row's workload, which their list
 //! joins: `failing` where one fails, `pending` where one waits or the row says that pods are
 //! short, else `healthy`; none in a namespace whose pods the cluster refused where the row's own
-//! columns say none.
+//! columns say none. A kind the core has no rule for takes an extension's, where one says it.
 
 use std::sync::Arc;
 
-use twigo_ipc::{PodCounts, PodsJoin, RowHealth};
+use serde_json::Value;
+use twigo_extension::{Health, Kind};
+use twigo_ipc::{HealthUnread, PodCounts, PodsJoin, RowHealth};
 
 use super::QueryView;
 use crate::hub::{Delta, JoinRead};
@@ -17,7 +19,7 @@ use crate::table::{Cell, Column, ColumnKind, Row};
 const TYPE: &str = "Type";
 
 /// What the rows of a resource say of their health.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum Rule {
     /// A pod's Status, Ready and readiness gates say it.
     Pod,
@@ -31,6 +33,8 @@ pub(super) enum Rule {
     /// The pods the list joins say it, and the row how many it wants, and how many are ready, of
     /// which some kinds count a pod that stops.
     Wants { wanted: Wanted, stopping: bool },
+    /// An extension says it, of a kind the core has no rule for.
+    Told(Arc<Kind>),
 }
 
 /// Where a row says how many pods it wants and how many of them are ready.
@@ -81,7 +85,7 @@ pub(super) fn rule(group: &str, resource: &str) -> Option<Rule> {
     RULES
         .iter()
         .find(|(of, plural, _)| *of == group && *plural == resource)
-        .map(|(_, _, rule)| *rule)
+        .map(|(_, _, rule)| rule.clone())
 }
 
 fn node(status: &str) -> RowHealth {
@@ -112,7 +116,7 @@ fn event(kind: &str) -> RowHealth {
 }
 
 /// Where the health of a list's rows comes from, resolved against the server's columns.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum HealthFrom {
     Pod(PodCells),
     Cell {
@@ -121,15 +125,20 @@ pub(super) enum HealthFrom {
         second_line: bool,
     },
     Joined,
+    /// An extension's rule over the cells of these columns, each under its name.
+    Told {
+        kind: Arc<Kind>,
+        cells: Arc<[(Box<str>, usize)]>,
+    },
 }
 
 impl HealthFrom {
     /// None where the list has no Health column: a list with a `rule` of its own has one where
     /// the server has the rule's column; any other one where it reads the pods it joins, or
     /// without them where its rows say how many are ready of how many are wanted, as `counted`
-    /// says.
+    /// says; and one that joins none where an extension tells its health, once it has columns.
     pub(super) fn of(
-        rule: Option<Rule>,
+        rule: Option<&Rule>,
         server: &[Column],
         joins: Option<&PodsJoin>,
         counted: bool,
@@ -144,7 +153,7 @@ impl HealthFrom {
                 text(STATUS)?;
                 Some(HealthFrom::Pod(PodCells::of(server)))
             }
-            Some(Rule::Cell {
+            Some(&Rule::Cell {
                 column,
                 health,
                 second_line,
@@ -153,26 +162,126 @@ impl HealthFrom {
                 health,
                 second_line,
             }),
-            Some(Rule::Wants { .. }) | None => match joins? {
-                _ if server.is_empty() => None,
-                PodsJoin::Read | PodsJoin::RefusedIn { .. } => Some(HealthFrom::Joined),
-                PodsJoin::PastShare | PodsJoin::Refused { .. } => {
+            _ if server.is_empty() => None,
+            Some(Rule::Wants { .. } | Rule::Told(_)) | None => match (joins, rule) {
+                (Some(PodsJoin::Read | PodsJoin::RefusedIn { .. }), _) => Some(HealthFrom::Joined),
+                (Some(PodsJoin::PastShare | PodsJoin::Refused { .. }), _) => {
                     counted.then_some(HealthFrom::Joined)
                 }
+                (None, Some(Rule::Told(kind))) => Some(HealthFrom::Told {
+                    kind: Arc::clone(kind),
+                    cells: named(server),
+                }),
+                (None, _) => None,
             },
         }
     }
 
-    /// The health that the row's own cells say; none where they do not say it.
-    pub(super) fn own(self, row: &Row) -> Option<RowHealth> {
+    /// The health that the row's own cells say; none where they do not say it, and for an
+    /// extension's rule, which may fail and is asked as the row is placed.
+    pub(super) fn own(&self, row: &Row) -> Option<RowHealth> {
         match self {
             HealthFrom::Pod(cells) => cells.health(row),
-            HealthFrom::Cell { at, health, .. } => match row.cells.get(at) {
+            HealthFrom::Cell { at, health, .. } => match row.cells.get(*at) {
                 Some(Cell::Text(text)) => Some(health(text)),
                 _ => None,
             },
-            HealthFrom::Joined => None,
+            HealthFrom::Joined | HealthFrom::Told { .. } => None,
         }
+    }
+}
+
+/// The cells an extension's rule sees, by their columns' names: all the server prints but those
+/// that print an age.
+fn named(server: &[Column]) -> Arc<[(Box<str>, usize)]> {
+    server
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| {
+            !matches!(column.kind, ColumnKind::Age | ColumnKind::Annotation)
+                && !column.prints_duration
+        })
+        .map(|(at, column)| (column.name.clone(), at))
+        .collect()
+}
+
+/// What an extension's rule came to on the rows the view holds.
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    /// The rows it told no health of.
+    unread: u32,
+    /// Why, of one of them.
+    message: Option<String>,
+    /// It ran out of its budget, so it is asked of no further row.
+    spent: bool,
+}
+
+impl Told {
+    pub(super) fn ask(
+        &mut self,
+        kind: &Kind,
+        cells: &[(Box<str>, usize)],
+        row: &Row,
+    ) -> Option<RowHealth> {
+        if !self.spent {
+            let values: Vec<Value> = cells
+                .iter()
+                .map(|&(_, at)| row.cells.get(at).map_or(Value::Null, json))
+                .collect();
+            let named = cells.iter().map(|(name, _)| &**name).zip(&values);
+            match kind.health(named) {
+                Ok(health) => {
+                    return Some(match health {
+                        Health::Failing => RowHealth::Failing,
+                        Health::Pending => RowHealth::Pending,
+                        Health::Healthy => RowHealth::Healthy,
+                        Health::Finished => RowHealth::Finished,
+                    });
+                }
+                Err(fault) if fault.spent => {
+                    self.spent = true;
+                    self.message = Some(format!(
+                        "{}; Twigo asks no further row until the extension changes",
+                        fault.message
+                    ));
+                }
+                Err(fault) => {
+                    self.message.get_or_insert(fault.message);
+                }
+            }
+        }
+        None
+    }
+
+    /// Takes back a row it told no health of.
+    pub(super) fn forget_one(&mut self) {
+        self.unread -= 1;
+        if self.unread == 0 && !self.spent {
+            self.message = None;
+        }
+    }
+
+    /// Takes back every row, to count them as they are placed again.
+    pub(super) fn clear(&mut self) {
+        self.unread = 0;
+    }
+
+    /// Forgets why, as the rows it was said of go, unless the rule ran out.
+    pub(super) fn forget_why(&mut self) {
+        if !self.spent {
+            self.message = None;
+        }
+    }
+}
+
+/// A cell as an extension's expressions see it, an empty one as `null`.
+fn json(cell: &Cell) -> Value {
+    match cell {
+        Cell::Bool(value) => (*value).into(),
+        Cell::Int(value) => (*value).into(),
+        Cell::Number(value) => (*value).into(),
+        Cell::Text(text) if !text.is_empty() => Value::String(text.to_string()),
+        Cell::Text(_) | Cell::Null | Cell::Age => Value::Null,
     }
 }
 
@@ -230,8 +339,57 @@ impl QueryView {
         self.pods.as_ref().map(|pods| &pods.state)
     }
 
+    /// Takes the rule that the extensions in use give the list's rows, where it is another one
+    /// and the core has none for them: every row's health is told anew, and the Health column
+    /// comes or goes with it.
+    pub fn told_by(&mut self, kind: Option<Arc<Kind>>) {
+        let same = match (&self.spec.health, &kind) {
+            (Some(Rule::Told(held)), Some(kind)) => Arc::ptr_eq(held, kind),
+            (Some(Rule::Told(_)), None) => false,
+            (Some(_), _) => true,
+            (None, kind) => kind.is_none(),
+        };
+        if same {
+            return;
+        }
+        self.spec.health = kind.map(Rule::Told);
+        self.told = Told::default();
+        for tracked in self.rows.values_mut() {
+            tracked.told = false;
+        }
+        self.dirty = true;
+        self.rebuild();
+    }
+
+    /// What the extension's rule could not tell, none where it told every row.
+    pub(super) fn health_unread(&self) -> Option<HealthUnread> {
+        let Some(Rule::Told(kind)) = &self.spec.health else {
+            return None;
+        };
+        (self.told.unread > 0).then(|| HealthUnread {
+            rows: self.told.unread,
+            extension: kind.extension_title.to_string(),
+            message: self.told.message.clone().unwrap_or_default(),
+        })
+    }
+
+    /// The health of a row as it is placed, and whether an extension's rule answered it. The
+    /// rule is asked once of a row: `answered` is what it said of one that is placed again.
+    pub(super) fn placed_health(
+        &mut self,
+        row: &Row,
+        answered: Option<Option<RowHealth>>,
+    ) -> (Option<RowHealth>, bool) {
+        let Some(HealthFrom::Told { kind, cells }) = &self.layout.health else {
+            return (self.health_of(row), false);
+        };
+        let health = answered.unwrap_or_else(|| self.told.ask(kind, cells, row));
+        self.told.unread += u32::from(health.is_none());
+        (health, true)
+    }
+
     pub(super) fn health_of(&self, row: &Row) -> Option<RowHealth> {
-        let from = self.layout.health?;
+        let from = self.layout.health.as_ref()?;
         let HealthFrom::Joined = from else {
             return from.own(row);
         };
@@ -266,7 +424,7 @@ impl QueryView {
             Some(HealthFrom::Joined) => {
                 self.standing(row).is_some() || self.short_of_read_pods(row)
             }
-            None => false,
+            Some(HealthFrom::Told { .. }) | None => false,
         }
     }
 
@@ -417,7 +575,7 @@ impl QueryView {
         };
         let row = Arc::clone(&tracked.row);
         let sample = self.remove(key);
-        self.insert(row, sample);
+        self.insert(row, sample, None);
         self.dirty = true;
     }
 }

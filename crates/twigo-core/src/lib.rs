@@ -19,6 +19,7 @@ mod connections;
 mod delete;
 mod drafts;
 mod errors;
+mod extensions;
 mod follow;
 mod forward;
 mod grants;
@@ -49,7 +50,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use jiff::Timestamp;
 use tokio::sync::watch;
-use twigo_cache::batcher::Batcher;
+use twigo_cache::batcher::{Batcher, Extended};
 use twigo_cache::discovery::{Followed, Followers};
 use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat, Through};
 use twigo_cache::metrics::{Kind, Opening, Poller};
@@ -90,6 +91,7 @@ use bus::{Bus, ContextClients};
 use catalog::Catalog;
 use connections::Connections;
 pub use drafts::Kept;
+use extensions::UserExtensions;
 use forward::Forwards;
 use objects::{Opened, Target};
 use proxy::Proxy;
@@ -116,6 +118,8 @@ pub struct Core {
     state: State,
     /// The person's settings files.
     user_files: Arc<UserFiles>,
+    /// The extensions of the person's folder.
+    extensions: Arc<UserExtensions>,
     catalog: Catalog,
     connections: Connections,
     trust: Trust,
@@ -258,6 +262,7 @@ impl Core {
         let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
         let user_files = UserFiles::open(config.to_owned());
+        let extensions = UserExtensions::open(config.join("extensions"));
         let catalog = Catalog::default();
         let (policy, steward) = Policy::new(
             PolicyFile::read(policy_file),
@@ -306,6 +311,7 @@ impl Core {
                 discovery,
                 state,
                 user_files,
+                extensions,
                 catalog,
                 connections: Connections::default(),
                 trust: Trust::open(data.join("trust.json")),
@@ -813,7 +819,11 @@ impl Core {
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
         let context = self.context(&query.space)?;
-        let spec = Spec::new(&context, &query)?;
+        let mut extended = Extended {
+            set: self.extensions.subscribe(),
+            gvr: query.gvr.clone(),
+        };
+        let spec = Spec::new(&context, &query, extended.rule())?;
         let metrics = spec
             .metrics()
             .map(|kind| self.metrics_opening(&context, kind));
@@ -829,16 +839,21 @@ impl Core {
         let query = rows_of(context, query);
         let rows = self.hub.rows(query.clone()).await?;
         let join = through.map(|through| self.hub.join(&query, through));
-        window.keep(Batcher::spawn(
-            "list", rows, spec, metrics, join, reasons, send,
-        ))
+        let list = Batcher::spawn("list", rows, spec, metrics, join, reasons, send);
+        list.follow(extended);
+        window.keep(list)
     }
 
     /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).
     pub async fn list_query(&self, request: FirstRows) -> Result<ListedRows, IpcError> {
         let FirstRows { query, rows } = request;
         let context = self.context(&query.space)?;
-        let spec = Spec::new(&context, &query)?;
+        let gvr = &query.gvr;
+        let told = self
+            .extensions
+            .current()
+            .health(&gvr.group, &gvr.resource, &gvr.version);
+        let spec = Spec::new(&context, &query, told)?;
         once::read(&self.hub, rows_of(context, query), spec, rows).await
     }
 
@@ -952,7 +967,10 @@ impl Core {
             object,
             request.parts,
             metrics,
-            Arc::clone(&self.last_lines),
+            objects::Lent {
+                last_lines: Arc::clone(&self.last_lines),
+                extensions: self.extensions.subscribe(),
+            },
             send,
         ))
     }
@@ -1262,6 +1280,12 @@ impl Core {
         let core = Arc::clone(self);
         supervisor.thread("settings watch", move || {
             core.user_files.watch(&core.reporter);
+            true
+        });
+        self.extensions.watch(&self.reporter);
+        let core = Arc::clone(self);
+        supervisor.thread("extensions watch", move || {
+            core.extensions.watch(&core.reporter);
             true
         });
         supervisor

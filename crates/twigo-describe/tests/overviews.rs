@@ -9,6 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use twigo_describe::{Controlled, Fact, Found, Input, Printed, describe, withheld};
+use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Replicas, RevisionPods, Section, Span, Tone, Value as Shown,
@@ -24,6 +25,8 @@ struct Recorded {
     #[serde(default)]
     pods: Vec<Controlled>,
 }
+
+const NOW: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
 fn recorded() -> BTreeMap<String, Recorded> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -57,6 +60,8 @@ fn described() -> BTreeMap<String, Overview> {
                 facts: &recorded.facts,
                 pods: &recorded.pods,
                 pods_unread: None,
+                extensions: &Extensions::default(),
+                now: NOW,
             });
             (name, overview)
         })
@@ -184,6 +189,8 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         facts: &[],
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -207,6 +214,8 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             facts: &[],
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -367,7 +376,10 @@ fn the_events_that_say_a_deployments_pods_back_off_are_a_need_of_a_reader_of_its
             .map(|need| need.resource.resource)
             .collect()
     };
-    assert_eq!(resources(twigo_describe::needs(&object)), ["replicasets"]);
+    assert_eq!(
+        resources(twigo_describe::needs(&object, &Extensions::default())),
+        ["replicasets"]
+    );
     assert_eq!(resources(twigo_describe::pod_needs(&object)), ["events"]);
     assert!(twigo_describe::pod_needs(&recorded_object("pod-pending")).is_empty());
 }
@@ -613,6 +625,8 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         facts: &[],
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
@@ -1168,6 +1182,8 @@ fn a_workload_whose_pods_were_not_read_says_so_in_its_diagnostics() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: Some("You may not list pods."),
+            extensions: &Extensions::default(),
+            now: NOW,
         });
         assert_eq!(
             shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1190,6 +1206,8 @@ fn a_refusal_a_need_already_says_is_not_said_again_as_the_pods_not_read() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: Some(pods_unread),
+            extensions: &Extensions::default(),
+            now: NOW,
         })
     };
 
@@ -1229,6 +1247,8 @@ fn a_refusal_only_the_back_off_events_carry_is_still_said_as_the_pods_not_read()
         facts: &recorded.facts,
         pods: &[],
         pods_unread: Some(message),
+        extensions: &Extensions::default(),
+        now: NOW,
     });
     assert_eq!(
         shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1577,6 +1597,8 @@ fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
         facts: &recorded.facts,
         pods,
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
     })
 }
 
@@ -1603,6 +1625,8 @@ fn edited_from(recorded: Recorded) -> Overview {
         facts: &recorded.facts,
         pods: &recorded.pods,
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
     })
 }
 
@@ -2750,7 +2774,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
     let replica_set = recorded.object["metadata"]["ownerReferences"][0]["name"]
         .as_str()
         .unwrap();
-    let [need] = &twigo_describe::needs(&recorded.object)[..] else {
+    let [need] = &twigo_describe::needs(&recorded.object, &Extensions::default())[..] else {
         panic!("one need");
     };
     assert_eq!(
@@ -2772,6 +2796,8 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             facts: &facts,
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2806,7 +2832,9 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
         described["pod-pending"].header.owner.is_none(),
         "a pod that nothing controls"
     );
-    assert!(twigo_describe::needs(&recorded_object("pod-pending")).is_empty());
+    assert!(
+        twigo_describe::needs(&recorded_object("pod-pending"), &Extensions::default()).is_empty()
+    );
     let replica = described["replicaset"].header.owner.as_ref().unwrap();
     assert_eq!(
         (replica.kind.as_str(), replica.name.as_str()),
@@ -2822,7 +2850,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         "apiVersion": "batch/v1", "kind": "Job", "name": "report-29",
         "uid": "job-uid", "controller": true,
     }]);
-    let [need] = &twigo_describe::needs(&recorded.object)[..] else {
+    let [need] = &twigo_describe::needs(&recorded.object, &Extensions::default())[..] else {
         panic!("one need");
     };
     assert_eq!(
@@ -2854,6 +2882,8 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         facts: &facts,
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -4113,6 +4143,8 @@ fn events_say_none_only_once_they_are_listed() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
         });
         summary(&overview, "core.events")
     };

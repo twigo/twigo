@@ -179,7 +179,7 @@ async fn fresh(clients: &Arc<Clients>, context: &str, query: &ListQuery) -> Vec<
     let hub = Hub::new(connect(clients));
     let mut rows = hub.rows(hub_query(context)).await.unwrap();
     let listed = rows.whole().await.expect("a fresh list");
-    let mut view = QueryView::new(Spec::new(context, query).unwrap());
+    let mut view = QueryView::new(Spec::new(context, query, None).unwrap());
     view.set_window(0, PODS);
     view.apply(Delta::Reset {
         rows: listed,
@@ -261,7 +261,7 @@ async fn under_churn(path: &std::ffi::OsStr, context: &str, clients: &Arc<Client
     let batcher = Batcher::spawn(
         "list",
         hub.rows(hub_query(context)).await.unwrap(),
-        Spec::new(context, &query(context)).unwrap(),
+        Spec::new(context, &query(context), None).unwrap(),
         None,
         None,
         None,

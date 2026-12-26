@@ -569,6 +569,7 @@ pub struct ObjectEvent {
 pub struct ObjectRef {
     /// Empty for the core group.
     pub group: String,
+    /// Empty in a link an extension makes, which names a kind at no version.
     pub version: String,
     pub kind: String,
     /// The namespace of the object that points at it, which the webview

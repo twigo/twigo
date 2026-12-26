@@ -47,6 +47,7 @@ percent-encoding.workspace = true
 rcgen.workspace = true
 regex.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_json_path.workspace = true
@@ -61,6 +62,7 @@ twigo-apply.workspace = true
 twigo-cache.workspace = true
 twigo-describe.workspace = true
 twigo-env.workspace = true
+twigo-extension.workspace = true
 twigo-helm.workspace = true
 twigo-ipc.workspace = true
 twigo-keyboard.workspace = true

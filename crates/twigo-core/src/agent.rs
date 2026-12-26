@@ -707,7 +707,7 @@ impl Agent {
         let json = self
             .run(move || {
                 let mut json = parsed(json.get())?;
-                twigo_redact::mask_for_agent(&mut json);
+                mask(&mut json);
                 Ok::<_, IpcError>(json)
             })
             .await?;
@@ -717,7 +717,8 @@ impl Agent {
                 None => None,
             }
         };
-        let mut needs = twigo_describe::needs(&json);
+        let extensions = self.core.extensions.current();
+        let mut needs = twigo_describe::needs(&json, &extensions);
         let history = revisions::source(&json);
         if let Some(need) = history.as_ref().filter(|need| !needs.contains(need)) {
             needs.push(need.clone());
@@ -732,9 +733,13 @@ impl Agent {
                 .map(|(need, read)| Fact {
                     need,
                     found: match read {
-                        Ok(read) => Found::Listed {
-                            objects: objects::by_name(values(read)),
-                        },
+                        Ok(read) => {
+                            let mut objects = values(read);
+                            objects.iter_mut().for_each(mask);
+                            Found::Listed {
+                                objects: objects::by_name(objects),
+                            }
+                        }
                         Err(error) => Found::Unavailable {
                             message: error.message,
                         },
@@ -742,7 +747,8 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let mut overview = objects::overview(&json, &printed, &events, &facts, &[], None);
+            let mut overview =
+                objects::overview(&json, &printed, &events, &facts, &[], None, &extensions);
             let listed = facts.iter().find_map(|fact| match &fact.found {
                 Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
                 _ => None,
@@ -1603,6 +1609,16 @@ fn values(objects: Vec<Object>) -> Vec<Value> {
         .iter()
         .filter_map(|object| serde_json::from_str(object.json.get()).ok())
         .collect()
+}
+
+/// Masks what the describer reads of `object` for an agent: an extension's expressions print
+/// what they see, the release of a ConfigMap that Helm keeps one in among it.
+fn mask(object: &mut Value) {
+    if twigo_redact::holds_helm_release(object) {
+        *object = twigo_redact::for_agent(object.take());
+    } else {
+        twigo_redact::mask_for_agent(object);
+    }
 }
 
 /// The events read as the object page lists them, newest first.

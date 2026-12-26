@@ -105,6 +105,7 @@ pub(crate) enum Follows {
     UserFile(UserFile),
     Settings,
     Keybindings,
+    Extensions,
 }
 
 /// Ends a follower as it drops: what a page holds of each, of the turn of

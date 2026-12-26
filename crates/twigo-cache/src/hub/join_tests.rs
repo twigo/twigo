@@ -131,7 +131,7 @@ async fn a_replica_set_whose_row_changes_while_a_batch_reads_it_takes_its_health
             hub: hub.clone(),
             late: Arc::clone(&late),
         },
-        Spec::new("kind-test", &query).unwrap(),
+        Spec::new("kind-test", &query, None).unwrap(),
         None,
         Some(hub.join(&rows, Through::Itself)),
         None,

@@ -5,11 +5,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
+use jiff::Timestamp;
 use serde_json::Value;
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
 use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
@@ -21,6 +25,7 @@ use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_describe::{
     Controlled, Fact, Found, Input, Need, Printed, Unwell, absent, usage, waiting,
 };
+use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, Usage, ViewState,
@@ -53,6 +58,26 @@ pub(crate) struct Target {
     pub namespace: Option<String>,
 }
 
+/// What the core lends an open object beside the hub.
+pub(crate) struct Lent {
+    pub last_lines: Arc<last_line::Cache>,
+    /// The extensions in use, which its page follows.
+    pub extensions: watch::Receiver<Arc<Extensions>>,
+}
+
+#[cfg(test)]
+impl Default for Lent {
+    fn default() -> Self {
+        Self {
+            last_lines: Arc::default(),
+            extensions: watch::channel(Arc::default()).1,
+        }
+    }
+}
+
+/// How often a page that reads the time is made anew.
+const AGAIN: Duration = Duration::from_secs(60);
+
 impl Opened {
     pub(crate) fn spawn(
         hub: Hub,
@@ -60,7 +85,7 @@ impl Opened {
         object: Subscription<Object>,
         parts: ObjectParts,
         metrics: Option<Opening>,
-        last_lines: Arc<last_line::Cache>,
+        lent: Lent,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Self {
         let context = target.context.as_str().into();
@@ -71,7 +96,7 @@ impl Opened {
             object,
             parts,
             metrics,
-            last_lines,
+            lent,
             Arc::clone(&latest),
         );
         Self {
@@ -371,6 +396,11 @@ struct Open {
     history: Option<History>,
     last_lines: LastLines,
     used: Used,
+    extensions: watch::Receiver<Arc<Extensions>>,
+    /// The set the page is made with.
+    set: Arc<Extensions>,
+    /// When a page that reads the time is due again.
+    again: Option<Instant>,
 }
 
 impl Open {
@@ -380,9 +410,14 @@ impl Open {
         object: Subscription<Object>,
         parts: ObjectParts,
         opening: Option<Opening>,
-        last_lines: Arc<last_line::Cache>,
+        lent: Lent,
         latest: Arc<Latest>,
     ) -> Self {
+        let Lent {
+            last_lines,
+            mut extensions,
+        } = lent;
+        let set = Arc::clone(&extensions.borrow_and_update());
         Self {
             hub,
             target,
@@ -405,7 +440,25 @@ impl Open {
             history: None,
             last_lines: LastLines::new(last_lines),
             used: Used::new(),
+            extensions,
+            set,
+            again: None,
         }
+    }
+
+    /// Takes the set now in use, and makes the page again where it says something else of the
+    /// object's kind.
+    fn take_extensions(&mut self) {
+        let set = Arc::clone(&self.extensions.borrow_and_update());
+        if let Some(object) = &self.parsed {
+            let said = |set| {
+                twigo_describe::kinds(object, set)
+                    .map(Arc::as_ptr)
+                    .collect::<Vec<_>>()
+            };
+            self.dirty.overview |= said(&set) != said(&self.set);
+        }
+        self.set = set;
     }
 }
 
@@ -427,8 +480,27 @@ impl Batches for Open {
     }
 
     async fn wake(&mut self) {
-        self.last_lines.arrive().await;
-        self.dirty.overview = true;
+        let again = self.again;
+        let due = async {
+            match again {
+                Some(again) => sleep_until(again).await,
+                None => std::future::pending().await,
+            }
+        };
+        let extensions = &mut self.extensions;
+        let changed = async {
+            if extensions.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            () = self.last_lines.arrive() => self.dirty.overview = true,
+            () = due => {
+                self.again = None;
+                self.dirty.overview = true;
+            }
+            () = changed => self.take_extensions(),
+        }
     }
 
     async fn batch(&mut self, seq: u32) -> Option<ObjectBatch> {
@@ -531,7 +603,7 @@ impl Batches for Open {
                 }
             }
             let wanted = self.parts.overview.then(|| {
-                let mut needs = twigo_describe::needs(json);
+                let mut needs = twigo_describe::needs(json, &self.set);
                 needs.extend(twigo_describe::pod_needs(json));
                 needs
             });
@@ -624,6 +696,7 @@ impl Batches for Open {
             facts: &self.facts,
             pods: &self.pods,
             history: self.history.as_ref(),
+            extensions: &self.set,
             usage: if usage_withdrawn {
                 Some(absent())
             } else {
@@ -633,7 +706,11 @@ impl Batches for Open {
                     .map(|(kind, object)| self.used.said(kind, object))
             },
         };
-        let mut batch = shown.batch(seq, state.clone());
+        let mut batch = shown.batch(seq, state.clone()).await;
+        if let (Some(_), Some(json)) = (&batch.overview, &self.parsed) {
+            let timed = twigo_describe::speaking(json, &self.set).any(|kind| kind.uses_now());
+            self.again = timed.then(|| Instant::now() + AGAIN);
+        }
         if let Some(sent) = &batch.usage {
             self.used.offered = sent.state != MetricsState::Absent;
         }
@@ -781,11 +858,12 @@ struct Shown<'a> {
     pods: &'a Pods,
     history: Option<&'a History>,
     usage: Option<Usage>,
+    extensions: &'a Arc<Extensions>,
 }
 
 impl Shown<'_> {
     /// Carries each part that is shown and changed since it was last sent.
-    fn batch(&self, seq: u32, status: ViewState) -> ObjectBatch {
+    async fn batch(&self, seq: u32, status: ViewState) -> ObjectBatch {
         let Shown {
             parts,
             dirty,
@@ -797,23 +875,28 @@ impl Shown<'_> {
             pods,
             history,
             usage,
+            extensions,
         } = self;
+        let shown = match object {
+            Some(object) if parts.overview && dirty.overview => Some(
+                page(
+                    object,
+                    printed,
+                    events,
+                    facts,
+                    &pods.controlled,
+                    pods.unread.as_deref(),
+                    extensions,
+                )
+                .await,
+            ),
+            _ => None,
+        };
         ObjectBatch {
             seq,
             status,
             exists: object.is_some(),
-            overview: object
-                .filter(|_| parts.overview && dirty.overview)
-                .map(|object| {
-                    overview(
-                        object,
-                        printed,
-                        events,
-                        facts,
-                        &pods.controlled,
-                        pods.unread.as_deref(),
-                    )
-                }),
+            overview: shown,
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -834,6 +917,7 @@ pub(crate) fn overview(
     facts: &[Fact],
     pods: &[Controlled],
     pods_unread: Option<&str>,
+    extensions: &Extensions,
 ) -> Overview {
     let mut overview = twigo_describe::describe(Input {
         object,
@@ -842,9 +926,50 @@ pub(crate) fn overview(
         facts,
         pods,
         pods_unread,
+        extensions,
+        now: Timestamp::now(),
     });
     overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
     overview
+}
+
+/// [`overview`] for the object page. The expressions of an extension that tells the page may
+/// take 100 ms of their thread and more, so such a page is made on the blocking pool.
+async fn page(
+    object: &Value,
+    printed: &[Printed],
+    events: &EventList,
+    facts: &[Fact],
+    pods: &[Controlled],
+    pods_unread: Option<&str>,
+    extensions: &Arc<Extensions>,
+) -> Overview {
+    if !twigo_describe::speaking(object, extensions).any(|kind| kind.tells_page()) {
+        return overview(
+            object,
+            printed,
+            events,
+            facts,
+            pods,
+            pods_unread,
+            extensions,
+        );
+    }
+    let (object, printed, events) = (object.clone(), printed.to_vec(), events.clone());
+    let (facts, pods) = (facts.to_vec(), pods.to_vec());
+    let (pods_unread, extensions) = (pods_unread.map(str::to_owned), Arc::clone(extensions));
+    twigo_panic::blocking(move || {
+        overview(
+            &object,
+            &printed,
+            &events,
+            &facts,
+            &pods,
+            pods_unread.as_deref(),
+            &extensions,
+        )
+    })
+    .await
 }
 
 /// Holds the namespace's pods through the hub's join while the Overview part is asked, for an
@@ -1319,6 +1444,8 @@ fn owned_by(
 #[cfg(test)]
 mod crashing;
 #[cfg(test)]
+mod extended;
+#[cfg(test)]
 mod metered;
 
 #[cfg(test)]
@@ -1346,7 +1473,7 @@ mod tests {
                 history: false,
             },
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let rest = async |batches: &mut mpsc::UnboundedReceiver<ObjectBatch>| {
@@ -1425,7 +1552,7 @@ mod tests {
             object,
             SHOWN,
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut settle = async || {
@@ -1515,7 +1642,7 @@ mod tests {
             object,
             SHOWN,
             None,
-            Arc::default(),
+            Lent::default(),
             Arc::default(),
         );
         open.dirty = Dirty::default();
@@ -1600,7 +1727,7 @@ mod tests {
                 ..HIDDEN
             },
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut lines = async || {
@@ -1642,7 +1769,7 @@ mod tests {
             object,
             HIDDEN,
             Some(opening),
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut sent = Vec::new();
@@ -1663,8 +1790,8 @@ mod tests {
         assert_eq!(error.code, ErrorCode::InternalPanic);
     }
 
-    #[test]
-    fn an_open_secret_sends_neither_its_values_nor_their_base64() {
+    #[tokio::test]
+    async fn an_open_secret_sends_neither_its_values_nor_their_base64() {
         let secret = json!({
             "apiVersion": "v1",
             "kind": "Secret",
@@ -1703,8 +1830,9 @@ mod tests {
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         };
-        let batch = shown.batch(1, ViewState::Ready);
+        let batch = shown.batch(1, ViewState::Ready).await;
         assert!(batch.overview.is_some() && batch.manifest.is_some());
         let sent = serde_json::to_string(&batch).unwrap();
         assert!(sent.contains("password"), "the key is sent: {sent}");
@@ -1714,8 +1842,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_open_pods_header_says_where_its_name_was_generated_as_its_row_does() {
+    #[tokio::test]
+    async fn an_open_pods_header_says_where_its_name_was_generated_as_its_row_does() {
         let pod = json!({
             "apiVersion": "v1",
             "kind": "Pod",
@@ -1745,8 +1873,10 @@ mod tests {
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         }
-        .batch(1, ViewState::Ready);
+        .batch(1, ViewState::Ready)
+        .await;
         assert_eq!(batch.overview.unwrap().header.generated, Some(4));
     }
 
@@ -1776,8 +1906,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_config_map_that_holds_a_helm_release_shows_its_size_and_withholds_it() {
+    #[tokio::test]
+    async fn a_config_map_that_holds_a_helm_release_shows_its_size_and_withholds_it() {
         let release = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -1811,8 +1941,10 @@ mod tests {
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         }
-        .batch(1, ViewState::Ready);
+        .batch(1, ViewState::Ready)
+        .await;
         let manifest = batch.manifest.unwrap();
         assert!(
             manifest.contains("\"release\":\"<24 bytes>\""),
