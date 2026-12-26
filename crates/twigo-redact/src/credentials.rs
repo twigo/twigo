@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use super::mask;
+use super::{is_mask, mask};
 
 /// The headers whose value is a credential, as Headlamp's AI assistant masks
 /// them: ai-assistant-0.5.0-alpha, `redactSecrets.ts` L86-L100.
@@ -88,9 +88,21 @@ const FORMATS: [&str; 19] = [
 static FOUND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&FORMATS.join("|")).expect("the formats compile"));
 
-/// Masks each credential in `text` as its size, `<N bytes>`, and says how
-/// many it masked.
-pub fn mask_credentials(text: &mut String) -> usize {
+/// Masks each credential the texts of `value` hold, whatever field holds
+/// them, as its size, `<N bytes>`, and says how many it masked. What reads as
+/// a mask stays, so a second scan finds nothing in what a first one left.
+pub fn mask_credentials(value: &mut Value) -> usize {
+    match value {
+        Value::String(text) => mask_text(text),
+        Value::Array(items) => items.iter_mut().map(mask_credentials).sum(),
+        Value::Object(map) => {
+            mask_header(map) + map.values_mut().map(mask_credentials).sum::<usize>()
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+    }
+}
+
+fn mask_text(text: &mut String) -> usize {
     let mut masked = String::new();
     let (mut from, mut found) = (0, 0);
     for captures in FOUND.captures_iter(text) {
@@ -100,6 +112,9 @@ pub fn mask_credentials(text: &mut String) -> usize {
             .flatten()
             .next()
             .expect("each format captures what it masks");
+        if is_mask(credential.as_str()) {
+            continue;
+        }
         masked.push_str(&text[from..credential.start()]);
         masked.push_str(&mask(credential.len() as u64));
         from = credential.end();
@@ -116,7 +131,7 @@ pub fn mask_credentials(text: &mut String) -> usize {
 /// of the `headers!` in any case, as a probe's `httpHeaders` hold a header
 /// (`HTTPHeader`, kubernetes v1.37.2 `staging/src/k8s.io/api/core/v1/types.go`
 /// L2810-L2816), and says how many it masked.
-pub fn mask_header(object: &mut Map<String, Value>) -> usize {
+fn mask_header(object: &mut Map<String, Value>) -> usize {
     let named = object
         .get("name")
         .and_then(Value::as_str)
@@ -126,7 +141,7 @@ pub fn mask_header(object: &mut Map<String, Value>) -> usize {
                 .any(|header| name.eq_ignore_ascii_case(header))
         });
     match object.get_mut("value") {
-        Some(Value::String(value)) if named => {
+        Some(Value::String(value)) if named && !is_mask(value) => {
             *value = mask(value.len() as u64);
             1
         }
@@ -140,7 +155,9 @@ mod tests {
 
     fn masked(text: &str) -> (String, usize) {
         let mut text = text.to_owned();
-        let found = mask_credentials(&mut text);
+        let found = mask_text(&mut text);
+        let once = text.clone();
+        assert_eq!((mask_text(&mut text), &text), (0, &once), "a second scan");
         (text, found)
     }
 
@@ -303,6 +320,7 @@ mod tests {
         };
         let mut probe = object("authorization", Value::from("Bearer t0k"));
         assert_eq!(mask_header(&mut probe), 1);
+        assert_eq!(mask_header(&mut probe), 0);
         assert_eq!(probe["value"], "<10 bytes>");
         for mut other in [
             object("Accept", Value::from("*/*")),
@@ -313,6 +331,22 @@ mod tests {
             assert_eq!(mask_header(&mut other), 0);
             assert_eq!(other, before);
         }
+    }
+
+    #[test]
+    fn a_credential_is_masked_in_any_object_s_texts() {
+        let object = |key: &str, header: &str| {
+            serde_json::json!({
+                "note": [key, null, true, 1],
+                "probe": {"httpHeaders": [
+                    {"name": "Authorization", "value": header},
+                    {"name": "Accept", "value": "*/*"},
+                ]},
+            })
+        };
+        let mut read = object("id AKIAIOSFODNN7EXAMPLE", "Bearer t0k");
+        assert_eq!(mask_credentials(&mut read), 2);
+        assert_eq!(read, object("id <20 bytes>", "<10 bytes>"));
     }
 
     #[test]

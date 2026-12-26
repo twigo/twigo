@@ -1980,7 +1980,15 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
-            "metadata": {"name": "creds", "namespace": "a", "uid": "creds-uid"},
+            "metadata": {
+                "name": "creds",
+                "namespace": "a",
+                "uid": "creds-uid",
+                "annotations": {
+                    "example.com/call": "GET / Authorization: Bearer s3cret",
+                    "example.com/from": "postgres://admin:hunter22@db:5432/app",
+                },
+            },
             "data": {"ca.crt": PEM, "url": "postgres://admin:hunter22@db:5432/app"},
         }),
     );
@@ -2038,6 +2046,13 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         .describe(describe("configmaps", Some("a"), "creds"))
         .await
         .unwrap();
+    let overview = serde_json::to_string(&described.overview).unwrap();
+    for shown in [
+        "GET / Authorization: <13 bytes>",
+        "postgres://<14 bytes>@db:5432/app",
+    ] {
+        assert!(overview.contains(shown), "{shown}: {overview}");
+    }
     let listed = agent.list(list("kind-a", "secrets", &["a"])).await.unwrap();
     assert_eq!(
         listed.rows[0].object.as_ref().unwrap()["metadata"]["labels"],
@@ -2071,7 +2086,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         masked,
         [
             named("get", 2),
-            named("describe", 1),
+            named("describe", 3),
             named("list", 1),
             named("events", 1),
             named("logs", 1),

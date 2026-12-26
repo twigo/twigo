@@ -22,7 +22,7 @@ pub mod manifest;
 mod scrub;
 pub mod values;
 
-pub use credentials::{mask_credentials, mask_header};
+pub use credentials::mask_credentials;
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 
@@ -89,22 +89,25 @@ pub fn for_agent(object: Value) -> Value {
 /// masks Helm 3's; and of an object whose group is not Kubernetes's own, its
 /// last-applied annotation, which holds it again, dropped, the Helm values it
 /// holds ([`gitops::mask_values`]) and each Secret it holds
-/// ([`embedded::mask_secrets`]).
+/// ([`embedded::mask_secrets`]); and then the credentials in any object's
+/// texts ([`mask_credentials`]), so that what is made of the object, as an
+/// extension's expression makes it, can cut none past the scan of the answer.
 pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
         mask_annotations(object);
-        return;
+    } else {
+        mask_copies(object);
+        if holds_tiller_release(object) {
+            mask_release(object);
+        }
+        if foreign(object) {
+            drop_last_applied(object);
+            gitops::mask_values(object);
+            embedded::mask_secrets(object);
+        }
     }
-    mask_copies(object);
-    if holds_tiller_release(object) {
-        mask_release(object);
-    }
-    if foreign(object) {
-        drop_last_applied(object);
-        gitops::mask_values(object);
-        embedded::mask_secrets(object);
-    }
+    mask_credentials(object);
 }
 
 /// Each annotation of `object` that [`COPIES`] names replaced by its size.
@@ -435,10 +438,17 @@ fn masked_size(text: &str) -> Option<u64> {
 }
 
 /// How many masks `value` holds at any depth, as an answer to an MCP client
-/// counts them once it is cut: each text that reads as one.
+/// counts them once it is cut: a text that reads as one, and each that stands
+/// in a text in place of a credential.
 pub fn masks(value: &Value) -> usize {
     match value {
-        Value::String(text) => usize::from(is_mask(text)),
+        Value::String(text) => text
+            .match_indices('<')
+            .filter(|(at, _)| {
+                let mask = &text[*at..];
+                mask.find('>').is_some_and(|end| is_mask(&mask[..=end]))
+            })
+            .count(),
         Value::Array(items) => items.iter().map(masks).sum(),
         Value::Object(map) => map.values().map(masks).sum(),
         Value::Bool(_) | Value::Null | Value::Number(_) => 0,
@@ -766,6 +776,17 @@ mod tests {
         ] {
             assert!(!is_mask(not), "{not}");
         }
+    }
+
+    #[test]
+    fn each_mask_counts_alone_or_inside_a_text() {
+        assert_eq!(
+            masks(&json!({
+                "alone": ["<7 bytes>", "<b>", "7 < 8"],
+                "inside": "postgres://<14 bytes>@db and <3 bytes>, not <x bytes> or <<",
+            })),
+            3
+        );
     }
 
     #[test]

@@ -7,7 +7,6 @@ mod drafting;
 mod fields;
 mod kinds;
 mod releases;
-mod scan;
 mod schema;
 mod secrets;
 mod work;
@@ -707,7 +706,7 @@ impl Agent {
         let json = self
             .run(move || {
                 let mut json = parsed(json.get())?;
-                mask(&mut json);
+                twigo_redact::mask_for_agent(&mut json);
                 Ok::<_, IpcError>(json)
             })
             .await?;
@@ -735,7 +734,7 @@ impl Agent {
                     found: match read {
                         Ok(read) => {
                             let mut objects = values(read);
-                            objects.iter_mut().for_each(mask);
+                            objects.iter_mut().for_each(twigo_redact::mask_for_agent);
                             Found::Listed {
                                 objects: Arc::new(objects::by_name(objects)),
                             }
@@ -1609,13 +1608,6 @@ fn values(objects: Vec<Object>) -> Vec<Value> {
         .iter()
         .filter_map(|object| serde_json::from_str(object.json.get()).ok())
         .collect()
-}
-
-/// Masks what the describer reads of `object` for an agent, the credentials in its texts too: an
-/// extension's expression could cut one so that the scan of the answer no longer knows it.
-fn mask(object: &mut Value) {
-    twigo_redact::mask_for_agent(object);
-    scan::mask(object);
 }
 
 /// The events read as the object page lists them, newest first.
