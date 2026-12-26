@@ -12,7 +12,9 @@ describe("Button", () => {
 
   it("applies the brand variant", () => {
     render(<Button variant="brand">Go</Button>);
-    expect(screen.getByRole("button", { name: "Go" })).toHaveClass("bg-brand");
+    expect(screen.getByRole("button", { name: "Go" })).toHaveClass(
+      "bg-brand-fill",
+    );
   });
 
   it("keeps the focus while it loads, and takes neither a press nor a submit", () => {

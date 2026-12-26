@@ -612,7 +612,7 @@ export function LineList({
           onClick={() => {
             onFollowChange(true);
           }}
-          className="absolute right-4 bottom-3 inline-flex h-6.5 items-center gap-1.5 rounded-full bg-brand px-2.5 text-xs text-brand-foreground shadow-lg outline-none focus-visible:shadow-[var(--focus-ring)]"
+          className="absolute right-4 bottom-3 inline-flex h-6.5 items-center gap-1.5 rounded-full bg-brand-fill px-2.5 text-xs text-brand-foreground shadow-lg outline-none focus-visible:shadow-[var(--focus-ring)]"
         >
           <ArrowDown aria-hidden className="size-3" />
           {fresh.toLocaleString("en")} new {fresh === 1 ? "line" : "lines"}

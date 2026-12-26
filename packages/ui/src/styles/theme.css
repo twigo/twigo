@@ -1,5 +1,5 @@
 /* Twigo design tokens, imported by index.css after `@import "tailwindcss"`.
-   Re-skin by changing the two --brand values. */
+   Re-skin by changing the --brand values. */
 
 @custom-variant dark (&:is(.dark *));
 
@@ -16,8 +16,10 @@
   --dur-base: 0.2s;
   --dur-slow: 0.3s;
 
-  /* change these two to re-skin the whole app */
+  /* change these to re-skin the whole app: --brand is text, rings and tints,
+     --brand-fill is what --brand-foreground stands on */
   --brand: oklch(0.52 0.16 245);
+  --brand-fill: var(--brand);
   --brand-foreground: oklch(0.99 0.005 245);
 
   /* Neutral greys with a trace of the brand hue: an app's chrome, not a
@@ -178,7 +180,7 @@
 
 .dark {
   --brand: oklch(0.72 0.135 245);
-  --brand-foreground: oklch(0.15 0.03 250);
+  --brand-fill: oklch(0.55 0.15 245);
 
   /* Neutral greys with a trace of the brand hue, and text a step below
      white. The editor is the darkest surface, 0.185 under a 0.218 shell,
@@ -318,6 +320,7 @@
   --color-ring: var(--ring);
 
   --color-brand: var(--brand);
+  --color-brand-fill: var(--brand-fill);
   --color-brand-foreground: var(--brand-foreground);
   --color-sidebar: var(--sidebar);
   --color-sidebar-border: var(--sidebar-border);
