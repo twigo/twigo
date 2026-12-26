@@ -1,0 +1,22 @@
+---
+paths:
+  - "crates/twigo-extension/**"
+  - "crates/twigo-core/src/extensions.rs"
+  - "crates/twigo-describe/src/extension.rs"
+  - "crates/twigo-cache/src/view/health.rs"
+  - "packages/kube/src/extensions/**"
+  - "docs/extensions.md"
+  - "docs/extension.schema.json"
+---
+
+# Extensions
+
+- An extension is data: it runs no code, reads nothing and writes nothing, and what it cannot say becomes a contribution of the format, never a hook ([decision](../../docs/decisions/extensions.md)).
+- The core never names an extension or a product one speaks of; the example is Cluster API's, and a feature's test is on `example.com`.
+- What can be checked without an object is a fault as the file is read, with its place; what fails on an object is shown in its place and leaves the rest.
+  Never an empty value for a failure.
+- The set in use is handed down from `twigo_core::extensions`; nothing below the core looks it up, and what holds a part of it follows its changes.
+- An expression sees no Secret, and for an agent only what is masked for it.
+- A change to the format changes `docs/extensions.md`, the schema (`TWIGO_UPDATE_SCHEMA=1 cargo test -p twigo-extension`) and an example that uses it, in the same PR.
+- An example of a real product holds an object recorded from a live cluster, never one written from its types; `example.com`'s are written by hand.
+  `cargo run -p twigo-extension -- check --update <folder>` writes what is expected of it, which you then read.

@@ -35,6 +35,7 @@ Reading clusters works today: lists of every kind, custom resources included; ov
 Working on them does too: edits applied through a dry-run diff; delete, scale, restart, roll back and drain with confirmations sized to the risk; a shell in a pod, a terminal pinned to its context, port-forwards, and Helm releases, read-only.
 AI agents such as Claude Code, Codex and Cursor read through Twigo's MCP server only the contexts and namespaces you grant them, never a Secret's values, and change nothing: a change they propose is a draft that you apply.
 Settings and keybindings are files, `settings.json` and `keybindings.json`, that Twigo's editor completes and checks.
+An extension, one file of data in your own folder, tells Twigo about a product's kinds: their place in the side bar, their health and what their pages say.
 Next come signed releases that update themselves.
 The first beta ships for macOS and Linux, and Windows follows right after.
 It supports Kubernetes 1.33 and later, and on Linux WebKitGTK 2.50 and later.
@@ -52,6 +53,7 @@ pnpm tauri dev
 ## Learn more
 
 - [Contributing](CONTRIBUTING.md): the setup and the checks before a pull request.
+- [Writing an extension](docs/extensions.md): what an extension can say, and how to check one.
 - [Architecture](docs/ARCHITECTURE.md): the design and the decisions behind it.
 - [Performance budgets](docs/bench.md): what is measured at 5,000, 20,000 and 50,000 pods, and the latest results.
 - [Security policy](SECURITY.md): how to report a vulnerability.

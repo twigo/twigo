@@ -3,7 +3,6 @@ paths:
   - "apps/**"
   - "bench/**"
   - "crates/**"
-  - "extensions/**"
   - "packages/**"
   - ".github/**"
 ---
