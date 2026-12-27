@@ -240,7 +240,9 @@ export function RelatedView({
         {related.owners.length === 0 ? (
           <None />
         ) : (
-          <Objects objects={related.owners} onOpen={onOpen} />
+          <Rows>
+            <Objects objects={related.owners} onOpen={onOpen} />
+          </Rows>
         )}
       </RelatedList>
       <Owned related={related} onOpen={onOpen} />
@@ -266,15 +268,18 @@ function Owned({
     : unavailable;
   return (
     <RelatedList title="Owns">
-      {owned.length > 0 && <Objects objects={owned} onOpen={onOpen} />}
-      {told.map(({ group, kind, error }) => (
-        <p key={`${group}/${kind}`} className="flex items-baseline gap-2">
-          <span className="w-28 shrink-0 text-support">{kind}</span>
-          <span className="min-w-0 text-error">
-            <ErrorMessage error={error} />
-          </span>
-        </p>
-      ))}
+      {owned.length + told.length > 0 && (
+        <Rows>
+          <Objects objects={owned} onOpen={onOpen} />
+          {told.map(({ group, kind, error }) => (
+            <Row key={`${group}/${kind}`} kind={kind}>
+              <span className="text-error">
+                <ErrorMessage error={error} />
+              </span>
+            </Row>
+          ))}
+        </Rows>
+      )}
       {saidAbove || (!listed && lined) ? (
         <p className="text-support">Not read yet.</p>
       ) : (
@@ -304,6 +309,24 @@ function None() {
   return <p className="text-support">None</p>;
 }
 
+/** Rows whose second column starts past the longest of their kinds. */
+function Rows({ children }: { children: ReactNode }) {
+  return (
+    <ul className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-2">
+      {children}
+    </ul>
+  );
+}
+
+function Row({ kind, children }: { kind: string; children: ReactNode }) {
+  return (
+    <li className="col-span-full grid grid-cols-subgrid items-baseline">
+      <span className="min-w-28 truncate text-support">{kind}</span>
+      {children}
+    </li>
+  );
+}
+
 function Objects({
   objects,
   onOpen,
@@ -311,27 +334,22 @@ function Objects({
   objects: readonly RelatedObject[];
   onOpen: (target: ObjectRef) => void;
 }) {
-  return (
-    <ul className="flex flex-col">
-      {objects.map(({ target, controller }) => (
-        <li
-          key={`${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`}
-          className="flex items-baseline gap-2"
+  return objects.map(({ target, controller }) => (
+    <Row
+      key={`${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`}
+      kind={target.kind}
+    >
+      <span className="flex min-w-0 items-baseline gap-2">
+        <LinkButton
+          onClick={() => {
+            onOpen(target);
+          }}
+          className="truncate"
         >
-          <span className="w-28 shrink-0 text-support">{target.kind}</span>
-          <LinkButton
-            onClick={() => {
-              onOpen(target);
-            }}
-            className="truncate"
-          >
-            {target.name}
-          </LinkButton>
-          {controller && (
-            <span className="text-xs text-support">controller</span>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+          {target.name}
+        </LinkButton>
+        {controller && <span className="text-xs text-support">controller</span>}
+      </span>
+    </Row>
+  ));
 }
