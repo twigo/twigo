@@ -60,6 +60,7 @@ Decisions taken with the owner on 2026-11-14, after the [strategic review](revie
 6. **No account, no telemetry by default.**
    Crash reports are opt-in.
    A problem report is the person's to send: Twigo opens a page of their browser and sends nothing itself (4.10).
+   The store of extensions is one public document that Twigo reads whole, so nobody learns which extension a person looks at or installs (5.3).
 
 ### 0.3 What the other clients teach
 
@@ -342,6 +343,7 @@ Why these crates:
   It depends on `twigo-core`, so the core never calls it: the command table takes the agents' snippets from it, and the app and the development host start its server over their core.
 - `Namespaces`, what a grant reads, is a type of `twigo-ipc`, since the window shows a grant and `grants.json` holds it (4.8).
 - `twigo-extension` is pure and holds the extensions' format once (5.4): it reads a file and checks it, keeps its JSON Schema, and evaluates its expressions over JSON its caller already has.
+  The store's index is its type too (5.3), which its binary writes and the core reads.
   A list, an object's page, an agent's call and the checker an author runs therefore say the same of one object, and the `cel` crate is its dependency alone.
 
 `apps/desktop/src-tauri` holds no domain logic.
@@ -1498,7 +1500,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 | `draft/<id>`                                                                                                 | An agent's proposed change (6.6) as a YAML edit of the object as the agent read it, previewed as it opens and applied as the person's own edit (6.5)                                                                                                                                       | no             |
 
 - **Addresses of no space.**
-  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants (6.6), `twigo:///settings` and `twigo:///keybindings`, which are the person's two files as JSON editors (4.8), `twigo:///extensions`, which lists the extensions of the person's folder (5.3), and `share`.
+  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants (6.6), `twigo:///settings` and `twigo:///keybindings`, which are the person's two files as JSON editors (4.8), `twigo:///extensions`, which lists the extensions installed and those the store offers (5.3), and `share`.
   No kind is named `share`.
 - **A rest never depends on the space.**
   A diff's editors are full addresses of their own, so the space is in the authority and nowhere else, and a kind's `<kind>/<rest>` is what it is wherever the address is read.
@@ -1897,11 +1899,12 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A text that is no regular expression outlines the field in the error tone and says why under it, and to a screen reader, while the rows stay those of the last good text.
   Each open list keeps its own.
   Before them the list says what is so of itself (`packages/kube/src/list/notes.ts`), each in its tone and with more in its tooltip: the namespaces that are not up to date, the worst state of them with how many, `Forbidden · 2 of 3 namespaces` (3.7); `Loading · 2,625` while its first rows arrive; the namespaces it leaves out (below); `Pods not read` (3.4); and, for a kind with no health, whose control counts the rows of the others, how many rows there are, `79 config maps`, or as many as its text leaves.
+  After these notes a list of a custom kind that nothing describes names the extension the store offers for it, `Extension for Cluster API`, a link that opens the Extensions page and, once followed, is not shown again for that extension (5.3).
   One with a tooltip takes the keyboard's focus, which opens it, and a screen reader hears the words of trouble as they come, never the count of rows, which moves with each batch.
   What the body says in the rows' place, as a denial or a first connection, is the body's alone, and a lost connection the cluster's card's (4.2).
   A list's namespaces are not in its actions: the cluster's card says those of the space's scope, and the list's tab those of its URI where it has some of its own (4.2).
   The tabs come first: the actions take what the strip leaves beside its tabs, each at the width it asks for (4.9), less the 4 px before the first tab, the 2 px between tabs, the 28 px of dockview's overflow button with the space after it, and the 6 px after the actions, and in the window's top row less what the strip starts and ends with and the 40 px to drag the window by (4.1).
-  Where that is too little they give way one stage at a time ([decision](decisions/parts-give-way-by-width.md)): the field's key hint; the Group button's label; what the list says of itself for a dot in the tone of the first and the bare number of its rows, named and in the tooltip by all of the words; the field for an icon that opens it in a popover, which `/` opens too and whose first Escape clears the text and the next closes it; the words of trouble, notes that begin with one in the warning or the error tone; and the health control for a menu named by its choice.
+  Where that is too little they give way one stage at a time ([decision](decisions/parts-give-way-by-width.md)): the link to an extension the store offers, which is then not shown at all; the field's key hint; the Group button's label; what the list says of itself for a dot in the tone of the first and the bare number of its rows, named and in the tooltip by all of the words; the field for an icon that opens it in a popover, which `/` opens too and whose first Escape clears the text and the next closes it; the words of trouble, notes that begin with one in the warning or the error tone; and the health control for a menu named by its choice.
   Trouble outlasts the field, since without its words the rows read as all there are, while the icon and `/` still open the filter.
   Each health count keeps room for the most digits it had while the text was empty, with an invisible copy of that many figures, written in zeros and grouped as the count is (`data-reserve`), so a text that lowers the counts moves no stage.
   While the field or its Clear button has the focus no stage moves at all, since a list opened with a text in its URI has seen no count without one, and a stage that moved would shift the field under the caret or replace it; the actions settle once the focus leaves.
@@ -2568,7 +2571,7 @@ It stays until the person shows that editor, from there or by its tab, or for te
     Only those notings move that clock, so a context that is back by the first reading after a long break keeps its space, and one that was closed before the break can still be opened again after it.
     It goes as the app starts, before the webview reads any space; VS Code's per-workspace state grew without bound.
   - A file that cannot be read, or has another version, moves aside as `state.json.unreadable`, and the app starts with nothing remembered, which `problems_watch` lists as `state.set-aside` (4.10).
-    Every file Twigo keeps for a person, this one, `protection.json`, `trust.json` and `grants.json`, has a version and a fixture its test reads and writes back byte for byte, so a rename of a wire type that goes to disk fails it ([decision](decisions/kept-files.md)).
+    Every file Twigo keeps for a person, this one, `protection.json`, `trust.json`, `grants.json` and `extensions.json`, has a version and a fixture its test reads and writes back byte for byte, so a rename of a wire type that goes to disk fails it ([decision](decisions/kept-files.md)).
     The webview's keys in this one have versions too, and `packages/workbench/test/kept/state.json` holds a stored value of each, which the tests of the workbench and kube read and write back, so a key's schema changed without a new version, or a key declared without a value there, fails them.
     Before the first release a change of format changes the fixture with it, and there are no migrations; from the first release on a change keeps reading each released version through a migration and that version's fixture, and only then does a struct for disk split from the wire's.
   - Secrets never go into the state: they stay in Rust and the keychain (6.2).
@@ -2789,7 +2792,7 @@ What a person needs when something goes wrong, and what a bug report holds, star
 
 #### Twigo's own files that fail
 
-- `twigo_log::problems` lists, once per code for the run, what a file of Twigo's own could not do that leaves the person with less than they set up: `state.set-aside` (their spaces and forwards are gone), `state.unsaved` (until a save works), `protection.unreadable` (every context the policy file sets no mode for is read-only until the person starts over, which moves the file aside, or restores it and restarts Twigo, 4.8), `grants.unreadable` (no agent reads through Twigo and no client or grant can be made until the person restores the file or moves it aside and restarts Twigo, 4.8), `trust.set-aside`, `audit.off` and `audit.unwritten` (nothing is recorded, or a line was lost), and `tokens.unsaved` (the next start asks to sign in again).
+- `twigo_log::problems` lists, once per code for the run, what a file of Twigo's own could not do that leaves the person with less than they set up: `state.set-aside` (their spaces and forwards are gone), `state.unsaved` (until a save works), `protection.unreadable` (every context the policy file sets no mode for is read-only until the person starts over, which moves the file aside, or restores it and restarts Twigo, 4.8), `grants.unreadable` (no agent reads through Twigo and no client or grant can be made until the person restores the file or moves it aside and restarts Twigo, 4.8), `trust.set-aside`, `extensions.set-aside` (none of what the person installed from the store is in use until they install it again, 5.3), `audit.off` and `audit.unwritten` (nothing is recorded, or a line was lost), and `tokens.unsaved` (the next start asks to sign in again).
   Each is reported where it is logged, with Twigo's words and no path or value; a report of a code replaces its last.
   Each is logged at error where it fails, as are `kubeconfig.unwatched` (5.5) and `policy.file-unreadable` (4.8), while a kubeconfig file that does not parse is a warning, since the person's own file is what is wrong there.
   `audit.unwritten` is raised only by a write that failed, not by a log that could not move aside or open anew, which loses no line, and it goes with the next line that lands; `tokens.unsaved` stays while any user's refreshed tokens are in memory only, the registry holding those users by their oidc key, and goes when the last of them is written back by a later refresh, as `state.unsaved` goes with the next save that works.
@@ -3086,20 +3089,38 @@ interface Command extends CommandDescriptor {
 ### 5.3 Extensions (D3, D4)
 
 An extension tells Twigo about the kinds of one product: where they stand in the side bar, how a list's row is doing, and what an object's page says first.
-It is a folder of declarations in `~/.config/twigo/extensions`, and what it has to compute is a CEL expression.
-[Writing an extension](extensions.md) is the format's reference; this section is how the core uses it ([decision](decisions/extensions.md)).
+It is a file of declarations, with a logo and examples beside it, and what it has to compute is a CEL expression.
+[Writing an extension](extensions.md) is the format's reference; this section is how the core uses it ([decision](decisions/extensions.md)) and where it comes from ([decision](decisions/extension-store.md)).
 
 - **Data, never code.**
   An extension has nothing to be granted: the core makes every read, words every line and draws every part, and an expression sees only what the core hands it.
   What one cannot say is a contribution the core does not have yet, and is added to the format for everyone.
-- **The folder is the only state.**
-  A folder that is there is in use, and there is no switch beside it, since an extension only shows.
-  `twigo_core::extensions` reads the folder as the core starts and follows it with the one watch of the files a person writes (`twigo_kube::files`), on the thread `extensions watch` under the supervisor.
+- **Two places, each with one writer.**
+  The folders in `~/.config/twigo/extensions` are the person's, and Twigo writes nothing there.
+  What they installed from the store is `extensions.json` in the app-data directory, which only Twigo writes (4.8) and which holds each one's text, logo and examples.
+  What is in either is in use, and there is no switch beside it, since an extension only shows.
+  A folder with the name of an installed extension takes its place while it is there, also while its own file is refused, which is how one tries a change before offering it.
+  `twigo_core::extensions` reads both as the core starts and follows the folders with the one watch of the files a person writes (`twigo_kube::files`), on the thread `extensions watch` under the supervisor.
   A file that did not change keeps the extension it gave, so nothing that holds it is computed again.
   A file, a folder or the end of a link that is gone is waited out for 2 s, as `settings.json` is (4.8), so a checkout of dotfiles takes nothing away.
 - **Read whole or not at all.**
   `twigo-extension` reads the lowest Twigo first, so an older one says which it needs instead of a list of unknown fields; then the shape, with the line of a fault; then it compiles every expression and checks each name it uses, with the fault's place in the file.
   A file with a fault is not used, and the Extensions page says why.
+- **The store is one document**, the index: each extension's own text, logo and examples, and nothing derived from them, so Twigo reads each as it reads a person's file.
+  `twigo-extension index` writes it from the folders of the public repository [twigo/extensions](https://github.com/twigo/extensions), and refuses a folder that the checker refuses, a version lower than the published one and a text or a logo that changed under the published version.
+  Twigo reads `https://twigo.github.io/extensions/index.json` as the Extensions page shows and as a list opens of a custom kind that nothing describes, one read at a time and none within an hour of the last good one, and keeps it in memory only.
+  The request carries that address and `twigo/<version>`, and what the store has for a cluster is matched in the window.
+  It goes through the login shell's proxy to a server that the OS's trust store vouches for, has 30 s, takes at most 16 MiB, gzipped or not, and follows no redirect (`twigo_kube::client::https`, which asks an OIDC issuer too).
+  A read that fails is `extensions.unreachable`, leaves what was offered before, and the next ask reads again.
+  An extension this Twigo cannot read, as one written for a newer one, is not offered.
+  `TWIGO_EXTENSIONS_INDEX` names another address in the app's debug and bench builds and in the development host.
+- **Install, update and remove** hold once `extensions.json` does, and a write that fails is `extensions.unsaved` and changes nothing.
+  Install writes the entry that the index gave, so nothing more is downloaded, and an update is the same over the entry before.
+  The page offers an update where the store's version is not the installed one, and never installs one by itself.
+- **A preview is the page it would give**: the Extensions page shows the main kind of an extension, the first that it gives a place, with the set in use and that extension in it.
+  It reads the first 100 objects of the open cluster, of all namespaces or of each of the scope's, with the credential already kept (6.2), since nobody asked for a plugin's run, and describes the 6 worst by the extension's `health`.
+  How many fail or wait is said only where those pages were all there is.
+  Where the cluster has none, or they cannot be read, it is the extension's examples, marked `Example`.
 - **One set, handed down.**
   The extensions in use are one value, which the core owns and hands to a list and an open object, which follow its changes, and to an agent's call.
   Nothing below the core looks it up.
@@ -4018,7 +4039,7 @@ Best effort:
 | Sessions      | Pod logs, exec and attach, the policy proxy for child processes, the port-forward manager (pod, Service and workload targets, whose pod is taken again when it leaves, port-forward tabs and a row of the side bar with their count, persisted per space), integrated terminal pinned to the space's context |
 | Workbench     | Parts, spaces, quick access with every prefix, command/menu/context-key/keybinding services over a registry of context keys, `settings.json` with layers and policy and `keybindings.json`, edited as files with a schema, notifications, light and dark themes                                              |
 | Metrics, Helm | metrics-server CPU and memory in tables and the node/pod overview; Helm releases **read-only** (list, values, manifest, history, notes), decoded natively from release Secrets; values and Secret objects in manifests are secret-grade (3.6)                                                                |
-| Extensions    | What a person's folder says of a product's kinds: their places, their health and their pages (5.3)                                                                                                                                                                                                           |
+| Extensions    | What an extension, the person's own or the store's, says of a product's kinds: their places, their health and their pages (5.3)                                                                                                                                                                              |
 | AI            | The MCP server (6.6): read-only tools under the person's grants, masking and audit, and drafts of a change that an agent makes and the person applies (D15)                                                                                                                                                  |
 | Release       | Auto-update, signing, notarization, the performance budgets checked in CI                                                                                                                                                                                                                                    |
 
@@ -4037,11 +4058,11 @@ Best effort:
    - a shell on a node.
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-7. **Extensions** (D4, D14), in four steps, the first of them built:
-   - the format, the person's folder and its page: a kind's place, its health in a list and what its page says (5.3);
+7. **Extensions** (D4, D14), in four steps, of which the format and the store are built (5.3):
+   - the format, the person's folder and its page: a kind's place, its health in a list and what its page says;
+   - the store: one public repository of extensions, which the Extensions page installs from and updates;
    - relations and actions: the objects one points at, and changes that the core plans and the person confirms;
-   - a cluster behind an object, opened on a click with the access that object leads to, and kept in memory;
-   - a catalogue: one public repository of extensions, which the Extensions page installs from and updates.
+   - a cluster behind an object, opened on a click with the access that object leads to, and kept in memory.
 
 ### 7.3 Key risks
 

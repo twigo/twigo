@@ -22,7 +22,7 @@ A width estimated by counting a text's characters misses for capitals and digits
   - Go to over the side bar: its key, which the tooltip then says;
   - the details' row of actions: the keys, then the labels from the last pinned action back (4.3);
   - a row of views, an object's in the details and in an editor (`TabBar`): its trailing tabs into a More menu, one more at each stage, the shown tab never, and past the last fold the shown tab's label cut, down to 2em (4.9);
-  - a list's actions, once the tabs have their room: the field's key hint, the Group button's label, what the list says of itself to a dot and a number, the field to an icon, the words of what is wrong with the list to a dot too, the health control to a menu (4.4);
+  - a list's actions, once the tabs have their room: the link to an extension the store offers, the field's key hint, the Group button's label, what the list says of itself to a dot and a number, the field to an icon, the words of what is wrong with the list to a dot too, the health control to a menu (4.4);
   - a list editor's columns: by each column rule's `drop`, what stands beside a figure, the shares of Pods and the tracks of CPU and Memory, among them as a column of its own, and the name column never (4.4);
   - an object's header, whose two lines are facts and not controls (4.3):
     - the first line: the kind's word and the whole name; the name's generated part cut as a list row cuts it; the kind's word gone, its icon staying; the name cut in the middle, down to 12 characters;

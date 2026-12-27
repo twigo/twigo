@@ -4,7 +4,7 @@ Decided 2026-11-27 (ARCHITECTURE 4.8, 6.2, 6.4).
 
 ## Context
 
-Twigo keeps five files for a person in the app-data directory: `state.json` (what the UI leaves behind, the spaces and their forwards), `trust.json` (the exec plugins the person trusted), `protection.json` (the mode they chose for each context and the type they marked it as) `grants.json` (what each MCP client they made may read, on which contexts) and `extensions.json` (the extensions they installed from the store).
+Twigo keeps five files for a person in the app-data directory: `state.json` (what the UI leaves behind, the spaces and their forwards), `trust.json` (the exec plugins the person trusted), `protection.json` (the mode they chose for each context and the type they marked it as), `grants.json` (what each MCP client they made may read, on which contexts) and `extensions.json` (the extensions they installed from the store).
 `audit.jsonl` is never read back for a decision, and `cache/`, `proxy/` and `terminals/` can be thrown away.
 
 Wire types go to disk as they are: `protection.json` holds `twigo_ipc::Mode` and `Environment`, and a space's forwards in `state.json` hold `ForwardTarget` and `ForwardId`.

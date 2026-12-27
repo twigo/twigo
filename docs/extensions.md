@@ -9,7 +9,7 @@ An extension runs no code, reads nothing by itself and changes nothing in a clus
 
 ## Where it lives
 
-`~/.config/twigo/extensions/<name>/`, or under `$XDG_CONFIG_HOME/twigo` where that is set.
+While you write it, `~/.config/twigo/extensions/<name>/`, or under `$XDG_CONFIG_HOME/twigo` where that is set.
 A folder that is there is in use, and Twigo follows its files, so a save shows at once.
 
 | File                   | What                                                                                          |
@@ -22,7 +22,10 @@ A folder that is there is in use, and Twigo follows its files, so a save shows a
 The folder's name is the extension's name.
 A folder whose name begins with a dot is passed over.
 
-The palette's "Extensions" lists what is installed, and for a file Twigo cannot use says why and where.
+A folder with the name of an extension installed from the store takes its place while it is there, which is how you try a change to one.
+
+The palette's "Extensions" opens the page of what is installed and what the store offers, and for a file Twigo cannot use it says why and where.
+[Offering it in the store](#offering-it-in-the-store) is how yours comes to others.
 
 ## The file
 
@@ -251,3 +254,13 @@ curl -H 'Accept: application/json;as=Table;v=v1;g=meta.k8s.io' http://127.0.0.1:
 
 `cargo run -p twigo-extension -- check <folder>` evaluates the extension over each and compares what it says with `expected/<name>.yaml`; `--update` writes those files.
 It fails on a fault of the file, on an expression that fails, on a difference, and on a kind with a `health` or an `overview` that no example is of.
+
+## Offering it in the store
+
+The store is the public repository [twigo/extensions](https://github.com/twigo/extensions), a folder for each extension; a pull request there adds yours.
+
+- The examples are public, so record them from a cluster made for it, with no name, address or key of a real one.
+- `version` grows with every change of `extension.yaml` or `icon.svg`, since a new version is what Twigo offers as an update.
+- Before the extension is installed the Extensions page shows it over the person's own objects, and over your examples where their cluster has none: of the first kind with a `place`, the worst by `health` first.
+
+`cargo run -p twigo-extension -- index <root>` checks every folder in `<root>` and prints the index, the one document that Twigo reads; `--after <index.json>` compares the versions with a published one's.

@@ -5,7 +5,7 @@ Decided 2026-12-08 (ARCHITECTURE 4.6, 4.8, 4.10).
 ## Context
 
 `settings.json` and `keybindings.json` are files a person writes, in Twigo's editor or in any other, keeps in their dotfiles and copies between machines, as they do VS Code's.
-Twigo's other files are its own: `state.json`, `trust.json`, `protection.json` and `grants.json` hold what Twigo wrote for the person, with a version and a fixture, and are moved aside or never written when they cannot be read ([kept files](kept-files.md)).
+Twigo's other files are its own: `state.json`, `trust.json`, `protection.json`, `grants.json` and `extensions.json` hold what Twigo wrote for the person, with a version and a fixture, and are moved aside or never written when they cannot be read ([kept files](kept-files.md)).
 Neither rule fits a file whose every byte the person typed.
 
 A settings file is often broken for a moment: an editor that writes in place leaves half a file between two writes, a person types a value that does not fit, or a key a newer build knows reaches an older one.
