@@ -41,7 +41,7 @@ test("the details and an editor show the same views, in a row above the object's
   const inspector = within(
     screen.getByRole("complementary", { name: "Pod details" }),
   ).getByRole("tablist", VIEWS);
-  expect(titles(inspector)).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(titles(inspector)).toEqual(["Overview", "YAML", "Events", "Tree"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();
@@ -59,15 +59,15 @@ test("the details and an editor show the same views, in a row above the object's
   ).toBeTruthy();
 
   act(() => {
-    within(editor).getByRole("tab", { name: "Related" }).click();
+    within(editor).getByRole("tab", { name: "Tree" }).click();
   });
   await settle();
-  expect(
-    within(editor).getByRole("tab", { name: "Related" }).ariaSelected,
-  ).toBe("true");
+  expect(within(editor).getByRole("tab", { name: "Tree" }).ariaSelected).toBe(
+    "true",
+  );
   expect(
     screen
-      .getAllByRole("tabpanel", { name: "Related" })
+      .getAllByRole("tabpanel", { name: "Tree" })
       .some((each) => !each.closest("aside")),
   ).toBe(true);
 });

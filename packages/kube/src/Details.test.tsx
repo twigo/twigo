@@ -509,7 +509,7 @@ describe("in a wide editor", () => {
     expect(line()).toBeNull();
   });
 
-  test("the details follow the Overview on every view, and the related objects only on their own", async () => {
+  test("the details follow the Overview on every view, and the tree only on its own", async () => {
     const fake = cluster();
     const parts = () => {
       const sent = fake.requests("object_set_parts");
@@ -523,11 +523,11 @@ describe("in a wide editor", () => {
     await openList(fake);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(8);
-    expect(parts()).toMatchObject({ overview: true, related: false });
+    expect(parts()).toMatchObject({ overview: true, tree: false });
     for (const [name, own] of [
-      ["YAML", { manifest: true, related: false }],
-      ["Events", { events: true, related: false }],
-      ["Related", { related: true }],
+      ["YAML", { manifest: true, tree: false }],
+      ["Events", { events: true, tree: false }],
+      ["Tree", { tree: true }],
     ] as const) {
       fireEvent.click(tab(name));
       await settle(4);

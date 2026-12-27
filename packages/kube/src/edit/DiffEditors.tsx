@@ -150,7 +150,7 @@ function useManifest(discovery: Discovery, space: string, uri: string) {
       overview: false,
       manifest: true,
       events: false,
-      related: false,
+      tree: false,
       usage: false,
       history: false,
     },

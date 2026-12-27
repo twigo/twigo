@@ -4,9 +4,9 @@ import { afterEach, expect, test } from "vitest";
 import {
   INITIAL_OBJECT,
   type ObjectSnapshot,
-  type Related,
+  type Tree,
 } from "@twigo/protocol";
-import { ObjectContent, RelatedView } from "./ObjectContent";
+import { ObjectContent, TreeView } from "./ObjectContent";
 import { PageStates } from "./pageStates";
 
 const PAGE = {
@@ -27,8 +27,9 @@ const FORBIDDEN = {
   message: "You may not list secrets.",
 } as const;
 
-function related(rest: Partial<Related> = {}, clusterScoped = false) {
+function tree(rest: Partial<Tree> = {}, clusterScoped = false) {
   const view = {
+    root: "uid-a",
     owners: [],
     owned: [],
     unavailable: [],
@@ -36,8 +37,8 @@ function related(rest: Partial<Related> = {}, clusterScoped = false) {
     ...rest,
   };
   return (
-    <RelatedView
-      related={view}
+    <TreeView
+      tree={view}
       clusterScoped={clusterScoped}
       onOpen={() => undefined}
     />
@@ -46,17 +47,25 @@ function related(rest: Partial<Related> = {}, clusterScoped = false) {
 
 const owns = () => screen.getByRole("region", { name: "Owns" });
 
-test("what was read stands beside each kind that was not, with why", () => {
-  const target = {
+const deployment = (namespace: string) => ({
+  uid: `uid-${namespace}-web`,
+  target: {
     group: "apps",
     version: "v1",
     kind: "Deployment",
-    namespace: "a",
+    namespace,
     name: "web",
-  };
+  },
+  owners: ["uid-a"],
+  health: null,
+  status: null,
+  created: null,
+});
+
+test("what was read stands beside each kind that was not, with why", () => {
   render(
-    related({
-      owned: [{ target, controller: true }],
+    tree({
+      owned: [deployment("a")],
       unavailable: [{ group: "", kind: "Secret", error: FORBIDDEN }],
     }),
   );
@@ -66,32 +75,22 @@ test("what was read stands beside each kind that was not, with why", () => {
 });
 
 test("what a cluster-scoped object owns says its namespace, which tells two of one name apart", () => {
-  const inNamespace = (namespace: string) => ({
-    target: {
-      group: "apps",
-      version: "v1",
-      kind: "Deployment",
-      namespace,
-      name: "web",
-    },
-    controller: false,
-  });
-  const owned = [inNamespace("a"), inNamespace("b")];
-  const { rerender } = render(related({ owned }, true));
+  const owned = [deployment("a"), deployment("b")];
+  const { rerender } = render(tree({ owned }, true));
   const rows = () =>
     within(owns())
       .getAllByRole("listitem")
       .map((row) => row.textContent.trim());
   expect(rows()).toEqual(["Deployment web a", "Deployment web b"]);
-  rerender(related({ owned: owned.slice(0, 1) }));
+  rerender(tree({ owned: owned.slice(0, 1) }));
   expect(rows()).toEqual(["Deployment web"]);
 });
 
 test("an object owns none only once each kind it may own was read", () => {
-  const { rerender } = render(related({ listed: false }));
+  const { rerender } = render(tree({ listed: false }));
   expect(owns().querySelector("[aria-busy]")).not.toBeNull();
   expect(within(owns()).queryByText("None")).toBeNull();
-  rerender(related());
+  rerender(tree());
   expect(owns().querySelector("[aria-busy]")).toBeNull();
   expect(within(owns()).getByText("None")).toBeTruthy();
 });

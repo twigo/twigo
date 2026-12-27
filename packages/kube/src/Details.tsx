@@ -141,7 +141,7 @@ function Panel({
       overview: true,
       manifest: tab === "yaml",
       events: tab === "events",
-      related: tab === "related",
+      tree: tab === "tree",
       usage: asked,
       history: tab === "history",
     },

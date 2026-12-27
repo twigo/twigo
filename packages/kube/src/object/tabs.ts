@@ -1,17 +1,17 @@
 import type { Gvr } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 
-export type ObjectTab = "overview" | "yaml" | "events" | "related" | "history";
+export type ObjectTab = "overview" | "yaml" | "events" | "tree" | "history";
 
 const TITLES: Readonly<Record<ObjectTab, string>> = {
   overview: "Overview",
   yaml: "YAML",
   events: "Events",
-  related: "Related",
+  tree: "Tree",
   history: "History",
 };
 
-const COMMON: readonly ObjectTab[] = ["overview", "yaml", "events", "related"];
+const COMMON: readonly ObjectTab[] = ["overview", "yaml", "events", "tree"];
 
 /** The workloads whose revisions the History view lists (ARCHITECTURE 4.3). */
 const ROLLING = new Set(["deployments", "statefulsets", "daemonsets"]);

@@ -7,7 +7,7 @@ import { testWorkbench } from "@twigo/workbench/fake";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { FailedBar } from "./edit/answers";
 import { Previews } from "./edit/previews";
-import { ObjectContent, RelatedView } from "./object/ObjectContent";
+import { ObjectContent, TreeView } from "./object/ObjectContent";
 import { Events } from "./object/Overview";
 import { PageStates } from "./object/pageStates";
 import { registerKube } from "./register";
@@ -134,8 +134,14 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
   } as const;
   const pods = { group: "", kind: "Pod", error: unavailable };
   render(
-    <RelatedView
-      related={{ owners: [], owned: [], unavailable: [pods], listed: true }}
+    <TreeView
+      tree={{
+        root: "uid-a",
+        owners: [],
+        owned: [],
+        unavailable: [pods],
+        listed: true,
+      }}
       clusterScoped={false}
       onOpen={() => undefined}
     />,

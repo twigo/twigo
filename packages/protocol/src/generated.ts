@@ -1969,9 +1969,9 @@ manifest: string | null,
  */
 events: EventList | null, 
 /**
- * Present when it changed, while the related part is shown.
+ * Present when it changed, while the tree part is shown.
  */
-related: Related | null, 
+tree: Tree | null, 
 /**
  * Present when it changed, while the usage part is shown, for a pod
  * or a node of a context that serves the Metrics API: in the batch that
@@ -2020,7 +2020,7 @@ fieldPath: string | null, };
 /**
  * What the views of an open object ask for; Rust follows only these. The page
  * asks for the Overview on every view, so that its header and its keys hold on
- * all of them. It asks for the events, the related objects and a workload's
+ * all of them. It asks for the events, the tree and a workload's
  * revisions only while their view is shown, for the manifest while the YAML
  * view is shown or, in an editor, an edit is held, and for the usage only of a
  * pod or a node, on the Overview, in a visible window.
@@ -2042,9 +2042,9 @@ manifest: boolean,
  */
 events: boolean, 
 /**
- * Its owners and the objects it owns, while the Related tab is shown.
+ * Its owners and everything it owns, while the Tree tab is shown.
  */
-related: boolean, 
+tree: boolean, 
 /**
  * What a pod or a node uses, read while the Overview is shown and the
  * document is visible.
@@ -2188,6 +2188,39 @@ stdin: boolean, debug: DebugSession | null, } | { "state": "failed", error: IpcE
  * their order, each a list of blocks from a closed set (ARCHITECTURE 4.3).
  */
 export type Overview = { header: Header, sections: Array<Section>, };
+
+/**
+ * An object of the tree below the open one.
+ */
+export type OwnedObject = { uid: string, target: ObjectRef, 
+/**
+ * The uids of its owners in the tree: the open object's, or another's
+ * here.
+ */
+owners: Array<string>, 
+/**
+ * As its kind's list says it: none where that list has no health, and
+ * where it is not known.
+ */
+health: RowHealth | null, 
+/**
+ * The word its list prints for that health: a pod's Status, a workload's
+ * ready of wanted.
+ */
+status: string | null, 
+/**
+ * RFC 3339.
+ */
+created: string | null, };
+
+/**
+ * What an owner reference of the open object names.
+ */
+export type OwnerRef = { target: ObjectRef, 
+/**
+ * The reference is the controller's.
+ */
+controller: boolean, };
 
 /**
  * The page a webview window shows now, which a reload replaces with
@@ -2354,23 +2387,6 @@ export type Printed = { column: string, value: string, };
  * Why a terminal goes through the policy proxy.
  */
 export type ProxyWhy = "mode" | "policyFile" | "setting" | "settingsUnreadable";
-
-export type Related = { owners: Array<RelatedObject>, owned: Array<RelatedObject>, 
-/**
- * The kinds it may own that could not be read.
- */
-unavailable: Array<UnreadKind>, 
-/**
- * Each kind it may own has been read or refused: false while some are
- * still coming.
- */
-listed: boolean, };
-
-export type RelatedObject = { target: ObjectRef, 
-/**
- * The owner reference that ties them is the controller's.
- */
-controller: boolean, };
 
 /**
  * One flush of an open release. Rust sends the next only after the webview
@@ -3170,6 +3186,35 @@ export type TextStyle = { range: TextRange, fg: AnsiColor | null, bg: AnsiColor 
 export type TimeRange = { from: string, to: string, };
 
 export type Tone = "neutral" | "success" | "warning" | "danger";
+
+/**
+ * What an open object belongs to and what it owns at every depth, as owner
+ * references say.
+ */
+export type Tree = { 
+/**
+ * The open object's uid, which the `owners` of what it owns name it by;
+ * empty while there is no object.
+ */
+root: string, 
+/**
+ * What its owner references name.
+ */
+owners: Array<OwnerRef>, 
+/**
+ * What it owns at every depth, an object after the first of its owners
+ * here.
+ */
+owned: Array<OwnedObject>, 
+/**
+ * The kinds of the tree that could not be read.
+ */
+unavailable: Array<UnreadKind>, 
+/**
+ * Each kind of the tree has been read or refused: false while some are
+ * still coming.
+ */
+listed: boolean, };
 
 export type TreeNode = { 
 /**

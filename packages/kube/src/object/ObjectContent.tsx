@@ -5,8 +5,7 @@ import {
   type History,
   type ObjectRef,
   type ObjectSnapshot,
-  type Related,
-  type RelatedObject,
+  type Tree,
 } from "@twigo/protocol";
 import {
   cn,
@@ -33,8 +32,8 @@ import { tabTitle, type ObjectTab } from "./tabs";
 export const LABEL_COLUMN = "[--label-column:112px]";
 
 /**
- * One view of an object (ARCHITECTURE 4.3): its Overview, YAML, events,
- * related objects or revisions, or why that view cannot show; the editor and the
+ * One view of an object (ARCHITECTURE 4.3): its Overview, YAML, events, tree or
+ * revisions, or why that view cannot show; the editor and the
  * details both draw an object through it.
  */
 export function ObjectContent({
@@ -115,7 +114,7 @@ export function ObjectContent({
         tab === "yaml" || tab === "history"
           ? "overflow-hidden"
           : "overflow-auto",
-        (tab === "events" || tab === "related") && "p-3 text-body",
+        (tab === "events" || tab === "tree") && "p-3 text-body",
       )}
     >
       {tab === "overview" && (
@@ -176,15 +175,15 @@ export function ObjectContent({
           {snapshot.history && history?.(snapshot.history)}
         </Shown>
       )}
-      {tab === "related" && (
+      {tab === "tree" && (
         <Shown
           snapshot={snapshot}
-          has={snapshot.related !== undefined}
+          has={snapshot.tree !== undefined}
           onReopen={onReopen}
         >
-          {snapshot.related && (
-            <RelatedView
-              related={snapshot.related}
+          {snapshot.tree && (
+            <TreeView
+              tree={snapshot.tree}
               onOpen={onOpen}
               clusterScoped={object.startsWith("/")}
             />
@@ -236,40 +235,40 @@ function Coming({ className }: { className?: string }) {
   );
 }
 
-/** An object's owners and the objects it owns, and what of those is not read. */
-export function RelatedView({
-  related,
+/** An object's owners and all it owns, and what of those is not read. */
+export function TreeView({
+  tree,
   clusterScoped,
   onOpen,
 }: {
-  related: Related;
+  tree: Tree;
   /** Whether the object has no namespace: it may then own objects in any, which each says. */
   clusterScoped: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <RelatedList title="Owners">
-        {related.owners.length === 0 ? (
+      <TreeList title="Owners">
+        {tree.owners.length === 0 ? (
           <None />
         ) : (
           <Rows>
-            <Objects objects={related.owners} onOpen={onOpen} />
+            <Objects objects={tree.owners} onOpen={onOpen} />
           </Rows>
         )}
-      </RelatedList>
-      <Owned related={related} clusterScoped={clusterScoped} onOpen={onOpen} />
+      </TreeList>
+      <Owned tree={tree} clusterScoped={clusterScoped} onOpen={onOpen} />
     </div>
   );
 }
 
 /** What it owns: what was read, then each kind that was not, with why. */
 function Owned({
-  related: { owned, unavailable, listed },
+  tree: { owned, unavailable, listed },
   clusterScoped,
   onOpen,
 }: {
-  related: Related;
+  tree: Tree;
   clusterScoped: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
@@ -279,7 +278,7 @@ function Owned({
   );
   const unread = !listed || told.length < unavailable.length;
   return (
-    <RelatedList title="Owns">
+    <TreeList title="Owns">
       {owned.length + told.length > 0 && (
         <Rows>
           <Objects
@@ -299,17 +298,11 @@ function Owned({
       {unread &&
         (lined ? <p className="text-support">Not read yet.</p> : <Coming />)}
       {!unread && owned.length + told.length === 0 && <None />}
-    </RelatedList>
+    </TreeList>
   );
 }
 
-function RelatedList({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
+function TreeList({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
       <h3 className="mb-1 text-xs font-semibold text-support">{title}</h3>
@@ -344,7 +337,7 @@ function Objects({
   showsNamespace = false,
   onOpen,
 }: {
-  objects: readonly RelatedObject[];
+  objects: readonly { target: ObjectRef; controller?: boolean }[];
   showsNamespace?: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {

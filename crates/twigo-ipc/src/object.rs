@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Gvr, History, IpcError, MetricsState, SubscriptionId, ViewState};
+use crate::{Gvr, History, IpcError, MetricsState, RowHealth, SubscriptionId, ViewState};
 
 /// Names one object of a space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -23,7 +23,7 @@ pub struct ObjectQuery {
 
 /// What the views of an open object ask for; Rust follows only these. The page
 /// asks for the Overview on every view, so that its header and its keys hold on
-/// all of them. It asks for the events, the related objects and a workload's
+/// all of them. It asks for the events, the tree and a workload's
 /// revisions only while their view is shown, for the manifest while the YAML
 /// view is shown or, in an editor, an edit is held, and for the usage only of a
 /// pod or a node, on the Overview, in a visible window.
@@ -38,8 +38,8 @@ pub struct ObjectParts {
     /// The object's events as the Events tab lists them, while that view is
     /// shown.
     pub events: bool,
-    /// Its owners and the objects it owns, while the Related tab is shown.
-    pub related: bool,
+    /// Its owners and everything it owns, while the Tree tab is shown.
+    pub tree: bool,
     /// What a pod or a node uses, read while the Overview is shown and the
     /// document is visible.
     pub usage: bool,
@@ -84,8 +84,8 @@ pub struct ObjectBatch {
     pub manifest: Option<String>,
     /// Present when they changed, while the events part is shown.
     pub events: Option<EventList>,
-    /// Present when it changed, while the related part is shown.
-    pub related: Option<Related>,
+    /// Present when it changed, while the tree part is shown.
+    pub tree: Option<Tree>,
     /// Present when it changed, while the usage part is shown, for a pod
     /// or a node of a context that serves the Metrics API: in the batch that
     /// brings the object once the context's discovery is known, else in a
@@ -579,15 +579,49 @@ pub struct ObjectRef {
     pub name: String,
 }
 
+/// What an open object belongs to and what it owns at every depth, as owner
+/// references say.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct Related {
-    pub owners: Vec<RelatedObject>,
-    pub owned: Vec<RelatedObject>,
-    /// The kinds it may own that could not be read.
+pub struct Tree {
+    /// The open object's uid, which the `owners` of what it owns name it by;
+    /// empty while there is no object.
+    pub root: String,
+    /// What its owner references name.
+    pub owners: Vec<OwnerRef>,
+    /// What it owns at every depth, an object after the first of its owners
+    /// here.
+    pub owned: Vec<OwnedObject>,
+    /// The kinds of the tree that could not be read.
     pub unavailable: Vec<UnreadKind>,
-    /// Each kind it may own has been read or refused: false while some are
+    /// Each kind of the tree has been read or refused: false while some are
     /// still coming.
     pub listed: bool,
+}
+
+/// What an owner reference of the open object names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OwnerRef {
+    pub target: ObjectRef,
+    /// The reference is the controller's.
+    pub controller: bool,
+}
+
+/// An object of the tree below the open one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OwnedObject {
+    pub uid: String,
+    pub target: ObjectRef,
+    /// The uids of its owners in the tree: the open object's, or another's
+    /// here.
+    pub owners: Vec<String>,
+    /// As its kind's list says it: none where that list has no health, and
+    /// where it is not known.
+    pub health: Option<RowHealth>,
+    /// The word its list prints for that health: a pod's Status, a workload's
+    /// ready of wanted.
+    pub status: Option<String>,
+    /// RFC 3339.
+    pub created: Option<String>,
 }
 
 /// A kind of owned objects that could not be read.
@@ -596,11 +630,4 @@ pub struct UnreadKind {
     pub group: String,
     pub kind: String,
     pub error: IpcError,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct RelatedObject {
-    pub target: ObjectRef,
-    /// The owner reference that ties them is the controller's.
-    pub controller: bool,
 }

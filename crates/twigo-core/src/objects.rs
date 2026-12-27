@@ -1,5 +1,5 @@
 //! Open objects (ARCHITECTURE 3.6, 4.3): an Object upstream for each, and
-//! while their views show them its events and the objects it owns. The
+//! while their views show them its events and its tree. The
 //! object is described into the Overview document and sent in batches with
 //! flow control, as lists are (3.5), by the flush kernel.
 
@@ -29,16 +29,13 @@ use twigo_describe::{
 use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
-    ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, UnreadKind, Usage,
-    ViewState,
+    ObjectParts, Overview, PodsJoin, Tree, Usage, ViewState,
 };
 use twigo_kinds::{EVENTS, Scope as ListScope};
 use twigo_kube::client::Clients;
 
-use crate::actions::{kind_words, plural};
 use crate::last_line::{self, Instance};
-use crate::owned::{OwnedKind, owned_kinds};
-use crate::served::{Following, Served};
+use crate::served::Following;
 use crate::usage::{figures, subject};
 
 #[cfg(test)]
@@ -182,7 +179,7 @@ struct Dirty {
     overview: bool,
     manifest: bool,
     events: bool,
-    related: bool,
+    tree: bool,
     usage: bool,
     history: bool,
 }
@@ -193,7 +190,7 @@ impl Dirty {
             overview: true,
             manifest: true,
             events: true,
-            related: true,
+            tree: true,
             usage: true,
             history: true,
         }
@@ -332,11 +329,11 @@ impl Used {
     }
 }
 
-/// The events, owned objects and facts held for the object with `uid`.
+/// The events, tree and facts held for the object with `uid`.
 struct Around {
     uid: Arc<str>,
     events: Option<Subscription<Object>>,
-    owned: Option<Owns>,
+    tree: Option<tree::Follower>,
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
@@ -344,149 +341,6 @@ struct Around {
     pods: Option<PodRows>,
     /// What its revisions are listed from, while the History part is asked.
     revisions: Option<Vec<Held>>,
-}
-
-/// What the object owns, followed while the Related part is shown.
-#[derive(Default)]
-struct Owns {
-    /// The context's discovery, followed while an extension says what the object's kind owns.
-    served: Option<Served>,
-    /// The rows of each kind it may own that the context serves.
-    kinds: Vec<(OwnedKind, Result<Subscription<Row>, IpcError>)>,
-}
-
-/// What a look at [`Owns`] found.
-#[derive(Default)]
-struct Looked {
-    /// The kinds followed or their rows changed since the last look.
-    moved: bool,
-    unread: Vec<UnreadKind>,
-    listed: bool,
-}
-
-impl Owns {
-    /// Follows each kind the object may own and reads what changed.
-    async fn look(
-        &mut self,
-        object: &Value,
-        set: &Extensions,
-        discovery: &(dyn Fn() -> Following + Send + Sync),
-        hub: &Hub,
-        target: &Target,
-    ) -> Looked {
-        let (group, _) = twigo_kinds::group_version(object);
-        let kind = object["kind"].as_str().unwrap_or_default();
-        let said = set.owns(group, kind);
-        if said.is_empty() {
-            self.served = None;
-        } else if self.served.is_none() {
-            self.served = Some(Served::new(discovery()));
-        }
-        let answer = self.served.as_ref().and_then(Served::answer);
-        let made = twigo_kinds::by_kind(group, kind).map_or(&[][..], |kind| kind.makes);
-        let resources = answer.and_then(Result::ok).unwrap_or_default();
-        let wanted = owned_kinds(made, &said, resources, target.namespace.is_some());
-        let same = wanted.iter().eq(self.kinds.iter().map(|(kind, _)| kind));
-        if !same {
-            // The new subscriptions are taken before the old go, so a kind that stays keeps
-            // its upstream.
-            let mut kinds = Vec::with_capacity(wanted.len());
-            for owned in wanted {
-                let query = Query {
-                    context: target.context.clone(),
-                    resource: owned.resource.clone(),
-                    format: RowFormat::Metadata,
-                    namespaces: target.namespace.clone().into_iter().collect(),
-                    selectors: Selectors::default(),
-                };
-                kinds.push((owned, hub.rows(query).await));
-            }
-            self.kinds = kinds;
-        }
-        let mut looked = Looked {
-            moved: !same,
-            unread: Vec::new(),
-            listed: self.served.is_none() || answer.is_some(),
-        };
-        for (owned, rows) in &self.kinds {
-            let refusal = match rows {
-                Ok(rows) => {
-                    looked.moved |= drained(rows);
-                    let refusal = rows.shown_state().refusal();
-                    looked.listed &= rows.listed() || refusal.is_some();
-                    refusal.or_else(|| left_out(&owned.kind, rows.omitted()))
-                }
-                Err(error) => Some(error.clone()),
-            };
-            looked.unread.extend(refusal.map(|error| UnreadKind {
-                group: owned.resource.group.clone(),
-                kind: owned.kind.clone(),
-                error,
-            }));
-        }
-        if let Some(Err(error)) = answer {
-            let unknown = said.iter().filter(|said| {
-                !self
-                    .kinds
-                    .iter()
-                    .any(|(owned, _)| owned.is(&said.group, &said.kind))
-            });
-            looked.unread.extend(unknown.map(|said| UnreadKind {
-                group: said.group.clone(),
-                kind: said.kind.clone(),
-                error: error.clone(),
-            }));
-        }
-        looked
-    }
-
-    fn owned_by(&self, uid: &str) -> Vec<RelatedObject> {
-        let mut owned: Vec<RelatedObject> = self
-            .kinds
-            .iter()
-            .filter_map(|(kind, rows)| Some((kind, rows.as_ref().ok()?)))
-            .flat_map(|(kind, rows)| {
-                rows.items().into_iter().filter_map(move |row| {
-                    let owner = row.meta.owners.iter().find(|owner| &*owner.uid == uid)?;
-                    Some(RelatedObject {
-                        target: ObjectRef {
-                            group: kind.resource.group.clone(),
-                            version: kind.resource.version.clone(),
-                            kind: kind.kind.clone(),
-                            namespace: row.meta.namespace.as_deref().map(str::to_owned),
-                            name: row.meta.name.to_string(),
-                        },
-                        controller: owner.controller,
-                    })
-                })
-            })
-            .collect();
-        owned.sort_by(|a, b| {
-            let (a, b) = (&a.target, &b.target);
-            (&a.kind, &a.group, &a.namespace, &a.name).cmp(&(
-                &b.kind,
-                &b.group,
-                &b.namespace,
-                &b.name,
-            ))
-        });
-        owned
-    }
-}
-
-/// Why the objects of a kind are not all known where the person may list it in some namespaces
-/// alone.
-fn left_out(kind: &str, namespaces: u32) -> Option<IpcError> {
-    let kinds = plural(&kind_words(kind));
-    let within = match namespaces {
-        0 => return None,
-        1 => "1 namespace".to_owned(),
-        several => format!("{several} namespaces"),
-    };
-    Some(IpcError::new(
-        ErrorCode::ServerForbidden,
-        format!("These credentials may not list {kinds} in {within}."),
-    ))
 }
 
 /// The namespace's pods, and where the page's kind has pods a ReplicaSet may have replaced its
@@ -539,7 +393,7 @@ struct Open {
     columns: Option<Arc<[Column]>>,
     around: Option<Around>,
     events: Arc<EventList>,
-    related: Related,
+    tree: Tree,
     facts: Vec<Fact>,
     /// The pods of its workload's namespace that fail or wait once they are read, or why they
     /// were not.
@@ -588,7 +442,7 @@ impl Open {
             columns: None,
             around: None,
             events: Arc::default(),
-            related: Related::default(),
+            tree: Tree::default(),
             facts: Vec::new(),
             pods: Pods::default(),
             history: None,
@@ -626,7 +480,6 @@ impl Batches for Open {
             self.dirty.overview |= asked.overview && !self.parts.overview;
             self.dirty.manifest |= asked.manifest && !self.parts.manifest;
             self.dirty.events |= asked.events && !self.parts.events;
-            self.dirty.related |= asked.related && !self.parts.related;
             self.dirty.usage |= asked.usage && !self.parts.usage;
             self.dirty.history |= asked.history && !self.parts.history;
             self.parts = asked;
@@ -648,14 +501,10 @@ impl Batches for Open {
                 std::future::pending::<()>().await;
             }
         };
-        let served = self
-            .around
-            .as_mut()
-            .and_then(|held| held.owned.as_mut())
-            .and_then(|owns| owns.served.as_mut());
+        let tree = self.around.as_mut().and_then(|held| held.tree.as_mut());
         let discovered = async {
-            match served {
-                Some(served) => served.changed().await,
+            match tree {
+                Some(tree) => tree.changed().await,
                 None => std::future::pending().await,
             }
         };
@@ -705,7 +554,7 @@ impl Batches for Open {
                 .map(Arc::new);
             self.dirty = Dirty {
                 events: self.dirty.events,
-                related: self.dirty.related,
+                tree: self.dirty.tree,
                 history: self.dirty.history,
                 ..Dirty::all()
             };
@@ -719,20 +568,20 @@ impl Batches for Open {
         if self.around.as_ref().map(|held| &held.uid) != uid.as_ref() {
             self.around = None;
             self.events = Arc::default();
-            self.related = Related::default();
+            self.tree = Tree::default();
             self.facts = Vec::new();
             self.pods = Pods::default();
             self.history = None;
             self.dirty.overview = true;
             self.dirty.events = true;
-            self.dirty.related = true;
+            self.dirty.tree = true;
             self.dirty.history = true;
         }
         if let (Some(uid), Some(json)) = (&uid, &self.parsed) {
             let held = self.around.get_or_insert_with(|| Around {
                 uid: uid.clone(),
                 events: None,
-                owned: None,
+                tree: None,
                 facts: None,
                 pods: None,
                 revisions: None,
@@ -742,8 +591,9 @@ impl Batches for Open {
             } else if !wants_events && held.events.is_some() {
                 held.events = None;
             }
-            if !self.parts.related {
-                held.owned = None;
+            if !self.parts.tree {
+                held.tree = None;
+                self.tree = Tree::default();
             }
             if let Some(subscription) = &held.events {
                 let unavailable = subscription.shown_state().refusal();
@@ -806,34 +656,28 @@ impl Batches for Open {
                 self.history = history(json, revisions);
                 self.dirty.history = true;
             }
-            let anew = self.parts.related && held.owned.is_none();
-            if anew {
-                held.owned = Some(Owns::default());
+            if self.parts.tree && held.tree.is_none() {
+                let namespace = self.target.namespace.as_deref();
+                let follower = tree::Follower::new(uid.clone(), json, namespace, &self.set);
+                self.tree = follower.unread();
+                self.dirty.tree = true;
+                held.tree = Some(follower);
             }
-            let looked = match &mut held.owned {
-                Some(owns) => {
-                    owns.look(json, &self.set, &*self.discovery, &self.hub, &self.target)
-                        .await
-                }
-                None => Looked::default(),
-            };
-            if anew
-                || looked.moved
-                || changed
-                || looked.unread != self.related.unavailable
-                || looked.listed != self.related.listed
+            if let Some(tree) = &mut held.tree
+                && let Some(found) = tree
+                    .look(
+                        json,
+                        changed,
+                        &self.set,
+                        &*self.discovery,
+                        &self.hub,
+                        &self.target,
+                    )
+                    .await
+                && found != self.tree
             {
-                self.related = Related {
-                    owners: owners(json, self.target.namespace.as_deref()),
-                    owned: held
-                        .owned
-                        .as_ref()
-                        .map(|owns| owns.owned_by(uid))
-                        .unwrap_or_default(),
-                    unavailable: looked.unread,
-                    listed: looked.listed,
-                };
-                self.dirty.related = true;
+                self.tree = found;
+                self.dirty.tree = true;
             }
         }
 
@@ -855,7 +699,7 @@ impl Batches for Open {
             || (self.parts.overview && self.dirty.overview)
             || (self.parts.manifest && self.dirty.manifest)
             || (self.parts.events && self.dirty.events)
-            || (self.parts.related && self.dirty.related)
+            || (self.parts.tree && self.dirty.tree)
             || (usage_shown && self.dirty.usage)
             || usage_withdrawn
             || (self.parts.history && self.dirty.history);
@@ -873,7 +717,7 @@ impl Batches for Open {
             object: self.parsed.as_ref(),
             printed: &printed,
             events: &self.events,
-            related: &self.related,
+            tree: &self.tree,
             facts: &self.facts,
             pods: &self.pods,
             history: self.history.as_ref(),
@@ -902,7 +746,7 @@ impl Batches for Open {
         self.dirty.overview &= !self.parts.overview;
         self.dirty.manifest &= !self.parts.manifest;
         self.dirty.events &= !self.parts.events;
-        self.dirty.related &= !self.parts.related;
+        self.dirty.tree &= !self.parts.tree;
         self.dirty.usage &= !usage_shown;
         self.dirty.history &= !self.parts.history;
         self.status = Some(state);
@@ -920,7 +764,7 @@ impl Batches for Open {
             overview: None,
             manifest: None,
             events: None,
-            related: None,
+            tree: None,
             usage: None,
             history: None,
         }
@@ -1034,7 +878,7 @@ struct Shown<'a> {
     object: Option<&'a Arc<Value>>,
     printed: &'a [Printed],
     events: &'a Arc<EventList>,
-    related: &'a Related,
+    tree: &'a Tree,
     facts: &'a [Fact],
     pods: &'a Pods,
     history: Option<&'a History>,
@@ -1051,7 +895,7 @@ impl Shown<'_> {
             object,
             printed,
             events,
-            related,
+            tree,
             facts,
             pods,
             history,
@@ -1073,7 +917,7 @@ impl Shown<'_> {
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(Value::clone(object)).to_string()),
             events: (parts.events && dirty.events).then(|| EventList::clone(events)),
-            related: (parts.related && dirty.related).then(|| (*related).clone()),
+            tree: (parts.tree && dirty.tree).then(|| (*tree).clone()),
             usage: usage.clone(),
             history: history.filter(|_| parts.history && dirty.history).cloned(),
         }
@@ -1584,35 +1428,13 @@ pub(crate) fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
     objects
 }
 
-fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
-    object["metadata"]["ownerReferences"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|owner| {
-            let (group, version) = twigo_kinds::group_version(owner);
-            Some(RelatedObject {
-                target: ObjectRef {
-                    group: group.to_owned(),
-                    version: version.to_owned(),
-                    kind: owner["kind"].as_str()?.to_owned(),
-                    namespace: namespace.map(str::to_owned),
-                    name: owner["name"].as_str()?.to_owned(),
-                },
-                controller: owner["controller"].as_bool() == Some(true),
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod crashing;
 #[cfg(test)]
 mod extended;
 #[cfg(test)]
 mod metered;
-#[cfg(test)]
-mod owning;
+mod tree;
 
 #[cfg(test)]
 mod tests {
@@ -1634,7 +1456,7 @@ mod tests {
                 overview: true,
                 manifest: true,
                 events: false,
-                related: false,
+                tree: false,
                 usage: false,
                 history: false,
             },
@@ -1694,7 +1516,7 @@ mod tests {
         overview: true,
         manifest: true,
         events: true,
-        related: true,
+        tree: true,
         usage: false,
         history: false,
     };
@@ -1703,7 +1525,7 @@ mod tests {
         overview: false,
         manifest: false,
         events: false,
-        related: false,
+        tree: false,
         usage: false,
         history: false,
     };
@@ -1738,7 +1560,7 @@ mod tests {
         let again = settle().await;
         assert!(
             again.iter().any(|batch| batch.manifest.is_some())
-                && again.iter().any(|batch| batch.related.is_some()),
+                && again.iter().any(|batch| batch.tree.is_some()),
             "{again:?}"
         );
 
@@ -1974,13 +1796,13 @@ mod tests {
             "type": "Opaque",
             "data": { "password": "aHVudGVyMg==" },
         });
-        let related = Related::default();
+        let tree = Tree::default();
         let shown = Shown {
             parts: ObjectParts {
                 overview: true,
                 manifest: true,
                 events: true,
-                related: true,
+                tree: true,
                 usage: false,
                 history: false,
             },
@@ -1991,7 +1813,7 @@ mod tests {
                 value: "Opaque".to_owned(),
             }],
             events: &Arc::default(),
-            related: &related,
+            tree: &tree,
             facts: &[],
             pods: &Pods::default(),
             usage: None,
@@ -2020,13 +1842,13 @@ mod tests {
                 "labels": { "pod-template-hash": "7f9c8d6b5" },
             },
         });
-        let related = Related::default();
+        let tree = Tree::default();
         let batch = Shown {
             parts: ObjectParts {
                 overview: true,
                 manifest: false,
                 events: false,
-                related: false,
+                tree: false,
                 usage: false,
                 history: false,
             },
@@ -2034,7 +1856,7 @@ mod tests {
             object: Some(&Arc::new(pod)),
             printed: &[],
             events: &Arc::default(),
-            related: &related,
+            tree: &tree,
             facts: &[],
             pods: &Pods::default(),
             usage: None,
@@ -2088,13 +1910,13 @@ mod tests {
             },
             "data": { "release": "H4sIAAAAAAAC/5RU227bOBD9" },
         });
-        let related = Related::default();
+        let tree = Tree::default();
         let batch = Shown {
             parts: ObjectParts {
                 overview: true,
                 manifest: true,
                 events: false,
-                related: false,
+                tree: false,
                 usage: false,
                 history: false,
             },
@@ -2102,7 +1924,7 @@ mod tests {
             object: Some(&Arc::new(release.clone())),
             printed: &[],
             events: &Arc::default(),
-            related: &related,
+            tree: &tree,
             facts: &[],
             pods: &Pods::default(),
             usage: None,

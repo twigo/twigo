@@ -67,11 +67,11 @@ import { Vitals } from "./Vitals";
 
 /**
  * An `object` editor (ARCHITECTURE 4.3): one object, live, as its Overview,
- * its YAML, its events and its related objects, under the same header as the
+ * its YAML, its events and its tree, under the same header as the
  * inspector's, whose commands act on this object; Rust always follows its
  * Overview, which holds its events, so that they are watched on every view and
  * the batch's own part of them goes only while the Events view is shown, its
- * related objects only while the Related view is shown, its manifest while the
+ * tree only while the Tree view is shown, its manifest while the
  * YAML view is shown or an edit is held, and its usage, for a kind that has
  * one, while the Overview is shown in a visible window.
  */
@@ -157,7 +157,7 @@ function ObjectPage({
       overview: true,
       manifest: tab === "yaml" || editing,
       events: tab === "events",
-      related: tab === "related",
+      tree: tab === "tree",
       usage: asked,
       history: tab === "history",
     },

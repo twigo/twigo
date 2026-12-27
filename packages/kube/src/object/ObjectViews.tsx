@@ -43,7 +43,7 @@ const SHORT_ROOM = describeMatches(MOST_MATCHES, MOST_SECTIONS, true);
 /**
  * The views of an object as one row (ARCHITECTURE 4.3), at the top of its
  * content in the details and in an editor alike: Overview, YAML, Events with
- * its warnings counted, and Related. Over the Overview the row also holds the
+ * its warnings counted, and Tree. Over the Overview the row also holds the
  * filter of its page, once `/` opens it, and says what the filter matched. The
  * views keep every tab beside the field, which takes what the row leaves, or a
  * line of its own where that is under its floor, and words its count shorter

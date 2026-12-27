@@ -278,7 +278,7 @@ export function objectBatch(
     overview: null,
     manifest: null,
     events: null,
-    related: null,
+    tree: null,
     usage: null,
     history: null,
     ...rest,

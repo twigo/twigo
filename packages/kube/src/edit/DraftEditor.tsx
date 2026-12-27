@@ -51,7 +51,7 @@ export function DraftEditor({
       overview: false,
       manifest: true,
       events: false,
-      related: false,
+      tree: false,
       usage: false,
       history: false,
     },
