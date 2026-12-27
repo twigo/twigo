@@ -47,9 +47,9 @@ struct Document {
 
 impl Document {
     /// Gives each stale version that lists no resources those that `cached`
-    /// has of it. An API server lists the resources of an aggregated server
-    /// that is down as it last heard them, and none where it has not heard
-    /// from it since it started ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)).
+    /// has of it: an API server asks an aggregated server each minute and,
+    /// once it is down, lists its version with none
+    /// ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)).
     fn fill_stale(&mut self, cached: &Self) {
         for group in &mut self.list.items {
             let name = group.metadata.as_ref().and_then(|meta| meta.name.as_ref());
@@ -84,7 +84,7 @@ pub struct Discovery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupVersion {
     pub version: String,
-    /// The aggregated server behind it is down, so it lists no resources.
+    /// The aggregated server behind it is down, so its resources are those it last served, or none where Twigo never saw them.
     pub stale: bool,
     pub resources: Vec<String>,
 }

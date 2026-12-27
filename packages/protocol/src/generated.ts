@@ -2083,8 +2083,9 @@ group: string,
  */
 version: string, kind: string, 
 /**
- * The namespace of the object that points at it, which the webview
- * drops when discovery says the kind is cluster-scoped.
+ * Its own where Twigo read the object, else that of the object which
+ * points at it, which the webview drops when discovery says the kind is
+ * cluster-scoped.
  */
 namespace: string | null, name: string, };
 

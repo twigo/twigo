@@ -572,8 +572,9 @@ pub struct ObjectRef {
     /// Empty in a link an extension makes, which names a kind at no version.
     pub version: String,
     pub kind: String,
-    /// The namespace of the object that points at it, which the webview
-    /// drops when discovery says the kind is cluster-scoped.
+    /// Its own where Twigo read the object, else that of the object which
+    /// points at it, which the webview drops when discovery says the kind is
+    /// cluster-scoped.
     pub namespace: Option<String>,
     pub name: String,
 }

@@ -189,7 +189,7 @@ owns:
 
 The kinds whose objects the controller of this kind makes, each by its group and its kind: the cluster says at what version, under what resource and in what scope it serves them.
 An object of one of them whose owner references name this one is listed under Owns in its Related tab.
-The plan that deletes this one lists it under With it go, and what it owns in turn.
+The plan that deletes this one lists it under With it go, unless another of its owners stays, and what it owns in turn.
 It holds for every served version of the kind, as `place` does.
 It adds to what Twigo knows the kind owns, and to what other extensions say.
 

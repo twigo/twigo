@@ -134,8 +134,8 @@ impl Follower {
 
     /// The cluster the context reaches at first, as soon as its clients
     /// are built, then its resources, then each time they change or what
-    /// they say of the Metrics API does, which a stale version and an absent
-    /// group both leave out of the resources, with the cluster named first
+    /// they say of the Metrics API does, whose staleness the resources do
+    /// not tell, with the cluster named first
     /// again whenever an edit moves the context to another, its clients are
     /// had after they could not be or come anew after a failure, or its plugin
     /// gave another credential after the cluster rejected one.

@@ -39,7 +39,7 @@ pub enum Api {
         pods: bool,
         nodes: bool,
     },
-    /// The APIService exists and its version lists no resources: metrics-server is down.
+    /// The APIService exists and its version is stale: metrics-server is down.
     Stale { version: &'static str },
 }
 

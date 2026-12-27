@@ -1049,7 +1049,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - What a context serves comes from the discovery its cluster last confirmed, in three states.
     Absent: no CPU and Memory columns, and no request to the group.
     Served: `pods`, `nodes`, each or both, at `v1` before `v1beta1`, as kubectl picks.
-    Stale: the APIService exists and its version lists no resources, as while metrics-server is down.
+    Stale: the APIService exists and its version is stale, as while metrics-server is down.
     Served and stale give pod and node lists the columns whatever the poller has answered, so the columns never depend on a response.
     They come together with the list's own, in the batch that brings them: a list that has not listed yet has an empty list of columns and no state, so its header never shows CPU and Memory alone.
     The core follows each context's discovery with one follower, shared by every `resources_watch`, every list of pods or nodes, every open pod or node and every Related view of a kind that an extension says `owns` of (5.3) in the context, so the fact costs no second fetch.
@@ -1132,7 +1132,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - Discovery answers with the resources that have the `list` verb, each at its group's most preferred version that serves it, as client-go's [`ServerPreferredResourcesWithContext`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/discovery_client.go#L976-L1044) picks them.
     Those that cannot be watched, as ComponentStatus, are listed again (3.2).
     A version that an aggregated server left stale comes after the others, where client-go drops it ([`convertAPIGroup`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/aggregated_discovery.go#L80-L82)), so its kinds stay and their lists say why they fail.
-    An API server that has not heard from an aggregated server since it started lists the version with no resources ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)): Twigo then takes those of its cached copy, and knows no kind of an aggregated server that it never saw answer.
+    An API server asks an aggregated server each minute and, once it is down, lists its version with no resources ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)): Twigo keeps those of its cached copy, and knows no kind of an aggregated server that it never saw answer.
   - A disk cache in the app's cache directory holds each cluster's discovery with its ETags (`If-None-Match` → 304), so a start revalidates it rather than downloads it.
     A cluster is named by its URL, its `tls-server-name` and the CAs its clients trust it with, so one recreated at the same address with a CA of its own gets a file of its own.
     One recreated with the same CA shares the name, and only the server's ETags tell the two apart.
@@ -1813,7 +1813,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     Against a limit or what a node allocates, 90 % is a warning and the limit an error, in the meter and in words.
     A row without a sample says no data yet, never zero, and a Metrics API that does not answer or may not be read says so in place.
     The usage comes with the Overview once the context's discovery is known, and in a later batch before that, which the usual order of events, resources first, makes rare, and a usage that has `waiting` draws its rows at their height: a node's meters, a container's line with an empty meter, a vitals cell as a dash that says it waits for the first sample, and the answer fills the same rows.
-    A container has a line where the usage names it or its state says it runs, so a finished init container has none and a running one the usage lacks says no data yet; the webview guesses nothing from discovery, which lists no resource of a stale API.
+    A container has a line where the usage names it or its state says it runs, so a finished init container has none and a running one the usage lacks says no data yet; the webview guesses nothing from discovery, whose resources do not tell a stale API from a served one.
     Without a usage in the batch a node has no section, a pod's containers no lines and its cells a dash.
     The webview remembers nothing of what the Metrics API said and draws the usage it is sent: the core says a refusal with the Overview where it remembers one for the scope (a namespace of pods, or the nodes), and keeps an object's last figures while its scope is asked anew, so a tab that returns or a document shown again does not blank what it shows (3.6).
     A usage that says `absent`, once the context stops serving the resource, withdraws the figures as if none had come, until a later batch brings one.
