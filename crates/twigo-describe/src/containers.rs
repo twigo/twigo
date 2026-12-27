@@ -309,7 +309,12 @@ pub(crate) fn probe(probe: &Value) -> String {
             format!("{host}:{port}")
         };
         let path = get["path"].as_str().unwrap_or_default();
-        format!("http-get {scheme}://{host}{path} {attrs}")
+        let slash = if path.is_empty() || path.starts_with('/') {
+            ""
+        } else {
+            "/"
+        };
+        format!("http-get {scheme}://{host}{slash}{path} {attrs}")
     } else if probe["tcpSocket"].is_object() {
         let socket = &probe["tcpSocket"];
         format!(
@@ -601,6 +606,18 @@ mod tests {
 
     fn terminated(code: i64, reason: &str, finished: &str) -> Value {
         json!({ "exitCode": code, "reason": reason, "finishedAt": finished })
+    }
+
+    #[test]
+    fn a_probe_s_path_starts_with_a_slash_as_kubectl_prints_it() {
+        for (path, url) in [
+            ("/healthz", "http://:8080/healthz "),
+            ("healthz", "http://:8080/healthz "),
+            ("", "http://:8080 "),
+        ] {
+            let shown = probe(&json!({ "httpGet": { "port": 8080, "path": path } }));
+            assert!(shown.starts_with(&format!("http-get {url}")), "{shown}");
+        }
     }
 
     fn rows(card: &Container) -> Vec<(&str, String)> {
