@@ -15,6 +15,7 @@ test("the place of a kind is the first extension's that gives one, and a kind of
     {
       name: "broken",
       icon: null,
+      own: true,
       file: { state: "refused", at: "line 3", message: "unknown key" },
     },
     used("second", [
@@ -73,7 +74,11 @@ test("a watch that fails is reported and is an empty set, which what its channel
   const report = vi.fn();
   const service = new UserExtensions({ backend: fake, report });
   await vi.waitFor(() => {
-    expect(service.current).toEqual({ folder: "", installed: [] });
+    expect(service.current).toEqual({
+      folder: "",
+      installed: [],
+      offered: null,
+    });
   });
   expect(report).toHaveBeenCalledWith(
     expect.objectContaining({ code: "internal.panic" }),

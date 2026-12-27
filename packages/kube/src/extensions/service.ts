@@ -90,7 +90,7 @@ export class UserExtensions {
       this.workbench.report(error);
       // Nothing waits for a set that may not come.
       if (!this.#current)
-        take({ folder: "", installed: [] }, toIpcError(error));
+        take({ folder: "", installed: [], offered: null }, toIpcError(error));
     }
   }
 }

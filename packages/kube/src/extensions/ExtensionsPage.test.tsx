@@ -118,6 +118,7 @@ test("one that is not used says where and why under its folder's name", async ()
       {
         name: "broken",
         icon: null,
+        own: true,
         file: {
           state: "refused",
           at: "line 3",

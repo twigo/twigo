@@ -37,6 +37,7 @@ export function used(
   return {
     name,
     icon: rest.icon ?? null,
+    own: false,
     file: {
       state: "used",
       title: name,
