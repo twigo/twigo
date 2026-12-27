@@ -10,19 +10,20 @@ use twigo_ipc::command::{
     AttentionClose, AttentionOpen, AttentionQueryOnce, ClusterVersionGet, CommandCancel,
     CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextRetry, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DebugContainersGet, DiagnosticsLog, DraftDismiss,
-    DraftOpen, ExecReviewGet, ExecTrust, ExtensionsReveal, ExtensionsWatch, ForwardPortsGet,
-    ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
-    HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
-    KeybindingsWatch, KeyboardLayoutWatch, KindsCount, KubeconfigOfferAnswerSend,
-    KubeconfigOffersWatch, ListAck, ListQueryOnce, ListSetView, ListSetWindow, ListSubscribe,
-    ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose, LogsDownload, LogsOpen,
-    LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake,
-    McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose, ObjectOpen,
-    ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave,
-    ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview, SchemaGet, SettingsWatch,
-    ShellAcknowledge, ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch,
-    ShellOpen, ShellSendInput, ShellSetSize, SpaceClose, SpaceOpen, SpacesList, StateLoad,
-    StateSet, TerminalCreate, TroubleWatch, UrlOpen, UserFileReveal, UserFileSave, UserFileWatch,
+    DraftOpen, ExecReviewGet, ExecTrust, ExtensionInstall, ExtensionPreviewGet, ExtensionRemove,
+    ExtensionsRefresh, ExtensionsReveal, ExtensionsWatch, ForwardPortsGet, ForwardRemove,
+    ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare, HelmListSubscribe,
+    HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView, KeybindingsWatch,
+    KeyboardLayoutWatch, KindsCount, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck,
+    ListQueryOnce, ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet,
+    LogReveal, LogsAck, LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView,
+    LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw,
+    NamespacesList, ObjectAck, ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues,
+    ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare,
+    RevisionsGet, RollbackPreview, SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose,
+    ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput,
+    ShellSetSize, SpaceClose, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
+    TroubleWatch, UrlOpen, UserFileReveal, UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -109,6 +110,9 @@ of_the_core! {
     ForwardStop => forward_stop,
     ForwardResume => forward_resume,
     ForwardRemove => forward_remove,
+    ExtensionInstall => extension_install,
+    ExtensionRemove => extension_remove,
+    ExtensionPreviewGet => extension_preview,
 }
 
 /// Commands bound to no page that the core answers later for a context it
@@ -225,6 +229,15 @@ impl Handler for UserFileReveal {
     ) -> Answer<Self::Response> {
         let path = cx.core.user_file_to_reveal(file);
         Answer::Now(reveal(cx, &path, "the file"))
+    }
+}
+
+impl Handler for ExtensionsRefresh {
+    type Page = ();
+
+    fn run(cx: &Cx<'_>, (): (), (): (), _: Sink<Self::Message>) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move { core.extensions_refresh().await })
     }
 }
 

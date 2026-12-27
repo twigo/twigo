@@ -1,6 +1,6 @@
 //! What the host needs before it starts: the kubeconfig, the token, the
-//! page's origin and the seed, if any, from its environment, and the
-//! keyboard layout from its arguments.
+//! page's origin and, if any, the seed and the address of the store's index,
+//! from its environment, and the keyboard layout from its arguments.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -45,6 +45,9 @@ const ORIGIN: &str = "TWIGO_DEVHOST_ORIGIN";
 /// A directory whose tree the host copies into its own before the core reads
 /// the files there.
 pub(crate) const SEED: &str = "TWIGO_DEVHOST_SEED";
+/// The address of the store's index in place of its own, as the app's debug
+/// and bench builds take it.
+const INDEX: &str = "TWIGO_EXTENSIONS_INDEX";
 /// The path of the MCP socket in place of the one `IDENTIFIER` gives, for the
 /// host and for its `mcp` mode alike.
 const MCP: &str = "TWIGO_DEVHOST_MCP";
@@ -65,6 +68,7 @@ pub struct Config {
     pub layout: KeyboardLayout,
     pub seed: Option<PathBuf>,
     pub mcp: Option<PathBuf>,
+    pub extensions_index: Option<String>,
     token: String,
     origin: String,
 }
@@ -81,6 +85,10 @@ impl Config {
         let (kubeconfig, token, origin) = (read(KUBECONFIG), read(TOKEN), read(ORIGIN));
         let seed = read(SEED).map(PathBuf::from);
         let mcp = mcp_socket(&var);
+        let extensions_index = read(INDEX)
+            .map(|url| url.into_string())
+            .transpose()
+            .map_err(|_| format!("{INDEX} is not text"))?;
         let missing: Vec<&str> = [
             (KUBECONFIG, kubeconfig.is_none()),
             (TOKEN, token.is_none()),
@@ -110,6 +118,7 @@ impl Config {
             layout,
             seed,
             mcp,
+            extensions_index,
             token,
             origin,
         })
@@ -206,6 +215,20 @@ mod tests {
         assert_eq!(
             read(&[], &vars).unwrap().mcp,
             Some(PathBuf::from("/tmp/mcp.sock"))
+        );
+    }
+
+    #[test]
+    fn it_takes_the_index_s_address_only_when_the_variable_is_set_and_not_empty() {
+        assert_eq!(read(&[], &all()).unwrap().extensions_index, None);
+        let mut vars = all();
+        vars.push((INDEX, ""));
+        assert_eq!(read(&[], &vars).unwrap().extensions_index, None);
+        vars.pop();
+        vars.push((INDEX, "http://127.0.0.1:8080/index.json"));
+        assert_eq!(
+            read(&[], &vars).unwrap().extensions_index.as_deref(),
+            Some("http://127.0.0.1:8080/index.json")
         );
     }
 

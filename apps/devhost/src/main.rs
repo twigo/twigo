@@ -141,6 +141,9 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
         &data.join("policy.json"),
         Ok(LayoutWatch::fixed(config.layout.clone())),
     );
+    if let Some(url) = &config.extensions_index {
+        core.set_extensions_index(url.clone());
+    }
     let listening = async {
         let downloads = Downloads::new(data.join("downloads"))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;

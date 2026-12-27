@@ -37,6 +37,11 @@ const EXPLICIT_MCP_SOCKET: &str = "TWIGO_MCP_SOCKET";
 
 const MCP_USAGE: &str = "usage: twigo mcp --client <id>";
 
+/// The address of the store's index in place of its own. Debug and bench
+/// builds only, as `TWIGO_KUBECONFIG` is.
+#[cfg(any(debug_assertions, feature = "bench"))]
+const EXPLICIT_EXTENSIONS_INDEX: &str = "TWIGO_EXTENSIONS_INDEX";
+
 /// The name of a duty or an item that panics each time it runs, for the check
 /// build that has the `inject` feature, as `TWIGO_KUBECONFIG` is for the
 /// kubeconfig.
@@ -70,6 +75,16 @@ fn explicit_kubeconfig() -> Option<PathBuf> {
     #[cfg(any(debug_assertions, feature = "bench"))]
     if let Some(file) = std::env::var_os(EXPLICIT_KUBECONFIG).filter(|v| !v.is_empty()) {
         return Some(file.into());
+    }
+    None
+}
+
+fn explicit_extensions_index() -> Option<String> {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Ok(url) = std::env::var(EXPLICIT_EXTENSIONS_INDEX)
+        && !url.is_empty()
+    {
+        return Some(url);
     }
     None
 }
@@ -207,6 +222,9 @@ fn main() {
                     LayoutWatch::start(main),
                 );
                 fatal.ready(app.handle(), &core);
+                if let Some(url) = explicit_extensions_index() {
+                    core.set_extensions_index(url);
+                }
                 let native = Arc::new(host::Native(app.handle().clone()));
                 app.manage(App {
                     core: Arc::clone(&core),
