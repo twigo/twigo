@@ -16,7 +16,7 @@ use twigo_extension::Extension;
 use twigo_extension::index::{Entry, Index};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::ProxyEnv;
-use twigo_kube::client::https::{self, HttpsError};
+use twigo_kube::client::https;
 use twigo_log::Repeats;
 
 use super::Given;
@@ -158,15 +158,12 @@ impl Reader {
     }
 }
 
-/// The extensions of the index at `url`, or why there are none, in words that a person can act on
-/// and a log may hold.
+/// The extensions of the index at `url`, or why there are none.
 async fn offers(url: &str, env: &ProxyEnv) -> Result<BTreeMap<String, Offer>, String> {
     let uri: Uri = url.parse().map_err(|_| format!("{url} is not a URL"))?;
-    let body = https::get(&uri, env).await.map_err(|error| match error {
-        // Its own words quote the login shell's variable, password and all.
-        HttpsError::Proxy(_) => "the proxy your login shell names cannot be used".to_owned(),
-        error => error.to_string(),
-    })?;
+    let body = https::get(&uri, env)
+        .await
+        .map_err(|error| error.to_string())?;
     twigo_panic::blocking(move || offered(&body)).await
 }
 

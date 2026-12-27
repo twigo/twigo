@@ -31,7 +31,8 @@ use twigo_log::problems;
 
 use super::output::Credential;
 use crate::client::ProxyEnv;
-use crate::client::idp::{Idp, IdpError};
+use crate::client::https::HttpsError;
+use crate::client::idp::Idp;
 
 /// client-go's `expiryDelta`.
 const SKEW: SignedDuration = SignedDuration::from_secs(10);
@@ -44,8 +45,8 @@ pub enum OidcError {
     Authority(String),
     #[error("No valid id-token, and cannot refresh without refresh-token")]
     NoRefreshToken,
-    #[error(transparent)]
-    Idp(#[from] IdpError),
+    #[error("the IdP: {0}")]
+    Idp(#[from] HttpsError),
     #[error("oidc: failed to query metadata endpoint {uri}: {status} {body:?}")]
     Discovery {
         uri: String,

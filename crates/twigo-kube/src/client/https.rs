@@ -17,7 +17,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 
 use super::dial::{self, Dialer};
-use super::proxy::{ProxyEnv, proxy_for};
+use super::proxy::ProxyEnv;
 use crate::errors::innermost;
 
 /// client-go sets none; a refresh that hangs would hold every request.
@@ -38,8 +38,6 @@ pub(super) struct Https {
 pub enum HttpsError {
     #[error("the certificate authority: {0}")]
     Authority(String),
-    #[error("the proxy: {0}")]
-    Proxy(String),
     #[error("{uri}: {message}")]
     Request { uri: String, message: String },
     #[error("{0}: no answer in 30 s")]
@@ -71,12 +69,10 @@ impl Https {
                 .try_with_platform_verifier()
                 .map_err(|error| HttpsError::Authority(error.to_string()))?,
         };
-        let proxy =
-            proxy_for(server, None, env).map_err(|error| HttpsError::Proxy(error.to_string()))?;
         let mut http = dial::http();
         http.enforce_http(false);
-        let dialer = Dialer::new(http, proxy.as_ref(), None)
-            .map_err(|error| HttpsError::Proxy(error.to_string()))?;
+        let dialer = Dialer::new(http, env.proxy(server).as_ref(), None)
+            .map_err(|error| HttpsError::Authority(error.to_string()))?;
         let connector = HttpsConnectorBuilder::new()
             .with_tls_config(tls.with_no_client_auth())
             .https_or_http()

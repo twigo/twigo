@@ -18,38 +18,15 @@ pub struct Idp {
     https: Https,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum IdpError {
-    #[error("the IdP's certificate authority: {0}")]
-    Authority(String),
-    #[error("the proxy to the IdP: {0}")]
-    Proxy(String),
-    #[error("{uri}: {message}")]
-    Request { uri: String, message: String },
-    #[error("{0}: no answer in 30 s")]
-    Timeout(String),
-}
-
-impl From<HttpsError> for IdpError {
-    fn from(error: HttpsError) -> Self {
-        match error {
-            HttpsError::Authority(message) => IdpError::Authority(message),
-            HttpsError::Proxy(message) => IdpError::Proxy(message),
-            HttpsError::Request { uri, message } => IdpError::Request { uri, message },
-            HttpsError::Timeout(uri) => IdpError::Timeout(uri),
-        }
-    }
-}
-
 impl Idp {
     /// `ca` is PEM, from `idp-certificate-authority(-data)`.
-    pub fn new(issuer: &Uri, ca: Option<&[u8]>, env: &ProxyEnv) -> Result<Self, IdpError> {
+    pub fn new(issuer: &Uri, ca: Option<&[u8]>, env: &ProxyEnv) -> Result<Self, HttpsError> {
         Ok(Self {
             https: Https::new(issuer, ca, env, MAX_BODY)?,
         })
     }
 
-    pub async fn get(&self, uri: &Uri) -> Result<(StatusCode, Bytes), IdpError> {
+    pub async fn get(&self, uri: &Uri) -> Result<(StatusCode, Bytes), HttpsError> {
         let request = Request::builder()
             .method(Method::GET)
             .uri(uri)
@@ -64,7 +41,7 @@ impl Idp {
         uri: &Uri,
         form: String,
         basic: Option<String>,
-    ) -> Result<(StatusCode, Bytes), IdpError> {
+    ) -> Result<(StatusCode, Bytes), HttpsError> {
         let mut request = Request::builder()
             .method(Method::POST)
             .uri(uri)
@@ -82,7 +59,7 @@ impl Idp {
         &self,
         uri: &Uri,
         request: Request<Full<Bytes>>,
-    ) -> Result<(StatusCode, Bytes), IdpError> {
+    ) -> Result<(StatusCode, Bytes), HttpsError> {
         let response = self.https.send(uri, request).await?;
         Ok((response.status(), response.into_body()))
     }
@@ -108,7 +85,7 @@ mod tests {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
         let idp = Idp::new(&issuer, Some(ca.pem().as_bytes()), &ProxyEnv::default()).unwrap();
-        let IdpError::Request { message, .. } = idp.get(&issuer).await.unwrap_err() else {
+        let HttpsError::Request { message, .. } = idp.get(&issuer).await.unwrap_err() else {
             panic!("the request was made");
         };
         assert!(message.contains("onnection refused"), "{message}");
