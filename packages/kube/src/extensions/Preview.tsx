@@ -71,9 +71,10 @@ export function Preview({
         </span>
       </div>
       <ul className="grid py-1">
-        {rows.slice(0, most).map(({ namespace, name, health, overview }) => (
+        {rows.slice(0, most).map(({ name, health, overview }, index) => (
           <li
-            key={`${namespace ?? ""}/${name}`}
+            // Two examples can be of one object.
+            key={index}
             className="grid h-8 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-3 px-3.5"
           >
             <span className="flex min-w-0 items-center gap-2">

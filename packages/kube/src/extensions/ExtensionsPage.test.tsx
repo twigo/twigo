@@ -2,6 +2,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   within,
 } from "@testing-library/react";
@@ -24,6 +25,7 @@ import {
   used,
 } from "../../test/fake";
 import { settle } from "../../test/workbench";
+import { Preview } from "./Preview";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -515,6 +517,23 @@ test("a preview of examples says so, one that answers nothing draws no frame, an
     name: "cluster-api",
     of: null,
   });
+});
+
+test("examples of one object in two states each keep a row of their own", () => {
+  const shown = (...rows: PreviewRow[]) => (
+    <Preview
+      preview={preview(rows, { yours: false })}
+      title="Scenes"
+      most={6}
+    />
+  );
+  const waits = row("scene", "pending", "Waits 1 s");
+  const runs = row("scene", "healthy", "Runs");
+  const { rerender } = render(shown(waits, runs));
+  rerender(shown(BROKEN, runs));
+  expect(
+    screen.getAllByRole("listitem").map((item) => item.textContent),
+  ).toEqual(["slow-start It never starts", "scene Runs"]);
 });
 
 test("a store that cannot be reached is said in one line with why and another try, and what is installed stays", async () => {
