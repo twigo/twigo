@@ -1,5 +1,5 @@
 //! A file Twigo keeps for a person that may start anew when it cannot be
-//! read, `state.json` and `trust.json` (ARCHITECTURE 4.8).
+//! read, `state.json`, `trust.json` and `extensions.json` (ARCHITECTURE 4.8).
 
 use std::path::Path;
 
