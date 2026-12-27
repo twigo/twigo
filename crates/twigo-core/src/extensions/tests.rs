@@ -127,6 +127,27 @@ fn a_file_written_halfway_is_waited_out_and_one_left_broken_is_refused() {
 }
 
 #[test]
+fn a_change_the_page_has_no_word_of_is_said_again_and_the_same_text_is_not() {
+    let root = tempfile::tempdir().unwrap();
+    let widgets = root.path().join("widgets");
+    let kinds = |sentence: &str| {
+        let kind = "- group: example.com\n  kind: Widget\n  resource: widgets\n  versions: [v1]\n  overview: { sentence: ";
+        twigo_extension::testing::file("Widgets", &format!("{kind}{sentence} }}"))
+    };
+    write(&widgets, FILE, &kinds("One"));
+    let extensions = opened(root.path().to_owned());
+    let mut wire = extensions.wire.subscribe();
+    let said = wire.borrow_and_update().clone();
+
+    extensions.read();
+    assert!(!wire.has_changed().unwrap());
+    write(&widgets, FILE, &kinds("Two"));
+    extensions.read();
+    assert!(wire.has_changed().unwrap());
+    assert_eq!(*wire.borrow(), said);
+}
+
+#[test]
 fn what_goes_for_a_moment_keeps_its_extension_and_what_is_gone_does_not() {
     let root = tempfile::tempdir().unwrap();
     let dotfiles = root.path().join("dotfiles");
@@ -359,6 +380,28 @@ async fn the_store_offers_what_this_twigo_reads_for_an_hour_and_a_failed_read_ho
     core.extensions_refresh().await.unwrap();
     assert_eq!(offered(&core), named(&[("widgets", "0.2.0")]));
     assert_eq!(served.requests(), 5);
+}
+
+#[tokio::test]
+async fn a_proxy_that_does_not_answer_keeps_its_password_out_of_the_error_and_the_log() {
+    let log = twigo_log::capture();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let env = ProxyEnv::from_vars(|name| {
+        (name == "HTTPS_PROXY").then(|| format!("http://person:hunter2@{closed}"))
+    });
+    let reader = store::Reader::default();
+    let error = reader
+        .read(&env, |_| panic!("nothing was read"))
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("onnection refused"), "{error:?}");
+    assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(!format!("{lines:?}").contains("hunter2"), "{lines:?}");
 }
 
 #[tokio::test]

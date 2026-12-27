@@ -207,7 +207,7 @@ impl UserExtensions {
                 .chain(given)
                 .filter_map(|given| given.as_ref().ok().cloned()),
         );
-        self.set.send_if_modified(|held| {
+        let changed = self.set.send_if_modified(|held| {
             let changed = **held != set;
             if changed {
                 *held = Arc::new(set);
@@ -241,7 +241,9 @@ impl UserExtensions {
             installed: by_name.into_values().collect(),
             offered,
         };
-        self.wire.send_if_modified(|held| replace(held, wire));
+        // Said again where only an expression changed, since what a page previews changed with it.
+        self.wire
+            .send_if_modified(|held| replace(held, wire) || changed);
     }
 
     /// Reads the store's index, unless it was read within the hour, and offers

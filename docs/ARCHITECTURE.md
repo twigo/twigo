@@ -3117,10 +3117,11 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **Install, update and remove** hold once `extensions.json` does, and a write that fails is `extensions.unsaved` and changes nothing.
   Install writes the entry that the index gave, so nothing more is downloaded, and an update is the same over the entry before.
   The page offers an update where the store's version is not the installed one, and never installs one by itself.
-- **A preview is the page it would give**: the Extensions page shows the main kind of an extension, the first that it gives a place, with the set in use and that extension in it.
+- **A preview is the page it would give**: the Extensions page shows the main kind of an extension, the first that it gives a place, with the set in use and that extension in it: the person's own, else the store's version, else the installed one.
   It reads the first 100 objects of the open cluster, of all namespaces or of each of the scope's, with the credential already kept (6.2), since nobody asked for a plugin's run, and describes the 6 worst by the extension's `health`.
   How many fail or wait is said only where those pages were all there is.
-  Where the cluster has none, or they cannot be read, it is the extension's examples, marked `Example`.
+  Where the cluster has none, or they cannot be read, or it is slow to say what it serves, it is the extension's examples, marked `Example`.
+  It is asked again as it comes into view and at each change of the set, which the core says again where only an expression changed, and the one before stays until the new one comes.
 - **One set, handed down.**
   The extensions in use are one value, which the core owns and hands to a list and an open object, which follow its changes, and to an agent's call.
   Nothing below the core looks it up.

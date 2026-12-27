@@ -37,30 +37,24 @@ const ROWS: usize = 6;
 type Previewed = (Arc<Extension>, Option<Arc<Entry>>);
 
 impl UserExtensions {
-    /// The extension of `name` that the store offers, or where it offers none the installed one;
-    /// none where this Twigo cannot read it.
+    /// The extension of `name` in the person's folder, or else the one the store offers, or else
+    /// the installed one; none where this Twigo cannot read it.
     fn previewed(&self, name: &str) -> Result<Option<Previewed>, IpcError> {
         let held = self.held();
+        let folder = held.folders.get(name);
+        if let Some(given) = folder.and_then(|folder| folder.taken.as_ref()) {
+            return Ok(given.as_ref().ok().map(|theirs| (Arc::clone(theirs), None)));
+        }
         if let Some(offer) = held.offered.as_ref().and_then(|offered| offered.get(name)) {
             let entry = Arc::clone(&offer.entry);
             return Ok(Some((Arc::clone(&offer.extension), Some(entry))));
         }
-        let theirs = held
-            .folders
+        let installed = held
+            .installed
             .get(name)
-            .and_then(|folder| folder.taken.as_ref());
-        let (given, entry) = match theirs {
-            Some(given) => (given, None),
-            None => {
-                let installed = held
-                    .installed
-                    .get(name)
-                    .ok_or_else(|| not_found(format!("there is no extension named {name}")))?;
-                (&installed.given, Some(&installed.entry))
-            }
-        };
-        let extension = given.as_ref().ok().cloned();
-        Ok(extension.map(|extension| (extension, entry.cloned())))
+            .ok_or_else(|| not_found(format!("there is no extension named {name}")))?;
+        let extension = installed.given.as_ref().ok().cloned();
+        Ok(extension.map(|extension| (extension, Some(Arc::clone(&installed.entry)))))
     }
 
     /// The set in use with `extension` in it, in place of one of its name.
@@ -226,8 +220,8 @@ async fn first_page(
     Ok((page, columns))
 }
 
-/// The preview of the examples of `kind`, each at its own time and with what its `lists` hold
-/// as what was read; none where there is none of the kind.
+/// The preview of the examples of `kind`, each evaluated at its own time and with what its
+/// `lists` hold as what was read; none where there is none of the kind.
 fn of_examples(
     extension: Arc<Extension>,
     kind: &Kind,
@@ -246,7 +240,6 @@ fn of_examples(
         return None;
     }
     let total = u32::try_from(examples.len()).unwrap_or(u32::MAX);
-    let counts = counted(examples.iter().map(|(health, _)| *health));
     examples.sort_by_key(|(health, example)| {
         let metadata = &example.object["metadata"];
         let namespace = metadata["namespace"].as_str();
@@ -274,7 +267,7 @@ fn of_examples(
     Some(ExtensionPreview {
         yours: false,
         total,
-        counts: Some(counts),
+        counts: None,
         rows: rows.collect(),
     })
 }
@@ -328,10 +321,11 @@ fn row(
         now,
         agent: false,
     });
-    let text = |field: &str| object["metadata"][field].as_str().map(str::to_owned);
     PreviewRow {
-        namespace: text("namespace"),
-        name: text("name").unwrap_or_default(),
+        name: object["metadata"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         health,
         overview,
     }

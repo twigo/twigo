@@ -68,7 +68,6 @@ export function FeatureCard({
               <Preview
                 preview={preview}
                 title={page.title(main)}
-                most={7}
                 className="h-full rounded-tl-lg shadow-[0_0_0_1px_var(--border),var(--shadow-lg)]"
               />
               {wide && first && <FirstRow row={first} floating />}

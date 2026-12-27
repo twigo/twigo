@@ -12,7 +12,7 @@ import { Held } from "@twigo/workbench";
 import { kindKey } from "../kinds";
 import { mainKind, type Listed } from "./entries";
 import { Glow, Logo } from "./Logo";
-import { MainButton, PAGE_TITLE } from "./parts";
+import { MainButton, PAGE_TITLE, UpdateButton } from "./parts";
 import { FirstRow, Preview } from "./Preview";
 import { usePreview, type Page } from "./usePage";
 
@@ -61,15 +61,7 @@ export function ExtensionDetails({
           </div>
           <div className="flex items-center gap-2">
             {newer !== null ? (
-              <Button
-                variant="brand"
-                isLoading={page.extensions.installing(name)}
-                onClick={() => {
-                  page.extensions.install(name);
-                }}
-              >
-                Update
-              </Button>
+              <UpdateButton name={name} page={page} />
             ) : (
               <MainButton entry={entry} page={page} />
             )}
@@ -105,7 +97,7 @@ export function ExtensionDetails({
           <div className="min-w-0">
             {preview && main && (
               <div className="overflow-hidden rounded-lg shadow-[0_0_0_1px_var(--border),var(--shadow-lg)]">
-                <Preview preview={preview} title={page.title(main)} most={6} />
+                <Preview preview={preview} title={page.title(main)} />
                 {first && <FirstRow row={first} />}
               </div>
             )}

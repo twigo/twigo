@@ -103,7 +103,7 @@ pub struct ExtensionPreview {
     pub yours: bool,
     /// How many objects there are.
     pub total: u32,
-    /// None where not every object was read.
+    /// None where not every object was read, and of examples.
     pub counts: Option<PreviewCounts>,
     /// The first few, the worst first.
     pub rows: Vec<PreviewRow>,
@@ -117,7 +117,6 @@ pub struct PreviewCounts {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct PreviewRow {
-    pub namespace: Option<String>,
     pub name: String,
     pub health: Option<RowHealth>,
     /// The object's page with the extension in use.

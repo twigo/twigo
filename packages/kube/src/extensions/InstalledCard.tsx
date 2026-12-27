@@ -1,9 +1,9 @@
 import { FolderOpen } from "lucide-react";
 import { Button, IconButton, TonedText } from "@twigo/ui";
-import { Held, useHandOnFocus } from "@twigo/workbench";
+import { useHandOnFocus } from "@twigo/workbench";
 import { isListed, type Entry, type Refused } from "./entries";
 import { Logo } from "./Logo";
-import { Opener } from "./parts";
+import { Opener, UpdateButton } from "./parts";
 import type { Page } from "./usePage";
 
 const CARD =
@@ -35,19 +35,7 @@ export function InstalledCard({ entry, page }: { entry: Entry; page: Page }) {
         </p>
       </div>
       {newer !== null ? (
-        <Held>
-          <Button
-            variant="brand"
-            size="sm"
-            isLoading={page.extensions.installing(name)}
-            onClick={() => {
-              page.extensions.install(name);
-            }}
-            className="relative z-10"
-          >
-            Update
-          </Button>
-        </Held>
+        <UpdateButton name={name} page={page} size="sm" />
       ) : (
         installed === "own" && (
           <span className="text-xs text-support">Your own file</span>
@@ -60,7 +48,7 @@ export function InstalledCard({ entry, page }: { entry: Entry; page: Page }) {
 /** One whose file is not used, with why and where in it. */
 function RefusedCard({ entry, page }: { entry: Refused; page: Page }) {
   const ref = useHandOnFocus<HTMLElement>();
-  const { name, icon, installed, at, message } = entry;
+  const { name, icon, installed, at, message, newer } = entry;
   return (
     <article ref={ref} className={CARD}>
       <Logo icon={icon} size="sm" />
@@ -86,6 +74,8 @@ function RefusedCard({ entry, page }: { entry: Refused; page: Page }) {
             page.extensions.reveal(name);
           }}
         />
+      ) : newer ? (
+        <UpdateButton name={name} page={page} size="sm" />
       ) : (
         <Button
           variant="outline"

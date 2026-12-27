@@ -8,6 +8,7 @@ import {
   StatusDot,
   type Tone,
 } from "@twigo/ui";
+import { CAPTIONS } from "../list/items";
 import { Sentence, ValueView } from "../object/values";
 
 const DOT: Readonly<Record<RowHealth, Tone>> = {
@@ -17,8 +18,13 @@ const DOT: Readonly<Record<RowHealth, Tone>> = {
   finished: "idle",
 };
 
-const dot = (health: RowHealth | null): Tone =>
-  health === null ? "idle" : DOT[health];
+function HealthDot({ health }: { health: RowHealth | null }) {
+  return health === null ? (
+    <StatusDot tone="idle" />
+  ) : (
+    <StatusDot tone={DOT[health]} label={CAPTIONS[health]} />
+  );
+}
 
 /** A preview's values open nothing. */
 const ignore = () => undefined;
@@ -30,13 +36,10 @@ const ignore = () => undefined;
 export function Preview({
   preview: { yours, total, counts, rows },
   title,
-  most,
   className,
 }: {
   preview: ExtensionPreview;
   title: string;
-  /** How many rows have room. */
-  most: number;
   className?: string;
 }) {
   return (
@@ -71,14 +74,14 @@ export function Preview({
         </span>
       </div>
       <ul className="grid py-1">
-        {rows.slice(0, most).map(({ name, health, overview }, index) => (
+        {rows.map(({ name, health, overview }, index) => (
           <li
             // Two examples can be of one object.
             key={index}
             className="grid h-8 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-3 px-3.5"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <StatusDot tone={dot(health)} />
+              <HealthDot health={health} />
               <span className="truncate text-content">{name}</span>
             </span>{" "}
             <span className="truncate text-support">
@@ -117,7 +120,7 @@ export function FirstRow({
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
-        <StatusDot tone={dot(health)} />
+        <HealthDot health={health} />
         <span className="font-semibold text-strong">{name}</span>
         {!finding && (
           <span className="truncate text-support">

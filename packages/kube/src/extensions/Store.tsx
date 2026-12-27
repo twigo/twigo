@@ -8,7 +8,7 @@ import {
   SearchField,
   Skeleton,
 } from "@twigo/ui";
-import { ErrorMessage, ownName, SpaceTile } from "@twigo/workbench";
+import { ErrorMessage, Held, ownName, SpaceTile } from "@twigo/workbench";
 import { ViewStatus } from "../ViewStatus";
 import { matches, shelve, type Entry } from "./entries";
 import { FeatureCard } from "./FeatureCard";
@@ -111,14 +111,16 @@ export function Store({ page }: { page: Page }) {
           className="px-0"
         >
           <ErrorMessage error={extensions.unreachable} />
-          <LinkButton
-            className="mt-1"
-            onClick={() => {
-              extensions.refresh();
-            }}
-          >
-            Try again
-          </LinkButton>
+          <Held>
+            <LinkButton
+              className="mt-1"
+              onClick={() => {
+                extensions.refresh();
+              }}
+            >
+              Try again
+            </LinkButton>
+          </Held>
         </EmptyState>
       )}
       {reading && (

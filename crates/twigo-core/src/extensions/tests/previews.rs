@@ -88,11 +88,8 @@ async fn preview(core: &Core, name: &str, of: Option<PreviewOf>) -> Option<Exten
 }
 
 fn rows(preview: &ExtensionPreview) -> Vec<(String, Option<RowHealth>)> {
-    let row = |row: &PreviewRow| {
-        let namespace = row.namespace.as_deref().unwrap_or_default();
-        (format!("{namespace}/{}", row.name), row.health)
-    };
-    preview.rows.iter().map(row).collect()
+    let rows = preview.rows.iter();
+    rows.map(|row| (row.name.clone(), row.health)).collect()
 }
 
 fn page(row: &PreviewRow) -> String {
@@ -142,12 +139,12 @@ async fn the_preview_is_the_first_few_objects_the_worst_first_each_with_its_page
     assert_eq!(
         rows(&seen),
         [
-            row("a/torn", FAILING),
-            row("b/broken", FAILING),
-            row("a/waiting", PENDING),
-            row("a/fine1", HEALTHY),
-            row("a/fine2", HEALTHY),
-            row("a/fine3", HEALTHY),
+            row("torn", FAILING),
+            row("broken", FAILING),
+            row("waiting", PENDING),
+            row("fine1", HEALTHY),
+            row("fine2", HEALTHY),
+            row("fine3", HEALTHY),
         ]
     );
     assert!(page(&seen.rows[0]).contains("It has 2 gadgets"));
@@ -195,10 +192,7 @@ async fn each_namespace_of_the_space_is_read_and_no_other() {
         pending: 1,
     };
     assert_eq!((seen.total, seen.counts), (2, Some(counts)));
-    assert_eq!(
-        rows(&seen),
-        [row("a/torn", FAILING), row("c/waiting", PENDING)]
-    );
+    assert_eq!(rows(&seen), [row("torn", FAILING), row("waiting", PENDING)]);
 }
 
 fn installed_with_examples(data: &Path) {
@@ -241,15 +235,8 @@ async fn the_examples_stand_in_where_no_object_is_at_hand() {
     let seen = preview(&core, "widgets", None).await.unwrap();
 
     assert!(!seen.yours);
-    let counts = PreviewCounts {
-        failing: 1,
-        pending: 0,
-    };
-    assert_eq!((seen.total, seen.counts), (2, Some(counts)));
-    assert_eq!(
-        rows(&seen),
-        [row("demo/torn", FAILING), row("demo/sound", HEALTHY)]
-    );
+    assert_eq!((seen.total, seen.counts), (2, None));
+    assert_eq!(rows(&seen), [row("torn", FAILING), row("sound", HEALTHY)]);
     assert!(page(&seen.rows[0]).contains("It has 2 gadgets"));
     assert!(page(&seen.rows[1]).contains("It has 0 gadgets"));
     assert_eq!(seen.rows[1].overview.header.printed, phase("Running"));
@@ -273,17 +260,20 @@ async fn the_examples_stand_in_where_no_object_is_at_hand() {
     assert_eq!(unopened, Some(seen), "a space not open");
 }
 
-#[tokio::test]
-async fn the_offered_extension_is_previewed_in_place_of_the_one_in_use() {
-    let cluster = cluster(&[("a", "torn", "Broken")]);
-    let data = tempfile::tempdir().unwrap();
-    installed_with_examples(data.path());
-    let offer = |name: &str, says: &str| Entry {
+fn offer(name: &str, says: &str) -> Entry {
+    Entry {
         name: name.to_owned(),
         extension: widgets(says),
         icon: None,
         examples: Vec::new(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn the_offered_extension_is_previewed_in_place_of_the_installed_one() {
+    let cluster = cluster(&[("a", "torn", "Broken")]);
+    let data = tempfile::tempdir().unwrap();
+    installed_with_examples(data.path());
     let served = Served::start(&[offer("widgets", "Now it has"), offer("gizmos", "Gizmos:")]).await;
     let core = opened(&cluster, data.path()).await;
     core.set_extensions_index(served.url.clone());
@@ -295,6 +285,21 @@ async fn the_offered_extension_is_previewed_in_place_of_the_one_in_use() {
     let added = preview(&core, "gizmos", of(&[])).await.unwrap();
     assert!(page(&added.rows[0]).contains("Gizmos: 2 gadgets"));
     assert_eq!(preview(&core, "gizmos", None).await, None, "no example");
+}
+
+#[tokio::test]
+async fn a_folder_of_the_person_s_is_previewed_in_place_of_the_offered_extension() {
+    let cluster = cluster(&[("a", "torn", "Broken")]);
+    let data = tempfile::tempdir().unwrap();
+    own(data.path(), &widgets("Mine has"));
+    let served = Served::start(&[offer("widgets", "The store's has")]).await;
+    let core = opened(&cluster, data.path()).await;
+    core.set_extensions_index(served.url.clone());
+    core.extensions_refresh().await.unwrap();
+    assert_eq!(offered(&core), named(&[("widgets", "0.1.0")]));
+
+    let seen = preview(&core, "widgets", of(&[])).await.unwrap();
+    assert!(page(&seen.rows[0]).contains("Mine has 2 gadgets"));
 }
 
 #[tokio::test]

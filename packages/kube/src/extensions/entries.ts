@@ -25,6 +25,8 @@ export interface Refused {
   readonly installed: "own" | "store";
   readonly at: string | null;
   readonly message: string;
+  /** As a listed one's: what this Twigo reads of the store is not what it refuses here. */
+  readonly newer: string | null;
 }
 
 export type Entry = Listed | Refused;
@@ -51,23 +53,14 @@ export function entryOf(
       }
     );
   const { icon, file } = mine;
+  const from = whose(mine);
+  const version = mine.own ? null : (store?.about.version ?? null);
   if (file.state === "refused") {
     const { at, message } = file;
-    return { name, icon, installed: whose(mine), at, message };
+    return { name, icon, installed: from, at, message, newer: version };
   }
-  const offeredVersion = store?.about.version;
-  return {
-    name,
-    icon,
-    about: file,
-    installed: whose(mine),
-    newer:
-      !mine.own &&
-      offeredVersion !== undefined &&
-      offeredVersion !== file.version
-        ? offeredVersion
-        : null,
-  };
+  const newer = version === file.version ? null : version;
+  return { name, icon, about: file, installed: from, newer };
 }
 
 /** The parts of the page's list, each in the order of its titles. */

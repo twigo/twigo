@@ -105,7 +105,6 @@ const row = (
   health: RowHealth | null,
   sentence: string,
 ): PreviewRow => ({
-  namespace: "default",
   name,
   health,
   overview: {
@@ -339,7 +338,7 @@ test("a newer version of what the store installed is offered as Update, which ke
   expect(within(updated).queryByRole("button", { name: "Update" })).toBeNull();
 });
 
-test("one that is not used says where and why, with Reveal Folder for the person's own and Remove for the store's", async () => {
+test("one that is not used says where and why, with Reveal Folder for the person's own, Update where the store's has one that is read and else Remove", async () => {
   const refused = (name: string, own: boolean): Extension => ({
     name,
     icon: null,
@@ -347,11 +346,16 @@ test("one that is not used says where and why, with Reveal Folder for the person
     file: { state: "refused", at: "line 3", message: "unknown field `titel`" },
   });
   const fake = installing(
-    [refused("broken", true), refused("stale", false)],
+    [
+      refused("broken", true),
+      refused("stale", false),
+      refused("stages", false),
+    ],
     scripted(),
-    [],
+    [STAGES, offered("broken", [POD])],
   );
   fake.reply("extensions_reveal", null);
+  fake.reply("extension_install", null);
   fake.reply("extension_remove", null);
   const { element } = await page(fake);
 
@@ -367,6 +371,9 @@ test("one that is not used says where and why, with Reveal Folder for the person
   await press(stale, "Remove");
   expect(fake.requests("extensions_reveal")).toEqual(["broken"]);
   expect(fake.requests("extension_remove")).toEqual(["stale"]);
+  expect(within(own).queryByRole("button", { name: "Update" })).toBeNull();
+  await press(card(element, "stages"), "Update");
+  expect(fake.requests("extension_install")).toEqual(["stages"]);
 });
 
 test("an extension's page takes the list's place in the tab, with all it may do and the way back", async () => {
@@ -428,6 +435,66 @@ test("an extension's page takes the list's place in the tab, with all it may do 
   expect(parts(element)).toEqual(["For PE prod-eu"]);
 });
 
+test("the page of an extension that is gone gives way to the list for good", async () => {
+  const fake = installing([INSTALLED_STAGES], scripted());
+  const { element } = await page(fake);
+  await press(element, "Stage reader");
+  expect(within(element).getByRole("heading", { level: 1 }).textContent).toBe(
+    "Stage reader",
+  );
+  fake.stream("extensions_watch").push(held([]));
+  await settle();
+  fake.stream("extensions_watch").push(held([], [STAGES]));
+  await settle();
+  expect(parts(element)).toEqual(["For PE prod-eu"]);
+});
+
+test("a button that goes as it is pressed leaves the focus in the page", async () => {
+  const fake = installing([INSTALLED_STAGES], scripted(), [
+    offered("stages", [STAGE], { title: "Stage reader", version: "0.2.0" }),
+    CLUSTER_API,
+  ]);
+  fake.reply("extension_install", null);
+  const { element } = await page(fake);
+  const goes = async (name: string, change: () => void) => {
+    const button = within(element).getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+    change();
+    await settle();
+    expect(button.isConnected).toBe(false);
+    expect(element.contains(document.activeElement)).toBe(true);
+  };
+  const machines = used("cluster-api", [MACHINE], { title: "Cluster API" });
+  const stages = used("stages", [STAGE], {
+    title: "Stage reader",
+    version: "0.2.0",
+  });
+  const push = (installed: readonly Extension[], store = [CLUSTER_API]) => {
+    fake.stream("extensions_watch").push(held(installed, store));
+  };
+
+  await goes("Install", () => {
+    push([INSTALLED_STAGES, machines]);
+  });
+  push([INSTALLED_STAGES]);
+  await settle();
+  await press(element, "Cluster API");
+  await goes("Install", () => {
+    push([INSTALLED_STAGES, machines]);
+  });
+  await press(element, "Extensions");
+  push(
+    [INSTALLED_STAGES],
+    [offered("stages", [STAGE], { title: "Stage reader", version: "0.2.0" })],
+  );
+  await settle();
+  await press(element, "Stage reader");
+  await goes("Update", () => {
+    push([stages]);
+  });
+});
+
 test("the page of a person's own file shows its folder, and offers no file of the store's to read", async () => {
   const fake = installing(
     [used("mine", [STAGE], { own: true })],
@@ -451,12 +518,10 @@ test("the page of a person's own file shows its folder, and offers no file of th
   );
 });
 
-test("a card shows the rows the extension would list and the first one's finding, and the page its vitals and sections, asked once", async () => {
+test("a card shows the rows the extension would list and the first one's finding, and the page its vitals and sections", async () => {
   const fake = installing([], createFake(), [STAGES]);
   const answer = fake.hold("extension_preview");
   const { element } = await page(fake);
-  await press(card(element, "Stage reader"), "Details");
-  await press(element, "Extensions");
   answer.release(preview([BROKEN, row("fast", "healthy", "Ready in 1 s")]));
   await settle();
   expect(fake.requests("extension_preview")).toEqual([
@@ -482,6 +547,11 @@ test("a card shows the rows the extension would list and the first one's finding
       .map((item) => item.textContent),
   ).toEqual(["slow-start It never starts", "fast Ready in 1 s"]);
   expect(
+    within(within(stages).getByRole("list"))
+      .getAllByRole("img")
+      .map((dot) => dot.getAttribute("aria-label")),
+  ).toEqual(["Failing", "Healthy"]);
+  expect(
     within(stages).getByText("Its selector matches nothing"),
   ).toBeDefined();
   expect(within(stages).getByText("no object has that label")).toBeDefined();
@@ -492,8 +562,66 @@ test("a card shows the rows the extension would list and the first one's finding
   expect(within(element).getByText("Selector")).toBeDefined();
   expect(within(element).queryByText("Diagnostics")).toBeNull();
   expect(within(element).queryByText("Spec")).toBeNull();
-  await press(element, "Extensions");
-  expect(fake.requests("extension_preview")).toHaveLength(1);
+});
+
+test("a preview is asked again as its card comes into view and as the extensions change, and stays until the new one comes", async () => {
+  const mine = used("mine", [STAGE], { own: true });
+  const fake = installing([mine], createFake(), []);
+  const answer = fake.hold("extension_preview");
+  const { workbench, element } = await page(fake);
+  const rows = () =>
+    [...(element.querySelector("ul")?.children ?? [])].map(
+      (item) => item.textContent,
+    );
+  await press(element, "mine");
+  answer.release(preview([row("scene", "healthy", "Runs")]));
+  await settle();
+  expect(rows()).toEqual(["scene Runs"]);
+
+  fake.stream("extensions_watch").push(held([mine], []));
+  await settle();
+  expect(fake.requests("extension_preview")).toHaveLength(2);
+  expect(rows()).toEqual(["scene Runs"]);
+  fake.stream("extensions_watch").push(held([mine], []));
+  await settle();
+  expect(fake.requests("extension_preview")).toHaveLength(3);
+  answer.release(preview([row("scene", "healthy", "Of a text since changed")]));
+  await settle();
+  expect(rows()).toEqual(["scene Runs"]);
+  answer.release(preview([row("scene", "healthy", "Runs well")]));
+  await settle();
+  expect(rows()).toEqual(["scene Runs well"]);
+
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: ["default"],
+    }));
+  });
+  fake.stream("extensions_watch").push(held([mine], []));
+  await settle();
+  expect(fake.requests("extension_preview")).toHaveLength(3);
+  await act(() => run(workbench));
+  await settle();
+  expect(
+    fake.requests("extension_preview").map(({ of }) => of?.namespaces),
+  ).toEqual([[], [], [], ["default"]]);
+});
+
+test("while the cluster is slow to say what it serves the examples are previewed", async () => {
+  const fake = installing([INSTALLED_STAGES], scripted(), [STAGES]);
+  fake.reply("resources_watch", () => null);
+  const { element } = await page(fake);
+  await press(element, "Stage reader");
+  expect(fake.requests("extension_preview")).toEqual([]);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(fake.requests("extension_preview")).toEqual([
+    { name: "stages", of: null },
+  ]);
 });
 
 test("a preview of examples says so, one that answers nothing draws no frame, and a kind the cluster does not serve is previewed by none of its objects", async () => {
@@ -521,11 +649,7 @@ test("a preview of examples says so, one that answers nothing draws no frame, an
 
 test("examples of one object in two states each keep a row of their own", () => {
   const shown = (...rows: PreviewRow[]) => (
-    <Preview
-      preview={preview(rows, { yours: false })}
-      title="Scenes"
-      most={6}
-    />
+    <Preview preview={preview(rows, { yours: false })} title="Scenes" />
   );
   const waits = row("scene", "pending", "Waits 1 s");
   const runs = row("scene", "healthy", "Runs");
@@ -549,9 +673,11 @@ test("a store that cannot be reached is said in one line with why and another tr
   expect(fake.requests("extensions_refresh")).toHaveLength(1);
   expect(under(element, "Installed")).toEqual(["mine 0.1.0"]);
   expect(element.querySelector("[aria-busy]")).toBeNull();
+  within(element).getByRole("button", { name: "Try again" }).focus();
   await press(element, "Try again");
   expect(fake.requests("extensions_refresh")).toHaveLength(2);
   expect(within(element).getByText(said)).toBeDefined();
+  expect(element.contains(document.activeElement)).toBe(true);
   fake
     .stream("extensions_watch")
     .push(held([used("mine", [POD], { own: true })], [STAGES]));

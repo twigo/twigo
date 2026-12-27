@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { Button, cn } from "@twigo/ui";
+import { Held } from "@twigo/workbench";
 import { mainKind, type Listed } from "./entries";
 import type { Page } from "./usePage";
 
@@ -12,24 +13,55 @@ export function MainButton({ entry, page }: { entry: Listed; page: Page }) {
   const { name, about, installed } = entry;
   if (!installed)
     return (
-      <Button
-        variant="brand"
-        isLoading={page.extensions.installing(name)}
-        onClick={() => {
-          page.install(name);
-        }}
-      >
-        Install
-      </Button>
+      <Held>
+        <Button
+          variant="brand"
+          isLoading={page.extensions.installing(name)}
+          onClick={() => {
+            page.install(name);
+          }}
+        >
+          Install
+        </Button>
+      </Held>
     );
   const main = mainKind(about);
   const open = main && page.open(main);
   return (
     open && (
-      <Button variant="brand" onClick={open}>
-        Open {page.title(main)}
-      </Button>
+      <Held>
+        <Button variant="brand" onClick={open}>
+          Open {page.title(main)}
+        </Button>
+      </Held>
     )
+  );
+}
+
+/** Takes the version the store offers, above a card whose whole face is a press. */
+export function UpdateButton({
+  name,
+  page,
+  size,
+}: {
+  name: string;
+  page: Page;
+  size?: "sm";
+}) {
+  return (
+    <Held>
+      <Button
+        variant="brand"
+        size={size}
+        isLoading={page.extensions.installing(name)}
+        onClick={() => {
+          page.extensions.install(name);
+        }}
+        className="relative z-10"
+      >
+        Update
+      </Button>
+    </Held>
   );
 }
 

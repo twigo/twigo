@@ -13,14 +13,14 @@ export interface PageState {
 
 const FRESH: PageState = { typed: "", opened: undefined, added: new Set() };
 
-/** A preview asked for: undefined while it is on its way, null where there is nothing to show. */
-type Asked = ExtensionPreview | null | undefined;
+/** What a preview answered last: undefined while the first answer is on its way, null where there is nothing to show. */
+type Answer = ExtensionPreview | null | undefined;
 
 /** The state of the Extensions page by its tab's address, and the previews its cards asked for. */
 export class ExtensionPages {
   readonly changes = new Changes();
   readonly #states = new Map<string, PageState>();
-  readonly #previews = new Map<string, Map<string, Asked>>();
+  readonly #previews = new Map<string, Map<string, { answer: Answer }>>();
 
   constructor(
     private readonly workbench: Pick<Workbench, "backend" | "report">,
@@ -35,22 +35,24 @@ export class ExtensionPages {
     this.changes.emit();
   }
 
-  preview(uri: string, key: string): Asked {
-    return this.#previews.get(uri)?.get(key);
+  /** The preview of `asked`, a `PreviewExtension` as JSON. */
+  preview(uri: string, asked: string): Answer {
+    return this.#previews.get(uri)?.get(asked)?.answer;
   }
 
-  /** Asks for the preview the tab keeps under `key`, once. */
-  ask(uri: string, key: string, request: PreviewExtension): void {
-    const asked = this.#previews.get(uri) ?? new Map<string, Asked>();
-    this.#previews.set(uri, asked);
-    if (asked.has(key)) return;
-    asked.set(key, undefined);
+  /** Asks for a preview; the answer before stays until the new one comes. */
+  ask(uri: string, asked: string): void {
+    const previews =
+      this.#previews.get(uri) ?? new Map<string, { answer: Answer }>();
+    this.#previews.set(uri, previews);
+    const last = { answer: previews.get(asked)?.answer };
+    previews.set(asked, last);
     const take = (preview: ExtensionPreview | null) => {
-      asked.set(key, preview);
+      last.answer = preview;
       this.changes.emit();
     };
     this.workbench.backend
-      .invoke("extension_preview", request)
+      .invoke("extension_preview", JSON.parse(asked) as PreviewExtension)
       .then(take, (error: unknown) => {
         this.workbench.report(error);
         take(null);

@@ -874,7 +874,7 @@ yours: boolean,
  */
 total: number, 
 /**
- * None where not every object was read.
+ * None where not every object was read, and of examples.
  */
 counts: PreviewCounts | null, 
 /**
@@ -2338,7 +2338,7 @@ export type PreviewOf = { space: string,
  */
 namespaces: Array<string>, gvr: Gvr, namespaced: boolean, };
 
-export type PreviewRow = { namespace: string | null, name: string, health: RowHealth | null, 
+export type PreviewRow = { name: string, health: RowHealth | null, 
 /**
  * The object's page with the extension in use.
  */

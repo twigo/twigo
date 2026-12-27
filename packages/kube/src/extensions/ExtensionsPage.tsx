@@ -29,6 +29,10 @@ export function ExtensionsPage({
   const { opened } = pages.get(uri);
   const entry = set && opened !== undefined ? entryOf(set, opened) : undefined;
   const listed = entry && isListed(entry) ? entry : undefined;
+  const gone = set !== undefined && opened !== undefined && !entry;
+  useEffect(() => {
+    if (gone) pages.set(uri, { opened: undefined });
+  }, [pages, uri, gone]);
   return (
     <div
       ref={root}

@@ -5,7 +5,7 @@ import type {
   PreviewExtension,
   PreviewOf,
 } from "@twigo/protocol";
-import { useChanges, useWorkbench } from "@twigo/workbench";
+import { useChanges, useEditorShown, useWorkbench } from "@twigo/workbench";
 import { isSectioned, kindKey, pluralTitle } from "../kinds";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
@@ -27,6 +27,11 @@ export function usePage(
   const space = spaces.active;
   const discovered = space && discovery.last(space.id);
   const served = discovered?.state === "ready" ? discovered.value : undefined;
+  /** The cluster has not said what it serves, and may yet answer at once. */
+  const waiting =
+    space !== undefined &&
+    discovered === undefined &&
+    !discovery.slow(space.id);
   const find = (kind: ExtensionKind) =>
     served?.find(({ gvr }) => kindKey(gvr) === kindKey(kind));
   return {
@@ -36,20 +41,17 @@ export function usePage(
     workbench,
     space,
     served,
-    /** The cluster has not said what it serves, and may yet answer at once. */
-    waiting:
-      space !== undefined &&
-      discovered === undefined &&
-      !discovery.slow(space.id),
+    waiting,
     /**
      * What a preview of `kind` looks at: the space's objects of it, null
-     * where its cluster serves none, undefined while it has not said.
+     * where its cluster serves none or is slow to say, undefined while it may
+     * yet say at once.
      */
     previewOf: (
       kind: ExtensionKind | undefined,
     ): PreviewOf | null | undefined => {
       if (space === undefined) return null;
-      if (discovered === undefined) return undefined;
+      if (waiting) return undefined;
       const found = kind && find(kind);
       return found
         ? {
@@ -91,24 +93,23 @@ export function usePage(
 export type Page = ReturnType<typeof usePage>;
 
 /**
- * The preview of an extension over the space's objects, asked once for its
- * version and scope: undefined while it is on its way, null where there is
- * nothing to show.
+ * The preview of an extension over the space's objects, asked again as it
+ * comes into view and as the extensions change: undefined while the first is
+ * on its way, null where there is nothing to show.
  */
 export function usePreview(
-  { uri, pages, previewOf }: Page,
-  { name, about, newer }: Listed,
+  { uri, pages, extensions, previewOf }: Page,
+  { name, about }: Listed,
 ): ExtensionPreview | null | undefined {
+  const shown = useEditorShown();
+  const set = extensions.current;
   const of = previewOf(mainKind(about));
-  const key =
+  const asked =
     of === undefined
       ? undefined
-      : JSON.stringify({ name, version: newer ?? about.version, of });
-  const preview = key === undefined ? undefined : pages.preview(uri, key);
+      : JSON.stringify({ name, of } satisfies PreviewExtension);
   useEffect(() => {
-    if (key === undefined || preview !== undefined) return;
-    const request = JSON.parse(key) as PreviewExtension;
-    pages.ask(uri, key, { name: request.name, of: request.of });
-  }, [pages, uri, key, preview]);
-  return preview;
+    if (shown && asked !== undefined) pages.ask(uri, asked);
+  }, [pages, uri, asked, shown, set]);
+  return asked === undefined ? undefined : pages.preview(uri, asked);
 }

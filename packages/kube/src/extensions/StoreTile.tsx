@@ -17,10 +17,10 @@ export function StoreTile({ entry, page }: { entry: Listed; page: Page }) {
       <div className="flex items-start justify-between gap-3">
         <Logo icon={icon} size="md" />
         <div className="relative z-10">
-          <Held>
-            {installed ? (
-              <InstalledMark className="text-support" />
-            ) : (
+          {installed ? (
+            <InstalledMark className="text-support" />
+          ) : (
+            <Held>
               <Button
                 variant="ghost"
                 size="sm"
@@ -32,8 +32,8 @@ export function StoreTile({ entry, page }: { entry: Listed; page: Page }) {
               >
                 Install
               </Button>
-            )}
-          </Held>
+            </Held>
+          )}
         </div>
       </div>
       <div className="grid gap-0.5">
