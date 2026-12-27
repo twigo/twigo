@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use futures::future::join_all;
 use http::header::ACCEPT;
 use serde::Deserialize;
 use serde_json::Value;
@@ -91,6 +92,7 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
     // The kinds that discovery, unread, leaves unknown.
     let mut unserved: Vec<String> = Vec::new();
     loop {
+        let mut wanted: Vec<(OwnedKind, Option<String>)> = Vec::new();
         for (group, kind, namespace) in std::mem::take(&mut reached) {
             let said = set.owns(&group, &kind);
             if let Some(core) = core
@@ -119,25 +121,32 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
             }
             for owned in owned {
                 let within = namespace.clone().filter(|_| owned.resource.namespaced);
-                if reads
+                let known = wanted
                     .iter()
-                    .any(|read| read.kind == owned && read.namespace == within)
-                {
-                    continue;
+                    .any(|(kind, namespace)| *kind == owned && *namespace == within)
+                    || reads
+                        .iter()
+                        .any(|read| read.kind == owned && read.namespace == within);
+                if !known {
+                    wanted.push((owned, within));
                 }
-                let items = match list(clients, &owned.resource, within.as_deref()).await {
-                    Ok(items) => items,
-                    Err(_) => {
-                        unknown.push(unlisted(&owned, within.as_deref()));
-                        Vec::new()
-                    }
-                };
-                reads.push(Read {
-                    kind: owned,
-                    namespace: within,
-                    items,
-                });
             }
+        }
+        let lists = join_all(
+            wanted
+                .iter()
+                .map(|(kind, namespace)| list(clients, &kind.resource, namespace.as_deref())),
+        );
+        for ((kind, namespace), items) in wanted.iter().zip(lists.await) {
+            let items = items.unwrap_or_else(|_| {
+                unknown.push(unlisted(kind, namespace.as_deref()));
+                Vec::new()
+            });
+            reads.push(Read {
+                kind: kind.clone(),
+                namespace: namespace.clone(),
+                items,
+            });
         }
         let mut added = false;
         for Read { kind, items, .. } in &reads {

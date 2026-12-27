@@ -135,7 +135,7 @@ pub struct Core {
     agents: Arc<Agents>,
     /// The CPU work of the agents' calls.
     agent_work: agent::Work,
-    /// The discovery of each cluster the agents read.
+    /// The discovery of each cluster that an agent's call or a plan read.
     discoveries: served::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
