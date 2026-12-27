@@ -217,7 +217,6 @@ function Shown({
   return children;
 }
 
-/** The placeholder of what is still coming. */
 function Coming({ className }: { className?: string }) {
   return (
     <div aria-busy className={cn("flex flex-col gap-2", className)}>
