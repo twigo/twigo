@@ -39,6 +39,7 @@ import {
   listNotes,
   NOTES_FOLDS,
   rowsOf,
+  type ListNote,
   type NotesFold,
 } from "./notes";
 import { pinOf } from "./pin";
@@ -53,20 +54,21 @@ function textProblem({ message }: IpcError): string {
 }
 
 /**
- * What the actions give up as their room narrows, one more at each stage:
- * the filter field's key hint, the Group button's label, the words of what
- * the list says of itself, the filter field for an icon button, the words of
- * trouble, the health filter for the choice it is on. Trouble outlasts the
- * field: without its words the rows read as all there are, while the icon and
- * its key still open the filter.
+ * What the actions give up as their room narrows, one more at each stage: the
+ * note of an extension the store offers, the filter field's key hint, the Group
+ * button's label, the words of what the list says of itself, the filter field
+ * for an icon button, the words of trouble, the health filter for the choice it
+ * is on. Trouble outlasts the field: without its words the rows read as all
+ * there are, while the icon and its key still open the filter.
  */
 const STAGES = {
-  keys: 1,
-  group: 2,
-  notes: 3,
-  filter: 4,
-  trouble: 5,
-  health: 6,
+  offer: 1,
+  keys: 2,
+  group: 3,
+  notes: 4,
+  filter: 5,
+  trouble: 6,
+  health: 7,
 } as const;
 
 const foldAt = (stage: number): NotesFold =>
@@ -109,8 +111,9 @@ function Actions({
   input: ListInput;
   services: ListServices;
 }) {
-  const { editors, keybindings, spaces, spaceStatus } = useWorkbench();
-  const { states, statuses, presets, pinned, discovery } = services;
+  const { commands, editors, keybindings, keys, spaces, spaceStatus } =
+    useWorkbench();
+  const { states, statuses, presets, pinned, discovery, extensions } = services;
   useChanges(spaceStatus.changes);
   useChanges(states.changes);
   useChanges(states.strip);
@@ -118,6 +121,7 @@ function Actions({
   useChanges(presets.changes);
   useChanges(pinned.changes);
   useChanges(discovery.changes);
+  useChanges(extensions.changes);
   useChanges(keybindings.changes);
   useChanges(spaces.changes);
   const list = statuses.get(uri);
@@ -151,6 +155,15 @@ function Actions({
   const notes = list
     ? listNotes(list, gvr, spaceStatus.line !== undefined)
     : [];
+  const offered = shows ? extensions.offerFor(gvr) : undefined;
+  const offer: ListNote | undefined = offered && {
+    text: `Extension for ${offered.about.title}`,
+    open: () => {
+      extensions.follow(offered.name);
+      void commands.execute("workbench.action.extensions", keys.lookup(null));
+    },
+  };
+  const offering = offer ? [...notes, offer] : notes;
   const groupBy = (column: Column) => ({
     id: column.name,
     label: column.name,
@@ -213,6 +226,7 @@ function Actions({
   // What the list says of itself, as it shows, and at each of its folds.
   const shown = useRef<HTMLDivElement>(null);
   const copies = useRef<(HTMLDivElement | null)[]>([]);
+  const offeringCopy = useRef<HTMLDivElement>(null);
   // What each stage's row takes, less what the list says of itself.
   const rests = useRef<number[]>([]);
   const [stage, setStage] = useState(0);
@@ -228,7 +242,7 @@ function Actions({
     current?.value,
     grouping,
     groupable.length > 0,
-    notes.map(({ text }) => text),
+    offering.map(({ text }) => text),
     rows,
   ]);
   const taken = useWidth(row);
@@ -255,7 +269,12 @@ function Actions({
     rests.current[stage] = row.offsetWidth - taking(shown.current);
     if (stage === STAGES.health && shows) lastMeasured.current = last;
     const needs = rests.current.map(
-      (rest, at) => rest + taking(copies.current[foldAt(at)]),
+      (rest, at) =>
+        rest +
+        taking(
+          (at < STAGES.offer ? offeringCopy.current : null) ??
+            copies.current[foldAt(at)],
+        ),
     );
     const least = needs[STAGES.health];
     if (least !== undefined) {
@@ -339,9 +358,14 @@ function Actions({
       }}
       className="relative flex shrink-0 items-center gap-2"
     >
-      {(notes.length > 0 || rows) && (
+      {(offering.length > 0 || rows) && (
         <>
-          <ListNotes {...said} fold={foldAt(stage)} ref={shown} />
+          <ListNotes
+            notes={stage < STAGES.offer ? offering : notes}
+            rows={rows}
+            fold={foldAt(stage)}
+            ref={shown}
+          />
           <div aria-hidden inert className="invisible absolute top-0 right-0">
             {NOTES_FOLDS.map((fold) => (
               <ListNotes
@@ -354,6 +378,15 @@ function Actions({
                 }}
               />
             ))}
+            {offer && (
+              <ListNotes
+                notes={offering}
+                rows={rows}
+                fold={0}
+                copy
+                ref={offeringCopy}
+              />
+            )}
           </div>
         </>
       )}

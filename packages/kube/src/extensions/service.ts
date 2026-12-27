@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   toIpcError,
   type Extension,
@@ -5,11 +6,25 @@ import {
   type Extensions,
   type Gvr,
   type IpcError,
+  type OfferedExtension,
   type Resource,
 } from "@twigo/protocol";
-import { Changes, newest, Watch, type Workbench } from "@twigo/workbench";
+import {
+  appKey,
+  Changes,
+  newest,
+  Watch,
+  type Workbench,
+} from "@twigo/workbench";
 import { servedAs } from "../discovery";
-import { isSectioned, kindKey, pluralTitle } from "../kinds";
+import { isBuiltIn, isSectioned, kindKey, pluralTitle } from "../kinds";
+
+/** The offered extensions whose note over a list the person opened the page from. */
+const NOTED = appKey("extensions/noted", {
+  version: 1,
+  schema: v.array(v.string()),
+  fallback: [],
+});
 
 /**
  * The extensions of the person's folder and of the store (ARCHITECTURE 5.3),
@@ -25,7 +40,7 @@ export class UserExtensions {
   readonly #installing = new Set<string>();
 
   constructor(
-    private readonly workbench: Pick<Workbench, "backend" | "report">,
+    private readonly workbench: Pick<Workbench, "backend" | "report" | "state">,
   ) {
     void this.#watch();
   }
@@ -47,6 +62,40 @@ export class UserExtensions {
 
   installing(name: string): boolean {
     return this.#installing.has(name);
+  }
+
+  /** Whether an installed extension describes the kind. */
+  describes(gvr: Pick<Gvr, "group" | "resource">): boolean {
+    const key = kindKey(gvr);
+    return (this.#current?.installed ?? []).some(
+      ({ file }) =>
+        file.state === "used" &&
+        file.kinds.some((kind) => kindKey(kind) === key),
+    );
+  }
+
+  /**
+   * What the store offers for a custom kind that nothing installed describes
+   * and the person was not told of.
+   */
+  offerFor(gvr: Pick<Gvr, "group" | "resource">): OfferedExtension | undefined {
+    if (isBuiltIn(gvr) || this.describes(gvr)) return undefined;
+    const set = this.#current;
+    const key = kindKey(gvr);
+    const noted = this.workbench.state.get(null, NOTED);
+    return set?.offered?.find(
+      ({ name, about }) =>
+        about.kinds.some((kind) => kindKey(kind) === key) &&
+        !noted.includes(name) &&
+        !set.installed.some((mine) => mine.name === name),
+    );
+  }
+
+  /** Notes the extension no more, as the person opened the page from its note. */
+  follow(name: string): void {
+    const noted = this.workbench.state.get(null, NOTED);
+    this.workbench.state.set(null, NOTED, [...noted, name]);
+    this.changes.emit();
   }
 
   /**

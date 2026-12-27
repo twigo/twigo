@@ -1,9 +1,21 @@
 import { expect, test, vi } from "vitest";
-import { createFake, extensions } from "@twigo/protocol/testing";
+import {
+  createFake,
+  extensions,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { StateStore } from "@twigo/workbench";
 import { installing, spoken, used } from "../../test/fake";
 import { UserExtensions } from "./service";
 
 const inCaption = (group: string, title: string) => ({ group, title });
+
+const serving = async (backend: FakeBackend, report = vi.fn()) =>
+  new UserExtensions({
+    backend,
+    report,
+    state: await StateStore.load(backend, report),
+  });
 
 test("the place of a kind is the first extension's that gives one, and a kind of the built-in sections takes none", async () => {
   const fake = installing([
@@ -23,7 +35,7 @@ test("the place of a kind is the first extension's that gives one, and a kind of
       spoken("example.com", "Gear", "gears", inCaption("Shop", "Cogs")),
     ]),
   ]);
-  const service = new UserExtensions({ backend: fake, report: vi.fn() });
+  const service = await serving(fake);
   expect(service.current).toBeUndefined();
   await vi.waitFor(() => {
     expect(service.current?.installed).toHaveLength(3);
@@ -46,7 +58,7 @@ test("a list of which only the address is known keeps the name it had until the 
       spoken("example.com", "Widget", "widgets", inCaption("Factory", "Parts")),
     ]),
   ]);
-  const service = new UserExtensions({ backend: fake, report: vi.fn() });
+  const service = await serving(fake);
   const served = [
     {
       gvr: gears,
@@ -72,7 +84,7 @@ test("a watch that fails is reported and is an empty set, which what its channel
   const fake = createFake();
   fake.refuse("extensions_watch", "internal.panic");
   const report = vi.fn();
-  const service = new UserExtensions({ backend: fake, report });
+  const service = await serving(fake, report);
   await vi.waitFor(() => {
     expect(service.current).toEqual({
       folder: "",

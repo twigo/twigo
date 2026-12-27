@@ -27,6 +27,7 @@ import {
 import { rowState } from "../rowState";
 import { cellsOf, LIST_URI, objectOf, objectOfRow } from "../selection";
 import { servedAs, useResources } from "../discovery";
+import { isBuiltIn } from "../kinds";
 import type { ListServices } from "../services";
 import { helmUri, parseListUri, type ListInput } from "../uri";
 import { NotRead, ViewStatus } from "../ViewStatus";
@@ -63,6 +64,16 @@ export function ListEditor({
   useEffect(() => {
     if (title) editors.setTitle(uri, title);
   }, [editors, uri, title]);
+  // The store may have an extension for a kind that nothing here describes,
+  // which the list then notes.
+  const undescribed =
+    input !== undefined &&
+    extensions.current !== undefined &&
+    !isBuiltIn(input.gvr) &&
+    !extensions.describes(input.gvr);
+  useEffect(() => {
+    if (undescribed) extensions.refresh();
+  }, [extensions, undescribed]);
   // It has read nothing until its grid says otherwise.
   const lined = useClusterLine("nothing");
 
