@@ -13,7 +13,11 @@ import type {
   PreviewRow,
   RowHealth,
 } from "@twigo/protocol";
-import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  RESOURCES,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import type { Workbench } from "@twigo/workbench";
 import {
@@ -231,6 +235,7 @@ test("a card pressed Install stays where it is until the page is opened again, a
   const { workbench, element } = await page(fake);
   const stages = () => card(element, "Stage reader");
 
+  within(stages()).getByRole("button", { name: "Install" }).focus();
   await press(stages(), "Install");
   expect(fake.requests("extension_install")).toEqual(["stages"]);
   expect(
@@ -244,6 +249,7 @@ test("a card pressed Install stays where it is until the page is opened again, a
 
   expect(parts(element)).toEqual(["For PE prod-eu"]);
   expect(within(stages()).getByText("Installed")).toBeDefined();
+  expect(document.activeElement?.textContent).toBe("Open Scenes");
   const open = vi.spyOn(workbench.editors, "open");
   await press(stages(), "Open Scenes");
   expect(open).toHaveBeenCalledWith(
@@ -465,6 +471,12 @@ test("a button that goes as it is pressed leaves the focus in the page", async (
     expect(button.isConnected).toBe(false);
     expect(element.contains(document.activeElement)).toBe(true);
   };
+  const stale: Extension = {
+    name: "stale",
+    icon: null,
+    own: false,
+    file: { state: "refused", at: null, message: "it needs a newer Twigo" },
+  };
   const machines = used("cluster-api", [MACHINE], { title: "Cluster API" });
   const stages = used("stages", [STAGE], {
     title: "Stage reader",
@@ -493,6 +505,14 @@ test("a button that goes as it is pressed leaves the focus in the page", async (
   await goes("Update", () => {
     push([stages]);
   });
+  await press(element, "Extensions");
+  push([stale]);
+  await settle();
+  within(element).getByRole("button", { name: "Remove" }).focus();
+  push([stale], [offered("stale", [MACHINE])]);
+  await settle();
+  expect(within(element).queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(element.contains(document.activeElement)).toBe(true);
 });
 
 test("the page of a person's own file shows its folder, and offers no file of the store's to read", async () => {
@@ -610,6 +630,28 @@ test("a preview is asked again as its card comes into view and as the extensions
   expect(
     fake.requests("extension_preview").map(({ of }) => of?.namespaces),
   ).toEqual([[], [], [], ["default"]]);
+});
+
+test("a preview is asked anew once the context reaches another cluster", async () => {
+  const fake = installing([], createFake(), [STAGES]);
+  const answer = fake.hold("extension_preview");
+  const { element } = await page(fake);
+  answer.release(preview([row("scene", "healthy", "Of the first cluster")]));
+  await settle();
+  const resources = fake.stream("resources_watch");
+  resources.push({
+    state: "ready",
+    cluster: "https://another.example:6443",
+    resources: [...RESOURCES],
+  });
+  await settle();
+  const stages = () => card(element, "Stage reader");
+  expect(within(stages()).queryByRole("list")).toBeNull();
+  answer.release(preview([row("scene", "healthy", "Of the second")]));
+  await settle();
+  expect(within(stages()).getByRole("listitem").textContent).toBe(
+    "scene Of the second",
+  );
 });
 
 test("while the cluster is slow to say what it serves the examples are previewed", async () => {

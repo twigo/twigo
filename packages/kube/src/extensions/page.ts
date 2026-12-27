@@ -21,6 +21,7 @@ export class ExtensionPages {
   readonly changes = new Changes();
   readonly #states = new Map<string, PageState>();
   readonly #previews = new Map<string, Map<string, { answer: Answer }>>();
+  #forgotten = 0;
 
   constructor(
     private readonly workbench: Pick<Workbench, "backend" | "report">,
@@ -64,9 +65,15 @@ export class ExtensionPages {
     this.#previews.delete(uri);
   }
 
+  /** How many times the previews were dropped, after which each is to be asked anew. */
+  get forgotten(): number {
+    return this.#forgotten;
+  }
+
   /** Drops the previews, which may show a cluster that a context reaches no more. */
   forgetPreviews(): void {
     this.#previews.clear();
+    this.#forgotten += 1;
     this.changes.emit();
   }
 }

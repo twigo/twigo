@@ -103,6 +103,7 @@ export function usePreview(
 ): ExtensionPreview | null | undefined {
   const shown = useEditorShown();
   const set = extensions.current;
+  const { forgotten } = pages;
   const of = previewOf(mainKind(about));
   const asked =
     of === undefined
@@ -110,6 +111,6 @@ export function usePreview(
       : JSON.stringify({ name, of } satisfies PreviewExtension);
   useEffect(() => {
     if (shown && asked !== undefined) pages.ask(uri, asked);
-  }, [pages, uri, asked, shown, set]);
+  }, [pages, uri, asked, shown, set, forgotten]);
   return asked === undefined ? undefined : pages.preview(uri, asked);
 }

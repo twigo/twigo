@@ -1,6 +1,6 @@
 import { FolderOpen } from "lucide-react";
 import { Button, IconButton, TonedText } from "@twigo/ui";
-import { useHandOnFocus } from "@twigo/workbench";
+import { Held, useHandOnFocus } from "@twigo/workbench";
 import { isListed, type Entry, type Refused } from "./entries";
 import { Logo } from "./Logo";
 import { Opener, UpdateButton } from "./parts";
@@ -77,15 +77,17 @@ function RefusedCard({ entry, page }: { entry: Refused; page: Page }) {
       ) : newer ? (
         <UpdateButton name={name} page={page} size="sm" />
       ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            page.extensions.remove(name);
-          }}
-        >
-          Remove
-        </Button>
+        <Held>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              page.extensions.remove(name);
+            }}
+          >
+            Remove
+          </Button>
+        </Held>
       )}
     </article>
   );
