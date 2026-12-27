@@ -8,7 +8,13 @@ import {
   type Related,
   type RelatedObject,
 } from "@twigo/protocol";
-import { cn, EmptyState, LinkButton, Skeleton } from "@twigo/ui";
+import {
+  cn,
+  CutInTheMiddle,
+  EmptyState,
+  LinkButton,
+  Skeleton,
+} from "@twigo/ui";
 import {
   ErrorMessage,
   isClusterFailure,
@@ -17,6 +23,7 @@ import {
 import { NotRead, ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
+import { FLOOR } from "./headerStage";
 import { Events, Overview, type OverviewProps } from "./Overview";
 import type { PageStates } from "./pageStates";
 import { keepPlace } from "./place";
@@ -346,17 +353,24 @@ function Objects({
       key={`${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`}
       kind={target.kind}
     >
-      <span className="flex min-w-0 items-baseline gap-2">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <LinkButton
           onClick={() => {
             onOpen(target);
           }}
-          className="truncate"
+          className="max-w-full truncate"
         >
           {target.name}
         </LinkButton>{" "}
         {showsNamespace && target.namespace !== null && (
-          <span className="shrink-0 text-support">{target.namespace}</span>
+          <span className="max-w-full text-support">
+            <CutInTheMiddle
+              inline
+              text={target.namespace}
+              floor={FLOOR}
+              separator="-"
+            />
+          </span>
         )}{" "}
         {controller && <span className="text-xs text-support">controller</span>}
       </span>
