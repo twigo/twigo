@@ -328,8 +328,19 @@ impl Layout {
         }
         let shape = &spec.shape;
         let find = |name: &str| wire.iter().position(|column| column.name == name);
-        let find_text =
-            |name: &str| find(name).filter(|&at| !matches!(sources[at], Source::Metric(_)));
+        // Ours before a server's column of that name, which is the one a list shows and sorts by.
+        let find_health = || {
+            sources
+                .iter()
+                .position(|source| matches!(source, Source::Health))
+        };
+        let find_text = |name: &str| {
+            (name == HEALTH)
+                .then(find_health)
+                .flatten()
+                .or_else(|| find(name))
+                .filter(|&at| !matches!(sources[at], Source::Metric(_)))
+        };
         let text = wire
             .iter()
             .enumerate()

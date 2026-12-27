@@ -108,6 +108,69 @@ fn unread(rows: u32, message: &str) -> Option<HealthUnread> {
 }
 
 #[test]
+fn a_list_counts_and_keeps_rows_by_the_rule_and_sorts_by_the_server_s_column_named_health() {
+    let listed = |keep: Option<&str>, sort: Option<ipc::Sort>| {
+        let query = ListQuery {
+            count_by: Some("Health".to_owned()),
+            values: keep.map(|health| ColumnValues {
+                column: "Health".to_owned(),
+                values: vec![health.to_owned()],
+            }),
+            sort,
+            ..widgets()
+        };
+        let mut view = QueryView::new(Spec::new("kind-test", &query).unwrap());
+        view.told_by(Some(rule_of(
+            "cells.Health == 'A' ? 'healthy' : cells.Health == 'B' ? 'failing' : 'pending'",
+        )));
+        let rows = [("a", "A"), ("b", "B"), ("c", "C")].map(|(name, health)| {
+            let mut row = pod("a", name, "", "");
+            row.cells = Box::new([Cell::Text(name.into()), Cell::Text(health.into())]);
+            Arc::new(row)
+        });
+        view.apply(Delta::Reset {
+            rows: rows.into(),
+            columns: Some(Arc::new([
+                column("Name", ColumnKind::String, 0),
+                column("Health", ColumnKind::String, 0),
+            ])),
+        });
+        view.set_window(0, 100);
+        let batch = batch(&mut view).unwrap();
+        let counts: Vec<_> = batch
+            .counts
+            .iter()
+            .flatten()
+            .map(|count| (count.value.clone(), count.count))
+            .collect();
+        (ids(&batch).join(" "), counts)
+    };
+    let counts = ["failing", "healthy", "pending"].map(|health| (health.to_owned(), 1));
+    let sort = |descending| {
+        Some(ipc::Sort {
+            column: "Health".to_owned(),
+            descending,
+        })
+    };
+    for (keep, sort, rows) in [
+        (None, None, "kind-test/a/b kind-test/a/c kind-test/a/a"),
+        (Some("failing"), None, "kind-test/a/b"),
+        (
+            None,
+            sort(false),
+            "kind-test/a/a kind-test/a/b kind-test/a/c",
+        ),
+        (
+            None,
+            sort(true),
+            "kind-test/a/c kind-test/a/b kind-test/a/a",
+        ),
+    ] {
+        assert_eq!(listed(keep, sort), (rows.to_owned(), counts.to_vec()));
+    }
+}
+
+#[test]
 fn a_rule_that_comes_changes_and_goes_brings_and_takes_the_health_column() {
     let mut view = listed(
         None,
