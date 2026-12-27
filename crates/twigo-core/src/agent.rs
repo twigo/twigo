@@ -29,7 +29,7 @@ use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
-use twigo_describe::{Fact, Found, Input, Need, revisions};
+use twigo_describe::{Fact, Found, Input, revisions};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -723,7 +723,7 @@ impl Agent {
         if let Some(need) = history.as_ref().filter(|need| !needs.contains(need)) {
             needs.push(need.clone());
         }
-        let facts = self.facts(&reach.clients, needs);
+        let facts = objects::read_needs(&reach.clients, needs, self);
         let (events, facts) = futures::join!(events, facts);
         let header = reach.header;
         self.work(noted, move |masked| {
@@ -732,23 +732,11 @@ impl Agent {
             headers.read(&json);
             let facts: Vec<Fact> = facts
                 .into_iter()
-                .map(|(need, read)| Fact {
-                    need,
-                    found: match read {
-                        Ok(read) => {
-                            let mut objects = values(read);
-                            for object in &mut objects {
-                                twigo_redact::mask_for_agent(object);
-                                headers.read(object);
-                            }
-                            Found::Listed {
-                                objects: Arc::new(objects::by_name(objects)),
-                            }
-                        }
-                        Err(error) => Found::Unavailable {
-                            message: error.message,
-                        },
-                    },
+                .map(|(need, read)| {
+                    objects::fact(need, read, |object| {
+                        twigo_redact::mask_for_agent(object);
+                        headers.read(object);
+                    })
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
@@ -836,19 +824,15 @@ impl Agent {
                 ));
             }
         };
-        let read = self
-            .read_all(
-                &reach.clients,
-                &EVENTS.resource().path(&scope),
-                Selectors {
-                    field: selector,
-                    label: None,
-                },
-            )
-            .await?;
+        let selectors = Selectors {
+            field: selector,
+            label: None,
+        };
+        let path = EVENTS.resource().path(&scope);
+        let read = objects::read_whole(&reach.clients, &path, selectors, self).await?;
         let header = reach.header;
         self.work(noted, move |masked| {
-            let mut events: Vec<Event> = values(read)
+            let mut events: Vec<Event> = objects::values(read)
                 .iter()
                 .map(|event| Event {
                     regarding: regarding(event),
@@ -1307,23 +1291,6 @@ impl Agent {
         })
     }
 
-    /// Every object of the collection at `path` that `selectors` pick, read once.
-    async fn read_all(
-        &self,
-        clients: &Clients,
-        path: &str,
-        selectors: Selectors,
-    ) -> Result<Vec<Object>, IpcError> {
-        let collection = Collection {
-            path,
-            format: Format::Object,
-            selectors: &selectors,
-        };
-        let mut decoder = ObjectDecoder::new();
-        let read = once::paged_in(clients, &collection, &mut decoder, usize::MAX, self).await?;
-        Ok(read.items)
-    }
-
     /// The object's events, read as the object page reads them.
     async fn object_events(
         &self,
@@ -1338,30 +1305,7 @@ impl Agent {
             field: Some(selector),
             label: None,
         };
-        self.read_all(clients, &path, selectors).await
-    }
-
-    /// What each need of a describer reads, as the object page reads it, all
-    /// at once.
-    async fn facts(
-        &self,
-        clients: &Clients,
-        needs: Vec<Need>,
-    ) -> Vec<(Need, Result<Vec<Object>, IpcError>)> {
-        let reads = needs.into_iter().map(|need| async move {
-            let scope = need
-                .namespace
-                .clone()
-                .map_or(Scope::Cluster, Scope::Namespace);
-            let path = need.resource.path(&scope);
-            let selectors = Selectors {
-                field: need.field_selector.clone(),
-                label: need.label_selector.clone(),
-            };
-            let read = self.read_all(clients, &path, selectors).await;
-            (need, read)
-        });
-        futures::future::join_all(reads).await
+        objects::read_whole(clients, &path, selectors, self).await
     }
 }
 
@@ -1619,20 +1563,14 @@ fn parsed(object: &str) -> Result<Value, IpcError> {
     })
 }
 
-/// Each of `objects` that is JSON, parsed.
-fn values(objects: Vec<Object>) -> Vec<Value> {
-    objects
-        .iter()
-        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
-        .collect()
-}
-
 /// The events read as the object page lists them, newest first.
 fn event_list(read: Result<Vec<Object>, IpcError>) -> EventList {
     match read {
         Ok(read) => {
-            let mut events: Vec<ObjectEvent> =
-                values(read).iter().map(twigo_describe::event).collect();
+            let mut events: Vec<ObjectEvent> = objects::values(read)
+                .iter()
+                .map(twigo_describe::event)
+                .collect();
             twigo_describe::newest_first(&mut events);
             EventList {
                 events,
