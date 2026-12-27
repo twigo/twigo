@@ -1,26 +1,35 @@
 //! Holds an extension's folder to its examples (`docs/extensions.md`, "Examples and the
-//! checker"). The one module of this crate that reads and writes files.
+//! checker"), and writes the store's index from folders that hold. The one module of this crate
+//! that reads and writes files.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value as Json};
+use serde_json::Value as Json;
 use twigo_ipc::RowHealth;
 use twigo_kinds::split_api_version;
 
+use crate::index::{Entry, Example, Index};
+use crate::read::version;
 use crate::{Extension, Kind, Page};
 
-/// What Twigo would have in hand for one object.
+const FILE: &str = "extension.yaml";
+const ICON: &str = "icon.svg";
+
+/// An example as its file is written, where a key it does not have is a slip, which the index's
+/// reader passes over.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Example {
+struct Written {
     object: Json,
     #[serde(default)]
-    cells: Map<String, Json>,
+    cells: IndexMap<String, Json>,
     #[serde(default)]
     lists: BTreeMap<String, Vec<Json>>,
     now: Option<jiff::Timestamp>,
@@ -86,11 +95,122 @@ pub fn folder(folder: &Path, update: bool) -> Vec<String> {
     failures
 }
 
+/// The index of the folders of `root` that hold an `extension.yaml`, by name, those whose names
+/// begin with a dot passed over; or what is wrong, a line each. `after` is the index published
+/// before this one: an extension's text and logo change from it only with a greater version.
+pub fn index(root: &Path, after: Option<&Path>) -> Result<Index, Vec<String>> {
+    let published = after.map(published).transpose()?;
+    let folders = folders(root).map_err(|error| vec![format!("{}: {error}", root.display())])?;
+    let mut failures = Vec::new();
+    let mut extensions = Vec::new();
+    for (name, path) in folders {
+        let mut found = folder(&path, false);
+        if found.is_empty() {
+            match entry(name, &path) {
+                Ok(entry) => {
+                    let before = published
+                        .iter()
+                        .flat_map(|published| &published.extensions)
+                        .find(|before| before.name == entry.name);
+                    found.extend(before.and_then(|before| moved(before, &entry)));
+                    extensions.push(entry);
+                }
+                Err(failure) => found.push(failure),
+            }
+        }
+        failures.extend(
+            found
+                .into_iter()
+                .map(|failure| format!("{}: {failure}", path.display())),
+        );
+    }
+    if failures.is_empty() {
+        Ok(Index { extensions })
+    } else {
+        Err(failures)
+    }
+}
+
+fn folders(root: &Path) -> io::Result<BTreeMap<String, PathBuf>> {
+    let mut folders = BTreeMap::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if !name.starts_with('.') && path.join(FILE).is_file() {
+            folders.insert(name, path);
+        }
+    }
+    Ok(folders)
+}
+
+fn published(path: &Path) -> Result<Index, Vec<String>> {
+    fs::read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+        .map_err(|error| vec![format!("{}: {error}", path.display())])
+}
+
+fn entry(name: String, path: &Path) -> Result<Entry, String> {
+    let extension =
+        fs::read_to_string(path.join(FILE)).map_err(|error| format!("{FILE}: {error}"))?;
+    let icon = match fs::read_to_string(path.join(ICON)) {
+        Ok(icon) => Some(icon),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{ICON}: {error}")),
+    };
+    let examples = examples(path)
+        .map_err(|error| format!("examples: {error}"))?
+        .iter()
+        .map(|example| self::example(example))
+        .collect::<Result<_, _>>()?;
+    Ok(Entry {
+        name,
+        extension,
+        icon,
+        examples,
+    })
+}
+
+/// Why `next` may not take the place of `before`: its version went down, or is the same though its
+/// text or its logo differs.
+fn moved(before: &Entry, next: &Entry) -> Option<String> {
+    let read = |entry: &Entry| version(&entry.extension);
+    let (was, is) = match (read(before), read(next)) {
+        (Ok(was), Ok(is)) => (was, is),
+        (Err(fault), _) => return Some(format!("the published {FILE}: {fault}")),
+        (_, Err(fault)) => return Some(format!("{FILE}: {fault}")),
+    };
+    match is.cmp_precedence(&was) {
+        Ordering::Less => Some(format!("{FILE}: version: went down from {was} to {is}")),
+        Ordering::Equal if before.extension != next.extension || before.icon != next.icon => {
+            Some(format!(
+                "{FILE}: version: is still {is}, though the extension differs from the published one"
+            ))
+        }
+        Ordering::Equal | Ordering::Greater => None,
+    }
+}
+
 fn read(folder: &Path) -> Result<Extension, String> {
-    let yaml = fs::read_to_string(folder.join("extension.yaml"))
-        .map_err(|error| format!("extension.yaml: {error}"))?;
+    let yaml = fs::read_to_string(folder.join(FILE)).map_err(|error| format!("{FILE}: {error}"))?;
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    Extension::read(&name, &yaml).map_err(|fault| format!("extension.yaml: {fault}"))
+    Extension::read(&name, &yaml).map_err(|fault| format!("{FILE}: {fault}"))
+}
+
+fn example(path: &Path) -> Result<Example, String> {
+    let Written {
+        object,
+        cells,
+        lists,
+        now,
+    } = yaml(path)?;
+    Ok(Example {
+        object,
+        cells,
+        lists,
+        now,
+    })
 }
 
 /// The `examples/*.yaml` of `folder`, in their names' order.
@@ -117,7 +237,7 @@ fn say(
     path: &Path,
     covered: &mut BTreeSet<usize>,
 ) -> Result<(Said, Vec<String>), String> {
-    let example: Example = yaml(path)?;
+    let example = example(path)?;
     let field = |name| example.object.get(name).and_then(Json::as_str);
     let (Some(api), Some(kind)) = (field("apiVersion"), field("kind")) else {
         return Err("`object` has no `apiVersion` and `kind`".to_owned());

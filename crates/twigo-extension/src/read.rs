@@ -42,9 +42,7 @@ impl Extension {
         let file: source::File =
             parse(yaml).map_err(|fault| newer(yaml, &twigo).unwrap_or(fault))?;
         requirement(&file.twigo, &twigo)?;
-        let version = Version::parse(&file.version).map_err(|error| {
-            Fault::new("version", format!("is not a version by semver: {error}"))
-        })?;
+        let version = semver(&file.version)?;
         // Nothing else opens from Twigo.
         if let Some(homepage) = &file.homepage
             && !homepage.starts_with("https://")
@@ -73,6 +71,21 @@ impl Extension {
             kinds,
         })
     }
+}
+
+/// What the file's `version` alone says, whatever the rest of it holds.
+pub(crate) fn version(yaml: &str) -> Result<Version, Fault> {
+    #[derive(Deserialize)]
+    struct Versioned {
+        version: String,
+    }
+    let file: Versioned = parse(yaml)?;
+    semver(&file.version)
+}
+
+fn semver(version: &str) -> Result<Version, Fault> {
+    Version::parse(version)
+        .map_err(|error| Fault::new("version", format!("is not a version by semver: {error}")))
 }
 
 /// What the file's `twigo` alone says, where the rest of the file cannot be read.

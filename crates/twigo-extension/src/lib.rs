@@ -11,6 +11,7 @@ pub mod check;
 mod eval;
 mod expression;
 mod fault;
+pub mod index;
 mod kind;
 mod overview;
 mod page;
