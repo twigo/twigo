@@ -6,6 +6,7 @@ mod auth;
 mod connections;
 mod counter;
 pub(crate) mod dial;
+pub mod https;
 mod identity;
 pub(crate) mod idp;
 #[cfg(any(test, feature = "test-util"))]

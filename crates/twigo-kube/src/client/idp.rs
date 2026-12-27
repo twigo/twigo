@@ -3,31 +3,19 @@
 //! shell's proxy, as client-go's oidc plugin builds its transport
 //! (`plugin/pkg/client/auth/oidc/oidc.go`, `newOIDCAuthProvider`).
 
-use std::time::Duration;
-
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{Method, Request, StatusCode, Uri};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper_rustls::{ConfigBuilderExt, HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::TokioExecutor;
-use rustls::RootCertStore;
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject;
+use http_body_util::Full;
 
-use super::dial::{self, Dialer};
-use super::proxy::{ProxyEnv, proxy_for};
-use crate::errors::innermost;
-
-/// client-go sets none; a refresh that hangs would hold every request.
-const TIMEOUT: Duration = Duration::from_secs(30);
+use super::https::{Https, HttpsError};
+use super::proxy::ProxyEnv;
 
 /// A discovery document or a token response is a few KiB.
 const MAX_BODY: usize = 1 << 20;
 
 pub struct Idp {
-    client: Client<HttpsConnector<Dialer>, Full<Bytes>>,
+    https: Https,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -42,38 +30,22 @@ pub enum IdpError {
     Timeout(String),
 }
 
+impl From<HttpsError> for IdpError {
+    fn from(error: HttpsError) -> Self {
+        match error {
+            HttpsError::Authority(message) => IdpError::Authority(message),
+            HttpsError::Proxy(message) => IdpError::Proxy(message),
+            HttpsError::Request { uri, message } => IdpError::Request { uri, message },
+            HttpsError::Timeout(uri) => IdpError::Timeout(uri),
+        }
+    }
+}
+
 impl Idp {
     /// `ca` is PEM, from `idp-certificate-authority(-data)`.
     pub fn new(issuer: &Uri, ca: Option<&[u8]>, env: &ProxyEnv) -> Result<Self, IdpError> {
-        let tls = dial::tls().map_err(|error| IdpError::Authority(error.to_string()))?;
-        let tls = match ca {
-            Some(pem) => {
-                let mut roots = RootCertStore::empty();
-                for cert in CertificateDer::pem_slice_iter(pem) {
-                    let cert = cert.map_err(|error| IdpError::Authority(error.to_string()))?;
-                    roots
-                        .add(cert)
-                        .map_err(|error| IdpError::Authority(error.to_string()))?;
-                }
-                tls.with_root_certificates(roots)
-            }
-            None => tls
-                .try_with_platform_verifier()
-                .map_err(|error| IdpError::Authority(error.to_string()))?,
-        };
-        let proxy =
-            proxy_for(issuer, None, env).map_err(|error| IdpError::Proxy(error.to_string()))?;
-        let mut http = dial::http();
-        http.enforce_http(false);
-        let dialer = Dialer::new(http, proxy.as_ref(), None)
-            .map_err(|error| IdpError::Proxy(error.to_string()))?;
-        let connector = HttpsConnectorBuilder::new()
-            .with_tls_config(tls.with_no_client_auth())
-            .https_or_http()
-            .enable_http1()
-            .wrap_connector(dialer);
         Ok(Self {
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            https: Https::new(issuer, ca, env, MAX_BODY)?,
         })
     }
 
@@ -111,27 +83,8 @@ impl Idp {
         uri: &Uri,
         request: Request<Full<Bytes>>,
     ) -> Result<(StatusCode, Bytes), IdpError> {
-        let failed = |message: String| IdpError::Request {
-            uri: uri.to_string(),
-            message,
-        };
-        let exchange = async {
-            let response = self
-                .client
-                .request(request)
-                .await
-                .map_err(|error| failed(innermost(&error)))?;
-            let status = response.status();
-            let body = Limited::new(response.into_body(), MAX_BODY)
-                .collect()
-                .await
-                .map_err(|error| failed(error.to_string()))?
-                .to_bytes();
-            Ok((status, body))
-        };
-        tokio::time::timeout(TIMEOUT, exchange)
-            .await
-            .map_err(|_| IdpError::Timeout(uri.to_string()))?
+        let response = self.https.send(uri, request).await?;
+        Ok((response.status(), response.into_body()))
     }
 }
 
