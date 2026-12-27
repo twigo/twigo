@@ -12,7 +12,7 @@ use http::header::ACCEPT;
 use serde::Deserialize;
 use serde_json::Value;
 use twigo_ipc::{IpcError, ObjectRef};
-use twigo_kinds::{Kind, Resource, Scope};
+use twigo_kinds::{Kind, PODS, Reach, Resource, Scope};
 use twigo_kube::client::Clients;
 
 use super::{Target, kind_words, plural};
@@ -32,36 +32,48 @@ pub(crate) struct Deleted<'a> {
 /// What follows the deleted objects, in the order found, and what Twigo
 /// could not read to say: `Twigo cannot list replica sets in web, so it
 /// cannot say which go with it.`
+#[derive(Default)]
 pub(crate) struct Dependents {
     pub objects: Vec<ObjectRef>,
     pub unknown: Vec<String>,
-}
-
-/// What follows `deleted`, of the kinds Twigo's table and the extensions in
-/// use say they may own.
-pub(crate) async fn dependents(
-    core: &Core,
-    clients: &Clients,
-    deleted: &[Deleted<'_>],
-) -> Dependents {
-    walk(Some(core), clients, deleted).await
 }
 
 /// The pods that go with `object` as the core's controllers make them,
 /// whatever an extension says its kind owns: those a scale to zero stops and
 /// a rollout replaces.
 pub(crate) async fn pods(clients: &Clients, target: &Target, object: &Value) -> Dependents {
-    let deleted = Deleted {
-        group: &target.resource.group,
-        kind: object["kind"].as_str().unwrap_or_default(),
-        namespace: target.namespace.as_deref(),
-        uid: object["metadata"]["uid"].as_str().unwrap_or_default(),
+    let kind = object["kind"].as_str().unwrap_or_default();
+    let reach = twigo_kinds::by_kind(&target.resource.group, kind).and_then(Kind::reach);
+    let kinds = match reach {
+        Some(Reach::Owns) => vec![PODS],
+        Some(Reach::Through(made)) => vec![*made, PODS],
+        Some(Reach::Pod) | None => Vec::new(),
     };
-    let mut following = walk(None, clients, &[deleted]).await;
-    following
-        .objects
-        .retain(|object| object.group.is_empty() && object.kind == "Pod");
-    following
+    let namespace = target.namespace.as_deref();
+    let resources: Vec<Resource> = kinds.iter().map(Kind::resource).collect();
+    let lists = join_all(
+        resources
+            .iter()
+            .map(|resource| list(clients, resource, namespace)),
+    );
+    let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
+    let mut going = HashSet::from([uid.to_owned()]);
+    let mut pods = Dependents::default();
+    for ((kind, resource), items) in kinds.iter().zip(&resources).zip(lists.await) {
+        let Ok(mut items) = items else {
+            pods.unknown.push(unlisted(kind.kind, resource, namespace));
+            continue;
+        };
+        items.retain(|item| item.goes_with(&going));
+        going.extend(items.iter().map(|item| item.uid.clone()));
+        if *kind == PODS {
+            pods.objects = items
+                .iter()
+                .map(|item| item.named(resource, kind.kind))
+                .collect();
+        }
+    }
+    pods
 }
 
 /// The objects of one kind, in one namespace or, with none, in all the cluster.
@@ -71,11 +83,14 @@ struct Read {
     items: Vec<Item>,
 }
 
-/// [`dependents`], with what extensions say where a `core` is at hand.
-async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -> Dependents {
-    let set = core
-        .map(|core| core.extensions.current())
-        .unwrap_or_default();
+/// What follows `deleted`, of the kinds Twigo's table and the extensions in
+/// use say they may own.
+pub(crate) async fn dependents(
+    core: &Core,
+    clients: &Clients,
+    deleted: &[Deleted<'_>],
+) -> Dependents {
+    let set = core.extensions.current();
     let mut served: Option<Result<Vec<twigo_ipc::Resource>, IpcError>> = None;
     let mut going: HashSet<String> = deleted.iter().map(|object| object.uid.to_owned()).collect();
     // The group, kind and namespace of each object that goes whose own are still to be read.
@@ -95,10 +110,7 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
         let mut wanted: Vec<(OwnedKind, Option<String>)> = Vec::new();
         for (group, kind, namespace) in std::mem::take(&mut reached) {
             let said = set.owns(&group, &kind);
-            if let Some(core) = core
-                && !said.is_empty()
-                && served.is_none()
-            {
+            if !said.is_empty() && served.is_none() {
                 served = Some(served::read(core, clients).await);
             }
             let resources = served
@@ -139,7 +151,7 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
         );
         for ((kind, namespace), items) in wanted.iter().zip(lists.await) {
             let items = items.unwrap_or_else(|_| {
-                unknown.push(unlisted(kind, namespace.as_deref()));
+                unknown.push(unlisted(&kind.kind, &kind.resource, namespace.as_deref()));
                 Vec::new()
             });
             reads.push(Read {
@@ -151,16 +163,8 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
         let mut added = false;
         for Read { kind, items, .. } in &reads {
             for item in items {
-                let owned = !item.owners.is_empty()
-                    && item.owners.iter().all(|owner| going.contains(&owner.uid));
-                if owned && going.insert(item.uid.clone()) {
-                    found.push(ObjectRef {
-                        group: kind.resource.group.clone(),
-                        version: kind.resource.version.clone(),
-                        kind: kind.kind.clone(),
-                        namespace: item.namespace.clone(),
-                        name: item.name.clone(),
-                    });
+                if item.goes_with(&going) && going.insert(item.uid.clone()) {
+                    found.push(item.named(&kind.resource, &kind.kind));
                     reached.push((
                         kind.resource.group.clone(),
                         kind.kind.clone(),
@@ -190,11 +194,11 @@ async fn walk(core: Option<&Core>, clients: &Clients, deleted: &[Deleted<'_>]) -
     }
 }
 
-fn unlisted(kind: &OwnedKind, namespace: Option<&str>) -> String {
-    let kinds = plural(&kind_words(&kind.kind));
+fn unlisted(kind: &str, resource: &Resource, namespace: Option<&str>) -> String {
+    let kinds = plural(&kind_words(kind));
     let within = match namespace {
         Some(namespace) => format!(" in {namespace}"),
-        None if kind.resource.namespaced => " across all namespaces".to_owned(),
+        None if resource.namespaced => " across all namespaces".to_owned(),
         None => String::new(),
     };
     format!("Twigo cannot list {kinds}{within}, so it cannot say which go with it.")
@@ -205,6 +209,23 @@ struct Item {
     namespace: Option<String>,
     uid: String,
     owners: Vec<Owner>,
+}
+
+impl Item {
+    /// The garbage collector deletes it once every owner it names is gone.
+    fn goes_with(&self, going: &HashSet<String>) -> bool {
+        !self.owners.is_empty() && self.owners.iter().all(|owner| going.contains(&owner.uid))
+    }
+
+    fn named(&self, resource: &Resource, kind: &str) -> ObjectRef {
+        ObjectRef {
+            group: resource.group.clone(),
+            version: resource.version.clone(),
+            kind: kind.to_owned(),
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

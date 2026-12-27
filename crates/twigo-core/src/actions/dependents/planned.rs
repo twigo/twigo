@@ -218,22 +218,16 @@ async fn a_cluster_scoped_object_takes_what_it_owns_in_every_namespace() {
     assert_eq!(going(&plan), [("Deployment", Some("b"), "away")]);
 }
 
-#[tokio::test]
-async fn a_scale_to_zero_names_no_more_than_what_the_core_s_controllers_make() {
-    const WIDGET: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w";
-    const SCALE: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w/scale";
-    let server = Script::new(|line, _| {
-        match line {
-        WIDGET => (
-            200,
-            object("Widget", Some("a"), "w", &[]).to_string(),
-        ),
-        SCALE => (
-            200,
-            json!({ "apiVersion": "autoscaling/v1", "kind": "Scale", "metadata": { "name": "w", "namespace": "a" }, "spec": { "replicas": 2 } }).to_string(),
-        ),
-        _ => (404, json!({ "kind": "Status", "apiVersion": "v1", "code": 404 }).to_string()),
-    }
+/// The plan of a scale to zero of `target`, and the lines the server saw,
+/// which answers `answers` and refuses any other.
+async fn emptied(target: ResourceRef, answers: Vec<(&'static str, Value)>) -> (Plan, Vec<String>) {
+    let server = Script::new(move |line, _| {
+        let found = answers.iter().find(|(asked, _)| *asked == line);
+        let status = |code: u16| json!({ "kind": "Status", "apiVersion": "v1", "code": code });
+        found.map_or_else(
+            || (403, status(403).to_string()),
+            |(_, answer)| (200, answer.to_string()),
+        )
     });
     let data = tempfile::tempdir().unwrap();
     install(data.path());
@@ -246,18 +240,64 @@ async fn a_scale_to_zero_names_no_more_than_what_the_core_s_controllers_make() {
     let space = core.state.open_space("kind-a").id;
     let request = PlanRequest::Scale {
         space,
-        target: widget(),
+        target,
         replicas: 0,
     };
     let plan = core
         .command_plan(&windows.open("main"), request)
         .await
         .unwrap();
+    let asked = server.seen().into_iter().map(|(line, _)| line).collect();
+    (plan, asked)
+}
+
+fn scale() -> Value {
+    json!({
+        "apiVersion": "autoscaling/v1",
+        "kind": "Scale",
+        "metadata": { "name": "w", "namespace": "a" },
+        "spec": { "replicas": 2 },
+    })
+}
+
+#[tokio::test]
+async fn a_scale_to_zero_names_no_more_than_what_the_core_s_controllers_make() {
+    const WIDGET: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w";
+    const SCALE: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w/scale";
+    let itself = object("Widget", Some("a"), "w", &[]);
+    let (plan, asked) = emptied(widget(), vec![(WIDGET, itself), (SCALE, scale())]).await;
     assert_eq!(
         plan.consequences,
         ["Its pods go, and none take their place."]
     );
     assert_eq!(plan.affected, []);
-    let asked: Vec<String> = server.seen().into_iter().map(|(line, _)| line).collect();
     assert_eq!(asked, [WIDGET, SCALE]);
+}
+
+#[tokio::test]
+async fn a_scale_to_zero_reads_only_what_leads_to_its_pods() {
+    const SET: &str = "GET /apis/apps/v1/namespaces/a/statefulsets/w";
+    const SCALE: &str = "GET /apis/apps/v1/namespaces/a/statefulsets/w/scale";
+    const PODS: &str = "GET /api/v1/namespaces/a/pods?limit=500";
+    let mut itself = object("StatefulSet", Some("a"), "w", &[]);
+    itself["apiVersion"] = json!("apps/v1");
+    let pods = json!({
+        "metadata": {},
+        "items": [object("Pod", Some("a"), "w-0", &["w"]), object("Pod", Some("a"), "x", &["y"])],
+    });
+    let (plan, asked) = emptied(
+        target("apps", "statefulsets", Some("a"), "w"),
+        vec![(SET, itself), (SCALE, scale()), (PODS, pods)],
+    )
+    .await;
+    assert_eq!(
+        plan.consequences,
+        ["Its pods go, and none take their place."]
+    );
+    let [affected] = &plan.affected[..] else {
+        panic!("{:?}", plan.affected);
+    };
+    let names: Vec<&str> = affected.objects.iter().map(|pod| &*pod.name).collect();
+    assert_eq!(names, ["w-0"]);
+    assert_eq!(asked, [SET, SCALE, PODS]);
 }

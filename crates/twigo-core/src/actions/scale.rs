@@ -244,7 +244,7 @@ fn controller(object: &serde_json::Value) -> Option<(String, String)> {
     ))
 }
 
-/// What scaling `target` of `uid` to zero asks about: its pods go, and
+/// What scaling `target`, which `object` is, to zero asks about: its pods go, and
 /// which; none take their place unless a controller owns it.
 async fn emptied(
     clients: &Clients,
