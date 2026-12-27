@@ -14,7 +14,6 @@ import {
   isClusterFailure,
   useClusterLine,
 } from "@twigo/workbench";
-import { useSaidAbove } from "../useSaidAbove";
 import { NotRead, ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
@@ -259,13 +258,10 @@ function Owned({
   onOpen: (target: ObjectRef) => void;
 }) {
   const lined = useClusterLine();
-  const failed = unavailable.filter(({ error }) =>
-    isClusterFailure(error.code),
+  const told = unavailable.filter(
+    ({ error }) => !(lined && isClusterFailure(error.code)),
   );
-  const saidAbove = useSaidAbove(failed[0]?.error);
-  const told = saidAbove
-    ? unavailable.filter((kind) => !failed.includes(kind))
-    : unavailable;
+  const unread = !listed || told.length < unavailable.length;
   return (
     <RelatedList title="Owns">
       {owned.length + told.length > 0 && (
@@ -280,12 +276,9 @@ function Owned({
           ))}
         </Rows>
       )}
-      {saidAbove || (!listed && lined) ? (
-        <p className="text-support">Not read yet.</p>
-      ) : (
-        !listed && <Coming />
-      )}
-      {listed && owned.length === 0 && unavailable.length === 0 && <None />}
+      {unread &&
+        (lined ? <p className="text-support">Not read yet.</p> : <Coming />)}
+      {!unread && owned.length + told.length === 0 && <None />}
     </RelatedList>
   );
 }
