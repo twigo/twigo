@@ -67,16 +67,17 @@ kinds:
     health: "${cells.Available == 'True' ? 'healthy' : 'pending'}"
 ```
 
-| Field                       | What                                                                                                                                               |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `group`, `kind`, `resource` | The kind it speaks of: APIVERSION without its version, KIND and NAME of `kubectl api-resources`; the core group is `""`                            |
-| `versions`                  | The served versions its expressions were written for; of another one Twigo keeps its place and shows the rest as of any kind, and the page says so |
-| `place`                     | Its row in the side bar: the caption it stands under and its title                                                                                 |
-| `health`                    | The health of a list's row ([Health](#health))                                                                                                     |
-| `conditions`                | Which of its conditions are no news, and which are bad news while True ([Conditions](#conditions))                                                 |
-| `reads`                     | Other objects the page needs ([Reads](#reads))                                                                                                     |
-| `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                                                 |
-| `overview`                  | What the object's page says ([The page](#the-page))                                                                                                |
+| Field                       | What                                                                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `group`, `kind`, `resource` | The kind it speaks of: APIVERSION without its version, KIND and NAME of `kubectl api-resources`; the core group is `""`                                              |
+| `versions`                  | The served versions its expressions were written for; of another one Twigo keeps its place and what it owns, and shows the rest as of any kind, and the page says so |
+| `place`                     | Its row in the side bar: the caption it stands under and its title                                                                                                   |
+| `health`                    | The health of a list's row ([Health](#health))                                                                                                                       |
+| `conditions`                | Which of its conditions are no news, and which are bad news while True ([Conditions](#conditions))                                                                   |
+| `reads`                     | Other objects the page needs ([Reads](#reads))                                                                                                                       |
+| `owns`                      | The kinds whose objects its controller makes ([Owns](#owns))                                                                                                         |
+| `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                                                                   |
+| `overview`                  | What the object's page says ([The page](#the-page))                                                                                                                  |
 
 All but the first four are optional.
 
@@ -85,6 +86,7 @@ What it lists is added: vitals, findings, sections, conditions.
 What has one answer is Twigo's where Twigo has one, and otherwise the first extension's by name: the place, the health and the sentence.
 
 No extension sees a Secret: one that names Secrets, as a kind or in `reads`, is refused.
+[`owns`](#owns) may name them, since it shows an extension nothing.
 
 ## Expressions
 
@@ -176,6 +178,25 @@ A resource that is not namespaced is read whole with `namespaced: false`.
 Twigo reads them with the person's own rights while the page is open and follows their changes.
 One that cannot be read is an empty list, and a warning on the page says why.
 The page holds every object it reads while it is open, so read a kind that a namespace has few of.
+
+## Owns
+
+```yaml
+owns:
+  - { group: cluster.x-k8s.io, kind: MachineDeployment }
+  - { group: "", kind: Secret }
+```
+
+The kinds whose objects the controller of this kind makes, each by its group and its kind: the cluster says at what version, under what resource and in what scope it serves them.
+An object of one of them whose owner references name this one is listed under Owns in its Related tab.
+The plan that deletes this one lists it under With it go, and what it owns in turn.
+It holds for every served version of the kind, as `place` does.
+It adds to what Twigo knows the kind owns, and to what other extensions say.
+
+A kind the cluster does not serve is passed over, since no object of it can exist.
+A namespaced object owns only in its namespace, so a cluster-scoped kind is passed over for it, while a cluster-scoped one owns objects of every namespace.
+Twigo reads their metadata with the person's own rights and says which kinds it cannot read.
+A scale to zero and a rollout list only the pods that Kubernetes' own controllers make.
 
 ## Variables
 

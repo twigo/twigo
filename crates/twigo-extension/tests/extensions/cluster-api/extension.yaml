@@ -11,6 +11,13 @@ kinds:
     resource: clusters
     versions: [v1beta2]
     place: { group: Cluster API, title: Clusters }
+    owns:
+      - { group: cluster.x-k8s.io, kind: MachineDeployment }
+      - { group: cluster.x-k8s.io, kind: MachineHealthCheck }
+      - { group: controlplane.cluster.x-k8s.io, kind: KubeadmControlPlane }
+      - { group: bootstrap.cluster.x-k8s.io, kind: KubeadmConfigTemplate }
+      - { group: infrastructure.cluster.x-k8s.io, kind: DevCluster }
+      - { group: infrastructure.cluster.x-k8s.io, kind: DevMachineTemplate }
     health: >-
       ${cells.Phase == 'Failed' ? 'failing'
         : cells.Available == 'True'
@@ -126,6 +133,8 @@ kinds:
     resource: machinedeployments
     versions: [v1beta2]
     place: { group: Cluster API, title: Worker groups }
+    owns:
+      - { group: cluster.x-k8s.io, kind: MachineSet }
     health: >-
       ${cells.Phase == 'Failed' ? 'failing'
         : cells.Available == 'True' && cells.Ready == cells.Desired && cells['Up-to-date'] == cells.Desired ? 'healthy'
@@ -139,6 +148,9 @@ kinds:
     resource: kubeadmcontrolplanes
     versions: [v1beta2]
     place: { group: Cluster API, title: Control planes }
+    owns:
+      - { group: cluster.x-k8s.io, kind: Machine }
+      - { group: "", kind: Secret }
     health: >-
       ${cells.Available == 'True' && cells.Ready == cells.Desired && cells['Up-to-date'] == cells.Desired
         ? 'healthy' : 'pending'}
@@ -151,6 +163,9 @@ kinds:
     resource: machines
     versions: [v1beta2]
     place: { group: Cluster API, title: Machines }
+    owns:
+      - { group: bootstrap.cluster.x-k8s.io, kind: KubeadmConfig }
+      - { group: infrastructure.cluster.x-k8s.io, kind: DevMachine }
     health: >-
       ${cells.Phase == 'Failed' ? 'failing'
         : cells.Phase == 'Running' && cells.Available == 'True' ? 'healthy'
@@ -163,3 +178,17 @@ kinds:
     resource: clusterclasses
     versions: [v1beta2]
     place: { group: Cluster API, title: Cluster classes }
+
+  - group: cluster.x-k8s.io
+    kind: MachineSet
+    resource: machinesets
+    versions: [v1beta2]
+    owns:
+      - { group: cluster.x-k8s.io, kind: Machine }
+
+  - group: bootstrap.cluster.x-k8s.io
+    kind: KubeadmConfig
+    resource: kubeadmconfigs
+    versions: [v1beta2]
+    owns:
+      - { group: "", kind: Secret }

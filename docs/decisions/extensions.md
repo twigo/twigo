@@ -21,6 +21,10 @@ Those are facts to compute from objects the core has read already.
 - **What an extension cannot say is missing from the format**, and is added there for everyone, not opened to code.
 - **A kind is named by its group and resource**, and an extension may speak of one that Twigo or another extension describes.
   Lists add up; for what has one answer Twigo's comes first and then the first extension's by name.
+- **What a kind owns is declared** (`owns`, 2026-12-27), a list of kinds by group and kind, at every served version of the owner.
+  The core finds each in the context's discovery and follows owner references itself, in the Related view and in a delete's and a recreate's plan.
+  It may name Secrets: the core reads their metadata for the person, and no expression sees them.
+  A scale and a rollout ask only what Kubernetes' own controllers make.
 - **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
   What fails on an object fails in its place and says so there.
 - **An extension's words are its author's, its failures are shown as such**, so a wrong rule is never taken for the cluster's state.
@@ -33,6 +37,10 @@ Those are facts to compute from objects the core has read already.
   A WASM component with no ambient rights would be safe only behind grants that a person has to read and judge, and a runtime that has to be kept: wasmtime published 94 security advisories in 2026 up to 2026-12-26, 7 of them critical (`gh api repos/bytecodealliance/wasmtime/security-advisories`).
 - **Data is readable.**
   What an extension does stands in its file, for a person before they put it in the folder and for a program that compares two versions.
+- **Ownership is a list of kinds, not an expression.**
+  Which object owns which is in the owner references, which the garbage collector acts on, so the one thing the core lacks is which kinds to read.
+  An expression that named the owned objects could claim one the collector leaves or miss one it takes, and would need the objects of every kind, Secrets among them, before it could be asked.
+  A scale to zero stops pods, which is less than what would go with a delete of the object.
 - **CEL is Kubernetes's own expression language**, in CRD validation rules and admission policies, so an operator's author knows it already, and it always ends.
 - **Every place it says something is the core's already**: the health rule of a list, the needs and sections of a describer, the rows of the side bar.
   An extension fills them as Twigo's own kinds do, so the window, an agent and the checker give one answer.
@@ -57,5 +65,6 @@ Those are facts to compute from objects the core has read already.
 
 - `crates/twigo-extension`: the format, its schema, its evaluation and the checker.
 - `crates/twigo-core/src/extensions.rs`: the person's folder, its watch and the set in use.
+- `crates/twigo-core/src/owned.rs`: which kinds a kind may own, from Twigo's table, the set and what the cluster serves.
 - The health rule in `crates/twigo-cache/src/view/health.rs`, the page in `crates/twigo-describe/src/extension.rs`, and the side bar, titles and the Extensions page in `packages/kube/src/extensions`.
 - [Writing an extension](../extensions.md) is the author's reference, and [`.claude/rules/extensions.md`](../../.claude/rules/extensions.md) the rule.

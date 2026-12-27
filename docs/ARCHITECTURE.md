@@ -314,7 +314,8 @@ Why these crates:
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
 - `twigo-kinds` is pure: what Twigo knows of Kubernetes' resources whatever the cluster, so the hub, the sessions, the describers and the core spell a resource, its paths and a quantity alike.
-  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
+  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; the last two add what an extension says a kind owns (5.3).
+  Port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
   What a pod's status says is its too, since the describers and logs read it alike, so `twigo-sessions` does not depend on `twigo-describe`.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
@@ -3128,8 +3129,15 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **Who wins.**
   An extension may speak of a kind that the core or another one describes.
   What is a list adds up; what has one answer, the place, the health and the sentence, is the core's where it has one and else the first extension's by name.
+- **What a kind owns.**
+  `owns` names kinds by group and kind, for every served version of their owner, and adds to what the core's table says it makes.
+  The core finds each in the context's discovery, passes over one the cluster does not serve, and follows the owner references itself (`twigo_core::owned`).
+  An open object follows their metadata while its Related view is shown, and asks for discovery only where an extension says what its kind owns.
+  A delete's and a recreate's plan walk them at every depth, reading discovery at most once, with the plan's own clients.
+  Both say which kinds they could not read.
 - **No Secret.**
   One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
+  `owns` may name them: the core reads their metadata for the person.
   `twigo-extension` shows them the `release` of a ConfigMap that Helm keeps one in as its size, as every view does (3.6).
 - **Bounds.**
   Expressions have 100 ms of their thread's time for a page together and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
@@ -3143,6 +3151,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 | `place`                 | Nothing: a caption and a title                                    | The side bar's rows, a list's title and quick access (4.1), in the webview, from `extensions_watch`                                                     |
 | `health`                | The row's printed cells, since lists are kept as Table rows (3.3) | The Health column, its order and its counts, as a rule of the query view (3.4)                                                                          |
 | `conditions`            | Nothing: two lists of types                                       | Which conditions of the page are news, beside the core's own                                                                                            |
+| `owns`                  | Nothing: a group and a kind each                                  | What the Related view lists as owned, and what a delete's plan says goes (6.5)                                                                          |
 | `reads`                 | Nothing: a resource each                                          | Lists the object's page follows while it is open, as a describer's own needs (3.6)                                                                      |
 | `variables`, `overview` | The object, the lists read and the time                           | The page's sentence, vitals, findings and sections, after the describer's or before the generic ones (4.3), for the window and for an agent alike (6.6) |
 
@@ -3725,7 +3734,9 @@ Its run reads the revision again, refused as `action.revision-gone` where it is 
 Its undo rolls back to the revision that ran at the preview with kubectl's `--to-revision`, reads that revision again as it runs, refused as the rollback's run is, and asks first where that revision's annotations differ from the Deployment's as the preview read them, but for the six kubectl keeps (6.4).
 
 Destructive actions (delete, drain, scale to 0) list the exact objects and need a confirmation that matches the policy mode.
-Their plans read the objects and what the garbage collector takes with them (every object whose owners all go, among what the core's controllers make) and send nothing before the confirmation: a server dry-run of a DELETE or an eviction is a write to the gate, which reads no body (6.4), and a fault in that body would delete unconfirmed.
+Their plans read the objects and what the garbage collector takes with them (every object whose owners all go) and send nothing before the confirmation: a server dry-run of a DELETE or an eviction is a write to the gate, which reads no body (6.4), and a fault in that body would delete unconfirmed.
+A delete and a recreate look for what goes among what the core's controllers make and what an extension says a kind owns (5.3), and name each kind they could not read.
+A scale and a rollout list only the pods among the former, since what would go with a delete is not what a scale to zero stops.
 
 ### 6.6 MCP server and agents (D5)
 
@@ -4059,10 +4070,10 @@ Best effort:
    - a shell on a node.
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-7. **Extensions** (D4, D14), in four steps, of which the format and the store are built (5.3):
+7. **Extensions** (D4, D14), in four steps, of which the format, the store and what a kind owns are built (5.3):
    - the format, the person's folder and its page: a kind's place, its health in a list and what its page says;
    - the store: one public repository of extensions, which the Extensions page installs from and updates;
-   - relations and actions: the objects one points at, and changes that the core plans and the person confirms;
+   - relations and actions: what a kind owns, the objects one points at, and changes that the core plans and the person confirms;
    - a cluster behind an object, opened on a click with the access that object leads to, and kept in memory.
 
 ### 7.3 Key risks
