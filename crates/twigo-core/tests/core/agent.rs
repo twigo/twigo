@@ -1323,6 +1323,7 @@ async fn an_extension_says_to_an_agent_only_what_is_masked_for_it() {
             "spec": {
                 "url": "postgres://app:hunter22@db:5432/app",
                 "note": "GET / Authorization: Bearer hunter22",
+                "header": {"name": "Authorization", "value": "Bearer hunter22"},
             },
         });
         cluster.fake.put("example.com", resource, Some("a"), object);
@@ -1331,7 +1332,7 @@ async fn an_extension_says_to_an_agent_only_what_is_masked_for_it() {
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": "r", "namespace": "a", "uid": "r", "labels": {"owner": "helm"}},
-        "data": {"release": "hunter22"},
+        "data": {"release": "hunter22", "url": "postgres://app:hunter22@db:5432/app"},
     });
     cluster.fake.put("", "configmaps", Some("a"), release);
     let data = tempfile::tempdir().unwrap();
@@ -1355,6 +1356,8 @@ kinds:
         - { label: Cut, value: "${object.spec.url.split('://')[1].split('@')[0]}" }
         - { label: Read and cut, value: "${lists.gadgets[0].spec.url.split('://')[1].split('@')[0]}" }
         - { label: Within, value: "${object.spec.note} (retrying)" }
+        - { label: Header, value: "${object.spec.header.value}" }
+        - { label: Read header, value: "${lists.gadgets[0].spec.header.value}" }
   - group: ""
     kind: ConfigMap
     resource: configmaps
@@ -1362,6 +1365,7 @@ kinds:
     overview:
       vitals:
         - { label: Release, value: "${object.data.release}" }
+        - { label: Cut, value: "${object.data.url.split('://')[1].split('@')[0]}" }
 "#;
     std::fs::write(folder.join("extension.yaml"), extension).unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
@@ -1379,10 +1383,13 @@ kinds:
         ("Cut", "<12 bytes>"),
         ("Read and cut", "<12 bytes>"),
         ("Within", "GET / Authorization: <15 bytes> (retrying)"),
+        ("Header", "<15 bytes>"),
+        ("Read header", "<15 bytes>"),
     ];
+    let release = [("Release", "<8 bytes>"), ("Cut", "<12 bytes>")];
     for (kind, name, masked, withheld) in [
         ("widgets", "w", &widget[..], 0),
-        ("configmaps", "r", &[("Release", "<8 bytes>")], 1),
+        ("configmaps", "r", &release, 2),
     ] {
         let described = agent
             .describe(describe(kind, Some("a"), name))
@@ -1402,6 +1409,86 @@ kinds:
         let audited = audited_by(data.path(), "mcp", mine).pop().unwrap();
         let shown = text.matches(" bytes>").count();
         assert_eq!(audited["masked"], shown + withheld, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_header_s_value_stays_masked_where_an_answer_parts_it_from_its_name() {
+    let cluster = Cluster::new();
+    cluster.fake.state().served.insert(
+        "example.com".to_owned(),
+        Group {
+            version: "v1".to_owned(),
+            stale: false,
+            resources: vec![("widgets".to_owned(), "Widget".to_owned(), true)],
+            verbs: vec!["get", "list", "watch"],
+        },
+    );
+    let header = json!([{"name": "Authorization", "value": "Bearer hunter22"}]);
+    let pod = json!({"containers": [{
+        "name": "app",
+        "image": "https://admin:hunter22@registry.example/app:1",
+        "env": header,
+        "livenessProbe": {"httpGet": {"port": 80, "httpHeaders": header}},
+    }]});
+    for (group, resource, kind, spec) in [
+        ("", "pods", "Pod", pod.clone()),
+        (
+            "apps",
+            "deployments",
+            "Deployment",
+            json!({"template": {"spec": pod}}),
+        ),
+        ("example.com", "widgets", "Widget", json!({"set": header})),
+    ] {
+        let version = if group.is_empty() {
+            "v1".to_owned()
+        } else {
+            format!("{group}/v1")
+        };
+        let object = json!({
+            "apiVersion": version,
+            "kind": kind,
+            "metadata": {"name": "o", "namespace": "a", "uid": resource},
+            "spec": spec,
+        });
+        cluster.fake.put(group, resource, Some("a"), object);
+    }
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let agent = agent(&core, mine, 1);
+    let container = "$.spec.containers[0]";
+    let probe = format!("{container}.livenessProbe.httpGet.httpHeaders[0].value");
+    for (kind, field) in [
+        ("pods", format!("{container}.env[0].value")),
+        ("pods", probe),
+        ("widgets", "$.spec.set[*].value".to_owned()),
+    ] {
+        let got = agent
+            .get(get(kind, Some("a"), "o", &[&field]))
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&got).unwrap();
+        assert!(text.contains(r#""value":"<15 bytes>""#), "{field}: {text}");
+        let audited = audited_by(data.path(), "mcp", mine).pop().unwrap();
+        assert_eq!(audited["masked"], 1, "{field}");
+    }
+    for kind in ["pods", "deployments", "widgets"] {
+        let described = agent
+            .describe(describe(kind, Some("a"), "o"))
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&described).unwrap();
+        assert!(!text.contains("hunter22"), "{text}");
+        assert!(text.contains("<15 bytes>"), "{text}");
+        let audited = audited_by(data.path(), "mcp", mine).pop().unwrap();
+        assert_eq!(audited["masked"], text.matches(" bytes>").count(), "{text}");
     }
 }
 
@@ -2091,7 +2178,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         .await
         .unwrap();
     let probed = serde_json::to_string(&pod.overview).unwrap();
-    assert!(probed.contains("Authorization: <92 bytes>"), "{probed}");
+    assert!(probed.contains("Authorization: <13 bytes>"), "{probed}");
     let listed = agent.list(list("kind-a", "secrets", &["a"])).await.unwrap();
     assert_eq!(
         listed.rows[0].object.as_ref().unwrap()["metadata"]["labels"],

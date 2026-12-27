@@ -732,9 +732,13 @@ impl Agent {
                 .map(|(need, read)| Fact {
                     need,
                     found: match read {
-                        Ok(read) => Found::Listed {
-                            objects: Arc::new(objects::by_name(values(read))),
-                        },
+                        Ok(read) => {
+                            let mut objects = values(read);
+                            objects.iter_mut().for_each(twigo_redact::mask_for_agent);
+                            Found::Listed {
+                                objects: Arc::new(objects::by_name(objects)),
+                            }
+                        }
                         Err(error) => Found::Unavailable {
                             message: error.message,
                         },

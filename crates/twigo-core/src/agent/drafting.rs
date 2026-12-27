@@ -31,9 +31,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::Scope;
 use twigo_kube::client::Clients;
-use twigo_redact::{
-    for_agent, for_view, holds_helm_release, holds_tiller_release, mask_credentials, masks,
-};
+use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release, masks};
 
 use super::work::Masked;
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scope, secrets};
@@ -354,14 +352,14 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
     let (live, hidden) = if live.is_null() {
         (json!({}), Vec::new())
     } else {
-        let shown = view(live.clone());
+        let shown = for_agent(live.clone());
         let hidden = hidden(&live, &shown);
         (shown, hidden)
     };
     let result = if hidden.is_empty() {
-        view(result)
+        for_agent(result)
     } else {
-        let shown = view(result.clone());
+        let shown = for_agent(result.clone());
         if unmasks(&hidden, &result, &shown) {
             return Err(unmasked());
         }
@@ -425,7 +423,7 @@ fn refused_fields(error: IpcError, _: &Masked) -> Vec<InvalidField> {
 /// that move, remove or show one; each text cut to its bound, and each
 /// conflict, field or path named once.
 fn seen(outcome: DiffOutcome, edited: &Value) -> DiffOutcome {
-    let hiding = || Hiding::new(edited, hidden(edited, &view(edited.clone())));
+    let hiding = || Hiding::new(edited, hidden(edited, &for_agent(edited.clone())));
     let shown = |hiding: &Hiding<'_>, path: &str| printable(&hiding.path(path), FIELD);
     match outcome {
         DiffOutcome::Conflicts { conflicts, draft } => {
@@ -709,7 +707,7 @@ fn patch(
     if holds_release(&read) {
         return Err(secret());
     }
-    let hidden = hidden(&read, &view(read.clone()));
+    let hidden = hidden(&read, &for_agent(read.clone()));
     let mut patch = Vec::with_capacity(operations.len());
     for (index, operation) in operations.into_iter().enumerate() {
         let parsed = parsed_operation(index, operation)?;
@@ -771,7 +769,7 @@ fn patch(
     if holds_release(&patched) {
         return Err(secret());
     }
-    if !hidden.is_empty() && unmasks(&hidden, &patched, &view(patched.clone())) {
+    if !hidden.is_empty() && unmasks(&hidden, &patched, &for_agent(patched.clone())) {
         return Err(unmasked());
     }
     Ok(Patched { read, patched })
@@ -785,19 +783,11 @@ fn unmasked() -> IpcError {
 }
 
 /// The paths, as their tokens, at which `view`, the agent's view of
-/// `object` as `get` answers it ([`view`]), differs from it.
+/// `object` as `get` answers it ([`for_agent`]), differs from it.
 fn hidden(object: &Value, view: &Value) -> Vec<Vec<String>> {
     let mut hidden = Vec::new();
     differing(object, view, &mut Vec::new(), &mut hidden);
     hidden
-}
-
-/// `object` as `get` answers it: as an agent reads it, its credentials
-/// masked.
-fn view(object: Value) -> Value {
-    let mut view = for_agent(object);
-    mask_credentials(&mut view);
-    view
 }
 
 /// Whether `object` holds a value at one of the paths `hidden` that its

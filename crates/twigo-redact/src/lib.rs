@@ -65,10 +65,14 @@ const SECRET_FIELDS: [&str; 6] = [
     "data",
 ];
 
+/// The fields of a ConfigMap and a Secret whose values a describer measures.
+const MEASURED: [&str; 2] = ["data", "binaryData"];
+
 /// The object as an MCP client reads it (ARCHITECTURE 6.6): as
 /// [`for_view`] shows it, a Secret only with its metadata, its type,
 /// whether it is immutable and each key of `data` with its value's size, so
-/// never its `stringData`, and what [`mask_for_agent`] masks.
+/// never its `stringData`, masked as [`mask_for_agent`] does, and with the
+/// credentials masked in what a ConfigMap holds too.
 pub fn for_agent(object: Value) -> Value {
     let mut object = for_view(object);
     if secret(&object)
@@ -76,8 +80,24 @@ pub fn for_agent(object: Value) -> Value {
     {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
-    mask_for_agent(&mut object);
+    mask_by_kind(&mut object);
+    mask_credentials(&mut object);
     object
+}
+
+/// Masks `object` for a describer whose answer an MCP client reads: what
+/// [`mask_by_kind`] masks, and the credentials in its texts
+/// ([`mask_credentials`]) while a header's name and its value are still
+/// beside each other. What a ConfigMap or a Secret holds is left as it is,
+/// since the describer says each value's size and never the value.
+pub fn mask_for_agent(object: &mut Value) {
+    mask_by_kind(object);
+    let measured = secret(object) || config_map(object);
+    for (field, value) in object.as_object_mut().into_iter().flatten() {
+        if !(measured && MEASURED.contains(&field.as_str())) {
+            mask_credentials(value);
+        }
+    }
 }
 
 /// Masks what a view shows of `object` and an MCP client never reads: each
@@ -90,7 +110,7 @@ pub fn for_agent(object: Value) -> Value {
 /// last-applied annotation, which holds it again, dropped, the Helm values it
 /// holds ([`gitops::mask_values`]) and each Secret it holds
 /// ([`embedded::mask_secrets`]).
-pub fn mask_for_agent(object: &mut Value) {
+fn mask_by_kind(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
         mask_annotations(object);
@@ -111,9 +131,7 @@ pub fn mask_for_agent(object: &mut Value) {
 fn mask_copies(object: &mut Value) {
     if let Some(annotations) = annotations(object) {
         for copy in COPIES {
-            if let Some(value) = annotations.get_mut(copy)
-                && !value.as_str().is_some_and(is_mask)
-            {
+            if let Some(value) = annotations.get_mut(copy) {
                 *value = Value::String(mask(text(value).len() as u64));
             }
         }
@@ -190,7 +208,6 @@ fn mask_release(config_map: &mut Value) {
     if let Some(release) = config_map
         .get_mut("data")
         .and_then(|data| data.get_mut("release"))
-        && !release.as_str().is_some_and(is_mask)
     {
         *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
     }
@@ -431,8 +448,9 @@ pub fn is_mask(text: &str) -> bool {
 
 /// The length of the mask that `text` begins with, if it does.
 fn first_mask(text: &str) -> Option<usize> {
-    let end = text.find('>')? + 1;
-    is_mask(&text[..end]).then_some(end)
+    let size = text.strip_prefix('<')?;
+    let digits = size.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0 && size[digits..].starts_with(" bytes>")).then_some(1 + digits + " bytes>".len())
 }
 
 /// The size a mask says of what it replaced.
@@ -544,6 +562,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_describer_s_object_is_scanned_but_for_the_values_it_measures() {
+        let url = "postgres://app:hunter22@db";
+        let object = |kind: &str| {
+            json!({
+                "apiVersion": "v1",
+                "kind": kind,
+                "metadata": { "name": "o", "labels": { "url": url } },
+                "data": { "url": url },
+            })
+        };
+        for (kind, data) in [
+            ("ConfigMap", url),
+            ("Secret", url),
+            ("Gadget", "postgres://<12 bytes>@db"),
+        ] {
+            let mut shown = object(kind);
+            mask_for_agent(&mut shown);
+            let label = &shown["metadata"]["labels"]["url"];
+            assert_eq!(label, "postgres://<12 bytes>@db", "{kind}");
+            assert_eq!(shown["data"]["url"], data, "{kind}");
+        }
+        let shown = for_agent(object("ConfigMap"));
+        assert_eq!(shown["data"]["url"], "postgres://<12 bytes>@db");
+    }
 
     #[test]
     fn a_name_is_replaced_only_as_a_whole_token_and_the_longest_wins() {
@@ -669,7 +713,6 @@ mod tests {
             assert_eq!(shown["metadata"]["annotations"], masked, "{kind}");
             assert_eq!(masks(&shown), 4, "{kind}");
             assert_eq!(for_view(object.clone()), object, "{kind}");
-            assert_eq!(for_agent(shown.clone()), shown, "{kind} again");
         }
     }
 
@@ -690,7 +733,6 @@ mod tests {
         assert_eq!(shown["data"], json!({ "release": "<16 bytes>" }));
         assert_eq!(shown["metadata"]["annotations"], json!({}));
         assert_eq!(masks(&shown), 1);
-        assert_eq!(for_agent(shown.clone()), shown, "again");
         assert_eq!(for_view(tiller.clone()), tiller);
     }
 

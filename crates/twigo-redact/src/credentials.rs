@@ -49,7 +49,8 @@ const FORMATS: [&str; 19] = [
     // list as Go's `http.Header` marshals it, or as an object's `value` beside
     // its `name`, as a probe's `httpHeaders` hold it; the same escaped inside
     // a JSON string; in a Python dict's repr; and after `:` or `=` within the
-    // line, inside its quotes or to the line's end.
+    // line, inside its quotes or to the line's end, but a mask to its own end,
+    // so that a line of many is read once.
     concat!(
         r#""(?i:"#,
         headers!(),
@@ -76,7 +77,11 @@ const FORMATS: [&str; 19] = [
         headers!(),
         r")[ \t]*[:=][ \t]*'([^'\r\n]+)'"
     ),
-    concat!(r"(?-u:\b)(?i:", headers!(), r")[ \t]*[:=][ \t]*([^\r\n]+)"),
+    concat!(
+        r"(?-u:\b)(?i:",
+        headers!(),
+        r")[ \t]*[:=][ \t]*(<[0-9]+ bytes>|[^\r\n]+)"
+    ),
     // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
     // to the last `@` before the authority ends at `/`, `?` or `#` (section
     // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593,
@@ -364,6 +369,16 @@ mod tests {
             let (shown, found) = left.unwrap_or((text, 0));
             assert_eq!(masked(text), (shown.to_owned(), found));
         }
+    }
+
+    #[test]
+    fn a_long_line_of_masks_is_read_once() {
+        let text = "authorization=<1 bytes> ".repeat(8_000);
+        let started = std::time::Instant::now();
+        assert_eq!(masked(&text), (text.clone(), 0));
+        assert_eq!(crate::masks(&Value::String(text)), 8_000);
+        assert_eq!(crate::masks(&Value::String("<".repeat(400_000))), 0);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

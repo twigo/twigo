@@ -157,18 +157,22 @@ impl Kind {
     }
 }
 
-/// `object` as an expression sees it. What an agent reads is scanned for credentials here too, as
-/// an expression could cut one past the scan of the answer.
+/// `object` as an expression sees it. An agent's is masked by then but for what a ConfigMap holds
+/// ([`twigo_redact::mask_for_agent`]), of which an expression could cut a credential past the scan
+/// of the answer.
 fn seen(object: &Json, agent: bool) -> Cow<'_, Json> {
-    if agent {
-        let mut object = twigo_redact::for_agent(object.clone());
-        twigo_redact::mask_credentials(&mut object);
-        Cow::Owned(object)
-    } else if twigo_redact::holds_helm_release(object) {
-        Cow::Owned(twigo_redact::for_view(object.clone()))
-    } else {
-        Cow::Borrowed(object)
+    let release = twigo_redact::holds_helm_release(object);
+    if !(agent || release) {
+        return Cow::Borrowed(object);
     }
+    let mut object = object.clone();
+    if release {
+        object = twigo_redact::for_view(object);
+    }
+    if agent {
+        twigo_redact::mask_credentials(&mut object);
+    }
+    Cow::Owned(object)
 }
 
 /// `now` as CEL holds a time, by way of CEL's own `timestamp()`.
