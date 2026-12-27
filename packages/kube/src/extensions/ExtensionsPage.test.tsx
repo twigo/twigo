@@ -525,7 +525,7 @@ test("a store that cannot be reached is said in one line with why and another tr
     "the store answered 503",
   );
   const { element } = await page(fake);
-  const said = "The store could not be reached: the store answered 503";
+  const said = "the store answered 503";
   expect(within(element).getByText(said)).toBeDefined();
   expect(fake.requests("extensions_refresh")).toHaveLength(1);
   expect(under(element, "Installed")).toEqual(["mine 0.1.0"]);
@@ -543,10 +543,14 @@ test("a store that cannot be reached is said in one line with why and another tr
 
 test("a read that fails while something is offered says nothing", async () => {
   const fake = installing([], scripted(), [STAGES]);
-  fake.refuse("extensions_refresh", "extensions.unreachable");
+  fake.refuse(
+    "extensions_refresh",
+    "extensions.unreachable",
+    "the store answered 503",
+  );
   const { element } = await page(fake);
   expect(fake.requests("extensions_refresh")).toHaveLength(1);
-  expect(within(element).queryByText(/could not be reached/)).toBeNull();
+  expect(within(element).queryByText("the store answered 503")).toBeNull();
   expect(under(element, /^For PE/)).toEqual(["Stage reader"]);
 });
 

@@ -110,12 +110,9 @@ export function Store({ page }: { page: Page }) {
           role="status"
           className="px-0"
         >
-          <ErrorMessage
-            error={extensions.unreachable}
-            lead="The store could not be reached: "
-          />
+          <ErrorMessage error={extensions.unreachable} />
           <LinkButton
-            className="ml-2"
+            className="mt-1"
             onClick={() => {
               extensions.refresh();
             }}
