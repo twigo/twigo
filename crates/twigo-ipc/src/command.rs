@@ -12,17 +12,18 @@ use crate::{
     ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
     CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
     CountKinds, DebugContainers, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened,
-    ExecReview, Execute, Extensions, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts,
-    ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout,
-    KindCount, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
-    MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
-    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
-    RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel,
-    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings,
-    ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize,
-    Space, SpaceScope, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId,
-    TerminalSession, TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
+    ExecReview, Execute, ExtensionPreview, Extensions, FirstRows, Forward, ForwardEvent, ForwardId,
+    ForwardPorts, ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile,
+    KeyboardLayout, KindCount, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
+    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message,
+    NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, PageId, Plan, PlanId, PlanRequest, PreviewExtension, ReleaseBatch,
+    ReleaseListQuery, Report, ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport,
+    SaveUserFile, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts,
+    SetReleaseView, SetView, SetWindow, Settings, ShellAck, ShellContainers, ShellEnvironment,
+    ShellInput, ShellMessage, ShellPod, ShellResize, Space, SpaceScope, SpaceTrouble, StartForward,
+    StateEntry, StateSnapshot, SubscriptionId, TerminalSession, TroubleQuery, UserFile,
+    UserFileSaved, UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -138,6 +139,10 @@ macro_rules! commands {
             $crate::command::KeybindingsWatch,
             $crate::command::ExtensionsWatch,
             $crate::command::ExtensionsReveal,
+            $crate::command::ExtensionsRefresh,
+            $crate::command::ExtensionInstall,
+            $crate::command::ExtensionRemove,
+            $crate::command::ExtensionPreviewGet,
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
             $crate::command::ContextAuthWatch,
@@ -751,9 +756,9 @@ impl Command for KeybindingsWatch {
     type Message = KeybindingsFile;
 }
 
-/// Follows the extensions of the person's folder: answers with them, then
-/// sends them again whenever one of their files changes. A later follower of
-/// the same page replaces an earlier one.
+/// Follows the extensions installed and offered: answers with them, then
+/// sends them again at each change. A later follower of the same page replaces
+/// an earlier one.
 pub struct ExtensionsWatch;
 
 impl Command for ExtensionsWatch {
@@ -772,6 +777,49 @@ impl Command for ExtensionsReveal {
     const NAME: &'static str = "extensions_reveal";
     type Request = Option<String>;
     type Response = ();
+    type Message = NoChannel;
+}
+
+/// Reads the store's index where none was read within the hour, and answers
+/// once it is read; what it offers comes through `extensions_watch`.
+pub struct ExtensionsRefresh;
+
+impl Command for ExtensionsRefresh {
+    const NAME: &'static str = "extensions_refresh";
+    type Request = ();
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Installs the extension of that name as the store offers it, in place of
+/// another version of it.
+pub struct ExtensionInstall;
+
+impl Command for ExtensionInstall {
+    const NAME: &'static str = "extension_install";
+    type Request = String;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Removes the extension of that name that the store installed.
+pub struct ExtensionRemove;
+
+impl Command for ExtensionRemove {
+    const NAME: &'static str = "extension_remove";
+    type Request = String;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// What an extension, offered or installed, would show: of the cluster's
+/// objects, else of its examples; none where it has none of either.
+pub struct ExtensionPreviewGet;
+
+impl Command for ExtensionPreviewGet {
+    const NAME: &'static str = "extension_preview";
+    type Request = PreviewExtension;
+    type Response = Option<ExtensionPreview>;
     type Message = NoChannel;
 }
 
