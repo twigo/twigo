@@ -4,6 +4,7 @@
 //! use, which lists, open objects and agents are given, is both, a folder of
 //! theirs in the place of an installed one of its name.
 
+mod preview;
 mod store;
 #[cfg(test)]
 mod tests;

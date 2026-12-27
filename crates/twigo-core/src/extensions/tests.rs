@@ -14,6 +14,8 @@ use super::*;
 use crate::Started;
 use crate::testing::{self, TestCore, until};
 
+mod previews;
+
 fn file(title: &str) -> String {
     twigo_extension::testing::file(
         title,

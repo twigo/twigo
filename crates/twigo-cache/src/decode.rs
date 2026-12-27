@@ -15,6 +15,8 @@ pub struct Page<T = Row> {
     pub items: Vec<T>,
     pub resource_version: Box<str>,
     pub continue_token: Option<Box<str>>,
+    /// How many objects the next pages hold, where the server says it.
+    pub remaining: Option<i64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -133,6 +135,7 @@ impl ListMeta {
             items,
             resource_version: self.resource_version.unwrap_or_default(),
             continue_token: self.continue_token.filter(|token| !token.is_empty()),
+            remaining: self.remaining_item_count,
         }
     }
 }
