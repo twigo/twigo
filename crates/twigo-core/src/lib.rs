@@ -31,6 +31,7 @@ pub mod objects;
 mod opening;
 mod proxy;
 pub mod report;
+mod served;
 mod settings;
 mod shell_environment;
 mod state;
@@ -134,7 +135,7 @@ pub struct Core {
     /// The CPU work of the agents' calls.
     agent_work: agent::Work,
     /// The discovery of each cluster the agents read.
-    agent_discoveries: agent::Discoveries,
+    discoveries: served::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     /// The side bar's counts of each space's failing pods.
@@ -300,7 +301,7 @@ impl Core {
                 approvals,
                 agents,
                 agent_work: agent::Work::default(),
-                agent_discoveries: agent::Discoveries::default(),
+                discoveries: served::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
                 attention: Arc::new(attention::Kept::new(Arc::clone(&last_lines))),
@@ -921,7 +922,7 @@ impl Core {
 
     /// The context's discovery as an open release follows it, which does not wait for the
     /// catalog to list the context.
-    fn discovery(&self, context: &str) -> helm::Discovery {
+    fn discovery(&self, context: &str) -> served::Following {
         let (core, context) = (self.this.clone(), context.to_owned());
         Box::pin(async move {
             let Some(core) = core.upgrade() else {

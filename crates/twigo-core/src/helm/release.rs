@@ -20,25 +20,20 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::Semaphore;
-use twigo_cache::discovery::Resources;
 use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Subscription};
 use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
 use twigo_helm::{Page, Stored, Summary};
-use twigo_ipc::{
-    Discovered, ErrorCode, IpcError, ReleaseBatch, ReleaseParts, Resource, RevisionLine, ViewState,
-};
+use twigo_ipc::{ErrorCode, IpcError, ReleaseBatch, ReleaseParts, RevisionLine, ViewState};
 
 use super::fetch::{self, AT_ONCE, Failed};
 use super::reads::{Reads, Stamp};
 use super::releases::{Decoded, Known, UNREADABLE, cells, printed};
+use crate::served::{Following, Served};
 
 /// The seam of an open release, as `TWIGO_PANIC` names it.
 pub(crate) const ITEM: &str = "helm release";
-
-/// The space's discovery, once the context's follower is at hand.
-pub(crate) type Discovery = BoxFuture<'static, Resources>;
 
 /// An open release: dropping it ends its task and its upstream.
 pub(crate) struct Opened {
@@ -74,7 +69,7 @@ impl Opened {
         secrets: Subscription<Row>,
         revision: Option<u32>,
         parts: ReleaseParts,
-        discovery: Discovery,
+        discovery: Following,
         send: impl FnMut(ReleaseBatch) -> bool + Send + 'static,
     ) -> Self {
         let (context, namespace, name) = (
@@ -122,50 +117,6 @@ impl Opened {
 
     pub(crate) fn ack(&self, seq: u32) {
         self.running.ack(seq);
-    }
-}
-
-/// What the space's discovery serves, as the overview reads it: nothing
-/// until the follower is at hand and has answered, and nothing while it
-/// names a cluster it has not asked yet or reaches none.
-struct Served {
-    opening: Option<Discovery>,
-    followed: Option<Resources>,
-    resources: Vec<Resource>,
-}
-
-impl Served {
-    fn new(opening: Discovery) -> Self {
-        Self {
-            opening: Some(opening),
-            followed: None,
-            resources: Vec::new(),
-        }
-    }
-
-    /// Waits until discovery answers otherwise than it last did.
-    async fn changed(&mut self) {
-        loop {
-            if let Some(opening) = &mut self.opening {
-                self.followed = Some(opening.await);
-                self.opening = None;
-            }
-            let Some(followed) = &mut self.followed else {
-                return std::future::pending().await;
-            };
-            let resources = match followed.next().await {
-                Some(Discovered::Ready { resources, .. }) => resources,
-                Some(Discovered::Pending { .. } | Discovered::Failed { .. }) => Vec::new(),
-                None => {
-                    self.followed = None;
-                    continue;
-                }
-            };
-            if resources != self.resources {
-                self.resources = resources;
-                return;
-            }
-        }
     }
 }
 

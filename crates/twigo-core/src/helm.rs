@@ -17,7 +17,9 @@ use twigo_ipc::{
 };
 use twigo_kinds::SECRETS;
 
-pub(crate) use release::{Discovery, Opened, ShownPage};
+use crate::served::Following;
+
+pub(crate) use release::{Opened, ShownPage};
 use releases::Releases;
 pub(crate) use releases::{UNREADABLE, belongs};
 
@@ -95,7 +97,7 @@ pub(crate) async fn open(
     hub: &Hub,
     context: String,
     request: OpenRelease,
-    discovery: Discovery,
+    discovery: Following,
     send: impl FnMut(ReleaseBatch) -> bool + Send + 'static,
 ) -> Result<Opened, IpcError> {
     let OpenRelease {

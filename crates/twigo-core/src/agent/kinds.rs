@@ -2,13 +2,8 @@
 //! context's discovery serves, read with the agent's clients: the one place
 //! that decides what a kind's name reads.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
-use twigo_cache::discovery;
 use twigo_ipc::{ErrorCode, IpcError, Resource};
-use twigo_kube::client::{Clients, Cluster};
-use twigo_kube::discovery::Discovery;
+use twigo_kube::client::Clients;
 
 use super::releases;
 use crate::Core;
@@ -42,48 +37,10 @@ pub(super) fn pick(served: &[Resource], name: &str) -> Result<Served, IpcError> 
     })
 }
 
-/// The discovery of each cluster the agents read, as its last answer left
-/// it, so that a call loads it from disk only where none read the cluster
-/// since Twigo started.
-#[derive(Default)]
-pub(crate) struct Discoveries(Mutex<HashMap<String, Arc<Discovery>>>);
-
-impl Discoveries {
-    fn get(&self, cluster: &Cluster) -> Option<Arc<Discovery>> {
-        let kept = self.0.lock().unwrap_or_else(|held| held.into_inner());
-        kept.get(cluster.as_str()).cloned()
-    }
-
-    fn keep(&self, cluster: &Cluster, discovery: Arc<Discovery>) {
-        let mut kept = self.0.lock().unwrap_or_else(|held| held.into_inner());
-        kept.insert(cluster.as_str().to_owned(), discovery);
-    }
-}
-
-/// What the context serves, read as these clients with the ETags of the
-/// discovery Twigo keeps of its cluster, and the Helm releases, which Twigo
-/// serves itself. What the server answers anew replaces what Twigo keeps,
-/// in memory and on disk, as the window's discovery follower stores it.
+/// What the context serves, read as these clients, and the Helm releases,
+/// which Twigo serves itself.
 pub(super) async fn served(core: &Core, clients: &Clients) -> Result<Vec<Resource>, IpcError> {
-    let cluster = clients.cluster();
-    let kept = match core.agent_discoveries.get(cluster) {
-        Some(kept) => Some(kept),
-        None => discovery::load(&core.discovery, cluster)
-            .await
-            .map(Arc::new),
-    };
-    let refreshed = Discovery::refresh(&clients.api, kept.as_deref())
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    let discovery = match refreshed {
-        Some(answered) => {
-            discovery::store(&core.discovery, cluster, &answered).await;
-            Arc::new(answered)
-        }
-        None => kept.expect("only discovery asked with its ETags answers that it holds"),
-    };
-    core.agent_discoveries.keep(cluster, Arc::clone(&discovery));
-    let mut served = discovery.resources();
+    let mut served = crate::served::read(core, clients).await?;
     served.push(releases::served());
     Ok(served)
 }
