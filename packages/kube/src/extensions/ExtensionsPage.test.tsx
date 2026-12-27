@@ -6,10 +6,23 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createFake, extensions } from "@twigo/protocol/testing";
+import type {
+  Extension,
+  ExtensionPreview,
+  PreviewRow,
+  RowHealth,
+} from "@twigo/protocol";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import type { Workbench } from "@twigo/workbench";
-import { installing, mountKube, spoken, used } from "../../test/fake";
+import {
+  held,
+  installing,
+  mountKube,
+  offered,
+  spoken,
+  used,
+} from "../../test/fake";
 import { settle } from "../../test/workbench";
 
 beforeEach(() => {
@@ -22,88 +35,546 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const CLUSTER_API = used(
-  "cluster-api",
-  [
-    spoken("kwok.x-k8s.io", "Stage", "stages", {
-      group: "Cluster API",
-      title: "Scenes",
-    }),
-    spoken("", "Pod", "pods"),
-    spoken("cluster.x-k8s.io", "Machine", "machines"),
-  ],
-  { icon: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
-);
+// The fake cluster serves kwok's Stages and no Cluster API.
+const STAGE = spoken("kwok.x-k8s.io", "Stage", "stages", {
+  group: "Stages",
+  title: "Scenes",
+});
+const MACHINE = spoken("cluster.x-k8s.io", "Machine", "machines", {
+  group: "Cluster API",
+  title: "Machines",
+});
+const POD = spoken("", "Pod", "pods");
+
+const STAGES = offered("stages", [STAGE], { title: "Stage reader" });
+const CLUSTER_API = offered("cluster-api", [MACHINE, POD], {
+  title: "Cluster API",
+});
+const PODS = offered("pod-notes", [POD], { title: "Pod notes" });
+const INSTALLED_STAGES = used("stages", [STAGE], { title: "Stage reader" });
+
+const scripted = (): FakeBackend => {
+  const fake = createFake();
+  fake.reply("extension_preview", null);
+  return fake;
+};
 
 const run = (workbench: Workbench) =>
   workbench.commands.execute("workbench.action.extensions", () => undefined);
 
-async function page(fake = createFake()) {
+async function page(fake: FakeBackend) {
   const workbench = await mountKube(fake);
   await act(() => run(workbench));
   await settle(4);
   const heading = screen.getByRole("heading", { name: "Extensions" });
-  const content = heading.closest<HTMLElement>(".dv-content-container");
-  if (!content) throw new Error("no page");
-  return { fake, workbench, content: within(content), element: content };
+  const element = heading.closest<HTMLElement>(".dv-content-container");
+  if (!element) throw new Error("no page");
+  return { workbench, element, content: within(element) };
 }
 
-const rowOf = (element: HTMLElement, name: string) => {
-  const row = within(element)
-    .getByRole("heading", { name })
-    .closest<HTMLElement>("li");
-  if (!row) throw new Error(`no row of ${name}`);
-  return row;
+const parts = (element: HTMLElement) =>
+  [...element.querySelectorAll("h2")].map((heading) => heading.textContent);
+
+const under = (element: HTMLElement, name: string | RegExp) => {
+  const section = within(element)
+    .getByRole("heading", { level: 2, name })
+    .closest("section");
+  if (!section) throw new Error(`no part ${String(name)}`);
+  return within(section)
+    .getAllByRole("heading", { level: 3 })
+    .map((heading) => heading.textContent);
 };
 
-test("a row says what an extension is and links the kinds the cluster serves, as the side bar calls them", async () => {
-  const fake = installing([CLUSTER_API]);
-  fake.reply("url_open", null);
-  fake.reply("extensions_reveal", null);
-  const homepage = used("example", [], { homepage: "https://example.com" });
-  installing([CLUSTER_API, homepage], fake);
-  const { workbench, content, element } = await page(fake);
+const card = (element: HTMLElement, name: string | RegExp) => {
+  const found = within(element)
+    .getByRole("heading", { level: 3, name })
+    .closest("article");
+  if (!found) throw new Error(`no card ${String(name)}`);
+  return found;
+};
 
-  const row = rowOf(element, "cluster-api 0.1.0");
-  expect(within(row).getByText("What cluster-api says.")).toBeDefined();
-  expect(
-    within(row)
-      .getAllByRole("listitem")
-      .map((item) => [
-        item.textContent,
-        within(item).queryByRole("button") !== null,
-      ]),
-  ).toEqual([
-    ["Scenes", true],
-    ["Pods", true],
-    ["Machines", false],
-  ]);
-  expect(
-    within(row).queryByRole("button", { name: "Open Website" }),
-  ).toBeNull();
+const press = async (element: HTMLElement, name: string) => {
+  fireEvent.click(within(element).getByRole("button", { name }));
+  await settle(2);
+};
 
-  fireEvent.click(
-    within(rowOf(element, "example 0.1.0")).getByRole("button", {
-      name: "Open Website",
-    }),
+const row = (
+  name: string,
+  health: RowHealth | null,
+  sentence: string,
+): PreviewRow => ({
+  namespace: "default",
+  name,
+  health,
+  overview: {
+    header: {
+      owner: null,
+      node: null,
+      created: null,
+      generated: null,
+      printed: [],
+      sentence: [{ type: "text", text: sentence }],
+      vitals: [],
+    },
+    sections: [],
+  },
+});
+
+const FIRST = row("slow-start", "failing", "It never starts");
+const BROKEN: PreviewRow = {
+  ...FIRST,
+  overview: {
+    header: {
+      ...FIRST.overview.header,
+      vitals: [
+        { label: "Delay", value: { type: "text", text: "2 s" }, note: [] },
+      ],
+    },
+    sections: [
+      {
+        id: "core.diagnostics",
+        title: "Diagnostics",
+        summary: [],
+        tone: "danger",
+        fold: "open",
+        blocks: [
+          {
+            type: "diagnostics",
+            findings: [
+              {
+                tone: "danger",
+                title: "Its selector matches nothing",
+                detail: [],
+                message: "no object has that label",
+                logs: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "stages.selector",
+        title: "Selector",
+        summary: [],
+        tone: null,
+        fold: "open",
+        blocks: [],
+      },
+    ],
+  },
+};
+
+const preview = (
+  rows: readonly PreviewRow[],
+  rest: Partial<ExtensionPreview> = {},
+): ExtensionPreview => ({
+  yours: true,
+  total: 3,
+  counts: { failing: 1, pending: 0 },
+  rows: [...rows],
+  ...rest,
+});
+
+test("what the store offers stands for the active cluster where it serves its kinds, and else for other clusters", async () => {
+  const { element } = await page(
+    installing([used("mine", [POD], { own: true })], scripted(), [
+      STAGES,
+      CLUSTER_API,
+      PODS,
+    ]),
   );
-  expect(fake.requests("url_open")).toEqual(["https://example.com"]);
-  fireEvent.click(within(row).getByRole("button", { name: "Reveal Folder" }));
-  fireEvent.click(content.getByRole("button", { name: "Open Folder" }));
-  expect(fake.requests("extensions_reveal")).toEqual(["cluster-api", null]);
+  expect(parts(element)).toEqual([
+    "For PE prod-eu",
+    "Installed",
+    "For other clusters",
+  ]);
+  expect(under(element, /^For PE/)).toEqual(["Pod notes", "Stage reader"]);
+  expect(under(element, "Installed")).toEqual(["mine 0.1.0"]);
+  expect(under(element, "For other clusters")).toEqual(["Cluster API"]);
+});
 
+test("until the cluster answers the store's parts are a skeleton, and where it is slow all the store offers is listed", async () => {
+  const fake = installing([], scripted(), [STAGES, CLUSTER_API]);
+  fake.reply("resources_watch", () => null);
+  const { element } = await page(fake);
+  expect(parts(element)).toEqual([]);
+  expect(element.querySelector("[aria-busy]")).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(element.querySelector("[aria-busy]")).toBeNull();
+  expect(parts(element)).toEqual(["All"]);
+  expect(under(element, "All")).toEqual(["Cluster API", "Stage reader"]);
+});
+
+test("until the store is read its parts are a skeleton", async () => {
+  const fake = installing([], scripted());
+  const { element } = await page(fake);
+  expect(element.querySelector("[aria-busy]")).not.toBeNull();
+  expect(parts(element)).toEqual([]);
+  fake.stream("extensions_watch").push(held([], [STAGES]));
+  await settle();
+  expect(element.querySelector("[aria-busy]")).toBeNull();
+  expect(parts(element)).toEqual(["For PE prod-eu"]);
+});
+
+test("a card pressed Install stays where it is until the page is opened again, and its button opens the main kind's list", async () => {
+  const fake = installing([], scripted(), [STAGES]);
+  const install = fake.hold("extension_install");
+  const { workbench, element } = await page(fake);
+  const stages = () => card(element, "Stage reader");
+
+  await press(stages(), "Install");
+  expect(fake.requests("extension_install")).toEqual(["stages"]);
+  expect(
+    within(stages())
+      .getByRole("button", { name: "Install" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
+  fake.stream("extensions_watch").push(held([INSTALLED_STAGES], [STAGES]));
+  install.release(null);
+  await settle();
+
+  expect(parts(element)).toEqual(["For PE prod-eu"]);
+  expect(within(stages()).getByText("Installed")).toBeDefined();
   const open = vi.spyOn(workbench.editors, "open");
-  fireEvent.click(within(row).getByRole("button", { name: "Scenes" }));
+  await press(stages(), "Open Scenes");
   expect(open).toHaveBeenCalledWith(
     "twigo://prod-eu/list/kwok.x-k8s.io/v1alpha1/stages",
   );
+
+  act(() => {
+    workbench.editors.close("twigo:///extensions");
+  });
+  await act(() => run(workbench));
+  await settle();
+  const reopened = screen
+    .getByRole("heading", { name: "Extensions" })
+    .closest<HTMLElement>(".dv-content-container");
+  if (!reopened) throw new Error("no page");
+  expect(parts(reopened)).toEqual(["Installed"]);
+});
+
+test("a tile pressed Install stays among the others, marked installed", async () => {
+  const fake = installing([], scripted(), [CLUSTER_API]);
+  fake.reply("extension_install", null);
+  const { element } = await page(fake);
+  await press(card(element, "Cluster API"), "Install");
+  fake
+    .stream("extensions_watch")
+    .push(
+      held(
+        [used("cluster-api", [MACHINE, POD], { title: "Cluster API" })],
+        [CLUSTER_API],
+      ),
+    );
+  await settle();
+  expect(parts(element)).toEqual(["For other clusters"]);
+  const tile = card(element, "Cluster API");
+  expect(within(tile).getByText("Installed")).toBeDefined();
+  expect(within(tile).queryByRole("button", { name: "Install" })).toBeNull();
+});
+
+test("an install that fails is reported and leaves the card as it was", async () => {
+  const fake = installing([], scripted(), [STAGES]);
+  fake.refuse("extension_install", "extensions.not-found");
+  const { workbench, element } = await page(fake);
+  const report = vi.spyOn(workbench, "report");
+  await press(card(element, "Stage reader"), "Install");
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ code: "extensions.not-found" }),
+  );
+  expect(
+    within(card(element, "Stage reader"))
+      .getByRole("button", { name: "Install" })
+      .getAttribute("aria-busy"),
+  ).toBeNull();
+});
+
+test("a newer version of what the store installed is offered as Update, which keeps its line, and a person's own file is left alone", async () => {
+  const own = used("pod-notes", [POD], { title: "Pod notes", own: true });
+  const newer = [
+    offered("stages", [STAGE], { title: "Stage reader", version: "0.2.0" }),
+    offered("pod-notes", [POD], { title: "Pod notes", version: "0.2.0" }),
+  ];
+  const fake = installing([INSTALLED_STAGES, own], scripted(), newer);
+  fake.reply("extension_install", null);
+  const { element } = await page(fake);
+  const stages = card(element, /^Stage reader/);
+  expect(within(stages).getByText("0.2.0 is out")).toBeDefined();
+  const notes = card(element, /^Pod notes/);
+  expect(within(notes).getByText("Your own file")).toBeDefined();
+  expect(within(notes).getByText("Pods")).toBeDefined();
+  expect(within(notes).queryByRole("button", { name: "Update" })).toBeNull();
+
+  await press(stages, "Update");
+  expect(fake.requests("extension_install")).toEqual(["stages"]);
+  fake
+    .stream("extensions_watch")
+    .push(
+      held(
+        [
+          used("stages", [STAGE], { title: "Stage reader", version: "0.2.0" }),
+          own,
+        ],
+        newer,
+      ),
+    );
+  await settle();
+  expect(parts(element)).toEqual(["Installed"]);
+  expect(under(element, "Installed")).toEqual([
+    "Pod notes 0.1.0",
+    "Stage reader 0.2.0",
+  ]);
+  const updated = card(element, /^Stage reader/);
+  expect(within(updated).getByText("Scenes")).toBeDefined();
+  expect(within(updated).queryByRole("button", { name: "Update" })).toBeNull();
+});
+
+test("one that is not used says where and why, with Reveal Folder for the person's own and Remove for the store's", async () => {
+  const refused = (name: string, own: boolean): Extension => ({
+    name,
+    icon: null,
+    own,
+    file: { state: "refused", at: "line 3", message: "unknown field `titel`" },
+  });
+  const fake = installing(
+    [refused("broken", true), refused("stale", false)],
+    scripted(),
+    [],
+  );
+  fake.reply("extensions_reveal", null);
+  fake.reply("extension_remove", null);
+  const { element } = await page(fake);
+
+  const own = card(element, "broken");
+  expect(within(own).getByText("line 3").className).toContain("font-mono");
+  expect(own.textContent).toContain("line 3: unknown field `titel`");
+  expect(within(own).queryByRole("button", { name: "Remove" })).toBeNull();
+  await press(own, "Reveal Folder");
+  const stale = card(element, "stale");
+  expect(
+    within(stale).queryByRole("button", { name: "Reveal Folder" }),
+  ).toBeNull();
+  await press(stale, "Remove");
+  expect(fake.requests("extensions_reveal")).toEqual(["broken"]);
+  expect(fake.requests("extension_remove")).toEqual(["stale"]);
+});
+
+test("an extension's page takes the list's place in the tab, with all it may do and the way back", async () => {
+  const sigs = offered("cluster-api", [MACHINE, STAGE], {
+    title: "Cluster API",
+    homepage: "https://cluster-api.sigs.k8s.io",
+  });
+  const fake = installing([], scripted(), [sigs]);
+  fake.reply("url_open", null);
+  fake.reply("extension_install", null);
+  fake.reply("extension_remove", null);
+  const { element } = await page(fake);
+
+  const details = within(element).getByRole("button", { name: "Details" });
+  details.focus();
+  fireEvent.click(details);
+  await settle();
+  expect(element.contains(document.activeElement)).toBe(true);
+  expect(within(element).getByRole("heading", { level: 1 }).textContent).toBe(
+    "Cluster API",
+  );
+  expect(within(element).getByText("What cluster-api says.")).toBeDefined();
+  const shows = () => {
+    const fact = within(element).getByText("Shows").closest("li");
+    if (!fact) throw new Error("no fact");
+    return fact;
+  };
+  expect(shows().textContent).toBe("Shows Machines, Scenes");
+  expect(within(shows()).queryByRole("button")).toBeNull();
+  await press(element, "Read its file");
+  await press(element, "cluster-api.sigs.k8s.io");
+  expect(fake.requests("url_open")).toEqual([
+    "https://github.com/twigo/extensions/blob/main/cluster-api/extension.yaml",
+    "https://cluster-api.sigs.k8s.io",
+  ]);
+
+  await press(element, "Install");
+  const installed = used("cluster-api", [MACHINE, STAGE], {
+    title: "Cluster API",
+  });
+  fake.stream("extensions_watch").push(held([installed], [sigs]));
+  await settle();
+  expect(
+    within(shows())
+      .getAllByRole("button")
+      .map((link) => link.textContent),
+  ).toEqual(["Scenes"]);
+  await press(element, "Remove");
+  expect(fake.requests("extension_install")).toEqual(["cluster-api"]);
+  expect(fake.requests("extension_remove")).toEqual(["cluster-api"]);
+  fake.stream("extensions_watch").push(held([], [sigs]));
+  await settle();
+  expect(
+    within(element).getByRole("button", { name: "Install" }),
+  ).toBeDefined();
+  expect(within(element).queryByRole("button", { name: "Remove" })).toBeNull();
+
+  await press(element, "Extensions");
+  expect(parts(element)).toEqual(["For PE prod-eu"]);
+});
+
+test("the page of a person's own file shows its folder, and offers no file of the store's to read", async () => {
+  const fake = installing(
+    [used("mine", [STAGE], { own: true })],
+    scripted(),
+    [],
+  );
+  fake.reply("extensions_reveal", null);
+  const { workbench, element } = await page(fake);
+  await press(element, "mine");
+  expect(within(element).getByText("Your own file")).toBeDefined();
+  expect(within(element).queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(
+    within(element).queryByRole("button", { name: "Read its file" }),
+  ).toBeNull();
+  await press(element, "Reveal Folder");
+  expect(fake.requests("extensions_reveal")).toEqual(["mine"]);
+  const open = vi.spyOn(workbench.editors, "open");
+  await press(element, "Open Scenes");
+  expect(open).toHaveBeenCalledWith(
+    "twigo://prod-eu/list/kwok.x-k8s.io/v1alpha1/stages",
+  );
+});
+
+test("a card shows the rows the extension would list and the first one's finding, and the page its vitals and sections, asked once", async () => {
+  const fake = installing([], createFake(), [STAGES]);
+  const answer = fake.hold("extension_preview");
+  const { element } = await page(fake);
+  await press(card(element, "Stage reader"), "Details");
+  await press(element, "Extensions");
+  answer.release(preview([BROKEN, row("fast", "healthy", "Ready in 1 s")]));
+  await settle();
+  expect(fake.requests("extension_preview")).toEqual([
+    {
+      name: "stages",
+      of: {
+        space: "prod-eu",
+        namespaces: [],
+        gvr: {
+          group: "kwok.x-k8s.io",
+          version: "v1alpha1",
+          resource: "stages",
+        },
+        namespaced: false,
+      },
+    },
+  ]);
+  const stages = card(element, "Stage reader");
+  expect(stages.textContent).toContain("Scenes 3 1 failing");
+  expect(
+    within(stages)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["slow-start It never starts", "fast Ready in 1 s"]);
+  expect(
+    within(stages).getByText("Its selector matches nothing"),
+  ).toBeDefined();
+  expect(within(stages).getByText("no object has that label")).toBeDefined();
+
+  await press(stages, "Details");
+  expect(within(element).getByText("Delay")).toBeDefined();
+  expect(within(element).getByText("2 s")).toBeDefined();
+  expect(within(element).getByText("Selector")).toBeDefined();
+  expect(within(element).queryByText("Diagnostics")).toBeNull();
+  await press(element, "Extensions");
+  expect(fake.requests("extension_preview")).toHaveLength(1);
+});
+
+test("a preview of examples says so, one that answers nothing draws no frame, and a kind the cluster does not serve is previewed by none of its objects", async () => {
+  const fake = installing([], createFake(), [STAGES, PODS, CLUSTER_API]);
+  fake.reply("extension_preview", ({ name }) =>
+    name === "stages"
+      ? preview([row("example-stage", null, "Waits 1 s")], {
+          yours: false,
+          counts: null,
+          total: 1,
+        })
+      : null,
+  );
+  const { element } = await page(fake);
+  expect(card(element, "Stage reader").textContent).toContain(
+    "Scenes 1 Example",
+  );
+  expect(within(card(element, "Pod notes")).queryByRole("list")).toBeNull();
+  await press(element, "Cluster API");
+  expect(fake.requests("extension_preview")).toContainEqual({
+    name: "cluster-api",
+    of: null,
+  });
+});
+
+test("a store that cannot be reached is said in one line with why and another try, and what is installed stays", async () => {
+  const fake = installing([used("mine", [POD], { own: true })], scripted());
+  fake.refuse(
+    "extensions_refresh",
+    "extensions.unreachable",
+    "the store answered 503",
+  );
+  const { element } = await page(fake);
+  const said = "The store could not be reached: the store answered 503";
+  expect(within(element).getByText(said)).toBeDefined();
+  expect(fake.requests("extensions_refresh")).toHaveLength(1);
+  expect(under(element, "Installed")).toEqual(["mine 0.1.0"]);
+  expect(element.querySelector("[aria-busy]")).toBeNull();
+  await press(element, "Try again");
+  expect(fake.requests("extensions_refresh")).toHaveLength(2);
+  expect(within(element).getByText(said)).toBeDefined();
+  fake
+    .stream("extensions_watch")
+    .push(held([used("mine", [POD], { own: true })], [STAGES]));
+  await settle();
+  expect(within(element).queryByText(said)).toBeNull();
+  expect(under(element, /^For PE/)).toEqual(["Stage reader"]);
+});
+
+test("a read that fails while something is offered says nothing", async () => {
+  const fake = installing([], scripted(), [STAGES]);
+  fake.refuse("extensions_refresh", "extensions.unreachable");
+  const { element } = await page(fake);
+  expect(fake.requests("extensions_refresh")).toHaveLength(1);
+  expect(within(element).queryByText(/could not be reached/)).toBeNull();
+  expect(under(element, /^For PE/)).toEqual(["Stage reader"]);
+});
+
+test("the search narrows each part by what an extension says of itself", async () => {
+  const { element, content } = await page(
+    installing([used("mine", [POD], { own: true })], scripted(), [
+      STAGES,
+      CLUSTER_API,
+    ]),
+  );
+  const search = content.getByRole("textbox", { name: "Search extensions" });
+  fireEvent.change(search, { target: { value: "machine" } });
+  expect(parts(element)).toEqual(["For other clusters"]);
+  fireEvent.change(search, { target: { value: "nothing says this" } });
+  expect(parts(element)).toEqual([]);
+  expect(content.getByText("No extension matches")).toBeDefined();
+});
+
+test("the page ends with the person's own folder and how to write in it", async () => {
+  const fake = installing([], scripted(), []);
+  fake.reply("url_open", null);
+  fake.reply("extensions_reveal", null);
+  const { element, content } = await page(fake);
+  expect(content.getByText("~/.config/twigo/extensions")).toBeDefined();
+  await press(element, "Open Folder");
+  await press(element, "How to write one");
+  expect(fake.requests("extensions_reveal")).toEqual([null]);
+  expect(fake.requests("url_open")).toEqual([
+    "https://github.com/twigo/twigo/blob/main/docs/extensions.md",
+  ]);
 });
 
 test("a logo is a picture of its SVG, so what a script in it says never runs in the page", async () => {
   const icon =
     '<svg xmlns="http://www.w3.org/2000/svg"><script>steal()</script></svg>';
   const { element } = await page(
-    installing([used("acme", [], { icon }), used("plain", [])]),
+    installing([used("acme", [], { icon }), used("plain", [])], scripted()),
   );
   const logos = element.querySelectorAll("img");
   expect([...logos].map((logo) => logo.getAttribute("src"))).toEqual([
@@ -112,55 +583,12 @@ test("a logo is a picture of its SVG, so what a script in it says never runs in 
   expect(document.querySelector("script")).toBeNull();
 });
 
-test("one that is not used says where and why under its folder's name", async () => {
-  const { element } = await page(
-    installing([
-      {
-        name: "broken",
-        icon: null,
-        own: true,
-        file: {
-          state: "refused",
-          at: "line 3",
-          message: "unknown field `titel`",
-        },
-      },
-    ]),
-  );
-  const row = rowOf(element, "broken");
-  expect(within(row).getByText("line 3").className).toContain("font-mono");
-  expect(row.textContent).toContain("line 3: unknown field `titel`");
-  expect(
-    within(row).getByRole("button", { name: "Reveal Folder" }),
-  ).toBeDefined();
-});
-
-test("with none installed the page says where they go and how to write one, and shows one that comes", async () => {
-  const fake = createFake();
-  fake.reply("url_open", null);
-  fake.reply("extensions_reveal", null);
-  const { content, element } = await page(fake);
-  expect(content.getByText("No extension is installed")).toBeDefined();
-  expect(content.getByText("~/.config/twigo/extensions")).toBeDefined();
-  fireEvent.click(content.getByRole("button", { name: "Open Folder" }));
-  fireEvent.click(content.getByRole("button", { name: "How to write one" }));
-  expect(fake.requests("extensions_reveal")).toEqual([null]);
-  expect(fake.requests("url_open")).toEqual([
-    "https://github.com/twigo/twigo/blob/main/docs/extensions.md",
-  ]);
-
-  fake.stream("extensions_watch").push(extensions(CLUSTER_API));
-  await settle();
-  expect(rowOf(element, "cluster-api 0.1.0")).toBeDefined();
-  expect(content.queryByText("No extension is installed")).toBeNull();
-});
-
-test("where the folder could not be read the page says so, not that none is installed", async () => {
-  const fake = createFake();
+test("where the set could not be read the page says so and waits for nothing", async () => {
+  const fake = scripted();
   fake.refuse("extensions_watch", "internal.panic");
-  const { content } = await page(fake);
+  const { element, content } = await page(fake);
   expect(content.getByText(/internal\.panic/)).toBeDefined();
-  expect(content.queryByText("No extension is installed")).toBeNull();
+  expect(element.querySelector("[aria-busy]")).toBeNull();
 });
 
 test("with no space open the command says it needs one and offers to show the folder", async () => {

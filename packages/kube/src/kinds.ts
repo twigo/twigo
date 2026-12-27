@@ -110,7 +110,7 @@ export const kindKey = ({ group, resource }: Pick<Gvr, "group" | "resource">) =>
   `${group}/${resource}`;
 
 /** True for the groups Kubernetes itself serves; a custom group holds a dot outside k8s.io. */
-export function isBuiltIn(gvr: Gvr): boolean {
+export function isBuiltIn(gvr: Pick<Gvr, "group">): boolean {
   return !gvr.group.includes(".") || gvr.group.endsWith(".k8s.io");
 }
 

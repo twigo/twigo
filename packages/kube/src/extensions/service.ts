@@ -12,15 +12,17 @@ import { servedAs } from "../discovery";
 import { isSectioned, kindKey, pluralTitle } from "../kinds";
 
 /**
- * The extensions of the person's folder (ARCHITECTURE 5.3), which the core
- * reads and sends again at each change of their files, and where they place
- * their kinds.
+ * The extensions of the person's folder and of the store (ARCHITECTURE 5.3),
+ * which the core holds and sends again at each change of them, and where the
+ * installed ones place their kinds.
  */
 export class UserExtensions {
   readonly changes = new Changes();
   #current: Extensions | undefined;
   #failure: IpcError | undefined;
+  #unreachable: IpcError | undefined;
   #places: ReadonlyMap<string, ExtensionPlace> = new Map();
+  readonly #installing = new Set<string>();
 
   constructor(
     private readonly workbench: Pick<Workbench, "backend" | "report">,
@@ -36,6 +38,15 @@ export class UserExtensions {
   /** Why the set is empty, where the core could not say it. */
   get failure(): IpcError | undefined {
     return this.#failure;
+  }
+
+  /** Why the store could not be read, until it is asked again. */
+  get unreachable(): IpcError | undefined {
+    return this.#unreachable;
+  }
+
+  installing(name: string): boolean {
+    return this.#installing.has(name);
   }
 
   /**
@@ -62,6 +73,47 @@ export class UserExtensions {
     return resource
       ? this.title(resource.gvr, resource.kind)
       : (this.#places.get(kindKey(gvr))?.title ?? otherwise);
+  }
+
+  /**
+   * Has the core read the store, which it does at most once an hour; what the
+   * store offers comes with the set.
+   */
+  refresh(): void {
+    if (this.#unreachable) {
+      this.#unreachable = undefined;
+      this.changes.emit();
+    }
+    this.workbench.backend
+      .invoke("extensions_refresh", null)
+      .catch((error: unknown) => {
+        this.#unreachable = toIpcError(error);
+        this.changes.emit();
+      });
+  }
+
+  /** Installs what the store offers as `name`, in place of the one it installed before. */
+  install(name: string): void {
+    this.#installing.add(name);
+    this.changes.emit();
+    this.workbench.backend
+      .invoke("extension_install", name)
+      .catch((error: unknown) => {
+        this.workbench.report(error);
+      })
+      .finally(() => {
+        this.#installing.delete(name);
+        this.changes.emit();
+      });
+  }
+
+  /** Removes what the store installed as `name`. */
+  remove(name: string): void {
+    this.workbench.backend
+      .invoke("extension_remove", name)
+      .catch((error: unknown) => {
+        this.workbench.report(error);
+      });
   }
 
   /** Shows an extension's folder, or with none the folder that holds them all. */
