@@ -98,6 +98,7 @@ fn page(object: &Value, facts: &[Fact], set: &Extensions) -> Overview {
         pods_unread: None,
         extensions: set,
         now: "2026-12-26T12:00:00Z".parse().unwrap(),
+        agent: false,
     })
 }
 

@@ -902,28 +902,11 @@ impl Shown<'_> {
     }
 }
 
-/// The Overview of `object`, as the object page shows it and an MCP client
+/// The Overview of an object, as the object page shows it and an MCP client
 /// reads it.
-pub(crate) fn overview(
-    object: &Value,
-    printed: &[Printed],
-    events: &EventList,
-    facts: &[Fact],
-    pods: &[Controlled],
-    pods_unread: Option<&str>,
-    extensions: &Extensions,
-) -> Overview {
-    let mut overview = twigo_describe::describe(Input {
-        object,
-        printed,
-        events,
-        facts,
-        pods,
-        pods_unread,
-        extensions,
-        now: Timestamp::now(),
-    });
-    overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
+pub(crate) fn overview(input: Input<'_>) -> Overview {
+    let mut overview = twigo_describe::describe(input);
+    overview.header.generated = twigo_cache::meta::generated_in(&input.object["metadata"]);
     overview
 }
 
@@ -940,15 +923,17 @@ async fn page(
     let (object, printed, events) = (Arc::clone(object), printed.to_vec(), Arc::clone(events));
     let (facts, pods, extensions) = (facts.to_vec(), pods.clone(), Arc::clone(extensions));
     twigo_panic::blocking(move || {
-        overview(
-            &object,
-            &printed,
-            &events,
-            &facts,
-            &pods.controlled,
-            pods.unread.as_deref(),
-            &extensions,
-        )
+        overview(Input {
+            object: &object,
+            printed: &printed,
+            events: &events,
+            facts: &facts,
+            pods: &pods.controlled,
+            pods_unread: pods.unread.as_deref(),
+            extensions: &extensions,
+            now: Timestamp::now(),
+            agent: false,
+        })
     })
     .await
 }

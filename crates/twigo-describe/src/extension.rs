@@ -107,7 +107,7 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
             }
         }
     }
-    let page = kind.page(input.object, &lists, input.now);
+    let page = kind.page(input.object, &lists, input.now, input.agent);
     if described.sentence.is_empty()
         && let Some(sentence) = page.sentence
     {

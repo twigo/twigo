@@ -89,32 +89,31 @@ pub fn for_agent(object: Value) -> Value {
 /// masks Helm 3's; and of an object whose group is not Kubernetes's own, its
 /// last-applied annotation, which holds it again, dropped, the Helm values it
 /// holds ([`gitops::mask_values`]) and each Secret it holds
-/// ([`embedded::mask_secrets`]); and then the credentials in any object's
-/// texts ([`mask_credentials`]), so that what is made of the object, as an
-/// extension's expression makes it, can cut none past the scan of the answer.
+/// ([`embedded::mask_secrets`]).
 pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
         mask_annotations(object);
-    } else {
-        mask_copies(object);
-        if holds_tiller_release(object) {
-            mask_release(object);
-        }
-        if foreign(object) {
-            drop_last_applied(object);
-            gitops::mask_values(object);
-            embedded::mask_secrets(object);
-        }
+        return;
     }
-    mask_credentials(object);
+    mask_copies(object);
+    if holds_tiller_release(object) {
+        mask_release(object);
+    }
+    if foreign(object) {
+        drop_last_applied(object);
+        gitops::mask_values(object);
+        embedded::mask_secrets(object);
+    }
 }
 
 /// Each annotation of `object` that [`COPIES`] names replaced by its size.
 fn mask_copies(object: &mut Value) {
     if let Some(annotations) = annotations(object) {
         for copy in COPIES {
-            if let Some(value) = annotations.get_mut(copy) {
+            if let Some(value) = annotations.get_mut(copy)
+                && !value.as_str().is_some_and(is_mask)
+            {
                 *value = Value::String(mask(text(value).len() as u64));
             }
         }
@@ -191,6 +190,7 @@ fn mask_release(config_map: &mut Value) {
     if let Some(release) = config_map
         .get_mut("data")
         .and_then(|data| data.get_mut("release"))
+        && !release.as_str().is_some_and(is_mask)
     {
         *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
     }
@@ -429,6 +429,12 @@ pub fn is_mask(text: &str) -> bool {
     masked_size(text).is_some()
 }
 
+/// The length of the mask that `text` begins with, if it does.
+fn first_mask(text: &str) -> Option<usize> {
+    let end = text.find('>')? + 1;
+    is_mask(&text[..end]).then_some(end)
+}
+
 /// The size a mask says of what it replaced.
 fn masked_size(text: &str) -> Option<u64> {
     text.strip_prefix('<')
@@ -444,10 +450,7 @@ pub fn masks(value: &Value) -> usize {
     match value {
         Value::String(text) => text
             .match_indices('<')
-            .filter(|(at, _)| {
-                let mask = &text[*at..];
-                mask.find('>').is_some_and(|end| is_mask(&mask[..=end]))
-            })
+            .filter(|(at, _)| first_mask(&text[*at..]).is_some())
             .count(),
         Value::Array(items) => items.iter().map(masks).sum(),
         Value::Object(map) => map.values().map(masks).sum(),
@@ -666,6 +669,7 @@ mod tests {
             assert_eq!(shown["metadata"]["annotations"], masked, "{kind}");
             assert_eq!(masks(&shown), 4, "{kind}");
             assert_eq!(for_view(object.clone()), object, "{kind}");
+            assert_eq!(for_agent(shown.clone()), shown, "{kind} again");
         }
     }
 
@@ -686,6 +690,7 @@ mod tests {
         assert_eq!(shown["data"], json!({ "release": "<16 bytes>" }));
         assert_eq!(shown["metadata"]["annotations"], json!({}));
         assert_eq!(masks(&shown), 1);
+        assert_eq!(for_agent(shown.clone()), shown, "again");
         assert_eq!(for_view(tiller.clone()), tiller);
     }
 

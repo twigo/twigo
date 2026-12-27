@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use super::{is_mask, mask};
+use super::{first_mask, is_mask, mask};
 
 /// The headers whose value is a credential, as Headlamp's AI assistant masks
 /// them: ai-assistant-0.5.0-alpha, `redactSecrets.ts` L86-L100.
@@ -89,8 +89,9 @@ static FOUND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&FORMATS.join("|")).expect("the formats compile"));
 
 /// Masks each credential the texts of `value` hold, whatever field holds
-/// them, as its size, `<N bytes>`, and says how many it masked. What reads as
-/// a mask stays, so a second scan finds nothing in what a first one left.
+/// them, as its size, `<N bytes>`, and says how many it masked. A mask stays,
+/// whatever follows it, so a second scan finds nothing in what a first one
+/// left.
 pub fn mask_credentials(value: &mut Value) -> usize {
     match value {
         Value::String(text) => mask_text(text),
@@ -104,20 +105,22 @@ pub fn mask_credentials(value: &mut Value) -> usize {
 
 fn mask_text(text: &mut String) -> usize {
     let mut masked = String::new();
-    let (mut from, mut found) = (0, 0);
-    for captures in FOUND.captures_iter(text) {
+    let (mut from, mut at, mut found) = (0, 0, 0);
+    while let Some(captures) = FOUND.captures_at(text, at) {
         let credential = captures
             .iter()
             .skip(1)
             .flatten()
             .next()
             .expect("each format captures what it masks");
-        if is_mask(credential.as_str()) {
+        if let Some(end) = first_mask(credential.as_str()) {
+            at = credential.start() + end;
             continue;
         }
         masked.push_str(&text[from..credential.start()]);
         masked.push_str(&mask(credential.len() as u64));
         from = credential.end();
+        at = from;
         found += 1;
     }
     if found > 0 {
@@ -347,6 +350,20 @@ mod tests {
         let mut read = object("id AKIAIOSFODNN7EXAMPLE", "Bearer t0k");
         assert_eq!(mask_credentials(&mut read), 2);
         assert_eq!(read, object("id <20 bytes>", "<10 bytes>"));
+    }
+
+    #[test]
+    fn a_mask_stays_whatever_follows_it_and_what_follows_is_scanned() {
+        for (text, left) in [
+            ("Authorization: <13 bytes> (retrying)", None),
+            (
+                "Authorization: <13 bytes> to postgres://a:b@db",
+                Some(("Authorization: <13 bytes> to postgres://<3 bytes>@db", 1)),
+            ),
+        ] {
+            let (shown, found) = left.unwrap_or((text, 0));
+            assert_eq!(masked(text), (shown.to_owned(), found));
+        }
     }
 
     #[test]

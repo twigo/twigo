@@ -17,7 +17,7 @@ use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
@@ -1320,7 +1320,10 @@ async fn an_extension_says_to_an_agent_only_what_is_masked_for_it() {
             "apiVersion": "example.com/v1",
             "kind": kind,
             "metadata": {"name": "w", "namespace": "a", "uid": resource, "annotations": annotations},
-            "spec": {"url": "postgres://app:hunter22@db:5432/app"},
+            "spec": {
+                "url": "postgres://app:hunter22@db:5432/app",
+                "note": "GET / Authorization: Bearer hunter22",
+            },
         });
         cluster.fake.put("example.com", resource, Some("a"), object);
     }
@@ -1351,6 +1354,7 @@ kinds:
         - { label: Read, value: "${lists.gadgets[0].metadata.annotations['kapp.k14s.io/original']}" }
         - { label: Cut, value: "${object.spec.url.split('://')[1].split('@')[0]}" }
         - { label: Read and cut, value: "${lists.gadgets[0].spec.url.split('://')[1].split('@')[0]}" }
+        - { label: Within, value: "${object.spec.note} (retrying)" }
   - group: ""
     kind: ConfigMap
     resource: configmaps
@@ -1374,10 +1378,11 @@ kinds:
         ("Read", "<8 bytes>"),
         ("Cut", "<12 bytes>"),
         ("Read and cut", "<12 bytes>"),
+        ("Within", "GET / Authorization: <15 bytes> (retrying)"),
     ];
-    for (kind, name, masked) in [
-        ("widgets", "w", &widget[..]),
-        ("configmaps", "r", &[("Release", "<8 bytes>")]),
+    for (kind, name, masked, withheld) in [
+        ("widgets", "w", &widget[..], 0),
+        ("configmaps", "r", &[("Release", "<8 bytes>")], 1),
     ] {
         let described = agent
             .describe(describe(kind, Some("a"), name))
@@ -1394,6 +1399,9 @@ kinds:
         assert_eq!(said, masked, "{kind}");
         let text = serde_json::to_string(&described).unwrap();
         assert!(!text.contains("hunter22"), "{text}");
+        let audited = audited_by(data.path(), "mcp", mine).pop().unwrap();
+        let shown = text.matches(" bytes>").count();
+        assert_eq!(audited["masked"], shown + withheld, "{text}");
     }
 }
 
@@ -2000,6 +2008,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
             "apiVersion": "v1",
             "kind": "Secret",
             "metadata": {"name": "s", "namespace": "a", "labels": {"key-id": AWS}},
+            "data": {"tls.crt": STANDARD.encode(PEM)},
         }),
     );
     cluster.fake.put(
@@ -2025,7 +2034,10 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
-            "spec": {"containers": [{"name": "app"}]},
+            "spec": {"containers": [{
+                "name": "app",
+                "livenessProbe": {"exec": {"command": ["curl", "-H", "Authorization: Bearer s3cret", "localhost"]}},
+            }]},
             "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
         }),
     );
@@ -2053,6 +2065,33 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
     ] {
         assert!(overview.contains(shown), "{shown}: {overview}");
     }
+    let sizes = |overview: &Map<String, Value>| -> Vec<(String, u64)> {
+        let blocks = overview["sections"].as_array().unwrap().iter();
+        blocks
+            .flat_map(|section| section["blocks"].as_array().unwrap())
+            .filter_map(|block| block["entries"].as_array())
+            .flatten()
+            .map(|entry| {
+                let key = entry["key"].as_str().unwrap().to_owned();
+                (key, entry["bytes"].as_u64().unwrap())
+            })
+            .collect()
+    };
+    assert_eq!(
+        sizes(&described.overview),
+        [("ca.crt".to_owned(), 82), ("url".to_owned(), 37)]
+    );
+    let secret = agent
+        .describe(describe("secrets", Some("a"), "s"))
+        .await
+        .unwrap();
+    assert_eq!(sizes(&secret.overview), [("tls.crt".to_owned(), 82)]);
+    let pod = agent
+        .describe(describe("pods", Some("a"), "p"))
+        .await
+        .unwrap();
+    let probed = serde_json::to_string(&pod.overview).unwrap();
+    assert!(probed.contains("Authorization: <92 bytes>"), "{probed}");
     let listed = agent.list(list("kind-a", "secrets", &["a"])).await.unwrap();
     assert_eq!(
         listed.rows[0].object.as_ref().unwrap()["metadata"]["labels"],
@@ -2068,7 +2107,8 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         .unwrap();
     assert_eq!(asked.checks[0].check.name.as_deref(), Some("<64 bytes>"));
 
-    let answers = serde_json::to_string(&(got, described, listed, read, logged, asked)).unwrap();
+    let answers =
+        serde_json::to_string(&(got, described, secret, pod, listed, read, logged, asked)).unwrap();
     for credential in ["MIIBszCC", "hunter22", AWS, &github, "s3cret", JWT] {
         assert!(!answers.contains(credential), "{credential}: {answers}");
     }
@@ -2087,7 +2127,9 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         [
             named("get", 2),
             named("describe", 3),
-            named("list", 1),
+            named("describe", 2),
+            named("describe", 1),
+            named("list", 2),
             named("events", 1),
             named("logs", 1),
             named("access", 1),

@@ -162,7 +162,7 @@ fn evaluate(kind: &Kind, example: &Example) -> (Said, Vec<String>) {
             .iter()
             .map(|(name, objects)| (name.as_str(), objects.as_slice()))
             .collect();
-        let page = kind.page(&example.object, &lists, now);
+        let page = kind.page(&example.object, &lists, now, false);
         faults.extend(page.faults.iter().map(ToString::to_string));
         page
     });

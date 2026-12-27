@@ -82,6 +82,8 @@ pub struct Input<'a> {
     pub extensions: &'a Extensions,
     /// The time the extensions' expressions see as `now`.
     pub now: jiff::Timestamp,
+    /// Whether an MCP client reads the page, so that an expression sees what is masked for one.
+    pub agent: bool,
 }
 
 /// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list

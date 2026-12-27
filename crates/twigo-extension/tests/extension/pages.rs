@@ -10,6 +10,7 @@ fn page(fields: &str, object: &Json) -> Page {
         object,
         &HashMap::new(),
         "2026-12-26T12:00:00Z".parse().unwrap(),
+        false,
     )
 }
 
@@ -249,7 +250,7 @@ fn a_chain_of_variables_needs_no_stack_of_its_length() {
             .stack_size(256 * 1024)
             .spawn_scoped(scope, || {
                 let now = "2026-12-26T12:00:00Z".parse().unwrap();
-                kind.page(&json!({}), &HashMap::new(), now)
+                kind.page(&json!({}), &HashMap::new(), now, false)
             })
             .unwrap()
             .join()
@@ -372,12 +373,16 @@ fn a_list_that_was_not_read_is_empty() {
     let gadgets = [json!({}), json!({})];
     let mut lists = HashMap::new();
     assert_eq!(
-        kind.page(&json!({}), &lists, now).sentence.as_deref(),
+        kind.page(&json!({}), &lists, now, false)
+            .sentence
+            .as_deref(),
         Some("0")
     );
     lists.insert("gadgets", gadgets.as_slice());
     assert_eq!(
-        kind.page(&json!({}), &lists, now).sentence.as_deref(),
+        kind.page(&json!({}), &lists, now, false)
+            .sentence
+            .as_deref(),
         Some("2")
     );
 }

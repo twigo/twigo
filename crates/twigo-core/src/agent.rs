@@ -29,7 +29,7 @@ use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
-use twigo_describe::{Fact, Found, Need, revisions};
+use twigo_describe::{Fact, Found, Input, Need, revisions};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -732,13 +732,9 @@ impl Agent {
                 .map(|(need, read)| Fact {
                     need,
                     found: match read {
-                        Ok(read) => {
-                            let mut objects = values(read);
-                            objects.iter_mut().for_each(twigo_redact::mask_for_agent);
-                            Found::Listed {
-                                objects: Arc::new(objects::by_name(objects)),
-                            }
-                        }
+                        Ok(read) => Found::Listed {
+                            objects: Arc::new(objects::by_name(values(read))),
+                        },
                         Err(error) => Found::Unavailable {
                             message: error.message,
                         },
@@ -746,8 +742,17 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let mut overview =
-                objects::overview(&json, &printed, &events, &facts, &[], None, &extensions);
+            let mut overview = objects::overview(Input {
+                object: &json,
+                printed: &printed,
+                events: &events,
+                facts: &facts,
+                pods: &[],
+                pods_unread: None,
+                extensions: &extensions,
+                now: Timestamp::now(),
+                agent: true,
+            });
             let listed = facts.iter().find_map(|fact| match &fact.found {
                 Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
                 _ => None,
@@ -757,14 +762,15 @@ impl Agent {
                     .sections
                     .extend(revisions::agents_section(&json, listed));
             }
-            let withheld = twigo_describe::withheld(&overview);
+            **masked = twigo_describe::withheld(&overview);
             let overview = cap::json(overview);
-            **masked = withheld + twigo_redact::masks(&overview);
             let frame = DescribeResult {
                 header,
                 overview: Map::new(),
             };
-            cap::whole(masked, with(frame, "overview", overview), &[])
+            let answer = cap::whole(&mut 0, with(frame, "overview", overview), &[])?;
+            **masked += twigo_redact::masks(&answer);
+            Ok(answer)
         })
         .await
     }

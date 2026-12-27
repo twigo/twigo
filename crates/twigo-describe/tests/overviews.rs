@@ -63,6 +63,7 @@ fn described() -> BTreeMap<String, Overview> {
                 pods_unread: None,
                 extensions: &Extensions::default(),
                 now: NOW,
+                agent: false,
             });
             (name, overview)
         })
@@ -192,6 +193,7 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         pods_unread: None,
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -217,6 +219,7 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             pods_unread: None,
             extensions: &Extensions::default(),
             now: NOW,
+            agent: false,
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -628,6 +631,7 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         pods_unread: None,
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
@@ -1185,6 +1189,7 @@ fn a_workload_whose_pods_were_not_read_says_so_in_its_diagnostics() {
             pods_unread: Some("You may not list pods."),
             extensions: &Extensions::default(),
             now: NOW,
+            agent: false,
         });
         assert_eq!(
             shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1209,6 +1214,7 @@ fn a_refusal_a_need_already_says_is_not_said_again_as_the_pods_not_read() {
             pods_unread: Some(pods_unread),
             extensions: &Extensions::default(),
             now: NOW,
+            agent: false,
         })
     };
 
@@ -1250,6 +1256,7 @@ fn a_refusal_only_the_back_off_events_carry_is_still_said_as_the_pods_not_read()
         pods_unread: Some(message),
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     });
     assert_eq!(
         shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1600,6 +1607,7 @@ fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
         pods_unread: None,
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     })
 }
 
@@ -1628,6 +1636,7 @@ fn edited_from(recorded: Recorded) -> Overview {
         pods_unread: None,
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     })
 }
 
@@ -2801,6 +2810,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             pods_unread: None,
             extensions: &Extensions::default(),
             now: NOW,
+            agent: false,
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2889,6 +2899,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         pods_unread: None,
         extensions: &Extensions::default(),
         now: NOW,
+        agent: false,
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -4150,6 +4161,7 @@ fn events_say_none_only_once_they_are_listed() {
             pods_unread: None,
             extensions: &Extensions::default(),
             now: NOW,
+            agent: false,
         });
         summary(&overview, "core.events")
     };

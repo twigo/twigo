@@ -122,11 +122,13 @@ impl Kind {
         object: &Json,
         lists: &HashMap<&str, &[Json]>,
         now: jiff::Timestamp,
+        agent: bool,
     ) -> Page {
         let Some(overview) = &self.overview else {
             return Page::default();
         };
         let namespace = object.pointer("/metadata/namespace").and_then(Json::as_str);
+        let seen = |object| seen(object, agent);
         let object = seen(object);
         let lists: Vec<(&str, Vec<Cow<'_, Json>>)> = self
             .reads
@@ -155,8 +157,14 @@ impl Kind {
     }
 }
 
-fn seen(object: &Json) -> Cow<'_, Json> {
-    if twigo_redact::holds_helm_release(object) {
+/// `object` as an expression sees it. What an agent reads is scanned for credentials here too, as
+/// an expression could cut one past the scan of the answer.
+fn seen(object: &Json, agent: bool) -> Cow<'_, Json> {
+    if agent {
+        let mut object = twigo_redact::for_agent(object.clone());
+        twigo_redact::mask_credentials(&mut object);
+        Cow::Owned(object)
+    } else if twigo_redact::holds_helm_release(object) {
         Cow::Owned(twigo_redact::for_view(object.clone()))
     } else {
         Cow::Borrowed(object)
