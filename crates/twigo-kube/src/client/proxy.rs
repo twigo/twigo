@@ -42,8 +42,8 @@ impl std::fmt::Debug for Proxy {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("proxy-url {0:?} is not an http, https or socks5 URL")]
-pub struct ProxyError(String);
+#[error("proxy-url is not an http, https or socks5 URL")]
+pub struct ProxyError;
 
 /// The proxy variables of the login shell's environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -116,9 +116,9 @@ pub fn proxy_for(
             Some((scheme, rest)) if matches!(scheme.as_str(), "http" | "https" | "socks5") => {
                 parse(&format!("{scheme}://{rest}"), server)
                     .map(|proxy| Some(Proxy(proxy)))
-                    .ok_or_else(|| ProxyError(url.to_owned()))
+                    .ok_or(ProxyError)
             }
-            _ => Err(ProxyError(url.to_owned())),
+            _ => Err(ProxyError),
         };
     }
     Ok(env.proxy(server))
