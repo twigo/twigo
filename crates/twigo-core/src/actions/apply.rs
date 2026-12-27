@@ -55,12 +55,11 @@ use twigo_apply::apply::{
 use twigo_apply::openapi::{Document, Node};
 use twigo_cache::once::{Here, Jobs};
 use twigo_ipc::{
-    Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
-    ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorCode,
+    IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
-use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
@@ -839,27 +838,7 @@ pub(crate) async fn preview(
     let proposed = draft
         .map(|id| proposal(core.draft(id), &context, reaches, opened.as_ref(), &edited))
         .transpose()?;
-    let mut follower = core.followed(&context).await.follow();
-    let followed = loop {
-        match follower.next().await {
-            Some(Discovered::Ready { resources, .. }) => break Some(resources),
-            Some(Discovered::Failed { .. }) => break None,
-            Some(Discovered::Pending { .. }) => {}
-            None => return Err(IpcError::panicked("following this context's resources")),
-        }
-    };
-    // The follower fetches a while after a CRD changes, or each minute for one who may not list
-    // CRDs, and answers a failed credential until it fetches again: the server is asked anew.
-    let resources = match followed {
-        Some(resources) if served(&resources, opened_target.as_ref(), &edited).is_some() => {
-            resources
-        }
-        _ => Discovery::refresh(&clients.api, None)
-            .await
-            .map_err(|error| IpcError::from(&error))?
-            .expect("discovery asked with no cached answer is answered")
-            .resources(),
-    };
+    let resources = crate::served::read(core, &clients).await?;
 
     let keep = |prepared| {
         let from = FromPreview {

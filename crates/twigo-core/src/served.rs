@@ -2,13 +2,10 @@
 //! open, and read once with a caller's own clients, over the discovery Twigo
 //! keeps of each cluster.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
 use futures::future::BoxFuture;
 use twigo_cache::discovery::{self, Resources};
 use twigo_ipc::{Discovered, IpcError, Resource};
-use twigo_kube::client::{Clients, Cluster};
+use twigo_kube::client::Clients;
 use twigo_kube::discovery::Discovery;
 
 use crate::Core;
@@ -65,46 +62,21 @@ impl Served {
     }
 }
 
-/// The discovery of each cluster read with a caller's clients, as its last
-/// answer left it, so that a read loads it from disk only where none read the
-/// cluster since Twigo started.
-#[derive(Default)]
-pub(crate) struct Discoveries(Mutex<HashMap<String, Arc<Discovery>>>);
-
-impl Discoveries {
-    fn get(&self, cluster: &Cluster) -> Option<Arc<Discovery>> {
-        let kept = self.0.lock().unwrap_or_else(|held| held.into_inner());
-        kept.get(cluster.as_str()).cloned()
-    }
-
-    fn keep(&self, cluster: &Cluster, discovery: Arc<Discovery>) {
-        let mut kept = self.0.lock().unwrap_or_else(|held| held.into_inner());
-        kept.insert(cluster.as_str().to_owned(), discovery);
-    }
-}
-
 /// What the context serves, read as these clients with the ETags of the
-/// discovery Twigo keeps of its cluster. What the server answers anew
-/// replaces what Twigo keeps, in memory and on disk, as the window's
-/// discovery follower stores it.
+/// discovery Twigo keeps of its cluster. What the server answers anew is
+/// kept in its place, as the window's discovery follower keeps it.
 pub(crate) async fn read(core: &Core, clients: &Clients) -> Result<Vec<Resource>, IpcError> {
     let cluster = clients.cluster();
-    let kept = match core.discoveries.get(cluster) {
-        Some(kept) => Some(kept),
-        None => discovery::load(&core.discovery, cluster)
-            .await
-            .map(Arc::new),
-    };
-    let refreshed = Discovery::refresh(&clients.api, kept.as_deref())
+    let kept = discovery::load(&core.discovery, cluster).await;
+    let refreshed = Discovery::refresh(&clients.api, kept.as_ref())
         .await
         .map_err(|error| IpcError::from(&error))?;
     let discovery = match refreshed {
         Some(answered) => {
             discovery::store(&core.discovery, cluster, &answered).await;
-            Arc::new(answered)
+            answered
         }
         None => kept.expect("only discovery asked with its ETags answers that it holds"),
     };
-    core.discoveries.keep(cluster, Arc::clone(&discovery));
     Ok(discovery.resources())
 }

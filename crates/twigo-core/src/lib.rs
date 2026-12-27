@@ -135,8 +135,6 @@ pub struct Core {
     agents: Arc<Agents>,
     /// The CPU work of the agents' calls.
     agent_work: agent::Work,
-    /// The discovery of each cluster that an agent's call or a plan read.
-    discoveries: served::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     /// The side bar's counts of each space's failing pods.
@@ -302,7 +300,6 @@ impl Core {
                 approvals,
                 agents,
                 agent_work: agent::Work::default(),
-                discoveries: served::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
                 attention: Arc::new(attention::Kept::new(Arc::clone(&last_lines))),

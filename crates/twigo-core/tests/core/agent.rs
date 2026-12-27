@@ -3128,7 +3128,7 @@ async fn a_node_s_events_are_found_by_its_kind_and_name_from_its_metadata_alone(
 }
 
 #[tokio::test]
-async fn an_agent_keeps_the_discovery_a_server_answers_and_revalidates_it_from_memory() {
+async fn an_agent_s_call_stores_the_discovery_a_server_answers_and_the_next_revalidates_it() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
@@ -3145,12 +3145,10 @@ async fn an_agent_keeps_the_discovery_a_server_answers_and_revalidates_it_from_m
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
     let stored: Vec<_> = std::fs::read_dir(&cached).unwrap().collect();
     assert_eq!(stored.len(), 1, "the answered discovery is stored");
-    std::fs::remove_dir_all(&cached).unwrap();
     let before = not_modified();
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
 
     assert_eq!(not_modified() - before, 2, "both roots revalidated");
-    assert!(!cached.exists(), "nothing answered anew to store");
 }
 
 #[tokio::test]
