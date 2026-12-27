@@ -16,6 +16,7 @@ The recipes of [The side bar](#the-side-bar), [A server that does not answer yet
 On 2026-12-23, after the title bar went, the words that had stood in it were compared again where they stand now, on kind 1.37.0 in a cluster with other contexts than the base's, with the page in Chromium 160.0.8195.19 headless: a list of one namespace, the namespaces of the cluster's card, a cluster that stops answering, the sign-ins by a device code and by a browser and the one that failed, an agent's ask and its two drafts, and the forward to a Service with no ready pod.
 The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 on kind 1.37.0, with the page in Chromium headless, each step's words compared with the page's.
 [An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
+[The store of extensions](#the-store-of-extensions) was first run on 2026-12-27 on kind 1.37.0, in a cluster without the base's pods, with the page in Google Chrome headless, each step's words compared with the page's, and with it the steps of [An extension](#an-extension) on the Extensions page.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
