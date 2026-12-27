@@ -85,6 +85,9 @@ fn kind_of(resource: &str) -> &'static str {
         "fleets" => "Fleet",
         "gadgets" => "Gadget",
         "deployments" => "Deployment",
+        "statefulsets" => "StatefulSet",
+        "controllerrevisions" => "ControllerRevision",
+        "pods" => "Pod",
         "secrets" => "Secret",
         other => panic!("no kind of {other}"),
     }
@@ -261,6 +264,45 @@ async fn a_custom_resource_lists_what_an_extension_says_it_owns() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_extension_adds_to_what_the_core_s_table_says_and_each_kind_is_listed_once() {
+    let fake = cluster();
+    serve(
+        &fake,
+        "",
+        &[("pods", "Pod", true), ("secrets", "Secret", true)],
+    );
+    put(&fake, "apps", "statefulsets", Some("a"), "db", "");
+    put(&fake, "", "pods", Some("a"), "db-0", "db");
+    put(
+        &fake,
+        "apps",
+        "controllerrevisions",
+        Some("a"),
+        "db-1",
+        "db",
+    );
+    put(&fake, "", "secrets", Some("a"), "made", "db");
+    let stateful_set = "- group: apps
+  kind: StatefulSet
+  resource: statefulsets
+  versions: [v1]
+  owns:
+    - { group: \"\", kind: Pod }
+    - { group: \"\", kind: Secret }";
+    let said = twigo_extension::testing::extension("one", "one", stateful_set);
+    let mut tab = Tab::of(fake, ("apps", "statefulsets"), Some("a"), "db", vec![said]);
+    let related = tab.listed().await;
+    assert_eq!(
+        owned(&related),
+        [
+            ("ControllerRevision", Some("a"), "db-1"),
+            ("Pod", Some("a"), "db-0"),
+            ("Secret", Some("a"), "made")
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refused_kind_says_why_beside_what_the_others_hold() {
     let fake = cluster();
     fake.state()
@@ -354,7 +396,11 @@ async fn a_kind_that_the_cluster_comes_to_serve_is_read() {
 async fn discovery_that_fails_says_which_kinds_it_leaves_unknown() {
     let fake = cluster();
     fake.state().forbidden.insert("/apis".to_owned());
-    let mut tab = Tab::open(fake, vec![says("one", "Widget", &[DEPLOYMENT, SECRET])]);
+    let extensions = vec![
+        says("one", "Widget", &[DEPLOYMENT, SECRET]),
+        says("two", "Widget", &[SECRET]),
+    ];
+    let mut tab = Tab::open(fake, extensions);
     let related = tab.listed().await;
     assert_eq!(owned(&related), []);
     assert_eq!(
