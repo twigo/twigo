@@ -5,11 +5,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::FutureExt;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, join_all};
 use futures::stream::{FuturesUnordered, StreamExt};
+use jiff::Timestamp;
 use serde_json::Value;
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
 use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
@@ -21,6 +25,7 @@ use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_describe::{
     Controlled, Fact, Found, Input, Need, Printed, Unwell, absent, usage, waiting,
 };
+use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, Usage, ViewState,
@@ -53,6 +58,26 @@ pub(crate) struct Target {
     pub namespace: Option<String>,
 }
 
+/// What the core lends an open object beside the hub.
+pub(crate) struct Lent {
+    pub last_lines: Arc<last_line::Cache>,
+    /// The extensions in use, which its page follows.
+    pub extensions: watch::Receiver<Arc<Extensions>>,
+}
+
+#[cfg(test)]
+impl Default for Lent {
+    fn default() -> Self {
+        Self {
+            last_lines: Arc::default(),
+            extensions: watch::channel(Arc::default()).1,
+        }
+    }
+}
+
+/// How often a page that reads the time is made anew.
+const AGAIN: Duration = Duration::from_secs(60);
+
 impl Opened {
     pub(crate) fn spawn(
         hub: Hub,
@@ -60,7 +85,7 @@ impl Opened {
         object: Subscription<Object>,
         parts: ObjectParts,
         metrics: Option<Opening>,
-        last_lines: Arc<last_line::Cache>,
+        lent: Lent,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Self {
         let context = target.context.as_str().into();
@@ -71,7 +96,7 @@ impl Opened {
             object,
             parts,
             metrics,
-            last_lines,
+            lent,
             Arc::clone(&latest),
         );
         Self {
@@ -331,7 +356,7 @@ struct PodRows {
 }
 
 /// What the page tells its describer of the pods of its namespace.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Pods {
     controlled: Vec<Controlled>,
     /// Why they were not read: the refusal's message.
@@ -358,10 +383,10 @@ struct Open {
     exists: bool,
     dirty: Dirty,
     current: Option<Arc<Object>>,
-    parsed: Option<Value>,
+    parsed: Option<Arc<Value>>,
     columns: Option<Arc<[Column]>>,
     around: Option<Around>,
-    events: EventList,
+    events: Arc<EventList>,
     related: Related,
     facts: Vec<Fact>,
     /// The pods of its workload's namespace that fail or wait once they are read, or why they
@@ -371,6 +396,11 @@ struct Open {
     history: Option<History>,
     last_lines: LastLines,
     used: Used,
+    extensions: watch::Receiver<Arc<Extensions>>,
+    /// The set the page is made with.
+    set: Arc<Extensions>,
+    /// When a page that reads the time is due again.
+    again: Option<Instant>,
 }
 
 impl Open {
@@ -380,9 +410,14 @@ impl Open {
         object: Subscription<Object>,
         parts: ObjectParts,
         opening: Option<Opening>,
-        last_lines: Arc<last_line::Cache>,
+        lent: Lent,
         latest: Arc<Latest>,
     ) -> Self {
+        let Lent {
+            last_lines,
+            mut extensions,
+        } = lent;
+        let set = Arc::clone(&extensions.borrow_and_update());
         Self {
             hub,
             target,
@@ -398,14 +433,32 @@ impl Open {
             parsed: None,
             columns: None,
             around: None,
-            events: EventList::default(),
+            events: Arc::default(),
             related: Related::default(),
             facts: Vec::new(),
             pods: Pods::default(),
             history: None,
             last_lines: LastLines::new(last_lines),
             used: Used::new(),
+            extensions,
+            set,
+            again: None,
         }
+    }
+
+    /// Takes the set now in use, and makes the page again where it says something else of the
+    /// object's kind.
+    fn take_extensions(&mut self) {
+        let set = Arc::clone(&self.extensions.borrow_and_update());
+        if let Some(object) = &self.parsed {
+            let said = |set| {
+                twigo_describe::kinds(object, set)
+                    .map(Arc::as_ptr)
+                    .collect::<Vec<_>>()
+            };
+            self.dirty.overview |= said(&set) != said(&self.set);
+        }
+        self.set = set;
     }
 }
 
@@ -427,8 +480,27 @@ impl Batches for Open {
     }
 
     async fn wake(&mut self) {
-        self.last_lines.arrive().await;
-        self.dirty.overview = true;
+        let again = self.again;
+        let due = async {
+            match again {
+                Some(again) => sleep_until(again).await,
+                None => std::future::pending().await,
+            }
+        };
+        let extensions = &mut self.extensions;
+        let changed = async {
+            if extensions.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            () = self.last_lines.arrive() => self.dirty.overview = true,
+            () = due => {
+                self.again = None;
+                self.dirty.overview = true;
+            }
+            () = changed => self.take_extensions(),
+        }
     }
 
     async fn batch(&mut self, seq: u32) -> Option<ObjectBatch> {
@@ -462,7 +534,8 @@ impl Batches for Open {
             self.parsed = self
                 .current
                 .as_deref()
-                .and_then(|object| serde_json::from_str(object.json.get()).ok());
+                .and_then(|object| serde_json::from_str(object.json.get()).ok())
+                .map(Arc::new);
             self.dirty = Dirty {
                 events: self.dirty.events,
                 related: self.dirty.related,
@@ -478,7 +551,7 @@ impl Batches for Open {
             .and_then(|object| object.meta.uid.clone());
         if self.around.as_ref().map(|held| &held.uid) != uid.as_ref() {
             self.around = None;
-            self.events = EventList::default();
+            self.events = Arc::default();
             self.related = Related::default();
             self.facts = Vec::new();
             self.pods = Pods::default();
@@ -521,21 +594,23 @@ impl Batches for Open {
                         .map(|event: Value| twigo_describe::event(&event))
                         .collect();
                     twigo_describe::newest_first(&mut listed);
-                    self.events = EventList {
+                    self.events = Arc::new(EventList {
                         events: listed,
                         listed: whole,
                         unavailable,
-                    };
+                    });
                     self.dirty.overview = true;
                     self.dirty.events = true;
                 }
             }
             let wanted = self.parts.overview.then(|| {
-                let mut needs = twigo_describe::needs(json);
+                let mut needs = twigo_describe::needs(json, &self.set);
                 needs.extend(twigo_describe::pod_needs(json));
                 needs
             });
-            if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
+            if let Some(found) =
+                follow_needs(&mut held.facts, wanted, &self.hub, &self.target).await
+            {
                 self.facts = found;
                 self.dirty.overview = true;
             }
@@ -557,7 +632,7 @@ impl Batches for Open {
                     .into_iter()
                     .collect()
             });
-            let listed = follow_needs(&mut held.revisions, source, &self.hub, &self.target);
+            let listed = follow_needs(&mut held.revisions, source, &self.hub, &self.target).await;
             if let Some(revisions) = held
                 .revisions
                 .as_deref()
@@ -624,6 +699,7 @@ impl Batches for Open {
             facts: &self.facts,
             pods: &self.pods,
             history: self.history.as_ref(),
+            extensions: &self.set,
             usage: if usage_withdrawn {
                 Some(absent())
             } else {
@@ -633,7 +709,11 @@ impl Batches for Open {
                     .map(|(kind, object)| self.used.said(kind, object))
             },
         };
-        let mut batch = shown.batch(seq, state.clone());
+        let mut batch = shown.batch(seq, state.clone()).await;
+        if let (Some(_), Some(json)) = (&batch.overview, &self.parsed) {
+            let timed = twigo_describe::speaking(json, &self.set).any(|kind| kind.uses_now());
+            self.again = timed.then(|| Instant::now() + AGAIN);
+        }
         if let Some(sent) = &batch.usage {
             self.used.offered = sent.state != MetricsState::Absent;
         }
@@ -773,19 +853,20 @@ fn restarts(pod: &Value, container: &str) -> u64 {
 struct Shown<'a> {
     parts: ObjectParts,
     dirty: &'a Dirty,
-    object: Option<&'a Value>,
+    object: Option<&'a Arc<Value>>,
     printed: &'a [Printed],
-    events: &'a EventList,
+    events: &'a Arc<EventList>,
     related: &'a Related,
     facts: &'a [Fact],
     pods: &'a Pods,
     history: Option<&'a History>,
     usage: Option<Usage>,
+    extensions: &'a Arc<Extensions>,
 }
 
 impl Shown<'_> {
     /// Carries each part that is shown and changed since it was last sent.
-    fn batch(&self, seq: u32, status: ViewState) -> ObjectBatch {
+    async fn batch(&self, seq: u32, status: ViewState) -> ObjectBatch {
         let Shown {
             parts,
             dirty,
@@ -797,27 +878,23 @@ impl Shown<'_> {
             pods,
             history,
             usage,
+            extensions,
         } = self;
+        let shown = match object {
+            Some(object) if parts.overview && dirty.overview => {
+                Some(page(object, printed, events, facts, pods, extensions).await)
+            }
+            _ => None,
+        };
         ObjectBatch {
             seq,
             status,
             exists: object.is_some(),
-            overview: object
-                .filter(|_| parts.overview && dirty.overview)
-                .map(|object| {
-                    overview(
-                        object,
-                        printed,
-                        events,
-                        facts,
-                        &pods.controlled,
-                        pods.unread.as_deref(),
-                    )
-                }),
+            overview: shown,
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
-                .map(|object| twigo_redact::for_view(object.clone()).to_string()),
-            events: (parts.events && dirty.events).then(|| (*events).clone()),
+                .map(|object| twigo_redact::for_view(Value::clone(object)).to_string()),
+            events: (parts.events && dirty.events).then(|| EventList::clone(events)),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),
             history: history.filter(|_| parts.history && dirty.history).cloned(),
@@ -825,26 +902,40 @@ impl Shown<'_> {
     }
 }
 
-/// The Overview of `object`, as the object page shows it and an MCP client
+/// The Overview of an object, as the object page shows it and an MCP client
 /// reads it.
-pub(crate) fn overview(
-    object: &Value,
-    printed: &[Printed],
-    events: &EventList,
-    facts: &[Fact],
-    pods: &[Controlled],
-    pods_unread: Option<&str>,
-) -> Overview {
-    let mut overview = twigo_describe::describe(Input {
-        object,
-        printed,
-        events,
-        facts,
-        pods,
-        pods_unread,
-    });
-    overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
+pub(crate) fn overview(input: Input<'_>) -> Overview {
+    let mut overview = twigo_describe::describe(input);
+    overview.header.generated = twigo_cache::meta::generated_in(&input.object["metadata"]);
     overview
+}
+
+/// [`overview`] for the object page, made on the blocking pool, since the expressions of an
+/// extension may take 100 ms of their thread and more.
+async fn page(
+    object: &Arc<Value>,
+    printed: &[Printed],
+    events: &Arc<EventList>,
+    facts: &[Fact],
+    pods: &Pods,
+    extensions: &Arc<Extensions>,
+) -> Overview {
+    let (object, printed, events) = (Arc::clone(object), printed.to_vec(), Arc::clone(events));
+    let (facts, pods, extensions) = (facts.to_vec(), pods.clone(), Arc::clone(extensions));
+    twigo_panic::blocking(move || {
+        overview(Input {
+            object: &object,
+            printed: &printed,
+            events: &events,
+            facts: &facts,
+            pods: &pods.controlled,
+            pods_unread: pods.unread.as_deref(),
+            extensions: &extensions,
+            now: Timestamp::now(),
+            agent: false,
+        })
+    })
+    .await
 }
 
 /// Holds the namespace's pods through the hub's join while the Overview part is asked, for an
@@ -1133,7 +1224,7 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
 /// does on every view, None letting them go, and reads what they found: the
 /// facts when they changed, or when the needs are held anew, so what a need the
 /// hub refused already says goes out at once.
-fn follow_needs(
+async fn follow_needs(
     held: &mut Option<Vec<Held>>,
     wanted: Option<Vec<Need>>,
     hub: &Hub,
@@ -1151,7 +1242,7 @@ fn follow_needs(
         *held = Some(needs_of(hub, target, wanted));
     }
     let needs = held.as_mut()?;
-    (found(needs) || anew).then(|| facts_of(needs))
+    (found(needs).await || anew).then(|| facts_of(needs))
 }
 
 /// What the needs found so far, for the describer.
@@ -1168,38 +1259,43 @@ fn facts_of(needs: &[Held]) -> Vec<Fact> {
 }
 
 /// Reads what each need found since the last look, saying whether any
-/// changed: its objects once listed, or why they cannot be.
-fn found(needs: &mut [Held]) -> bool {
-    let mut changed = false;
-    for held in needs {
-        let Ok(objects) = &held.objects else {
-            continue;
-        };
-        let moved = drained(objects);
-        let found = if let Some(message) = objects.shown_state().refusal() {
-            Some(Found::Unavailable {
-                message: message.message,
-            })
-        } else if objects.listed() {
-            if !moved && matches!(held.found, Some(Found::Listed { .. })) {
-                continue;
-            }
-            Some(Found::Listed {
-                objects: by_name(
-                    objects
-                        .items()
-                        .iter()
-                        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
-                        .collect(),
-                ),
-            })
-        } else {
-            None
-        };
-        if found != held.found {
-            held.found = found;
-            changed = true;
+/// changed.
+async fn found(needs: &mut [Held]) -> bool {
+    join_all(needs.iter_mut().map(look)).await.contains(&true)
+}
+
+/// Reads what one need found since the last look, saying whether that
+/// changed: its objects once listed, or why they cannot be. They are parsed on the blocking pool,
+/// since what an extension reads may be all the pods of a cluster.
+async fn look(held: &mut Held) -> bool {
+    let Ok(objects) = &held.objects else {
+        return false;
+    };
+    let moved = drained(objects);
+    let found = if let Some(message) = objects.shown_state().refusal() {
+        Some(Found::Unavailable {
+            message: message.message,
+        })
+    } else if objects.listed() {
+        if !moved && matches!(held.found, Some(Found::Listed { .. })) {
+            return false;
         }
+        let items = objects.items();
+        let parsed = twigo_panic::blocking(move || {
+            let parsed = items
+                .iter()
+                .filter_map(|object| serde_json::from_str(object.json.get()).ok());
+            by_name(parsed.collect())
+        });
+        Some(Found::Listed {
+            objects: Arc::new(parsed.await),
+        })
+    } else {
+        None
+    };
+    let changed = found != held.found;
+    if changed {
+        held.found = found;
     }
     changed
 }
@@ -1319,6 +1415,8 @@ fn owned_by(
 #[cfg(test)]
 mod crashing;
 #[cfg(test)]
+mod extended;
+#[cfg(test)]
 mod metered;
 
 #[cfg(test)]
@@ -1346,7 +1444,7 @@ mod tests {
                 history: false,
             },
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let rest = async |batches: &mut mpsc::UnboundedReceiver<ObjectBatch>| {
@@ -1425,7 +1523,7 @@ mod tests {
             object,
             SHOWN,
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut settle = async || {
@@ -1515,7 +1613,7 @@ mod tests {
             object,
             SHOWN,
             None,
-            Arc::default(),
+            Lent::default(),
             Arc::default(),
         );
         open.dirty = Dirty::default();
@@ -1600,7 +1698,7 @@ mod tests {
                 ..HIDDEN
             },
             None,
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut lines = async || {
@@ -1642,7 +1740,7 @@ mod tests {
             object,
             HIDDEN,
             Some(opening),
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         );
         let mut sent = Vec::new();
@@ -1663,8 +1761,8 @@ mod tests {
         assert_eq!(error.code, ErrorCode::InternalPanic);
     }
 
-    #[test]
-    fn an_open_secret_sends_neither_its_values_nor_their_base64() {
+    #[tokio::test]
+    async fn an_open_secret_sends_neither_its_values_nor_their_base64() {
         let secret = json!({
             "apiVersion": "v1",
             "kind": "Secret",
@@ -1692,19 +1790,20 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&secret),
+            object: Some(&Arc::new(secret)),
             printed: &[Printed {
                 column: "Type".to_owned(),
                 value: "Opaque".to_owned(),
             }],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         };
-        let batch = shown.batch(1, ViewState::Ready);
+        let batch = shown.batch(1, ViewState::Ready).await;
         assert!(batch.overview.is_some() && batch.manifest.is_some());
         let sent = serde_json::to_string(&batch).unwrap();
         assert!(sent.contains("password"), "the key is sent: {sent}");
@@ -1714,8 +1813,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_open_pods_header_says_where_its_name_was_generated_as_its_row_does() {
+    #[tokio::test]
+    async fn an_open_pods_header_says_where_its_name_was_generated_as_its_row_does() {
         let pod = json!({
             "apiVersion": "v1",
             "kind": "Pod",
@@ -1737,16 +1836,18 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&pod),
+            object: Some(&Arc::new(pod)),
             printed: &[],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         }
-        .batch(1, ViewState::Ready);
+        .batch(1, ViewState::Ready)
+        .await;
         assert_eq!(batch.overview.unwrap().header.generated, Some(4));
     }
 
@@ -1776,8 +1877,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_config_map_that_holds_a_helm_release_shows_its_size_and_withholds_it() {
+    #[tokio::test]
+    async fn a_config_map_that_holds_a_helm_release_shows_its_size_and_withholds_it() {
         let release = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -1803,16 +1904,18 @@ mod tests {
                 history: false,
             },
             dirty: &Dirty::all(),
-            object: Some(&release),
+            object: Some(&Arc::new(release.clone())),
             printed: &[],
-            events: &EventList::default(),
+            events: &Arc::default(),
             related: &related,
             facts: &[],
             pods: &Pods::default(),
             usage: None,
             history: None,
+            extensions: &Arc::default(),
         }
-        .batch(1, ViewState::Ready);
+        .batch(1, ViewState::Ready)
+        .await;
         let manifest = batch.manifest.unwrap();
         assert!(
             manifest.contains("\"release\":\"<24 bytes>\""),
@@ -1850,6 +1953,7 @@ mod tests {
         };
         let mut held = None;
         let facts = follow_needs(&mut held, Some(vec![need.clone()]), &hub, &target)
+            .await
             .expect("the refusal goes out when the need is held");
         let [
             Fact {
@@ -1863,11 +1967,11 @@ mod tests {
         assert_eq!(found_for, &need);
         assert!(message.contains("a/b"), "{message}");
         assert_eq!(
-            follow_needs(&mut held, Some(vec![need]), &hub, &target),
+            follow_needs(&mut held, Some(vec![need]), &hub, &target).await,
             None,
             "nothing new the next time"
         );
-        assert_eq!(follow_needs(&mut held, None, &hub, &target), None);
+        assert_eq!(follow_needs(&mut held, None, &hub, &target).await, None);
         assert!(held.is_none(), "let go once the Overview hides");
     }
 

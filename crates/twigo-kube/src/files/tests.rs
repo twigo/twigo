@@ -18,7 +18,7 @@ fn follow(file: &Path) -> (Watch, Receiver<Option<String>>) {
     let read = file.to_owned();
     let watch = Watch::start(
         "test watch",
-        vec![file.to_owned()],
+        fixed(vec![file.to_owned()]),
         move |reading| {
             if !reading.first {
                 sender.send(fs::read_to_string(&read).ok()).unwrap();
@@ -55,7 +55,11 @@ fn read_until(reads: &Receiver<Option<String>>, text: Option<&str>) {
 fn only_changes_of_a_file_or_a_watched_directory_count() {
     let targets = HashSet::from([PathBuf::from("/home/.kube/config")]);
     let dirs = HashSet::from([PathBuf::from("/home/.kube")]);
-    let touched = |kind, path| touches(&[event(kind, path)], &targets, &dirs);
+    let folders = HashSet::from([PathBuf::from("/home/extensions")]);
+    let touched = |kind, path| touches(&[event(kind, path)], &targets, &dirs, &folders);
+    let entry = EventKind::Modify(ModifyKind::Any);
+    assert!(touched(entry, "/home/extensions/a"));
+    assert!(!touched(entry, "/home/extensions/a/notes"));
     assert!(touched(
         EventKind::Modify(ModifyKind::Any),
         "/home/.kube/config"
@@ -72,7 +76,8 @@ fn only_changes_of_a_file_or_a_watched_directory_count() {
     assert!(touches(
         &[DebouncedEvent::new(lost, Instant::now())],
         &targets,
-        &dirs
+        &dirs,
+        &folders
     ));
 }
 
@@ -174,7 +179,7 @@ fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside
     let read = file.clone();
     let (_watch, _) = Watch::start(
         "test watch",
-        vec![file.clone()],
+        fixed(vec![file.clone()]),
         move |_| {
             let text = fs::read_to_string(&read).ok();
             let torn = text.as_deref() == Some("torn");
@@ -208,7 +213,7 @@ fn a_torn_read_is_read_again_at_once_at_a_change_of_its_file_or_of_another_it_wa
     let mut settling = Settling::default();
     let (_watch, _) = Watch::start(
         "test watch",
-        files.to_vec(),
+        fixed(files.to_vec()),
         move |_| {
             let [settings, keybindings] = read.each_ref().map(|file| fs::read_to_string(file).ok());
             let settled = settling.read(settings.as_deref(), settings.is_some());
@@ -256,7 +261,7 @@ fn a_follower_that_ends_at_its_first_read_or_later_is_read_no_more() {
         let (sender, reads) = mpsc::channel();
         let (_watch, _) = Watch::start(
             "test watch",
-            vec![file.clone()],
+            fixed(vec![file.clone()]),
             move |reading| {
                 sender.send(reading.first).unwrap();
                 if reading.first == ends_at {
@@ -463,7 +468,7 @@ fn the_root_directory_is_never_watched() {
         assert_eq!(way(file).end.unwrap().0, Path::new("/"), "{file:?}");
     }
     let (_watch, unseen) =
-        Watch::start("test watch", files.clone(), |_| Read::Taken, || {}).unwrap();
+        Watch::start("test watch", fixed(files.clone()), |_| Read::Taken, || {}).unwrap();
     assert_eq!(
         unseen,
         files
@@ -521,8 +526,13 @@ fn asking() -> Watched<Asking> {
             .unwrap(),
         dirs: HashSet::new(),
         targets: HashSet::new(),
+        folders: HashSet::new(),
         ways: Vec::new(),
     }
+}
+
+fn followed(files: &[PathBuf]) -> Vec<Follow> {
+    fixed(files.to_vec())()
 }
 
 fn asked() -> Vec<Asked> {
@@ -544,6 +554,7 @@ fn a_follow_that_finds_the_ways_as_they_were_unwatches_nothing_and_one_that_move
     let mut watched = asking();
     let both = || vec![Asked::Watch(root.join("a")), Asked::Watch(root.join("b"))];
 
+    let files = followed(&files);
     watched.follow(&files, walk(&files));
     assert_eq!(asked(), both());
     watched.follow(&files, walk(&files));
@@ -575,7 +586,7 @@ fn a_directory_the_os_will_not_watch_leaves_its_files_unseen_and_the_others_watc
     ];
     let mut watched = asking();
 
-    let unseen = watched.follow(&files, walk(&files));
+    let unseen = watched.follow(&followed(&files), walk(&followed(&files)));
     assert_eq!(
         unseen,
         [(files[1].clone(), "OS file watch limit reached.".to_owned())]
@@ -597,19 +608,20 @@ fn a_directory_whose_watch_the_os_refuses_again_is_stopped_once_it_leaves_the_wa
         fs::create_dir(root.join(dir)).unwrap();
     }
     let files = [root.join("a/settings.json"), root.join("b/settings.json")];
+    let follows = followed(&files);
     let mut watched = asking();
-    watched.follow(&files, walk(&files));
+    watched.follow(&follows, walk(&follows));
     asked();
 
     REFUSED.set(vec![root.join("b")]);
-    let unseen = watched.follow(&files, walk(&files));
+    let unseen = watched.follow(&follows, walk(&follows));
     assert_eq!(
         unseen,
         [(files[1].clone(), "OS file watch limit reached.".to_owned())]
     );
     asked();
 
-    watched.follow(&files[..1], walk(&files[..1]));
+    watched.follow(&follows[..1], walk(&follows[..1]));
     assert_eq!(
         asked(),
         [Asked::Watch(root.join("a")), Asked::Unwatch(root.join("b"))]
@@ -725,4 +737,140 @@ fn a_file_keeps_its_mode_and_its_group_and_a_new_one_only_its_user_reads() {
         fs::metadata(&new).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+/// Each entry of a followed folder with the text of its `extension.yaml`.
+type Listed = Vec<(String, Option<String>)>;
+
+/// A watch of the folder `dir` and of `extension.yaml` in each of its entries
+/// that is no file, which sends what each read after a change finds.
+fn follow_folder(dir: &Path) -> (Watch, Receiver<Listed>) {
+    let (sender, reads) = mpsc::channel();
+    let entries = |dir: &Path| {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .filter(|entry| !entry.is_file())
+            .collect();
+        entries.sort();
+        entries
+    };
+    let (asked, read) = (dir.to_owned(), dir.to_owned());
+    let watch = Watch::start(
+        "test watch",
+        move || {
+            std::iter::once(Follow::Entries(asked.clone()))
+                .chain(
+                    entries(&asked)
+                        .into_iter()
+                        .map(|entry| Follow::File(entry.join("extension.yaml"))),
+                )
+                .collect()
+        },
+        move |reading| {
+            if !reading.first {
+                let listed = entries(&read)
+                    .into_iter()
+                    .map(|entry| {
+                        let name = entry.file_name().unwrap().to_string_lossy().into_owned();
+                        (name, fs::read_to_string(entry.join("extension.yaml")).ok())
+                    })
+                    .collect();
+                sender.send(listed).unwrap();
+            }
+            Read::Taken
+        },
+        || {},
+    )
+    .unwrap()
+    .0;
+    (watch, reads)
+}
+
+/// The next read that lists `entries`, within 5 s.
+fn listed(reads: &Receiver<Listed>, entries: &[(&str, Option<&str>)]) {
+    let entries: Listed = entries
+        .iter()
+        .map(|&(name, text)| (name.to_owned(), text.map(str::to_owned)))
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match reads.recv_timeout(left) {
+            Ok(read) if read == entries => return,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    panic!("no read listed {entries:?}");
+}
+
+/// Past the reads of the changes made so far.
+fn settle(reads: &Receiver<Listed>) {
+    while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
+}
+
+#[test]
+fn a_folder_made_later_is_followed_and_so_are_the_entries_that_come_and_go_in_it() {
+    let (_tempdir, dir) = canonical_tempdir();
+    let folder = dir.join("extensions");
+    let (_watch, reads) = follow_folder(&folder);
+
+    fs::create_dir(&folder).unwrap();
+    listed(&reads, &[]);
+    settle(&reads);
+    fs::create_dir(folder.join("a")).unwrap();
+    listed(&reads, &[("a", None)]);
+    settle(&reads);
+    fs::rename(folder.join("a"), folder.join("b")).unwrap();
+    listed(&reads, &[("b", None)]);
+    settle(&reads);
+    fs::write(folder.join("b/extension.yaml"), "1").unwrap();
+    listed(&reads, &[("b", Some("1"))]);
+    settle(&reads);
+    fs::write(folder.join("b/notes"), "").unwrap();
+    assert!(
+        reads.recv_timeout(Duration::from_secs(1)).is_err(),
+        "a file of an entry that is not followed"
+    );
+    fs::remove_dir_all(folder.join("b")).unwrap();
+    listed(&reads, &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_that_is_a_link_to_a_folder_elsewhere_is_followed_to_its_end() {
+    let (_tempdir, dir) = canonical_tempdir();
+    let folder = dir.join("extensions");
+    fs::create_dir(&folder).unwrap();
+    for (checkout, text) in [("one", "1"), ("two", "3")] {
+        fs::create_dir(dir.join(checkout)).unwrap();
+        fs::write(dir.join(checkout).join("extension.yaml"), text).unwrap();
+    }
+    std::os::unix::fs::symlink(dir.join("one"), folder.join("a")).unwrap();
+    let (_watch, reads) = follow_folder(&folder);
+    settle(&reads);
+
+    fs::write(dir.join("one/extension.yaml"), "2").unwrap();
+    listed(&reads, &[("a", Some("2"))]);
+    settle(&reads);
+    fs::remove_file(folder.join("a")).unwrap();
+    std::os::unix::fs::symlink(dir.join("two"), folder.join("a")).unwrap();
+    listed(&reads, &[("a", Some("3"))]);
+    settle(&reads);
+    fs::write(dir.join("two/extension.yaml"), "4").unwrap();
+    listed(&reads, &[("a", Some("4"))]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_followed_folder_that_is_a_link_is_watched_at_its_end() {
+    let (_tempdir, dir) = canonical_tempdir();
+    fs::create_dir(dir.join("dotfiles")).unwrap();
+    std::os::unix::fs::symlink("dotfiles", dir.join("extensions")).unwrap();
+    let (_watch, reads) = follow_folder(&dir.join("extensions"));
+    settle(&reads);
+
+    fs::write(dir.join("dotfiles/README.md"), "").unwrap();
+    listed(&reads, &[]);
 }

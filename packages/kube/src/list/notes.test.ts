@@ -4,6 +4,7 @@ import {
   type Gvr,
   type Parts,
   type PartState,
+  type Resource,
   type ViewState,
 } from "@twigo/protocol";
 import { wire } from "@twigo/protocol/testing";
@@ -22,6 +23,7 @@ const list = (rest: Partial<ListStatus> = {}): ListStatus => ({
   columns: [],
   counts: [],
   joined: null,
+  healthUnread: null,
   ...rest,
 });
 
@@ -166,6 +168,28 @@ test("a list of every namespace that may not read some says of how many it is", 
   );
 });
 
+test("rows whose health an extension could not tell are counted, before what a list only leaves out, until every row is told", () => {
+  const healthUnread = {
+    rows: 3,
+    extension: "Cluster API",
+    message: "no such key: phase",
+  };
+  const parts: Parts = { count: 1, omitted: 11, unready: [] };
+  expect(says({ healthUnread, parts })).toEqual([
+    {
+      text: "Health unknown for 3 rows",
+      tooltip: "Cluster API: no such key: phase",
+    },
+    expect.objectContaining({ text: "1 of 12 namespaces" }),
+  ]);
+  const counted = (rows: number) =>
+    says({ healthUnread: { ...healthUnread, rows } }).map(({ text }) => text);
+  expect(counted(1)).toEqual(["Health unknown for 1 row"]);
+  expect(counted(1200)).toEqual(["Health unknown for 1,200 rows"]);
+  expect(counted(0)).toEqual([]);
+  expect(says({ healthUnread, status: { state: "connecting" } })).toEqual([]);
+});
+
 test("a list whose pods were not read says so beside what else it says, once its rows show", () => {
   const joined = { state: "pastShare" } as const;
   const parts: Parts = { count: 1, omitted: 11, unready: [] };
@@ -193,9 +217,21 @@ test("pods the cluster refused are named by its words", () => {
   );
 });
 
-test("the rows are counted in the kind's words, one by what discovery calls it, and not where the list's health counts them", () => {
+test("the rows are counted in the kind's words, not in the list's title, and not where the list's health counts them", () => {
+  const resource = (gvr: Gvr, kind: string): Resource => ({
+    gvr,
+    kind,
+    singular: "",
+    shortNames: [],
+    subresources: [],
+    namespaced: true,
+  });
+  const CONFIG_MAPS = { group: "", version: "v1", resource: "configmaps" };
   const maps = (rest: Partial<ListStatus>) =>
-    rowsOf(list({ title: "Config Maps", ...rest }), "ConfigMap");
+    rowsOf(
+      list({ title: "Settings", ...rest }),
+      resource(CONFIG_MAPS, "ConfigMap"),
+    );
   expect(maps({ total: 5000 })).toEqual({
     total: "5,000",
     things: "config maps",
@@ -205,7 +241,7 @@ test("the rows are counted in the kind's words, one by what discovery calls it, 
   expect(
     rowsOf(
       list({ columns: [{ name: "Health", kind: "health", priority: 1 }] }),
-      "Pod",
+      resource(PODS, "Pod"),
     ),
   ).toBeUndefined();
 });

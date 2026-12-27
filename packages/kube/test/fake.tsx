@@ -1,8 +1,10 @@
 import { act, render } from "@testing-library/react";
 import { vi } from "vitest";
+import type { Extension, ExtensionKind } from "@twigo/protocol";
 import {
   context,
   createFake,
+  extensions,
   type FakeBackend,
   type Opened,
 } from "@twigo/protocol/testing";
@@ -16,6 +18,44 @@ import { registerKube } from "../src/register";
 import { base, BARE, EDITED, ready } from "./edits";
 import { testSignal } from "./setup";
 import { settle } from "./workbench";
+
+export function spoken(
+  group: string,
+  kind: string,
+  resource: string,
+  place: ExtensionKind["place"] = null,
+): ExtensionKind {
+  return { group, kind, resource, place };
+}
+
+/** An installed extension in use, whose folder and title are `name`, speaking of `kinds`. */
+export function used(
+  name: string,
+  kinds: readonly ExtensionKind[],
+  rest: { icon?: string; homepage?: string } = {},
+): Extension {
+  return {
+    name,
+    icon: rest.icon ?? null,
+    file: {
+      state: "used",
+      title: name,
+      version: "0.1.0",
+      summary: `What ${name} says.`,
+      homepage: rest.homepage ?? null,
+      kinds: [...kinds],
+    },
+  };
+}
+
+/** A fake whose core has `installed`; a change to the set is pushed on `fake.stream("extensions_watch")`. */
+export function installing(
+  installed: readonly Extension[],
+  fake: FakeBackend = createFake(),
+): FakeBackend {
+  fake.reply("extensions_watch", extensions(...installed));
+  return fake;
+}
 
 /**
  * The workbench of `testWorkbench` with the kube package registered and

@@ -91,7 +91,7 @@ impl Kuberc {
             start: Arc::new(|file, changed, on_panic| {
                 Watch::start(
                     "kuberc watch",
-                    vec![file.to_owned()],
+                    files::fixed(vec![file.to_owned()]),
                     move |reading| {
                         changed(reading.unseen.is_empty());
                         Read::Taken
@@ -446,7 +446,7 @@ mod tests {
             }
             let (watch, _) = Watch::start(
                 "kuberc watch",
-                vec![file.to_owned()],
+                files::fixed(vec![file.to_owned()]),
                 |_| Read::Taken,
                 on_panic,
             )?;

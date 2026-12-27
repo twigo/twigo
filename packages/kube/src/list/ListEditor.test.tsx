@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   context,
   createFake,
+  extensions,
   listBatch,
   row,
   RESOURCES,
@@ -27,7 +28,13 @@ import {
   serving,
   viewing,
 } from "../../test/cluster";
-import { mountKube, openList as openOn } from "../../test/fake";
+import {
+  installing,
+  mountKube,
+  openList as openOn,
+  spoken,
+  used,
+} from "../../test/fake";
 import { renderPlaces } from "../../test/places";
 import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -111,6 +118,32 @@ test("a click opens the row's details over the list, arrows follow, Escape close
   expect(details()?.textContent).toContain(nameOf(second));
   key("Escape");
   expect(details()).toBeNull();
+});
+
+test("a list and its tab are called as an extension places the kind, and follow the set while the list is open", async () => {
+  const scenes = (title: string) =>
+    used("simulation", [
+      spoken("kwok.x-k8s.io", "Stage", "stages", {
+        group: "Simulation",
+        title,
+      }),
+    ]);
+  const fake = installing([scenes("Scenes")], viewing(createFake()));
+  await openList(fake, "twigo://prod-eu/list/kwok.x-k8s.io/v1alpha1/stages");
+  const called = () => [
+    document.querySelector(".twigo-tab-title")?.textContent,
+    document.querySelector("[role=grid]")?.getAttribute("aria-label"),
+  ];
+  expect(called()).toEqual(["Scenes", "Scenes"]);
+  const asked = fake.requests("list_subscribe").length;
+
+  fake.stream("extensions_watch").push(extensions(scenes("Acts")));
+  await settle();
+  expect(called()).toEqual(["Acts", "Acts"]);
+  fake.stream("extensions_watch").push(extensions());
+  await settle();
+  expect(called()).toEqual(["Stages", "Stages"]);
+  expect(fake.requests("list_subscribe")).toHaveLength(asked);
 });
 
 test("an editor that takes the focus back gives it to the list's grid, where the list keys work", async () => {
@@ -236,6 +269,30 @@ test("a health asks for its values and shows the rows the core answers with, eve
   });
   await settle();
   expect(counts()).toEqual(before);
+});
+
+test("a list says how many of its rows an extension could not tell the health of, and no more once it told every one", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  const list = fake.stream("list_subscribe");
+  const said = async (unread: number) => {
+    act(() => {
+      list.push(
+        listBatch({
+          total: 5000,
+          health_unread: {
+            rows: unread,
+            extension: "Cluster API",
+            message: "no such key: phase",
+          },
+        }),
+      );
+    });
+    await settle();
+    return screen.queryAllByText(/^Health unknown/)[0]?.textContent;
+  };
+  expect(await said(3)).toBe("Health unknown for 3 rows");
+  expect(await said(0)).toBeUndefined();
 });
 
 test("All on a list whose URI picks a health asks for every row", async () => {

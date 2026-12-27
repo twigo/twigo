@@ -14,6 +14,7 @@ mod diagnostics;
 mod discovery;
 mod environment;
 mod error;
+mod extension;
 mod forward;
 mod grants;
 mod helm;
@@ -59,6 +60,7 @@ pub use diagnostics::{DiagnosticsEntry, DiagnosticsLevel, LogVerbosity, SetLogLe
 pub use discovery::{ClusterVersion, Discovered, Resource};
 pub use environment::ShellEnvironment;
 pub use error::{ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
+pub use extension::{Extension, ExtensionFile, ExtensionKind, ExtensionPlace, Extensions};
 pub use forward::{
     BusyWhy, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts, ForwardStarted,
     ForwardState, ForwardTarget, ResumeForward, StartForward,
@@ -75,9 +77,9 @@ pub use helm::{
 pub use keyboard::{KeyMapping, KeyboardLayout};
 pub use list::{
     Ack, Cell, Column, ColumnKind, ColumnValues, CountKinds, CountedKind, FirstRows, Grouping, Gvr,
-    Item, ItemKind, KindCount, Largest, ListBatch, ListQuery, ListedRows, MetricsState, Part,
-    PartState, Parts, PodCounts, PodsJoin, Row, RowGroup, RowHealth, RowId, Run, SetView,
-    SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Why, Window, Workload,
+    HealthUnread, Item, ItemKind, KindCount, Largest, ListBatch, ListQuery, ListedRows,
+    MetricsState, Part, PartState, Parts, PodCounts, PodsJoin, Row, RowGroup, RowHealth, RowId,
+    Run, SetView, SetWindow, Sort, SubscriptionId, ValueCount, ViewState, Why, Window, Workload,
 };
 pub use logs::{
     AnsiColor, Bucket, Containers, DownloadLogs, Histogram, Level, LevelFilter, LogAround,

@@ -1,0 +1,129 @@
+# yaml-language-server: $schema=../../../../../docs/extension.schema.json
+title: Widgets
+version: 0.1.0
+twigo: ">=0.1"
+homepage: https://example.com/widgets
+summary: Whether each widget has as many ready gadgets as it asks for, and what holds it back.
+kinds:
+  - group: example.com
+    kind: Widget
+    resource: widgets
+    versions: [v1, v1beta1]
+    place: { group: Widgets, title: Widgets }
+    health: >-
+      ${cells.Ready == 'True' ? 'healthy'
+      : cells.Phase == 'Done' ? 'finished'
+      : cells.Phase == null || cells.Phase == 'Pending' ? 'pending'
+      : 'failing'}
+    conditions:
+      states: [Scaling]
+      badWhenTrue: [Degraded]
+    reads:
+      gadgets: { group: example.com, version: v1, resource: gadgets }
+      classes:
+        group: example.com
+        version: v1
+        resource: widgetclasses
+        namespaced: false
+    variables:
+      missing: "${math.greatest(object.spec.replicas - vars.ready.size(), 0)}"
+      ready: "${vars.gadgets.filter(g, g.?status.ready.orValue(false))}"
+      gadgets: "${lists.gadgets.filter(g, g.spec.widget == object.metadata.name)}"
+      class: "${lists.classes.filter(c, c.metadata.name == object.spec.className)}"
+    overview:
+      sentence: "A ${object.spec.className.upperAscii()} widget with ${vars.ready.size()} of ${object.spec.replicas} gadgets ready"
+      vitals:
+        - label: Gadgets
+          value: "${vars.ready.size()}"
+          note: "of ${object.spec.replicas}"
+        - label: Phase
+          value: >-
+            ${{'text': object.?status.phase.orValue('Unknown'),
+            'tone': object.?status.phase.orValue('') == 'Running' ? 'success' : 'warning'}}
+        - label: Created
+          value: { time: "${object.metadata.creationTimestamp}" }
+      findings:
+        - when: "${vars.missing > 0}"
+          tone: warning
+          title: "${vars.missing} of ${object.spec.replicas} gadgets are not ready"
+          explains: [Ready]
+        - each: "${object.?status.conditions.orValue([])}"
+          when: "${item.type == 'Degraded' && item.status == 'True'}"
+          tone: danger
+          title: The widget is degraded
+          detail: "since ${item.lastTransitionTime}"
+          message: "${item.?message.orValue('')}"
+          explains: ["${item.type}"]
+        - when: "${vars.ready.size() == 0 && now - timestamp(object.metadata.creationTimestamp) > duration('1h')}"
+          tone: "${object.?status.phase.orValue('') == 'Running' ? 'danger' : 'warning'}"
+          title: No gadget has been ready for an hour
+      sections:
+        - title: Settings
+          fields:
+            - label: Class
+              value:
+                link:
+                  group: example.com
+                  kind: WidgetClass
+                  name: "${object.spec.className}"
+                text: "${vars.class.size() > 0 ? vars.class[0].spec.title : object.spec.className}"
+            - label: Address
+              value: { code: "${object.spec.address}" }
+            - label: Port
+              value: 8080
+            - label: Paused
+              value: "${object.spec.?paused.orValue(false)}"
+            - label: Protocol
+              value: { text: HTTP, tone: neutral }
+            - label: Basic auth
+              value: "${base64.encode(bytes(object.metadata.name))}"
+            - label: Zones
+              value: "${object.spec.zones.join(', ')}"
+            - each: "${object.spec.zones}"
+              when: "${!sets.contains(['a', 'b'], [item])}"
+              label: "Zone ${item}"
+              value: { text: not one the class has, tone: warning }
+        - title: Gadgets
+          summary: "${vars.ready.size()} of ${vars.gadgets.size()}"
+          tone: "${vars.missing > 0 ? 'warning' : ''}"
+          table:
+            columns: [Gadget, Ready, Image, Settings]
+            rows:
+              - each: "${vars.gadgets}"
+                when: "${!item.spec.?hidden.orValue(false)}"
+                cells:
+                  - link:
+                      group: example.com
+                      kind: Gadget
+                      namespace: "${item.metadata.namespace}"
+                      name: "${item.metadata.name}"
+                  - "${item.?status.ready.orValue(false)}"
+                  - { code: "${item.spec.image}" }
+                  - link: { kind: ConfigMap, name: "${item.spec.config}" }
+        - when: "${has(object.metadata.labels)}"
+          title: Labels
+          table:
+            columns: [Label, Value]
+            rows: >-
+              ${object.metadata.labels
+              .transformList(key, value, [key, value])
+              .sortBy(pair, pair[0])}
+        - each: "${object.spec.zones}"
+          title: "Zone ${item}"
+          fields:
+            - label: Gadgets
+              value: "${vars.gadgets.filter(g, g.spec.zone == item).size()}"
+
+  - group: ""
+    kind: Pod
+    resource: pods
+    versions: [v1]
+    overview:
+      vitals:
+        - when: "${object.metadata.?labels[?'example.com/widget'].hasValue()}"
+          label: Widget
+          value:
+            link:
+              group: example.com
+              kind: Widget
+              name: "${object.metadata.labels['example.com/widget']}"

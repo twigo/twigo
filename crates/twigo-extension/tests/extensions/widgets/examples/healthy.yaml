@@ -1,0 +1,33 @@
+object:
+  apiVersion: example.com/v1beta1
+  kind: Widget
+  metadata:
+    name: cog
+    namespace: demo
+    creationTimestamp: "2026-12-26T11:00:00Z"
+  spec:
+    replicas: 1
+    className: small
+    address: cog.demo.svc:8080
+    paused: true
+    zones: [b]
+  status:
+    phase: Running
+    conditions:
+      - type: Ready
+        status: "True"
+        lastTransitionTime: "2026-12-26T11:01:00Z"
+cells:
+  Name: cog
+  Ready: "True"
+  Phase: Running
+lists:
+  gadgets:
+    - metadata: { name: cog-1, namespace: demo }
+      spec:
+        widget: cog
+        zone: b
+        image: registry.example.com/gadget:1.1
+        config: gadget-settings
+      status: { ready: true }
+now: 2026-12-26T12:00:00Z

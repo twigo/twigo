@@ -220,11 +220,13 @@ function Embedded({
       </EmptyState>
     );
   const rows = Math.min(Math.max(snapshot.total, loading ? 3 : 1), VISIBLE);
+  // Those of a health that is not known have no word to be counted under.
+  const counts = snapshot.counts.filter((count) => count.value !== "");
   return (
     <div ref={attach} className="flex flex-col gap-1.5">
-      {snapshot.counts.length > 0 && (
+      {counts.length > 0 && (
         <p className="flex flex-wrap gap-x-3 text-xs text-support">
-          {snapshot.counts.map((count) => {
+          {counts.map((count) => {
             const tone = countBy
               ? cellTone(gvr, countBy, count.value)
               : undefined;

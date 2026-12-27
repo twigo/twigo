@@ -3,7 +3,7 @@
 //! and a log its oldest entries, each saying so, and one object over them
 //! is refused, naming the arguments that make it smaller. Each read ends
 //! here as JSON, so every result has the credentials in its texts masked
-//! first ([`scan::mask`]), and its call counts the masks of what goes out.
+//! first ([`mask_credentials`]), and its call counts the masks of what goes out.
 //! A list's items are masked and measured from the end it keeps, and none
 //! past the first that does not fit.
 
@@ -13,8 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use twigo_ipc::mcp::{LogBound, LogEntry, Truncated};
 use twigo_ipc::{ErrorCode, IpcError};
-
-use super::scan;
+use twigo_redact::mask_credentials;
 
 const CAP: usize = 40_000;
 
@@ -33,7 +32,7 @@ pub(super) fn whole(
     mut result: Value,
     narrow_with: &[&str],
 ) -> Result<Value, IpcError> {
-    *masked += scan::mask(&mut result);
+    *masked += mask_credentials(&mut result);
     match size(&result, CAP) {
         Some(_) => Ok(result),
         None => Err(too_large(narrow_with)),
@@ -119,7 +118,7 @@ pub(super) struct Measured {
 
 /// `item` masked and measured.
 pub(super) fn measured(mut item: Value) -> Measured {
-    let masks = scan::mask(&mut item);
+    let masks = mask_credentials(&mut item);
     let size = size(&item, CAP).unwrap_or(CAP + 1);
     Measured { item, masks, size }
 }
@@ -165,7 +164,7 @@ impl Fit {
 
     fn new(frame: impl Serialize, field: &'static str, cut: Cut) -> Self {
         let mut frame = json(frame);
-        let framing = scan::mask(&mut frame);
+        let framing = mask_credentials(&mut frame);
         let mut marked = frame.clone();
         cut.mark(&mut marked, 0);
         let mut fit = Fit {
@@ -188,7 +187,7 @@ impl Fit {
     /// were weighed with.
     pub(super) fn limited(&mut self, truncated: Option<Truncated>) {
         let mut truncated = json(truncated);
-        self.framing += scan::mask(&mut truncated);
+        self.framing += mask_credentials(&mut truncated);
         self.frame["truncated"] = truncated;
         self.whole = size(&self.frame, usize::MAX).expect("a size without a bound");
     }
@@ -318,8 +317,15 @@ impl io::Write for Counted {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::BTreeSet;
 
-    use serde_json::json;
+    use serde_json::{Map, json};
+    use twigo_ipc::mcp::{
+        AccessAnswer, AccessCheck, AccessResult, Answer, ContextEntry, ContextsResult,
+        DescribeResult, Event, EventsResult, GetResult, GrantEntry, Header, ListResult, ListRow,
+        LogsResult, Regarding, SchemaField, SchemaResult,
+    };
+    use twigo_ipc::{Level, Mode, Namespaces, ObjectEvent};
 
     use super::*;
 
@@ -335,7 +341,7 @@ mod tests {
     fn most(frame: &Value, items: &[Value], cut: &Cut) -> Option<Vec<Value>> {
         let mut items = items.to_vec();
         for item in &mut items {
-            scan::mask(item);
+            mask_credentials(item);
         }
         if let Cut::Bounds = cut {
             items.reverse();
@@ -463,5 +469,160 @@ mod tests {
         let past = json!({"text": "é".repeat(CAP)});
         let refused = whole(&mut masked, past, &["fields"]).unwrap_err();
         assert_eq!(refused.code, ErrorCode::McpTooLarge);
+    }
+
+    fn key() -> String {
+        KEY.to_owned()
+    }
+
+    fn header() -> Header {
+        Header {
+            context: key(),
+            environment: None,
+            mode: Mode::ReadOnly,
+            cluster: key(),
+        }
+    }
+
+    fn truncated() -> Option<Truncated> {
+        Some(Truncated {
+            returned: 1,
+            narrow_with: vec![key()],
+            cap: None,
+        })
+    }
+
+    fn masked(answer: impl Serialize, texts: usize) {
+        let mut masked = 0;
+        let shown = whole(&mut masked, json(answer), &[]).unwrap().to_string();
+        assert_eq!(masked, texts);
+        assert!(!shown.contains(KEY), "{shown}");
+        assert_eq!(shown.matches("<20 bytes>").count(), texts, "{shown}");
+    }
+
+    #[test]
+    fn every_text_of_every_answer_is_scanned() {
+        masked(
+            ContextsResult {
+                contexts: vec![ContextEntry {
+                    name: key(),
+                    environment: None,
+                    mode: Mode::Guarded,
+                    cluster: Some(key()),
+                    grant: Some(GrantEntry {
+                        namespaces: Namespaces::Only(BTreeSet::from([key()])),
+                        logs: true,
+                        moved: false,
+                    }),
+                }],
+                truncated: truncated(),
+            },
+            4,
+        );
+        masked(
+            ListResult {
+                header: header(),
+                kind: key(),
+                columns: vec![key()],
+                rows: vec![ListRow {
+                    namespace: Some(key()),
+                    name: key(),
+                    cells: vec![json!(KEY), json!(1)],
+                    object: Some(Map::from_iter([("k".to_owned(), json!({"a": [KEY]}))])),
+                }],
+                truncated: truncated(),
+            },
+            9,
+        );
+        masked(
+            GetResult {
+                header: header(),
+                object: Map::from_iter([("k".to_owned(), json!(KEY))]),
+            },
+            3,
+        );
+        masked(
+            DescribeResult {
+                header: header(),
+                overview: Map::from_iter([("k".to_owned(), json!([KEY, null, true]))]),
+            },
+            3,
+        );
+        masked(
+            EventsResult {
+                header: header(),
+                events: vec![Event {
+                    regarding: Regarding {
+                        kind: key(),
+                        namespace: Some(key()),
+                        name: key(),
+                    },
+                    event: ObjectEvent {
+                        kind: key(),
+                        reason: key(),
+                        message: key(),
+                        source: key(),
+                        count: 1,
+                        first: Some(key()),
+                        last: Some(key()),
+                        field_path: Some(key()),
+                    },
+                }],
+                truncated: truncated(),
+            },
+            13,
+        );
+        masked(
+            LogsResult {
+                header: header(),
+                entries: vec![LogEntry {
+                    at: key(),
+                    pod: key(),
+                    container: key(),
+                    level: Some(Level::Warn),
+                    text: key(),
+                }],
+                pods: vec![key()],
+                pods_total: 1,
+                truncated: vec![LogBound::Cap],
+            },
+            7,
+        );
+        masked(
+            SchemaResult {
+                header: header(),
+                kind: key(),
+                api_version: key(),
+                path: key(),
+                r#type: key(),
+                definition: Some(key()),
+                description: Some(key()),
+                fields: vec![SchemaField {
+                    name: key(),
+                    r#type: key(),
+                    definition: Some(key()),
+                    description: Some(key()),
+                    required: false,
+                    nested: false,
+                }],
+            },
+            12,
+        );
+        masked(
+            AccessResult {
+                header: header(),
+                checks: vec![AccessAnswer {
+                    check: AccessCheck {
+                        verb: key(),
+                        kind: key(),
+                        subresource: Some(key()),
+                        namespace: Some(key()),
+                        name: Some(key()),
+                    },
+                    answer: Answer::Allowed,
+                }],
+            },
+            7,
+        );
     }
 }

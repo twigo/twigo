@@ -269,9 +269,10 @@ impl Joined {
             "list",
             rows,
             Spec::new("kind-test", query).unwrap(),
-            None,
-            Some(hub.join(&rows_of(query), through)),
-            None,
+            Lent {
+                join: Some(hub.join(&rows_of(query), through)),
+                ..Lent::default()
+            },
             move |batch| sender.send(batch).is_ok(),
         );
         Self {
@@ -1123,7 +1124,7 @@ async fn a_list_whose_pods_are_refused_in_some_namespaces_says_which_and_reads_t
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_daemon_set_in_a_namespace_whose_pods_were_refused_says_no_health_and_is_counted_under_none()
+async fn a_daemon_set_in_a_namespace_whose_pods_were_refused_says_no_health_and_is_counted_under_an_empty_one()
  {
     let fake = cluster();
     workload(&fake, "apps", "daemonsets", "agent", json!(1));
@@ -1147,7 +1148,7 @@ async fn a_daemon_set_in_a_namespace_whose_pods_were_refused_says_no_health_and_
     .await;
     list.until(|list| matches!(list.joined, Some(PodsJoin::RefusedIn { .. })) && list.total == 2)
         .await;
-    list.until(counts_are(&[("healthy", 1)])).await;
+    list.until(counts_are(&[("", 1), ("healthy", 1)])).await;
     assert!(list.has_health_column());
 }
 

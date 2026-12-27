@@ -1,0 +1,503 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: Cluster
+  metadata:
+    creationTimestamp: "2026-12-26T19:58:02Z"
+    finalizers:
+      - cluster.cluster.x-k8s.io
+    generation: 3
+    labels:
+      cluster.x-k8s.io/cluster-name: payments
+      topology.cluster.x-k8s.io/owned: ""
+    name: payments
+    namespace: fleet
+    resourceVersion: "2260"
+    uid: e81eb44e-c88a-4149-8243-2f0a0eef91aa
+  spec:
+    clusterNetwork:
+      pods:
+        cidrBlocks:
+          - 192.168.0.0/16
+      serviceDomain: cluster.local
+      services:
+        cidrBlocks:
+          - 10.128.0.0/12
+    controlPlaneEndpoint:
+      host: 10.244.0.11
+      port: 20000
+    controlPlaneRef:
+      apiGroup: controlplane.cluster.x-k8s.io
+      kind: KubeadmControlPlane
+      name: payments-p87pq
+    infrastructureRef:
+      apiGroup: infrastructure.cluster.x-k8s.io
+      kind: DevCluster
+      name: payments-l6fmv
+    topology:
+      classRef:
+        name: in-memory
+        namespace: fleet
+      controlPlane:
+        replicas: 3
+      version: v1.37.0
+      workers:
+        machineDeployments:
+          - class: default-worker
+            name: md-0
+            replicas: 3
+  status:
+    conditions:
+      - lastTransitionTime: "2026-12-26T19:59:00Z"
+        message: ""
+        observedGeneration: 3
+        reason: Available
+        status: "True"
+        type: Available
+      - lastTransitionTime: "2026-12-26T19:58:38Z"
+        message: ""
+        observedGeneration: 3
+        reason: ProbeSucceeded
+        status: "True"
+        type: RemoteConnectionProbe
+      - lastTransitionTime: "2026-12-26T19:58:07Z"
+        message: ""
+        observedGeneration: 3
+        reason: Ready
+        status: "True"
+        type: InfrastructureReady
+      - lastTransitionTime: "2026-12-26T19:58:40Z"
+        message: ""
+        observedGeneration: 3
+        reason: Initialized
+        status: "True"
+        type: ControlPlaneInitialized
+      - lastTransitionTime: "2026-12-26T19:58:45Z"
+        message: ""
+        observedGeneration: 3
+        reason: Available
+        status: "True"
+        type: ControlPlaneAvailable
+      - lastTransitionTime: "2026-12-26T19:59:00Z"
+        message: ""
+        observedGeneration: 3
+        reason: Available
+        status: "True"
+        type: WorkersAvailable
+      - lastTransitionTime: "2026-12-26T19:58:02Z"
+        message: ""
+        observedGeneration: 3
+        reason: ReconcileSucceeded
+        status: "True"
+        type: TopologyReconciled
+      - lastTransitionTime: "2026-12-26T19:58:05Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotRollingOut
+        status: "False"
+        type: RollingOut
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotRemediating
+        status: "False"
+        type: Remediating
+      - lastTransitionTime: "2026-12-26T19:58:05Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotScalingDown
+        status: "False"
+        type: ScalingDown
+      - lastTransitionTime: "2026-12-26T19:58:05Z"
+        message: |-
+          * KubeadmControlPlane payments-p87pq:
+            * Scaling up from 2 to 3 replicas:
+              * Waiting for control plane components to become healthy
+              * Waiting for etcd cluster to become healthy
+        observedGeneration: 3
+        reason: ScalingUp
+        status: "True"
+        type: ScalingUp
+      - lastTransitionTime: "2026-12-26T19:58:47Z"
+        message: |-
+          * Machine payments-p87pq-7f2nd:
+            * InfrastructureReady:
+              * VMProvisioned: WaitingForStartupTimeout
+              * NodeProvisioned: WaitingForVMProvisioned
+              * EtcdProvisioned: WaitingForVMProvisioned
+              * APIServerProvisioned: WaitingForVMProvisioned
+            * NodeHealthy: Waiting for DevMachine to report spec.providerID
+            * NodeKubeadmLabelsAndTaintsSet: Waiting for DevMachine to report spec.providerID
+            * Control plane components: Waiting for DevMachine to report spec.providerID
+            * EtcdMemberHealthy: Waiting for DevMachine to report spec.providerID
+        observedGeneration: 3
+        reason: NotReady
+        status: "False"
+        type: ControlPlaneMachinesReady
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: Ready
+        status: "True"
+        type: WorkerMachinesReady
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 3
+        reason: UpToDate
+        status: "True"
+        type: ControlPlaneMachinesUpToDate
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 3
+        reason: UpToDate
+        status: "True"
+        type: WorkerMachinesUpToDate
+      - lastTransitionTime: "2026-12-26T19:58:03Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotPaused
+        status: "False"
+        type: Paused
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotDeleting
+        status: "False"
+        type: Deleting
+    controlPlane:
+      availableReplicas: 1
+      desiredReplicas: 3
+      readyReplicas: 1
+      replicas: 2
+      upToDateReplicas: 2
+      versions:
+        - replicas: 2
+          version: v1.37.0
+    deprecated:
+      v1beta1:
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:58:46Z"
+            message: Scaling up control plane to 3 replicas (actual 2)
+            reason: ScalingUp
+            severity: Warning
+            status: "False"
+            type: Ready
+          - lastTransitionTime: "2026-12-26T19:58:40Z"
+            status: "True"
+            type: ControlPlaneInitialized
+          - lastTransitionTime: "2026-12-26T19:58:46Z"
+            message: Scaling up control plane to 3 replicas (actual 2)
+            reason: ScalingUp
+            severity: Warning
+            status: "False"
+            type: ControlPlaneReady
+          - lastTransitionTime: "2026-12-26T19:58:07Z"
+            status: "True"
+            type: InfrastructureReady
+          - lastTransitionTime: "2026-12-26T19:58:02Z"
+            status: "True"
+            type: TopologyReconciled
+    initialization:
+      controlPlaneInitialized: true
+      infrastructureProvisioned: true
+    observedGeneration: 3
+    phase: Provisioned
+    workers:
+      availableReplicas: 3
+      desiredReplicas: 3
+      readyReplicas: 3
+      replicas: 3
+      upToDateReplicas: 3
+      versions:
+        - replicas: 3
+          version: v1.37.0
+cells:
+  Name: payments
+  ClusterClass: in-memory
+  Available: "True"
+  CP Desired: 3
+  CP Current: 2
+  CP Ready: 1
+  CP Available: 1
+  CP Up-to-date: 2
+  W Desired: 3
+  W Current: 3
+  W Ready: 3
+  W Available: 3
+  W Up-to-date: 3
+  Paused: "False"
+  Phase: Provisioned
+  Version: v1.37.0
+lists:
+  deployments:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: MachineDeployment
+      metadata:
+        annotations:
+          machinedeployment.clusters.x-k8s.io/revision: "1"
+        creationTimestamp: "2026-12-26T19:58:02Z"
+        finalizers:
+          - cluster.x-k8s.io/machinedeployment
+        generation: 1
+        labels:
+          cluster.x-k8s.io/cluster-name: payments
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+        name: payments-md-0-clqgs
+        namespace: fleet
+        ownerReferences:
+          - apiVersion: cluster.x-k8s.io/v1beta2
+            kind: Cluster
+            name: payments
+            uid: e81eb44e-c88a-4149-8243-2f0a0eef91aa
+        resourceVersion: "2256"
+        uid: 0423b7ce-44be-4686-8cad-ad7d25ce081a
+      spec:
+        clusterName: payments
+        replicas: 3
+        rollout:
+          strategy:
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
+            type: RollingUpdate
+        selector:
+          matchLabels:
+            cluster.x-k8s.io/cluster-name: payments
+            topology.cluster.x-k8s.io/deployment-name: md-0
+            topology.cluster.x-k8s.io/owned: ""
+        template:
+          metadata:
+            labels:
+              cluster.x-k8s.io/cluster-name: payments
+              topology.cluster.x-k8s.io/deployment-name: md-0
+              topology.cluster.x-k8s.io/owned: ""
+          spec:
+            bootstrap:
+              configRef:
+                apiGroup: bootstrap.cluster.x-k8s.io
+                kind: KubeadmConfigTemplate
+                name: payments-md-0-h6pjc
+            clusterName: payments
+            infrastructureRef:
+              apiGroup: infrastructure.cluster.x-k8s.io
+              kind: DevMachineTemplate
+              name: payments-md-0-7vdhh
+            version: v1.37.0
+      status:
+        availableReplicas: 3
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:59:00Z"
+            message: ""
+            observedGeneration: 1
+            reason: Available
+            status: "True"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRollingOut
+            status: "False"
+            type: RollingOut
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRemediating
+            status: "False"
+            type: Remediating
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingDown
+            status: "False"
+            type: ScalingDown
+          - lastTransitionTime: "2026-12-26T19:58:24Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingUp
+            status: "False"
+            type: ScalingUp
+          - lastTransitionTime: "2026-12-26T19:58:59Z"
+            message: ""
+            observedGeneration: 1
+            reason: Ready
+            status: "True"
+            type: MachinesReady
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: UpToDate
+            status: "True"
+            type: MachinesUpToDate
+          - lastTransitionTime: "2026-12-26T19:58:03Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotPaused
+            status: "False"
+            type: Paused
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotDeleting
+            status: "False"
+            type: Deleting
+        deprecated:
+          v1beta1:
+            availableReplicas: 3
+            conditions:
+              - lastTransitionTime: "2026-12-26T19:59:00Z"
+                status: "True"
+                type: Ready
+              - lastTransitionTime: "2026-12-26T19:59:00Z"
+                status: "True"
+                type: Available
+              - lastTransitionTime: "2026-12-26T19:58:59Z"
+                status: "True"
+                type: MachineSetReady
+            readyReplicas: 3
+            unavailableReplicas: 0
+            updatedReplicas: 3
+        observedGeneration: 1
+        phase: Running
+        readyReplicas: 3
+        replicas: 3
+        selector: cluster.x-k8s.io/cluster-name=payments,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+        upToDateReplicas: 3
+        versions:
+          - replicas: 3
+            version: v1.37.0
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: MachineDeployment
+      metadata:
+        annotations:
+          machinedeployment.clusters.x-k8s.io/revision: "1"
+        creationTimestamp: "2026-12-26T19:58:02Z"
+        finalizers:
+          - cluster.x-k8s.io/machinedeployment
+        generation: 1
+        labels:
+          cluster.x-k8s.io/cluster-name: search
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+        name: search-md-0-8hfwf
+        namespace: fleet
+        ownerReferences:
+          - apiVersion: cluster.x-k8s.io/v1beta2
+            kind: Cluster
+            name: search
+            uid: 90064d0c-0083-4e22-982a-2de23bef5c47
+        resourceVersion: "2250"
+        uid: 81ff44e4-16b6-4ebf-9cc3-46276c3be54d
+      spec:
+        clusterName: search
+        replicas: 2
+        rollout:
+          strategy:
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
+            type: RollingUpdate
+        selector:
+          matchLabels:
+            cluster.x-k8s.io/cluster-name: search
+            topology.cluster.x-k8s.io/deployment-name: md-0
+            topology.cluster.x-k8s.io/owned: ""
+        template:
+          metadata:
+            labels:
+              cluster.x-k8s.io/cluster-name: search
+              topology.cluster.x-k8s.io/deployment-name: md-0
+              topology.cluster.x-k8s.io/owned: ""
+          spec:
+            bootstrap:
+              configRef:
+                apiGroup: bootstrap.cluster.x-k8s.io
+                kind: KubeadmConfigTemplate
+                name: search-md-0-5crl7
+            clusterName: search
+            infrastructureRef:
+              apiGroup: infrastructure.cluster.x-k8s.io
+              kind: DevMachineTemplate
+              name: search-md-0-6fpq4
+            version: v1.37.0
+      status:
+        availableReplicas: 2
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:58:59Z"
+            message: ""
+            observedGeneration: 1
+            reason: Available
+            status: "True"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRollingOut
+            status: "False"
+            type: RollingOut
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRemediating
+            status: "False"
+            type: Remediating
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingDown
+            status: "False"
+            type: ScalingDown
+          - lastTransitionTime: "2026-12-26T19:58:24Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingUp
+            status: "False"
+            type: ScalingUp
+          - lastTransitionTime: "2026-12-26T19:58:58Z"
+            message: ""
+            observedGeneration: 1
+            reason: Ready
+            status: "True"
+            type: MachinesReady
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: UpToDate
+            status: "True"
+            type: MachinesUpToDate
+          - lastTransitionTime: "2026-12-26T19:58:03Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotPaused
+            status: "False"
+            type: Paused
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotDeleting
+            status: "False"
+            type: Deleting
+        deprecated:
+          v1beta1:
+            availableReplicas: 2
+            conditions:
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: Ready
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: Available
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: MachineSetReady
+            readyReplicas: 2
+            unavailableReplicas: 0
+            updatedReplicas: 2
+        observedGeneration: 1
+        phase: Running
+        readyReplicas: 2
+        replicas: 2
+        selector: cluster.x-k8s.io/cluster-name=search,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+        upToDateReplicas: 2
+        versions:
+          - replicas: 2
+            version: v1.37.0

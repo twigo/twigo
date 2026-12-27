@@ -1,0 +1,23 @@
+health: pending
+page:
+  sentence: Not created yet
+  vitals:
+    - label: Kubernetes
+      value: v1.36.0
+  findings:
+    - tone: danger
+      title: Its topology cannot be applied
+      message: 'failed to retrieve ClusterClass fleet/retired-class: ClusterClass.cluster.x-k8s.io "retired-class" not found'
+      explains:
+        - TopologyReconciled
+  sections:
+    - title: Cluster
+      fields:
+        - label: Class
+          value:
+            link:
+              group: cluster.x-k8s.io
+              kind: ClusterClass
+              namespace: fleet
+              name: retired-class
+            text: retired-class

@@ -25,6 +25,7 @@ use twigo_cache::hub::{Connect, Hub, Query, RowFormat, Subscription, Through};
 use twigo_cache::object::Object;
 use twigo_cache::owners::Owners;
 use twigo_cache::request::Selectors;
+use twigo_extension::Extensions;
 use twigo_kinds::{PODS, Resource};
 
 const NAMESPACE: &str = "overview";
@@ -192,7 +193,7 @@ async fn main() {
             .collect();
         twigo_describe::newest_first(&mut events);
         let mut facts = Vec::new();
-        for need in twigo_describe::needs(&json)
+        for need in twigo_describe::needs(&json, &Extensions::default())
             .into_iter()
             .chain(twigo_describe::pod_needs(&json))
         {

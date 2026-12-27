@@ -37,6 +37,7 @@ pub(crate) struct Layout {
 
 const TRIAGE: &str = "core.diagnostics";
 const EVENTS: &str = "core.events";
+const METADATA: &str = "core.metadata";
 
 pub(crate) const POD: Layout = Layout {
     order: &[
@@ -47,7 +48,7 @@ pub(crate) const POD: Layout = Layout {
         "core.placement",
         "core.volumes",
         "core.configuration",
-        "core.metadata",
+        METADATA,
     ],
     open: &["core.containers"],
     explains: &[
@@ -78,7 +79,7 @@ pub(crate) const DEPLOYMENT: Layout = Layout {
         "core.template",
         "core.claims",
         "core.strategy",
-        "core.metadata",
+        METADATA,
     ],
     open: &["core.changes", "core.rollout", "core.pods"],
     explains: &["Progressing", "ReplicaFailure", "Available"],
@@ -100,7 +101,7 @@ pub(crate) const WORKLOAD: Layout = Layout {
         "core.template",
         "core.claims",
         "core.strategy",
-        "core.metadata",
+        METADATA,
     ],
     ..DEPLOYMENT
 };
@@ -116,7 +117,7 @@ pub(crate) const NODE: Layout = Layout {
         "core.taints",
         "core.system",
         "core.resourceslices",
-        "core.metadata",
+        METADATA,
     ],
     open: &["core.resources"],
     explains: &[
@@ -171,14 +172,11 @@ impl Layout {
             && !self.follows.contains(&condition.kind.as_str())
     }
 
-    /// Puts the sections in the order the page shows them.
+    /// Puts the sections in the order the page shows them, those it does not
+    /// name, an extension's, before Metadata.
     pub fn arrange(&self, sections: &mut [Section]) {
-        sections.sort_by_key(|section| {
-            self.order
-                .iter()
-                .position(|id| *id == section.id)
-                .unwrap_or(self.order.len())
-        });
+        let place = |id: &str| self.order.iter().position(|named| *named == id);
+        sections.sort_by_key(|section| place(&section.id).or_else(|| place(METADATA)));
     }
 
     /// Settles each section's tone and fold. `first` is the kind's first

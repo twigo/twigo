@@ -119,6 +119,28 @@ test("a node's pods come counted by status, and a row opens its pod", async () =
   expect(name).toContain(target.name);
 });
 
+test("the line of counts leaves out the rows whose health is not known", async () => {
+  await shown(
+    {
+      ...NODE_PODS,
+      gvr: { group: "batch", version: "v1", resource: "jobs" },
+      kind: "Job",
+      fieldSelector: null,
+      owners: ["load-uid"],
+    },
+    vi.fn(),
+    new OverviewStates(),
+    answering(createFake(), {
+      ...firstBatch(POD_COLUMNS, [row("load", ["load"])]),
+      counts: [
+        { value: "", count: 1 },
+        { value: "failing", count: 2 },
+      ],
+    }),
+  );
+  expect(document.querySelector("p")?.textContent).toBe("2 failing");
+});
+
 test("the keys of lists move along its rows and open one", async () => {
   const onOpen = vi.fn();
   const workbench = await shown(NODE_PODS, onOpen);

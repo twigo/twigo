@@ -97,6 +97,8 @@ pub(super) struct Tracked {
     pub(super) row: Arc<Row>,
     pub(super) sample: Option<Arc<Sample>>,
     pub(super) health: Option<RowHealth>,
+    /// `health` is what an extension's rule answered, none where it told none.
+    pub(super) told: bool,
     /// What it is counted under, one text for every row counted so.
     count: Option<Arc<str>>,
     pub(super) group: Option<Arc<str>>,
@@ -127,6 +129,7 @@ impl QueryView {
         self.groups.clear();
         self.grouped = None;
         self.healths = Default::default();
+        self.told.clear();
         self.lined.clear();
         self.made.clear();
         self.used = Default::default();
@@ -146,6 +149,7 @@ impl QueryView {
             .filter_map(|(key, tracked)| Some((key, tracked.sample?)))
             .collect();
         self.clear();
+        self.told.forget_why();
         if let Some(metrics) = &mut self.metrics {
             metrics.names.clear();
         }
@@ -161,11 +165,14 @@ impl QueryView {
         let tracked: Vec<_> = self
             .rows
             .drain()
-            .map(|(_, tracked)| (tracked.row, tracked.sample))
+            .map(|(_, tracked)| {
+                let answered = tracked.told.then_some(tracked.health);
+                (tracked.row, tracked.sample, answered)
+            })
             .collect();
         self.clear();
-        for (row, sample) in tracked {
-            self.insert(row, sample.filter(|_| self.metrics.is_some()));
+        for (row, sample, answered) in tracked {
+            self.insert(row, sample.filter(|_| self.metrics.is_some()), answered);
         }
     }
 
@@ -193,17 +200,14 @@ impl QueryView {
         }
     }
 
-    pub(super) fn insert(&mut self, row: Arc<Row>, sample: Option<Arc<Sample>>) {
+    pub(super) fn insert(
+        &mut self,
+        row: Arc<Row>,
+        sample: Option<Arc<Sample>>,
+        answered: Option<Option<RowHealth>>,
+    ) {
         #[cfg(test)]
         INSERTS.with(|inserts| inserts.set(inserts.get() + 1));
-        let health = self.health_of(&row);
-        let lined = self.spec.annotated && self.second_line(&row, health);
-        let workload = self.workload_of(&row);
-        let joins = Joins {
-            health,
-            workload: workload.as_deref(),
-            ..Joins::default()
-        };
         let layout = &self.layout;
         if let Some(labels) = &self.spec.labels
             && !labels.matches(&row.meta.labels)
@@ -220,15 +224,19 @@ impl QueryView {
             return;
         }
         if let Some(text) = &self.spec.shape.text
-            && !text.keeps(
-                layout
-                    .text
-                    .iter()
-                    .map(|&at| layout.filtered(&row, joins, at)),
-            )
+            && !text.keeps(layout.text.iter().map(|&at| layout.filtered(&row, at)))
         {
             return;
         }
+        let (health, told) = self.placed_health(&row, answered);
+        let lined = self.spec.annotated && self.second_line(&row, health);
+        let workload = self.workload_of(&row);
+        let joins = Joins {
+            health,
+            workload: workload.as_deref(),
+            ..Joins::default()
+        };
+        let layout = &self.layout;
         let count = layout.counted(&row, joins).map(|text| {
             let text = match self.counts.get_key_value(&*text) {
                 Some((held, _)) => Arc::clone(held),
@@ -264,6 +272,7 @@ impl QueryView {
             row,
             sample,
             health,
+            told,
             count,
             group,
             lined,
@@ -307,6 +316,9 @@ impl QueryView {
                     metrics.names.remove(namespace);
                 }
             }
+        }
+        if tracked.told && tracked.health.is_none() {
+            self.told.forget_one();
         }
         self.kept -= u32::from(tracked.kept);
         if tracked.kept {

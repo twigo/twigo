@@ -12,6 +12,7 @@ import {
   cause,
   context,
   createFake,
+  extensions,
   podRow,
   POD_COLUMNS,
   RESOURCES,
@@ -22,6 +23,7 @@ import type { QuickAccessContext, QuickPickItem } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
 import { DEPLOYMENTS, kindIcon, PODS } from "./kinds";
+import { spoken, used } from "../test/fake";
 import { registerKube } from "./register";
 import { namespacesOf } from "./quickaccess";
 import { listUri, objectUri } from "./uri";
@@ -148,6 +150,38 @@ test(": suggests resources while the name is typed", async () => {
     matches: [{ start: 0, end: 5 }],
     description: "deploy · deployments",
   });
+});
+
+test(": calls a kind as an extension places it, and finds it by that title and by its own name", async () => {
+  const simulation = used("simulation", [
+    spoken("kwok.x-k8s.io", "Stage", "stages", {
+      group: "Simulation",
+      title: "Scenes",
+    }),
+  ]);
+  const { fake, run } = await kube();
+  const { provider, items } = await run(":stag");
+  expect(items[0]).toMatchObject({ label: "Stages" });
+  const changed = vi.fn();
+  provider.changes?.subscribe(changed);
+  fake.stream("extensions_watch").push(extensions(simulation));
+  await vi.waitFor(() => {
+    expect(changed).toHaveBeenCalled();
+  });
+  expect((await run(":stag")).items[0]).toMatchObject({ label: "Scenes" });
+  expect((await run(":scen")).items[0]).toMatchObject({
+    label: "Scenes",
+    matches: [{ start: 0, end: 4 }],
+  });
+  expect((await run(":scenes payments")).items).toMatchObject([
+    { label: "Scenes", description: "in payments" },
+  ]);
+  expect((await run(":stage payments")).items).toMatchObject([
+    { label: "Scenes" },
+  ]);
+  expect((await run(":  ")).items).toContainEqual(
+    expect.objectContaining({ label: "Scenes" }),
+  );
 });
 
 test(": opens the list that the query names", async () => {
@@ -1033,14 +1067,15 @@ test("no prefix shows the recent editors that match, best first, and opens one",
 
 test("no prefix keeps the recent editors that match when the pods' query is refused, and says why among the pods", async () => {
   const { fake, workbench, run } = await withRecent();
+  const uri = "twigo://prod-eu/forwards";
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
-    recent: [...state.recent, { uri: LIST, title: "Pods /(/" }],
+    recent: [...state.recent, { uri, title: "Forwards /(/" }],
   }));
   fake.refuse("list_query", "filter.invalid-regex");
   const { items } = await run("/(/");
   expect(items).toMatchObject([
-    { id: `recent:${LIST}`, label: "Pods /(/", group: "Recent" },
+    { id: `recent:${uri}`, label: "Forwards /(/", group: "Recent" },
     { group: "Pods", disabled: true, code: "filter.invalid-regex" },
   ]);
 });

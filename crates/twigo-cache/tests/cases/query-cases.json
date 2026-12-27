@@ -2983,7 +2983,7 @@
           }
         },
         {
-          "name": "in a namespace whose pods were refused a Job that ended says how, and one that runs says nothing and is counted under none",
+          "name": "in a namespace whose pods were refused a Job that ended says how, and one that runs says nothing and is counted under an empty value",
           "query": {
             "namespaces": ["alpha"],
             "countBy": "Health"
@@ -2998,6 +2998,7 @@
               "kind-test/alpha/seed"
             ],
             "counts": [
+              { "value": "", "count": 1 },
               { "value": "failing", "count": 1 },
               { "value": "finished", "count": 1 }
             ]
@@ -3019,6 +3020,10 @@
             "total": 2,
             "ids": ["kind-test/alpha/load", "kind-test/alpha/migrate"],
             "counts": [
+              {
+                "value": "",
+                "count": 1
+              },
               {
                 "value": "failing",
                 "count": 1

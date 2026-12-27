@@ -15,6 +15,7 @@ Later that day the hovers of [A setting whose value does not fit](#a-setting-who
 The recipes of [The side bar](#the-side-bar), [A server that does not answer yet](#a-server-that-does-not-answer-yet) and a forward to a Service with no ready pod were first run on 2026-12-22 on kind 1.37.0, with the page in Chromium 160.0.8195.19 headless, each step's words compared with the page's.
 On 2026-12-23, after the title bar went, the words that had stood in it were compared again where they stand now, on kind 1.37.0 in a cluster with other contexts than the base's, with the page in Chromium 160.0.8195.19 headless: a list of one namespace, the namespaces of the cluster's card, a cluster that stops answering, the sign-ins by a device code and by a browser and the one that failed, an agent's ask and its two drafts, and the forward to a Service with no ready pod.
 The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 on kind 1.37.0, with the page in Chromium headless, each step's words compared with the page's.
+[An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -788,7 +789,7 @@ New Terminal's key is on the physical key that types the backtick on a US keyboa
 ## Files the host reads at its start
 
 The core reads the admin's policy file, the person's `protection.json`, `state.json` and `audit.jsonl` once, as it starts, from the host's directory, which the host makes under a random name as it starts.
-It reads the person's `settings.json` and `keybindings.json` as it starts too, from `data/`, which is the host's configuration directory as well as its data, and then watches them, so an edit of the run's copy takes effect at once.
+It reads the person's `settings.json`, `keybindings.json` and `extensions/` as it starts too, from `data/`, which is the host's configuration directory as well as its data, and then watches them, so an edit of the run's copy takes effect at once.
 `TWIGO_DEVHOST_SEED` names a directory whose tree the host copies into its own before the core reads it: `policy.json` at its top, and the core's files in `data/`.
 `pnpm --filter @twigo/desktop browser` passes the variable on, so a recipe stops the command and starts it again with the seed; give an absolute path.
 The seed is only read: the run writes to its copy, which the host removes as it ends.
@@ -986,6 +987,91 @@ A save on its way is reached by holding the host's frames for the page (Playwrig
 Write the file from outside while the answer is still held: `Changed on disk` shows with `Reload` and `Keep mine` disabled, and `Discard Changes` too, so pressing them changes nothing; once the answer comes all three are enabled, the text typed during the save is still there, and `Keep mine` then `⌘S` writes it over the outside text.
 Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the side bar, and saves the file once it is in the editor.
 Undo: `rm -r $seed`.
+
+### An extension
+
+An extension of the person's folder says where a kind stands, how its rows are doing and what its page says first; a second one is refused ([Writing an extension](extensions.md)).
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/extensions
+mkdir -p $seed/data/extensions/widgets $seed/data/extensions/broken
+cat > $seed/data/extensions/widgets/extension.yaml <<'EOF'
+title: Widgets
+version: 0.1.0
+twigo: ">=0.1"
+summary: Whether each widget runs, and why one does not.
+kinds:
+  - group: review.example.com
+    kind: Widget
+    resource: widgets
+    versions: [v1]
+    place: { group: Widgets, title: My widgets }
+    health: "${cells.Phase == 'Running' ? 'healthy' : cells.Phase == 'Starting' ? 'pending' : cells.Phase.lowerAscii()}"
+    overview:
+      sentence: "It is ${object.status.phase.lowerAscii()}"
+      vitals:
+        - { label: Gadgets, value: "${object.spec.gadgets}" }
+      findings:
+        - when: "${object.status.phase == 'Failing'}"
+          tone: danger
+          title: Its gadgets do not start
+          message: "${object.status.message}"
+      sections:
+        - title: Settings
+          fields:
+            - { label: Address, value: { code: "${object.spec.address}" } }
+EOF
+sed 's/^title:/titel:/' $seed/data/extensions/widgets/extension.yaml > $seed/data/extensions/broken/extension.yaml
+k apply -f - <<'EOF'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: widgets.review.example.com }
+spec:
+  group: review.example.com
+  scope: Namespaced
+  names: { plural: widgets, singular: widget, kind: Widget }
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema: { openAPIV3Schema: { type: object, x-kubernetes-preserve-unknown-fields: true } }
+      additionalPrinterColumns: [{ name: Phase, type: string, jsonPath: .status.phase }]
+EOF
+k wait --for=condition=Established crd/widgets.review.example.com
+k apply -f - <<'EOF'
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: review.example.com/v1
+    kind: Widget
+    metadata: { name: anvil, namespace: review-rbac }
+    spec: { gadgets: 3, address: "anvil:80" }
+    status: { phase: Running }
+  - apiVersion: review.example.com/v1
+    kind: Widget
+    metadata: { name: bolt, namespace: review-rbac }
+    spec: { gadgets: 2, address: "bolt:80" }
+    status: { phase: Starting }
+  - apiVersion: review.example.com/v1
+    kind: Widget
+    metadata: { name: cog, namespace: review-rbac }
+    spec: { gadgets: 1 }
+    status: { phase: Failing, message: no gadget answered }
+  - apiVersion: review.example.com/v1
+    kind: Widget
+    metadata: { name: dial, namespace: review-rbac }
+    spec: { gadgets: 0, address: "dial:80" }
+    status: { phase: Lost }
+EOF
+```
+
+Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/extensions pnpm --filter @twigo/desktop browser`.
+Open the cluster `$base`: over `Workloads` the side bar has the caption `Widgets` with `My widgets 4`.
+Its list has `cog`, `bolt`, `anvil` and `dial` in this order, `All 4`, `Failing 1`, `Pending 1` and `Healthy 1`, and before them `Health unknown for 1 row`, whose tooltip says `Widgets: "lost" is not failing, pending, healthy or finished`.
+A click on `cog` shows `It is failing`, `Gadgets 1`, and in its Diagnostics `Its gadgets do not start` with `no gadget answered`, then `The Widgets extension failed on this object` with `overview.sections[0].fields[0].value.code: No such key: address`; it has no `Settings`, which `anvil` has.
+`Extensions` in the commands (`⇧⌘P`) opens the page of the two: `broken` says `line 1:`, that it does not know the field `titel` and which it does, and `Widgets 0.1.0` its summary and a link `My widgets`.
+Write `titel` for `title` on the first line of `<the run's directory>/data/extensions/widgets/extension.yaml`: the caption goes at once, the kind stands under `Custom Resources`, and the open list has no health; put it back, and they come again.
+Undo: `k delete crd widgets.review.example.com; rm -r $seed`.
 
 ## States no recipe reaches
 

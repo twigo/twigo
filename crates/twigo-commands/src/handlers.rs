@@ -1,7 +1,7 @@
 //! The handler of every command. A watch binds its sink to a follower of
 //! the core's; the rest call the core, its page or the host.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use twigo_core::Window;
@@ -10,19 +10,19 @@ use twigo_ipc::command::{
     AttentionClose, AttentionOpen, AttentionQueryOnce, ClusterVersionGet, CommandCancel,
     CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextRetry, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DebugContainersGet, DiagnosticsLog, DraftDismiss,
-    DraftOpen, ExecReviewGet, ExecTrust, ForwardPortsGet, ForwardRemove, ForwardResume,
-    ForwardStart, ForwardStop, ForwardsWatch, HelmCompare, HelmListSubscribe, HelmReleaseAck,
-    HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView, KeybindingsWatch, KeyboardLayoutWatch,
-    KindsCount, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
-    ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
-    McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
-    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
-    ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
-    SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
-    ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceClose, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, TroubleWatch, UrlOpen,
-    UserFileReveal, UserFileSave, UserFileWatch,
+    DraftOpen, ExecReviewGet, ExecTrust, ExtensionsReveal, ExtensionsWatch, ForwardPortsGet,
+    ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
+    HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
+    KeybindingsWatch, KeyboardLayoutWatch, KindsCount, KubeconfigOfferAnswerSend,
+    KubeconfigOffersWatch, ListAck, ListQueryOnce, ListSetView, ListSetWindow, ListSubscribe,
+    ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose, LogsDownload, LogsOpen,
+    LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake,
+    McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose, ObjectOpen,
+    ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave,
+    ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview, SchemaGet, SettingsWatch,
+    ShellAcknowledge, ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch,
+    ShellOpen, ShellSendInput, ShellSetSize, SpaceClose, SpaceOpen, SpacesList, StateLoad,
+    StateSet, TerminalCreate, TroubleWatch, UrlOpen, UserFileReveal, UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -203,6 +203,16 @@ impl Handler for UserFileWatch {
     }
 }
 
+/// Shows `path`, which is `what`, in the file manager.
+fn reveal(cx: &Cx<'_>, path: &Path, what: &str) -> Result<(), IpcError> {
+    cx.host.reveal(path).map_err(|error| {
+        IpcError::new(
+            ErrorCode::FileUnrevealed,
+            format!("could not show {what}: {error}"),
+        )
+    })
+}
+
 /// Shows a user file, or its directory, in the file manager.
 impl Handler for UserFileReveal {
     type Page = ();
@@ -214,12 +224,44 @@ impl Handler for UserFileReveal {
         _: Sink<Self::Message>,
     ) -> Answer<Self::Response> {
         let path = cx.core.user_file_to_reveal(file);
-        Answer::Now(cx.host.reveal(&path).map_err(|error| {
-            IpcError::new(
-                ErrorCode::FileUnrevealed,
-                format!("could not show the file: {error}"),
-            )
-        }))
+        Answer::Now(reveal(cx, &path, "the file"))
+    }
+}
+
+/// Shows an extension's folder, or the folder of them all, in the file
+/// manager.
+impl Handler for ExtensionsReveal {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        name: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(
+            cx.core
+                .extensions_to_reveal(name.as_deref())
+                .and_then(|path| reveal(cx, &path, "the folder")),
+        )
+    }
+}
+
+impl Handler for ExtensionsWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        (): (),
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            Ok(core
+                .follow_extensions(&window, move |installed| sink.send(installed))
+                .await)
+        })
     }
 }
 
@@ -710,12 +752,7 @@ impl Handler for LogReveal {
     type Page = ();
 
     fn run(cx: &Cx<'_>, (): (), (): (), _: Sink<Self::Message>) -> Answer<Self::Response> {
-        Answer::Now(cx.host.reveal(cx.log.path()).map_err(|error| {
-            IpcError::new(
-                ErrorCode::FileUnrevealed,
-                format!("could not show the log file: {error}"),
-            )
-        }))
+        Answer::Now(reveal(cx, cx.log.path(), "the log file"))
     }
 }
 

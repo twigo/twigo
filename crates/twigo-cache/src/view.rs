@@ -36,7 +36,7 @@ use crate::table::Row;
 
 use batch::Sent;
 use groups::Groups;
-use health::Pods;
+use health::{Pods, Told};
 use index::{Entry, Tracked};
 use layout::Layout;
 use metrics::{Metrics, Used};
@@ -92,6 +92,8 @@ pub struct QueryView {
     metrics: Option<Metrics>,
     /// What a list that joins the pods of its rows knows of them.
     pods: Option<Pods>,
+    /// What an extension's rule came to on the rows, of a list whose health one tells.
+    told: Told,
     reasons: Option<Box<dyn Reasons>>,
     /// The pods and owners the second lines of the last batch's window speak of, top first.
     ailing: Vec<Ailing>,
@@ -132,6 +134,7 @@ impl QueryView {
             view: 0,
             metrics: None,
             pods: None,
+            told: Told::default(),
             reasons: None,
             ailing: Vec::new(),
             seen: true,
@@ -173,7 +176,7 @@ impl QueryView {
                 }
                 for row in rows {
                     let sample = held.get(&RowKey::of(&row.meta)).cloned();
-                    self.insert(row, sample);
+                    self.insert(row, sample, None);
                 }
             }
             Delta::Changed { .. } if self.awaiting.is_some() => {}
@@ -183,7 +186,7 @@ impl QueryView {
                 }
                 for row in upserted {
                     let sample = self.remove(&RowKey::of(&row.meta));
-                    self.insert(row, sample);
+                    self.insert(row, sample, None);
                 }
             }
         }

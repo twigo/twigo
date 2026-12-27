@@ -224,28 +224,8 @@ enum Value { Text(String), Time(String), Quantity(String), Ref(ResourceRef), Lab
 
 ### Sections from extensions
 
-`resourceSections` in a manifest (ARCHITECTURE 5.4) declares sections as data, evaluated in Rust by the JSONPath evaluator of custom columns (3.3):
-
-```jsonc
-"resourceSections": [{
-  "id": "certs.certificate",
-  "for": [{ "group": "cert-manager.io", "kind": "Certificate" }],
-  "title": "Certificate",
-  "order": 350,
-  "replaces": "core.printer-columns",
-  "fields": [
-    { "label": "Expires", "path": ".status.notAfter", "format": "time" },
-    { "label": "Secret", "ref": { "kind": "Secret", "name": ".spec.secretName" } }
-  ],
-  "table": { "rows": ".spec.dnsNames[*]", "columns": [{ "label": "DNS name", "path": "@" }] }
-}]
-```
-
-- Section ids carry the extension's prefix; core's are `core.*`.
-- `replaces` names one section and is the only way to remove one, so Freelens's doubled fields ([#2916](https://github.com/freelensapp/freelens/issues/2916)) have a fix and a silent takeover does not; the section's header names the extension it came from.
-  Two extensions replacing one section is an error shown on both.
-- They reach every kind, custom resources included, and the drawer and MCP alike, since they live in the document; Headlamp's custom resource pages reach none.
-- Tier 1 can later return blocks from a handler for what JSONPath cannot say, and tier 2 a frame block (ARCHITECTURE 5.3); both reuse the same document.
+What this section proposed, sections as JSONPaths in a manifest, gave way to CEL expressions on 2026-12-26 ([decision](../decisions/extensions.md), [Writing an extension](../extensions.md)).
+Two things of it stayed: an extension's sections live in the document, so they reach every kind, the drawer and MCP alike, and their ids carry the extension's name.
 
 ### Following the object
 

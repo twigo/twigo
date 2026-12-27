@@ -12,9 +12,9 @@ use crate::{
     ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
     CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
     CountKinds, DebugContainers, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened,
-    ExecReview, Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
-    ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KindCount,
-    KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
+    ExecReview, Execute, Extensions, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts,
+    ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile, KeyboardLayout,
+    KindCount, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch,
     MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message, NewTerminal, NoChannel,
     ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
     Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
@@ -136,6 +136,8 @@ macro_rules! commands {
             $crate::command::UserFileReveal,
             $crate::command::SettingsWatch,
             $crate::command::KeybindingsWatch,
+            $crate::command::ExtensionsWatch,
+            $crate::command::ExtensionsReveal,
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
             $crate::command::ContextAuthWatch,
@@ -747,6 +749,30 @@ impl Command for KeybindingsWatch {
     type Request = ();
     type Response = KeybindingsFile;
     type Message = KeybindingsFile;
+}
+
+/// Follows the extensions of the person's folder: answers with them, then
+/// sends them again whenever one of their files changes. A later follower of
+/// the same page replaces an earlier one.
+pub struct ExtensionsWatch;
+
+impl Command for ExtensionsWatch {
+    const NAME: &'static str = "extensions_watch";
+    type Request = ();
+    type Response = Extensions;
+    type Message = Extensions;
+}
+
+/// Shows the folder of the extension of that name in the system's file
+/// manager, or with none the folder that holds them all, made first where it
+/// does not exist.
+pub struct ExtensionsReveal;
+
+impl Command for ExtensionsReveal {
+    const NAME: &'static str = "extensions_reveal";
+    type Request = Option<String>;
+    type Response = ();
+    type Message = NoChannel;
 }
 
 /// Every stored value.

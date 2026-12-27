@@ -61,6 +61,7 @@ twigo-apply.workspace = true
 twigo-cache.workspace = true
 twigo-describe.workspace = true
 twigo-env.workspace = true
+twigo-extension.workspace = true
 twigo-helm.workspace = true
 twigo-ipc.workspace = true
 twigo-keyboard.workspace = true
@@ -79,6 +80,7 @@ hyper = { workspace = true, features = ["client", "http1", "server"] }
 jsonschema.workspace = true
 twigo-core = { workspace = true, features = ["test-util"] }
 twigo-cache = { workspace = true, features = ["test-util"] }
+twigo-extension = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }
 twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }

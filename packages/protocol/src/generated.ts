@@ -820,6 +820,50 @@ export type Execute = { plan: PlanId,
  */
 typed: string | null, };
 
+export type Extension = { 
+/**
+ * Its folder's name.
+ */
+name: string, 
+/**
+ * Its logo, the text of an SVG that is only ever drawn as an image.
+ */
+icon: string | null, file: ExtensionFile, };
+
+/**
+ * What an extension's file came to.
+ */
+export type ExtensionFile = { "state": "used", title: string, version: string, summary: string, homepage: string | null, kinds: Array<ExtensionKind>, } | { "state": "refused", 
+/**
+ * Where the fault is: a line, or a place such as
+ * `kinds[0].overview.vitals[1].value`; none where it is no one place.
+ */
+at: string | null, message: string, };
+
+/**
+ * A kind an extension speaks of.
+ */
+export type ExtensionKind = { group: string, kind: string, resource: string, place: ExtensionPlace | null, };
+
+/**
+ * A kind's row in the side bar.
+ */
+export type ExtensionPlace = { 
+/**
+ * The caption the row stands under.
+ */
+group: string, title: string, };
+
+/**
+ * The extensions of the person's folder (ARCHITECTURE 5.3), by name.
+ */
+export type Extensions = { 
+/**
+ * The folder as a person names it, from `~` where it is under the home
+ * directory. It need not exist.
+ */
+folder: string, installed: Array<Extension>, };
+
 /**
  * One thing the issue states about this run.
  */
@@ -1114,6 +1158,20 @@ vitals: Array<Vital>, };
 export type Health = "ok" | "warn" | "error";
 
 /**
+ * How many rows have no health since an extension's rule failed on them.
+ */
+export type HealthUnread = { rows: number, 
+/**
+ * The extension's title.
+ */
+extension: string, 
+/**
+ * What the rule failed with on the first row it failed on, which may be
+ * told by now, or that it took too long and is not asked again.
+ */
+message: string, };
+
+/**
  * A secret-grade part of a revision, which a Reveal shows.
  */
 export type HelmPart = { "kind": "values", 
@@ -1372,7 +1430,8 @@ status: ViewState,
  */
 parts?: Parts, 
 /**
- * With `count_by`: the matching rows per value of that column, present
+ * With `count_by`: the matching rows per value of that column, an empty
+ * one for a Health that is not known, so they sum to every row; present
  * in the first batch and whenever a count changes.
  */
 counts: Array<ValueCount> | null, 
@@ -1391,7 +1450,12 @@ metrics: MetricsState | null,
  * For a list of a kind that owns pods: whether it reads their pods, which its Health column
  * says what they say, present in the first batch and whenever it changes.
  */
-joined?: PodsJoin, };
+joined?: PodsJoin, 
+/**
+ * The rows an extension's rule could not tell the health of, present
+ * whenever that changes, with no rows once it told every one.
+ */
+health_unread?: HealthUnread, };
 
 /**
  * What a table shows.
@@ -1980,7 +2044,11 @@ export type ObjectRef = {
 /**
  * Empty for the core group.
  */
-group: string, version: string, kind: string, 
+group: string, 
+/**
+ * Empty in a link an extension makes, which names a kind at no version.
+ */
+version: string, kind: string, 
 /**
  * The namespace of the object that points at it, which the webview
  * drops when discovery says the kind is cluster-scoped.
@@ -3296,6 +3364,8 @@ export type Commands = {
   user_file_reveal: { request: UserFile; response: null; message: null };
   settings_watch: { request: null; response: Settings; message: Settings };
   keybindings_watch: { request: null; response: KeybindingsFile; message: KeybindingsFile };
+  extensions_watch: { request: null; response: Extensions; message: Extensions };
+  extensions_reveal: { request: string | null; response: null; message: null };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };

@@ -272,7 +272,7 @@ impl Layout {
             },
             _ => None,
         };
-        let health = HealthFrom::of(spec.health, &server, joins, wanted.is_some());
+        let health = HealthFrom::of(spec.health.as_ref(), &server, joins, wanted.is_some());
         let mut wire = Vec::with_capacity(server.len() + 4);
         let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
@@ -328,8 +328,19 @@ impl Layout {
         }
         let shape = &spec.shape;
         let find = |name: &str| wire.iter().position(|column| column.name == name);
-        let find_text =
-            |name: &str| find(name).filter(|&at| !matches!(sources[at], Source::Metric(_)));
+        // Ours before a server's column of that name, which is the one a list shows and sorts by.
+        let find_health = || {
+            sources
+                .iter()
+                .position(|source| matches!(source, Source::Health))
+        };
+        let find_text = |name: &str| {
+            (name == HEALTH)
+                .then(find_health)
+                .flatten()
+                .or_else(|| find(name))
+                .filter(|&at| !matches!(sources[at], Source::Metric(_)))
+        };
         let text = wire
             .iter()
             .enumerate()
@@ -492,25 +503,21 @@ impl Layout {
         }
     }
 
-    /// What the row is counted under in the count column: its text, but none for a Health that
-    /// is not known.
+    /// What the row is counted under in the count column: its text, an empty one for a Health
+    /// that is not known.
     pub(super) fn counted<'a>(&self, row: &'a Row, joins: Joins<'a>) -> Option<Cow<'a, str>> {
-        let at = self.count?;
-        if matches!(self.sources[at], Source::Health) && joins.health.is_none() {
-            return None;
-        }
-        Some(self.text(row, joins, at))
+        Some(self.text(row, joins, self.count?))
     }
 
     /// What the text filter reads of a column: of a duration the server
     /// printed, the count only, since its age on screen is no longer the
     /// printed one.
-    pub(super) fn filtered<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, str> {
+    pub(super) fn filtered<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
         match self.cell(row, Joins::default(), at) {
             Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
                 printed::filtered(text).into()
             }
-            _ => self.text(row, joins, at),
+            _ => self.text(row, Joins::default(), at),
         }
     }
 

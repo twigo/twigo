@@ -26,10 +26,6 @@ export interface Keys {
   readonly shortcut: string | undefined;
 }
 
-/** Rules that someone other than Twigo wrote: a person's or an extension's. Where `strict`, one of ours that cannot be taken is a programming error, and theirs is left out and reported. */
-const foreign = (weight: Weight): boolean =>
-  weight === "user" || weight === "extension";
-
 /** A list of rules that came from one place, which replaces or withdraws them as a whole. */
 export interface KeybindingSource {
   readonly weight: Weight;
@@ -44,7 +40,7 @@ export interface KeybindingSource {
 export class Keybindings {
   readonly #sources = new Map<KeybindingSource, Read>();
   readonly changes = new Changes();
-  /** Moves when what `problems` answers may have: a source, the layout or, for a rule someone else wrote, the commands changed. */
+  /** Moves when what `problems` answers may have: a source, the layout or, for a person's rule, the commands changed. */
   readonly problemsChanged = new Changes();
   #mapper: KeyboardMapper;
   #resolver: Resolver | undefined;
@@ -58,7 +54,7 @@ export class Keybindings {
   ) {
     this.#mapper = new KeyboardMapper(layout, platform);
     const recheck = () => {
-      if (this.#hasForeignRules()) this.#changed();
+      if (this.#hasUserRules()) this.#changed();
     };
     commands.changes.subscribe(recheck);
     keys.registry.changes.subscribe(recheck);
@@ -96,12 +92,12 @@ export class Keybindings {
       .flatMap(([, { rules, removals }]) => [...rules, ...removals]);
   }
 
-  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a rule someone else wrote, a command that does not exist or a context key nobody registered. */
+  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a person's rule, a command that does not exist or a context key nobody registered. */
   problems(source: KeybindingSource): readonly KeybindingProblem[] {
     const read = this.#sources.get(source);
     if (!read) return [];
     const taken = [...read.rules, ...read.removals];
-    const userTaken = foreign(source.weight) ? taken : [];
+    const userTaken = source.weight === "user" ? taken : [];
     const { unmapped } = this.#resolve();
     return [
       ...read.problems,
@@ -225,8 +221,8 @@ export class Keybindings {
     this.#resolver ??= new Resolver(
       [...this.#sources].map(([{ weight }, { rules, removals }]) => ({
         weight,
-        rules: foreign(weight) ? rules.filter(this.#isKnown) : rules,
-        removals: foreign(weight) ? removals.filter(this.#isKnown) : removals,
+        rules: weight === "user" ? rules.filter(this.#isKnown) : rules,
+        removals: weight === "user" ? removals.filter(this.#isKnown) : removals,
       })),
       this.#mapper,
     );
@@ -238,9 +234,10 @@ export class Keybindings {
     rules: readonly (KeybindingRule | KeybindingRemoval)[],
   ): Read {
     const read = readRules(rules, this.#mapper.platform);
+    // One of ours that cannot be taken is a programming error; a person's is reported.
     if (
       this.keys.registry.strict &&
-      !foreign(weight) &&
+      weight === "core" &&
       read.problems.length > 0
     ) {
       throw new Error(
@@ -258,10 +255,10 @@ export class Keybindings {
     this.commands.get(rule.command) !== undefined &&
     !this.#readsUnknownKey(rule);
 
-  #hasForeignRules(): boolean {
+  #hasUserRules(): boolean {
     return [...this.#sources].some(
       ([{ weight }, { rules, removals }]) =>
-        foreign(weight) && rules.length + removals.length > 0,
+        weight === "user" && rules.length + removals.length > 0,
     );
   }
 

@@ -11,27 +11,27 @@ This document fixes the architecture; the M0 spikes in `docs/spikes/` correct it
 
 ### 0.1 Decisions taken with the owner (2026-10-31)
 
-| #   | Decision                                                                                                                                                                                                                                                                                              | Consequence                                                                                                                                                                         |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Kubernetes only. The NATS IDE is retired; NATS may come back as an extension.                                                                                                                                                                                                                         | One app in the monorepo, so there is no multi-domain shell. A NATS extension would later be the first real test of the API.                                                         |
-| D2  | The first public release ships on macOS and Linux. Windows follows directly after.                                                                                                                                                                                                                    | Every design choice must work on WebView2. Only CI, signing and the test matrix for Windows are deferred.                                                                           |
-| D3  | The extension ecosystem is open to third parties.                                                                                                                                                                                                                                                     | Isolation, capability grants, signing and a versioned API are needed from the first version of the API.                                                                             |
-| D4  | Extension logic runs as WASM components inside the Rust core (wasmtime + WIT). The core renders declarative UI. Sandboxed iframes cover views that cannot be declared.                                                                                                                                | Credentials never leave Rust. Extensions keep running when the webview reloads. Section 5.3.                                                                                        |
-| D5  | The core is an MCP server first (MVP). An agent panel over ACP that runs existing agents (Claude Code, Codex, Gemini CLI) comes later. Twigo has no LLM client of its own and needs no model keys.                                                                                                    | One policy layer covers the UI, extensions and agents. Section 6.6.                                                                                                                 |
-| D6  | One space per cluster, which the interface calls a cluster. The opened ones are named rows at the top of the side bar; each holds one context, or a group of contexts for multi-cluster tables, with their own places, editors and layout. Comparing across spaces takes an explicit Compare command. | The active cluster's card in the side bar, or the start of the window's top row while the side bar is hidden, always says which cluster you are in and its namespaces. Section 4.2. |
-| D7  | Lists come from server-side Table watches (`as=Table`, `includeObject=Metadata`). Metadata-only watchers serve only as indexes (owners, CRDs). The full object is fetched when it is opened.                                                                                                          | **This replaces the brief's "metadata-only watchers for lists"**: `PartialObjectMetadata` has no Ready, Status, Restarts or Node. Section 3.                                        |
-| D8  | Good design is a requirement: one design language of tokens, density and restraint.                                                                                                                                                                                                                   | Section 4.9.                                                                                                                                                                        |
-| D9  | Licence: Apache-2.0.                                                                                                                                                                                                                                                                                  | A patent grant for contributors and extension authors, and the CNCF default. `LICENSE` sits at the repository root.                                                                 |
-| D10 | Bundle identifier `io.twigo.ide`. The repository and its releases live at github.com/twigo/twigo.                                                                                                                                                                                                     | A new updater key; the endpoint is that repository's `latest.json`. Section 6.7.                                                                                                    |
-| D11 | Extension manifests are `extension.json`, checked against a published JSON Schema.                                                                                                                                                                                                                    | Validation and completion in any editor. Section 5.4.                                                                                                                               |
-| D12 | Kubernetes 1.33 and later. 1.32 left upstream support on 2026-02-28 and will be out of date by the time Twigo ships; older releases come back only if users ask.                                                                                                                                      | The test matrix runs from 1.33 to the newest release kind ships. Section 3.2.                                                                                                       |
+| #   | Decision                                                                                                                                                                                                                                                                                                                                      | Consequence                                                                                                                                                                         |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Kubernetes only. The NATS IDE is retired.                                                                                                                                                                                                                                                                                                     | One app in the monorepo, so there is no multi-domain shell.                                                                                                                         |
+| D2  | The first public release ships on macOS and Linux. Windows follows directly after.                                                                                                                                                                                                                                                            | Every design choice must work on WebView2. Only CI, signing and the test matrix for Windows are deferred.                                                                           |
+| D3  | The extension ecosystem is open to third parties.                                                                                                                                                                                                                                                                                             | The format is versioned and documented from its first release, and holds nothing a person would have to trust its author with (D4).                                                 |
+| D4  | An extension is data: declarations about the kinds of a product, and CEL expressions that the Rust core evaluates over what it has already read. It runs no code, reads nothing by itself and changes nothing. Revised on 2026-12-26; until then its logic was to run as WASM components, with sandboxed iframes for what cannot be declared. | No sandbox, no capability grants and no API for code to keep. An extension says only what the core has a contribution for. Section 5.3 and the [decision](decisions/extensions.md). |
+| D5  | The core is an MCP server first (MVP). An agent panel over ACP that runs existing agents (Claude Code, Codex, Gemini CLI) comes later. Twigo has no LLM client of its own and needs no model keys.                                                                                                                                            | One policy layer covers the UI and agents. Section 6.6.                                                                                                                             |
+| D6  | One space per cluster, which the interface calls a cluster. The opened ones are named rows at the top of the side bar; each holds one context, or a group of contexts for multi-cluster tables, with their own places, editors and layout. Comparing across spaces takes an explicit Compare command.                                         | The active cluster's card in the side bar, or the start of the window's top row while the side bar is hidden, always says which cluster you are in and its namespaces. Section 4.2. |
+| D7  | Lists come from server-side Table watches (`as=Table`, `includeObject=Metadata`). Metadata-only watchers serve only as indexes (owners, CRDs). The full object is fetched when it is opened.                                                                                                                                                  | **This replaces the brief's "metadata-only watchers for lists"**: `PartialObjectMetadata` has no Ready, Status, Restarts or Node. Section 3.                                        |
+| D8  | Good design is a requirement: one design language of tokens, density and restraint.                                                                                                                                                                                                                                                           | Section 4.9.                                                                                                                                                                        |
+| D9  | Licence: Apache-2.0.                                                                                                                                                                                                                                                                                                                          | A patent grant for contributors and extension authors, and the CNCF default. `LICENSE` sits at the repository root.                                                                 |
+| D10 | Bundle identifier `io.twigo.ide`. The repository and its releases live at github.com/twigo/twigo.                                                                                                                                                                                                                                             | A new updater key; the endpoint is that repository's `latest.json`. Section 6.7.                                                                                                    |
+| D11 | An extension is one file, `extension.yaml`, checked against a published JSON Schema (`extension.json` until 2026-12-26).                                                                                                                                                                                                                      | Validation and completion in any editor. Section 5.4 and [Writing an extension](extensions.md).                                                                                     |
+| D12 | Kubernetes 1.33 and later. 1.32 left upstream support on 2026-02-28 and will be out of date by the time Twigo ships; older releases come back only if users ask.                                                                                                                                                                              | The test matrix runs from 1.33 to the newest release kind ships. Section 3.2.                                                                                                       |
 
 Decisions taken with the owner on 2026-11-14, after the [strategic review](reviews/2026-11-fable-strategic-review.md):
 
 | #   | Decision                                                                                                                                                                                                          | Consequence                                                                                                                                                                                                                                                                       |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D13 | Twigo is not presented as an open Lens. It is for the person who runs many clusters and has to find what is wrong, why, and what changed, from the keyboard, with every change guarded.                           | The first lines of this document say so. "Performance is the product" stays an engineering principle (0.2).                                                                                                                                                                       |
-| D14 | The extension runtime (D3, D4, D11) moves to the end of the roadmap. D3 and D4 stand.                                                                                                                             | M3 and the first beta ship without extensions. Until then a provider's clusters come through the kubeconfig and its exec plugin. Sections 5.3, 7.1, 7.2 and 7.4.                                                                                                                  |
+| D14 | Extensions are built now, in the steps of 7.2. Revised on 2026-12-26 with D4; until then an extension runtime stood at the end of the roadmap.                                                                    | Until an extension can open a cluster (7.2), a provider's clusters come through the kubeconfig and its exec plugin. Sections 5.3, 7.1 and 7.2.                                                                                                                                    |
 | D15 | Agents read and propose, and the person applies. This is tried first and may change.                                                                                                                              | The MCP server gets no tool that writes, execs or forwards, and the grant `read + approved writes` that 6.6 planned is not built until this is revisited. The approval broker for child processes (6.4) is unchanged. Sections 6.6 and 7.1.                                       |
 | D16 | At the first write to a context nobody marked, Twigo asks once what the context is. Protection is lowered only by a confirmed command that the audit log records; a kubeconfig or a provider can only tighten it. | A context nobody marked is `guarded` and its first write or exec asks what it is; locks from the kubeconfig, a provider or a type only tighten, and a person's choice wins both ways; mode, type and unlock are plans of the command bus that the audit log records. Section 6.4. |
 | D17 | macOS builds are signed with the maintainer's personal Apple Developer membership, not a company's.                                                                                                               | Section 6.7 and the release work.                                                                                                                                                                                                                                                 |
@@ -48,13 +48,13 @@ Decisions taken with the owner on 2026-11-14, after the [strategic review](revie
    A user reaches every command from the palette and can bind it to a key.
 3. **Safe by default.**
    The read-only lock, dry-run diffs and approvals are enforced in Rust at one point.
-   The UI, extensions and the MCP server always go through it.
+   The UI and the MCP server always go through it.
    A terminal goes through a policy proxy where its context is not read-write when it starts, or the admin's policy file says so, and runs with the person's own kubeconfig on a read-write context.
    The proxy guards against accidents but is not a security boundary (6.4).
 4. **An open core that favours no vendor.**
    The products that Twigo's maintainer works on are named in the README, and CI keeps their names out of everything else but the dated reviews ([decision](decisions/neutral-core.md)).
    Another vendor's name is there only to work with that vendor's tool: a credential plugin, a controller's objects, an agent's configuration.
-   Providers attach only through the extension API.
+   What a product needs beyond that is an extension, which anyone can write (5.3).
 5. **Lazy everything.**
    No cluster connection, exec plugin, extension or watch starts until the user needs it.
 6. **No account, no telemetry by default.**
@@ -75,8 +75,8 @@ The sources are in the appendix.
 | Exec plugins not found from a Dock launch; kubelogin re-run every 30 s, opening browser tabs; device codes lost; plugins run for every context at start | Lens #7956, Headlamp #7879, Freelens < 2.0         | Login-shell environment, a credential runner of our own: timeout, single-flight, no retry loops, visible prompts; connect only on space activation (6.1, 6.2)                                                           |
 | Empty views after a fixed cache-sync timeout                                                                                                            | k9s PR #4023                                       | Typed view states: `syncing / ready / relisting / forbidden / unauthorized / error` (3.7)                                                                                                                               |
 | Port-forwards tied to one pod; no failover behind a Service; random pod names restored                                                                  | k9s, Aptakube #384, #519                           | Forward targets are pods, Services or workloads, a Service's pods read through its EndpointSlices and a workload's from the Ready pods it controls, and a new pod is taken when the current one leaves (4.6)            |
-| Extension API removed, rewritten or put behind a paywall; extensions break with each host React/MobX bump                                               | Lens 2024.9 and 2026.10, Freelens 2.0              | Versioned WIT kept side by side (Zed), no host libraries shared as implicit API, a fixture extension in CI (5.3)                                                                                                        |
-| In-process plugins with no boundary; malware in plugin stores                                                                                           | Headlamp, Backstage, Obsidian, VS Code (GlassWorm) | WASM sandbox, capabilities declared and granted, signed packages, nothing executes in the workbench DOM (5.3, 5.6)                                                                                                      |
+| Extension API removed, rewritten or put behind a paywall; extensions break with each host React/MobX bump                                               | Lens 2024.9 and 2026.10, Freelens 2.0              | No API for code and no host library to share: an extension is data in one documented format, checked over recorded objects (5.3)                                                                                        |
+| In-process plugins with no boundary; malware in plugin stores                                                                                           | Headlamp, Backstage, Obsidian, VS Code (GlassWorm) | An extension runs no code and asks for no rights; its logo is drawn as a picture (5.3)                                                                                                                                  |
 | A local proxy that breaks SOCKS, bastion and corporate proxies                                                                                          | Freelens #766, Lens #6063                          | No proxy in the UI path. The core talks to the API server directly through the kubeconfig proxy settings (6.3)                                                                                                          |
 | Projects that died with their only sponsor                                                                                                              | Octant, Monokle, Kubernetic, Seabird               | Vendor-neutral core: no sponsor's product is in it (0.2)                                                                                                                                                                |
 
@@ -113,18 +113,16 @@ Worth taking:
 │  ├─ twigo-apply     the apply configuration of an edit · OpenAPI shapes · pure        │
 │  ├─ twigo-describe  Overview documents of objects · pure                              │
 │  ├─ twigo-helm      Helm releases read from their Secrets · pure                      │
-│  ├─ extension host  planned (7.2): wasmtime, a store per extension · capability gate  │
+│  ├─ twigo-extension extensions as data: the format, its evaluation and checker · pure │
 │  └─ twigo-env       login-shell environment for every child process                   │
 └───────┬───────────────────────────────┬─────────────────────────────┬─────────────────┘
         │ invoke + Channels             │ child processes             │ socket per user (0600)
 ┌───────▼───────────┐       ┌───────────▼─────────────┐     ┌─────────▼────────────┐
 │ webview per window│       │ exec credential plugins │     │ `twigo mcp`, a mode  │
 │ workbench, kube UI│       │ $SHELL env probe        │     │ of the app's binary: │
-│ planned (7.2):    │       │ pty shells (terminal)   │     │ stdio ◄── Claude     │
-│ sandboxed ext     │       │ planned (7.2): tier-3   │     │ Code, Codex, Cursor… │
-│ iframes (tier 2)  │       │ ext processes           │     └──────────────────────┘
-└───────────────────┘       │ ACP agents (later)      │
-                            └─────────────────────────┘
+└───────────────────┘       │ pty shells (terminal)   │     │ stdio ◄── Claude     │
+                            │ ACP agents (later)      │     │ Code, Codex, Cursor… │
+                            └─────────────────────────┘     └──────────────────────┘
         all cluster traffic: core → kube-apiserver (HTTPS, WebSocket); never from the webview
 ```
 
@@ -177,7 +175,6 @@ The hook of `twigo-log` records every panic first (4.10).
 - **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, the proxy's connections and the development host's.
 - `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and a watch of files at each change of them, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `agent grants`, `grant uses`, `forward modes`, `kuberc` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `attention`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `pods join`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, `mcp socket`, `mcp connection`, `mcp call`, and the threads `state writer`, `kubeconfig watch`, `settings watch`, `kuberc watch` and `terminal kubeconfig watch`.
 
-A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
 The only extra processes Twigo needs are the ones it must run anyway: exec plugins, shells, native helpers and agents.
 
@@ -299,10 +296,8 @@ twigo/
 │  ├─ kube/                   the side bar's places, resource tables, resource editors, YAML/diff, logs, terminal views
 │  ├─ protocol/               generated TS types + typed invoke/channel client, its socket backend, and a scripted fake for tests
 │  └─ utils/
-├─ extensions/                later (7.2): first-party extensions built on the public API (fixture + dogfood)
 ├─ bench/                     kind/kwok cluster scripts, perf harness (harness.sh)
-│  ├─ harness/                twigo-bench: churn generator, process sampler, report
-│  └─ ipc/                    IPC bench: the isolation pattern's cost, the tier-2 frame probe
+│  └─ harness/                twigo-bench: churn generator, process sampler, report
 └─ docs/
 ```
 
@@ -346,7 +341,8 @@ Why these crates:
   The `twigo mcp` shim is its code too, though it runs as a mode of the app's own binary, in `main()` before the Tauri builder, as `--dump-env` does (6.1), so the shim and the app find the socket by one function and one identifier.
   It depends on `twigo-core`, so the core never calls it: the command table takes the agents' snippets from it, and the app and the development host start its server over their core.
 - `Namespaces`, what a grant reads, is a type of `twigo-ipc`, since the window shows a grant and `grants.json` holds it (4.8).
-- One part that 2.1 draws as planned has no crate yet: the extension runtime, with the extensions of 7.2: the wasmtime host, manifests, capability enforcement and the registry client, and the WIT package `twigo:extension` with its Rust guest SDK.
+- `twigo-extension` is pure and holds the extensions' format once (5.4): it reads a file and checks it, keeps its JSON Schema, and evaluates its expressions over JSON its caller already has.
+  A list, an object's page, an agent's call and the checker an author runs therefore say the same of one object, and the `cel` crate is its dependency alone.
 
 `apps/desktop/src-tauri` holds no domain logic.
 It serves the command table over Tauri's IPC, with the dialog and the opener plugins as the table's host, and keeps nothing per window: a page-bound command takes the page its header names, and a watch binds its channel to a sink of `twigo-core`'s.
@@ -524,7 +520,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
     A request beyond that waits for a free stream in h2, and hyper-util opens no second connection.
     It reports neither the server's limit nor the wait.
   - So one stream counter per context, a single state shared by every actor, sits below the per-actor policy layers (6.4).
-    The hub, commands, discovery, MCP tools, extensions and the policy proxy all pass it.
+    The hub, commands, discovery, MCP tools and the policy proxy all pass it.
     A stream takes a permit for its class when it starts and keeps it in its response body until the stream ends.
   - The classes and their defaults:
     - watches, 1,000, a bound of Twigo's own that the bench is to settle, which the watch connections below may lower;
@@ -749,7 +745,7 @@ Table details that the decoder handles, checked on kind clusters from 1.33 to 1.
 - An empty Table may send `rows: null`, and metrics-server then sends no column definitions either.
 
 **Custom columns.**
-Users (k9s `views.yaml` style) or extensions can define JSONPath columns for a GVK.
+Later, a person can define JSONPath columns for a GVK, in the style of k9s's `views.yaml`.
 For that GVK only, the upstream switches to a _projection_ watch: Rust watches full objects, evaluates the JSONPaths, keeps meta-lite plus the cells, and drops the object.
 The memory cost stays at row level and the CPU cost is paid only for kinds that need it.
 
@@ -904,7 +900,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
     So where `Ready` is `Desired`, every replica it wants is an active pod that is ready, and a pod that fails beside them is one the ReplicaSet already replaced or is about to delete; where it is short, its row cannot say whether the pod is why, and the pod stays a pod that fails.
   - `joined` in a list's batch says whether the pods are read: `read`, `pastShare`, `refused` with the error of the pods or ReplicaSets the cluster refused, or of what keeps the list from knowing whether they are within its share, while it is an error, as credentials the cluster does not take (3.2), or `internal.panic` where their opening panicked, or `refusedIn` with the namespaces where it refused them while it answered in the others, and the first such error, the pods' before the ReplicaSets'.
     In a namespace whose ReplicaSets it refused the join leaves the pods out too, since it cannot say whose they are, so the rows of those namespaces read as where no pods are read; a ReplicaSets list, whose own rows there are refused as well, names that namespace among those whose pods were not read.
-    A row of a namespace that `refusedIn` names takes its health from its own columns alone: `pending` where they say that fewer pods are ready than wanted, `healthy` where they say that none are missing, a Job's from a Status that says it ended, and else an empty cell, which no count counts and no filter of a health keeps, as a Job's that still runs.
+    A row of a namespace that `refusedIn` names takes its health from its own columns alone: `pending` where they say that fewer pods are ready than wanted, `healthy` where they say that none are missing, a Job's from a Status that says it ended, and else an empty cell, counted under an empty value, which no filter of a health keeps, as a Job's that still runs.
     Where they are not read the list has a Health column only if its rows say how many pods are ready of how many are wanted, and then it says `pending` where they are short and nothing worse; else it has none and counts nothing, as before.
     The list says `Pods not read` before its filter, and why in the tooltip, so that a list with nothing failing to count says it too (4.4).
 - `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts, groups, captions and runs, those of Health and Workload among them.
@@ -971,7 +967,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - **Secret-grade data** is anything that can carry Secret values: Secret data, and of a Helm release its values, the chart's defaults, the Secrets of its manifest and of its hooks, its notes and its revisions' descriptions (below).
     The UI shows it masked, and revealing it follows the Reveal row of the policy table (6.4).
     Twigo's MCP tools return it masked or leave it out (6.6).
-    Reading Secrets through the policy proxy or `host-kube` is its own policy class, `secret-read` (6.4).
+    Reading Secrets through the policy proxy is its own policy class, `secret-read` (6.4).
 - **A Helm release.**
   Helm 3 and 4 keep each revision of a release in a Secret of its own, `sh.helm.release.v1.<release>.v<revision>`, labelled `owner=helm`, `name`, `status` and `version`, whose `data.release` is base64 of gzip of the release's JSON, so the wire holds base64 twice ([`util.go`](https://github.com/helm/helm/blob/v4.3.2/pkg/storage/driver/util.go#L38-L91)).
   The format has not changed since v3.0.0; Helm 4 only added fields, and Helm 3.22.1 and 4.3.2 read each other's releases.
@@ -1502,7 +1498,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 | `draft/<id>`                                                                                                 | An agent's proposed change (6.6) as a YAML edit of the object as the agent read it, previewed as it opens and applied as the person's own edit (6.5)                                                                                                                                       | no             |
 
 - **Addresses of no space.**
-  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants (6.6), `twigo:///settings` and `twigo:///keybindings`, which are the person's two files as JSON editors (4.8), `twigo:///extension/<id>`, which is later (extension details; no editor opens it yet), and `share`.
+  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants (6.6), `twigo:///settings` and `twigo:///keybindings`, which are the person's two files as JSON editors (4.8), `twigo:///extensions`, which lists the extensions of the person's folder (5.3), and `share`.
   No kind is named `share`.
 - **A rest never depends on the space.**
   A diff's editors are full addresses of their own, so the space is in the authority and nowhere else, and a kind's `<kind>/<rest>` is what it is wherever the address is read.
@@ -1820,7 +1816,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - Any kind, CRDs included, gets a generic overview: a Summary of the cells the server prints for it, its spec, its other top-level fields and its status as trees of their keys, its conditions as chips (below), events and metadata.
   - A workload's pods, a CronJob's jobs and a node's pods are live resource tables inside the Overview, run by query views: a workload's by the uids of what controls them, a node's by a field selector.
     They draw as a list does (4.4): their columns of priority 0 give way by their measured width, and their rows come in the order the core gives; a click or Enter on a row opens its object in a tab of its own.
-  - Extensions add declarative sections per GVK (5.4), and replace a core section only by naming its id.
+  - Extensions add vitals, findings and sections to a kind's page (5.4), and replace none of the core's.
 
 ### 4.4 Resource tables and the keyboard
 
@@ -1964,8 +1960,7 @@ One input, with providers registered by prefix (VS Code `QuickAccessRegistry` me
 | `ctx `, `ns ` | Switch or create a space; set the namespace scope                                                                                                                                                                                                             |
 | `?`           | List the prefixes and the current keybindings                                                                                                                                                                                                                 |
 
-Quick-access providers are core-only in v1, as in VS Code.
-Extensions add commands, not prefixes.
+Quick-access providers are the core's alone, as in VS Code.
 
 - **The widget** drops under the window's top row, centred and min(600 px, 62 vw) wide; Go to, in that row, opens it with an empty field (4.1).
   It draws its own listbox and holds its own cursor: the input is a combobox whose `aria-activedescendant` names the row under the cursor, and a row is an option.
@@ -2462,7 +2457,7 @@ A notification centre with severity, actions and do-not-disturb, built on the to
 `notify` raises a toast from anywhere, and sonner, under the `<Toaster>` the workbench shell mounts, positions, stacks and times them.
 A toast about a space or a context leads with that space's tile, which `notify` takes as a slot, since `ui` knows no space (4.2).
 The toasts exist; the centre does not yet.
-Every long operation reports progress from Rust: drain, apply, Helm, provider "Create cluster".
+Every long operation reports progress from Rust: drain, apply, Helm.
 A command's run tells how it goes over the channel of `command_execute` (5.1).
 A run that waits, as for a deleted namespace to go, is said among what waits until it ends, and Stop waiting in its menu stops the wait (4.1); a toast says how it ended, and an error waits to be read.
 An action with an undo ends in a toast that offers it for as long as it lasts, a bar running down under it, and ⌘Z in the list does the same (6.4).
@@ -2483,7 +2478,7 @@ It stays until the person shows that editor, from there or by its tab, or for te
   3. its `[context:<glob>]` sections (`"[context:prod-*]": { … }`, VS Code's language overrides turned into context globs), for the contexts their globs match;
   4. the policy, which no setting weakens: where the policy file and a setting both speak, as both turn on a terminal's proxy (4.6), the stricter holds.
 - **Policy** is an admin-managed file, `/Library/Application Support/Twigo/policy.json` or `/etc/twigo/policy.json`, and later MDM.
-  It locks values: for example "contexts matching `prod-*` are read-only", "extensions only from these registries", "MCP off".
+  It locks values: for example "contexts matching `prod-*` are read-only", "MCP off".
   So far it sets modes by context glob, what `read-only` does with a port-forward, and by context glob the terminals that go through the policy proxy whatever their mode (4.6), `{"contexts": {"prod-*": "read-only"}, "readOnly": {"allowPortForward": false}, "terminal": {"usePolicyProxy": ["prod-*"]}}`, and it is read once, as the app starts.
   A key nothing reads would be a lock that does not hold, so an unknown key, like any file that cannot be read, locks every context `read-only` and says so (6.4), and has every terminal use the proxy.
 - **Protection** is the mode a person chose for each context and the type they marked it as, in `protection.json` in the app-data directory, mode 0600, with a version.
@@ -2563,7 +2558,6 @@ It stays until the person shows that editor, from there or by its tab, or for te
     A read runs the migrations from the stored version up to the key's, then the schema, field by field, and what does not fit, a value with no version, an unknown version or a failed migration falls back to the key's default, so a bad value costs that value only.
     Rust reads two of the webview's keys, `namespaces` and `recent`, for the problem report, which hides those names, and takes each one's `value` at the one version it knows: a key stored at another reads as nothing there.
     A kube test holds every webview key in Rust's `state.json` fixture to its declared key and version, so a bump of one of them fails until the fixture and Rust's reader follow.
-    Extensions (M3) get keys in the same scopes.
   - The webview reads everything once as it starts (`state_load`), so its reads are synchronous.
     It sends each change at once (`state_set`), one call in flight, and the changes made meanwhile go together in the next, so a quit loses at most what changed during the last call's round trip.
     An entry with no value takes its key away.
@@ -2591,8 +2585,8 @@ It stays until the person shows that editor, from there or by its tab, or for te
 The design language lives in `packages/ui`: the tokens, and primitives that draw every recurring pattern, so a feature says what to show and the primitives decide how it looks ([decision](decisions/frontend-architecture.md)).
 
 - **Tokens (`theme.css`).**
-  - An azure brand pair (`--brand` at oklch hue ≈245).
-    Changing that pair re-skins the app.
+  - An azure brand at oklch hue ≈245: `--brand` for text, rings and tints, and `--brand-fill` for what is filled, with `--brand-foreground`, white, on it, in both themes ([decision](decisions/design-tokens.md)).
+    Changing these re-skins the app.
     The brand marks matches, the focus ring, the cell flash and primary actions, and accents such as a pod that joined a logs tab; a selected row is a neutral overlay a step above the active state, an editor's text selection is a tint of the brand, `--selection`, that stands apart from the highlight of its other occurrences ([decision](decisions/design-tokens.md)), and a link is content text underlined 1 px in the quiet role, 3 px off the text, whose underline takes the content colour on hover and focus ([decision](decisions/text-roles-and-type-scale.md)), so that blue does not also say what a context coloured blue says.
   - Neutral greys of Twigo's own, an app's chrome and not a tinted dashboard: surfaces and text roles at chroma 0.008 and hue 250, beside the brand's.
     The shell and the side bar share one tone and the editor is the surface that stands out: white under a 0.975 shell on light; on dark the darkest, 0.185 under a 0.218 shell, as VS Code's Dark 2026, JetBrains Islands and Zed arrange them, with card 0.25 and popover 0.27 above both.
@@ -3031,7 +3025,7 @@ interface Command extends CommandDescriptor {
 ### 5.2 Keybindings
 
 - **Resolution as in VS Code's `keybindingResolver`.**
-  - Rules carry a weight: core < built-in extension < extension < user.
+  - Rules carry a weight: core < user.
     The last matching rule whose `when` holds wins.
     A rule whose command is disabled where the key is pressed does not fire, and the key goes on to the rule under it, a user rule's included.
   - A command's key hint, in menus, tooltips and the palette, is its winning binding that no later rule of another command takes: rules on the same presses, or on chords that start or continue its own, whose `when`s between them hold wherever the binding's does.
@@ -3054,14 +3048,14 @@ interface Command extends CommandDescriptor {
     A file that does not parse keeps the rules last read, or none at start, and says so as `keybindings.unreadable`; both go when the file reads again.
   - **The service keeps what it can read and reports the rest**, so one bad rule in a person's file costs that rule alone.
     A source of rules, one per place they come from, is registered with its weight and replaced as a whole, in one change; the chord a person is half way through is dropped when the rules change.
-    Only a person's and an extension's rules are written by someone else: a core or built-in rule that cannot be taken throws in tests and in the development build, as a key nobody registered does, and the release build leaves it out.
+    Only a person's rules are written by someone else: a rule of Twigo's own that cannot be taken throws in tests and in the development build, as a key nobody registered does, and the release build leaves it out.
     A user rule for an internal command binds it (5.1).
     A rule that does not parse is left out, and one whose command, context key or key is not there is kept, to apply once it is; `problems(source)` answers for each with the place its writer gave the rule, a code and words that name no text of it:
     - `keybindings.key-invalid`: the key does not parse;
     - `keybindings.key-unmapped`: the layout has no key that types it, so the rule holds again on a layout that has;
     - `keybindings.when-invalid`: the `when` does not parse, its words naming the offset, or is too large (5.1);
-    - `keybindings.unknown-command`: a person's or an extension's rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
-    - `keybindings.unknown-context-key`: the `when` of a person's or an extension's rule reads a key nobody registered (5.1).
+    - `keybindings.unknown-command`: a person's rule names no command, checked again whenever the commands change, since kube's join after the workbench is built;
+    - `keybindings.unknown-context-key`: the `when` of a person's rule reads a key nobody registered (5.1).
 - **Dispatch** happens on `KeyboardEvent.code`, mapped through the active keyboard layout.
   - WebKit has no Keyboard Map API, so `twigo-keyboard` supplies what each writing-system key types, plain, with Shift, AltGr (Option on macOS) and both, and on macOS with ⌘ held, and `keyboard_layout_watch` sends every change.
     - macOS: TIS names the layout and `UCKeyTranslate` reads its keys; the distributed notification `kTISNotifySelectedKeyboardInputSourceChanged` reports a switch.
@@ -3080,7 +3074,7 @@ interface Command extends CommandDescriptor {
   On macOS ⌃N and ⌃P move the cursor down and up too, as VS Code binds them under the same `inQuickOpen` ([`quickOpenSelectNext` and `quickOpenSelectPrevious`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/workbench/browser/actions/quickAccessActions.ts#L245-L279)); the footer names ↑ and ↓.
   Space is the same under `inQuickOpen && quickOpenCanPickMany`, where the open provider takes ticked rows: what is picked is never a name that holds a space, so Space ticks the row under the cursor and types nothing, while the space that ends the `ns ` prefix is still typed, since the input resolves to the provider with no prefix until it is.
 - **A keybindings editor**, which shows conflicts and the source of every binding, is later (7.2).
-- **Keymaps** are to ship as contributions (5.4): Default (VS Code-like) and k9s (`:` mode on bare `:` in `listFocus`); none is built yet, and the core's `list.*` bindings already take vim's `j`, `k` and `⇧G` (4.4).
+- **Keymaps** are to ship with Twigo: Default (VS Code-like) and k9s (`:` mode on bare `:` in `listFocus`); none is built yet, and the core's `list.*` bindings already take vim's `j`, `k` and `⇧G` (4.4).
 - **macOS native menu accelerators** come from the same table.
   The OS consumes them before the webview does.
   An accelerator names a key, and muda 0.22.2 turns the name into the character a US keyboard types there (`code_key_equivalent`) for the menu item's key equivalent.
@@ -3089,143 +3083,57 @@ interface Command extends CommandDescriptor {
   Not verified on a real press: that AppKit matches a menu item in the ⌘ layer.
 - **Shortcuts the webview reserves** (for example ⌘Q, ⌘H, ⌘M, and some ⌘⌥ combinations on WebKitGTK) are documented and refused in the editor.
 
-### 5.3 Extension runtime (D3, D4)
+### 5.3 Extensions (D3, D4)
 
-Four tiers.
-An extension uses only the tiers it needs.
-Every tier is declared in the manifest and granted at install time.
+An extension tells Twigo about the kinds of one product: where they stand in the side bar, how a list's row is doing, and what an object's page says first.
+It is a folder of declarations in `~/.config/twigo/extensions`, and what it has to compute is a CEL expression.
+[Writing an extension](extensions.md) is the format's reference; this section is how the core uses it ([decision](decisions/extensions.md)).
 
-| Tier                   | What                                                                                                                                         | Isolation                                                                                                                                                                                                      | Ships                               |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| **0: manifest**        | Contributions as data: commands, menus, keybindings, settings schema, themes, keymaps, CRD schemas and snippets, declarative views and forms | Nothing executes.                                                                                                                                                                                              | Last in 7.2 (D14), private at first |
-| **1: WASM component**  | Logic: cluster and credential providers, command handlers, data providers for trees and tables, form submit handlers, resource actions       | wasmtime, one store per extension. No ambient authority. Fuel or epoch limits for CPU and a `ResourceLimiter` for memory. Every import is checked against grants.                                              | Last in 7.2 (D14), private at first |
-| **2: sandboxed frame** | Views that cannot be declared (charts, wizards with custom widgets)                                                                          | `<iframe sandbox="allow-scripts">` (no `allow-same-origin`) served from `twigo-ext://<id>/` with a deny-by-default CSP. postMessage only to the host frame, which relays to that extension's tier-1 component. | After tiers 0 and 1                 |
-| **3: native process**  | k9s-style actions (shell, kubectl), MCP or LSP servers, helpers that must be native                                                          | None beyond the user's rights: shown as such and started only after explicit consent. Binaries are declared per OS with URL and SHA-256. Their cluster access goes through the policy proxy (6.4).             | After tiers 0 and 1                 |
+- **Data, never code.**
+  An extension has nothing to be granted: the core makes every read, words every line and draws every part, and an expression sees only what the core hands it.
+  What one cannot say is a contribution the core does not have yet, and is added to the format for everyone.
+- **The folder is the only state.**
+  A folder that is there is in use, and there is no switch beside it, since an extension only shows.
+  `twigo_core::extensions` reads the folder as the core starts and follows it with the one watch of the files a person writes (`twigo_kube::files`), on the thread `extensions watch` under the supervisor.
+  A file that did not change keeps the extension it gave, so nothing that holds it is computed again.
+  A file, a folder or the end of a link that is gone is waited out for 2 s, as `settings.json` is (4.8), so a checkout of dotfiles takes nothing away.
+- **Read whole or not at all.**
+  `twigo-extension` reads the lowest Twigo first, so an older one says which it needs instead of a list of unknown fields; then the shape, with the line of a fault; then it compiles every expression and checks each name it uses, with the fault's place in the file.
+  A file with a fault is not used, and the Extensions page says why.
+- **One set, handed down.**
+  The extensions in use are one value, which the core owns and hands to a list and an open object, which follow its changes, and to an agent's call.
+  Nothing below the core looks it up.
+- **Who wins.**
+  An extension may speak of a kind that the core or another one describes.
+  What is a list adds up; what has one answer, the place, the health and the sentence, is the core's where it has one and else the first extension's by name.
+- **No Secret.**
+  One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
+  `twigo-extension` shows them the `release` of a ConfigMap that Helm keeps one in as its size, as every view does (3.6).
+- **Bounds.**
+  Expressions have 100 ms of their thread's time for a page together and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
+  The time is looked at between expressions and between a comprehension's steps, so one slow call runs to its end.
+  They bound the time, not the memory: expressions that keep doubling a string took 1 GB before a page's deadline stopped them ([decision](decisions/extensions.md)).
 
-Why WASM in the core rather than a Node host or a worker in the webview:
+### 5.4 What an extension says, and where it goes
 
-- Credentials and cluster access stay in Rust.
-- Extension tools serve the MCP server even while the webview reloads.
-- Port-forward and provider tasks do not depend on the UI's lifecycle.
-- A Node host "has the same permissions as VS Code itself": that is how plugin stores get malware.
+| Contribution            | What it is evaluated over                                         | Where the core takes it                                                                                                                                 |
+| ----------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`                 | Nothing: a caption and a title                                    | The side bar's rows, a list's title and quick access (4.1), in the webview, from `extensions_watch`                                                     |
+| `health`                | The row's printed cells, since lists are kept as Table rows (3.3) | The Health column, its order and its counts, as a rule of the query view (3.4)                                                                          |
+| `conditions`            | Nothing: two lists of types                                       | Which conditions of the page are news, beside the core's own                                                                                            |
+| `reads`                 | Nothing: a resource each                                          | Lists the object's page follows while it is open, as a describer's own needs (3.6)                                                                      |
+| `variables`, `overview` | The object, the lists read and the time                           | The page's sentence, vitals, findings and sections, after the describer's or before the generic ones (4.3), for the window and for an agent alike (6.6) |
 
-Costs, and how they are handled:
+- **A failure stays in its place.**
+  The expressions of an extension that fail on an object are one warning finding, a line each with the place in the file and the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list says how many and why.
+  A rule that ran out of its budget is not asked again for that list until the extension changes.
+- **Another version of the kind** than those its expressions were written for gets the page Twigo has without the extension, whose Summary, or Metadata where the core describes the kind, says so, and no health.
+- **An agent** gets what the object's page shows, evaluated over the object and lists as they are masked for it, the credentials in their texts too (6.6), so an expression cannot carry a value past the masks.
 
-- Authoring: Rust is first-class.
-  TypeScript works through jco/componentize-js (larger components).
-  Go works through TinyGo.
-  HTTP and kube calls are host imports, so a weak guest `net` stack does not matter.
-- Debugging: a dev mode with hot reload, host-side logging per extension, and a fixture cluster.
-- WASI 0.3 async is new.
-  The API is shaped so the host drives async I/O through imports: the guest calls `kube.request` and the host awaits it.
-
-**API stability, from Zed.**
-
-- The WIT package is `twigo:extension@<major.minor>`, with one directory per API version.
-  The host keeps every old binding, and an extension binds to the version named in its manifest.
-- Until 1.0 the whole API is `0.x` and unstable.
-  Release builds load an unstable-API extension only when settings or the policy file allowlist it, and each entry is bound to a publisher key that the package signature must match.
-  The core names no extension; the fixture is built in.
-  After 1.0, new APIs start as proposals enabled only in dev builds, as VS Code's `enabledApiProposals`.
-- Host UI libraries (React, Radix) are never part of the API.
-- A fixture extension in `extensions/` exercises every contribution point in CI.
-
-Illustrative WIT (shape, not final):
-
-```wit
-package twigo:extension@0.1.0;
-
-interface types {
-  record cluster { id: string, name: string, server: string, ca-data: option<list<u8>>,
-                   labels: list<tuple<string, string>>, read-only: option<bool> }
-  record token-cred { token: string, expires-at: option<u64> }
-  record cert-cred { cert-pem: string, key-pem: string, expires-at: option<u64> }
-  variant credential { token(token-cred), client-cert(cert-cred) }   // stays in Rust
-  record resolved { credential: credential, ca-data: option<list<u8>> }   // the CA too, where only the credential's source holds it
-  record http-request { method: string, url: string, headers: list<tuple<string, string>>, body: option<list<u8>> }
-  record http-response { status: u16, headers: list<tuple<string, string>>, body: list<u8> }
-}
-
-interface host-http    { fetch: func(req: http-request) -> result<http-response, string>; }        // hosts grant; never a catalog API server
-interface host-kube    { request: func(context: string, req: http-request) -> result<http-response, string>; } // contexts + resources + verbs grant; passes the policy layer
-interface host-auth    { oauth-loopback: func(cfg: string) -> result<string, string>; }             // host runs RFC 8252 flow, keeps refresh token in keychain
-interface host-secrets { get: func(key: string) -> option<string>; set: func(key: string, v: string); }  // own namespace
-interface host-ui      { notify: func(level: string, msg: string); quick-pick: func(items: list<string>) -> option<u32>; progress: func(id: string, pct: u8, msg: string); }
-
-interface cluster-provider {
-  list-clusters: func() -> result<list<cluster>, string>;
-  resolve-credential: func(cluster-id: string) -> result<resolved, string>;
-}
-interface handlers {
-  execute-command: func(id: string, args-json: string) -> result<string, string>;
-  provide-rows: func(view: string, parent: option<string>) -> result<string, string>;    // tree/table data
-  submit-form: func(form: string, values-json: string) -> result<string, string>;
-}
-
-world extension {
-  import host-http; import host-kube; import host-auth; import host-secrets; import host-ui;
-  export cluster-provider; export handlers;     // SDK supplies "unsupported" defaults
-}
-```
-
-### 5.4 Manifest and contribution points
-
-```jsonc
-// extension.json of a Cluster API provider
-{
-  "id": "twigo.capi",
-  "version": "0.1.0",
-  "engines": { "twigo": "^0.1.0", "api": "0.1" },
-  "component": "capi.wasm",
-  "capabilities": {
-    // "chosen": contexts the person picks; "provided": contexts the extension lists
-    "kube": [
-      { "contexts": "chosen", "resources": ["clusters.cluster.x-k8s.io"], "verbs": ["list", "create"] },
-      { "contexts": "chosen", "resources": ["secrets"], "verbs": ["get"] }, // a grant of its own (5.6)
-    ],
-  },
-  "contributes": {
-    "clusterProviders": [{ "id": "capi", "title": "Cluster API", "icon": "capi.svg", "create": "capi.createCluster" }],
-    "commands": [{ "id": "capi.createCluster", "title": "Create cluster", "category": "Cluster API" }],
-    "forms": [{ "id": "capi.createCluster", "schema": "forms/create-cluster.schema.json" }],
-    "configuration": { "capi.namespace": { "type": "string" } },
-  },
-}
-```
-
-Contribution points, with the activation each implies.
-Contributions imply their activation events, as VS Code ≥ 1.74 does; `*` is forbidden.
-
-| Point                                         | Purpose                                                                                                 | Activates on                |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `commands`, `menus`, `keybindings`, `keymaps` | Actions anywhere in the UI                                                                              | `onCommand:<id>`            |
-| `configuration`                               | Settings schema, rendered in the settings UI                                                            | —                           |
-| `places`, `views`                             | Rows of the side bar (4.1), and the pages they open: declarative trees, tables and forms; tier-2 frames | `onView:<id>`               |
-| `resourceSections`                            | Declarative sections on a GVK's Overview (fields, table, conditions, links; 4.3)                        | `onResource:<group>/<kind>` |
-| `columns`                                     | JSONPath columns for a GVK (turns on projection, 3.3)                                                   | —                           |
-| `actions`                                     | k9s-style shell or kubectl actions with `scopes`, `confirm`, `dangerous`, `inputs` (tier 3, v1.x)       | —                           |
-| `clusterProviders`                            | Catalog source, credential minting, lifecycle (create, delete, upgrade)                                 | `onClusterProvider:<id>`    |
-| `mcpServers`                                  | MCP servers re-exposed through Twigo's MCP gateway, auth kept in Rust (6.6, v1.x)                       | first `tools/list`          |
-| `crdSchemas`, `snippets`                      | YAML editor help for CRDs the cluster's OpenAPI describes poorly                                        | —                           |
-| `themes`, `iconThemes`                        | Look                                                                                                    | —                           |
-| `uriHandlers`                                 | `twigo://ext/<id>/…` deep links (for example SSO callbacks)                                             | `onUri`                     |
-
-**Resource sections** are evaluated in Rust by the JSONPath evaluator of custom columns (3.3), so they reach the drawer, the Overview and MCP alike.
-A section takes over a core one only by naming its id in `replaces`, and its header names the extension; two extensions replacing one section is an error shown on both.
-
-**Actions** keep k9s's format and fix its injection flaw:
-
-- Values pass as positional arguments (`sh -c '<script>' sh "$1" "$2"`).
-  kubectl templates are split into arguments before rendering.
-- They run as tier-3 processes after consent.
-  Their `KUBECONFIG` is the policy proxy's, so their cluster access obeys the context's mode.
-  `mutates: true` hides an action in read-only contexts.
-- An importer reads an existing k9s `plugins.yaml` and maps its variables onto safe arguments (v1.x).
-
-### 5.5 Catalog and the "Create cluster" provider
+### 5.5 The catalog of contexts
 
 - **Catalog entities** follow Lens's model: an ID, a name, a source, labels and tags, an icon or colour, a status (phase, reason), and a connection.
-  The core's kubeconfig source gives each context its name, colour, file, server, access, namespace and problem so far (`Context` in `twigo-ipc`); the rest comes with providers.
+  The core's kubeconfig source gives each context its name, colour, file, server, access, namespace and problem so far (`Context` in `twigo-ipc`); the rest comes with further sources.
 - **Sources.**
   - The core ships one: kubeconfig files, as kubectl reads them, and folders the user adds (M3).
     - The files `KUBECONFIG` lists, as the login shell sets it (6.1), else `~/.kube/config`, merged by kubectl's rules: the first file to define a name wins ([research](research/state.md)).
@@ -3246,60 +3154,14 @@ A section takes over a core one only by naming its id in `replaces`, and its hea
     - The explicit mode keeps development, tests and the bench off real clusters: in debug and bench builds `TWIGO_KUBECONFIG` replaces every source, and only its `kind-*` and `kwok-*` contexts count.
   - The webview follows the catalog through `contexts_watch`, which answers once the sources have been read, after the login shell's environment.
     Each context says the file that defines it, from `~` under the home directory, and its cluster's URL with only scheme, host and port, so no credential written into the URL reaches the webview.
-  - Each extension's `clusterProviders` is a further source.
+  - A cluster behind an object, such as a Cluster API `Cluster`, is to be a further source, opened from that object with the access it leads to (7.2).
+    What the access comes from is read by the core, kept in memory and never written to a kubeconfig file, unlike Lens and Headlamp.
   - Later: Cluster Inventory `ClusterProfile` (SIG Multicluster, alpha).
-- **Connection** is to be either
-  - `KubeconfigRef { file, context }`, or
-  - `Provider { provider, clusterId, server, caData }`, whose credentials come from the provider's `resolve-credential`.
-    The token or certificate stays in Rust, is cached until 60 s before it expires, and is refreshed on 401.
-  - Unlike Lens and Headlamp, **providers never write kubeconfig files**.
-    "Export to kubeconfig" is an explicit command, and writes an exec entry for the provider's own CLI.
 - **Metadata from kubeconfig** `extensions` (name `twigo`): `color`, `tags`, `readOnly`, `environment`, `order`.
   Twigo reads it and never writes it.
   Each field is read on its own, so a value Twigo does not know drops only that field; `readOnly` alone reads anything but `false` as a lock, and `environment` counts only as Production or Staging, which tighten (6.4).
   Contexts with an `order` come first, lowest first, then the rest, each group by name.
   `tags` comes with the catalog's views.
-- **The generic "Add cluster…" command.**
-  Its picker lists "Import kubeconfig…" plus every provider's `create` command.
-  The form is a declarative JSON-Schema form.
-  Submit goes to the provider's handler, which reports progress, and the new cluster appears in the catalog once the provider lists it.
-  The core knows nothing about any provider.
-
-**A Cluster API provider, end to end, as a test of the model:**
-
-1. The person picks the contexts of their management clusters, and the `kube` grant covers those alone.
-   What the extension asks through `host-kube` goes out as that context's user, so it has no sign-in of its own.
-2. `list-clusters` lists the `Cluster` objects there, and takes each one's server from `spec.controlPlaneEndpoint` ([cluster_types.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/api/core/v1beta2/cluster_types.go#L490-L492)).
-3. `resolve-credential` reads the cluster's `<name>-kubeconfig` Secret, as `clusterctl get kubeconfig` does ([workload_cluster.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/cmd/clusterctl/client/cluster/workload_cluster.go#L46-L61)), and returns the credential and the CA in it.
-   Every control plane provider has to write that Secret ([contract](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/docs/book/src/developer/providers/contracts/control-plane.md#cluster-kubeconfig-management)), so the extension needs to know none of them.
-   The certificate Cluster API's own helper puts there is an administrator's, of `system:masters` ([kubeconfig.go](https://github.com/kubernetes-sigs/cluster-api/blob/v1.15.1/util/kubeconfig/kubeconfig.go#L57-L62)); as nothing marks the context, it opens `guarded`, and its first write asks what it is (6.4).
-4. "Cluster API: Create cluster" is a tier-0 form whose submit, in tier 1, creates a `Cluster` from a `ClusterClass`.
-   That is a write to the management cluster through `host-kube`, so it passes that context's policy layer (6.4).
-5. Nothing of Cluster API lives in the core.
-
-**A hosted platform's provider** differs in where it signs in and what it asks:
-
-- Sign-in uses the host's `oauth-loopback` (RFC 8252).
-  The refresh token goes to the keychain under the extension's namespace, which the `secrets` capability gives and which is not Kubernetes Secrets.
-- `list-clusters` calls the platform's API, which is in the extension's `http` grant.
-- `resolve-credential` mints a short-lived cluster token, by an RFC 8693 exchange for example.
-- The platform's remote MCP server is declared under `mcpServers` and re-exposed through Twigo's MCP gateway (v1.x).
-  The provider's auth stays in Rust.
-
-### 5.6 Distribution and trust
-
-- **The registry** is an index repository.
-  CI builds every package from its tagged source, as `zed-industries/extensions` does.
-- Packages are signed (minisign or Sigstore) and verified against their SHA-256 at install.
-- Users and policy can add registries (a company's own, for example) and allowlists.
-  The core ships no proprietary registry.
-- **Install** shows the requested capabilities in plain words, for example "read Secrets in the contexts you choose" or "talk to api.example.com".
-  Kubernetes `secrets` are never covered by a wildcard: reading them is a separately named grant.
-  The user grants them, and they can be narrowed or revoked later in the extension's page.
-- **Updates** keep the grants.
-  A new capability triggers a new prompt.
-- **Built-in first-party extensions** live in `extensions/`: the fixture extension, the Cluster API provider, and later Flux, Argo CD, cert-manager and NATS.
-  They use the public API only, so the API is proven before third parties rely on it.
 
 ## 6. Auth, security and read-only enforcement
 
@@ -3320,7 +3182,7 @@ That is why `aws`, `gke-gcloud-auth-plugin` and `kubelogin` "are not found" in L
     Each form was run on fish 4.9.3, nushell 0.116.1, xonsh 0.25.0 and pwsh 7.6.9 (Docker, 2026-11-01), with tracing on where the shell has it.
   - If the shell runs but the binary prints nothing, the shell runs `/bin/sh -c 'set +x; printf %s%s "$1" "$2"; /usr/bin/env -0; printf %s%s "$1" "$2"' sh <head> <tail>` instead, `set +x` because bash as `/bin/sh` traces when an exported `SHELLOPTS` holds `xtrace`.
     Both runs share the one 10 s timeout.
-- **The result** is an `Arc<ShellEnv>` applied to every child process: exec plugins, terminals, tier-3 processes, agents.
+- **The result** is an `Arc<ShellEnv>` applied to every child process: exec plugins, terminals, agents.
   Twigo never calls `set_var` on its own process while it has other threads, which is unsafe.
   Before that `main()` sets at most one variable, for WebKitGTK on Linux (6.7), which the login shell and these children never get (`twigo_env::hide`).
 - **The core reads `KUBECONFIG` and the proxy variables from `ShellEnv` explicitly**, in the catalog and in the connector, and `PATH`, `HOME` and `KUBERC` for the exec plugins and kuberc's policy (6.2).
@@ -3494,8 +3356,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 - The policy check is a tower layer at the top of every actor's kube clients (3.2), above their credential and the stream counter, so a request it stops runs no plugin and takes no stream.
   A second check sits just above the socket, below all a request waits for: a mode can change meanwhile, and a relock has to reach a request already waiting.
-  The UI, extensions (via `host-kube`) and the MCP server have no other way to reach a cluster, so they cannot get around it.
-  `host-http` refuses any host and port that belongs to a catalog API server.
+  The UI and the MCP server have no other way to reach a cluster, so they cannot get around it.
 - `authorize(context, attributes, actor)` runs before the request leaves the process.
   The attributes are a verb, resource, subresource, namespace, name and class, read from a request as the API server reads it ([`NewRequestInfo`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/request/requestinfo.go#L127-L274)), `%2F` decoded, or from what a command says it will do.
 - The frontend only displays the lock.
@@ -3524,7 +3385,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     - the UI, which masks values until the user reveals them, and whose Helm view reads through its own clients, as the list of Secrets reads them, the metadata of the release Secrets by `owner=helm`, and, with one `GET` each, the whole Secrets it decodes: each listed release's newest revision, the revision an open release shows and, where it shows an older one, the newest, each revision History shows and a comparison's two; `read-only` shows releases, and no audit line is written for the reads, as for any read by the UI;
     - terminals, which read Secrets without a Reveal confirmation on purpose, since they are the user's own shell;
     - an MCP client, whose own clients pass no read of Secrets in any mode but the `get` or `list` the core makes for it and masks before the agent sees it (below);
-    - a principal that comes later, by the rule it comes with, and its rows in the gate's table ([decision](decisions/policy-names-what-exists.md)): `helm`, whose release storage is Secrets, stays the actor of its CLI (7.2), as a read by Twigo's own view as that actor would write an audit line for every page, watch and `GET` and tell the cluster's audit log that the CLI made them; extensions read Secrets only with the named `secrets` grant.
+    - a principal that comes later, by the rule it comes with, and its rows in the gate's table ([decision](decisions/policy-names-what-exists.md)): `helm`, whose release storage is Secrets, stays the actor of its CLI (7.2), as a read by Twigo's own view as that actor would write an audit line for every page, watch and `GET` and tell the cluster's audit log that the CLI made them.
   - forward: `pods/portforward`, and GET without `Upgrade` on `pods/*/proxy` and `services/*/proxy`;
   - exec: `pods/exec`, `pods/attach`, every `nodes/*/proxy` request (it reaches the kubelet, including its exec), and any other request that carries an `Upgrade` header or uses a proxy subresource.
     A `CONNECT` counts too, and so does a path with an empty, `.` or `..` segment, which a server or a proxy in front of it may clean into another.
@@ -3539,7 +3400,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   Confirmations, typed context names and diffs belong to the commands above the layer, because at the HTTP level a scale is one PATCH and a drain is many requests.
 
 - **Actors.**
-  Each actor, the UI, a terminal and an MCP client, and later `helm`, an extension and an agent session, gets its own two kube clients, which carry its policy layer over the context's two shared hyper-util clients and the context's stream counter (3.2).
+  Each actor, the UI, a terminal and an MCP client, and later `helm` and an agent session, gets its own two kube clients, which carry its policy layer over the context's two shared hyper-util clients and the context's stream counter (3.2).
   Every actor's are one type, `twigo_kube::client::Clients`: `Clients::actor` makes another actor's from any of them, with the build and cluster of the clients it came from, and each takes its streams and sessions in its own actor's share of the budget.
   The hub, commands' plans and discovery use the UI's, and a plan's run the UI's for its plan's writes (`Clients::planned`).
   A hyper-util client clone shares its pool, so every actor uses the same HTTP/2 connection, and the layer knows who is asking without per-call plumbing.
@@ -3563,7 +3424,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     `<id>` is `[a-z0-9]+`, from the context's name and its connection, so kubectl's discovery cache, a directory per server URL, never answers for another context or for another cluster the name moves to ([`computeDiscoverCacheDir`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L514-L522)).
   - A token is 32 random bytes, one per process and context, kept only by its SHA-256 digest.
     It maps to the process, its context and the context's connection when it was given, the page that may ask, and the process's label; nothing writes it to stderr or the audit log.
-    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the UI's gate is for the core's own requests and lets a write through only for a plan a person confirmed, or the apply preview's dry run that it takes for one; `helm` and agent sessions get one when they come, an MCP client never, as it reads only through clients of its own that its grants bound, nor an extension, which reaches clusters through `host-kube`.
+    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the UI's gate is for the core's own requests and lets a write through only for a plan a person confirmed, or the apply preview's dry run that it takes for one; `helm` and agent sessions get one when they come, an MCP client never, as it reads only through clients of its own that its grants bound, nor an extension, which runs no code (5.3).
   - What a request meets, in order: a `Host` other than the endpoint's or any `Origin`, `403`, as kubectl proxy guards against DNS rebinding; no token, an unknown one or another context's path prefix, `401`; an empty, `.` or `..` segment, `400`; a context that names another cluster than when the token was given, `403`, so a token never reaches the new one; an `Upgrade` header on anything but an upgrade (below), `400`; then the gate's decision.
     Every refusal is a Kubernetes `Status` whose message starts with `Twigo: `, in the gate's words where the gate refused, which kubectl prints.
     Nothing goes out once the process's handle has dropped: every send races the process's end, the read of the APIService that says whether a dry run is one and the reads an ask makes to show what a request would do included, so a request accepted before it, its body still coming or its ask answered at that moment, gets a `403` instead of the server's answer, and no ask is shown for a process that has ended.
@@ -3614,7 +3475,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 - **What the proxy does not cover.**
   It guards against accidents, not against a determined process.
   - Any process running as the user can still read `~/.kube/config` or pass `--kubeconfig`.
-    That includes tier-3 processes, agents and terminals.
+    That includes agents and terminals.
   - The terminal of a `read-write` context from the user's kubeconfig uses real credentials by design: it is the user's own shell, like any terminal app (4.6).
   - A user's kuberc, `$KUBERC` or else `~/.kube/kuberc`, can default any flag of a kubectl command, `--kubeconfig`, `--context` and `--server` included, as kubectl checks only a flag's form there ([`applyOverrides`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L166-L223)), so kubectl in a proxy terminal can go to a cluster with the user's own credentials; `KUBERC=off` turns kuberc off, as `KUBECTL_KUBERC=false` did up to kubectl 1.37.
     Its policy for credential plugins binds Twigo's own plugins too (6.2), and kubectl in a terminal enforces it itself.
@@ -3987,7 +3848,7 @@ Guaranteed, and held by the test below:
   kubectl's last-applied annotation, the object as last applied, is dropped from a Secret, from a ConfigMap that holds a release and from an object whose group is not Kubernetes's own (below).
   The copies other tools keep are each their size in an object of any kind (`twigo_redact::mask_for_agent`): wrangler's `objectset.rio.cattle.io/applied`, which k3s and RKE2 write on what they apply from their manifests directory ([controller.go](https://github.com/k3s-io/k3s/blob/v1.34.1%2Bk3s1/pkg/deploy/controller.go#L254)), the object's JSON with each string cut to 64 bytes, gzipped, in base64 ([desiredset_compare.go](https://github.com/rancher/wrangler/blob/v3.2.3/pkg/apply/desiredset_compare.go#L350-L399)); kapp's `kapp.k14s.io/original`, the object as compact JSON ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.64.2/pkg/kapp/diff/resource_with_history.go#L75-L92)); and kapp's `kapp.k14s.io/original-diff` and `kapp.k14s.io/original-diff-full`, the diffs of its last change, which kapp v0.20.0 still wrote ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.20.0/pkg/kapp/diff/resource_with_history.go#L74-L83)).
 - **What `describe` says.**
-  It builds its overview of the object as `get` masks it, and shows a Secret's keys with their sizes alone.
+  It builds its overview of the object with what is above masked, and shows a Secret's keys with their sizes alone.
 
 Best effort:
 
@@ -4002,7 +3863,10 @@ Best effort:
 
 **A scan for credentials.**
 
-- After the masking above, each read's answer ends as JSON, and the cap scans each of its strings, whatever field holds it, for credentials by their format, a list's items from the end it keeps and none past the first that does not fit, and masks each it finds as its size, `<N bytes>`, which the call's audit line counts in `masked` (`twigo_redact::mask_credentials`, `crates/twigo-core/src/agent/scan.rs`).
+- After the masking above, each read's answer ends as JSON, and the cap scans each of its strings, whatever field holds it, for credentials by their format, a list's items from the end it keeps and none past the first that does not fit, and masks each it finds as its size, `<N bytes>`, which the call's audit line counts in `masked` (`twigo_redact::mask_credentials`, `crates/twigo-core/src/agent/cap.rs`).
+  The scan knows a header's value only by the name beside it, which `get`'s `fields`, a describer and an expression can each part it from, so the object that `get` or a draft reads is scanned whole first (`twigo_redact::for_agent`), and so is what an extension's expressions see (`Kind::page` of `twigo-extension`).
+  A describer reads the object as it is, since it measures values and compares revisions, and the headers' values that the object and what is read beside it hold are masked in what it says (`twigo_redact::HeaderValues`).
+  The scan of the answer leaves the masks that are there.
   It is a net under that masking, for formats whose false positives are rare: a PEM block, to its footer or to the text's end, and one in base64, to the end of its line, as a kubeconfig's certificate and key data and a webhook's `caBundle` hold it; a JWT, such as a ServiceAccount's token; an AWS access key id; GitHub's, GitLab's, Slack's, Google's, OpenAI's and Anthropic's tokens by their prefixes, and a Slack webhook's path, as gitleaks reads them ([gitleaks.toml](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml)); the value of an `Authorization`, `X-Api-Key` or `X-Auth-Token` header, as Headlamp's AI assistant masks it ([redactSecrets.ts](https://github.com/headlamp-k8s/plugins/blob/ai-assistant-0.5.0-alpha/ai-assistant/packages/ai-common/src/security/redactSecrets.ts#L86-L100)), in these shapes: its JSON string after its name, alone or first in a list as Go's `http.Header` marshals it, and the same escaped inside a JSON string; its string after its name in a Python dict's repr; after its name and a `:` or `=` on one line, inside its quotes or else to the line's end, as an HTTP header, logfmt or Go's `%v` of a header writes it; and the `value` beside its `name`, as a probe's `httpHeaders` hold it ([types.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/api/core/v1/types.go#L2810-L2816)), in any object of an answer and in JSON text that writes the `name` first; and a URL's `user:password` ([RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.1)), to the last `@` before its authority ends at `/`, `?` or `#`, as Go's `net/url` takes it ([url.go](https://github.com/golang/go/blob/go1.25.5/src/net/url/url.go#L592-L593)), so that a password with an `@` is masked whole, and with no `"`, so that it ends with the JSON string it is in, while a password written raw keeps its braces and brackets: in text that is no JSON, such as `[http://a:b],[me@example.com]`, it runs on to a later `@`.
 - It leaves out what false positives are common for: a value by its key's name, as Headlamp's `password: …`, which a scan of each text alone cannot see where an object keeps the key and the value apart, and which would mask names such as `passwordSecretRef`; OpenAI's `sk-` by its prefix alone, with which Kubernetes names can start; an AWS secret access key, which has no prefix; and a string by its entropy, as digests, uids and resource versions have.
   A map's keys are not scanned, a PEM block that a log prints over several lines keeps its body, as each line is a text of its own, and one in base64 wrapped over several lines keeps its lines after the first.
@@ -4088,21 +3952,10 @@ Best effort:
 
 - It serves MCP as the app does, at the place `twigo_mcp::endpoint` gives its own identifier, `io.twigo.devhost`, or at `TWIGO_DEVHOST_MCP`, and its snippets run `twigo-devhost mcp --client <id>`, the shim for that socket, so an agent connected in the browser mode reads through the host (2.1).
 
-**v1.x: the MCP gateway for extension servers.**
-
-- MCP servers contributed by extensions are re-exposed through Twigo's own endpoint, to every MCP client: external agents and, later, the ACP panel.
-  Provider tokens stay in Rust.
-- It covers remote (`url`) servers.
-  Local stdio servers need tier-3 processes and arrive with them.
-- Grants work per contributed server and per client: `none` (the default), `read` (tools annotated read-only), or `approve` (every call goes to the approval broker).
-  The server's annotations are untrusted unless the user trusts the extension.
-- Every call is audited like Twigo's own.
-  The kube policy layer cannot see what such a server does with its provider's API, and the grant prompt says so.
-
 **Later: the agent panel over ACP** (Agent Client Protocol, used by Zed and JetBrains).
 
 - Twigo runs an agent the user already has (Claude Code, Codex, Gemini CLI) as a process, after consent.
-  - It passes the agent its own MCP endpoint, which includes the gateway's tools.
+  - It passes the agent its own MCP endpoint.
   - Twigo shows the agent's permission requests in its own UI.
 - **Honest limit.**
   Twigo's policy binds Twigo's tools.
@@ -4112,7 +3965,7 @@ Best effort:
   - the agent can still read `~/.kube/config` or pass `--kubeconfig`.
     The panel says so: this is a mitigation, not a boundary.
 - **Untrusted content.**
-  Once an agent session has read untrusted content, every write, exec-class request, `secret-read` and gateway call of it through the policy proxy needs a fresh approval for that call, in any mode (after Meta's "Rule of Two", 6.4).
+  Once an agent session has read untrusted content, every write, exec-class request and `secret-read` of it through the policy proxy needs a fresh approval for that call, in any mode (after Meta's "Rule of Two", 6.4).
 - Twigo has no LLM client and stores no model keys (D5).
 
 ### 6.7 Webview and supply chain
@@ -4133,7 +3986,6 @@ Best effort:
 - **Navigation.**
   The window's navigation handler refuses every URL but the bundle's origin, `tauri://localhost` (`http://tauri.localhost` on Windows), and in a development build the dev server's, and logs the scheme and host of each refusal.
   Links open outside through `url_open`, so nothing in the app navigates the page.
-  Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
 - **The development transport.**
   `apps/desktop/src/main.tsx` imports the socket backend only under `import.meta.env.DEV` and `import.meta.env.MODE === "browser"`, which Vite replaces with constants, so a release bundle holds no socket backend, no `token.` protocol and no `virtual:twigo-host`, as `release.test.ts` holds.
   A release page that is not inside Tauri shows the start-up failure and no workbench, and a page in the browser mode whose URL has no token, or one that is not 64 hex characters, says so and how to get the URL.
@@ -4141,12 +3993,6 @@ Best effort:
   monaco-editor 0.58.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**
   Tokens, certificates and Secret values never reach it, except for a Secret value the user explicitly reveals.
-- **Tier-2 frames.**
-  - They get an opaque origin and cannot read Tauri's per-run invoke key.
-    The key is all that keeps them out: WebKit gives them the page's message handler, and Tauri cannot tell their requests from the window's on Linux, nor from the app's on either platform.
-  - The M0 spike showed on WebKitGTK and macOS that such a frame invokes nothing, and CI repeats the probe on every Tauri and wry update and weekly ([isolation spike](spikes/tauri-isolation.md)).
-  - No frame gets `allow-same-origin`, and the host relays only data, from messages whose `event.source` is that extension's frame.
-  - The page's CSP has no `frame-src` yet: tier-2 frames need `twigo-ext:` there, and Windows serves custom schemes as `http://<scheme>.localhost` (`https://` with `useHttpsScheme`) and needs that form.
 - **Releases.**
   - A tauri-action matrix builds macOS arm64 and x64, and Linux on ubuntu-22.04, into a draft release with `latest.json`.
   - Signed updater artifacts (minisign, new key).
@@ -4172,12 +4018,13 @@ Best effort:
 | Sessions      | Pod logs, exec and attach, the policy proxy for child processes, the port-forward manager (pod, Service and workload targets, whose pod is taken again when it leaves, port-forward tabs and a row of the side bar with their count, persisted per space), integrated terminal pinned to the space's context |
 | Workbench     | Parts, spaces, quick access with every prefix, command/menu/context-key/keybinding services over a registry of context keys, `settings.json` with layers and policy and `keybindings.json`, edited as files with a schema, notifications, light and dark themes                                              |
 | Metrics, Helm | metrics-server CPU and memory in tables and the node/pod overview; Helm releases **read-only** (list, values, manifest, history, notes), decoded natively from release Secrets; values and Secret objects in manifests are secret-grade (3.6)                                                                |
+| Extensions    | What a person's folder says of a product's kinds: their places, their health and their pages (5.3)                                                                                                                                                                                                           |
 | AI            | The MCP server (6.6): read-only tools under the person's grants, masking and audit, and drafts of a change that an agent makes and the person applies (D15)                                                                                                                                                  |
 | Release       | Auto-update, signing, notarization, the performance budgets checked in CI                                                                                                                                                                                                                                    |
 
 ### 7.2 Later (rough order)
 
-1. **Windows** (D2): WebView2, Authenticode signing, the registry environment, `CREATE_NO_WINDOW` for exec plugins, and the tier-2 frame probe of `bench/ipc` on WebView2.
+1. **Windows** (D2): WebView2, Authenticode signing, the registry environment and `CREATE_NO_WINDOW` for exec plugins.
 2. **More resources and sessions:**
    - multi-context spaces with merged tables;
    - Helm upgrade, rollback, uninstall and install through the `helm` CLI and the policy proxy.
@@ -4190,11 +4037,11 @@ Best effort:
    - a shell on a node.
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-7. **Extensions** (D3, D4), last by D14:
-   - tiers 0 and 1, the WIT API at `0.x` (unstable; release builds load allowlisted IDs only), cluster providers and the fixture extension; private at first, with a Cluster API provider as the first consumer and no public registry yet;
-   - the public extension API: the WIT freezes at `1.0`, plus the registry, tier 2 frames, tier 3 processes (including actions) and the k9s `plugins.yaml` importer;
-   - built-in extensions: Flux, Argo CD, cert-manager, and NATS (D1);
-   - the MCP gateway for remote servers that extensions contribute.
+7. **Extensions** (D4, D14), in four steps, the first of them built:
+   - the format, the person's folder and its page: a kind's place, its health in a list and what its page says (5.3);
+   - relations and actions: the objects one points at, and changes that the core plans and the person confirms;
+   - a cluster behind an object, opened on a click with the access that object leads to, and kept in memory;
+   - a catalogue: one public repository of extensions, which the Extensions page installs from and updates.
 
 ### 7.3 Key risks
 
@@ -4203,12 +4050,10 @@ Best effort:
 | The api connection carries every request and log of a cluster, and watch connections its watches                                | A dead or slow connection stalls what it carries; streams wait once a server's limit is reached | Keep-alive pings; every connection is retired on wake and on a network change that moves its route, and a watch connection alone when its probe fails over HTTP/2, or every one when it fails over HTTP/1.1; one stream counter per context, below every actor, keeps logs, proxied streams and requests within 76 streams of the api connection and watches within 1,000 and what 24 watch connections take, and shows `queued`; the hub reads every stream at once (3.2, [HTTP/2 spike](spikes/http2.md)). |
 | Table watch edge cases: columns only in the first event, conversion fallbacks, aggregated APIs without Table, frozen date cells | Wrong or missing columns                                                                        | Decoder conformance tests against kind 1.33 to 1.37 plus aggregated API fixtures; fall back to metadata columns.                                                                                                                                                                                                                                                                                                                                                                                             |
 | WebKit and WebKitGTK performance (virtualized tables, Monaco, WebGL context loss)                                               | Linux feels slower than macOS                                                                   | The budgets run on macOS for now; the release work brings them to Linux and CI. DOM fallback for xterm; Monaco loads lazily.                                                                                                                                                                                                                                                                                                                                                                                 |
-| Component-model maturity (WASI 0.3 async is new; jco output is large; TinyGo limits)                                            | Extension authoring friction                                                                    | The host drives async through imports; the Rust SDK comes first; TS SDK after the API freeze; the Cluster API provider proves the model before it opens.                                                                                                                                                                                                                                                                                                                                                     |
 | Exec auth diversity: device code, browser, Teleport, Pinniped, SSO chains                                                       | "Can't connect" in the first minute                                                             | A test matrix with EKS, GKE, AKS, kubelogin (all modes) and oidc-login; interactive classification; a line over the view (6.2).                                                                                                                                                                                                                                                                                                                                                                              |
-| Sandboxed-frame IPC isolation on Linux                                                                                          | A malicious tier-2 frame invokes commands                                                       | The M0 spike showed that a sandboxed frame invokes nothing on WebKitGTK and macOS, and CI repeats it on every Tauri and wry update ([isolation spike](spikes/tauri-isolation.md)); frames never get `allow-same-origin`, and the relay passes only data.                                                                                                                                                                                                                                                     |
 | Prompt injection through cluster text; approval fatigue                                                                         | An agent causes a write                                                                         | An agent only reads through Twigo, under the person's grants, and a change it wants is a draft the person applies with its diff (D15); the tools say that cluster text is data; audit.                                                                                                                                                                                                                                                                                                                       |
 | Scope: chasing Lens's list feature by feature                                                                                   | A late, shallow MVP                                                                             | The MVP list above is the contract. Everything else waits for v1.x.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Extension API churn after third parties adopt it                                                                                | Broken extensions (the Lens history)                                                            | `0.x` stays private until 1.0; versioned WIT with every old binding kept; the fixture extension in CI.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Extension format churn after third parties adopt it                                                                             | Broken extensions (the Lens history)                                                            | The format only grows; a file names the lowest Twigo it was written for, and an older one says which it needs; the checker runs each extension over recorded objects.                                                                                                                                                                                                                                                                                                                                        |
 | Corporate networks: proxies, `NO_PROXY`, SOCKS bastions                                                                         | Works at home, fails at work                                                                    | No local proxy in the UI path; our connector picks proxies as kubectl does, `NO_PROXY` included (6.3); live tests through an HTTP CONNECT and a SOCKS5 proxy.                                                                                                                                                                                                                                                                                                                                                |
 | Measuring memory wrongly on macOS                                                                                               | False confidence                                                                                | The bench counts the WebKit processes and judges their resident size, since their footprint misleads (3.8).                                                                                                                                                                                                                                                                                                                                                                                                  |
 
@@ -4234,7 +4079,7 @@ Best effort:
 ## Appendix: references
 
 Facts were checked on 2026-10-31 against sources or docs.
-Versions: kube 5.0.0 and k8s-openapi 0.29 (rechecked on 2026-11-07), Tauri 2.12.5, wasmtime 50, Kubernetes 1.37.
+Versions: kube 5.0.0 and k8s-openapi 0.29 (rechecked on 2026-11-07), Tauri 2.12.5, Kubernetes 1.37.
 
 - kube-rs:
   - https://github.com/kube-rs/kube/tree/5.0.0 (HTTP/1.1 only: `kube-client/Cargo.toml`; exec auth: `kube-client/src/client/auth/mod.rs`; WebSocket protocols: `kube-client/src/client/upgrade.rs`)
@@ -4251,8 +4096,6 @@ Versions: kube 5.0.0 and k8s-openapi 0.29 (rechecked on 2026-11-07), Tauri 2.12.
   - Isolation pattern: https://v2.tauri.app/concept/inter-process-communication/isolation/
 - VS Code:
   - Source: https://github.com/microsoft/vscode/tree/1.144.0/src/vs (`platform/commands`, `platform/actions`, `platform/contextkey`, `platform/keybinding`, `platform/quickinput`, `workbench/services/editor/common/editorResolverService.ts`, `platform/shell/node/shellEnv.ts`)
-  - Extension runtime security: https://code.visualstudio.com/docs/configure/extensions/extension-runtime-security
-- Zed: https://zed.dev/docs/extensions/capabilities, https://github.com/zed-industries/zed/tree/v1.26.2/crates/extension_api/wit
 - Lens:
   - Licensing and login: https://docs.lenshq.io/faq/subscription-and-licensing/
   - Login wall: https://github.com/lensapp/lens/issues/5444

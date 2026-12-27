@@ -5,10 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use twigo_describe::{Controlled, Fact, Found, Input, Printed, describe, withheld};
+use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Replicas, RevisionPods, Section, Span, Tone, Value as Shown,
@@ -24,6 +26,8 @@ struct Recorded {
     #[serde(default)]
     pods: Vec<Controlled>,
 }
+
+const NOW: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
 fn recorded() -> BTreeMap<String, Recorded> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -57,6 +61,9 @@ fn described() -> BTreeMap<String, Overview> {
                 facts: &recorded.facts,
                 pods: &recorded.pods,
                 pods_unread: None,
+                extensions: &Extensions::default(),
+                now: NOW,
+                agent: false,
             });
             (name, overview)
         })
@@ -184,6 +191,9 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
         facts: &[],
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     });
     let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
         panic!("the data block");
@@ -207,6 +217,9 @@ fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_mask
             facts: &[],
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
+            agent: false,
         });
         let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
             panic!("the data block");
@@ -367,7 +380,10 @@ fn the_events_that_say_a_deployments_pods_back_off_are_a_need_of_a_reader_of_its
             .map(|need| need.resource.resource)
             .collect()
     };
-    assert_eq!(resources(twigo_describe::needs(&object)), ["replicasets"]);
+    assert_eq!(
+        resources(twigo_describe::needs(&object, &Extensions::default())),
+        ["replicasets"]
+    );
     assert_eq!(resources(twigo_describe::pod_needs(&object)), ["events"]);
     assert!(twigo_describe::pod_needs(&recorded_object("pod-pending")).is_empty());
 }
@@ -613,6 +629,9 @@ fn a_deployment_whose_replica_sets_are_still_coming_names_none_yet() {
         facts: &[],
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     });
     let shown = ids(&overview);
     assert!(!shown.contains(&"core.pods"), "{shown:?}");
@@ -653,7 +672,7 @@ fn replica_set<'a>(recorded: &'a mut Recorded, revision: &str) -> &'a mut Value 
     let Found::Listed { objects } = &mut recorded.facts[0].found else {
         panic!("listed ReplicaSets");
     };
-    objects
+    Arc::make_mut(objects)
         .iter_mut()
         .find(|rs| {
             rs["metadata"]["ownerReferences"][0]["uid"] == deployment
@@ -1077,7 +1096,7 @@ fn a_crash_beside_pods_of_several_revisions_says_which_are_earlier() {
     let Found::Listed { objects } = &mut recorded.facts[0].found else {
         panic!("listed ReplicaSets");
     };
-    objects.push(third);
+    Arc::make_mut(objects).push(third);
     run(replica_set(&mut recorded, "2"), 2, 2, 2);
     run(replica_set(&mut recorded, "1"), 3, 3, 3);
     let overview = edited_with(recorded, &[failing("rs-3", 5, "CrashLoopBackOff", 5)]);
@@ -1168,6 +1187,9 @@ fn a_workload_whose_pods_were_not_read_says_so_in_its_diagnostics() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: Some("You may not list pods."),
+            extensions: &Extensions::default(),
+            now: NOW,
+            agent: false,
         });
         assert_eq!(
             shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1190,6 +1212,9 @@ fn a_refusal_a_need_already_says_is_not_said_again_as_the_pods_not_read() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: Some(pods_unread),
+            extensions: &Extensions::default(),
+            now: NOW,
+            agent: false,
         })
     };
 
@@ -1229,6 +1254,9 @@ fn a_refusal_only_the_back_off_events_carry_is_still_said_as_the_pods_not_read()
         facts: &recorded.facts,
         pods: &[],
         pods_unread: Some(message),
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     });
     assert_eq!(
         shown(field(&all_fields(&overview, "core.diagnostics"), "Pods")),
@@ -1577,6 +1605,9 @@ fn edited_with(recorded: Recorded, pods: &[Controlled]) -> Overview {
         facts: &recorded.facts,
         pods,
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     })
 }
 
@@ -1603,6 +1634,9 @@ fn edited_from(recorded: Recorded) -> Overview {
         facts: &recorded.facts,
         pods: &recorded.pods,
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     })
 }
 
@@ -1675,7 +1709,7 @@ fn an_ingress_backend_no_ready_pod_serves_is_a_finding() {
     let ingress = edited("ingress", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -1747,7 +1781,7 @@ fn an_ingress_whose_default_backend_alone_is_unserved_tones_its_own_section() {
                 let mut api = objects[0].clone();
                 api["metadata"]["name"] = "api".into();
                 api["spec"]["ports"] = serde_json::json!([{ "port": 80 }]);
-                objects.push(api);
+                Arc::make_mut(objects).push(api);
             }
         }
     });
@@ -2003,7 +2037,7 @@ fn a_backend_no_pod_is_meant_to_serve_is_no_finding() {
     let ingress = edited("ingress", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for object in objects.iter_mut() {
+                for object in Arc::make_mut(objects) {
                     if object["kind"] == "Service" || object["metadata"]["name"] == "web" {
                         object["spec"]["type"] = "ExternalName".into();
                         object["spec"]["externalName"] = "web.example.test".into();
@@ -2036,17 +2070,19 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
             .find(|fact| fact.need.resource.resource == "resourceslices")
             .unwrap();
         fact.found = Found::Listed {
-            objects: (0..12)
-                .flat_map(|pool| {
-                    (0..2).map(move |_| {
-                        serde_json::json!({ "spec": {
+            objects: Arc::new(
+                (0..12)
+                    .flat_map(|pool| {
+                        (0..2).map(move |_| {
+                            serde_json::json!({ "spec": {
                             "driver": "gpu.example.com",
                             "pool": { "name": format!("pool-{pool:02}") },
                             "devices": [{ "name": "a" }, { "name": "b" }, { "name": "c" }],
                         } })
+                        })
                     })
-                })
-                .collect(),
+                    .collect(),
+            ),
         };
         recorded.object["status"]["conditions"][0]["lastHeartbeatTime"] =
             "2026-11-03T10:00:00Z".into();
@@ -2078,7 +2114,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
     assert_eq!(shown(field(&node, "Lease acquired")), "unset");
     assert!(shown(field(&node, "Lease renewed")).starts_with("2026-"));
     let none = lease(Found::Listed {
-        objects: Vec::new(),
+        objects: Arc::default(),
     });
     assert_eq!(shown(field(fields(&none, "core.system"), "Lease")), "none");
     let refused = lease(Found::Unavailable {
@@ -2089,7 +2125,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
         "You may not list them."
     );
     let unset = lease(Found::Listed {
-        objects: vec![serde_json::json!({ "spec": {} })],
+        objects: Arc::new(vec![serde_json::json!({ "spec": {} })]),
     });
     assert_eq!(
         shown(field(fields(&unset, "core.system"), "Lease holder")),
@@ -2671,7 +2707,7 @@ fn a_section_holding_a_finding_names_it_and_a_fold_opens_over_what_diagnostics_d
     let unserved = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -2750,7 +2786,7 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
     let replica_set = recorded.object["metadata"]["ownerReferences"][0]["name"]
         .as_str()
         .unwrap();
-    let [need] = &twigo_describe::needs(&recorded.object)[..] else {
+    let [need] = &twigo_describe::needs(&recorded.object, &Extensions::default())[..] else {
         panic!("one need");
     };
     assert_eq!(
@@ -2772,6 +2808,9 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
             facts: &facts,
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
+            agent: false,
         });
         let owner = overview.header.owner.unwrap();
         (owner.kind, owner.name)
@@ -2795,7 +2834,9 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
         direct(vec![Fact {
             need: need.clone(),
             found: Found::Listed {
-                objects: vec![serde_json::json!({ "metadata": { "name": replica_set } })]
+                objects: Arc::new(vec![
+                    serde_json::json!({ "metadata": { "name": replica_set } })
+                ])
             }
         }]),
         ("ReplicaSet".to_owned(), replica_set.to_owned()),
@@ -2806,7 +2847,9 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
         described["pod-pending"].header.owner.is_none(),
         "a pod that nothing controls"
     );
-    assert!(twigo_describe::needs(&recorded_object("pod-pending")).is_empty());
+    assert!(
+        twigo_describe::needs(&recorded_object("pod-pending"), &Extensions::default()).is_empty()
+    );
     let replica = described["replicaset"].header.owner.as_ref().unwrap();
     assert_eq!(
         (replica.kind.as_str(), replica.name.as_str()),
@@ -2822,7 +2865,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         "apiVersion": "batch/v1", "kind": "Job", "name": "report-29",
         "uid": "job-uid", "controller": true,
     }]);
-    let [need] = &twigo_describe::needs(&recorded.object)[..] else {
+    let [need] = &twigo_describe::needs(&recorded.object, &Extensions::default())[..] else {
         panic!("one need");
     };
     assert_eq!(
@@ -2836,7 +2879,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
     let facts = vec![Fact {
         need: need.clone(),
         found: Found::Listed {
-            objects: vec![serde_json::json!({
+            objects: Arc::new(vec![serde_json::json!({
                 "metadata": {
                     "name": "report-29",
                     "ownerReferences": [{
@@ -2844,7 +2887,7 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
                         "uid": "cron-uid", "controller": true,
                     }],
                 },
-            })],
+            })]),
         },
     }];
     let overview = describe(Input {
@@ -2854,6 +2897,9 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
         facts: &facts,
         pods: &[],
         pods_unread: None,
+        extensions: &Extensions::default(),
+        now: NOW,
+        agent: false,
     });
     let owner = overview.header.owner.unwrap();
     assert_eq!(
@@ -3906,7 +3952,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     let unserved = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             if let Found::Listed { objects } = &mut fact.found {
-                for slice in objects.iter_mut() {
+                for slice in Arc::make_mut(objects) {
                     for endpoint in slice["endpoints"].as_array_mut().into_iter().flatten() {
                         endpoint["conditions"]["ready"] = Value::Bool(false);
                     }
@@ -3926,7 +3972,7 @@ fn a_finding_tones_the_section_that_holds_what_it_says_and_no_other() {
     let bare = edited("service", |recorded| {
         for fact in &mut recorded.facts {
             fact.found = Found::Listed {
-                objects: Vec::new(),
+                objects: Arc::default(),
             };
         }
     });
@@ -4113,6 +4159,9 @@ fn events_say_none_only_once_they_are_listed() {
             facts: &recorded.facts,
             pods: &[],
             pods_unread: None,
+            extensions: &Extensions::default(),
+            now: NOW,
+            agent: false,
         });
         summary(&overview, "core.events")
     };

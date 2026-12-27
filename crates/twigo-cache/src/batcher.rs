@@ -31,11 +31,13 @@
 //! at most [`FIRST_ANSWER`], so that the first order is the true one.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{IpcError, ListBatch, ViewState};
+use twigo_extension::{Extensions, HealthRule};
+use twigo_ipc::{Gvr, IpcError, ListBatch, ViewState};
 
 use crate::flush::{Batches, Running};
 use crate::hub::{Join, Shown, Subscription};
@@ -64,6 +66,30 @@ impl Source for Subscription<Row> {
     fn resolved(&self) -> bool {
         Subscription::resolved(self)
     }
+}
+
+/// The extensions whose rule may tell the health of a list's rows, and whose rows.
+pub struct Extended {
+    pub set: watch::Receiver<Arc<Extensions>>,
+    pub gvr: Gvr,
+}
+
+impl Extended {
+    /// What tells the health of the rows in the set in use, if anything does.
+    pub fn rule(&mut self) -> Option<Arc<HealthRule>> {
+        let set = self.set.borrow_and_update();
+        set.health(&self.gvr.group, &self.gvr.resource, &self.gvr.version)
+    }
+}
+
+/// What a list reads beside its rows, each where it reads any.
+#[derive(Default)]
+pub struct Lent {
+    pub metrics: Option<Opening>,
+    pub join: Option<Join>,
+    pub reasons: Option<Box<dyn Reasons>>,
+    /// Followed: the list takes the rule of each set that comes.
+    pub extended: Option<Extended>,
 }
 
 /// A running list: dropping it ends its task and its subscription.
@@ -95,12 +121,10 @@ impl Batcher {
         item: &'static str,
         source: impl Source,
         spec: Spec,
-        metrics: Option<Opening>,
-        join: Option<Join>,
-        reasons: Option<Box<dyn Reasons>>,
+        lent: Lent,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
-        let run = Run::new(source, spec, metrics, join, reasons);
+        let run = Run::new(source, spec, lent);
         Self {
             running: Running::spawn(item, run, send),
             newest_view: Mutex::new(0),
@@ -167,6 +191,7 @@ struct Run<S> {
     opening: Option<Opening>,
     metrics: Option<Reader>,
     join: Option<Join>,
+    extended: Option<Extended>,
     range: Option<(u32, u32)>,
     reading: bool,
     reshaped: Option<(u32, Shape)>,
@@ -175,13 +200,13 @@ struct Run<S> {
 }
 
 impl<S: Source> Run<S> {
-    fn new(
-        source: S,
-        spec: Spec,
-        opening: Option<Opening>,
-        join: Option<Join>,
-        reasons: Option<Box<dyn Reasons>>,
-    ) -> Self {
+    fn new(source: S, spec: Spec, lent: Lent) -> Self {
+        let Lent {
+            metrics: opening,
+            join,
+            reasons,
+            mut extended,
+        } = lent;
         let mut view = QueryView::new(spec);
         if join.is_some() {
             view.joining();
@@ -189,12 +214,16 @@ impl<S: Source> Run<S> {
         if let Some(reader) = reasons {
             view.reasons_from(reader);
         }
+        if let Some(extended) = &mut extended {
+            view.told_by(extended.rule());
+        }
         Self {
             source,
             view,
             opening,
             metrics: None,
             join,
+            extended,
             range: None,
             reading: false,
             reshaped: None,
@@ -247,6 +276,16 @@ impl<S: Source> Batches for Run<S> {
                 None => std::future::pending().await,
             }
         };
+        let extended = &mut self.extended;
+        let changed = async {
+            match extended {
+                Some(extended) => match extended.set.changed().await {
+                    Ok(()) => extended.rule(),
+                    Err(_) => std::future::pending().await,
+                },
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = held => {
                 if let Some(metrics) = &mut self.metrics {
@@ -256,6 +295,7 @@ impl<S: Source> Batches for Run<S> {
                 self.unanswered = None;
             }
             () = self.view.answered() => {}
+            rule = changed => self.view.told_by(rule),
         }
     }
 
@@ -339,8 +379,9 @@ mod tests {
 
     use crate::flush::FLUSH;
     use serde_json::json;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, watch};
     use tokio::time::{Instant, sleep};
+    use twigo_extension::{Extension, Extensions, testing};
     use twigo_ipc::{ErrorCode, Gvr, ListQuery, Part, PartState, Parts, Sort, ViewState};
     use twigo_kube::client::{Budgets, Clients};
 
@@ -451,9 +492,10 @@ mod tests {
             "list",
             subscription,
             spec,
-            None,
-            None,
-            Some(Box::new(told.clone())),
+            Lent {
+                reasons: Some(Box::new(told.clone())),
+                ..Lent::default()
+            },
             move |batch| sender.send((Instant::now(), batch)).is_ok(),
         );
         let rig = Rig {
@@ -520,15 +562,100 @@ mod tests {
         assert_eq!(told.wanted(), asked);
     }
 
+    fn extension(name: &str, resource: &str, health: &str) -> Arc<Extension> {
+        let kinds = format!(
+            "- group: example.com\n  kind: Widget\n  resource: {resource}\n  versions: [v1]\n  health: {health}"
+        );
+        testing::extension(name, "Widgets", &kinds)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_follows_the_rule_of_the_set_in_use_and_nothing_else_of_it() {
+        let fake = Fake::default();
+        fake.print("example.com", "widgets", &[("Name", "string")], |object| {
+            vec![object["metadata"]["name"].clone()]
+        });
+        fake.add_to("example.com", "widgets", Some("a"), "w1");
+        let (hub, clients) = fake.hub(Budgets::default());
+        let resource = twigo_kinds::Resource {
+            group: "example.com".to_owned(),
+            version: "v1".to_owned(),
+            resource: "widgets".to_owned(),
+            namespaced: true,
+        };
+        let subscription = hub
+            .rows(Query {
+                context: "kind-test".to_owned(),
+                resource,
+                format: RowFormat::Table,
+                namespaces: vec!["a".to_owned()],
+                selectors: Selectors::default(),
+            })
+            .await
+            .unwrap();
+        let gvr = Gvr {
+            group: "example.com".to_owned(),
+            version: "v1".to_owned(),
+            resource: "widgets".to_owned(),
+        };
+        let query = ListQuery {
+            gvr: gvr.clone(),
+            ..pods_query(vec!["a".to_owned()])
+        };
+        let spec = Spec::new("kind-test", &query).unwrap();
+        let widgets = extension("widgets", "widgets", "failing");
+        let (set, followed) = watch::channel(Arc::new(Extensions::new([Arc::clone(&widgets)])));
+        let lent = Lent {
+            extended: Some(Extended { set: followed, gvr }),
+            ..Lent::default()
+        };
+        let mut rig = lent_over((fake, (hub, clients), subscription, spec), lent);
+        rig.batcher.set_window(0, 10, false);
+        let health = |batch: &ListBatch| {
+            let columns = batch.columns.as_ref().expect("the columns");
+            let at = columns.iter().position(|column| column.name == "Health")?;
+            Some(batch.upserts[0].cells[at].clone())
+        };
+        let said = |word: &str| twigo_ipc::Cell::Text(word.to_owned());
+        let (_, first) = rig.until_total(1).await;
+        assert_eq!(health(&first), Some(said("failing")));
+
+        set.send_replace(Arc::new(Extensions::new([
+            widgets,
+            extension("gadgets", "gadgets", "healthy"),
+        ])));
+        sleep(FLUSH * 10).await;
+        assert!(
+            rig.batches.try_recv().is_err(),
+            "another extension's change sends nothing"
+        );
+
+        set.send_replace(Arc::new(Extensions::new([extension(
+            "widgets", "widgets", "finished",
+        )])));
+        let (_, changed) = rig.next().await;
+        rig.batcher.ack(changed.seq);
+        let cells = &changed.upserts[0].cells;
+        assert!(cells.contains(&said("finished")), "{cells:?}");
+
+        set.send_replace(Arc::new(Extensions::default()));
+        let (_, gone) = rig.next().await;
+        assert_eq!(health(&gone), None);
+    }
+
     async fn unwindowed() -> Rig {
         unwindowed_over(subscribed().await)
     }
 
-    fn unwindowed_over(
-        (fake, hub, subscription, spec): (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec),
-    ) -> Rig {
+    type Subscribed = (Fake, (Hub, Arc<Clients>), Subscription<Row>, Spec);
+
+    fn unwindowed_over(subscribed: Subscribed) -> Rig {
+        lent_over(subscribed, Lent::default())
+    }
+
+    fn lent_over((fake, hub, subscription, spec): Subscribed, lent: Lent) -> Rig {
         let (sender, batches) = mpsc::unbounded_channel();
-        let batcher = Batcher::spawn("list", subscription, spec, None, None, None, move |batch| {
+        let batcher = Batcher::spawn("list", subscription, spec, lent, move |batch| {
             sender.send((Instant::now(), batch)).is_ok()
         });
         Rig {
@@ -587,9 +714,10 @@ mod tests {
             "list",
             subscription,
             spec,
-            Some(opening),
-            None,
-            None,
+            Lent {
+                metrics: Some(opening),
+                ..Lent::default()
+            },
             move |batch| sender.send(batch).is_ok(),
         );
         batcher.set_window(0, 100, false);

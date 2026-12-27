@@ -21,7 +21,7 @@ use k8s_openapi::api::core::v1::Namespace;
 use kube::Api;
 use kube::api::DeleteParams;
 use tokio::sync::mpsc;
-use twigo_cache::batcher::Batcher;
+use twigo_cache::batcher::{Batcher, Lent};
 use twigo_cache::hub::{Connect, Delta, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{QueryView, Shape, Spec};
@@ -262,9 +262,7 @@ async fn under_churn(path: &std::ffi::OsStr, context: &str, clients: &Arc<Client
         "list",
         hub.rows(hub_query(context)).await.unwrap(),
         Spec::new(context, &query(context)).unwrap(),
-        None,
-        None,
-        None,
+        Lent::default(),
         move |batch| sender.send(batch).is_ok(),
     );
     batcher.set_window(0, WINDOW, false);

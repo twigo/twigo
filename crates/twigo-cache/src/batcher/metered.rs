@@ -125,9 +125,10 @@ async fn open(
         "list",
         subscription,
         spec,
-        Some(opening(poller, followers)),
-        None,
-        None,
+        Lent {
+            metrics: Some(opening(poller, followers)),
+            ..Lent::default()
+        },
         move |batch| sender.send((Instant::now(), batch)).is_ok(),
     );
     (batcher, batches)

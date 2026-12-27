@@ -168,7 +168,7 @@ impl Rig {
             object,
             parts,
             Some(Box::pin(std::future::ready(self.context.reader(kind)))),
-            Arc::default(),
+            Lent::default(),
             move |batch| sender.send(batch).is_ok(),
         )
     }

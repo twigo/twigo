@@ -13,8 +13,6 @@ paths:
 
 - `bench/harness/tests/live/view.rs` creates `bench/bench` at 5,000 pods, runs `twigo-bench churn` for 20 s and deletes the namespace `bench`, so it refuses a cluster that has the namespace `bench` already, such as one `bench/pods.sh` scaled; the harness's fixture has none.
   The churn restarts every pod that carries `bench.twigo.io/churn=true` in any namespace, so on a cluster that holds the fixture it restarts the fixture's 5,000 hot pods too; that run was not tried.
-- The IPC bench: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/ipc/run.sh frames` or `bench/ipc/run.sh cost 3` on macOS, and `bench/ipc/linux.sh frames` for WebKitGTK in Docker.
-  Each run opens a window and exits by itself.
 - The bench harness ([bench](../../docs/bench.md)): `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh [--pods 5000|20000|50000] [kubeconfig]` on macOS with the screen unlocked, Low Power Mode off (WebKit draws every page at half speed under it, which its record of the page does not show, so the driver fails the run, [bench](../../docs/bench.md#the-window); no run was made with it on) and `kubectl` on `PATH` (`log show` reads WebKit's record of the page, as an account in the `admin` group in every run so far, and was not tried outside it, [bench](../../docs/bench.md#webkits-record-of-the-page)), and at 5,000 pods, the default, local port 8080 free (the app opens a port-forward on it).
   Without a kubeconfig it creates its cluster, kind 1.37 with 10, 24 or 60 kwok nodes, makes [the fixture](../../docs/bench.md#the-fixture) on it and deletes the cluster at the end.
   A kubeconfig it is given must be a cluster that `twigo-bench fixture check --pods N` passes, or the harness stops at once; one that `bench/pods.sh` scaled does not pass.
@@ -30,9 +28,6 @@ paths:
 
 ## Gotchas
 
-- tauri-build fails unless the `isolation` features in `Cargo.toml` match the config's pattern, so each pattern of the IPC bench is a crate of its own: `bench/ipc/brownfield` and `bench/ipc/isolation`.
-- Under the isolation pattern a `frame-src` must list the isolation frame's scheme, or every invoke waits forever.
-  Tauri names it `isolation-<uuid>` anew on every build and adds it to `default-src` only, so `bench/ipc/isolation/src/main.rs` adds it to `frame-src` at startup from `Context::pattern()`.
 - `bench/cluster.sh up` installs the metrics-server release whose README lists the cluster's minor, v0.8.1 for 1.33 and v0.9.1 for 1.34 and later (the compatibility matrix of its README at each tag lists 0.8.x for 1.31 and later and 0.9.x for 1.34 and later), with `--kubelet-insecure-tls`, kwok's `metrics-usage.yaml` and the annotation `metrics.k8s.io/resource-metrics-path` on each kwok node, and waits until every kwok node has a sample, which takes two scrapes; it checks the manifests against their pinned checksums.
   kwok's annotation needs metrics-server 0.7.0 or later (kwok v0.8.0, `resource-usage-configuration.md`), which both releases are.
   A new Kubernetes minor takes the release whose README lists it, with the checksum of its `components.yaml`.

@@ -1,0 +1,10 @@
+page:
+  vitals:
+    - label: Widget
+      value:
+        link:
+          group: example.com
+          kind: Widget
+          namespace: demo
+          name: sprocket
+        text: sprocket

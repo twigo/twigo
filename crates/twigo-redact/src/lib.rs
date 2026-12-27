@@ -22,7 +22,7 @@ pub mod manifest;
 mod scrub;
 pub mod values;
 
-pub use credentials::{mask_credentials, mask_header};
+pub use credentials::{HeaderValues, mask_credentials};
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 
@@ -68,7 +68,9 @@ const SECRET_FIELDS: [&str; 6] = [
 /// The object as an MCP client reads it (ARCHITECTURE 6.6): as
 /// [`for_view`] shows it, a Secret only with its metadata, its type,
 /// whether it is immutable and each key of `data` with its value's size, so
-/// never its `stringData`, and what [`mask_for_agent`] masks.
+/// never its `stringData`, what [`mask_for_agent`] masks, and the credentials
+/// in its texts ([`mask_credentials`]) while a header's value still stands
+/// beside its name.
 pub fn for_agent(object: Value) -> Value {
     let mut object = for_view(object);
     if secret(&object)
@@ -77,6 +79,7 @@ pub fn for_agent(object: Value) -> Value {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
     mask_for_agent(&mut object);
+    mask_credentials(&mut object);
     object
 }
 
@@ -426,6 +429,13 @@ pub fn is_mask(text: &str) -> bool {
     masked_size(text).is_some()
 }
 
+/// The length of the mask that `text` begins with, if it does.
+fn first_mask(text: &str) -> Option<usize> {
+    let size = text.strip_prefix('<')?;
+    let digits = size.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0 && size[digits..].starts_with(" bytes>")).then_some(1 + digits + " bytes>".len())
+}
+
 /// The size a mask says of what it replaced.
 fn masked_size(text: &str) -> Option<u64> {
     text.strip_prefix('<')
@@ -435,10 +445,14 @@ fn masked_size(text: &str) -> Option<u64> {
 }
 
 /// How many masks `value` holds at any depth, as an answer to an MCP client
-/// counts them once it is cut: each text that reads as one.
+/// counts them once it is cut: a text that reads as one, and each that stands
+/// in a text in place of a credential.
 pub fn masks(value: &Value) -> usize {
     match value {
-        Value::String(text) => usize::from(is_mask(text)),
+        Value::String(text) => text
+            .match_indices('<')
+            .filter(|(at, _)| first_mask(&text[*at..]).is_some())
+            .count(),
         Value::Array(items) => items.iter().map(masks).sum(),
         Value::Object(map) => map.values().map(masks).sum(),
         Value::Bool(_) | Value::Null | Value::Number(_) => 0,
@@ -766,6 +780,17 @@ mod tests {
         ] {
             assert!(!is_mask(not), "{not}");
         }
+    }
+
+    #[test]
+    fn each_mask_counts_alone_or_inside_a_text() {
+        assert_eq!(
+            masks(&json!({
+                "alone": ["<7 bytes>", "<b>", "7 < 8"],
+                "inside": "postgres://<14 bytes>@db and <3 bytes>, not <x bytes> or <<",
+            })),
+            3
+        );
     }
 
     #[test]

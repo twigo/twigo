@@ -1,0 +1,8 @@
+object:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: sprocket-1-7d9f
+    namespace: demo
+    labels:
+      example.com/widget: sprocket

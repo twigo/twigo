@@ -13,7 +13,7 @@ export interface ContextKeyDescriptor {
 const SHAPE = /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*(?:\.\*)?$/;
 
 /**
- * Every context key the workbench, kube and extensions set or answer. Where
+ * Every context key the workbench and kube set or answer. Where
  * `strict`, a key that is not registered is a programming error that throws,
  * as an id registered twice does.
  */

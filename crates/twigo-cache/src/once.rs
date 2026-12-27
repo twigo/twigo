@@ -15,6 +15,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use jiff::Timestamp;
 use tokio::time::{Instant, timeout_at};
+use twigo_extension::HealthRule;
 use twigo_ipc::{IpcError, ListedRows};
 use twigo_kube::client::Clients;
 
@@ -32,10 +33,18 @@ pub const SETTLE: Duration = Duration::from_secs(3);
 /// The first `rows` rows of the rows `spec` keeps among those `query` reads. The hub settles
 /// what all namespaces, or several, read apart from the subscription, which has no part
 /// until then, so a list still waiting by the bound answers `connecting`, as one waiting for its
-/// clients does: nothing, and one part with nothing unready.
-pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<ListedRows, IpcError> {
+/// clients does: nothing, and one part with nothing unready. `told` is the extension's rule for
+/// the rows' health, taken where the core has none.
+pub async fn read(
+    hub: &Hub,
+    query: Query,
+    spec: Spec,
+    told: Option<Arc<HealthRule>>,
+    rows: u32,
+) -> Result<ListedRows, IpcError> {
     let until = Instant::now() + SETTLE;
     let mut view = QueryView::new(spec);
+    view.told_by(told);
     view.set_window(0, rows);
     let mut subscription = hub.rows(query).await?;
     let (mut late, mut passed) = (false, false);

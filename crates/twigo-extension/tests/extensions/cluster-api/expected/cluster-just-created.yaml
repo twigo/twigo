@@ -1,0 +1,17 @@
+health: pending
+page:
+  sentence: Not created yet
+  vitals:
+    - label: Kubernetes
+      value: v1.37.0
+  sections:
+    - title: Cluster
+      fields:
+        - label: Class
+          value:
+            link:
+              group: cluster.x-k8s.io
+              kind: ClusterClass
+              namespace: fleet
+              name: in-memory
+            text: in-memory

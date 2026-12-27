@@ -1,6 +1,7 @@
 # Spike: Tauri isolation and tier-2 frames
 
 M0 step 4, 2026-10-31.
+Its bench, `bench/ipc`, and the CI job that repeated the frame probe were removed on 2026-12-26, when extensions became data and tier-2 frames left the plan; both are in the history at `8a250045`.
 Two questions, from 6.7 and 7.3:
 
 1. What does Tauri's isolation pattern cost on invoke and on Channels?

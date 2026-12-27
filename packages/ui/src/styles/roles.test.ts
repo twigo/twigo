@@ -452,6 +452,28 @@ test.each(THEMES)(
 const SELECTION_APART: Record<Theme, number> = { light: 1.088, dark: 1.263 };
 
 test.each(THEMES)(
+  "%s: the text on the brand's fill reads at 4.5:1 or more, and the fill stands at 3:1 or more off the editor, the shell and a popover",
+  (theme) => {
+    const fill = eightBit(colour("var(--brand-fill)", theme));
+    const found = [
+      reading(
+        "brand-foreground on brand-fill",
+        textOn("brand-foreground", theme, fill),
+        4.5,
+      ),
+      ...(["editor", "shell", "popover"] as const).map((on) =>
+        reading(
+          `brand-fill against ${on}`,
+          surface(on, theme).contrast(fill, "WCAG21"),
+          NON_TEXT,
+        ),
+      ),
+    ];
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
+test.each(THEMES)(
   "%s: the editor's text selection stands apart from the highlight of its other occurrences by the brand tint's step, in the direction of the theme's fills, and the content and support roles read at 4.5:1 on it",
   (theme) => {
     const selection = fillOn("selection", theme, "editor");

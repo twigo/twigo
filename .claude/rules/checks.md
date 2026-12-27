@@ -3,7 +3,7 @@
 ## Commands
 
 - Rust, one crate: `cargo test -p twigo-cache`, `cargo clippy -p twigo-cache --all-targets -- -D warnings`, `cargo fmt --all --check`.
-- Rust, as CI runs it: `cargo clippy --all-targets --features live -- -D warnings`, `cargo test --tests`, `cargo test --doc`; never `--workspace`, which builds the IPC bench's apps ([workspace](workspace.md)).
+- Rust, as CI runs it: `cargo clippy --all-targets --features live -- -D warnings`, `cargo test --tests`, `cargo test --doc`.
   The tests that need a cluster are targets with `required-features = ["live"]`: `cargo test --tests` leaves them out, and clippy needs the feature to lint them.
 - One Rust test: `cargo test -p twigo-cache --test cache table_fixtures::<name>`.
 - Frontend: `pnpm -r typecheck`, `pnpm -r lint`, `pnpm -r test`, `pnpm format:check`; one package: `pnpm --filter @twigo/workbench test`.
@@ -15,7 +15,7 @@
 - A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig bench/live-tests.sh`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
   `bench/live-tests.sh` is the one run of the live tests that CI and `bench/test-matrix.sh` share: it fails unless it ran as many tests as `cargo test … --features live -- --ignored --list` shows for the same crates, since an `--ignored` run without the feature builds no cluster test and still passes.
 - Before a push, run only the checks the change affects.
-  CI runs the rest: the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, the webview's smoke on 1.37 (`pnpm --filter @twigo/desktop smoke`, [the webview checks](checks-webview.md)) when anything under `crates/`, `apps/` or `packages/`, `bench/cluster.sh` or the Cargo and pnpm files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
+  CI runs the rest: the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, and the webview's smoke on 1.37 (`pnpm --filter @twigo/desktop smoke`, [the webview checks](checks-webview.md)) when anything under `crates/`, `apps/` or `packages/`, `bench/cluster.sh` or the Cargo and pnpm files changes.
 
 ## Gotchas
 

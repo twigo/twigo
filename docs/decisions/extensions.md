@@ -1,0 +1,62 @@
+# An extension is data that the core evaluates
+
+Decided 2026-12-26 (ARCHITECTURE 0.1, D4, D11 and D14; 5.3 and 5.4).
+
+## Context
+
+The plan was four tiers: manifests, WASM components in the core, sandboxed frames in the webview and native processes, with a capability system over them, last on the roadmap.
+None of it was built.
+
+What a product needs from a client like Twigo is mostly said about its objects: where its kinds stand, whether one is well, what is wrong with it and what it consists of.
+Those are facts to compute from objects the core has read already.
+
+## Decision
+
+- **An extension is one file of declarations**, `extension.yaml`, in a folder of its own under `~/.config/twigo/extensions`, with an optional logo.
+  What it has to compute is a [CEL](https://cel.dev) expression.
+- **It runs no code and does no I/O.**
+  The core makes every read and every write, words every line and draws every part.
+- **The folder is the only state.**
+  An extension whose folder is there is in use; there is no switch and no list of what is on.
+  Its name is its folder's name, so the file does not repeat it.
+- **What an extension cannot say is missing from the format**, and is added there for everyone, not opened to code.
+- **A kind is named by its group and resource**, and an extension may speak of one that Twigo or another extension describes.
+  Lists add up; for what has one answer Twigo's comes first and then the first extension's by name.
+- **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
+  What fails on an object fails in its place and says so there.
+- **An extension's words are its author's, its failures are shown as such**, so a wrong rule is never taken for the cluster's state.
+- **The example in this repository is Cluster API's**, evaluated in the crate's tests over objects recorded from a live cluster.
+
+## Why
+
+- **Code needs a boundary that data does not.**
+  VS Code's extension host has the same permissions as VS Code itself ([extension-runtime-security.md](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/configure/extensions/extension-runtime-security.md)), and in a Kubernetes client that is every kubeconfig of the person.
+  A WASM component with no ambient rights would be safe only behind grants that a person has to read and judge, and a runtime that has to be kept: wasmtime published 94 security advisories in 2026 up to 2026-12-26, 7 of them critical (`gh api repos/bytecodealliance/wasmtime/security-advisories`).
+- **Data is readable.**
+  What an extension does stands in its file, for a person before they put it in the folder and for a program that compares two versions.
+- **CEL is Kubernetes's own expression language**, in CRD validation rules and admission policies, so an operator's author knows it already, and it always ends.
+- **Every place it says something is the core's already**: the health rule of a list, the needs and sections of a describer, the rows of the side bar.
+  An extension fills them as Twigo's own kinds do, so the window, an agent and the checker give one answer.
+
+## What it costs
+
+- An author cannot do what the core has no contribution for: a tool's own API, a graph of unknown depth, a drawing that is none of the page's blocks.
+  A second key beside `kinds` could still bring code later without changing any extension written before.
+- `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
+  Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
+- A list's rule sees only what the server prints, since lists are kept as Table rows (ARCHITECTURE 3.3), so what an operator does not print cannot be a row's health.
+
+## What it replaces
+
+- Tiers 1 to 3 of ARCHITECTURE 5.3, the WIT package, the grants, the registry of built packages, the MCP gateway for servers that extensions contribute, and actions as shell commands.
+- The IPC bench (`bench/ipc`) and its weekly workflow, which held that a sandboxed frame reaches no command: no frame is planned.
+  What they measured stays in the [spike](../spikes/tauri-isolation.md).
+- The weights that an extension's and a built-in extension's key bindings would have had.
+- D1's NATS extension: an extension speaks of kinds that a cluster serves.
+
+## Where it is implemented
+
+- `crates/twigo-extension`: the format, its schema, its evaluation and the checker.
+- `crates/twigo-core/src/extensions.rs`: the folder, its watch and the set in use.
+- The health rule in `crates/twigo-cache/src/view/health.rs`, the page in `crates/twigo-describe/src/extension.rs`, and the side bar, titles and the Extensions page in `packages/kube/src/extensions`.
+- [Writing an extension](../extensions.md) is the author's reference, and [`.claude/rules/extensions.md`](../../.claude/rules/extensions.md) the rule.

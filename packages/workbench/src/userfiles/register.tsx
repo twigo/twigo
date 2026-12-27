@@ -8,8 +8,8 @@ import {
   Undo2,
 } from "lucide-react";
 import type { UserFile } from "@twigo/protocol";
-import { notify } from "@twigo/ui";
 import { pageAddress } from "../editors/address";
+import { openPage } from "../editors/openPage";
 import type { Workbench } from "../services";
 import {
   DISCARD_USER_FILE,
@@ -54,8 +54,7 @@ const FILES: Readonly<
 
 /** The two settings files as editors (ARCHITECTURE 4.8): where they open, what a tab does with them, and the commands that open and save them. */
 export function registerUserFiles(workbench: Workbench): void {
-  const { commands, menus, keys, keybindings, editors, spaces, userFiles } =
-    workbench;
+  const { commands, menus, keys, keybindings, editors, userFiles } = workbench;
   keys.registry.register(USER_FILE_KEYS);
 
   const reveal = async (file: UserFile) => {
@@ -75,21 +74,14 @@ export function registerUserFiles(workbench: Workbench): void {
       category: "Preferences",
       icon: Icon,
       run: () => {
-        if (spaces.active === undefined) {
-          notify.warning(`${opens} needs a cluster, since it opens as a tab.`, {
-            key: open,
-            action: {
-              label: revealTitle,
-              run: () => {
-                reveal(file).catch((error: unknown) => {
-                  workbench.report(error, revealTitle);
-                });
-              },
-            },
-          });
-          return;
-        }
-        editors.open(pageAddress(file));
+        openPage(workbench, file, opens, {
+          label: revealTitle,
+          run: () => {
+            reveal(file).catch((error: unknown) => {
+              workbench.report(error, revealTitle);
+            });
+          },
+        });
       },
     });
   }

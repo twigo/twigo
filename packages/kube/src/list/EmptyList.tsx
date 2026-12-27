@@ -1,21 +1,19 @@
-import { isHelmList, type Gvr, type Parts } from "@twigo/protocol";
+import { isHelmList, type Parts, type Resource } from "@twigo/protocol";
 import { EmptyState } from "@twigo/ui";
 import { useWorkbench } from "@twigo/workbench";
-import { inText, kindIcon } from "../kinds";
+import { inWords, kindIcon } from "../kinds";
 import { leavesOut } from "./listStatus";
 import { mayListWords, whereWords } from "./scope";
 
 export function EmptyList({
-  gvr,
-  title,
+  resource,
   space,
   scope,
   parts,
   filtered,
   onClear,
 }: {
-  gvr: Gvr;
-  title: string;
+  resource: Resource;
   space: string;
   scope: readonly string[];
   parts: Parts;
@@ -23,8 +21,9 @@ export function EmptyList({
   onClear: () => void;
 }) {
   const { spaces } = useWorkbench();
+  const { gvr } = resource;
   const Icon = kindIcon(gvr);
-  const things = inText(title);
+  const things = inWords(resource);
   const narrowed = scope.length > 0;
   const where = leavesOut(parts)
     ? "the namespaces shown"

@@ -1,0 +1,343 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: Cluster
+  metadata:
+    creationTimestamp: "2026-12-26T19:58:04Z"
+    generation: 1
+    name: reports
+    namespace: fleet
+    resourceVersion: "1441"
+    uid: efa49d96-f812-4d69-af93-892cdb741feb
+  spec:
+    clusterNetwork:
+      pods:
+        cidrBlocks:
+          - 192.168.0.0/16
+      serviceDomain: cluster.local
+      services:
+        cidrBlocks:
+          - 10.128.0.0/12
+    topology:
+      classRef:
+        name: retired-class
+        namespace: fleet
+      controlPlane:
+        replicas: 1
+      version: v1.36.0
+      workers:
+        machineDeployments:
+          - class: default-worker
+            name: md-0
+            replicas: 1
+  status:
+    conditions:
+      - lastTransitionTime: "2026-12-26T19:58:06Z"
+        message:
+          'failed to retrieve ClusterClass fleet/retired-class: ClusterClass.cluster.x-k8s.io
+          "retired-class" not found'
+        observedGeneration: 1
+        reason: ReconcileFailed
+        status: "False"
+        type: TopologyReconciled
+    deprecated:
+      v1beta1:
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:58:06Z"
+            message:
+              'failed to retrieve ClusterClass fleet/retired-class: ClusterClass.cluster.x-k8s.io
+              "retired-class" not found'
+            reason: TopologyReconcileFailed
+            severity: Error
+            status: "False"
+            type: TopologyReconciled
+cells:
+  Name: reports
+  ClusterClass: retired-class
+  Available:
+  CP Desired:
+  CP Current:
+  CP Ready:
+  CP Available:
+  CP Up-to-date:
+  W Desired:
+  W Current:
+  W Ready:
+  W Available:
+  W Up-to-date:
+  Paused:
+  Phase:
+  Version: v1.36.0
+lists:
+  deployments:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: MachineDeployment
+      metadata:
+        annotations:
+          machinedeployment.clusters.x-k8s.io/revision: "1"
+        creationTimestamp: "2026-12-26T19:58:02Z"
+        finalizers:
+          - cluster.x-k8s.io/machinedeployment
+        generation: 1
+        labels:
+          cluster.x-k8s.io/cluster-name: payments
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+        name: payments-md-0-clqgs
+        namespace: fleet
+        ownerReferences:
+          - apiVersion: cluster.x-k8s.io/v1beta2
+            kind: Cluster
+            name: payments
+            uid: e81eb44e-c88a-4149-8243-2f0a0eef91aa
+        resourceVersion: "2256"
+        uid: 0423b7ce-44be-4686-8cad-ad7d25ce081a
+      spec:
+        clusterName: payments
+        replicas: 3
+        rollout:
+          strategy:
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
+            type: RollingUpdate
+        selector:
+          matchLabels:
+            cluster.x-k8s.io/cluster-name: payments
+            topology.cluster.x-k8s.io/deployment-name: md-0
+            topology.cluster.x-k8s.io/owned: ""
+        template:
+          metadata:
+            labels:
+              cluster.x-k8s.io/cluster-name: payments
+              topology.cluster.x-k8s.io/deployment-name: md-0
+              topology.cluster.x-k8s.io/owned: ""
+          spec:
+            bootstrap:
+              configRef:
+                apiGroup: bootstrap.cluster.x-k8s.io
+                kind: KubeadmConfigTemplate
+                name: payments-md-0-h6pjc
+            clusterName: payments
+            infrastructureRef:
+              apiGroup: infrastructure.cluster.x-k8s.io
+              kind: DevMachineTemplate
+              name: payments-md-0-7vdhh
+            version: v1.37.0
+      status:
+        availableReplicas: 3
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:59:00Z"
+            message: ""
+            observedGeneration: 1
+            reason: Available
+            status: "True"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRollingOut
+            status: "False"
+            type: RollingOut
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRemediating
+            status: "False"
+            type: Remediating
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingDown
+            status: "False"
+            type: ScalingDown
+          - lastTransitionTime: "2026-12-26T19:58:24Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingUp
+            status: "False"
+            type: ScalingUp
+          - lastTransitionTime: "2026-12-26T19:58:59Z"
+            message: ""
+            observedGeneration: 1
+            reason: Ready
+            status: "True"
+            type: MachinesReady
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: UpToDate
+            status: "True"
+            type: MachinesUpToDate
+          - lastTransitionTime: "2026-12-26T19:58:03Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotPaused
+            status: "False"
+            type: Paused
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotDeleting
+            status: "False"
+            type: Deleting
+        deprecated:
+          v1beta1:
+            availableReplicas: 3
+            conditions:
+              - lastTransitionTime: "2026-12-26T19:59:00Z"
+                status: "True"
+                type: Ready
+              - lastTransitionTime: "2026-12-26T19:59:00Z"
+                status: "True"
+                type: Available
+              - lastTransitionTime: "2026-12-26T19:58:59Z"
+                status: "True"
+                type: MachineSetReady
+            readyReplicas: 3
+            unavailableReplicas: 0
+            updatedReplicas: 3
+        observedGeneration: 1
+        phase: Running
+        readyReplicas: 3
+        replicas: 3
+        selector: cluster.x-k8s.io/cluster-name=payments,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+        upToDateReplicas: 3
+        versions:
+          - replicas: 3
+            version: v1.37.0
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: MachineDeployment
+      metadata:
+        annotations:
+          machinedeployment.clusters.x-k8s.io/revision: "1"
+        creationTimestamp: "2026-12-26T19:58:02Z"
+        finalizers:
+          - cluster.x-k8s.io/machinedeployment
+        generation: 1
+        labels:
+          cluster.x-k8s.io/cluster-name: search
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+        name: search-md-0-8hfwf
+        namespace: fleet
+        ownerReferences:
+          - apiVersion: cluster.x-k8s.io/v1beta2
+            kind: Cluster
+            name: search
+            uid: 90064d0c-0083-4e22-982a-2de23bef5c47
+        resourceVersion: "2250"
+        uid: 81ff44e4-16b6-4ebf-9cc3-46276c3be54d
+      spec:
+        clusterName: search
+        replicas: 2
+        rollout:
+          strategy:
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
+            type: RollingUpdate
+        selector:
+          matchLabels:
+            cluster.x-k8s.io/cluster-name: search
+            topology.cluster.x-k8s.io/deployment-name: md-0
+            topology.cluster.x-k8s.io/owned: ""
+        template:
+          metadata:
+            labels:
+              cluster.x-k8s.io/cluster-name: search
+              topology.cluster.x-k8s.io/deployment-name: md-0
+              topology.cluster.x-k8s.io/owned: ""
+          spec:
+            bootstrap:
+              configRef:
+                apiGroup: bootstrap.cluster.x-k8s.io
+                kind: KubeadmConfigTemplate
+                name: search-md-0-5crl7
+            clusterName: search
+            infrastructureRef:
+              apiGroup: infrastructure.cluster.x-k8s.io
+              kind: DevMachineTemplate
+              name: search-md-0-6fpq4
+            version: v1.37.0
+      status:
+        availableReplicas: 2
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:58:59Z"
+            message: ""
+            observedGeneration: 1
+            reason: Available
+            status: "True"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRollingOut
+            status: "False"
+            type: RollingOut
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotRemediating
+            status: "False"
+            type: Remediating
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingDown
+            status: "False"
+            type: ScalingDown
+          - lastTransitionTime: "2026-12-26T19:58:24Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotScalingUp
+            status: "False"
+            type: ScalingUp
+          - lastTransitionTime: "2026-12-26T19:58:58Z"
+            message: ""
+            observedGeneration: 1
+            reason: Ready
+            status: "True"
+            type: MachinesReady
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: UpToDate
+            status: "True"
+            type: MachinesUpToDate
+          - lastTransitionTime: "2026-12-26T19:58:03Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotPaused
+            status: "False"
+            type: Paused
+          - lastTransitionTime: "2026-12-26T19:58:04Z"
+            message: ""
+            observedGeneration: 1
+            reason: NotDeleting
+            status: "False"
+            type: Deleting
+        deprecated:
+          v1beta1:
+            availableReplicas: 2
+            conditions:
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: Ready
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: Available
+              - lastTransitionTime: "2026-12-26T19:58:58Z"
+                status: "True"
+                type: MachineSetReady
+            readyReplicas: 2
+            unavailableReplicas: 0
+            updatedReplicas: 2
+        observedGeneration: 1
+        phase: Running
+        readyReplicas: 2
+        replicas: 2
+        selector: cluster.x-k8s.io/cluster-name=search,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+        upToDateReplicas: 2
+        versions:
+          - replicas: 2
+            version: v1.37.0

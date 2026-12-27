@@ -16,15 +16,7 @@ import {
 } from "@twigo/workbench";
 import { HEALTH_COLUMN } from "../columns";
 import { useResources } from "../discovery";
-import {
-  iconKey,
-  KIND_ICONS,
-  kindKey,
-  NODES,
-  PODS,
-  pluralTitle,
-  sections,
-} from "../kinds";
+import { iconKey, KIND_ICONS, kindKey, NODES, PODS, sections } from "../kinds";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
 import { ViewStatus } from "../ViewStatus";
@@ -49,28 +41,34 @@ const TROUBLE: Readonly<Record<string, Gvr>> = {
 
 /** Every kind a space's cluster serves, under the captions of its sections, with how many there are and how many fail. */
 export function kindPlaces(services: ListServices) {
-  const { discovery, statuses, live, totals } = services;
+  const { discovery, statuses, live, totals, extensions } = services;
   return function useKindPlaces(space: string, folds: Folds): Places {
     const { spaces } = useWorkbench();
     useChanges(spaces.changes);
     useChanges(statuses.changes);
+    useChanges(extensions.changes);
     const resources = useResources(discovery, space);
-    const served = resources.state === "ready" ? resources.value : [];
+    // No kind shows before the extensions have said where it stands.
+    const ready =
+      resources.state === "ready" && extensions.current !== undefined;
+    const served = ready ? resources.value : [];
     const { namespaces } = spaces.state(space);
-    const captions = sections(served).map(({ id, title, items, groups }) => {
-      const kinds = [...items, ...groups.flatMap((group) => group.items)];
-      const grouped = groups.length > 0 && kinds.length > FLAT_CUSTOM;
-      return {
-        id,
-        title,
-        open: folds.isOpen(id, !FOLDED.has(id)),
-        kinds: grouped ? [] : kinds,
-        groups: (grouped ? groups : []).map((group) => ({
-          ...group,
-          open: folds.isOpen(group.id, false),
-        })),
-      };
-    });
+    const captions = sections(served, extensions.places).map(
+      ({ id, title, items, groups }) => {
+        const kinds = [...items, ...groups.flatMap((group) => group.items)];
+        const grouped = groups.length > 0 && kinds.length > FLAT_CUSTOM;
+        return {
+          id,
+          title,
+          open: folds.isOpen(id, !FOLDED.has(id)),
+          kinds: grouped ? [] : kinds,
+          groups: (grouped ? groups : []).map((group) => ({
+            ...group,
+            open: folds.isOpen(group.id, false),
+          })),
+        };
+      },
+    );
     /** The captions and API groups whose rows show, each with its kinds. */
     const open = captions.flatMap((caption) =>
       caption.open
@@ -124,7 +122,7 @@ export function kindPlaces(services: ListServices) {
     const rows = useShownGroups(
       totals.shown,
       space,
-      resources.state === "ready",
+      ready,
       open.map(({ id, kinds }) => ({ id, answered: kinds.every(answered) })),
       lists.every(({ id }) => live.answered(space, id)),
     );
@@ -142,7 +140,7 @@ export function kindPlaces(services: ListServices) {
         ? totals.get(space, resource)
         : undefined);
     const placeOf = (resource: Resource): Place => {
-      const title = pluralTitle(resource.kind, resource.gvr.resource);
+      const title = extensions.title(resource.gvr, resource.kind);
       const numbers = numbersOf(resource);
       return {
         uri: listUri({ space, gvr: resource.gvr }),

@@ -222,7 +222,7 @@ function Stated({
     <label className="relative block cursor-pointer pl-6">
       <input
         type="checkbox"
-        className="absolute top-px left-0 size-4 accent-brand"
+        className="absolute top-px left-0 size-4 accent-brand-fill"
         checked={on}
         onChange={(event) => {
           onChange(event.target.checked);

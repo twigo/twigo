@@ -1,6 +1,7 @@
 import {
   isRefused,
   type Column,
+  type HealthUnread,
   type ListQuery,
   type Parts,
   type PodsJoin,
@@ -23,6 +24,8 @@ export interface ListStatus {
   readonly counts: readonly ValueCount[];
   /** Whether the list reads the pods of its rows, where its kind owns pods. */
   readonly joined: PodsJoin | null;
+  /** The rows an extension's rule could not tell the health of. */
+  readonly healthUnread: HealthUnread | null;
 }
 
 /** What each open list editor shows, by URI, for its strip and the side bar. */
@@ -96,6 +99,7 @@ function same(a: ListStatus, b: ListStatus): boolean {
     a.columns === b.columns &&
     a.counts === b.counts &&
     a.parts === b.parts &&
+    a.healthUnread === b.healthUnread &&
     JSON.stringify(a.joined) === JSON.stringify(b.joined) &&
     JSON.stringify(a.status) === JSON.stringify(b.status)
   );

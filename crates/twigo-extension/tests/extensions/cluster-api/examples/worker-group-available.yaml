@@ -1,0 +1,148 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: MachineDeployment
+  metadata:
+    annotations:
+      machinedeployment.clusters.x-k8s.io/revision: "1"
+    creationTimestamp: "2026-12-26T19:58:02Z"
+    finalizers:
+      - cluster.x-k8s.io/machinedeployment
+    generation: 1
+    labels:
+      cluster.x-k8s.io/cluster-name: payments
+      topology.cluster.x-k8s.io/deployment-name: md-0
+      topology.cluster.x-k8s.io/owned: ""
+    name: payments-md-0-clqgs
+    namespace: fleet
+    ownerReferences:
+      - apiVersion: cluster.x-k8s.io/v1beta2
+        kind: Cluster
+        name: payments
+        uid: e81eb44e-c88a-4149-8243-2f0a0eef91aa
+    resourceVersion: "2256"
+    uid: 0423b7ce-44be-4686-8cad-ad7d25ce081a
+  spec:
+    clusterName: payments
+    replicas: 3
+    rollout:
+      strategy:
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+        type: RollingUpdate
+    selector:
+      matchLabels:
+        cluster.x-k8s.io/cluster-name: payments
+        topology.cluster.x-k8s.io/deployment-name: md-0
+        topology.cluster.x-k8s.io/owned: ""
+    template:
+      metadata:
+        labels:
+          cluster.x-k8s.io/cluster-name: payments
+          topology.cluster.x-k8s.io/deployment-name: md-0
+          topology.cluster.x-k8s.io/owned: ""
+      spec:
+        bootstrap:
+          configRef:
+            apiGroup: bootstrap.cluster.x-k8s.io
+            kind: KubeadmConfigTemplate
+            name: payments-md-0-h6pjc
+        clusterName: payments
+        infrastructureRef:
+          apiGroup: infrastructure.cluster.x-k8s.io
+          kind: DevMachineTemplate
+          name: payments-md-0-7vdhh
+        version: v1.37.0
+  status:
+    availableReplicas: 3
+    conditions:
+      - lastTransitionTime: "2026-12-26T19:59:00Z"
+        message: ""
+        observedGeneration: 1
+        reason: Available
+        status: "True"
+        type: Available
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotRollingOut
+        status: "False"
+        type: RollingOut
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotRemediating
+        status: "False"
+        type: Remediating
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotScalingDown
+        status: "False"
+        type: ScalingDown
+      - lastTransitionTime: "2026-12-26T19:58:24Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotScalingUp
+        status: "False"
+        type: ScalingUp
+      - lastTransitionTime: "2026-12-26T19:58:59Z"
+        message: ""
+        observedGeneration: 1
+        reason: Ready
+        status: "True"
+        type: MachinesReady
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 1
+        reason: UpToDate
+        status: "True"
+        type: MachinesUpToDate
+      - lastTransitionTime: "2026-12-26T19:58:03Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotPaused
+        status: "False"
+        type: Paused
+      - lastTransitionTime: "2026-12-26T19:58:04Z"
+        message: ""
+        observedGeneration: 1
+        reason: NotDeleting
+        status: "False"
+        type: Deleting
+    deprecated:
+      v1beta1:
+        availableReplicas: 3
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:59:00Z"
+            status: "True"
+            type: Ready
+          - lastTransitionTime: "2026-12-26T19:59:00Z"
+            status: "True"
+            type: Available
+          - lastTransitionTime: "2026-12-26T19:58:59Z"
+            status: "True"
+            type: MachineSetReady
+        readyReplicas: 3
+        unavailableReplicas: 0
+        updatedReplicas: 3
+    observedGeneration: 1
+    phase: Running
+    readyReplicas: 3
+    replicas: 3
+    selector: cluster.x-k8s.io/cluster-name=payments,topology.cluster.x-k8s.io/deployment-name=md-0,topology.cluster.x-k8s.io/owned=
+    upToDateReplicas: 3
+    versions:
+      - replicas: 3
+        version: v1.37.0
+cells:
+  Name: payments-md-0-clqgs
+  Cluster: payments
+  Available: "True"
+  Desired: 3
+  Current: 3
+  Ready: 3
+  Up-to-date: 3
+  Paused: "False"
+  Phase: Running
+  Version: v1.37.0

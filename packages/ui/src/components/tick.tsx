@@ -7,7 +7,7 @@ export function Tick({ on }: { on: boolean }) {
       aria-hidden
       className={
         on
-          ? "flex size-3.5 items-center justify-center rounded-sm bg-brand text-brand-foreground"
+          ? "flex size-3.5 items-center justify-center rounded-sm bg-brand-fill text-brand-foreground"
           : "size-3.5 rounded-sm shadow-[inset_0_0_0_1px_var(--input)]"
       }
     >

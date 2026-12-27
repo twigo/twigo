@@ -841,7 +841,7 @@ test("a URI nothing opens, or one that does not parse, fails loudly", async () =
 test("an editor of no space opens in whichever space is shown, and a shared link opens nothing", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    kind: "extension",
+    kind: "extensions",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
@@ -849,9 +849,9 @@ test("an editor of no space opens in whichever space is shown, and a shared link
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("twigo:///extension/acme");
+    editors.open("twigo:///extensions");
   });
-  expect(editors.active).toBe("twigo:///extension/acme");
+  expect(editors.active).toBe("twigo:///extensions");
   const shared = "twigo:///share/note/a?cluster=https%3A%2F%2Fapi.example.com";
   expect(editors.resolve(shared)).toBeUndefined();
   expect(() => {

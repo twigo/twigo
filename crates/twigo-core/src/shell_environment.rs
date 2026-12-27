@@ -6,7 +6,8 @@ use twigo_env::{Reason, Status};
 use twigo_ipc::{ErrorCode, IpcError, ShellEnvironment};
 
 use crate::Core;
-use crate::windows::{Follows, Unfollow, Window};
+use crate::follow::follow_value;
+use crate::windows::{Follows, Window};
 
 /// The seam of a resolution, as `TWIGO_PANIC` names it.
 const ITEM: &str = "shell environment";
@@ -36,21 +37,10 @@ impl Core {
     pub async fn follow_shell_environment(
         &self,
         window: &Window,
-        mut send: impl FnMut(ShellEnvironment) -> bool + Send + 'static,
+        send: impl FnMut(ShellEnvironment) -> bool + Send + 'static,
     ) -> ShellEnvironment {
-        let turn = window.id().turn();
-        let mut status = self.environment.subscribe();
-        let current = shown(&status.borrow_and_update());
-        let follower = async move {
-            while status.changed().await.is_ok() {
-                let next = shown(&status.borrow_and_update());
-                if !send(next) {
-                    return;
-                }
-            }
-        };
-        window.follow(Follows::Environment, Unfollow::spawn(turn, follower));
-        current
+        let status = self.environment.subscribe();
+        follow_value(window, Follows::Environment, status, shown, send).await
     }
 }
 

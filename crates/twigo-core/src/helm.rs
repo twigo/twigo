@@ -7,7 +7,7 @@ mod reads;
 mod release;
 mod releases;
 
-use twigo_cache::batcher::Batcher;
+use twigo_cache::batcher::{Batcher, Lent};
 use twigo_cache::hub::{Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
@@ -83,9 +83,7 @@ pub(crate) async fn list(
         ITEM,
         Releases::new(secrets, hub.clone(), context),
         spec,
-        None,
-        None,
-        None,
+        Lent::default(),
         send,
     ))
 }

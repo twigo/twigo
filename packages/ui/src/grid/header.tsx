@@ -156,7 +156,7 @@ export function MarkBox({
       className={cn(
         "flex size-3.5 items-center justify-center rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]",
         checked || partial
-          ? "bg-brand text-brand-foreground"
+          ? "bg-brand-fill text-brand-foreground"
           : "shadow-[inset_0_0_0_1px_var(--input)]",
       )}
     >

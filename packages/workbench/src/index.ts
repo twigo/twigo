@@ -12,6 +12,7 @@ export type { ContextValue, Lookup } from "./contextkey/when";
 export {
   formatAddress,
   KIND,
+  pageAddress,
   PAGES,
   parseAddress,
   SHARE,
@@ -20,6 +21,7 @@ export {
   type Rest,
   type Shared,
 } from "./editors/address";
+export { openPage } from "./editors/openPage";
 export type {
   EditorProps,
   EditorProvider,
@@ -34,7 +36,7 @@ export type { Platform } from "./keybindings/chord";
 export { platformOf } from "./keybindings/platform";
 export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
-export { Watch } from "./watch";
+export { newest, Watch } from "./watch";
 export { stripKept } from "./parts/strip";
 export { useHandOnFocus } from "./parts/useHandOnFocus";
 export {

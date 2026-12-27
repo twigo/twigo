@@ -240,6 +240,21 @@ test("a batch without joined keeps what the list said of reading its pods, until
   expect(list.getSnapshot().joined).toEqual({ state: "read" });
 });
 
+test("a batch without health_unread keeps what the list said of the rows it could not tell, until another says", async () => {
+  const { list, stream } = await listing();
+  expect(list.getSnapshot().healthUnread).toBeNull();
+  const unread = (rows: number) => ({
+    rows,
+    extension: "Cluster API",
+    message: "no such key: phase",
+  });
+  stream.push(batch({ health_unread: unread(3) }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().healthUnread).toEqual(unread(3));
+  stream.push(batch({ health_unread: unread(0) }));
+  expect(list.getSnapshot().healthUnread).toEqual(unread(0));
+});
+
 test("a batch without parts keeps the previous ones, and a failed list has none", async () => {
   const { list, stream } = await listing();
   const parts = {

@@ -141,7 +141,7 @@ function Grant({ sheet }: { sheet: Sheet }) {
         <label className="flex cursor-pointer items-center gap-2">
           <input
             type="checkbox"
-            className="accent-brand"
+            className="accent-brand-fill"
             checked={logs}
             onChange={(event) => {
               setLogs(event.target.checked);
@@ -211,7 +211,7 @@ function NamespacePicker({
             <label className="flex h-[22px] cursor-pointer items-center gap-2 px-2 hover:bg-row-hover">
               <input
                 type="checkbox"
-                className="accent-brand"
+                className="accent-brand-fill"
                 checked={chosen.includes(name)}
                 onChange={(event) => {
                   toggle(name, event.target.checked);

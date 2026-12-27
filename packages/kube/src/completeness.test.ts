@@ -53,11 +53,9 @@ function readBy(workbench: Workbench): string[] {
   ];
   return [
     ...whens.flatMap((when) => keysOf(parseWhen(when))),
-    ...(["core", "builtin", "extension"] as const).flatMap((weight) =>
-      keybindings
-        .rules(weight)
-        .flatMap(({ when }) => (when === undefined ? [] : keysOf(when))),
-    ),
+    ...keybindings
+      .rules("core")
+      .flatMap(({ when }) => (when === undefined ? [] : keysOf(when))),
   ];
 }
 
@@ -89,9 +87,7 @@ test("every built-in binding and menu item names a registered command", async ()
   const workbench = await app();
   const { commands, menus, keybindings } = workbench;
   const named = [
-    ...(["core", "builtin", "extension"] as const).flatMap((weight) =>
-      keybindings.rules(weight).map(({ command }) => command),
-    ),
+    ...keybindings.rules("core").map(({ command }) => command),
     ...menus
       .ids()
       .flatMap((menu) => menus.groups(menu).flat())

@@ -16,7 +16,6 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use tokio::sync::watch;
@@ -29,6 +28,7 @@ use twigo_log::problems;
 use twigo_panic::Reporter;
 
 use crate::Core;
+use crate::follow::follow_value;
 use crate::windows::{Follows, Unfollow, Window};
 pub(crate) use layers::{ForContext, Layers};
 
@@ -118,7 +118,7 @@ impl UserFiles {
         let reporter = reporter.clone();
         let started = Watch::start(
             "settings watch",
-            FILES.map(|file| self.path(file)).to_vec(),
+            files::fixed(FILES.map(|file| self.path(file)).to_vec()),
             move |reading| {
                 let Some(files) = this.upgrade() else {
                     return Read::Ended;
@@ -153,7 +153,7 @@ impl UserFiles {
             *settling = Default::default();
             settling
         });
-        let mut torn: Option<Duration> = None;
+        let mut both = Read::Taken;
         for (file, settling) in FILES.into_iter().zip(settling.iter_mut()) {
             let read = load(&self.path(file));
             let settled = match &read {
@@ -165,13 +165,13 @@ impl UserFiles {
                 Ok(None) => settling.read(None, false),
                 Err(_) => settling.unread(),
             };
-            if let Read::Torn(wait) = settled {
-                torn = Some(torn.map_or(wait, |held| held.min(wait)));
+            if let Read::Torn(_) = settled {
+                both = both.and(settled);
                 continue;
             }
             self.take(file, read);
         }
-        torn.map_or(Read::Taken, Read::Torn)
+        both
     }
 
     pub(crate) fn for_context(&self, context: &str) -> ForContext {
@@ -378,7 +378,7 @@ fn name(file: UserFile) -> &'static str {
 
 /// Why a file that is there could not be read.
 #[derive(Debug)]
-enum Unread {
+pub(crate) enum Unread {
     /// A symbolic link on the way to it names nothing, as dotfiles that are
     /// not mounted or are checked out halfway leave it.
     LinkEnd,
@@ -396,7 +396,7 @@ impl fmt::Display for Unread {
 
 /// A user file's bytes, none where there is no file, or why it could not
 /// be read.
-fn load(path: &Path) -> Result<Option<Vec<u8>>, Unread> {
+pub(crate) fn load(path: &Path) -> Result<Option<Vec<u8>>, Unread> {
     match bytes(path) {
         Ok(None) if dangles(path) => Err(Unread::LinkEnd),
         read => read.map_err(|error| Unread::Io(error.kind())),
@@ -437,7 +437,7 @@ fn text_of(content: &Option<Content>) -> UserFileText {
 }
 
 /// Puts `next` in `held`, and says whether it changed it.
-fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
+pub(crate) fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
     if *held == next {
         return false;
     }
@@ -453,20 +453,10 @@ impl Core {
         &self,
         window: &Window,
         file: UserFile,
-        mut send: impl FnMut(UserFileText) -> bool + Send + 'static,
+        send: impl FnMut(UserFileText) -> bool + Send + 'static,
     ) -> UserFileText {
-        let turn = window.id().turn();
-        let mut texts = self.user_files.text(file).subscribe();
-        let current = text_of(&texts.borrow_and_update());
-        let follower = async move {
-            while texts.changed().await.is_ok() {
-                if !send(text_of(&texts.borrow_and_update())) {
-                    return;
-                }
-            }
-        };
-        window.follow(Follows::UserFile(file), Unfollow::spawn(turn, follower));
-        current
+        let texts = self.user_files.text(file).subscribe();
+        follow_value(window, Follows::UserFile(file), texts, text_of, send).await
     }
 
     /// Writes the app's editor's text of a user file, refused when the file
@@ -516,21 +506,11 @@ impl Core {
     pub async fn follow_keybindings(
         &self,
         window: &Window,
-        mut send: impl FnMut(KeybindingsFile) -> bool + Send + 'static,
+        send: impl FnMut(KeybindingsFile) -> bool + Send + 'static,
     ) -> KeybindingsFile {
-        let turn = window.id().turn();
-        let mut keybindings = self.user_files.keybindings.subscribe();
-        let current = keybindings.borrow_and_update().clone();
-        let follower = async move {
-            while keybindings.changed().await.is_ok() {
-                let file = keybindings.borrow_and_update().clone();
-                if !send(file) {
-                    return;
-                }
-            }
-        };
-        window.follow(Follows::Keybindings, Unfollow::spawn(turn, follower));
-        current
+        let keybindings = self.user_files.keybindings.subscribe();
+        let kind = Follows::Keybindings;
+        follow_value(window, kind, keybindings, KeybindingsFile::clone, send).await
     }
 
     /// The theme `settings.json` sets, which the main window is built with so

@@ -1,0 +1,165 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: Machine
+  metadata:
+    annotations:
+      machine.inmemory.infrastructure.cluster.x-k8s.io/bootstrapped: ""
+    creationTimestamp: "2026-12-26T19:58:23Z"
+    finalizers:
+      - machine.cluster.x-k8s.io
+    generation: 3
+    labels:
+      cluster.x-k8s.io/cluster-name: payments
+      cluster.x-k8s.io/deployment-name: payments-md-0-clqgs
+      cluster.x-k8s.io/set-name: payments-md-0-clqgs-9qsg9
+      machine-template-hash: 159830856-9qsg9
+      topology.cluster.x-k8s.io/deployment-name: md-0
+      topology.cluster.x-k8s.io/owned: ""
+    name: payments-md-0-clqgs-9qsg9-5wvt6
+    namespace: fleet
+    ownerReferences:
+      - apiVersion: cluster.x-k8s.io/v1beta2
+        blockOwnerDeletion: true
+        controller: true
+        kind: MachineSet
+        name: payments-md-0-clqgs-9qsg9
+        uid: 9c624bac-2d6d-4c9b-a589-06962ea7cf79
+    resourceVersion: "2268"
+    uid: 474fc3cf-23f8-4d98-9b45-26e56029d65c
+  spec:
+    bootstrap:
+      configRef:
+        apiGroup: bootstrap.cluster.x-k8s.io
+        kind: KubeadmConfig
+        name: payments-md-0-clqgs-9qsg9-5wvt6
+      dataSecretName: payments-md-0-clqgs-9qsg9-5wvt6
+    clusterName: payments
+    deletion:
+      nodeDeletionTimeoutSeconds: 10
+    infrastructureRef:
+      apiGroup: infrastructure.cluster.x-k8s.io
+      kind: DevMachine
+      name: payments-md-0-clqgs-9qsg9-5wvt6
+    providerID: in-memory://payments-md-0-clqgs-9qsg9-5wvt6
+    version: v1.37.0
+  status:
+    conditions:
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: Available
+        status: "True"
+        type: Available
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: Ready
+        status: "True"
+        type: Ready
+      - lastTransitionTime: "2026-12-26T19:58:24Z"
+        message: ""
+        observedGeneration: 3
+        reason: UpToDate
+        status: "True"
+        type: UpToDate
+      - lastTransitionTime: "2026-12-26T19:58:41Z"
+        message: ""
+        observedGeneration: 3
+        reason: Ready
+        status: "True"
+        type: BootstrapConfigReady
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: Ready
+        status: "True"
+        type: InfrastructureReady
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: NodeHealthy
+        status: "True"
+        type: NodeHealthy
+      - lastTransitionTime: "2026-12-26T19:58:58Z"
+        message: ""
+        observedGeneration: 3
+        reason: NodeReady
+        status: "True"
+        type: NodeReady
+      - lastTransitionTime: "2026-12-26T19:59:02Z"
+        message: ""
+        observedGeneration: 3
+        reason: HealthCheckSucceeded
+        status: "True"
+        type: HealthCheckSucceeded
+      - lastTransitionTime: "2026-12-26T19:58:24Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotUpdating
+        status: "False"
+        type: Updating
+      - lastTransitionTime: "2026-12-26T19:58:23Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotPaused
+        status: "False"
+        type: Paused
+      - lastTransitionTime: "2026-12-26T19:58:24Z"
+        message: ""
+        observedGeneration: 3
+        reason: NotDeleting
+        status: "False"
+        type: Deleting
+    deprecated:
+      v1beta1:
+        conditions:
+          - lastTransitionTime: "2026-12-26T19:58:58Z"
+            status: "True"
+            type: Ready
+          - lastTransitionTime: "2026-12-26T19:58:42Z"
+            status: "True"
+            type: BootstrapReady
+          - lastTransitionTime: "2026-12-26T19:59:02Z"
+            status: "True"
+            type: HealthCheckSucceeded
+          - lastTransitionTime: "2026-12-26T19:58:58Z"
+            status: "True"
+            type: InfrastructureReady
+          - lastTransitionTime: "2026-12-26T19:58:58Z"
+            status: "True"
+            type: NodeHealthy
+    initialization:
+      bootstrapDataSecretCreated: true
+      infrastructureProvisioned: true
+    lastUpdated: "2026-12-26T19:58:58Z"
+    nodeInfo:
+      architecture: ""
+      bootID: ""
+      containerRuntimeVersion: ""
+      kernelVersion: ""
+      kubeProxyVersion: ""
+      kubeletVersion: v1.37.0
+      machineID: ""
+      operatingSystem: ""
+      osImage: ""
+      systemUUID: ""
+    nodeRef:
+      name: payments-md-0-clqgs-9qsg9-5wvt6
+    observedGeneration: 3
+    phase: Running
+    version: v1.37.0
+cells:
+  Name: payments-md-0-clqgs-9qsg9-5wvt6
+  Cluster: payments
+  Node Name: payments-md-0-clqgs-9qsg9-5wvt6
+  Provider ID: in-memory://payments-md-0-clqgs-9qsg9-5wvt6
+  Failure domain:
+  Ready: "True"
+  Available: "True"
+  Up-to-date: "True"
+  Internal-IP:
+  External-IP:
+  OS-Image: ""
+  Paused: "False"
+  Phase: Running
+  Version: v1.37.0

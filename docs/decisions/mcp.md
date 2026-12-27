@@ -99,6 +99,6 @@ The window, chosen with the owner on live variants of it:
 - `crates/twigo-mcp/`: the socket's place (`endpoint.rs`, `directory.rs`), the listener (`listen.rs`, `preamble.rs`), the shim (`shim.rs`, `said.rs`, `away.rs`), the server and its tools (`server.rs`, `tools.rs`, `slim.rs`, `answer.rs`, `limit.rs`), the binary an agent's launch names (`binary.rs`) and the snippets (`snippets.rs`).
 - `crates/twigo-core/src/agent.rs` and `crates/twigo-core/src/agent/`: what each tool reads and the cap on its result (`cap.rs`); `grants.rs`, `agents.rs`, `opening.rs` and `actions/grant.rs` beside them.
 - `crates/twigo-policy/src/actor.rs`, `grants.rs`, `approval.rs` (`Masked`) and `audit.rs` (`mcp`, `grant`); the MCP client's rows in `crates/twigo-policy/tests/policy/gate.rs`.
-- `crates/twigo-redact/src/lib.rs` (`for_agent`), `gitops.rs` and `credentials.rs`, which `crates/twigo-core/src/agent/scan.rs` runs over every text of an answer; `crates/twigo-sessions/src/logs/once.rs`.
+- `crates/twigo-redact/src/lib.rs` (`for_agent`), `gitops.rs` and `credentials.rs`, which `crates/twigo-core/src/agent/cap.rs` runs over every text of an answer; `crates/twigo-sessions/src/logs/once.rs`.
 - `crates/twigo-ipc/src/mcp.rs` and `grants.rs`; the cap on rmcp's log in `crates/twigo-log/src/lib.rs`.
 - `apps/desktop/src-tauri/src/main.rs` and `apps/devhost/src/main.rs`; `packages/workbench/src/agents/`.

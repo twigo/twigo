@@ -7,7 +7,6 @@ mod drafting;
 mod fields;
 mod kinds;
 mod releases;
-mod scan;
 mod schema;
 mod secrets;
 mod work;
@@ -30,7 +29,7 @@ use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
-use twigo_describe::{Fact, Found, Need, revisions};
+use twigo_describe::{Fact, Found, Input, Need, revisions};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -47,6 +46,7 @@ use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_redact::HeaderValues;
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 use work::Masked;
 pub(crate) use work::Work;
@@ -717,7 +717,8 @@ impl Agent {
                 None => None,
             }
         };
-        let mut needs = twigo_describe::needs(&json);
+        let extensions = self.core.extensions.current();
+        let mut needs = twigo_describe::needs(&json, &extensions);
         let history = revisions::source(&json);
         if let Some(need) = history.as_ref().filter(|need| !needs.contains(need)) {
             needs.push(need.clone());
@@ -727,14 +728,23 @@ impl Agent {
         let header = reach.header;
         self.work(noted, move |masked| {
             let events = events.map_or_else(EventList::default, event_list);
+            let mut headers = HeaderValues::default();
+            headers.read(&json);
             let facts: Vec<Fact> = facts
                 .into_iter()
                 .map(|(need, read)| Fact {
                     need,
                     found: match read {
-                        Ok(read) => Found::Listed {
-                            objects: objects::by_name(values(read)),
-                        },
+                        Ok(read) => {
+                            let mut objects = values(read);
+                            for object in &mut objects {
+                                twigo_redact::mask_for_agent(object);
+                                headers.read(object);
+                            }
+                            Found::Listed {
+                                objects: Arc::new(objects::by_name(objects)),
+                            }
+                        }
                         Err(error) => Found::Unavailable {
                             message: error.message,
                         },
@@ -742,7 +752,17 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let mut overview = objects::overview(&json, &printed, &events, &facts, &[], None);
+            let mut overview = objects::overview(Input {
+                object: &json,
+                printed: &printed,
+                events: &events,
+                facts: &facts,
+                pods: &[],
+                pods_unread: None,
+                extensions: &extensions,
+                now: Timestamp::now(),
+                agent: true,
+            });
             let listed = facts.iter().find_map(|fact| match &fact.found {
                 Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
                 _ => None,
@@ -752,14 +772,16 @@ impl Agent {
                     .sections
                     .extend(revisions::agents_section(&json, listed));
             }
-            let withheld = twigo_describe::withheld(&overview);
-            let overview = cap::json(overview);
-            **masked = withheld + twigo_redact::masks(&overview);
+            **masked = twigo_describe::withheld(&overview);
+            let mut overview = cap::json(overview);
+            headers.mask(&mut overview);
             let frame = DescribeResult {
                 header,
                 overview: Map::new(),
             };
-            cap::whole(masked, with(frame, "overview", overview), &[])
+            let answer = cap::whole(&mut 0, with(frame, "overview", overview), &[])?;
+            **masked += twigo_redact::masks(&answer);
+            Ok(answer)
         })
         .await
     }

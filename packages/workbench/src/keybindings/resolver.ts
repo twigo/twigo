@@ -11,7 +11,7 @@ import { isBare, pressId, type KeyboardMapper, type Press } from "./mapper";
 import type { Removal, Rule } from "./rules";
 
 /** Lowest first: a later source overrides an earlier one (ARCHITECTURE 5.2). */
-export const WEIGHTS = ["core", "builtin", "extension", "user"] as const;
+export const WEIGHTS = ["core", "user"] as const;
 export type Weight = (typeof WEIGHTS)[number];
 
 export interface Binding {

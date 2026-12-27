@@ -1,6 +1,6 @@
 //! The files a person or a tool writes, which Twigo follows as they change:
-//! the kubeconfigs and their terminals' copies, kubectl's kuberc, and Twigo's
-//! settings files.
+//! the kubeconfigs and their terminals' copies, kubectl's kuberc, Twigo's
+//! settings files, and the folders of extensions, whose entries come and go.
 //!
 //! Writers replace such a file by a rename, write it in place, delete it and
 //! make it again, so a watch follows the directory each file's way ends in
@@ -67,6 +67,26 @@ pub struct Watch {
     _watched: Shared,
 }
 
+/// What a watch follows.
+#[derive(Debug, Clone)]
+pub enum Follow {
+    File(PathBuf),
+    /// A folder, of which every change of a direct entry counts.
+    Entries(PathBuf),
+}
+
+impl Follow {
+    fn path(&self) -> &Path {
+        let (Follow::File(path) | Follow::Entries(path)) = self;
+        path
+    }
+}
+
+/// Follows `files`, the same at every walk.
+pub fn fixed(files: Vec<PathBuf>) -> impl FnMut() -> Vec<Follow> + Send + 'static {
+    move || files.iter().cloned().map(Follow::File).collect()
+}
+
 /// What a follower made of its read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
@@ -77,6 +97,18 @@ pub enum Read {
     /// The follower wants no more reads: the watch's thread ends, and the
     /// watch keeps its directories until it is dropped.
     Ended,
+}
+
+impl Read {
+    /// What a follower made of two reads: torn where either is, for the
+    /// shorter wait of the two.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Read::Ended, _) | (_, Read::Ended) => Read::Ended,
+            (Read::Torn(one), Read::Torn(other)) => Read::Torn(one.min(other)),
+            (torn @ Read::Torn(_), Read::Taken) | (Read::Taken, torn) => torn,
+        }
+    }
 }
 
 /// Why a follower reads, and what of its files the watch cannot see.
@@ -184,21 +216,24 @@ struct Watched<W: Watcher = RecommendedWatcher> {
     /// on it, so a link in a directory watched for an end is followed at
     /// its next change.
     targets: HashSet<PathBuf>,
+    /// The folders followed for their entries.
+    folders: HashSet<PathBuf>,
     /// The ways to the files as last followed.
     ways: Vec<Way>,
 }
 
 impl Watch {
-    /// Watches the directories `files` need, then calls `read` before it
-    /// returns, and again on a thread of its own after each change to the
-    /// files, until the watch is dropped or `read` ends. A panic on that
+    /// Watches the directories that what `follows` answers needs, asking it
+    /// again at each walk, then calls `read` before it returns, and again on
+    /// a thread of its own after each change to them,
+    /// until the watch is dropped or `read` ends. A panic on that
     /// thread ends it, and `on_panic` is called from it. `name` names the
     /// thread and the seam that arms a panic of it. Answers the watch with
     /// the files it could not see as it started, as the first `read` got
     /// them.
     pub fn start(
         name: &'static str,
-        files: Vec<PathBuf>,
+        mut follows: impl FnMut() -> Vec<Follow> + Send + 'static,
         mut read: impl FnMut(Reading<'_>) -> Read + Send + 'static,
         on_panic: impl FnOnce() + Send + 'static,
     ) -> Result<(Self, Vec<(PathBuf, String)>), Error> {
@@ -213,9 +248,11 @@ impl Watch {
             )?,
             dirs: HashSet::new(),
             targets: HashSet::new(),
+            folders: HashSet::new(),
             ways: Vec::new(),
         };
-        let unseen = watched.follow(&files, walk(&files));
+        let asked = follows();
+        let unseen = watched.follow(&asked, walk(&asked));
         let (mut walks, mut walked) = (watched.walks(), Instant::now());
         let shared = Arc::new(Mutex::new(watched));
         let weak = Arc::downgrade(&shared);
@@ -258,13 +295,16 @@ impl Watch {
                         let unseen = {
                             let mut watched = lock(&shared);
                             let changed = result.is_some_and(|result| watched.relevant(&result));
-                            let ways =
+                            let (asked, ways) =
                                 if changed || again.is_some_and(|again| again <= Instant::now()) {
-                                    walk(&files)
+                                    let asked = follows();
+                                    let ways = walk(&asked);
+                                    (asked, ways)
                                 } else if walks && walked.elapsed() >= RECHECK {
                                     walked = Instant::now();
-                                    match watched.moved(&files) {
-                                        Some(ways) => ways,
+                                    let asked = follows();
+                                    match watched.moved(&asked) {
+                                        Some(ways) => (asked, ways),
                                         None => continue,
                                     }
                                 } else {
@@ -272,7 +312,7 @@ impl Watch {
                                 };
                             // Before the read, so that a file written meanwhile
                             // in a directory that has just appeared is seen.
-                            let unseen = watched.follow(&files, ways);
+                            let unseen = watched.follow(&asked, ways);
                             (walks, walked) = (watched.walks(), Instant::now());
                             unseen
                         };
@@ -309,7 +349,7 @@ fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Watched> {
 impl<W: Watcher> Watched<W> {
     fn relevant(&self, result: &DebounceEventResult) -> bool {
         match result {
-            Ok(events) => touches(events, &self.targets, &self.dirs),
+            Ok(events) => touches(events, &self.targets, &self.dirs, &self.folders),
             Err(errors) => {
                 for error in errors {
                     tracing::warn!(%error, "a file watch failed");
@@ -324,14 +364,14 @@ impl<W: Watcher> Watched<W> {
         self.ways.iter().any(Way::walked)
     }
 
-    /// The ways to `files` now, where they are no longer those last
+    /// The ways to `follows` now, where they are no longer those last
     /// followed.
-    fn moved(&self, files: &[PathBuf]) -> Option<Vec<Way>> {
-        let ways = walk(files);
+    fn moved(&self, follows: &[Follow]) -> Option<Vec<Way>> {
+        let ways = walk(follows);
         (ways != self.ways).then_some(ways)
     }
 
-    /// Watches the directories that `files`, by their `ways` now, need, and
+    /// Watches the directories that `follows`, by their `ways` now, need, and
     /// stops watching those they no longer need, in one batch, which notify's
     /// FSEvents stream takes with one restart, or none where each directory
     /// is the one it watches. It asks again for those it watches, since a
@@ -342,7 +382,7 @@ impl<W: Watcher> Watched<W> {
     /// directory. Says which files go unseen for a directory it would not
     /// watch, and why, in words that name no path: a notify error's words
     /// name its paths.
-    fn follow(&mut self, files: &[PathBuf], ways: Vec<Way>) -> Vec<(PathBuf, String)> {
+    fn follow(&mut self, follows: &[Follow], ways: Vec<Way>) -> Vec<(PathBuf, String)> {
         let mut failed = HashMap::new();
         let mut held = HashSet::new();
         let mut dirs = HashSet::new();
@@ -394,12 +434,18 @@ impl<W: Watcher> Watched<W> {
             .flat_map(|way| way.end.iter().map(|(_, entry)| entry).chain(&way.links))
             .cloned()
             .collect();
-        let unseen = files
+        self.folders = ways
+            .iter()
+            .filter_map(|way| way.end.as_ref())
+            .filter(|(dir, entry)| dir == entry)
+            .map(|(dir, _)| dir.clone())
+            .collect();
+        let unseen = follows
             .iter()
             .zip(&ways)
-            .filter_map(|(file, way)| {
+            .filter_map(|(follow, way)| {
                 let (dir, _) = way.end.as_ref()?;
-                Some((file.clone(), failed.get(dir)?.clone()))
+                Some((follow.path().to_owned(), failed.get(dir)?.clone()))
             })
             .collect();
         self.ways = ways;
@@ -407,17 +453,24 @@ impl<W: Watcher> Watched<W> {
     }
 }
 
-/// Whether the events change a file or a watched directory, or say that
-/// events were lost, as an overflowing inotify queue does. Reads do not
-/// count: the debouncer's default asks for no access events, which inotify
-/// would report for every open, the followers' own reads among them.
-fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet<PathBuf>) -> bool {
+/// Whether the events change a file, a watched directory or an entry of a
+/// followed folder, or say that events were lost, as an overflowing inotify
+/// queue does. Reads do not count: the debouncer's default asks for no access
+/// events, which inotify would report for every open, the followers' own
+/// reads among them.
+fn touches(
+    events: &[DebouncedEvent],
+    targets: &HashSet<PathBuf>,
+    dirs: &HashSet<PathBuf>,
+    folders: &HashSet<PathBuf>,
+) -> bool {
     events.iter().any(|event| {
         event.need_rescan()
-            || event
-                .paths
-                .iter()
-                .any(|path| targets.contains(path) || dirs.contains(path))
+            || event.paths.iter().any(|path| {
+                targets.contains(path)
+                    || dirs.contains(path)
+                    || path.parent().is_some_and(|parent| folders.contains(parent))
+            })
     })
 }
 
@@ -425,9 +478,9 @@ fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet
 #[derive(Debug, PartialEq)]
 struct Way {
     /// The directory it ends in, canonical as the OS reports event paths,
-    /// with its entry on the way: the file's directory and the file, or the
-    /// closest directory that exists and the first entry that does not; none
-    /// for a loop of links.
+    /// with its entry on the way: the file's directory and the file, the
+    /// closest directory that exists and the first entry that does not, or a
+    /// folder followed for its entries twice; none for a loop of links.
     end: Option<(PathBuf, PathBuf)>,
     /// The entries of the symbolic links on it, canonical as its end, but
     /// for those in the root directory, the system's own, as macOS's `/var`
@@ -449,8 +502,26 @@ impl Way {
     }
 }
 
-fn walk(files: &[PathBuf]) -> Vec<Way> {
-    files.iter().map(|file| way(file)).collect()
+fn walk(follows: &[Follow]) -> Vec<Way> {
+    follows
+        .iter()
+        .map(|follow| match follow {
+            Follow::File(file) => way(file),
+            Follow::Entries(dir) => folder(dir),
+        })
+        .collect()
+}
+
+/// The way to a folder followed for its entries: that to the folder itself,
+/// which ends in the folder where it is there.
+fn folder(dir: &Path) -> Way {
+    let mut way = way(dir);
+    if let Some((watched, entry)) = &mut way.end
+        && entry.is_dir()
+    {
+        watched.clone_from(entry);
+    }
+    way
 }
 
 fn way(file: &Path) -> Way {

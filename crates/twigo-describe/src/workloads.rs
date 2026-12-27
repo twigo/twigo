@@ -514,7 +514,7 @@ pub(crate) fn replica_set(input: &Input<'_>) -> Described {
     let uid = text(&input.object["metadata"]["uid"]).unwrap_or_default();
     Described {
         findings: failing_pods(input, &uid).into_iter().collect(),
-        sections: crate::generic(input.object, input.printed),
+        sections: crate::generic(input.object, input.printed, Vec::new()),
         ..Described::default()
     }
 }

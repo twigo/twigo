@@ -1,0 +1,571 @@
+{
+  "$defs": {
+    "Conditions": {
+      "additionalProperties": false,
+      "properties": {
+        "badWhenTrue": {
+          "default": [],
+          "description": "Types whose True is the bad news.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "states": {
+          "default": [],
+          "description": "Types that tell a state, so neither status is news.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Each": {
+      "description": "One `${…}` that gives a list: the entry is repeated for each element, which its other fields\nsee as `item`.",
+      "type": "string"
+    },
+    "Field": {
+      "additionalProperties": false,
+      "properties": {
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["label", "value"],
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "description": "What more there is to know about it.",
+          "type": ["string", "null"]
+        },
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explains": {
+          "default": [],
+          "description": "The types of the conditions this finding explains, which the page then does not repeat.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "description": "A message quoted from the object.",
+          "type": ["string", "null"]
+        },
+        "title": {
+          "description": "What is wrong, in a few words.",
+          "type": "string"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "enum": ["warning", "danger"]
+            },
+            {
+              "pattern": "\\$\\{",
+              "type": "string"
+            }
+          ],
+          "description": "`warning` or `danger`."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["tone", "title"],
+      "type": "object"
+    },
+    "Kind": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "$ref": "#/$defs/Conditions",
+          "description": "Which of its conditions are no news, and which are bad news while True."
+        },
+        "group": {
+          "description": "The kind's API group, as `kubectl api-resources` prints it; the core group is `\"\"`.",
+          "type": "string"
+        },
+        "health": {
+          "anyOf": [
+            {
+              "enum": ["failing", "pending", "healthy", "finished"]
+            },
+            {
+              "pattern": "\\$\\{",
+              "type": "string"
+            }
+          ],
+          "default": null,
+          "description": "The health of a list's row, one of `failing`, `pending`, `healthy` and `finished`. It sees\nonly `cells`, the row's cells by their column's name."
+        },
+        "kind": {
+          "description": "The kind, as `kubectl api-resources` prints it.",
+          "type": "string"
+        },
+        "overview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Overview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the object's page says."
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its row in the side bar."
+        },
+        "reads": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Read"
+          },
+          "description": "Other objects the page needs, by the name its expressions read them under, as\n`lists.<name>`.",
+          "type": "object"
+        },
+        "resource": {
+          "description": "The resource, the kind's plural, as `kubectl api-resources` prints it.",
+          "type": "string"
+        },
+        "variables": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Values that the page's expressions share, as `vars.<name>`. They may use each other in any\norder.",
+          "type": "object"
+        },
+        "versions": {
+          "description": "The served versions the expressions were written for. Of another one Twigo keeps its place\nand shows the rest as of any kind, and the page says so.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["group", "kind", "resource", "versions"],
+      "type": "object"
+    },
+    "Link": {
+      "additionalProperties": false,
+      "description": "The object a link opens, in whichever version the cluster serves.",
+      "properties": {
+        "group": {
+          "description": "The API group; the core group where it is left out or `\"\"`.",
+          "type": ["string", "null"]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "description": "The object's own namespace where it is left out.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["kind", "name"],
+      "type": "object"
+    },
+    "Overview": {
+      "additionalProperties": false,
+      "properties": {
+        "findings": {
+          "description": "What is wrong and nothing else; what is under way and not wrong belongs in a section.",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "The page's sections. The object's own spec and status follow them.",
+          "items": {
+            "$ref": "#/$defs/Section"
+          },
+          "type": "array"
+        },
+        "sentence": {
+          "description": "One line under the object's name that says how it stands.",
+          "type": ["string", "null"]
+        },
+        "vitals": {
+          "description": "The few numbers beside it.",
+          "items": {
+            "$ref": "#/$defs/Vital"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Place": {
+      "additionalProperties": false,
+      "description": "A kind's row in the side bar.",
+      "properties": {
+        "group": {
+          "description": "The caption the row stands under.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The row's title.",
+          "type": "string"
+        }
+      },
+      "required": ["group", "title"],
+      "type": "object"
+    },
+    "Read": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "description": "The API group; the core group is `\"\"`.",
+          "type": "string"
+        },
+        "namespaced": {
+          "default": true,
+          "description": "False for a resource that is not namespaced, which is then read whole. A namespaced one is\nread in the object's namespace, or in all of them for an object that has none.",
+          "type": "boolean"
+        },
+        "resource": {
+          "description": "The resource, the kind's plural.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The served version.",
+          "type": "string"
+        }
+      },
+      "required": ["group", "version", "resource"],
+      "type": "object"
+    },
+    "Row": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "description": "One value per column.",
+          "items": {
+            "$ref": "#/$defs/Value"
+          },
+          "type": "array"
+        },
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["cells"],
+      "type": "object"
+    },
+    "Section": {
+      "additionalProperties": false,
+      "properties": {
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "description": "Labels with their values. A section has `fields` or a `table`, not both.",
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "type": ["array", "null"]
+        },
+        "summary": {
+          "description": "What stands beside the title.",
+          "type": ["string", "null"]
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Table"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A table. A section has `fields` or a `table`, not both."
+        },
+        "title": {
+          "description": "The section's title.",
+          "type": "string"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "enum": ["warning", "danger"]
+            },
+            {
+              "pattern": "\\$\\{",
+              "type": "string"
+            }
+          ],
+          "default": null,
+          "description": "`warning` or `danger`, for a section that holds what is wrong."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["title"],
+      "type": "object"
+    },
+    "Table": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "description": "The columns' titles.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Row"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "The rows, each with its cells, or one `${…}` that gives a list of rows, each a list of\nvalues."
+        }
+      },
+      "required": ["columns", "rows"],
+      "type": "object"
+    },
+    "Value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A text in a tone.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "enum": ["neutral", "success", "warning", "danger"]
+                },
+                {
+                  "pattern": "\\$\\{",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["text", "tone"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The age of an RFC 3339 time, with its date on hover.",
+          "properties": {
+            "time": {
+              "type": "string"
+            }
+          },
+          "required": ["time"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Code, such as an image or an address.",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": ["code"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A link to an object.",
+          "properties": {
+            "link": {
+              "$ref": "#/$defs/Link"
+            },
+            "text": {
+              "description": "What it reads as; the name where it is left out.",
+              "type": ["string", "null"]
+            }
+          },
+          "required": ["link"],
+          "type": "object"
+        }
+      ],
+      "description": "A text, a number or a bool, or one of the maps below. A text may hold `${…}`, and one that is\na single `${…}` takes the expression's own type, so that it can give any of these."
+    },
+    "Vital": {
+      "additionalProperties": false,
+      "properties": {
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "What the number is.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What follows the value, quieter.",
+          "type": ["string", "null"]
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["label", "value"],
+      "type": "object"
+    },
+    "When": {
+      "description": "One `${…}` that gives a bool: the entry is there only where it is true. With `each`, it is\nasked of each element.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What an extension says of the kinds of one product.",
+  "properties": {
+    "homepage": {
+      "description": "The product's site, `https://` alone.",
+      "type": ["string", "null"]
+    },
+    "kinds": {
+      "description": "What it says of each kind.",
+      "items": {
+        "$ref": "#/$defs/Kind"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "description": "One sentence: what the person sees with it.",
+      "type": "string"
+    },
+    "title": {
+      "description": "The product's name as it writes it.",
+      "type": "string"
+    },
+    "twigo": {
+      "description": "The lowest Twigo it was written for, always as `>=`, such as `\">=0.1\"`. An older Twigo\nsays which one it needs instead of reading the rest.",
+      "type": "string"
+    },
+    "version": {
+      "description": "The extension's own version, by semver.",
+      "type": "string"
+    }
+  },
+  "required": ["title", "version", "twigo", "summary", "kinds"],
+  "title": "Twigo extension",
+  "type": "object"
+}

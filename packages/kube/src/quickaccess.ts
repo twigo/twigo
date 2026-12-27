@@ -37,20 +37,14 @@ import {
 } from "@twigo/workbench";
 import { cellTone, IN_FLIGHT, wordColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
+import type { UserExtensions } from "./extensions/service";
 import {
   NOT_LISTED_YET,
   podsUnread,
   STILL_LISTING,
   unreadLead,
 } from "./home/attention";
-import {
-  DEPLOYMENTS,
-  EVENTS,
-  kindIcon,
-  NODES,
-  PODS,
-  pluralTitle,
-} from "./kinds";
+import { DEPLOYMENTS, EVENTS, kindIcon, NODES, PODS } from "./kinds";
 import { namespaceWords } from "./list/scope";
 import { refResource, refUri } from "./object/useObject";
 import type { ListServices } from "./services";
@@ -97,19 +91,27 @@ export function namespacesOf(word: string): readonly string[] | undefined {
 
 /**
  * The resource a name means, as kubectl resolves it: plural, singular, short
- * name or kind. Discovery lists the core group first, so `events` is core.
+ * name or kind, and past those the title it shows. Discovery lists the core
+ * group first, so `events` is core.
  */
 function resolveResource(
   resources: readonly Resource[],
+  extensions: UserExtensions,
   name: string,
 ): Resource | undefined {
   const wanted = name.toLowerCase();
-  return resources.find(
-    (resource) =>
-      resource.gvr.resource === wanted ||
-      resource.singular === wanted ||
-      resource.kind.toLowerCase() === wanted ||
-      resource.shortNames.includes(wanted),
+  return (
+    resources.find(
+      (resource) =>
+        resource.gvr.resource === wanted ||
+        resource.singular === wanted ||
+        resource.kind.toLowerCase() === wanted ||
+        resource.shortNames.includes(wanted),
+    ) ??
+    resources.find(
+      (resource) =>
+        extensions.title(resource.gvr, resource.kind).toLowerCase() === wanted,
+    )
   );
 }
 
@@ -186,7 +188,7 @@ export function searchChanges(
 /** `:`: opens or focuses a resource list, k9s style (ARCHITECTURE 4.5). */
 export function listProvider(
   workbench: Workbench,
-  discovery: Discovery,
+  { discovery, extensions }: Pick<ListServices, "discovery" | "extensions">,
   changes: Changes,
 ): QuickAccessProvider {
   const { spaces, editors, catalog, colors } = workbench;
@@ -195,7 +197,7 @@ export function listProvider(
     extra?: string,
     search?: string,
   ): QuickPickItem => {
-    const label = pluralTitle(resource.kind, resource.gvr.resource);
+    const label = extensions.title(resource.gvr, resource.kind);
     const match = search === undefined ? undefined : fuzzyMatch(label, search);
     return {
       id: gvrId(resource),
@@ -235,6 +237,7 @@ export function listProvider(
                 ...resource.shortNames,
                 resource.gvr.resource,
                 resource.kind,
+                extensions.title(resource.gvr, resource.kind),
               ].map((name) => fuzzyMatch(name, query.resource)?.score ?? 0),
             ),
           }))
@@ -242,7 +245,7 @@ export function listProvider(
           .sort((a, b) => b.score - a.score)
           .map(({ resource }) => titled(resource, undefined, query.resource));
       }
-      const resource = resolveResource(resources, query.resource);
+      const resource = resolveResource(resources, extensions, query.resource);
       if (!resource) return [];
       // A release has no labels of its own to select by.
       if (isHelmList(resource.gvr) && query.labels !== undefined) return [];
@@ -285,7 +288,7 @@ export function listProvider(
       const query = parseK9s(filter);
       const typed = query && /\s/.test(filter.trim()) ? query : undefined;
       const resource = typed
-        ? resolveResource(resources, typed.resource)
+        ? resolveResource(resources, extensions, typed.resource)
         : resources.find((candidate) => gvrId(candidate) === item.id);
       if (!resource) return;
       const namespaces =
@@ -526,7 +529,11 @@ const HOME_LISTS: readonly Gvr[] = [NODES, PODS, DEPLOYMENTS, EVENTS];
  */
 export function resourceProvider(
   workbench: Workbench,
-  { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
+  {
+    selection,
+    discovery,
+    extensions,
+  }: Pick<ListServices, "selection" | "discovery" | "extensions">,
   changes: Changes,
 ): QuickAccessProvider {
   const { spaces, backend, editors, recent } = workbench;
@@ -646,7 +653,7 @@ export function resourceProvider(
         ]);
         const item: QuickPickItem = {
           id: `${LIST}${gvrId(resource)}`,
-          label: pluralTitle(resource.kind, resource.gvr.resource),
+          label: extensions.title(resource.gvr, resource.kind),
           description: [
             total?.toLocaleString("en"),
             `:${resource.shortNames[0] ?? resource.gvr.resource}`,
@@ -676,7 +683,7 @@ export function resourceProvider(
         filtered(
           recent
             .list(space.id)
-            .map((entry) => recentItem(entry, resources, editors)),
+            .map((entry) => recentItem(entry, resources, extensions, editors)),
           filter,
         );
       const nothing = nothingOf(workbench, discovery, space.id);
@@ -796,6 +803,7 @@ interface RecentRow {
 export function recentRow(
   { uri, title }: RecentEditor,
   resources: readonly Resource[],
+  extensions: UserExtensions,
 ): RecentRow {
   const object = parseObjectUri(uri);
   const list = object ? undefined : parseListUri(uri);
@@ -806,7 +814,7 @@ export function recentRow(
     ...(list.text ? [`/${list.text}`] : []),
   ];
   return {
-    label: title,
+    label: list ? extensions.listTitle(list.gvr, resources, title) : title,
     ...(object?.namespace && { description: object.namespace }),
     ...(scope && scope.length > 0 && { description: scope.join(" ") }),
     ...(kind ? { kind: kind.kind } : list && { kind: "List" }),
@@ -816,13 +824,14 @@ export function recentRow(
 function recentItem(
   entry: RecentEditor,
   resources: readonly Resource[],
+  extensions: UserExtensions,
   editors: Workbench["editors"],
 ): QuickPickItem {
   const { uri } = entry;
   const Icon = editors.resolve(uri)?.icon;
   return {
     id: `${RECENT}${uri}`,
-    ...recentRow(entry, resources),
+    ...recentRow(entry, resources, extensions),
     ...(Icon && {
       icon: ({ className }) => createElement(Icon, { uri, className }),
     }),

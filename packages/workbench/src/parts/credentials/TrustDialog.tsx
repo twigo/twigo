@@ -124,7 +124,7 @@ export function ReviewDialog() {
               <label className="flex cursor-pointer items-start gap-2">
                 <input
                   type="checkbox"
-                  className="mt-2.5 accent-brand"
+                  className="mt-2.5 accent-brand-fill"
                   checked={chosen.has(plugin.digest)}
                   onChange={() => {
                     toggle(plugin.digest);

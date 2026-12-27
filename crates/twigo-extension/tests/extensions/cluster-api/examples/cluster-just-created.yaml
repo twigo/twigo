@@ -1,0 +1,49 @@
+object:
+  apiVersion: cluster.x-k8s.io/v1beta2
+  kind: Cluster
+  metadata:
+    creationTimestamp: "2026-12-27T00:00:04Z"
+    generation: 1
+    name: orders
+    namespace: fleet
+    uid: 8d54558a-14c9-46f3-9312-2a0757c5c3b3
+  spec:
+    clusterNetwork:
+      pods:
+        cidrBlocks:
+          - 192.168.0.0/16
+      serviceDomain: cluster.local
+      services:
+        cidrBlocks:
+          - 10.128.0.0/12
+    topology:
+      classRef:
+        name: in-memory
+        namespace: fleet
+      controlPlane:
+        replicas: 1
+      version: v1.37.0
+      workers:
+        machineDeployments:
+          - class: default-worker
+            name: md-0
+            replicas: 2
+cells:
+  Name: orders
+  ClusterClass: in-memory
+  Available:
+  CP Desired:
+  CP Current:
+  CP Ready:
+  CP Available:
+  CP Up-to-date:
+  W Desired:
+  W Current:
+  W Ready:
+  W Available:
+  W Up-to-date:
+  Paused:
+  Phase:
+  Version: v1.37.0
+lists:
+  deployments: []

@@ -9,7 +9,7 @@ use twigo_kinds::REPLICA_SETS;
 use twigo_kube::client::Budgets;
 
 use super::*;
-use crate::batcher::{Batcher, Source};
+use crate::batcher::{Batcher, Lent, Source};
 use crate::fake::Fake;
 use crate::table::Cell;
 use crate::view::Spec;
@@ -132,9 +132,10 @@ async fn a_replica_set_whose_row_changes_while_a_batch_reads_it_takes_its_health
             late: Arc::clone(&late),
         },
         Spec::new("kind-test", &query).unwrap(),
-        None,
-        Some(hub.join(&rows, Through::Itself)),
-        None,
+        Lent {
+            join: Some(hub.join(&rows, Through::Itself)),
+            ..Lent::default()
+        },
         move |batch| sender.send(batch).is_ok(),
     );
     batcher.set_window(0, 100, false);

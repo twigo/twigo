@@ -3,12 +3,14 @@
 //! the formats whose false positives are rare. Each match is masked as a
 //! Secret's value is, by its size.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use super::mask;
+use super::scrub::SHORTEST_TOKEN;
+use super::{first_mask, is_mask, mask, whole_tokens_replaced};
 
 /// The headers whose value is a credential, as Headlamp's AI assistant masks
 /// them: ai-assistant-0.5.0-alpha, `redactSecrets.ts` L86-L100.
@@ -49,7 +51,8 @@ const FORMATS: [&str; 19] = [
     // list as Go's `http.Header` marshals it, or as an object's `value` beside
     // its `name`, as a probe's `httpHeaders` hold it; the same escaped inside
     // a JSON string; in a Python dict's repr; and after `:` or `=` within the
-    // line, inside its quotes or to the line's end.
+    // line, inside its quotes or to the line's end, but a mask to its own end,
+    // so that a line of many is read once.
     concat!(
         r#""(?i:"#,
         headers!(),
@@ -76,7 +79,11 @@ const FORMATS: [&str; 19] = [
         headers!(),
         r")[ \t]*[:=][ \t]*'([^'\r\n]+)'"
     ),
-    concat!(r"(?-u:\b)(?i:", headers!(), r")[ \t]*[:=][ \t]*([^\r\n]+)"),
+    concat!(
+        r"(?-u:\b)(?i:",
+        headers!(),
+        r")[ \t]*[:=][ \t]*(<[0-9]+ bytes>|[^\r\n]+)"
+    ),
     // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
     // to the last `@` before the authority ends at `/`, `?` or `#` (section
     // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593,
@@ -88,21 +95,38 @@ const FORMATS: [&str; 19] = [
 static FOUND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&FORMATS.join("|")).expect("the formats compile"));
 
-/// Masks each credential in `text` as its size, `<N bytes>`, and says how
-/// many it masked.
-pub fn mask_credentials(text: &mut String) -> usize {
+/// Masks each credential the texts of `value` hold, whatever field holds
+/// them, as its size, `<N bytes>`, and says how many it masked. A mask stays,
+/// whatever follows it.
+pub fn mask_credentials(value: &mut Value) -> usize {
+    match value {
+        Value::String(text) => mask_text(text),
+        Value::Array(items) => items.iter_mut().map(mask_credentials).sum(),
+        Value::Object(map) => {
+            mask_header(map) + map.values_mut().map(mask_credentials).sum::<usize>()
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+    }
+}
+
+fn mask_text(text: &mut String) -> usize {
     let mut masked = String::new();
-    let (mut from, mut found) = (0, 0);
-    for captures in FOUND.captures_iter(text) {
+    let (mut from, mut at, mut found) = (0, 0, 0);
+    while let Some(captures) = FOUND.captures_at(text, at) {
         let credential = captures
             .iter()
             .skip(1)
             .flatten()
             .next()
             .expect("each format captures what it masks");
+        if let Some(end) = first_mask(credential.as_str()) {
+            at = credential.start() + end;
+            continue;
+        }
         masked.push_str(&text[from..credential.start()]);
         masked.push_str(&mask(credential.len() as u64));
         from = credential.end();
+        at = from;
         found += 1;
     }
     if found > 0 {
@@ -116,31 +140,77 @@ pub fn mask_credentials(text: &mut String) -> usize {
 /// of the `headers!` in any case, as a probe's `httpHeaders` hold a header
 /// (`HTTPHeader`, kubernetes v1.37.2 `staging/src/k8s.io/api/core/v1/types.go`
 /// L2810-L2816), and says how many it masked.
-pub fn mask_header(object: &mut Map<String, Value>) -> usize {
-    let named = object
-        .get("name")
-        .and_then(Value::as_str)
-        .is_some_and(|name| {
-            headers!()
-                .split('|')
-                .any(|header| name.eq_ignore_ascii_case(header))
-        });
-    match object.get_mut("value") {
-        Some(Value::String(value)) if named => {
-            *value = mask(value.len() as u64);
-            1
+fn mask_header(object: &mut Map<String, Value>) -> usize {
+    let Some(size) = header_value(object).map(str::len) else {
+        return 0;
+    };
+    object.insert("value".to_owned(), Value::String(mask(size as u64)));
+    1
+}
+
+fn header_value(object: &Map<String, Value>) -> Option<&str> {
+    let name = object.get("name")?.as_str()?;
+    let value = object.get("value")?.as_str()?;
+    let named = headers!()
+        .split('|')
+        .any(|header| name.eq_ignore_ascii_case(header));
+    (named && !value.is_empty() && !is_mask(value)).then_some(value)
+}
+
+/// The values of headers that objects hold beside their names. What is said of
+/// such an object may show a value without its name, by which alone the scan
+/// knows it, so these are masked there by what they are. It has no `Debug`, as
+/// it would print them.
+#[derive(Default)]
+pub struct HeaderValues(BTreeSet<String>);
+
+impl HeaderValues {
+    /// Adds those that `value` holds at any depth.
+    pub fn read(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| self.read(item)),
+            Value::Object(map) => {
+                self.0.extend(header_value(map).map(str::to_owned));
+                map.values().for_each(|value| self.read(value));
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
-        _ => 0,
+    }
+
+    /// Masks each in the texts of `said`, where it is the whole text or, but
+    /// for one too short to be told from the words around it, a token of it.
+    pub fn mask(&self, said: &mut Value) {
+        if self.0.is_empty() {
+            return;
+        }
+        match said {
+            Value::String(text) if self.0.contains(text) => *text = mask(text.len() as u64),
+            Value::String(text) => {
+                let tokens: Vec<_> = self
+                    .0
+                    .iter()
+                    .filter(|value| value.chars().count() >= SHORTEST_TOKEN)
+                    .collect();
+                *text = whole_tokens_replaced(text, &tokens, |at| mask(tokens[at].len() as u64));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.mask(item)),
+            Value::Object(map) => map.values_mut().for_each(|value| self.mask(value)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn masked(text: &str) -> (String, usize) {
         let mut text = text.to_owned();
-        let found = mask_credentials(&mut text);
+        let found = mask_text(&mut text);
+        let once = text.clone();
+        assert_eq!((mask_text(&mut text), &text), (0, &once), "a second scan");
         (text, found)
     }
 
@@ -296,13 +366,14 @@ mod tests {
     #[test]
     fn a_header_s_value_beside_its_name_is_masked_and_no_other_value() {
         let object = |name: &str, value: Value| {
-            let Value::Object(object) = serde_json::json!({"name": name, "value": value}) else {
+            let Value::Object(object) = json!({"name": name, "value": value}) else {
                 unreachable!();
             };
             object
         };
         let mut probe = object("authorization", Value::from("Bearer t0k"));
         assert_eq!(mask_header(&mut probe), 1);
+        assert_eq!(mask_header(&mut probe), 0);
         assert_eq!(probe["value"], "<10 bytes>");
         for mut other in [
             object("Accept", Value::from("*/*")),
@@ -313,6 +384,69 @@ mod tests {
             assert_eq!(mask_header(&mut other), 0);
             assert_eq!(other, before);
         }
+    }
+
+    #[test]
+    fn a_credential_is_masked_in_any_object_s_texts() {
+        let object = |key: &str, header: &str| {
+            json!({
+                "note": [key, null, true, 1],
+                "probe": {"httpHeaders": [
+                    {"name": "Authorization", "value": header},
+                    {"name": "Accept", "value": "*/*"},
+                ]},
+            })
+        };
+        let mut read = object("id AKIAIOSFODNN7EXAMPLE", "Bearer t0k");
+        assert_eq!(mask_credentials(&mut read), 2);
+        assert_eq!(read, object("id <20 bytes>", "<10 bytes>"));
+    }
+
+    #[test]
+    fn a_mask_stays_whatever_follows_it_and_what_follows_is_scanned() {
+        for (text, left) in [
+            ("Authorization: <13 bytes> (retrying)", None),
+            (
+                "Authorization: <13 bytes> to postgres://a:b@db",
+                Some(("Authorization: <13 bytes> to postgres://<3 bytes>@db", 1)),
+            ),
+        ] {
+            let (shown, found) = left.unwrap_or((text, 0));
+            assert_eq!(masked(text), (shown.to_owned(), found));
+        }
+    }
+
+    #[test]
+    fn a_header_s_value_is_masked_in_what_is_said_of_its_object() {
+        let mut values = HeaderValues::default();
+        values.read(&json!([
+            { "name": "Authorization", "value": "Bearer s3cret" },
+            { "env": [{ "name": "X_NOTE", "value": "kept" }, { "name": "x-api-key", "value": "on" }] },
+        ]));
+        let mut said = json!({
+            "label": "AUTHORIZATION",
+            "value": "Bearer s3cret",
+            "text": ["denied: \"Bearer s3cret\"", "Bearer s3crets", "kept", "on", "turned on"],
+        });
+        values.mask(&mut said);
+        assert_eq!(
+            said,
+            json!({
+                "label": "AUTHORIZATION",
+                "value": "<13 bytes>",
+                "text": ["denied: \"<13 bytes>\"", "Bearer s3crets", "kept", "<2 bytes>", "turned on"],
+            })
+        );
+    }
+
+    #[test]
+    fn a_long_line_of_masks_is_read_once() {
+        let text = "authorization=<1 bytes> ".repeat(8_000);
+        let started = std::time::Instant::now();
+        assert_eq!(masked(&text), (text.clone(), 0));
+        assert_eq!(crate::masks(&Value::String(text)), 8_000);
+        assert_eq!(crate::masks(&Value::String("<".repeat(400_000))), 0);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

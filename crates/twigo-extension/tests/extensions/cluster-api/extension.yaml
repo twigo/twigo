@@ -1,0 +1,165 @@
+# yaml-language-server: $schema=../../../../../docs/extension.schema.json
+title: Cluster API
+version: 0.1.0
+twigo: ">=0.1.0"
+summary: How each cluster stands, which of its machines it still waits for, and why it cannot be reconciled.
+homepage: https://cluster-api.sigs.k8s.io
+
+kinds:
+  - group: cluster.x-k8s.io
+    kind: Cluster
+    resource: clusters
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Clusters }
+    health: >-
+      ${cells.Phase == 'Failed' ? 'failing'
+        : cells.Available == 'True'
+          && cells['CP Available'] == cells['CP Desired'] && cells['CP Up-to-date'] == cells['CP Desired']
+          && cells['W Available'] == cells['W Desired'] && cells['W Up-to-date'] == cells['W Desired'] ? 'healthy'
+        : 'pending'}
+    conditions:
+      states: [RollingOut, ScalingUp, ScalingDown, Paused, Deleting]
+      badWhenTrue: [Remediating]
+    reads:
+      deployments:
+        {
+          group: cluster.x-k8s.io,
+          version: v1beta2,
+          resource: machinedeployments,
+        }
+    variables:
+      conditions: "${object.?status.conditions.orValue([])}"
+      paused: "${object.spec.?paused.orValue(false)}"
+      controlPlane: "${object.?status.controlPlane}"
+      workers: "${lists.deployments.filter(d, d.spec.clusterName == object.metadata.name)}"
+      controlPlaneWanted: "${vars.controlPlane.desiredReplicas.orValue(0)}"
+      controlPlaneAvailable: "${vars.controlPlane.availableReplicas.orValue(0)}"
+      workersWanted: "${object.?status.workers.desiredReplicas.orValue(0)}"
+      workersAvailable: "${object.?status.workers.availableReplicas.orValue(0)}"
+      waited: "${vars.controlPlaneWanted - vars.controlPlaneAvailable + vars.workersWanted - vars.workersAvailable}"
+    overview:
+      sentence: >-
+        ${vars.paused ? 'Paused, so nothing in it is reconciled'
+          : object.?status.phase.orValue('') == 'Deleting' ? 'Being deleted'
+          : !vars.controlPlane.hasValue() ? 'Not created yet'
+          : vars.waited > 0 ? 'Waiting for ' + string(vars.waited) + (vars.waited == 1 ? ' machine' : ' machines')
+          : 'Every machine is available'}
+      vitals:
+        - label: Control plane
+          when: "${vars.controlPlane.hasValue()}"
+          value: "${vars.controlPlaneAvailable} of ${vars.controlPlaneWanted}"
+          note: available
+        - label: Workers
+          when: "${object.?status.workers.hasValue()}"
+          value: "${vars.workersAvailable} of ${vars.workersWanted}"
+          note: available
+        - label: Kubernetes
+          when: "${has(object.spec.topology)}"
+          value: "${object.spec.topology.version}"
+      findings:
+        - each: "${vars.conditions.filter(c, c.type == 'TopologyReconciled' && c.reason == 'ReconcileFailed')}"
+          tone: danger
+          title: Its topology cannot be applied
+          message: "${item.message}"
+          explains: [TopologyReconciled]
+        - each: "${vars.conditions.filter(c, c.type == 'RemoteConnectionProbe' && c.status == 'False')}"
+          when: "${object.?status.initialization.controlPlaneInitialized.orValue(false)}"
+          tone: danger
+          title: Its API server does not answer
+          detail: The management cluster has not reached it for the grace period, 50 seconds by default.
+          message: "${item.message}"
+          explains: [RemoteConnectionProbe]
+      sections:
+        - title: Machines
+          when: "${has(object.spec.controlPlaneRef) || vars.workers.size() > 0}"
+          summary: "${vars.waited > 0 ? string(vars.waited) + ' not available' : ''}"
+          table:
+            columns: [Group, Role, Version, Available]
+            rows:
+              - when: "${has(object.spec.controlPlaneRef)}"
+                cells:
+                  - link:
+                      group: "${object.spec.controlPlaneRef.apiGroup}"
+                      kind: "${object.spec.controlPlaneRef.kind}"
+                      name: "${object.spec.controlPlaneRef.name}"
+                  - Control plane
+                  - "${vars.controlPlane.versions.orValue([]).map(v, v.version).join(', ')}"
+                  - "${vars.controlPlaneAvailable} of ${vars.controlPlaneWanted}"
+              - each: "${vars.workers}"
+                cells:
+                  - link:
+                      {
+                        group: cluster.x-k8s.io,
+                        kind: MachineDeployment,
+                        name: "${item.metadata.name}",
+                      }
+                  - Workers
+                  - "${item.?status.versions.orValue([]).map(v, v.version).join(', ')}"
+                  - "${item.?status.availableReplicas.orValue(0)} of ${item.spec.?replicas.orValue(0)}"
+        - title: Cluster
+          fields:
+            - label: API server
+              when: "${has(object.spec.controlPlaneEndpoint)}"
+              value:
+                {
+                  code: "${object.spec.controlPlaneEndpoint.host}:${object.spec.controlPlaneEndpoint.port}",
+                }
+            - label: Class
+              when: "${has(object.spec.topology)}"
+              value:
+                link:
+                  group: cluster.x-k8s.io
+                  kind: ClusterClass
+                  namespace: "${object.spec.topology.classRef.?namespace.orValue(object.metadata.namespace)}"
+                  name: "${object.spec.topology.classRef.name}"
+            - label: Infrastructure
+              when: "${has(object.spec.infrastructureRef)}"
+              value:
+                link:
+                  group: "${object.spec.infrastructureRef.apiGroup}"
+                  kind: "${object.spec.infrastructureRef.kind}"
+                  name: "${object.spec.infrastructureRef.name}"
+                text: "${object.spec.infrastructureRef.kind} ${object.spec.infrastructureRef.name}"
+
+  - group: cluster.x-k8s.io
+    kind: MachineDeployment
+    resource: machinedeployments
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Worker groups }
+    health: >-
+      ${cells.Phase == 'Failed' ? 'failing'
+        : cells.Available == 'True' && cells.Ready == cells.Desired && cells['Up-to-date'] == cells.Desired ? 'healthy'
+        : 'pending'}
+    conditions:
+      states: [RollingOut, ScalingUp, ScalingDown, Paused, Deleting]
+      badWhenTrue: [Remediating]
+
+  - group: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    resource: kubeadmcontrolplanes
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Control planes }
+    health: >-
+      ${cells.Available == 'True' && cells.Ready == cells.Desired && cells['Up-to-date'] == cells.Desired
+        ? 'healthy' : 'pending'}
+    conditions:
+      states: [RollingOut, ScalingUp, ScalingDown, Paused, Deleting]
+      badWhenTrue: [Remediating]
+
+  - group: cluster.x-k8s.io
+    kind: Machine
+    resource: machines
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Machines }
+    health: >-
+      ${cells.Phase == 'Failed' ? 'failing'
+        : cells.Phase == 'Running' && cells.Available == 'True' ? 'healthy'
+        : 'pending'}
+    conditions:
+      states: [Updating, Paused, Deleting]
+
+  - group: cluster.x-k8s.io
+    kind: ClusterClass
+    resource: clusterclasses
+    versions: [v1beta2]
+    place: { group: Cluster API, title: Cluster classes }

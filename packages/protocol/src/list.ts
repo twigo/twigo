@@ -4,6 +4,7 @@ import type { Frames } from "./frames";
 import { isHelmList, releaseListQuery } from "./helm";
 import type {
   Column,
+  HealthUnread,
   Item,
   Largest,
   ListBatch,
@@ -52,6 +53,8 @@ export interface ListSnapshot {
   readonly metrics: ServedMetrics | null;
   /** For a list of a kind that owns pods, whether it reads their pods, once it has said. */
   readonly joined: PodsJoin | null;
+  /** The rows an extension's rule could not tell the health of, none of them once it told every one. */
+  readonly healthUnread: HealthUnread | null;
   /** The filter text asked last, where Rust refused it. */
   readonly textRefused: TextRefusal | null;
 }
@@ -85,6 +88,7 @@ export const INITIAL_SNAPSHOT: ListSnapshot = {
   changedGroups: new Map(),
   metrics: null,
   joined: null,
+  healthUnread: null,
   textRefused: null,
 };
 
@@ -305,6 +309,7 @@ export class ListView extends Stream<ListBatch, ListSnapshot> {
       changedGroups,
       metrics: batch.metrics ?? previous.metrics,
       joined: batch.joined ?? previous.joined,
+      healthUnread: batch.health_unread ?? previous.healthUnread,
       textRefused: this.#textRefused ?? null,
     };
   }

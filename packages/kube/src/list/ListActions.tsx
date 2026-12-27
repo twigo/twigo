@@ -146,8 +146,8 @@ function Actions({
   )?.name;
   const find = keybindings.primary("list.find");
   const found = discovery.last(input.space);
-  const kind =
-    found?.state === "ready" ? servedAs(found.value, gvr)?.kind : undefined;
+  const resource =
+    found?.state === "ready" ? servedAs(found.value, gvr) : undefined;
   const notes = list
     ? listNotes(list, gvr, spaceStatus.line !== undefined)
     : [];
@@ -160,7 +160,7 @@ function Actions({
     },
   });
   const workload = groupable.find((column) => column.kind === "workload");
-  const rows = list && rowsOf(list, kind);
+  const rows = list && resource && rowsOf(list, resource);
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
 

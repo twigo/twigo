@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, Item, Largest, ListBatch, ListedRows, MetricsState, Parts, PodCounts, PodsJoin,
-    RowGroup, RowHealth, RowId, Run, ValueCount, ViewState, Why,
+    self as ipc, HealthUnread, Item, Largest, ListBatch, ListedRows, MetricsState, Parts,
+    PodCounts, PodsJoin, RowGroup, RowHealth, RowId, Run, ValueCount, ViewState, Why,
 };
 
 #[cfg(test)]
@@ -35,6 +35,7 @@ pub(super) struct Sent {
     pub(super) counts: Option<Vec<ValueCount>>,
     metrics: Option<MetricsState>,
     joined: Option<PodsJoin>,
+    health_unread: Option<HealthUnread>,
 }
 
 /// What a row the webview holds was sent with.
@@ -238,6 +239,8 @@ impl QueryView {
         let metrics_changed = metrics != self.sent.metrics;
         let joined = self.joined().cloned();
         let joined_changed = joined != self.sent.joined;
+        let health_unread = self.health_unread();
+        let unread_changed = health_unread != self.sent.health_unread;
         if !window_changed
             && !view_changed
             && !columns_changed
@@ -248,6 +251,7 @@ impl QueryView {
             && !parts_changed
             && !metrics_changed
             && !joined_changed
+            && !unread_changed
             && upserts.is_empty()
             && total == self.sent.total
             && self.sent.status.as_ref() == Some(&status)
@@ -272,6 +276,7 @@ impl QueryView {
             largest: largest.filter(|_| largest_changed),
             metrics: metrics.filter(|_| metrics_changed),
             joined: joined.clone().filter(|_| joined_changed),
+            health_unread: unread_changed.then(|| health_unread.clone().unwrap_or_default()),
         };
         self.sent = Sent {
             view: self.view,
@@ -288,6 +293,7 @@ impl QueryView {
             counts,
             metrics,
             joined,
+            health_unread,
         };
         Some(batch)
     }
@@ -310,6 +316,7 @@ impl QueryView {
             largest: None,
             metrics: None,
             joined: None,
+            health_unread: None,
         }
     }
 }

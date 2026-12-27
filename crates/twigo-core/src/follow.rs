@@ -6,11 +6,35 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tokio::sync::watch;
 use twigo_cache::discovery::Resources;
 use twigo_ipc::{Catalog, Discovered, IpcError, KeyboardLayout};
 
 use crate::Core;
 use crate::windows::{Follows, Unfollow, Window};
+
+/// What `shown` makes of the value `values` holds; then `send` gets that at
+/// each change, until it says the page is gone. Async, as it spawns.
+pub(crate) async fn follow_value<T: Send + Sync + 'static, U: Send>(
+    window: &Window,
+    kind: Follows,
+    mut values: watch::Receiver<T>,
+    shown: impl Fn(&T) -> U + Send + 'static,
+    mut send: impl FnMut(U) -> bool + Send + 'static,
+) -> U {
+    let turn = window.id().turn();
+    let current = shown(&values.borrow_and_update());
+    let follower = async move {
+        while values.changed().await.is_ok() {
+            let next = shown(&values.borrow_and_update());
+            if !send(next) {
+                return;
+            }
+        }
+    };
+    window.follow(kind, Unfollow::spawn(turn, follower));
+    current
+}
 
 impl Core {
     /// The contexts the catalog lists, with what each lets through now, once
@@ -65,21 +89,10 @@ impl Core {
     pub async fn follow_problems(
         &self,
         window: &Window,
-        mut send: impl FnMut(Vec<IpcError>) -> bool + Send + 'static,
+        send: impl FnMut(Vec<IpcError>) -> bool + Send + 'static,
     ) -> Vec<IpcError> {
-        let turn = window.id().turn();
-        let mut problems = twigo_log::problems::watch();
-        let current = problems.borrow_and_update().clone();
-        let follower = async move {
-            while problems.changed().await.is_ok() {
-                let next = problems.borrow_and_update().clone();
-                if !send(next) {
-                    return;
-                }
-            }
-        };
-        window.follow(Follows::Problems, Unfollow::spawn(turn, follower));
-        current
+        let problems = twigo_log::problems::watch();
+        follow_value(window, Follows::Problems, problems, Vec::clone, send).await
     }
 
     /// The resources a space's context serves: `send` gets them, or why

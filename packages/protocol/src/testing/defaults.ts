@@ -1,6 +1,13 @@
 import type { CommandName, SubscriptionCommand, ResponseOf } from "../backend";
 import type { Context, Space } from "../generated";
-import { ACCESS, context, keybindingsFile, settings, space } from "./builders";
+import {
+  ACCESS,
+  context,
+  extensions,
+  keybindingsFile,
+  settings,
+  space,
+} from "./builders";
 import type { Reply } from "./fake";
 import { RESOURCES } from "./recorded";
 
@@ -106,6 +113,7 @@ export function startup(listed: Listed): Replies {
     problems_watch: [],
     settings_watch: settings(),
     keybindings_watch: keybindingsFile(),
+    extensions_watch: extensions(),
     approvals_watch: null,
     agents_watch: null,
     mcp_clients: [],

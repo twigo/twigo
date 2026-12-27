@@ -1,5 +1,5 @@
 /* Twigo design tokens, imported by index.css after `@import "tailwindcss"`.
-   Re-skin by changing the two --brand values. */
+   Re-skin by changing the --brand values. */
 
 @custom-variant dark (&:is(.dark *));
 
@@ -16,8 +16,10 @@
   --dur-base: 0.2s;
   --dur-slow: 0.3s;
 
-  /* change these two to re-skin the whole app */
+  /* change these to re-skin the whole app: --brand is text, rings and tints,
+     --brand-fill is what --brand-foreground stands on */
   --brand: oklch(0.52 0.16 245);
+  --brand-fill: var(--brand);
   --brand-foreground: oklch(0.99 0.005 245);
 
   /* Neutral greys with a trace of the brand hue: an app's chrome, not a
@@ -106,6 +108,9 @@
      surface that stands out: white on light, darkest on dark. */
   --shell: oklch(0.975 0.008 250);
   --editor: oklch(1 0 0);
+  /* What a product's logo stands on: paper in both themes, since a logo is
+     drawn for it. */
+  --logo-plate: oklch(1 0 0);
 
   --sidebar: oklch(0.975 0.008 250);
   --sidebar-border: oklch(0.915 0.003 250);
@@ -178,7 +183,7 @@
 
 .dark {
   --brand: oklch(0.72 0.135 245);
-  --brand-foreground: oklch(0.15 0.03 250);
+  --brand-fill: oklch(0.55 0.15 245);
 
   /* Neutral greys with a trace of the brand hue, and text a step below
      white. The editor is the darkest surface, 0.185 under a 0.218 shell,
@@ -186,6 +191,7 @@
      and popover 0.27 float above both. */
   --shell: oklch(0.218 0.008 250);
   --editor: oklch(0.185 0.008 250);
+  --logo-plate: oklch(0.95 0.004 250);
   --background: oklch(0.218 0.008 250);
   --card: oklch(0.25 0.008 250);
   --popover: oklch(0.27 0.008 250);
@@ -318,7 +324,9 @@
   --color-ring: var(--ring);
 
   --color-brand: var(--brand);
+  --color-brand-fill: var(--brand-fill);
   --color-brand-foreground: var(--brand-foreground);
+  --color-logo-plate: var(--logo-plate);
   --color-sidebar: var(--sidebar);
   --color-sidebar-border: var(--sidebar-border);
   --color-panel: var(--panel);
