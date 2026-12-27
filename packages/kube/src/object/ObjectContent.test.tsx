@@ -27,7 +27,7 @@ const FORBIDDEN = {
   message: "You may not list secrets.",
 } as const;
 
-function related(rest: Partial<Related> = {}) {
+function related(rest: Partial<Related> = {}, clusterScoped = false) {
   const view = {
     owners: [],
     owned: [],
@@ -35,7 +35,13 @@ function related(rest: Partial<Related> = {}) {
     listed: true,
     ...rest,
   };
-  return <RelatedView related={view} onOpen={() => undefined} />;
+  return (
+    <RelatedView
+      related={view}
+      clusterScoped={clusterScoped}
+      onOpen={() => undefined}
+    />
+  );
 }
 
 const owns = () => screen.getByRole("region", { name: "Owns" });
@@ -55,8 +61,30 @@ test("what was read stands beside each kind that was not, with why", () => {
     }),
   );
   expect(within(owns()).getByRole("button", { name: "web" })).toBeTruthy();
-  expect(owns().textContent).toContain("SecretYou may not list secrets.");
+  expect(owns().textContent).toContain("Secret You may not list secrets.");
   expect(within(owns()).queryByText("None")).toBeNull();
+});
+
+test("what a cluster-scoped object owns says its namespace, which tells two of one name apart", () => {
+  const inNamespace = (namespace: string) => ({
+    target: {
+      group: "apps",
+      version: "v1",
+      kind: "Deployment",
+      namespace,
+      name: "web",
+    },
+    controller: false,
+  });
+  const owned = [inNamespace("a"), inNamespace("b")];
+  const { rerender } = render(related({ owned }, true));
+  const rows = () =>
+    within(owns())
+      .getAllByRole("listitem")
+      .map((row) => row.textContent.trim());
+  expect(rows()).toEqual(["Deployment web a", "Deployment web b"]);
+  rerender(related({ owned: owned.slice(0, 1) }));
+  expect(rows()).toEqual(["Deployment web"]);
 });
 
 test("an object owns none only once each kind it may own was read", () => {

@@ -176,7 +176,11 @@ export function ObjectContent({
           onReopen={onReopen}
         >
           {snapshot.related && (
-            <RelatedView related={snapshot.related} onOpen={onOpen} />
+            <RelatedView
+              related={snapshot.related}
+              onOpen={onOpen}
+              clusterScoped={object.startsWith("/")}
+            />
           )}
         </Shown>
       )}
@@ -228,9 +232,12 @@ function Coming({ className }: { className?: string }) {
 /** An object's owners and the objects it owns, and what of those is not read. */
 export function RelatedView({
   related,
+  clusterScoped,
   onOpen,
 }: {
   related: Related;
+  /** Whether the object has no namespace: it may then own objects in any, which each says. */
+  clusterScoped: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
   return (
@@ -244,7 +251,7 @@ export function RelatedView({
           </Rows>
         )}
       </RelatedList>
-      <Owned related={related} onOpen={onOpen} />
+      <Owned related={related} clusterScoped={clusterScoped} onOpen={onOpen} />
     </div>
   );
 }
@@ -252,9 +259,11 @@ export function RelatedView({
 /** What it owns: what was read, then each kind that was not, with why. */
 function Owned({
   related: { owned, unavailable, listed },
+  clusterScoped,
   onOpen,
 }: {
   related: Related;
+  clusterScoped: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
   const lined = useClusterLine();
@@ -266,7 +275,11 @@ function Owned({
     <RelatedList title="Owns">
       {owned.length + told.length > 0 && (
         <Rows>
-          <Objects objects={owned} onOpen={onOpen} />
+          <Objects
+            objects={owned}
+            showsNamespace={clusterScoped}
+            onOpen={onOpen}
+          />
           {told.map(({ group, kind, error }) => (
             <Row key={`${group}/${kind}`} kind={kind}>
               <span className="text-error">
@@ -314,17 +327,18 @@ function Rows({ children }: { children: ReactNode }) {
 function Row({ kind, children }: { kind: string; children: ReactNode }) {
   return (
     <li className="col-span-full grid grid-cols-subgrid items-baseline">
-      <span className="min-w-28 truncate text-support">{kind}</span>
-      {children}
+      <span className="min-w-28 truncate text-support">{kind}</span> {children}
     </li>
   );
 }
 
 function Objects({
   objects,
+  showsNamespace = false,
   onOpen,
 }: {
   objects: readonly RelatedObject[];
+  showsNamespace?: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
   return objects.map(({ target, controller }) => (
@@ -340,7 +354,10 @@ function Objects({
           className="truncate"
         >
           {target.name}
-        </LinkButton>
+        </LinkButton>{" "}
+        {showsNamespace && target.namespace !== null && (
+          <span className="shrink-0 text-support">{target.namespace}</span>
+        )}{" "}
         {controller && <span className="text-xs text-support">controller</span>}
       </span>
     </Row>

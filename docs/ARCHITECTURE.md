@@ -166,7 +166,7 @@ The hook of `twigo-log` records every panic first (4.10).
   Either answer leaves a line in the log and writes the state first, and Restart asks Tauri to restart: spaces and forwards come back as they do at any start.
   An answer that comes once Twigo has begun to end does nothing, so an exit never turns into a restart.
 - **A credential plugin's run** that panics fails as a failed run does, with `internal.panic`, under its source's lock too, which every section under it leaves whole: its status says so, the requests that waited for it fail, and the next request runs the plugin again, or, for a plugin that may ask the person to sign in, their Sign In does.
-- **A context's discovery follower** that panics sends its readers a failure with `internal.panic` and ends them: the side bar says so, and an open Helm release goes on without the resources discovery served it.
+- **A context's discovery follower** that panics sends its readers a failure with `internal.panic` and ends them: the side bar says so, an open Helm release goes on without the resources discovery served it, and a Related view says so of each kind that only an extension names, until it is shown again.
   The next that asks for the context's resources gets a new follower, even while the metrics still hold the one that ended, as the next list starts a failed upstream again.
 - **A joined task's panic** goes on as it was (`twigo_panic::joined`, and `twigo_panic::blocking` for a closure on the blocking pool), so the hook records it once.
 - **The keyboard layout's follower** is no task: its sink runs where the OS reports the layout, in the notification callback on macOS, the TSF sink on Windows, the `keyboard-layout` thread on X11 and Wayland's `extern "C"` callbacks, which abort on a panic.
@@ -1052,7 +1052,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
     Stale: the APIService exists and its version lists no resources, as while metrics-server is down.
     Served and stale give pod and node lists the columns whatever the poller has answered, so the columns never depend on a response.
     They come together with the list's own, in the batch that brings them: a list that has not listed yet has an empty list of columns and no state, so its header never shows CPU and Memory alone.
-    The core follows each context's discovery with one follower, shared by every `resources_watch`, every list of pods or nodes and every open pod or node of the context, so the fact costs no second fetch.
+    The core follows each context's discovery with one follower, shared by every `resources_watch`, every list of pods or nodes, every open pod or node and every Related view of a kind that an extension says `owns` of (5.3) in the context, so the fact costs no second fetch.
     It runs while at least one of them holds it, and stops with the last: its CRD and APIService watches and its fetches end with it, as a background space's other subscriptions do (3.2), so a context nobody follows costs nothing.
     A context that leaves the sources while something holds its follower keeps the one follower and the one poller context when it returns, so the in-flight limit below holds across it.
     The registry keeps what the follower last confirmed of the Metrics API, per context and the context's fingerprint (6.2), after it stops: a follower started again begins from it, so a list opened again has its columns in the batch that brings its own, and corrects it with its first answer if the cluster changed meanwhile; a kept state is used only under the fingerprint it was kept for.
@@ -1132,6 +1132,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - Discovery answers with the resources that have the `list` verb, each at its group's most preferred version that serves it, as client-go's [`ServerPreferredResourcesWithContext`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/discovery_client.go#L976-L1044) picks them.
     Those that cannot be watched, as ComponentStatus, are listed again (3.2).
     A version that an aggregated server left stale comes after the others, where client-go drops it ([`convertAPIGroup`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/aggregated_discovery.go#L80-L82)), so its kinds stay and their lists say why they fail.
+    An API server that has not heard from an aggregated server since it started lists the version with no resources ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)): Twigo then takes those of its cached copy, and knows no kind of an aggregated server that it never saw answer.
   - A disk cache in the app's cache directory holds each cluster's discovery with its ETags (`If-None-Match` → 304), so a start revalidates it rather than downloads it.
     A cluster is named by its URL, its `tls-server-name` and the CAs its clients trust it with, so one recreated at the same address with a CA of its own gets a file of its own.
     One recreated with the same CA shares the name, and only the server's ETags tell the two apart.
@@ -3134,7 +3135,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   The core finds each in the context's discovery, passes over one the cluster does not serve, and follows the owner references itself (`twigo_core::owned`).
   An open object follows their metadata while its Related view is shown, and asks for discovery only where an extension says what its kind owns.
   A delete's and a recreate's plan walk them at every depth, reading discovery at most once, with the plan's own clients.
-  Both say which kinds they could not read.
+  Both say which kinds they could not read, and for a cluster-scoped owner the view says how many namespaces it leaves out, where the person may list a kind in some alone, while the plan asks for all of them and says that it could not.
 - **No Secret.**
   One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
   `owns` may name them: the core reads their metadata for the person.

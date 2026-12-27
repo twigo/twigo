@@ -35,6 +35,7 @@ use twigo_ipc::{
 use twigo_kinds::{EVENTS, Scope as ListScope};
 use twigo_kube::client::Clients;
 
+use crate::actions::{kind_words, plural};
 use crate::last_line::{self, Instance};
 use crate::owned::{OwnedKind, owned_kinds};
 use crate::served::{Following, Served};
@@ -413,7 +414,7 @@ impl Owns {
                     looked.moved |= drained(rows);
                     let refusal = rows.shown_state().refusal();
                     looked.listed &= rows.listed() || refusal.is_some();
-                    refusal
+                    refusal.or_else(|| left_out(&owned.kind, rows.omitted()))
                 }
                 Err(error) => Some(error.clone()),
             };
@@ -471,6 +472,21 @@ impl Owns {
         });
         owned
     }
+}
+
+/// Why the objects of a kind are not all known where the person may list it in some namespaces
+/// alone.
+fn left_out(kind: &str, namespaces: u32) -> Option<IpcError> {
+    let kinds = plural(&kind_words(kind));
+    let within = match namespaces {
+        0 => return None,
+        1 => "1 namespace".to_owned(),
+        several => format!("{several} namespaces"),
+    };
+    Some(IpcError::new(
+        ErrorCode::ServerForbidden,
+        format!("These credentials may not list {kinds} in {within}."),
+    ))
 }
 
 /// The namespace's pods, and where the page's kind has pods a ReplicaSet may have replaced its

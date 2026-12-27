@@ -136,6 +136,7 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
   render(
     <RelatedView
       related={{ owners: [], owned: [], unavailable: [pods], listed: true }}
+      clusterScoped={false}
       onOpen={() => undefined}
     />,
   );

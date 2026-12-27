@@ -383,6 +383,36 @@ async fn a_cluster_scoped_object_lists_what_it_owns_in_any_namespace() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_kind_that_may_be_listed_in_some_namespaces_alone_says_how_many_it_leaves_out() {
+    let fake = cluster();
+    put(&fake, "example.com", "fleets", None, "all", "");
+    for namespace in ["a", "b", "c"] {
+        fake.add("namespaces", None, namespace);
+    }
+    put(&fake, "apps", "deployments", Some("a"), "near", "all");
+    put(&fake, "apps", "deployments", Some("b"), "away", "all");
+    fake.state()
+        .forbidden
+        .insert("/apis/apps/v1/deployments".to_owned());
+    fake.allow(Some("a"), "list", "deployments");
+    let mut tab = Tab::of(
+        fake,
+        ("example.com", "fleets"),
+        None,
+        "all",
+        vec![says("one", "Fleet", &[DEPLOYMENT])],
+    );
+    let related = tab.listed().await;
+    assert_eq!(owned(&related), [("Deployment", Some("a"), "near")]);
+    assert_eq!(
+        unread(&related),
+        [("apps", "Deployment", ErrorCode::ServerForbidden)]
+    );
+    let message = &related.unavailable[0].error.message;
+    assert!(message.contains("deployments in 2 namespaces"), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_kind_nothing_says_anything_of_asks_no_discovery() {
     let mut tab = Tab::open(cluster(), Vec::new());
     let related = tab.listed().await;
