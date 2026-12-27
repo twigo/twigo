@@ -22,7 +22,7 @@ Those are facts to compute from objects the core has read already.
 - **A kind is named by its group and resource**, and an extension may speak of one that Twigo or another extension describes.
   Lists add up; for what has one answer Twigo's comes first and then the first extension's by name.
 - **What a kind owns is declared** (`owns`, 2026-12-27), a list of kinds by group and kind, at every served version of the owner.
-  The core finds each in the context's discovery and follows owner references itself, in the Related view and in a delete's and a recreate's plan.
+  The core finds each in the context's discovery and follows owner references itself, in an object's Tree tab and in a delete's and a recreate's plan.
   It may name Secrets: the core reads their metadata for the person, and no expression sees them.
   A scale and a rollout ask only what Kubernetes' own controllers make.
 - **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
@@ -47,7 +47,7 @@ Those are facts to compute from objects the core has read already.
 
 ## What it costs
 
-- An author cannot do what the core has no contribution for: a tool's own API, a graph of unknown depth, a drawing that is none of the page's blocks.
+- An author cannot do what the core has no contribution for: a tool's own API, a relation that no owner reference says, a drawing that is none of the page's blocks.
   A second key beside `kinds` could still bring code later without changing any extension written before.
 - `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.

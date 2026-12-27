@@ -188,14 +188,14 @@ owns:
 ```
 
 The kinds whose objects the controller of this kind makes, each by its group and its kind: the cluster says at what version, under what resource and in what scope it serves them.
-An object of one of them whose owner references name this one is listed under Owns in its Related tab.
+An object of one of them whose owner references name this one is listed under Owns in its Tree tab, and so is what that object owns in turn, at every depth.
 The plan that deletes this one lists it under With it go, unless another of its owners stays, and what it owns in turn.
 It holds for every served version of the kind, as `place` does.
 It adds to what Twigo knows the kind owns, and to what other extensions say.
 
 A kind the cluster does not serve is passed over, since no object of it can exist.
 A namespaced object owns only in its namespace, so a cluster-scoped kind is passed over for it, while a cluster-scoped one owns objects of every namespace.
-Twigo reads their metadata with the person's own rights and says which kinds it cannot read.
+Twigo reads them with the person's own rights, as a list does where their list has a Health and else their metadata alone, as it does for Secrets, and says which kinds it cannot read.
 A scale to zero and a rollout list only the pods that Kubernetes' own controllers make.
 
 ## Variables

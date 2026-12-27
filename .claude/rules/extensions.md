@@ -4,6 +4,7 @@ paths:
   - "crates/twigo-core/src/extensions.rs"
   - "crates/twigo-core/src/extensions/**"
   - "crates/twigo-core/src/owned.rs"
+  - "crates/twigo-core/src/objects/tree.rs"
   - "crates/twigo-describe/src/extension.rs"
   - "crates/twigo-cache/src/view/health.rs"
   - "packages/kube/src/extensions/**"
@@ -22,7 +23,7 @@ paths:
 - The set in use is handed down from `twigo_core::extensions`; nothing below the core looks it up, and what holds a part of it follows its changes.
 - An expression sees no Secret, and for an agent only what is masked for it.
   `owns` may name Secrets, since the core reads their metadata for the person and hands an expression nothing of them.
-- What `owns` says adds to the Related view and to what a delete and a recreate take along, never to the pods of a scale or a rollout.
+- What `owns` says adds to the Tree tab and to what a delete and a recreate take along, never to the pods of a scale or a rollout.
 - A change to the format changes `docs/extensions.md`, the schema (`TWIGO_UPDATE_SCHEMA=1 cargo test -p twigo-extension`) and an example that uses it, in the same PR.
 - An example of a real product holds an object recorded from a live cluster, never one written from its types; `example.com`'s are written by hand.
   `cargo run -p twigo-extension -- check --update <folder>` writes what is expected of it, which you then read.
