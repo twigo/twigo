@@ -1,4 +1,8 @@
 [advisories]
+ignore = [
+    # @todo: drop this once tauri-plugin-opener and tauri-plugin-single-instance release on zbus 6.9.0 or later (TODO.md).
+    { id = "RUSTSEC-2026-0724", reason = "only Tauri's plugins still build zbus 5, on the session bus, which takes messages from the person's own programs" },
+]
 
 [licenses]
 allow = [

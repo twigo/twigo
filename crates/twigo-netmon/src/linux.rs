@@ -156,16 +156,12 @@ mod tests {
         .unwrap();
         let address = address.trim();
         let login1 = zbus::connection::Builder::address(address)
-            .unwrap()
             .name("org.freedesktop.login1")
-            .unwrap()
             .serve_at("/org/freedesktop/login1", Login1)
-            .unwrap()
             .build()
             .await
             .unwrap();
         let bus = zbus::connection::Builder::address(address)
-            .unwrap()
             .build()
             .await
             .unwrap();

@@ -9,9 +9,6 @@ updates:
       # CI's Windows check may fail, so it cannot judge these, and they work only as a pair.
       - dependency-name: windows
       - dependency-name: windows-core
-      # Tauri's plugins require zbus 5, so a new major here would build two of it.
-      - dependency-name: zbus
-        update-types: ["version-update:semver-major"]
       # kube-core's `Patch::Json` takes the `Patch` of json-patch 4, which the bench harness builds.
       - dependency-name: json-patch
         update-types: ["version-update:semver-major"]

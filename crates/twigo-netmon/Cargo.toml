@@ -27,7 +27,10 @@ futures.workspace = true
 libc.workspace = true
 netlink-sys.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
-zbus.workspace = true
+zbus = { workspace = true, features = ["proxy", "tokio"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { workspace = true, features = ["service"] }
